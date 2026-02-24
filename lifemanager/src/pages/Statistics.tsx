@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Select } from 'antd';
+import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Select, Button, Popconfirm, message } from 'antd';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line, AreaChart, Area } from 'recharts';
 import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -12,6 +12,7 @@ const { RangePicker } = DatePicker;
 const Statistics: React.FC = () => {
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
 
   const [focusChartWrapEl, setFocusChartWrapEl] = useState<HTMLDivElement | null>(null);
   const [habitChartWrapEl, setHabitChartWrapEl] = useState<HTMLDivElement | null>(null);
@@ -212,6 +213,28 @@ const Statistics: React.FC = () => {
     return { completed, total: relevantTasks.length };
   }, [data, dateRange]);
 
+  const handleClearAllData = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await updateDB('tasks', []);
+      await updateDB('habits', []);
+      await updateDB('habitRecords', []);
+      await updateDB('focusLogs', []);
+      await updateDB('countdowns', []);
+      await updateDB('journals', {});
+      await updateDB('dailyStats', []);
+      const dbData = await getDB();
+      setData(dbData);
+      message.success('已清除所有数据');
+    } catch (error) {
+      console.error('Failed to clear all data:', error);
+      message.error('清除失败，请重试');
+    } finally {
+      setClearing(false);
+    }
+  };
+
   if (loading || !data) {
       return (
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
@@ -269,9 +292,21 @@ const Statistics: React.FC = () => {
                       />
                   )}
               </Space>
-              <Typography.Text type="secondary">
-                  {dateRange[0].format('YYYY-MM-DD')} ~ {dateRange[1].format('YYYY-MM-DD')}
-              </Typography.Text>
+              <Space align="center">
+                  <Typography.Text type="secondary">
+                      {dateRange[0].format('YYYY-MM-DD')} ~ {dateRange[1].format('YYYY-MM-DD')}
+                  </Typography.Text>
+                  <Popconfirm
+                    title="确认清除所有数据？"
+                    description="此操作不可恢复，会清空任务、习惯、专注记录、倒计时与日志等全部数据。"
+                    okText="确认清除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true, loading: clearing }}
+                    onConfirm={handleClearAllData}
+                  >
+                      <Button danger loading={clearing}>清除所有数据</Button>
+                  </Popconfirm>
+              </Space>
           </div>
       </Card>
 
