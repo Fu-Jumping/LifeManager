@@ -245,36 +245,29 @@ const CountdownTimer: React.FC = () => {
   return (
     <div style={{ padding: 24, maxWidth: 1200, margin: '0 auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <Title level={2} style={{ margin: 0 }}>
-          <ClockCircleOutlined style={{ marginRight: 12 }} />
-          未来倒计时
-        </Title>
+        <Space wrap>
+            <Button 
+                type={selectedCategory === 'All' ? 'primary' : 'default'} 
+                onClick={() => setSelectedCategory('All')}
+                shape="round"
+            >
+                全部
+            </Button>
+            {CATEGORIES.map(c => (
+                <Button
+                    key={c.value}
+                    type={selectedCategory === c.value ? 'primary' : 'default'}
+                    onClick={() => setSelectedCategory(c.value)}
+                    shape="round"
+                    style={selectedCategory === c.value ? { background: c.color, borderColor: c.color } : {}}
+                >
+                    {c.label}
+                </Button>
+            ))}
+        </Space>
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} size="large">
           新建倒计时
         </Button>
-      </div>
-
-      <div style={{ marginBottom: 24 }}>
-          <Space wrap>
-              <Button 
-                  type={selectedCategory === 'All' ? 'primary' : 'default'} 
-                  onClick={() => setSelectedCategory('All')}
-                  shape="round"
-              >
-                  全部
-              </Button>
-              {CATEGORIES.map(c => (
-                  <Button
-                      key={c.value}
-                      type={selectedCategory === c.value ? 'primary' : 'default'}
-                      onClick={() => setSelectedCategory(c.value)}
-                      shape="round"
-                      style={selectedCategory === c.value ? { background: c.color, borderColor: c.color } : {}}
-                  >
-                      {c.label}
-                  </Button>
-              ))}
-          </Space>
       </div>
 
       {filteredCountdowns.length === 0 ? (

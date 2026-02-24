@@ -312,8 +312,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }, [data, today]);
 
   const totalFocusTime = useMemo(() => {
+    // Try to use dailyStats for resilient total
+    if (data && data.dailyStats) {
+        const todayStat = data.dailyStats.find(s => s.date === today);
+        if (todayStat) return todayStat.focusDuration;
+    }
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
-  }, [todayFocusLogs]);
+  }, [data, today, todayFocusLogs]);
   
   const formattedTotalFocusTime = formatDuration(totalFocusTime);
 

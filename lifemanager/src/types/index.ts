@@ -117,6 +117,11 @@ export interface DailyJournal {
   tomorrowPlan: string;
 }
 
+export interface DailyStat {
+  date: string; // YYYY-MM-DD
+  focusDuration: number; // minutes
+}
+
 export interface DBData {
   tasks: Task[];
   habits: Habit[];
@@ -124,4 +129,5 @@ export interface DBData {
   focusLogs: FocusLog[];
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
+  dailyStats: DailyStat[];
 }

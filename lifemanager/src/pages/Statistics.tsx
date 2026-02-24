@@ -1,10 +1,10 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Select } from 'antd';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line, AreaChart, Area } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line, AreaChart, Area } from 'recharts';
 import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { getDB } from '../services/db';
-import type { DBData } from '../types';
+import { getDB, updateDB } from '../services/db';
+import type { DBData, DailyStat } from '../types';
 
 const { Title } = Typography;
 const { RangePicker } = DatePicker;
@@ -13,42 +13,61 @@ const Statistics: React.FC = () => {
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const focusChartWrapRef = useRef<HTMLDivElement | null>(null);
-  const habitChartWrapRef = useRef<HTMLDivElement | null>(null);
-  const [focusChartReady, setFocusChartReady] = useState(false);
-  const [habitChartReady, setHabitChartReady] = useState(false);
+  const [focusChartWrapEl, setFocusChartWrapEl] = useState<HTMLDivElement | null>(null);
+  const [habitChartWrapEl, setHabitChartWrapEl] = useState<HTMLDivElement | null>(null);
+  const [focusChartWidth, setFocusChartWidth] = useState(0);
+  const [habitChartWidth, setHabitChartWidth] = useState(0);
+  const chartHeight = 350;
 
   useLayoutEffect(() => {
-    const wrap = focusChartWrapRef.current;
-    if (!wrap) return;
+    if (!focusChartWrapEl) return;
 
     const update = () => {
-      const rect = wrap.getBoundingClientRect();
-      setFocusChartReady(rect.width > 0 && rect.height > 0);
+      const width = focusChartWrapEl.clientWidth;
+      setFocusChartWidth(width);
     };
 
     update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => update());
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, []);
+    const raf = requestAnimationFrame(update);
+    window.addEventListener('resize', update);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => update());
+      ro.observe(focusChartWrapEl);
+    }
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', update);
+      ro?.disconnect();
+    };
+  }, [focusChartWrapEl]);
 
   useLayoutEffect(() => {
-    const wrap = habitChartWrapRef.current;
-    if (!wrap) return;
+    if (!habitChartWrapEl) return;
 
     const update = () => {
-      const rect = wrap.getBoundingClientRect();
-      setHabitChartReady(rect.width > 0 && rect.height > 0);
+      const width = habitChartWrapEl.clientWidth;
+      setHabitChartWidth(width);
     };
 
     update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => update());
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, []);
+    const raf = requestAnimationFrame(update);
+    window.addEventListener('resize', update);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => update());
+      ro.observe(habitChartWrapEl);
+    }
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', update);
+      ro?.disconnect();
+    };
+  }, [habitChartWrapEl]);
   
   const [rangeType, setRangeType] = useState<'week' | 'month' | 'custom'>('week');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([
@@ -58,8 +77,30 @@ const Statistics: React.FC = () => {
 
   useEffect(() => {
     getDB().then((dbData) => {
-        setData(dbData);
-        setLoading(false);
+        // Migration Logic: If dailyStats is missing/empty but focusLogs has data
+        if ((!dbData.dailyStats || dbData.dailyStats.length === 0) && dbData.focusLogs && dbData.focusLogs.length > 0) {
+            console.log('Migrating focus logs to daily stats...');
+            const statsMap: {[date: string]: number} = {};
+            dbData.focusLogs.forEach(log => {
+                statsMap[log.date] = (statsMap[log.date] || 0) + log.duration;
+            });
+            
+            const newStats: DailyStat[] = Object.entries(statsMap).map(([date, duration]) => ({
+                date,
+                focusDuration: duration
+            }));
+            
+            // Optimistically update local state
+            const newData = { ...dbData, dailyStats: newStats };
+            setData(newData);
+            setLoading(false);
+            
+            // Persist
+            updateDB('dailyStats', newStats);
+        } else {
+            setData(dbData);
+            setLoading(false);
+        }
     });
   }, []);
 
@@ -87,6 +128,16 @@ const Statistics: React.FC = () => {
   const focusData = useMemo(() => {
     if (!data) return [];
     return datesInView.map(date => {
+      // Use dailyStats if available (persistent stats)
+      if (data.dailyStats && data.dailyStats.length > 0) {
+          const stat = data.dailyStats.find(s => s.date === date);
+          return {
+            date: dayjs(date).format('MM-DD'),
+            minutes: stat ? stat.focusDuration : 0
+          };
+      }
+
+      // Fallback to calculating from logs (should be handled by migration, but just in case)
       const logs = data.focusLogs.filter(l => l.date === date);
       const totalMinutes = logs.reduce((acc, cur) => acc + cur.duration, 0);
       return {
@@ -126,6 +177,17 @@ const Statistics: React.FC = () => {
   const totalFocusTimeInRange = useMemo(() => {
     if (!data) return 0;
     const [start, end] = dateRange;
+
+    // Use dailyStats if available
+    if (data.dailyStats && data.dailyStats.length > 0) {
+        return data.dailyStats
+            .filter(s => {
+                const d = dayjs(s.date);
+                return (d.isSame(start, 'day') || d.isAfter(start)) && (d.isSame(end, 'day') || d.isBefore(end));
+            })
+            .reduce((acc, cur) => acc + cur.focusDuration, 0);
+    }
+
     return data.focusLogs
         .filter(l => {
             const d = dayjs(l.date);
@@ -270,10 +332,9 @@ const Statistics: React.FC = () => {
       <Row gutter={[24, 24]}>
         <Col span={24} lg={12}>
           <Card title="专注时长趋势" style={cardStyle} styles={{ header: { borderBottom: '1px solid #f3f4f6' } }}>
-            <div ref={focusChartWrapRef} style={{ width: '100%', height: 350, marginTop: 10, minWidth: 0 }}>
-                {focusChartReady && (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={300} minHeight={200}>
-                  <BarChart data={focusData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+            <div ref={setFocusChartWrapEl} style={{ width: '100%', height: chartHeight, marginTop: 10, minWidth: 0 }}>
+                {focusChartWidth > 0 ? (
+                  <BarChart width={focusChartWidth} height={chartHeight} data={focusData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
                       <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
                       <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
@@ -284,7 +345,10 @@ const Statistics: React.FC = () => {
                       <Legend iconType="circle" />
                       <Bar dataKey="minutes" name="专注时长(分)" fill="#6366f1" radius={[4, 4, 0, 0]} barSize={30} />
                   </BarChart>
-                  </ResponsiveContainer>
+                ) : (
+                  <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Spin />
+                  </div>
                 )}
             </div>
           </Card>
@@ -292,24 +356,26 @@ const Statistics: React.FC = () => {
 
         <Col span={24} lg={12}>
           <Card title="习惯打卡完成率趋势" style={cardStyle} styles={{ header: { borderBottom: '1px solid #f3f4f6' } }}>
-             <div ref={habitChartWrapRef} style={{ width: '100%', height: 350, marginTop: 10, minWidth: 0 }}>
-              {habitChartReady && (
-                <ResponsiveContainer width="100%" height="100%" minWidth={300} minHeight={200}>
-                  <AreaChart data={habitData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="colorRate" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-                    <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
-                    <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
-                    <Legend iconType="circle" />
-                    <Area type="monotone" dataKey="rate" name="完成率(%)" stroke="#10b981" fillOpacity={1} fill="url(#colorRate)" strokeWidth={3} />
-                  </AreaChart>
-                </ResponsiveContainer>
+             <div ref={setHabitChartWrapEl} style={{ width: '100%', height: chartHeight, marginTop: 10, minWidth: 0 }}>
+              {habitChartWidth > 0 ? (
+                <AreaChart width={habitChartWidth} height={chartHeight} data={habitData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorRate" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
+                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
+                  <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
+                  <Legend iconType="circle" />
+                  <Area type="monotone" dataKey="rate" name="完成率(%)" stroke="#10b981" fillOpacity={1} fill="url(#colorRate)" strokeWidth={3} />
+                </AreaChart>
+              ) : (
+                <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Spin />
+                </div>
               )}
             </div>
           </Card>

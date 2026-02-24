@@ -235,6 +235,11 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                         )}
                     </Draggable>
                     ))}
+                    {(!tasksByGroup[col.id] || tasksByGroup[col.id].length === 0) && (
+                        <div style={{ textAlign: 'center', color: '#9ca3af', padding: '20px 0', fontSize: '14px' }}>
+                            暂无任务
+                        </div>
+                    )}
                     {provided.placeholder}
                 </div>
               </div>
@@ -262,6 +267,7 @@ const TaskTable: React.FC<TaskTableProps> = React.memo(({ tasks, columns, onTask
             rowKey="id" 
             pagination={{ pageSize: 20 }}
             sticky
+            locale={{ emptyText: '暂无任务' }}
         />
       </Card>
   );
@@ -885,8 +891,8 @@ const TaskManager: React.FC = () => {
                     onChange={e => setShowCompleted(e.target.value)}
                     buttonStyle="solid"
                 >
-                    <Radio.Button value={false}>仅显示未完成</Radio.Button>
-                    <Radio.Button value={true}>显示全部</Radio.Button>
+                    <Radio.Button value={false}>未完成</Radio.Button>
+                    <Radio.Button value={true}>全部</Radio.Button>
                 </Radio.Group>
             )}
 
@@ -895,13 +901,13 @@ const TaskManager: React.FC = () => {
                     value={kanbanGroupBy}
                     onChange={(val) => setKanbanGroupBy(val as 'status' | 'scene')}
                     options={[
-                        { label: '按状态', value: 'status', icon: <CheckCircleOutlined /> },
-                        { label: '按场景', value: 'scene', icon: <AppstoreOutlined /> },
+                        { label: '状态', value: 'status', icon: <CheckCircleOutlined /> },
+                        { label: '场景', value: 'scene', icon: <AppstoreOutlined /> },
                     ]}
                 />
             )}
             
-            <Dropdown dropdownRender={() => filterMenu} trigger={['click']} placement="bottomRight">
+            <Dropdown popupRender={() => filterMenu} trigger={['click']} placement="bottomRight">
                 <Button icon={<FilterOutlined />}>筛选 {(sceneFilter || quadrantFilter || statusFilter) && <Tag color="blue" style={{ marginLeft: 4 }}>!</Tag>}</Button>
             </Dropdown>
 

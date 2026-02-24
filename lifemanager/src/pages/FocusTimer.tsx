@@ -547,7 +547,20 @@ const FocusTimer: React.FC = () => {
           }
       }
 
+      // Update daily stats (accumulator for persistent statistics)
+      const dailyStats = dbData.dailyStats || [];
+      const todayStat = dailyStats.find(s => s.date === logDate);
+      let updatedDailyStats;
+      const durationToAdd = Math.max(1, duration);
+      
+      if (todayStat) {
+          updatedDailyStats = dailyStats.map(s => s.date === logDate ? { ...s, focusDuration: (s.focusDuration || 0) + durationToAdd } : s);
+      } else {
+          updatedDailyStats = [...dailyStats, { date: logDate, focusDuration: durationToAdd }];
+      }
+
       await updateDB('focusLogs', updatedLogs);
+      await updateDB('dailyStats', updatedDailyStats);
       if (selectedTaskId) {
           await updateDB('tasks', updatedTasks);
           setTasks(updatedTasks); // Update local state
