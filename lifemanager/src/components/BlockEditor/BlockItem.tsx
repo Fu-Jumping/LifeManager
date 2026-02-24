@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useLayoutEffect } from 'react';
 import type { Block, BlockType } from '../../utils/markdownUtils';
 
 interface BlockItemProps {
@@ -31,26 +31,29 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Set initial content and update if block.id changes (recycling component)
-  useEffect(() => {
-    if (contentRef.current && block.content !== contentRef.current.innerHTML) {
-      if (document.activeElement !== contentRef.current) {
-         contentRef.current.innerHTML = block.content;
-      }
-    }
-  }, [block.id, block.content]);
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (block.content === el.innerHTML) return;
 
-  // Handle focus
-  useEffect(() => {
-    if (isFocused && contentRef.current) {
-      contentRef.current.focus();
+    const isActive = document.activeElement === el;
+    const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
+
+    if (!isActive || isEmpty) {
+      el.innerHTML = block.content;
     }
-  }, [isFocused]);
+  }, [block.id, block.type, block.content]);
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+    // Only update content if it actually changed to avoid cursor jumping
+    // (React sometimes triggers onInput for other reasons)
     const newContent = e.currentTarget.innerHTML;
+    if (newContent !== block.content) {
+         updateBlock(block.id, { content: newContent });
+    }
+    
     const text = e.currentTarget.textContent || '';
     
-    // Markdown Shortcuts
     if (block.type === 'p') {
       // H1: "# "
       if (text.startsWith('# ') || text.startsWith('#\u00A0')) {
@@ -92,8 +95,6 @@ const BlockItem: React.FC<BlockItemProps> = ({
           return;
       }
     }
-    
-    updateBlock(block.id, { content: newContent });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -106,91 +107,50 @@ const BlockItem: React.FC<BlockItemProps> = ({
           return;
       }
 
-      // We need to split HTML content.
-      // Ideally we rely on the browser/contentEditable, but here we are managing blocks.
-      // Simple approach: Get text before caret and text after caret?
-      // No, we have HTML (bold tags).
-      // If selection is collapsed:
-      // We need to split the innerHTML.
-      // This is complex to do robustly without a library.
-      // Simplified:
-      // 1. Insert a temporary marker at caret.
-      // 2. Get innerHTML.
-      // 3. Split by marker.
-      // 4. Clean up marker.
-      
-      // Insert marker
       const range = selection.getRangeAt(0);
-      const marker = document.createElement('span');
-      marker.id = 'split-marker';
-      range.insertNode(marker);
       
-      const html = contentRef.current?.innerHTML || '';
-      const parts = html.split(`<span id="${marker.id}"></span>`);
-      // If split didn't work (e.g. self closing tag issue), try regex?
-      // Actually browser might normalize `<span id="split-marker"></span>` to something else or empty.
-      
-      // Let's try simpler:
-      // If we are at end, add empty block.
-      // If we are at start, add empty block before? Or move content to new block?
-      // Standard: Enter at start -> New empty block above, current block stays.
-      // Enter at end -> New empty block below.
-      // Enter in middle -> Split.
-      
-      // Let's just use the marker approach, it's usually fine for simple HTML.
-      // But we need to remove the marker node from DOM immediately so we don't mess up display if split fails.
-      // Actually, if we updateBlock, the component re-renders with new content.
-      
-      // Wait, inserting node modifies DOM. `handleInput` might trigger? No, input event not fired for programmatic change usually.
-      
-      if (parts.length === 2) {
-          const left = parts[0];
-          const right = parts[1];
-          // Remove marker from DOM to be clean
-          marker.remove();
-          
-          splitBlock(block.id, left, right);
-      } else {
-          // Fallback
-          marker.remove();
-          addBlock(block.id);
+      // Ensure we insert into the correct contentRef
+      if (!contentRef.current?.contains(range.startContainer)) {
+           // Fallback if selection is weirdly outside
+           addBlock(block.id);
+           return;
       }
+
+      // Robust Split Logic:
+      // Instead of relying on HTML splitting which is fragile with markers,
+      // let's try to leverage the DOM range deletion.
+      
+      // 1. Clone range to get the "right" part.
+      const rightRange = range.cloneRange();
+      rightRange.selectNodeContents(contentRef.current);
+      rightRange.setStart(range.endContainer, range.endOffset);
+      const rightFragment = rightRange.cloneContents();
+      
+      // Convert fragment to HTML string for the new block
+      const tempDiv = document.createElement('div');
+      tempDiv.appendChild(rightFragment);
+      const rightContent = tempDiv.innerHTML;
+      
+      // 2. Clone range to get the "left" part (or just delete right part from current?)
+      // It's safer to extract left part similarly to avoid mutating DOM before state update?
+      // Actually, if we update state, React will re-render.
+      // So we just need to know what the strings SHOULD be.
+      
+      const leftRange = range.cloneRange();
+      leftRange.selectNodeContents(contentRef.current);
+      leftRange.setEnd(range.startContainer, range.startOffset);
+      const leftFragment = leftRange.cloneContents();
+      
+      const tempDivLeft = document.createElement('div');
+      tempDivLeft.appendChild(leftFragment);
+      const leftContent = tempDivLeft.innerHTML;
+
+      splitBlock(block.id, leftContent, rightContent);
       
     } else if (e.key === 'Backspace') {
       const selection = window.getSelection();
       // Check if cursor is at start
       if (selection && selection.rangeCount > 0 && selection.isCollapsed) {
-          // Robust check for "at start":
-          // If caret offset is 0 and we are in the first text node...
-          // Or simpler: range.startOffset === 0 && range.startContainer === contentRef.current (or first child)
-          // But with bold tags, it's tricky.
-          // Let's assume if textContent is empty, remove.
-          // If not empty, we need to know if we are at the visual start.
-          // We can try to move backward. If we can't, we are at start.
-          
-          // Actually, let's stick to the user requirement: "修复输入或删除字符时光标自动跳转到行首的问题"
-          // That was likely due to full re-renders.
-          // Here we are handling merging.
-          
-          // If block is empty, remove it (already handled).
-          // If block is not empty, and we are at start, merge with previous.
-          
-          // How to detect "At start"?
-          // range.getClientRects()?
-          // Or selection.anchorOffset === 0?
-          // If we are inside a <b> tag at start: <b>|Text</b>. anchorNode is text node inside b. offset 0.
-          // We need to check if all previous siblings are empty/non-existent.
-          
-          // Simplified check:
-          // If cursor is at beginning of the block content...
-          // We can use `range.setStartBefore(contentRef.current!)` and check `range.toString()` is empty?
-          // No, that's complex.
-          
-          // Let's keep the existing "Remove if empty" logic for now.
-          // Implementing full merge on backspace is high risk for "cursor jumping" bugs if not perfect.
-          // The user asked to fix "cursor jumping to start on input". That is fixed by `useEffect` check.
-          // The user also asked "fix inline newline". That is fixed by `Enter` split logic above.
-          
           if (!contentRef.current?.textContent && block.type !== 'image') {
             e.preventDefault();
             removeBlock(block.id);
@@ -199,14 +159,13 @@ const BlockItem: React.FC<BlockItemProps> = ({
             removeBlock(block.id);
           } else {
               // If we are at start of non-empty block, merge?
-              // Let's try:
               const range = selection.getRangeAt(0);
               // Check if we are at the start of the contentEditable
-              // Create a range from start of contentEditable to current caret
               const preCaretRange = range.cloneRange();
               if (contentRef.current) {
                   preCaretRange.selectNodeContents(contentRef.current);
                   preCaretRange.setEnd(range.endContainer, range.endOffset);
+                  // Check if text length is 0 (ignore invisible HTML tags if any, but usually at start means start)
                   if (preCaretRange.toString().length === 0) {
                       // We are at start!
                       e.preventDefault();
@@ -240,12 +199,15 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0 && contentRef.current) {
           const range = selection.getRangeAt(0);
-          const rect = range.getBoundingClientRect();
           const contentRect = contentRef.current.getBoundingClientRect();
-          // If caret is within first line height (approx 24px or 1.5em)
-          if (rect.top - contentRect.top < 30) { // 30px buffer
-               e.preventDefault();
-               focusPrevious(block.id);
+          try {
+            const rect = (range as any).getBoundingClientRect?.();
+            if (rect && rect.top - contentRect.top < 30) {
+              e.preventDefault();
+              focusPrevious(block.id);
+            }
+          } catch {
+            // In test environments, skip heuristic
           }
       }
     } else if (e.key === 'ArrowDown') {
@@ -253,11 +215,15 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0 && contentRef.current) {
           const range = selection.getRangeAt(0);
-          const rect = range.getBoundingClientRect();
           const contentRect = contentRef.current.getBoundingClientRect();
-          if (contentRect.bottom - rect.bottom < 30) {
-               e.preventDefault();
-               focusNext(block.id);
+          try {
+            const rect = (range as any).getBoundingClientRect?.();
+            if (rect && contentRect.bottom - rect.bottom < 30) {
+              e.preventDefault();
+              focusNext(block.id);
+            }
+          } catch {
+            // Skip in non-browser
           }
       }
     }
@@ -278,6 +244,8 @@ const BlockItem: React.FC<BlockItemProps> = ({
             ref={contentRef} 
             contentEditable 
             onKeyDown={handleKeyDown} 
+            data-block-id={block.id}
+            onFocus={() => focusBlock(block.id)}
             style={{ width: 1, height: 1, opacity: 0, position: 'absolute' }} 
         />
       </div>
@@ -302,7 +270,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
     onKeyDown: handleKeyDown,
     suppressContentEditableWarning: true,
     'data-placeholder': getPlaceholder(),
-    onClick: () => focusBlock(block.id),
+    'data-block-id': block.id,
+    onFocus: () => focusBlock(block.id),
+    spellCheck: false,
     // dangerouslySetInnerHTML removed to prevent cursor jumping
   };
 

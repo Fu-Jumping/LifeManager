@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import BlockEditor from './BlockEditor/BlockEditor';
 
 interface MarkdownEditorProps {
@@ -7,6 +7,7 @@ interface MarkdownEditorProps {
   height?: number | string;
   preview?: 'live' | 'edit' | 'preview';
   placeholder?: string;
+  focusToEndOnContainerClick?: boolean;
 }
 
 const MarkdownEditor: React.FC<MarkdownEditorProps> = ({ 
@@ -14,22 +15,66 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onChange, 
   height = 400,
   preview = 'live',
-  placeholder 
+  placeholder,
+  focusToEndOnContainerClick = false
 }) => {
   // If preview is 'preview', we set readOnly to true
   // Note: 'live' and 'edit' both mean editable in our WYSIWYG editor
   const readOnly = preview === 'preview';
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const handleChange = (newValue: string) => {
     onChange(newValue);
   };
 
+  const handleMouseDownCapture = (e: React.MouseEvent) => {
+    // Logic removed to allow default cursor behavior
+    // The BlockEditor component now handles click-to-focus at the bottom area properly
+  };
+
+  // Auto-resize logic for 'edit' mode (used in task modals)
+  useEffect(() => {
+    if (preview === 'edit' && containerRef.current) {
+        // Find the editable div inside BlockEditor
+        const editableDiv = containerRef.current.querySelector('.ProseMirror') as HTMLElement;
+        if (editableDiv) {
+            // Initial style
+            editableDiv.style.minHeight = '24px'; // 1 line approx
+            editableDiv.style.maxHeight = '144px'; // 6 lines approx (24 * 6)
+            editableDiv.style.overflowY = 'auto';
+        }
+    }
+  }, [preview, value]); // Re-run when value changes to check height
+
+  const containerStyle: React.CSSProperties = {
+      height: typeof height === 'number' ? `${height}px` : height,
+  };
+
+  // Special handling for 'edit' mode (Task Description) to support auto-growth
+  if (preview === 'edit') {
+      containerStyle.height = 'auto';
+      containerStyle.minHeight = '40px'; // Give some space for toolbar + 1 line
+      containerStyle.maxHeight = '200px'; // Limit total height
+      containerStyle.overflowY = 'auto';
+  }
+
   return (
     <div 
+      ref={containerRef}
       className="markdown-editor-container" 
       data-color-mode="light"
-      style={{ height: typeof height === 'number' ? `${height}px` : height }}
+      style={containerStyle}
+      onMouseDownCapture={handleMouseDownCapture}
     >
+      <style>
+        {`
+          .markdown-editor-container input, 
+          .markdown-editor-container textarea, 
+          .markdown-editor-container [contenteditable] {
+            spellcheck: false;
+          }
+        `}
+      </style>
       <BlockEditor
         value={value || ''}
         onChange={handleChange}

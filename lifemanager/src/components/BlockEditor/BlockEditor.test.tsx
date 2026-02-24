@@ -111,4 +111,64 @@ describe('BlockEditor Interaction', () => {
     // So onChange should contain ![Image](url)
     expect(onChange).toHaveBeenCalledWith(expect.stringContaining('![Image](http://example.com/image.png)'));
   });
+
+  it('keeps text when toggling P -> UL via toolbar', async () => {
+    const onChange = vi.fn();
+    render(<BlockEditor value="列表内容" onChange={onChange} />);
+
+    const text = screen.getByText('列表内容');
+    fireEvent.click(text);
+
+    const ulBtn = screen.getByRole('button', { name: /bullet-list/i });
+    fireEvent.click(ulBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('列表内容')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps text when toggling UL -> P via toolbar', async () => {
+    const onChange = vi.fn();
+    render(<BlockEditor value="- 列表内容" onChange={onChange} />);
+
+    const text = screen.getByText('列表内容');
+    fireEvent.click(text);
+
+    const pBtn = screen.getByRole('button', { name: /normal-text/i });
+    fireEvent.click(pBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('列表内容')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps text when toggling P -> OL via toolbar', async () => {
+    const onChange = vi.fn();
+    render(<BlockEditor value="编号内容" onChange={onChange} />);
+
+    const text = screen.getByText('编号内容');
+    fireEvent.click(text);
+
+    const olBtn = screen.getByRole('button', { name: /ordered-list/i });
+    fireEvent.click(olBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('编号内容')).toBeInTheDocument();
+    });
+  });
+
+  it('keeps text when toggling OL -> P via toolbar', async () => {
+    const onChange = vi.fn();
+    render(<BlockEditor value="1. 编号内容" onChange={onChange} />);
+
+    const text = screen.getByText('编号内容');
+    fireEvent.click(text);
+
+    const pBtn = screen.getByRole('button', { name: /normal-text/i });
+    fireEvent.click(pBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('编号内容')).toBeInTheDocument();
+    });
+  });
 });

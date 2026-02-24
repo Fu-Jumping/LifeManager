@@ -32,6 +32,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<FontSizeOutlined />} 
           onClick={() => onToggleType('p')} 
+          aria-label="normal-text"
           type={currentType === 'p' ? 'primary' : 'text'}
         />
       </Tooltip>
@@ -39,6 +40,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<BoldOutlined />} 
           onClick={onToggleBold} 
+          aria-label="bold"
           type="text" 
         />
       </Tooltip>
@@ -70,6 +72,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<UnorderedListOutlined />} 
           onClick={() => onToggleType('ul')} 
+          aria-label="bullet-list"
           type={currentType === 'ul' ? 'primary' : 'text'}
         />
       </Tooltip>
@@ -77,6 +80,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<OrderedListOutlined />} 
           onClick={() => onToggleType('ol')} 
+          aria-label="ordered-list"
           type={currentType === 'ol' ? 'primary' : 'text'}
         />
       </Tooltip>
@@ -84,6 +88,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<CheckSquareOutlined />} 
           onClick={() => onToggleType('checkbox')} 
+          aria-label="checkbox"
           type={currentType === 'checkbox' ? 'primary' : 'text'}
         />
       </Tooltip>
@@ -94,6 +99,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         <Button 
           icon={<FileImageOutlined />} 
           onClick={onAddImage} 
+          aria-label="image"
           onMouseDown={(e) => e.preventDefault()} // Prevent focus loss
           type="text"
         />

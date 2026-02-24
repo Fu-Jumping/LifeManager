@@ -1,3 +1,4 @@
+/// <reference types="vitest" />
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron'
@@ -23,6 +24,7 @@ export default defineConfig({
     ]),
     renderer(),
   ],
+  // @ts-expect-error test config is not typed in vite
   test: {
     environment: 'jsdom',
     globals: true,

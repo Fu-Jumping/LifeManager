@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
-import { Layout, Menu, ConfigProvider, Avatar, Typography, Space } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, message } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
   ClockCircleOutlined,
   BarChartOutlined,
   UserOutlined,
+  ThunderboltOutlined,
+  HourglassOutlined,
 } from '@ant-design/icons';
 import DailySummary from './pages/DailySummary';
 import TaskManager from './pages/TaskManager';
 import FocusTimer from './pages/FocusTimer';
 import Statistics from './pages/Statistics';
+import HabitTracker from './pages/HabitTracker';
+import CountdownTimer from './pages/CountdownTimer';
 import { themeConfig } from './theme';
 import './index.css';
+import { checkRecurringTasks } from './services/taskScheduler';
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -38,6 +43,18 @@ const items: MenuItem[] = [
     component: <TaskManager />,
   },
   {
+    key: '5',
+    icon: <ThunderboltOutlined />,
+    label: '习惯打卡',
+    component: <HabitTracker />,
+  },
+  {
+    key: '6',
+    icon: <HourglassOutlined />,
+    label: '未来倒计时',
+    component: <CountdownTimer />,
+  },
+  {
     key: '3',
     icon: <ClockCircleOutlined />,
     label: '专注时钟',
@@ -53,7 +70,34 @@ const items: MenuItem[] = [
 
 const App: React.FC = () => {
   const [currentKey, setCurrentKey] = useState('1');
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    const saved = localStorage.getItem('sidebarCollapsed');
+    return saved === null ? true : saved === 'true'; // Default to true (collapsed)
+  });
+
+  useEffect(() => {
+    checkRecurringTasks().catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    if (!api?.onZoomChanged) return;
+    const dispose = api.onZoomChanged(({ percent }) => {
+      message.open({
+        key: 'zoom-percent',
+        content: `缩放：${percent}%`,
+        duration: 0.8,
+      });
+    });
+    return () => {
+      if (typeof dispose === 'function') dispose();
+    };
+  }, []);
+
+  const handleCollapse = (value: boolean) => {
+      setCollapsed(value);
+      localStorage.setItem('sidebarCollapsed', String(value));
+  };
 
   const renderContent = () => {
     switch (currentKey) {
@@ -65,6 +109,10 @@ const App: React.FC = () => {
             return <FocusTimer />;
         case '4':
             return <Statistics />;
+        case '5':
+            return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
+        case '6':
+            return <CountdownTimer />;
         default:
             return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
     }
@@ -78,7 +126,7 @@ const App: React.FC = () => {
         <Sider
           collapsible
           collapsed={collapsed}
-          onCollapse={(value) => setCollapsed(value)}
+          onCollapse={handleCollapse}
           width={260}
           style={{
             boxShadow: '4px 0 15px rgba(0,0,0,0.05)',
@@ -168,7 +216,7 @@ const App: React.FC = () => {
           </div>
         </Sider>
         
-        <Layout style={{ background: '#f3f4f6' }}>
+        <Layout style={{ background: '#f3f4f6', minHeight: 0 }}>
           <Header style={{ 
               padding: '0 32px', 
               background: 'transparent', 
@@ -189,14 +237,20 @@ const App: React.FC = () => {
           
           <Content style={{ 
               margin: '0 32px 32px', 
-              overflow: 'hidden',
               display: 'flex',
-              flexDirection: 'column'
+              flexDirection: 'column',
+              flex: 1,
+              minHeight: 0,
+              overflow: 'visible'
           }}>
             <div style={{
                 flex: 1,
                 overflowY: 'auto',
-                paddingRight: 8
+                overflowX: 'hidden',
+                paddingRight: 8,
+                paddingTop: 12,
+                paddingBottom: 12,
+                minHeight: 0
             }}>
                 {renderContent()}
             </div>

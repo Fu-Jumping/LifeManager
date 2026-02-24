@@ -1,0 +1,279 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Modal, Form, Input, Select, DatePicker, message, Button, Popconfirm, Space, Tag } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { v4 as uuidv4 } from 'uuid';
+import { getDB, updateDB } from '../services/db';
+import type { Task, TaskStatus, TaskScene, TaskQuadrant } from '../types';
+import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import TaskDatePicker from './TaskDatePicker';
+import MarkdownEditor from './MarkdownEditor';
+
+const { Option } = Select;
+const { TextArea } = Input;
+const { RangePicker } = DatePicker;
+
+interface TaskEditModalProps {
+  visible: boolean;
+  onCancel: () => void;
+  onSuccess: () => void;
+  task?: Task | null; // If provided, edit mode
+  initialDate?: string; // Optional default date for new tasks
+}
+
+const TaskEditModal: React.FC<TaskEditModalProps> = ({ 
+  visible, 
+  onCancel, 
+  onSuccess, 
+  task,
+  initialDate 
+}) => {
+  const [form] = Form.useForm();
+  const [isSaving, setIsSaving] = useState(false);
+  const [description, setDescription] = useState('');
+
+  // Reset form when opening
+  useEffect(() => {
+    if (visible) {
+      if (task) {
+        // Edit Mode
+        setDescription(task.description || '');
+        form.setFieldsValue({
+          ...task,
+          timeRange: task.startTime && task.endTime ? [
+            dayjs(task.startTime, 'HH:mm'),
+            dayjs(task.endTime, 'HH:mm')
+          ] : undefined,
+          dateConfig: {
+              dateMode: task.dateMode || 'single',
+              startDate: task.startDate || task.planDate,
+              endDate: task.endDate,
+              recurringRule: task.recurringRule
+          }
+        });
+      } else {
+        // Create Mode
+        form.resetFields();
+        setDescription('');
+        form.setFieldsValue({ 
+            color: '#1677ff',
+            status: 'todo',
+            quadrant: 'q2',
+            dateConfig: {
+                dateMode: 'single',
+                startDate: initialDate || dayjs().format('YYYY-MM-DD')
+            }
+        });
+      }
+    }
+  }, [visible, task, initialDate, form]);
+
+  const handleOk = async () => {
+    try {
+      setIsSaving(true);
+      const values = await form.validateFields();
+      
+      let startTime: string | undefined;
+      let endTime: string | undefined;
+      
+      if (values.timeRange) {
+          startTime = values.timeRange[0].format('HH:mm');
+          endTime = values.timeRange[1].format('HH:mm');
+      }
+      
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { timeRange, dateConfig, ...restValues } = values;
+
+      // Map dateConfig to task fields
+      const dateProps: Partial<Task> = {};
+      if (dateConfig) {
+          dateProps.dateMode = dateConfig.dateMode;
+          dateProps.startDate = dateConfig.startDate;
+          dateProps.endDate = dateConfig.endDate;
+          dateProps.recurringRule = dateConfig.recurringRule;
+          
+          if (dateConfig.dateMode === 'single') {
+              dateProps.planDate = dateConfig.startDate;
+          } else {
+              dateProps.planDate = dateConfig.startDate;
+          }
+      }
+
+      const taskData = {
+        ...restValues,
+        description: description,
+        startTime,
+        endTime,
+        ...dateProps
+      };
+
+      const dbData = await getDB();
+      let newTasks = [...dbData.tasks];
+
+      if (task) {
+        // Update
+        newTasks = newTasks.map(t => {
+            if (t.id === task.id) {
+                return {
+                    ...t,
+                    ...taskData,
+                    updatedAt: new Date().toISOString()
+                };
+            }
+            return t;
+        });
+      } else {
+        // Create
+        const newTask: Task = {
+          id: uuidv4(),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          ...taskData,
+        };
+        newTasks.push(newTask);
+      }
+
+      await updateDB('tasks', newTasks);
+      message.success(task ? '任务更新成功' : '任务创建成功');
+      onSuccess();
+    } catch (error) {
+      console.error('Operation failed:', error);
+      message.error('操作失败，请重试');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+      if (!task) return;
+      try {
+          setIsSaving(true);
+          const dbData = await getDB();
+          // Soft delete
+          const newTasks = dbData.tasks.map(t => 
+              t.id === task.id 
+                  ? { ...t, deletedAt: new Date().toISOString() } 
+                  : t
+          );
+          await updateDB('tasks', newTasks);
+          message.success('任务已移至回收站');
+          onSuccess(); // Close and refresh
+      } catch (error) {
+          console.error('Delete failed:', error);
+          message.error('删除失败');
+      } finally {
+          setIsSaving(false);
+      }
+  };
+
+  const PRESET_COLORS = [
+    { color: '#1677ff', name: '晴空蓝' },
+    { color: '#52c41a', name: '青草绿' },
+    { color: '#faad14', name: '琥珀黄' },
+    { color: '#f5222d', name: '火焰红' },
+    { color: '#722ed1', name: '罗兰紫' },
+    { color: '#eb2f96', name: '蔷薇粉' },
+    { color: '#13c2c2', name: '碧海青' },
+    { color: '#fa8c16', name: '落日橙' },
+  ];
+
+  return (
+    <Modal
+      title={task ? "编辑任务" : "新建任务"}
+      open={visible}
+      onOk={handleOk}
+      onCancel={onCancel}
+      width={700}
+      confirmLoading={isSaving}
+      footer={[
+          task && (
+              <Popconfirm
+                  key="delete"
+                  title="确定要删除此任务吗？"
+                  description="任务将被移至回收站，可在7天内恢复。"
+                  onConfirm={handleDelete}
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+              >
+                  <Button danger icon={<DeleteOutlined />} style={{ float: 'left' }}>删除</Button>
+              </Popconfirm>
+          ),
+          <Button key="cancel" onClick={onCancel}>取消</Button>,
+          <Button key="submit" type="primary" loading={isSaving} onClick={handleOk}>
+              确定
+          </Button>
+      ].filter(Boolean)}
+    >
+      <Form form={form} layout="vertical">
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+            <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
+                <Input placeholder="请输入任务名称" />
+            </Form.Item>
+            <Form.Item name="color" label="颜色">
+                <Select style={{ width: 120 }} popupMatchSelectWidth={false}>
+                    {PRESET_COLORS.map(({ color, name }) => (
+                        <Option key={color} value={color}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div style={{ width: 16, height: 16, borderRadius: 4, background: color }} />
+                                {name}
+                            </div>
+                        </Option>
+                    ))}
+                </Select>
+            </Form.Item>
+        </div>
+
+        <div style={{ display: 'flex', gap: 16 }}>
+            <Form.Item name="status" label="任务状态" style={{ flex: 1 }}>
+                <Select>
+                    {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
+                        <Option key={key} value={key}>{emoji} {label}</Option>
+                    ))}
+                </Select>
+            </Form.Item>
+            <Form.Item name="quadrant" label="四象限" style={{ flex: 1 }}>
+                <Select>
+                    {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color }]) => (
+                        <Option key={key} value={key}>
+                            <Tag color={color}>{emoji} {label}</Tag>
+                        </Option>
+                    ))}
+                </Select>
+            </Form.Item>
+            <Form.Item name="scene" label="场景" style={{ flex: 1 }}>
+                <Select allowClear>
+                    {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
+                        <Option key={key} value={key}>
+                            <Tag color={color}>{emoji} {label}</Tag>
+                        </Option>
+                    ))}
+                </Select>
+            </Form.Item>
+        </div>
+
+        <Form.Item name="dateConfig" label="日期设置">
+            <TaskDatePicker />
+        </Form.Item>
+
+        <Form.Item name="timeRange" label="时间安排">
+            <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} />
+        </Form.Item>
+
+        <Form.Item label="任务描述">
+            <MarkdownEditor
+                value={description}
+                onChange={(val) => setDescription(val || '')}
+                preview="edit"
+                height="auto"
+            />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+};
+
+export default TaskEditModal;

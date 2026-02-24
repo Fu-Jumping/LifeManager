@@ -1,6 +1,8 @@
 // src/services/db.ts
 import type { DBData } from '../types';
 
+export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
+
 export const getDB = async (): Promise<DBData> => {
   if (window.electronAPI) {
     return await window.electronAPI.dbRead();
@@ -10,8 +12,9 @@ export const getDB = async (): Promise<DBData> => {
   return {
     tasks: [],
     habits: [],
-    habitLogs: {},
+    habitRecords: [],
     focusLogs: [],
+    countdowns: [],
     journals: {},
   };
 };
@@ -19,13 +22,17 @@ export const getDB = async (): Promise<DBData> => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
   if (window.electronAPI) {
-    return await window.electronAPI.dbUpdate(key, value);
+    const result = await window.electronAPI.dbUpdate(key, value);
+    window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
+    return result;
   }
+  window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
   return {
     tasks: [],
     habits: [],
-    habitLogs: {},
+    habitRecords: [],
     focusLogs: [],
+    countdowns: [],
     journals: {},
   };
 };

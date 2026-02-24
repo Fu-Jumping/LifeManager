@@ -12,6 +12,7 @@ vi.mock('../services/focusService', () => ({
 }));
 
 vi.mock('../services/db', () => ({
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
   getDB: vi.fn(),
   updateDB: vi.fn(),
 }));

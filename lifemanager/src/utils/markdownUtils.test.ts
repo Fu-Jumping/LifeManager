@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseMarkdown, serializeMarkdown, Block } from './markdownUtils';
+import { parseMarkdown, serializeMarkdown, type Block } from './markdownUtils';
 
 describe('markdownUtils', () => {
   describe('parseMarkdown', () => {

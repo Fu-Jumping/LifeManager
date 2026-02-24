@@ -1,41 +1,114 @@
 // src/types/index.ts
 
+import type { TaskScene, TaskQuadrant, TaskStatus } from '../utils/constants';
+
+export type { TaskScene, TaskQuadrant, TaskStatus };
 export type TaskType = 'study' | 'life' | 'habit';
-export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type DateMode = 'single' | 'range' | 'recurring';
 
 export interface Task {
   id: string;
   title: string;
   description?: string; // Markdown supported
-  type: TaskType;
+  
   status: TaskStatus;
-  dueDate: string; // YYYY-MM-DD
-  isDailyPlan: boolean;
+  scene?: TaskScene;
+  quadrant?: TaskQuadrant;
+  
+  // 规划日期 (Deprecated: Use startDate instead for new logic, but kept for compatibility)
+  // - 有值且为今天 -> 今日行动
+  // - 有值且为明天 -> 明日预设
+  // - 无值 -> 任务池
   planDate?: string;
+  
+  // New Date Fields
+  dateMode?: DateMode; // Default 'single'
+  startDate?: string; // YYYY-MM-DD (Replaces planDate concept)
+  endDate?: string;   // YYYY-MM-DD (For range mode)
+  
+  recurringRule?: {
+    frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
+    interval: number; // e.g. Every 2 weeks
+    byDay?: number[]; // e.g. [1, 3, 5] (Mon, Wed, Fri)
+    until?: string;   // End date
+  };
+  
+  parentTaskId?: string; // For generated instances of recurring tasks
+
+  // 标记是否为每日精选/重要任务
+  isDailyPlan: boolean;
+  
+  // 时间管理
+  estimatedTime?: number;       // 预估时间 (分钟)
+  timeSpent: number;            // 已投入时间 (自动累计，毫秒或分钟)
+  
+  startTime?: string;           // 计划开始时间 HH:mm
+  endTime?: string;             // 计划结束时间 HH:mm
+  
   createdAt: string;
+  updatedAt: string;
+  
+  // Visuals
+  color?: string; // Hex color code
+  
+  // Deletion
+  deletedAt?: string; // ISO string if soft deleted
 }
+
+export type HabitType = 'boolean' | 'count' | 'time';
+export type HabitFrequency = 'daily' | 'weekly' | 'monthly' | 'custom';
 
 export interface Habit {
   id: string;
-  name: string;
-  targetValue: number;
+  title: string;
+  type: HabitType;
+  goal: number;
   unit: string;
+  
+  frequency: {
+    type: HabitFrequency;
+    days?: number[]; // 1-7 for weekly, 1-31 for monthly
+    interval?: number; // Every X days
+  };
+  
+  timeOfDay?: 'morning' | 'afternoon' | 'evening' | 'any';
   icon?: string;
+  color?: string;
+  archived: boolean;
+  createdAt: string;
 }
 
-export interface HabitLog {
-  [habitId: string]: number;
+export interface HabitRecord {
+  id: string;
+  habitId: string;
+  date: string; // YYYY-MM-DD
+  value: number;
+  completed: boolean;
+  note?: string;
 }
 
 export interface FocusLog {
   id: string;
+  taskId?: string;              // 核心关联：指向具体的 Task ID
   date: string; // YYYY-MM-DD
   startTime: string; // HH:mm
   endTime: string; // HH:mm
   duration: number; // minutes
+  
+  // 兼容性保留，用于非任务类的临时专注
   tag: string;
   content?: string; // Markdown supported
-  isConcurrent?: boolean; // Whether this task overlaps with others (allowed by user)
+  
+  isConcurrent?: boolean; // Allow time overlap
+}
+
+export interface Countdown {
+  id: string;
+  title: string;
+  targetDate: string; // YYYY-MM-DD HH:mm:ss
+  category: string;
+  color?: string;
+  createdAt: string;
 }
 
 export interface DailyJournal {
@@ -47,7 +120,8 @@ export interface DailyJournal {
 export interface DBData {
   tasks: Task[];
   habits: Habit[];
-  habitLogs: { [date: string]: HabitLog };
+  habitRecords: HabitRecord[]; // Changed from habitLogs map
   focusLogs: FocusLog[];
+  countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
 }

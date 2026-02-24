@@ -121,7 +121,6 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         duration,
         tag: values.tag,
         content: manualContent,
-        isConcurrent: values.isConcurrent
       });
 
       message.success('学习记录补录成功！');
@@ -148,7 +147,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       confirmLoading={confirmLoading}
       onCancel={onCancel}
       width={800}
-      destroyOnClose
+      destroyOnHidden={true}
     >
       <Form form={manualForm} layout="vertical" initialValues={{ date: dayjs(), duration: 30, tag: '自主学习' }} onValuesChange={onValuesChange}>
         <div style={{ display: 'flex', gap: 16 }}>
@@ -204,7 +203,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           </Form.Item>
         </div>
         <Form.Item name="isConcurrent" valuePropName="checked">
-            <Checkbox>与已有记录同时进行</Checkbox>
+          <Checkbox>允许时间重叠</Checkbox>
         </Form.Item>
         <Form.Item label="学习内容/笔记 (Markdown)">
           <MarkdownEditor 

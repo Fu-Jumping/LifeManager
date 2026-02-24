@@ -1,14 +1,19 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Card, Col, Row, Typography, Checkbox, Progress, Button, List, message, Statistic, Divider, Tag, Empty, Space } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined } from '@ant-design/icons';
+import { Card, Col, Row, Typography, Checkbox, Progress, Button, message, Statistic, Divider, Tag, Empty, Space, Modal } from 'antd';
+import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import html2canvas from 'html2canvas';
 import { v4 as uuidv4 } from 'uuid';
-import { getDB, updateDB } from '../services/db';
-import type { DBData, DailyJournal, Habit, Task } from '../types';
+import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
+import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
+import DailySummaryExport from '../components/DailySummaryExport';
+import TaskEditModal from '../components/TaskEditModal';
+import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
+import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 
 dayjs.locale('zh-cn');
 
@@ -27,11 +32,56 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
+  const exportRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef<DBData | null>(null);
   const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProcessingRef = useRef(false);
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
+  const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
+  
+  // Task Edit Modal
+  const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+
+  // Focus Detail Modal
+  const [selectedFocusLog, setSelectedFocusLog] = useState<FocusLog | null>(null);
+  const [isFocusDetailVisible, setIsFocusDetailVisible] = useState(false);
+
+  // Template States
+  const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
+  const [templateContent, setTemplateContent] = useState('');
+  
+  const [editorToolbarCollapsed, setEditorToolbarCollapsed] = useState(() => {
+    const saved = localStorage.getItem('editorToolbarCollapsed');
+    return saved === 'true';
+  });
+
+  useEffect(() => {
+      // Load template on mount
+      const savedTemplate = localStorage.getItem('dailyJournalTemplate') || '';
+      setTemplateContent(savedTemplate);
+  }, []);
+
+  const handleSaveTemplate = () => {
+      localStorage.setItem('dailyJournalTemplate', templateContent);
+      setIsTemplateModalVisible(false);
+      message.success('模板已保存');
+  };
+
+  const handleClearContent = () => {
+      Modal.confirm({
+          title: '确定清空今日记录？',
+          content: '此操作将清除当前输入的所有内容。',
+          onOk: () => handleLifeLogChange(''),
+      });
+  };
+
+  const toggleEditorToolbar = () => {
+    const newValue = !editorToolbarCollapsed;
+    setEditorToolbarCollapsed(newValue);
+    localStorage.setItem('editorToolbarCollapsed', String(newValue));
+  };
 
   const fetchData = React.useCallback(async () => {
     try {
@@ -57,12 +107,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             const newTasks: Task[] = lines.map(line => ({
                 id: uuidv4(),
                 title: line,
-                type: 'life', // Default type
                 status: 'todo',
-                dueDate: today,
                 isDailyPlan: true,
                 planDate: today,
-                createdAt: new Date().toISOString()
+                timeSpent: 0,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
             }));
 
             updatedData.tasks = [...updatedData.tasks, ...newTasks];
@@ -70,9 +120,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             message.info(`已将昨日计划的 ${newTasks.length} 项内容转为今日待办任务`);
         }
 
+        const template = localStorage.getItem('dailyJournalTemplate') || '';
         const newJournal: DailyJournal = {
           date: today,
-          lifeLog: '',
+          lifeLog: template,
           tomorrowPlan: '',
         };
         updatedData.journals = { ...updatedData.journals, [today]: newJournal };
@@ -80,14 +131,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       }
 
       // 2. Initialize today's habit log if not exists
-      if (!updatedData.habitLogs[today]) {
-         updatedData.habitLogs = { ...updatedData.habitLogs, [today]: {} };
-         needsUpdate = true;
-      }
-
+      // No need to initialize habitRecords as it is a flat list
+      
       if (needsUpdate) {
          if (!dbData.journals[today]) await updateDB('journals', updatedData.journals);
-         if (!dbData.habitLogs[today]) await updateDB('habitLogs', updatedData.habitLogs);
       }
 
       setData(updatedData);
@@ -103,6 +150,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
+      }
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
+  }, []);
 
   useEffect(() => {
     dataRef.current = data;
@@ -160,51 +220,35 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     scheduleJournalsUpdate(updatedJournals);
   };
 
-  const handleTomorrowPlanChange = (val: string) => {
-    const currentData = dataRef.current;
-    if (!currentData) return;
-    const updatedJournals = {
-      ...currentData.journals,
-      [today]: { ...currentData.journals[today], tomorrowPlan: val }
-    };
-    const nextData = { ...currentData, journals: updatedJournals };
-    dataRef.current = nextData;
-    setData(nextData);
-    scheduleJournalsUpdate(updatedJournals);
-  };
-
-  const handleHabitCheck = async (habitId: string) => {
-    if (!data) return;
-    const currentVal = data.habitLogs[today]?.[habitId] || 0;
-    const habit = data.habits.find(h => h.id === habitId);
-    if (!habit) return;
-
-    // Simple toggle logic for demo: 0 -> target -> 0
-    const newVal = currentVal >= habit.targetValue ? 0 : habit.targetValue;
-
-    const updatedHabitLogs = {
-        ...data.habitLogs,
-        [today]: { ...data.habitLogs[today], [habitId]: newVal }
-    };
-
-    setData({ ...data, habitLogs: updatedHabitLogs });
-    await updateDB('habitLogs', updatedHabitLogs);
-  };
-
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
-    if (!data) return;
-    const updatedTasks = data.tasks.map(t =>
-      t.id === taskId ? { ...t, status: checked ? 'done' : 'todo' } : t
+    const dbData = await getDB();
+    const latestTasks = dbData.tasks || [];
+    const latestTask = latestTasks.find(t => t.id === taskId);
+
+    if (!latestTask || latestTask.deletedAt) {
+      setData((prev) => (prev ? { ...prev, tasks: latestTasks } : prev));
+      if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: latestTasks };
+      return;
+    }
+
+    const updatedTasks = latestTasks.map(t =>
+      t.id === taskId ? { ...t, status: checked ? 'completed' : 'todo' } : t
     );
-    // @ts-expect-error We know data is not null here, but TypeScript might need help
-    setData({ ...data, tasks: updatedTasks });
+    setData((prev) => (prev ? { ...prev, tasks: updatedTasks } : prev));
+    if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: updatedTasks };
     await updateDB('tasks', updatedTasks);
   };
 
   const handleExport = async () => {
-    if (!pageRef.current) return;
+    if (!exportRef.current) return;
     try {
-      const canvas = await html2canvas(pageRef.current);
+      const canvas = await html2canvas(exportRef.current, {
+        useCORS: true,
+        scale: 2,
+        height: exportRef.current.scrollHeight,
+        windowHeight: exportRef.current.scrollHeight,
+        backgroundColor: '#ffffff'
+      });
       const url = canvas.toDataURL('image/png');
       const link = document.createElement('a');
       link.download = `DailySummary-${today}.png`;
@@ -221,9 +265,44 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const displayTasks = useMemo(() => {
     if (!data) return [];
     return data.tasks.filter(t => {
-      return t.planDate === today || t.dueDate === today;
+      if (t.deletedAt) return false;
+
+      // Logic for tasks showing up on today:
+      // 1. Single date: startDate === today
+      // 2. Range date: startDate <= today <= endDate
+      // 3. (Legacy) planDate === today
+      
+      const targetDate = today;
+      
+      if (t.dateMode === 'range' && t.startDate && t.endDate) {
+          return dayjs(targetDate).isSame(t.startDate, 'day') || 
+                 dayjs(targetDate).isSame(t.endDate, 'day') || 
+                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
+      }
+
+      // Fallback for range tasks that might be missing dateMode but have dates
+      if (t.startDate && t.endDate && t.startDate !== t.endDate) {
+           return dayjs(targetDate).isSame(t.startDate, 'day') || 
+                 dayjs(targetDate).isSame(t.endDate, 'day') || 
+                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
+      }
+      
+      if (t.startDate) {
+          return t.startDate === targetDate;
+      }
+      
+      return t.planDate === targetDate;
     });
   }, [data, today]);
+
+  const tomorrowTasks = useMemo(() => {
+    if (!data) return [];
+    const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD');
+    return data.tasks.filter(t => {
+      if (t.deletedAt) return false;
+      return t.planDate === tomorrow;
+    });
+  }, [data]);
 
   const todayFocusLogs = useMemo(() => {
     if (!data) return [];
@@ -237,6 +316,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }, [todayFocusLogs]);
   
   const formattedTotalFocusTime = formatDuration(totalFocusTime);
+
+  const todayStats = useMemo(() => {
+    if (!data) return { focus: '0分钟', words: 0, completion: '0/0', tomorrow: 0 };
+    
+    // Focus
+    const focus = `${formattedTotalFocusTime.value}${formattedTotalFocusTime.unit}`;
+    
+    // Words
+    const words = data.journals[today]?.lifeLog?.length || 0;
+    
+    // Completion
+    const todayTasks = displayTasks;
+    const completed = todayTasks.filter(t => t.status === 'completed').length;
+    const total = todayTasks.length;
+    const completion = `${completed}/${total}`;
+    
+    // Tomorrow
+    const tomorrowCount = tomorrowTasks.length;
+    
+    return { focus, words, completion, tomorrow: tomorrowCount };
+  }, [data, today, formattedTotalFocusTime, displayTasks, tomorrowTasks]);
 
   if (loading || !data) {
     return (
@@ -269,7 +369,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', overflowX: 'hidden' }}>
       <Card
         style={{ 
           marginBottom: 24, 
@@ -285,9 +385,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <Title level={2} style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 28 }}>
                     {getGreeting()}
                 </Title>
-                <div style={{ marginTop: 8, opacity: 0.9, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <CalendarOutlined />
-                    <span>今天是 {dayjs().format('MM月DD日 dddd')}</span>
+                <div style={{ marginTop: 8, opacity: 0.9, fontSize: 16, display: 'flex', alignItems: 'center', gap: 16 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <CalendarOutlined />
+                        <span>今天是 {dayjs().format('MM月DD日 dddd')}</span>
+                    </div>
+                    <div style={{ width: 1, height: 16, background: 'rgba(255,255,255,0.4)' }} />
+                    <Space size={16}>
+                        <span>今日专注: {todayStats.focus}</span>
+                        <span>今日记录: {todayStats.words}字</span>
+                        <span>目标完成: {todayStats.completion}</span>
+                        <span>明日计划: {todayStats.tomorrow}个</span>
+                    </Space>
                 </div>
             </div>
             <Button 
@@ -329,29 +438,34 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
              <div style={{ textAlign: 'center', marginBottom: 32 }}>
                 <div style={{ fontSize: 48, fontWeight: 800, color: '#6366f1', lineHeight: 1 }}>
                     {formattedTotalFocusTime.value}
-                    <span style={{ fontSize: 14, color: '#6b7280', fontWeight: 400, marginLeft: 4 }}>{formattedTotalFocusTime.unit}</span>
+                    <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 4 }}>{formattedTotalFocusTime.unit}</span>
                 </div>
                 <Text type="secondary">今日总专注时长</Text>
              </div>
              
-             <List
-                itemLayout="horizontal"
-                dataSource={todayFocusLogs}
-                renderItem={item => (
-                    <List.Item style={{ 
-                        padding: '12px 0', 
-                        borderBottom: '1px solid #f3f4f6',
-                        background: item.isConcurrent ? 'rgba(99, 102, 241, 0.05)' : 'transparent',
-                        borderLeft: item.isConcurrent ? '3px solid #6366f1' : 'none',
-                        paddingLeft: item.isConcurrent ? 12 : 0
-                    }}>
+             <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {todayFocusLogs.map(item => (
+                    <div 
+                        key={item.id} 
+                        style={{ 
+                            padding: '12px 0', 
+                            borderBottom: '1px solid #f3f4f6',
+                            background: 'transparent',
+                            borderLeft: 'none',
+                            paddingLeft: 0,
+                            cursor: 'pointer'
+                        }}
+                        onClick={() => {
+                            setSelectedFocusLog(item);
+                            setIsFocusDetailVisible(true);
+                        }}
+                    >
                         <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <Tag color={item.isConcurrent ? "purple" : "blue"}>
+                                    <Tag color="blue">
                                         {formatTimeRange(item.startTime, item.endTime)}
                                     </Tag>
-                                    {item.isConcurrent && <Tag color="orange" style={{ fontSize: 10, lineHeight: '18px' }}>并行</Tag>}
                                 </div>
                                 <span style={{ fontWeight: 500, color: '#374151', wordBreak: 'break-word' }}>{item.tag}</span>
                             </div>
@@ -362,9 +476,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                 })()}
                             </span>
                         </div>
-                    </List.Item>
-                )}
-             />
+                    </div>
+                ))}
+             </div>
              {todayFocusLogs.length === 0 && (
                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无专注记录，开始学习吧！" />
              )}
@@ -374,18 +488,62 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         {/* Column 2: 今日生活 (Markdown) */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
           <Card 
-            title={<Space><SmileOutlined style={{ color: '#ec4899' }} /> 今日随笔</Space>} 
+            title={
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center' }}>
+                        <Space><SmileOutlined style={{ color: '#ec4899' }} /> 今日记录</Space>
+                    </div>
+                    <Space size={0}>
+                        <Button
+                            type="text"
+                            size="small"
+                            icon={<DeleteOutlined />}
+                            title="清空内容"
+                            onClick={handleClearContent}
+                        />
+                        <Button
+                            type="text"
+                            size="small"
+                            icon={<SettingOutlined />}
+                            title="模板设置"
+                            onClick={() => setIsTemplateModalVisible(true)}
+                        />
+                        <Button 
+                            type="text" 
+                            size="small" 
+                            icon={editorToolbarCollapsed ? <DownOutlined /> : <UpOutlined />} 
+                            onClick={toggleEditorToolbar}
+                        />
+                    </Space>
+                </div>
+            } 
             style={cardStyle}
             styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
           >
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-                <MarkdownEditor
-                    value={data.journals[today]?.lifeLog || ''}
-                    onChange={(val) => handleLifeLogChange(val || '')}
-                    placeholder="记录今天发生的趣事、感悟..."
-                    height="100%"
-                    preview="live"
-                />
+            <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                <style>
+                    {`
+                        .daily-journal-card .block-editor-toolbar {
+                            transition: height 0.15s ease, opacity 0.15s ease, overflow 0.15s ease;
+                            overflow: hidden;
+                            height: ${editorToolbarCollapsed ? '0 !important' : 'auto'};
+                            opacity: ${editorToolbarCollapsed ? '0' : '1'};
+                            padding: ${editorToolbarCollapsed ? '0 !important' : 'initial'};
+                            border-bottom: ${editorToolbarCollapsed ? 'none !important' : 'initial'};
+                            display: ${editorToolbarCollapsed ? 'none !important' : 'flex'};
+                        }
+                    `}
+                </style>
+                <div className="daily-journal-card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+                    <MarkdownEditor
+                        value={data.journals[today]?.lifeLog || ''}
+                        onChange={(val) => handleLifeLogChange(val || '')}
+                        placeholder="记录今天发生的趣事、感悟..."
+                        height="100%"
+                        preview="live"
+                        focusToEndOnContainerClick
+                    />
+                </div>
             </div>
           </Card>
         </Col>
@@ -394,65 +552,214 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
           <Card 
             title={<Space><CheckCircleOutlined style={{ color: '#10b981' }} /> 今日目标</Space>} 
+            extra={
+                <Button 
+                    type="text" 
+                    icon={<PlusCircleOutlined />} 
+                    onClick={() => {
+                        setEditingTask(null);
+                        setIsTaskEditModalVisible(true);
+                    }}
+                />
+            }
             style={cardStyle}
             styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
+                <div>
+                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+                        <CheckCircleOutlined style={{ color: '#10b981', marginRight: 8 }} />
+                        <span style={{ fontWeight: 600, color: '#374151' }}>待办清单</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        {displayTasks.map(item => (
+                            <div 
+                                key={item.id}
+                                style={{ 
+                                    padding: '12px 0',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between'
+                                }}
+                            >
+                                <Checkbox
+                                    checked={item.status === 'completed'}
+                                    onChange={e => handleTaskCheck(item.id, e.target.checked)}
+                                    style={{ flex: 1, display: 'flex', alignItems: 'center' }}
+                                >
+                                    <span style={{ 
+                                        textDecoration: item.status === 'completed' ? 'line-through' : 'none', 
+                                        color: item.status === 'completed' ? '#9ca3af' : '#374151',
+                                        transition: 'all 0.2s',
+                                        wordBreak: 'break-all',
+                                        whiteSpace: 'normal',
+                                        display: 'inline-block',
+                                        width: '100%'
+                                    }}>
+                                        {item.title}
+                                    </span>
+                                </Checkbox>
+                                <Space size={4}>
+                                    <Button 
+                                        type="text" 
+                                        size="small"
+                                        icon={<InfoCircleOutlined style={{ color: '#6b7280' }} />} 
+                                        onClick={() => {
+                                            setEditingTask(item);
+                                            setIsTaskEditModalVisible(true);
+                                        }}
+                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    />
+                                    <Button 
+                                        type="text" 
+                                        size="small"
+                                        icon={<PlayCircleFilled style={{ color: '#6366f1' }} />} 
+                                        onClick={() => {
+                                            localStorage.setItem('pendingFocusTaskId', item.id);
+                                            onNavigate?.('3');
+                                        }}
+                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    />
+                                </Space>
+                            </div>
+                        ))}
+                    </div>
+                     {displayTasks.length === 0 && (
+                         <div style={{ textAlign: 'center', padding: 20 }}>
+                             <Text type="secondary">今日暂无任务</Text>
+                             <Button type="primary" size="small" onClick={() => {
+                                 setEditingTask(null);
+                                 setIsTaskEditModalVisible(true);
+                             }}>新建任务</Button>
+                         </div>
+                     )}
+                </div>
+
+                <Divider style={{ margin: '12px 0' }} />
+
                 <div style={{ marginBottom: 24 }}>
                     <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
                         <FireOutlined style={{ color: '#f59e0b', marginRight: 8 }} />
                         <span style={{ fontWeight: 600, color: '#374151' }}>习惯打卡</span>
                     </div>
                     {data.habits.map((item: Habit) => {
-                        const current = data.habitLogs[today]?.[item.id] || 0;
-                        const percent = Math.min(100, Math.round((current / item.targetValue) * 100));
+                        // Find today's record
+                        const todayRecord = data.habitRecords.find(r => r.habitId === item.id && r.date === today);
+                        const current = todayRecord?.value || 0;
+                        const isCompleted = todayRecord?.completed || false;
+                        const percent = Math.min(100, Math.round((current / item.goal) * 100));
+                        
+                        // Check if habit is due today
+                        const isDue = (() => {
+                            if (item.archived) return false;
+                            const { type, days, interval } = item.frequency;
+                            const date = dayjs(today);
+                            if (type === 'daily') return true;
+                            if (type === 'weekly') return days?.includes(date.day());
+                            if (type === 'monthly') return days?.includes(date.date());
+                            if (type === 'custom' && interval) {
+                                const created = dayjs(item.createdAt);
+                                const diff = date.diff(created, 'day');
+                                return diff % interval === 0;
+                            }
+                            return false;
+                        })();
+
+                        if (!isDue) return null;
+
                         return (
-                            <div key={item.id} style={{ marginBottom: 16, cursor: 'pointer', padding: '8px 12px', background: '#f9fafb', borderRadius: 8 }} onClick={() => handleHabitCheck(item.id)}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                                    <span style={{ fontSize: 14, fontWeight: 500 }}>{item.name}</span>
-                                    <span style={{ fontSize: 12, color: '#6b7280' }}>{current}/{item.targetValue} {item.unit}</span>
+                            <div key={item.id} style={{ marginBottom: 16, padding: '8px 12px', background: '#f9fafb', borderRadius: 8, borderLeft: `4px solid ${item.color || '#1677ff'}` }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, alignItems: 'center' }}>
+                                    <span style={{ 
+                                        fontSize: 14, 
+                                        fontWeight: 500, 
+                                        textDecoration: isCompleted ? 'line-through' : 'none', 
+                                        color: isCompleted ? '#9ca3af' : 'inherit', 
+                                        flex: 1,
+                                        cursor: item.type === 'boolean' ? 'pointer' : 'default'
+                                    }} onClick={async () => {
+                                        if (item.type === 'boolean') {
+                                            const newValue = isCompleted ? 0 : item.goal;
+                                            const completed = newValue >= item.goal;
+                                            let newRecords = [...data.habitRecords];
+                                            if (todayRecord) {
+                                                newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
+                                            } else {
+                                                newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                            }
+                                            await updateDB('habitRecords', newRecords);
+                                            fetchData();
+                                        }
+                                    }}>{item.title}</span>
+                                    
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <span style={{ fontSize: 12, color: '#6b7280' }}>{current}/{item.goal} {item.unit}</span>
+                                        
+                                        {item.type === 'boolean' && (
+                                            <Button
+                                                type={isCompleted ? 'primary' : 'default'}
+                                                size="small"
+                                                icon={<CheckCircleOutlined />}
+                                                onClick={async (e) => {
+                                                    e.stopPropagation();
+                                                    const newValue = isCompleted ? 0 : item.goal;
+                                                    const completed = newValue >= item.goal;
+                                                    let newRecords = [...data.habitRecords];
+                                                    if (todayRecord) {
+                                                        newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
+                                                    } else {
+                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                                    }
+                                                    await updateDB('habitRecords', newRecords);
+                                                    fetchData();
+                                                }}
+                                            />
+                                        )}
+
+                                        {item.type === 'count' && (
+                                            <Button 
+                                                type="text" 
+                                                size="small" 
+                                                icon={<PlusCircleOutlined />} 
+                                                onClick={async (e) => {
+                                                    e.stopPropagation();
+                                                    const newValue = current + 1;
+                                                    const completed = newValue >= item.goal;
+                                                    let newRecords = [...data.habitRecords];
+                                                    if (todayRecord) {
+                                                        newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
+                                                    } else {
+                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                                    }
+                                                    await updateDB('habitRecords', newRecords);
+                                                    fetchData();
+                                                }}
+                                            />
+                                        )}
+                                        
+                                        {item.type === 'time' && (
+                                            <Button 
+                                                type="text" 
+                                                size="small" 
+                                                icon={<PlayCircleFilled style={{ color: '#1890ff' }} />} 
+                                                onClick={() => {
+                                                    localStorage.setItem('pendingFocusHabitId', item.id);
+                                                    onNavigate?.('3'); // Navigate to FocusTimer
+                                                }}
+                                            />
+                                        )}
+                                    </div>
                                 </div>
-                                <Progress percent={percent} size="small" strokeColor="#f59e0b" showInfo={false} />
+                                <Progress percent={percent} size="small" strokeColor={item.color || "#f59e0b"} showInfo={false} />
                             </div>
                         );
                     })}
-                    {data.habits.length === 0 && <Text type="secondary" style={{ fontSize: 12 }}>暂无习惯，去设置添加吧</Text>}
-                </div>
-                
-                <Divider style={{ margin: '12px 0' }} />
-                
-                <div>
-                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
-                        <CheckCircleOutlined style={{ color: '#10b981', marginRight: 8 }} />
-                        <span style={{ fontWeight: 600, color: '#374151' }}>待办清单</span>
-                    </div>
-                    <List
-                        dataSource={displayTasks}
-                        split={false}
-                        renderItem={item => (
-                            <List.Item style={{ padding: '8px 0' }}>
-                                <Checkbox
-                                    checked={item.status === 'done'}
-                                    onChange={e => handleTaskCheck(item.id, e.target.checked)}
-                                    style={{ width: '100%' }}
-                                >
-                                    <span style={{ 
-                                        textDecoration: item.status === 'done' ? 'line-through' : 'none', 
-                                        color: item.status === 'done' ? '#9ca3af' : '#374151',
-                                        transition: 'all 0.2s'
-                                    }}>
-                                        {item.title}
-                                    </span>
-                                </Checkbox>
-                            </List.Item>
-                        )}
-                    />
-                     {displayTasks.length === 0 && (
-                         <div style={{ textAlign: 'center', padding: 20 }}>
-                             <Text type="secondary">今日暂无任务</Text>
-                             <Button type="link" size="small" onClick={() => onNavigate?.('2')}>去添加</Button>
-                         </div>
-                     )}
+                    {data.habits.length === 0 && (
+                        <div style={{ textAlign: 'center', padding: 20 }}>
+                             <ClockCircleOutlined style={{ fontSize: 24, color: '#d1d5db', marginBottom: 8 }} />
+                             <div style={{ color: '#9ca3af' }}>今日暂无计时习惯</div>
+                        </div>
+                    )}
                 </div>
              </div>
           </Card>
@@ -461,18 +768,52 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         {/* Column 4: 明日计划 */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
           <Card 
-            title="明日规划" 
+            title="明日计划" 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
           >
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-                <MarkdownEditor
-                    value={data.journals[today]?.tomorrowPlan || ''}
-                    onChange={(val) => handleTomorrowPlanChange(val || '')}
-                    placeholder="规划一下明天要做什么..."
-                    height="100%"
-                    preview="live"
-                />
+             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ flex: 1 }}>
+                    {tomorrowTasks.map(item => (
+                        <div 
+                            key={item.id} 
+                            style={{ padding: '8px 0', borderBottom: '1px solid #f0f0f0' }}
+                        >
+                            <div 
+                                style={{ display: 'flex', alignItems: 'center', width: '100%', cursor: 'pointer' }}
+                                onClick={() => {
+                                    setEditingTask(item);
+                                    setIsTaskEditModalVisible(true);
+                                }}
+                            >
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#6366f1', marginRight: 8, flexShrink: 0 }}></span>
+                                <span style={{ color: '#374151', flex: 1 }}>{item.title}</span>
+                                <Button 
+                                    type="text" 
+                                    size="small"
+                                    icon={<InfoCircleOutlined style={{ color: '#9ca3af', fontSize: 12 }} />} 
+                                />
+                            </div>
+                        </div>
+                    ))}
+                    {tomorrowTasks.length === 0 && (
+                         <Empty 
+                            image={Empty.PRESENTED_IMAGE_SIMPLE} 
+                            description="暂无明日计划" 
+                            style={{ margin: '24px 0' }}
+                        />
+                    )}
+                </div>
+                
+                <Button 
+                    type="primary" 
+                    block 
+                    icon={<PlusCircleOutlined />}
+                    onClick={() => setIsPlanningModalVisible(true)}
+                    style={{ marginTop: 16, borderRadius: 8, height: 40 }}
+                >
+                    开始计划
+                </Button>
             </div>
           </Card>
         </Col>
@@ -486,6 +827,86 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             fetchData();
         }}
       />
+      
+      <TomorrowPlanningModal
+        visible={isPlanningModalVisible}
+        onCancel={() => {
+            setIsPlanningModalVisible(false);
+            fetchData();
+        }}
+        onSuccess={() => {
+            setIsPlanningModalVisible(false);
+            fetchData();
+        }}
+      />
+
+      <TaskEditModal
+        visible={isTaskEditModalVisible}
+        task={editingTask}
+        onCancel={() => {
+            setIsTaskEditModalVisible(false);
+            setEditingTask(null);
+        }}
+        onSuccess={() => {
+            setIsTaskEditModalVisible(false);
+            setEditingTask(null);
+            fetchData();
+        }}
+        initialDate={today}
+      />
+
+      <FocusRecordDetailModal
+        visible={isFocusDetailVisible}
+        record={selectedFocusLog}
+        onCancel={() => {
+            setIsFocusDetailVisible(false);
+            setSelectedFocusLog(null);
+        }}
+        onSuccess={() => {
+            setIsFocusDetailVisible(false);
+            setSelectedFocusLog(null);
+            fetchData();
+        }}
+      />
+
+      <Modal
+        title="今日记录模板设置"
+        open={isTemplateModalVisible}
+        onOk={handleSaveTemplate}
+        onCancel={() => setIsTemplateModalVisible(false)}
+        width={800}
+      >
+        <div style={{ marginBottom: 16 }}>
+            <Text type="secondary">在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</Text>
+        </div>
+        <div style={{ border: '1px solid #d9d9d9', borderRadius: 8, overflow: 'hidden' }}>
+            <MarkdownEditor
+                value={templateContent}
+                onChange={(val) => setTemplateContent(val || '')}
+                placeholder="输入Markdown格式的模板内容..."
+                height={400}
+                preview="live"
+            />
+        </div>
+      </Modal>
+
+      {/* Hidden Export Component */}
+      <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}>
+        <div ref={exportRef} style={{ width: '100%' }}>
+            {data && (
+                <DailySummaryExport
+                    date={today}
+                    stats={todayStats}
+                    focusLogs={todayFocusLogs}
+                    tasks={displayTasks}
+                    habits={data.habits}
+                    habitRecords={data.habitRecords}
+                    journal={data.journals[today]?.lifeLog || ''}
+                    tomorrowTasks={tomorrowTasks}
+                />
+            )}
+        </div>
+      </div>
     </div>
   );
 };

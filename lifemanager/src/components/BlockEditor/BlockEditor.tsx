@@ -18,6 +18,9 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   
   // Ref to track if we should ignore value updates (avoid loop)
   const isInternalChange = useRef(false);
+  const blocksRef = useRef<Block[]>([]);
+  const pendingFocusIdRef = useRef<string | null>(null);
+  const pendingCaretRef = useRef<'start' | 'end'>('end');
   const editorRef = useRef<HTMLDivElement>(null);
 
   // Initialize blocks from value
@@ -28,11 +31,54 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     }
     const parsed = parseMarkdown(value);
     // Workaround: If we have blocks, and value matches serialize(blocks), don't update.
-    const currentSerialized = serializeMarkdown(blocks);
-    if (currentSerialized === value && blocks.length > 0) return;
+    const currentSerialized = serializeMarkdown(blocksRef.current);
+    if (currentSerialized === value && blocksRef.current.length > 0) return;
 
     setBlocks(parsed);
   }, [value]);
+
+  useEffect(() => {
+    blocksRef.current = blocks;
+  }, [blocks]);
+
+  const requestProgrammaticFocus = (id: string, caret: 'start' | 'end' = 'end') => {
+    pendingFocusIdRef.current = id;
+    pendingCaretRef.current = caret;
+    setFocusedBlockId(id);
+  };
+
+  useEffect(() => {
+    const pendingId = pendingFocusIdRef.current;
+    if (!pendingId) return;
+    
+    // Check if pendingId matches currently focusedBlockId, OR if we just want to force focus
+    // Actually, focusedBlockId state should match.
+    if (pendingId !== focusedBlockId) return;
+
+    const el = editorRef.current?.querySelector(`[data-block-id="${pendingId}"]`) as HTMLElement | null;
+    if (!el) return;
+    
+    pendingFocusIdRef.current = null;
+    
+    // Programmatic focus
+    el.focus();
+    
+    // Set caret
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(pendingCaretRef.current === 'start');
+    // JSDOM may not implement selection APIs fully
+    try {
+      if (typeof (selection as any).removeAllRanges === 'function') {
+        selection.removeAllRanges();
+      }
+      if (typeof selection.addRange === 'function') {
+        selection.addRange(range);
+      }
+    } catch { /* noop for non-browser envs */ }
+  }, [focusedBlockId, blocks]);
 
   const emitChange = useCallback((newBlocks: Block[]) => {
     isInternalChange.current = true;
@@ -41,59 +87,57 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   }, [onChange]);
 
   const updateBlock = (id: string, updates: Partial<Block>) => {
-    setBlocks(prev => {
-      const newBlocks = prev.map(b => b.id === id ? { ...b, ...updates } : b);
-      emitChange(newBlocks);
-      return newBlocks;
-    });
+    const prev = blocksRef.current;
+    const newBlocks = prev.map(b => b.id === id ? { ...b, ...updates } : b);
+    blocksRef.current = newBlocks;
+    setBlocks(newBlocks);
+    emitChange(newBlocks);
   };
 
   const addBlock = (afterId: string, type: BlockType = 'p', content: string = '', extraProps: Partial<Block> = {}) => {
     const newId = uuidv4();
-    setBlocks(prev => {
-      const index = prev.findIndex(b => b.id === afterId);
+    const prev = blocksRef.current;
+    const index = prev.findIndex(b => b.id === afterId);
       const newBlock: Block = { id: newId, type, content, ...extraProps };
-      const newBlocks = [...prev];
-      newBlocks.splice(index + 1, 0, newBlock);
-      emitChange(newBlocks);
-      return newBlocks;
-    });
-    // Focus new block after render
-    setTimeout(() => setFocusedBlockId(newId), 0);
+    const newBlocks = [...prev];
+    newBlocks.splice(index + 1, 0, newBlock);
+    blocksRef.current = newBlocks;
+    setBlocks(newBlocks);
+    emitChange(newBlocks);
+    requestProgrammaticFocus(newId, 'start');
   };
 
   // Split block at cursor position (handled by BlockItem calling this)
   const splitBlock = (id: string, leftContent: string, rightContent: string) => {
       const newId = uuidv4();
-      setBlocks(prev => {
-          const index = prev.findIndex(b => b.id === id);
-          if (index === -1) return prev;
+      const prev = blocksRef.current;
+      const index = prev.findIndex(b => b.id === id);
+      if (index === -1) return;
           
-          const currentBlock = prev[index];
+      const currentBlock = prev[index];
           
-          // Update current block with left content
-          const updatedCurrent = { ...currentBlock, content: leftContent };
+      // Update current block with left content
+      const updatedCurrent = { ...currentBlock, content: leftContent };
           
-          // Determine new type
-          let newType = currentBlock.type;
-          if (['h1', 'h2', 'h3'].includes(newType)) {
-              newType = 'p';
-          }
+      // Determine new type
+      let newType = currentBlock.type;
+      if (['h1', 'h2', 'h3'].includes(newType)) {
+          newType = 'p';
+      }
           
-          const newBlock: Block = { id: newId, type: newType, content: rightContent };
-          if (newType === 'checkbox') {
-              newBlock.checked = false; // Reset checkbox
-          }
+      const newBlock: Block = { id: newId, type: newType, content: rightContent };
+      if (newType === 'checkbox') {
+          newBlock.checked = false; // Reset checkbox
+      }
 
-          const newBlocks = [...prev];
-          newBlocks[index] = updatedCurrent;
-          newBlocks.splice(index + 1, 0, newBlock);
+      const newBlocks = [...prev];
+      newBlocks[index] = updatedCurrent;
+      newBlocks.splice(index + 1, 0, newBlock);
           
-          emitChange(newBlocks);
-          return newBlocks;
-      });
-      // Focus new block
-      setTimeout(() => setFocusedBlockId(newId), 0);
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(newId, 'start');
   };
 
   // Merge block with previous
@@ -103,59 +147,63 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
       if (index <= 0) return;
       const prevId = blocks[index - 1].id;
 
-      setBlocks(prev => {
-          const idx = prev.findIndex(b => b.id === id);
-          if (idx <= 0) return prev;
+      const prev = blocksRef.current;
+      const idx = prev.findIndex(b => b.id === id);
+      if (idx <= 0) return;
           
-          const currentBlock = prev[idx];
-          const prevBlock = prev[idx - 1];
+      const currentBlock = prev[idx];
+      const prevBlock = prev[idx - 1];
           
-          // Don't merge if previous is image or current is image?
-          if (prevBlock.type === 'image' || currentBlock.type === 'image') {
-              if (!currentBlock.content) {
-                  const newBlocks = prev.filter(b => b.id !== id);
-                  emitChange(newBlocks);
-                  return newBlocks;
-              }
-              return prev;
+      // Don't merge if previous is image or current is image?
+      if (prevBlock.type === 'image' || currentBlock.type === 'image') {
+          if (!currentBlock.content) {
+              const newBlocks = prev.filter(b => b.id !== id);
+              blocksRef.current = newBlocks;
+              setBlocks(newBlocks);
+              emitChange(newBlocks);
+              return;
           }
+          // Focus previous but don't merge content
+          setTimeout(() => setFocusedBlockId(prevId), 0);
+          return;
+      }
 
-          // Merge content: prev + current
-          const newContent = prevBlock.content + currentBlock.content;
+      // Merge content: prev + current
+      // Important: We need to append current content to previous content
+      const newContent = prevBlock.content + currentBlock.content;
           
-          const updatedPrev = { ...prevBlock, content: newContent };
-          const newBlocks = [...prev];
-          newBlocks[idx - 1] = updatedPrev;
-          newBlocks.splice(idx, 1); // Remove current
+      const updatedPrev = { ...prevBlock, content: newContent };
+      const newBlocks = [...prev];
+      newBlocks[idx - 1] = updatedPrev;
+      newBlocks.splice(idx, 1); // Remove current
           
-          emitChange(newBlocks);
-          
-          return newBlocks;
-      });
-      
-      setTimeout(() => setFocusedBlockId(prevId), 0);
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(prevId, 'end');
   };
 
   const removeBlock = (id: string) => {
-    setBlocks(prev => {
-      const index = prev.findIndex(b => b.id === id);
-      if (index <= 0 && prev.length === 1) {
+    const prev = blocksRef.current;
+    const index = prev.findIndex(b => b.id === id);
+    if (index <= 0 && prev.length === 1) {
           // Don't remove the last block
-          return prev;
-      }
+          return;
+    }
       
-      const newBlocks = prev.filter(b => b.id !== id);
+    const newBlocks = prev.filter(b => b.id !== id);
       
-      // Focus previous
-      if (index > 0) {
-          setFocusedBlockId(prev[index - 1].id);
-      } else if (newBlocks.length > 0) {
-          setFocusedBlockId(newBlocks[0].id);
-      }
+    let nextFocusId: string | null = null;
+    if (index > 0) {
+        nextFocusId = prev[index - 1].id;
+    } else if (newBlocks.length > 0) {
+        nextFocusId = newBlocks[0].id;
+    }
       
-      emitChange(newBlocks);
-      return newBlocks;
-    });
+    blocksRef.current = newBlocks;
+    setBlocks(newBlocks);
+    emitChange(newBlocks);
+    if (nextFocusId) requestProgrammaticFocus(nextFocusId, 'end');
   };
 
   const focusBlock = (id: string) => {
@@ -163,30 +211,35 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   };
 
   const focusPrevious = (id: string) => {
-      const index = blocks.findIndex(b => b.id === id);
+      const prev = blocksRef.current;
+      const index = prev.findIndex(b => b.id === id);
       if (index > 0) {
-          setFocusedBlockId(blocks[index - 1].id);
+          requestProgrammaticFocus(prev[index - 1].id, 'end');
       }
   };
 
   const focusNext = (id: string) => {
-      const index = blocks.findIndex(b => b.id === id);
-      if (index < blocks.length - 1) {
-          setFocusedBlockId(blocks[index + 1].id);
+      const prev = blocksRef.current;
+      const index = prev.findIndex(b => b.id === id);
+      if (index < prev.length - 1) {
+          requestProgrammaticFocus(prev[index + 1].id, 'end');
       }
   };
 
   // Toolbar handlers
   const handleToggleType = (type: BlockType) => {
-    if (!focusedBlockId) return;
-    
-    // Check if we are toggling off
-    const currentBlock = blocks.find(b => b.id === focusedBlockId);
+    let targetId = focusedBlockId;
+    if (!targetId && blocks.length > 0) {
+      targetId = blocks[0].id;
+      setFocusedBlockId(targetId);
+    }
+    if (!targetId) return;
+
+    const currentBlock = blocks.find(b => b.id === targetId);
     if (currentBlock && currentBlock.type === type) {
-        // Toggle off -> set to 'p'
-        updateBlock(focusedBlockId, { type: 'p' });
+      updateBlock(targetId, { type: 'p' });
     } else {
-        updateBlock(focusedBlockId, { type });
+      updateBlock(targetId, { type });
     }
   };
 
@@ -224,7 +277,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   const currentBlock = blocks.find(b => b.id === focusedBlockId);
 
   return (
-    <div className="block-editor-container">
+    <div className="block-editor-container" style={{ minHeight: '100%', cursor: 'text' }}>
       {!readOnly && (
         <Toolbar 
             onToggleType={handleToggleType} 
@@ -233,7 +286,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
             currentType={currentBlock?.type || null}
         />
       )}
-      <div className="block-editor-content" ref={editorRef}>
+      <div className="block-editor-content" ref={editorRef} style={{ minHeight: '100%' }}>
         {blocks.map((block, i) => {
           let index: number | undefined;
           if (block.type === 'ol') {
