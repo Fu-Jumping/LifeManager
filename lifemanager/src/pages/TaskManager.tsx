@@ -253,7 +253,6 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
 
 type TaskTableProps = {
   tasks: Task[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   columns: any[];
   onTaskUpdate?: (task: Task) => void;
 };
@@ -522,6 +521,17 @@ const TaskManager: React.FC = () => {
     isModalVisibleRef.current = isTaskEditModalVisible;
   }, [isTaskEditModalVisible]);
 
+  const fetchTasks = async () => {
+    try {
+      const dbData = await getDB();
+      if (dbData && dbData.tasks) {
+        setTasks(dbData.tasks);
+      }
+    } catch (error) {
+      console.error('Failed to fetch tasks:', error);
+    }
+  };
+
   useEffect(() => {
     // Initial fetch only on mount
     fetchTasks();
@@ -537,17 +547,6 @@ const TaskManager: React.FC = () => {
         window.removeEventListener('focus', handleFocus);
     };
   }, []); // Empty dependency array ensures this runs only once on mount
-
-  const fetchTasks = async () => {
-    try {
-        const dbData = await getDB();
-        if (dbData && dbData.tasks) {
-            setTasks(dbData.tasks);
-        }
-    } catch (error) {
-        console.error("Failed to fetch tasks:", error);
-    }
-  };
 
   // Filter Logic
   const filteredTasks = useMemo(() => {

@@ -27,18 +27,18 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   
   const tomorrow = useMemo(() => dayjs().add(1, 'day').format('YYYY-MM-DD'), []);
 
-  useEffect(() => {
-    if (visible) {
-      fetchTasks();
-    }
-  }, [visible]);
-
   const fetchTasks = async () => {
     const dbData = await getDB();
     if (dbData && dbData.tasks) {
       setTasks(dbData.tasks);
     }
   };
+
+  useEffect(() => {
+    if (visible) {
+      fetchTasks();
+    }
+  }, [visible]);
 
   const { poolTasks, tomorrowTasks } = useMemo(() => {
     const pool: Task[] = [];
@@ -103,7 +103,6 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             endTime = values.timeRange[1].format('HH:mm');
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { timeRange, dateConfig, ...restValues } = values;
 
         // Map dateConfig to task fields

@@ -81,7 +81,6 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           endTime = values.timeRange[1].format('HH:mm');
       }
       
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { timeRange, dateConfig, ...restValues } = values;
 
       // Map dateConfig to task fields

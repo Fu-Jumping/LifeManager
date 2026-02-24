@@ -182,7 +182,7 @@ export const setupDB = async () => {
   if (db.data.tasks) {
       let hasMigration = false;
       const migratedTasks = db.data.tasks.map(task => {
-          let updated = { ...task };
+          const updated = { ...task };
           
           if (!updated.dateMode) {
               updated.dateMode = 'single';
@@ -223,12 +223,10 @@ export const setupDB = async () => {
     return db.data;
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ipcMain.handle('db:update', async (_, key: keyof DBData, value: any) => {
     console.log(`[DB Update] Key: ${key}, Incoming value length: ${Array.isArray(value) ? value.length : 'N/A'}`);
 
     // Direct assignment instead of spread to ensure reference is updated correctly by lowdb
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (db.data as any)[key] = value;
 
     console.log(`[DB Update] Data in memory BEFORE write. Tasks count: ${db.data.tasks?.length}`);

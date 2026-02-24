@@ -75,7 +75,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       
       let startTime = values.startTime ? values.startTime.format('HH:mm') : null;
       let endTime = values.endTime ? values.endTime.format('HH:mm') : null;
-      let duration = values.duration;
+      const duration = values.duration;
 
       // Requirement 2: Default to 30 if only one time provided
       if (!startTime && !endTime) {

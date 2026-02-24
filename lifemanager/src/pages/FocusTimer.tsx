@@ -279,7 +279,7 @@ const FocusTimer: React.FC = () => {
           audio.addEventListener('ended', handleAudioEnded);
           return () => audio.removeEventListener('ended', handleAudioEnded);
       }
-  }, [audioRef.current, audioMode, currentNoise, noises]);
+  }, [audioMode, currentNoise, noises]);
 
   // Background Timer Effect
   useEffect(() => {
@@ -414,6 +414,48 @@ const FocusTimer: React.FC = () => {
           : [...habitRecords, { id: uuidv4(), habitId: habit.id, date: today, value, completed }];
       setHabitRecords(nextRecords);
       await updateDB('habitRecords', nextRecords);
+  };
+
+  const handleQuickStart = (task: Task) => {
+      setFocusType('task');
+      setSelectedTaskId(task.id);
+      setSelectedHabitId(undefined);
+      setTag(task.title);
+      
+      if (mode !== 'stopwatch') {
+          setMode('stopwatch');
+          setTime(0);
+          setInitialTime(0);
+      }
+      
+      if (!isActive && !hasStarted) {
+          startTimeRef.current = dayjs().format('HH:mm');
+          setHasStarted(true);
+          setIsActive(true);
+      } else {
+          message.info('专注已开始，请先结束当前专注');
+      }
+  };
+
+  const handleQuickStartHabit = (habit: Habit) => {
+      setFocusType('habit');
+      setSelectedHabitId(habit.id);
+      setSelectedTaskId(undefined);
+      setTag(habit.title);
+      
+      if (mode !== 'stopwatch') {
+          setMode('stopwatch');
+          setTime(0);
+          setInitialTime(0);
+      }
+      
+      if (!isActive && !hasStarted) {
+          startTimeRef.current = dayjs().format('HH:mm');
+          setHasStarted(true);
+          setIsActive(true);
+      } else {
+          message.info('专注已开始，请先结束当前专注');
+      }
   };
 
   useEffect(() => {
@@ -702,50 +744,6 @@ const FocusTimer: React.FC = () => {
       if (habit) {
           setSelectedHabitId(habit.id);
           setTag(habit.title);
-      }
-  };
-
-  const handleQuickStart = (task: Task) => {
-      setFocusType('task');
-      setSelectedTaskId(task.id);
-      setSelectedHabitId(undefined);
-      setTag(task.title);
-      
-      // Ensure mode is stopwatch for quick start (or respect user pref, but requirement says default to stopwatch)
-      if (mode !== 'stopwatch') {
-          setMode('stopwatch');
-          setTime(0);
-          setInitialTime(0);
-      }
-      
-      if (!isActive && !hasStarted) {
-          startTimeRef.current = dayjs().format('HH:mm');
-          setHasStarted(true);
-          setIsActive(true);
-      } else {
-          message.info('专注已开始，请先结束当前专注');
-      }
-  };
-
-  const handleQuickStartHabit = (habit: Habit) => {
-      setFocusType('habit');
-      setSelectedHabitId(habit.id);
-      setSelectedTaskId(undefined);
-      setTag(habit.title);
-      
-      // Ensure mode is stopwatch for quick start
-      if (mode !== 'stopwatch') {
-          setMode('stopwatch');
-          setTime(0);
-          setInitialTime(0);
-      }
-      
-      if (!isActive && !hasStarted) {
-          startTimeRef.current = dayjs().format('HH:mm');
-          setHasStarted(true);
-          setIsActive(true);
-      } else {
-          message.info('专注已开始，请先结束当前专注');
       }
   };
 

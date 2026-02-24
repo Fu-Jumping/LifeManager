@@ -73,7 +73,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       
       let startTime = values.startTime ? values.startTime.format('HH:mm') : null;
       let endTime = values.endTime ? values.endTime.format('HH:mm') : null;
-      let duration = values.duration;
+      const duration = values.duration;
 
       if (!startTime && !endTime) {
           message.error('请至少填写开始时间或结束时间');

@@ -8,7 +8,6 @@ declare global {
     electronAPI: {
       dbRead: () => Promise<DBData>;
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
       getPathForFile: (file: File) => string;
       onZoomChanged?: (callback: (payload: { factor: number; percent: number }) => void) => (() => void) | void;
