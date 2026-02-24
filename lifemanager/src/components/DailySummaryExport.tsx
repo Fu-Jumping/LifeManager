@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Typography, Row, Col, Tag } from 'antd';
 import { CalendarOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, SmileOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid } from 'recharts';
 import MarkdownEditor from './MarkdownEditor';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import type { Task, Habit, HabitRecord, FocusLog } from '../types';
@@ -52,12 +52,64 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     })).sort((a, b) => b.value - a.value);
   }, [focusLogs]);
 
+  // Calculate data for Line Chart (Focus Distribution 08:00 - 22:00)
+  const lineData = useMemo(() => {
+    // Initialize buckets: 08, 09, 10, ... 22
+    // Keys are hours: 8, 9, 10, ... 22
+    const buckets = new Map<number, number>();
+    for (let h = 8; h <= 22; h++) {
+        buckets.set(h, 0);
+    }
+
+    const timeToMinutes = (timeStr: string) => {
+      const [h, m] = timeStr.split(':').map(Number);
+      return h * 60 + m;
+    };
+
+    focusLogs.forEach(log => {
+      const startTotal = timeToMinutes(log.startTime);
+      const endTotal = timeToMinutes(log.endTime);
+
+      // We are only interested in 08:00 (480 min) to 23:00 (1380 min) to cover up to 22:59
+      const rangeStart = Math.max(startTotal, 480);
+      const rangeEnd = Math.min(endTotal, 1380);
+
+      if (rangeStart >= rangeEnd) return;
+
+      // Distribute duration into 1-hour buckets (60 min)
+      let current = rangeStart;
+      while (current < rangeEnd) {
+        // Find which 1-hour bucket this time falls into
+        // Bucket index relative to 8:00
+        const bucketIndex = Math.floor((current - 480) / 60);
+        
+        // Calculate the end of this bucket
+        const bucketEnd = 480 + (bucketIndex + 1) * 60;
+        
+        // Determine the end of the segment within this bucket
+        const segmentEnd = Math.min(rangeEnd, bucketEnd);
+        
+        // Add duration to the bucket
+        const duration = segmentEnd - current;
+        const bucketStartHour = 8 + bucketIndex;
+        
+        if (buckets.has(bucketStartHour)) {
+          buckets.set(bucketStartHour, (buckets.get(bucketStartHour) || 0) + duration);
+        }
+
+        // Move current time to the end of this segment
+        current = segmentEnd;
+      }
+    });
+
+    return Array.from(buckets.entries()).map(([hour, value]) => ({
+      time: `${hour.toString().padStart(2, '0')}:00`,
+      value: Math.round(value) // Round to nearest minute
+    }));
+  }, [focusLogs]);
+
   const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 6) return '凌晨好，注意休息';
-    if (hour < 12) return '早上好，开启元气满满的一天';
-    if (hour < 18) return '下午好，继续加油';
-    return '晚上好，享受静谧时光';
+    return '种一棵树最好的时间是十年前，其次是现在';
   };
 
   const containerStyle: React.CSSProperties = {
@@ -124,8 +176,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       </div>
 
       <Row gutter={[32, 32]}>
-        {/* Left Column: Focus & Journal */}
-        <Col span={14}>
+        {/* Left Column: Focus & Habits */}
+        <Col span={10}>
           {/* Focus Section */}
           <div style={{ marginBottom: '32px' }}>
             <div style={sectionTitleStyle}>
@@ -135,28 +187,76 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             
             {/* Pie Chart */}
             {pieData.length > 0 && (
-              <div style={{ height: '200px', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <PieChart width={760} height={200}>
-                      <Pie
-                        data={pieData}
-                        cx={340}
-                        cy={100}
-                        innerRadius={40}
-                        outerRadius={70}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {pieData.map((_, index) => (
-                          <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value: any) => {
-                          const { value: v, unit } = formatDuration(Number(value));
-                          return `${v}${unit}`;
-                      }} />
-                      <Legend layout="vertical" verticalAlign="middle" align="right" />
-                    </PieChart>
+              <div style={{ marginBottom: '24px' }}>
+                <div style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <PieChart width={300} height={200}>
+                        <Pie
+                          data={pieData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={40}
+                          outerRadius={70}
+                          paddingAngle={5}
+                          dataKey="value"
+                          label={({ percent }) => `${(((percent ?? 0) * 100)).toFixed(0)}%`}
+                        >
+                          {pieData.map((_, index) => (
+                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(value: any) => {
+                            const { value: v, unit } = formatDuration(Number(value));
+                            return `${v}${unit}`;
+                        }} />
+                        <Legend layout="vertical" verticalAlign="middle" align="right" />
+                      </PieChart>
+                </div>
               </div>
+            )}
+
+            {/* Line Chart (Focus Distribution) */}
+            {lineData.some(d => d.value > 0) && (
+               <div style={{ marginBottom: '24px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 600, color: '#6b7280', marginBottom: '8px', textAlign: 'center' }}>
+                    专注时段分布 (08:00 - 23:00)
+                  </div>
+                  <div style={{ height: '180px', width: '100%' }}>
+                      <LineChart
+                        width={300}
+                        height={180}
+                        data={lineData}
+                        margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                        <XAxis 
+                          dataKey="time" 
+                          tick={{ fontSize: 10 }} 
+                          axisLine={false} 
+                          tickLine={false} 
+                          interval={1}
+                        />
+                        <YAxis 
+                          domain={[0, 60]} 
+                          tick={{ fontSize: 10 }}
+                          width={30}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip 
+                          formatter={(value: any) => [`${value}分钟`, '专注时长']}
+                          labelFormatter={(label) => `${label} - ${parseInt(label) + 1}:00`}
+                        />
+                        <Line 
+                          type="monotone" 
+                          dataKey="value" 
+                          stroke="#8884d8" 
+                          strokeWidth={2} 
+                          dot={{ r: 2 }} 
+                          activeDot={{ r: 4 }} 
+                        />
+                      </LineChart>
+                  </div>
+               </div>
             )}
 
             {/* Focus List */}
@@ -187,65 +287,6 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             </div>
           </div>
 
-          {/* Journal Section */}
-          <div>
-            <div style={sectionTitleStyle}>
-              <SmileOutlined style={{ color: '#ec4899' }} />
-              今日记录
-            </div>
-            <div style={{ 
-              backgroundColor: '#fff', 
-              minHeight: '100px',
-            }}>
-               {journal ? (
-                 <MarkdownEditor
-                    value={journal}
-                    onChange={() => {}}
-                    preview="preview"
-                    height="auto" // Auto height for full content
-                 />
-               ) : (
-                 <div style={{ textAlign: 'center', color: '#9ca3af', padding: '16px' }}>暂无今日记录</div>
-               )}
-            </div>
-          </div>
-        </Col>
-
-        {/* Right Column: Tasks, Habits, Tomorrow */}
-        <Col span={10}>
-          {/* Tasks Section */}
-          <div style={{ marginBottom: '32px' }}>
-            <div style={sectionTitleStyle}>
-              <CheckCircleOutlined style={{ color: '#10b981' }} />
-              待办清单
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {tasks.length > 0 ? (
-                tasks.map(task => (
-                  <div key={task.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                    <span style={{ 
-                      color: task.status === 'completed' ? '#10b981' : '#d1d5db',
-                      fontSize: '16px',
-                      lineHeight: '1.5'
-                    }}>
-                      {task.status === 'completed' ? '☑' : '☐'}
-                    </span>
-                    <span style={{ 
-                      flex: 1, 
-                      color: task.status === 'completed' ? '#9ca3af' : '#374151',
-                      textDecoration: task.status === 'completed' ? 'line-through' : 'none',
-                      wordBreak: 'break-all'
-                    }}>
-                      {task.title}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div style={{ textAlign: 'center', color: '#9ca3af', padding: '8px' }}>今日无任务</div>
-              )}
-            </div>
-          </div>
-
           {/* Habits Section */}
           <div style={{ marginBottom: '32px' }}>
             <div style={sectionTitleStyle}>
@@ -254,30 +295,12 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {habits.map(habit => {
-                 // Check if habit is due (simplified logic or passed from parent)
-                 // Here we just check if it's in the list passed from parent
-                 // Assuming parent filters habits that are due today.
-                 // Actually parent passes all habits, we need to find the record.
-                 
                  const record = habitRecords.find(r => r.habitId === habit.id && r.date === date);
                  const current = record?.value || 0;
                  const isCompleted = record?.completed || false;
                  
-                 // We should ideally only show habits that are due today, but the logic is complex in DailySummary.
-                 // For now, let's assume we show all habits that have a record today OR are active.
-                 // To keep it simple and consistent with the view, we rely on the parent to pass the correct list if possible.
-                 // But wait, the parent passes `data.habits` which is ALL habits.
-                 // I should replicate the "isDue" logic or just show all non-archived habits for now?
-                 // Let's replicate the "isDue" logic briefly or better yet, filter in the parent.
-                 // Ideally, the parent should pass "displayHabits".
-                 // Since I cannot change the parent's logic easily without refactoring, I will implement a simple check here
-                 // or just render all active habits.
-                 
                  if (habit.archived) return null;
                  
-                 // Simplified due check: if it has a record today, show it. If not, we might miss it if it hasn't been interacted with.
-                 // Let's just show all active habits for the export to be safe, or maybe filter in parent.
-                 // Let's do the check here properly.
                  const isDue = (() => {
                       const { type, days, interval } = habit.frequency;
                       const d = dayjs(date);
@@ -318,6 +341,65 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                  );
               })}
               {habits.length === 0 && <div style={{ textAlign: 'center', color: '#9ca3af' }}>暂无习惯</div>}
+            </div>
+          </div>
+        </Col>
+
+        {/* Right Column: Journal, Tasks, Tomorrow */}
+        <Col span={14}>
+          {/* Journal Section */}
+          <div style={{ marginBottom: '32px' }}>
+            <div style={sectionTitleStyle}>
+              <SmileOutlined style={{ color: '#ec4899' }} />
+              今日记录
+            </div>
+            <div style={{ 
+              backgroundColor: '#fff', 
+              minHeight: '100px',
+            }}>
+               {journal ? (
+                 <MarkdownEditor
+                    value={journal}
+                    onChange={() => {}}
+                    preview="preview"
+                    height="auto" // Auto height for full content
+                 />
+               ) : (
+                 <div style={{ textAlign: 'center', color: '#9ca3af', padding: '16px' }}>暂无今日记录</div>
+               )}
+            </div>
+          </div>
+
+          {/* Tasks Section */}
+          <div style={{ marginBottom: '32px' }}>
+            <div style={sectionTitleStyle}>
+              <CheckCircleOutlined style={{ color: '#10b981' }} />
+              待办清单
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {tasks.length > 0 ? (
+                tasks.map(task => (
+                  <div key={task.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    <span style={{ 
+                      color: task.status === 'completed' ? '#10b981' : '#d1d5db',
+                      fontSize: '16px',
+                      lineHeight: '1.5'
+                    }}>
+                      {task.status === 'completed' ? '☑' : '☐'}
+                    </span>
+                    <span style={{ 
+                      flex: 1, 
+                      color: task.status === 'completed' ? '#9ca3af' : '#374151',
+                      textDecoration: task.status === 'completed' ? 'line-through' : 'none',
+                      wordBreak: 'break-all'
+                    }}>
+                      {task.title}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div style={{ textAlign: 'center', color: '#9ca3af', padding: '8px' }}>今日无任务</div>
+              )}
             </div>
           </div>
 

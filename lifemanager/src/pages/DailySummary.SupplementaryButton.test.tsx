@@ -42,9 +42,11 @@ describe('DailySummary Supplementary Button', () => {
     (getDB as any).mockResolvedValue({
       tasks: [],
       habits: [],
-      habitLogs: {},
+      habitRecords: [],
       focusLogs: [],
+      countdowns: [],
       journals: {},
+      dailyStats: [],
     });
   });
 

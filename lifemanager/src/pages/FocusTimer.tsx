@@ -547,7 +547,6 @@ const FocusTimer: React.FC = () => {
           }
       }
 
-      // Update daily stats (accumulator for persistent statistics)
       const dailyStats = dbData.dailyStats || [];
       const todayStat = dailyStats.find(s => s.date === logDate);
       let updatedDailyStats;

@@ -158,6 +158,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
       }
+      if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, focusLogs: detail.value as FocusLog[] } : prev));
+      }
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
@@ -232,7 +235,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     }
 
     const updatedTasks = latestTasks.map(t =>
-      t.id === taskId ? { ...t, status: checked ? 'completed' : 'todo' } : t
+      t.id === taskId ? { ...t, status: (checked ? 'completed' : 'todo') as TaskStatus } : t
     );
     setData((prev) => (prev ? { ...prev, tasks: updatedTasks } : prev));
     if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: updatedTasks };
@@ -312,13 +315,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }, [data, today]);
 
   const totalFocusTime = useMemo(() => {
-    // Try to use dailyStats for resilient total
-    if (data && data.dailyStats) {
-        const todayStat = data.dailyStats.find(s => s.date === today);
-        if (todayStat) return todayStat.focusDuration;
-    }
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
-  }, [data, today, todayFocusLogs]);
+  }, [todayFocusLogs]);
   
   const formattedTotalFocusTime = formatDuration(totalFocusTime);
 

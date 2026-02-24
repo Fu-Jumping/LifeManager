@@ -129,5 +129,5 @@ export interface DBData {
   focusLogs: FocusLog[];
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
-  dailyStats: DailyStat[];
+  dailyStats?: DailyStat[];
 }

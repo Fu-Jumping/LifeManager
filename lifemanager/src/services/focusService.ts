@@ -10,7 +10,6 @@ export const addSupplementaryRecord = async (log: Omit<FocusLog, 'id'>): Promise
 
   const dbData = await getDB();
   
-  // Update daily stats (accumulator)
   const dailyStats = dbData.dailyStats || [];
   const logDate = log.date;
   const duration = log.duration;

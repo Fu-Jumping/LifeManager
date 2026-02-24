@@ -77,9 +77,7 @@ const Statistics: React.FC = () => {
 
   useEffect(() => {
     getDB().then((dbData) => {
-        // Migration Logic: If dailyStats is missing/empty but focusLogs has data
         if ((!dbData.dailyStats || dbData.dailyStats.length === 0) && dbData.focusLogs && dbData.focusLogs.length > 0) {
-            console.log('Migrating focus logs to daily stats...');
             const statsMap: {[date: string]: number} = {};
             dbData.focusLogs.forEach(log => {
                 statsMap[log.date] = (statsMap[log.date] || 0) + log.duration;
@@ -90,12 +88,10 @@ const Statistics: React.FC = () => {
                 focusDuration: duration
             }));
             
-            // Optimistically update local state
             const newData = { ...dbData, dailyStats: newStats };
             setData(newData);
             setLoading(false);
             
-            // Persist
             updateDB('dailyStats', newStats);
         } else {
             setData(dbData);
@@ -128,7 +124,6 @@ const Statistics: React.FC = () => {
   const focusData = useMemo(() => {
     if (!data) return [];
     return datesInView.map(date => {
-      // Use dailyStats if available (persistent stats)
       if (data.dailyStats && data.dailyStats.length > 0) {
           const stat = data.dailyStats.find(s => s.date === date);
           return {
@@ -137,7 +132,6 @@ const Statistics: React.FC = () => {
           };
       }
 
-      // Fallback to calculating from logs (should be handled by migration, but just in case)
       const logs = data.focusLogs.filter(l => l.date === date);
       const totalMinutes = logs.reduce((acc, cur) => acc + cur.duration, 0);
       return {
@@ -178,7 +172,6 @@ const Statistics: React.FC = () => {
     if (!data) return 0;
     const [start, end] = dateRange;
 
-    // Use dailyStats if available
     if (data.dailyStats && data.dailyStats.length > 0) {
         return data.dailyStats
             .filter(s => {
