@@ -51,5 +51,4 @@ npm run build
 
 - Web 资源：dist/
 - Electron 主进程编译产物：dist-electron/
-- 安装包与发布产物：release/<version>/
-
+- 安装包与发布产物：release/`<version>`/
