@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
@@ -88,7 +88,9 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     expect(noDataDescriptions.length).toBe(0);
 
     const habitTab = screen.getByRole('tab', { name: /习惯打卡/ });
-    fireEvent.click(habitTab);
+    act(() => {
+      fireEvent.click(habitTab);
+    });
 
     await screen.findByText('今日暂无习惯');
     const noDataDescriptionsAfterTab = within(sidebarCard)
@@ -102,26 +104,30 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     render(<FocusTimer />);
 
     const habitTab = await screen.findByRole('tab', { name: /习惯打卡/ });
-    fireEvent.click(habitTab);
+    act(() => {
+      fireEvent.click(habitTab);
+    });
 
     await screen.findByText('今日暂无习惯');
 
-    window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
-      detail: {
-        key: 'habits',
-        value: [{
-          id: 'h1',
-          title: '跑步',
-          type: 'boolean',
-          goal: 1,
-          unit: '次',
-          color: '#1677ff',
-          frequency: { type: 'daily' },
-          archived: false,
-          createdAt: new Date().toISOString(),
-        }],
-      },
-    }));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+        detail: {
+          key: 'habits',
+          value: [{
+            id: 'h1',
+            title: '跑步',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            color: '#1677ff',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: new Date().toISOString(),
+          }],
+        },
+      }));
+    });
 
     expect(await screen.findByText('跑步')).toBeInTheDocument();
   });
@@ -137,7 +143,9 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     expect(listItem).toBeTruthy();
 
     const buttons = within(listItem).getAllByRole('button');
-    fireEvent.click(buttons[0]);
+    act(() => {
+      fireEvent.click(buttons[0]);
+    });
 
     await waitFor(() => {
       expect(screen.queryByText('Task A')).not.toBeInTheDocument();

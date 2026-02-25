@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import HabitTracker from './HabitTracker';
@@ -51,26 +51,30 @@ describe('HabitTracker 跨界面同步', () => {
 
     const manageTab = await screen.findByRole('tab', { name: /习惯管理/ });
     const managePanelId = manageTab.getAttribute('aria-controls') as string;
-    fireEvent.click(manageTab);
+    act(() => {
+      fireEvent.click(manageTab);
+    });
 
     expect(screen.queryByText('跑步')).not.toBeInTheDocument();
 
-    window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
-      detail: {
-        key: 'habits',
-        value: [{
-          id: 'h1',
-          title: '跑步',
-          type: 'time',
-          goal: 30,
-          unit: '分钟',
-          color: '#1677ff',
-          frequency: { type: 'daily' },
-          archived: false,
-          createdAt: new Date().toISOString(),
-        }],
-      },
-    }));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+        detail: {
+          key: 'habits',
+          value: [{
+            id: 'h1',
+            title: '跑步',
+            type: 'time',
+            goal: 30,
+            unit: '分钟',
+            color: '#1677ff',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: new Date().toISOString(),
+          }],
+        },
+      }));
+    });
 
     const managePanel = document.getElementById(managePanelId) as HTMLElement;
     expect(managePanel).toBeTruthy();

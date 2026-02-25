@@ -138,9 +138,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       await updateDB('tasks', newTasks);
       message.success(task ? '任务更新成功' : '任务创建成功');
       onSuccess();
-    } catch (error) {
-      console.error('Operation failed:', error);
-      message.error('操作失败，请重试');
+    } catch (error: any) {
+      if (!error?.errorFields) {
+        console.error('Operation failed:', error);
+        message.error('操作失败，请重试');
+      }
     } finally {
       setIsSaving(false);
     }

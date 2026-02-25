@@ -7,8 +7,6 @@ import { getZoomAction, nextZoomFactor } from './zoom';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true'
-
 function createWindow () {
   const icon = app.isPackaged
     ? path.join(process.resourcesPath, 'icon.ico')
@@ -22,8 +20,8 @@ function createWindow () {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
-      webSecurity: false
+      sandbox: true,
+      webSecurity: true
     }
   });
 

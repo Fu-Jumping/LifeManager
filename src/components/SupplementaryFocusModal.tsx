@@ -128,10 +128,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       manualForm.resetFields();
       setManualContent('');
     } catch (error: any) {
-      console.error('Operation failed:', error);
       if (error?.errorFields) {
         message.error('请填写完整信息');
       } else {
+        console.error('Operation failed:', error);
         message.error('保存失败，请重试');
       }
     } finally {
