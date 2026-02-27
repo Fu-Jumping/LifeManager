@@ -10,6 +10,7 @@ import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuad
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
 import DailySummaryExport from '../components/DailySummaryExport';
+import CustomLoading from '../components/CustomLoading';
 import TaskEditModal from '../components/TaskEditModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
@@ -344,7 +345,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   if (loading || !data) {
     return (
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <div className="loader">Loading...</div>
+            <CustomLoading size={48} />
         </div>
     );
   }
@@ -354,14 +355,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     borderRadius: 16,
     boxShadow: '0 4px 20px rgba(0,0,0,0.05)',
     border: 'none',
-    overflow: 'hidden'
-  };
+    overflow: 'hidden',
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: 0
+  } satisfies React.CSSProperties;
 
   const headerStyle = {
     background: 'linear-gradient(to right, #f8f9fa, #ffffff)',
     borderBottom: '1px solid #f0f0f0',
     padding: '16px 24px',
-  };
+  } satisfies React.CSSProperties;
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -372,14 +376,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   };
 
   return (
-    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', overflowX: 'hidden' }}>
+    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
       <Card
         style={{ 
           marginBottom: 24, 
-          background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)', 
+          background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)', 
           border: 'none', 
           borderRadius: 16,
-          boxShadow: '0 10px 25px -5px rgba(99, 102, 241, 0.4)'
+          boxShadow: '0 10px 25px -5px rgba(16, 185, 129, 0.4)'
         }}
         styles={{ body: { padding: '24px 32px' } }}
       >
@@ -414,11 +418,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </div>
       </Card>
 
-      <Row gutter={[24, 24]} style={{ flex: 1 }}>
+      <Row gutter={[24, 24]} style={{ flex: 1, minHeight: 0 }}>
         {/* Column 1: 今日学习 & 专注 */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
-            title={<Space><ClockCircleOutlined style={{ color: '#6366f1' }} /> 今日专注</Space>} 
+            title={<Space><ClockCircleOutlined style={{ color: '#10B981' }} /> 今日专注</Space>} 
             extra={
               <Button 
                 type="dashed" 
@@ -426,9 +430,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 icon={<PlusCircleOutlined />} 
                 onClick={() => setIsManualModalVisible(true)}
                 style={{ 
-                  color: '#6366f1', 
-                  borderColor: '#6366f1', 
-                  background: 'rgba(99, 102, 241, 0.05)',
+                  color: '#10B981', 
+                  borderColor: '#10B981', 
+                  background: 'rgba(16, 185, 129, 0.05)',
                   fontSize: '12px'
                 }}
               >
@@ -436,17 +440,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
               </Button>
             }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, flex: 1 } }}
+            styles={{ header: headerStyle, body: { padding: 24, flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } }}
           >
-             <div style={{ textAlign: 'center', marginBottom: 32 }}>
-                <div style={{ fontSize: 48, fontWeight: 800, color: '#6366f1', lineHeight: 1 }}>
+             <div style={{ textAlign: 'center', marginBottom: 32, flexShrink: 0 }}>
+                <div style={{ fontSize: 48, fontWeight: 800, color: '#10B981', lineHeight: 1 }}>
                     {formattedTotalFocusTime.value}
                     <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 4 }}>{formattedTotalFocusTime.unit}</span>
                 </div>
                 <Text type="secondary">今日总专注时长</Text>
              </div>
              
-             <div style={{ display: 'flex', flexDirection: 'column' }}>
+             <div style={{ display: 'flex', flexDirection: 'column', overflowY: 'auto', flex: 1, paddingRight: 4 }}>
                 {todayFocusLogs.map(item => (
                     <div 
                         key={item.id} 
@@ -489,12 +493,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </Col>
 
         {/* Column 2: 今日生活 (Markdown) */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title={
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                     <div style={{ display: 'flex', alignItems: 'center' }}>
-                        <Space><SmileOutlined style={{ color: '#ec4899' }} /> 今日记录</Space>
+                        <Space><SmileOutlined style={{ color: '#10B981' }} /> 今日记录</Space>
                     </div>
                     <Space size={0}>
                         <Button
@@ -521,7 +525,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 </div>
             } 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
           >
             <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                 <style>
@@ -552,7 +556,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </Col>
 
         {/* Column 3: 今日计划 (Tasks & Habits) */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title={<Space><CheckCircleOutlined style={{ color: '#10b981' }} /> 今日目标</Space>} 
             extra={
@@ -566,7 +570,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 />
             }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
                 <div>
@@ -616,8 +620,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     <Button 
                                         type="text" 
                                         size="small"
-                                        icon={<PlayCircleFilled style={{ color: '#6366f1' }} />} 
+                                        icon={<PlayCircleFilled style={{ color: '#10B981' }} />} 
                                         onClick={() => {
+                                            if (localStorage.getItem('focus_active') === '1') {
+                                                message.warning('请先结束当前专注');
+                                                return;
+                                            }
                                             localStorage.setItem('pendingFocusTaskId', item.id);
                                             onNavigate?.('3');
                                         }}
@@ -671,7 +679,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         if (!isDue) return null;
 
                         return (
-                            <div key={item.id} style={{ marginBottom: 16, padding: '8px 12px', background: '#f9fafb', borderRadius: 8, borderLeft: `4px solid ${item.color || '#1677ff'}` }}>
+                            <div key={item.id} style={{ marginBottom: 16, padding: '8px 12px', background: '#f9fafb', borderRadius: 8, borderLeft: `4px solid ${item.color || '#10b981'}` }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, alignItems: 'center' }}>
                                     <span style={{ 
                                         fontSize: 14, 
@@ -744,7 +752,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                             <Button 
                                                 type="text" 
                                                 size="small" 
-                                                icon={<PlayCircleFilled style={{ color: '#1890ff' }} />} 
+                                                icon={<PlayCircleFilled style={{ color: '#10b981' }} />} 
                                                 onClick={() => {
                                                     localStorage.setItem('pendingFocusHabitId', item.id);
                                                     onNavigate?.('3'); // Navigate to FocusTimer
@@ -769,11 +777,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </Col>
 
         {/* Column 4: 明日计划 */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column' }}>
+        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title="明日计划" 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ flex: 1 }}>
@@ -789,7 +797,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     setIsTaskEditModalVisible(true);
                                 }}
                             >
-                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#6366f1', marginRight: 8, flexShrink: 0 }}></span>
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981', marginRight: 8, flexShrink: 0 }}></span>
                                 <span style={{ color: '#374151', flex: 1 }}>{item.title}</span>
                                 <Button 
                                     type="text" 

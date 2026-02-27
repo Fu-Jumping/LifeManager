@@ -157,7 +157,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           borderRadius: '8px' 
         }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#6366f1' }}>{stats.focus}</div>
+            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#10B981' }}>{stats.focus}</div>
             <div style={{ fontSize: '12px', color: '#6b7280' }}>今日专注</div>
           </div>
           <div style={{ textAlign: 'center' }}>
@@ -181,7 +181,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           {/* Focus Section */}
           <div style={{ marginBottom: '32px' }}>
             <div style={sectionTitleStyle}>
-              <ClockCircleOutlined style={{ color: '#6366f1' }} />
+              <ClockCircleOutlined style={{ color: '#10B981' }} />
               专注记录
             </div>
             
@@ -406,14 +406,14 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           {/* Tomorrow Plan Section */}
           <div>
             <div style={sectionTitleStyle}>
-              <CalendarOutlined style={{ color: '#8b5cf6' }} />
+              <CalendarOutlined style={{ color: '#10B981' }} />
               明日计划
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {tomorrowTasks.length > 0 ? (
                 tomorrowTasks.map(task => (
                   <div key={task.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#8b5cf6' }}></span>
+                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }}></span>
                     <span style={{ color: '#374151' }}>{task.title}</span>
                   </div>
                 ))

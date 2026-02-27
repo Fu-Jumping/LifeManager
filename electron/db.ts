@@ -105,6 +105,72 @@ interface DailyJournal {
   tomorrowPlan: string;
 }
 
+// Course Related Types
+interface CourseSchedule {
+  id: string;
+  dayOfWeek: number;   // 1-7 (Mon-Sun)
+  startTime: string;   // HH:mm
+  endTime: string;     // HH:mm
+  location?: string;   // Classroom
+  
+  weekType: 'all' | 'odd' | 'even'; // Every week | Odd weeks | Even weeks
+  startWeek: number;   // e.g. 1
+  endWeek: number;     // e.g. 16
+}
+
+interface Course {
+  id: string;
+  name: string;
+  teacher?: string;
+  color: string;
+  defaultLocation?: string;
+  
+  schedule: CourseSchedule[];
+  
+  semesterId: string;
+  createdAt: string;
+}
+
+interface CourseException {
+  id: string;
+  courseId: string;
+  originalDate: string; // YYYY-MM-DD
+  
+  type: 'cancel' | 'modify' | 'note';
+  
+  // For 'modify'
+  newStartTime?: string;
+  newEndTime?: string;
+  newLocation?: string;
+  reason?: string;
+  
+  // For 'note'
+  note?: string;
+}
+
+interface Semester {
+  id: string;
+  name: string;         // e.g. "2025-2026 First Semester"
+  startDate: string;    // YYYY-MM-DD
+  totalWeeks: number;   // e.g. 20
+  isCurrent: boolean;
+}
+
+interface WeeklyReview {
+  id: string;
+  startDate: string; // YYYY-MM-DD (Monday)
+  endDate: string;   // YYYY-MM-DD (Sunday)
+  content: string;   // Markdown content
+  nextWeekPlan?: string;
+  statsSnapshot?: {
+    totalFocusMinutes: number;
+    completedTasks: number;
+    completionRate: number;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface DBData {
   tasks: Task[];
   habits: Habit[];
@@ -112,6 +178,12 @@ interface DBData {
   focusLogs: FocusLog[];
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
+  
+  // New Collections
+  courses: Course[];
+  courseExceptions: CourseException[];
+  semesters: Semester[];
+  weeklyReviews: WeeklyReview[];
 }
 
 const defaultData: DBData = {
@@ -161,6 +233,10 @@ const defaultData: DBData = {
   focusLogs: [],
   countdowns: [],
   journals: {},
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
 };
 
 let db: Low<DBData>;
@@ -176,6 +252,29 @@ export const setupDB = async () => {
   if (!db.data.countdowns) {
       db.data.countdowns = [];
       await db.write();
+  }
+  
+  let needsMigration = false;
+  if (!db.data.courses) {
+      db.data.courses = [];
+      needsMigration = true;
+  }
+  if (!db.data.courseExceptions) {
+      db.data.courseExceptions = [];
+      needsMigration = true;
+  }
+  if (!db.data.semesters) {
+      db.data.semesters = [];
+      needsMigration = true;
+  }
+  if (!db.data.weeklyReviews) {
+      db.data.weeklyReviews = [];
+      needsMigration = true;
+  }
+  
+  if (needsMigration) {
+      await db.write();
+      console.log('[DB Migration] Initialized new collections for Weekly Calendar.');
   }
   
   // Migration: Migrate tasks to new date structure

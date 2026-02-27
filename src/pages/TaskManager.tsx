@@ -372,17 +372,17 @@ const TaskGantt: React.FC<{ tasks: Task[], onView: (task: Task) => void, onTaskU
                                     width: cellWidth, 
                                     flexShrink: 0, 
                                     textAlign: 'center', 
-                                    borderRight: isFirstDay ? '2px solid #1890ff' : '1px solid #e5e7eb', 
+                                    borderRight: isFirstDay ? '2px solid #10b981' : '1px solid #e5e7eb', 
                                     fontSize: 12,
-                                    background: isToday ? '#fffbe6' : (isWeekend ? '#e6f7ff' : '#fff'),
+                                    background: isToday ? '#fffbe6' : (isWeekend ? '#ecfdf5' : '#fff'),
                                     display: 'flex',
                                     flexDirection: 'column',
                                     justifyContent: 'center',
                                     position: 'relative'
                                 }}>
-                                    {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: '#1890ff' }} />}
-                                    <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? '#faad14' : (isWeekend ? '#1890ff' : (isFirstDay ? '#1890ff' : 'inherit')) }}>{d.format('DD')}</div>
-                                    <div style={{ color: isWeekend ? '#1890ff' : '#999', fontSize: 10 }}>{['周日','周一','周二','周三','周四','周五','周六'][d.day()]}</div>
+                                    {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: '#10b981' }} />}
+                                    <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? '#faad14' : (isWeekend ? '#10b981' : (isFirstDay ? '#10b981' : 'inherit')) }}>{d.format('DD')}</div>
+                                    <div style={{ color: isWeekend ? '#10b981' : '#999', fontSize: 10 }}>{['周日','周一','周二','周三','周四','周五','周六'][d.day()]}</div>
                                 </div>
                             );
                         })}
@@ -479,7 +479,7 @@ const TaskGantt: React.FC<{ tasks: Task[], onView: (task: Task) => void, onTaskU
                                         </div>
                                     </div>
                                     
-                                    <div style={{ position: 'absolute', left: left, width: width - 8, height: 24, background: task.color || '#1890ff', borderRadius: 4, opacity: 0.8, cursor: 'pointer', marginLeft: 4 }} onClick={() => onView(task)}>
+                                    <div style={{ position: 'absolute', left: left, width: width - 8, height: 24, background: task.color || '#10b981', borderRadius: 4, opacity: 0.8, cursor: 'pointer', marginLeft: 4 }} onClick={() => onView(task)}>
                                         <div style={{ padding: '0 8px', color: '#fff', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: '24px' }}>
                                             {task.title}
                                         </div>
@@ -647,7 +647,7 @@ const TaskManager: React.FC = () => {
                 style={{ 
                     fontWeight: 500, 
                     cursor: 'pointer', 
-                    color: record.status === 'completed' ? '#999' : '#1890ff',
+                    color: record.status === 'completed' ? '#999' : '#10b981',
                     textDecoration: record.status === 'completed' ? 'line-through' : 'none'
                 }}
                 onClick={() => handleViewDetail(record)}
@@ -856,8 +856,8 @@ const TaskManager: React.FC = () => {
 
   // Preset colors (Same as Habits)
     const PRESET_COLORS = [
+        { color: '#10b981', name: '翡翠绿' },
         { color: '#1677ff', name: '晴空蓝' },
-        { color: '#52c41a', name: '青草绿' },
         { color: '#faad14', name: '琥珀黄' },
         { color: '#f5222d', name: '火焰红' },
         { color: '#722ed1', name: '罗兰紫' },

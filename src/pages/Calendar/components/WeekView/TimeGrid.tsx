@@ -1,0 +1,146 @@
+// src/pages/Calendar/components/WeekView/TimeGrid.tsx
+import React, { useRef } from 'react';
+import { Typography } from 'antd';
+import dayjs from 'dayjs';
+import { Droppable } from '@hello-pangea/dnd';
+import { START_HOUR, END_HOUR, HOUR_HEIGHT, TIME_COLUMN_WIDTH } from '../../utils';
+
+const { Text } = Typography;
+
+interface TimeGridProps {
+    date: dayjs.Dayjs; // Start of the week
+    children?: React.ReactNode;
+}
+
+const TimeGrid: React.FC<TimeGridProps> = ({ date, children }) => {
+    const hours = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const today = dayjs();
+
+    return (
+        <div 
+            ref={containerRef}
+            style={{ 
+                display: 'flex', 
+                position: 'relative', 
+                height: hours.length * HOUR_HEIGHT + 24, // Extra padding
+                minWidth: '100%',
+                userSelect: 'none'
+            }}
+        >
+            {/* Time Column */}
+            <div style={{ 
+                width: TIME_COLUMN_WIDTH, 
+                flexShrink: 0, 
+                borderRight: '1px solid #f0f0f0',
+                background: '#fafafa',
+                position: 'sticky',
+                left: 0,
+                zIndex: 10
+            }}>
+                {hours.map(hour => (
+                    <div 
+                        key={hour} 
+                        style={{ 
+                            height: HOUR_HEIGHT, 
+                            borderBottom: '1px solid #f0f0f0',
+                            position: 'relative',
+                            textAlign: 'right',
+                            paddingRight: 8,
+                            top: -10 // Offset label to align with grid line
+                        }}
+                    >
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                            {hour}:00
+                        </Text>
+                    </div>
+                ))}
+            </div>
+
+            {/* Grid Columns (Days) */}
+            <div style={{ flex: 1, display: 'flex', position: 'relative' }}>
+                {/* Horizontal Grid Lines */}
+                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 0 }}>
+                    {hours.map(hour => (
+                        <div 
+                            key={`line-${hour}`} 
+                            style={{ 
+                                height: HOUR_HEIGHT, 
+                                borderBottom: '1px solid #f0f0f0',
+                                boxSizing: 'border-box'
+                            }} 
+                        />
+                    ))}
+                </div>
+
+                {/* Day Columns */}
+                {Array.from({ length: 7 }).map((_, dayIndex) => {
+                    const currentDay = date.add(dayIndex, 'day');
+                    const isToday = currentDay.isSame(today, 'day');
+                    
+                    const slots = [];
+                    for (let h = START_HOUR; h <= END_HOUR; h++) {
+                        slots.push({ hour: h, min: 0 });
+                        if (h < END_HOUR || (h === END_HOUR && 30 < 60)) { 
+                             slots.push({ hour: h, min: 30 });
+                        }
+                    }
+
+                    return (
+                        <div 
+                            key={dayIndex}
+                            style={{ 
+                                flex: 1, 
+                                borderRight: '1px solid #f0f0f0',
+                                position: 'relative',
+                                background: isToday ? 'rgba(99, 102, 241, 0.04)' : 'transparent',
+                                zIndex: 1
+                            }}
+                        >
+                            {slots.map(({ hour, min }) => {
+                                const timeStr = `${hour.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}`;
+                                const droppableId = `day-${dayIndex}-time-${timeStr}`;
+                                
+                                return (
+                                    <Droppable key={droppableId} droppableId={droppableId}>
+                                        {(provided, snapshot) => (
+                                            <div 
+                                                ref={provided.innerRef}
+                                                {...provided.droppableProps}
+                                                style={{ 
+                                                    height: HOUR_HEIGHT / 2, // 30px
+                                                    width: '100%',
+                                                    background: snapshot.isDraggingOver 
+                                                        ? 'rgba(99, 102, 241, 0.2)' 
+                                                        : 'transparent',
+                                                    transition: 'background 0.2s',
+                                                }}
+                                            >
+                                                {provided.placeholder}
+                                            </div>
+                                        )}
+                                    </Droppable>
+                                );
+                            })}
+                        </div>
+                    );
+                })}
+
+                <Droppable droppableId="overlay" isDropDisabled>
+                    {(provided) => (
+                        <div
+                            ref={provided.innerRef}
+                            {...provided.droppableProps}
+                            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 2, pointerEvents: 'none', width: '100%' }}
+                        >
+                            {children}
+                            {provided.placeholder}
+                        </div>
+                    )}
+                </Droppable>
+            </div>
+        </div>
+    );
+};
+
+export default TimeGrid;

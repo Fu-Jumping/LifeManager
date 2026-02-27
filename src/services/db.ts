@@ -17,6 +17,10 @@ export const getDB = async (): Promise<DBData> => {
     countdowns: [],
     journals: {},
     dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
   };
 };
 
@@ -35,5 +39,9 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     countdowns: [],
     journals: {},
     dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
   };
 };

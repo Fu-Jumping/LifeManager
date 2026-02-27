@@ -1,0 +1,422 @@
+// src/pages/Calendar/index.tsx
+import React, { useState, useEffect } from 'react';
+import { Layout, Spin, App, Typography, Button, Space, Modal, List, Tag } from 'antd';
+import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import weekOfYear from 'dayjs/plugin/weekOfYear';
+import isoWeek from 'dayjs/plugin/isoWeek';
+import advancedFormat from 'dayjs/plugin/advancedFormat';
+
+import { getDB, updateDB } from '../../services/db';
+import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
+import WeekView from './components/WeekView';
+import TaskEditModal from '../../components/TaskEditModal';
+import CourseEditModal from './components/CourseEditModal';
+import CourseDetailModal from './components/CourseDetailModal';
+import WeeklyReviewModal from './components/WeeklyReviewModal';
+import SemesterConfigModal from './components/SemesterConfigModal';
+import { getSemesterWeek } from './utils';
+import CustomLoading from '../../components/CustomLoading';
+
+dayjs.extend(weekOfYear);
+dayjs.extend(isoWeek);
+dayjs.extend(advancedFormat);
+
+const { Content } = Layout;
+const { Title, Text } = Typography;
+
+const CalendarPage: React.FC = () => {
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DBData | null>(null);
+  const [currentDate, setCurrentDate] = useState(dayjs());
+  
+  // Task Modals
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
+  const [taskEditInitialDate, setTaskEditInitialDate] = useState<string | undefined>();
+  const [taskEditInitialStartTime, setTaskEditInitialStartTime] = useState<string | undefined>();
+  const [taskEditInitialEndTime, setTaskEditInitialEndTime] = useState<string | undefined>();
+  
+  // Course Modals
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [detailCourse, setDetailCourse] = useState<Course | null>(null);
+  const [detailSchedule, setDetailSchedule] = useState<CourseSchedule | null>(null);
+  const [detailDate, setDetailDate] = useState<string | null>(null);
+  const [isCourseEditModalVisible, setIsCourseEditModalVisible] = useState(false);
+  const [isCourseListModalVisible, setIsCourseListModalVisible] = useState(false);
+  const [isCourseDetailModalVisible, setIsCourseDetailModalVisible] = useState(false);
+  
+  // Weekly Review Modal
+  const [isWeeklyReviewModalVisible, setIsWeeklyReviewModalVisible] = useState(false);
+  
+  // Semester Modal
+  const [isSemesterConfigModalVisible, setIsSemesterConfigModalVisible] = useState(false);
+  
+  const { message } = App.useApp();
+
+  // Fetch Data
+  const fetchData = async () => {
+    try {
+      if (!data) setLoading(true);
+      const dbData = await getDB();
+      setData(dbData);
+    } catch (error) {
+      console.error(error);
+      message.error('Failed to load data');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  // Navigation handlers
+    const goNextWeek = () => setCurrentDate(currentDate.add(1, 'week'));
+    const goPrevWeek = () => setCurrentDate(currentDate.subtract(1, 'week'));
+    const goToday = () => setCurrentDate(dayjs());
+
+    const handleTaskCheck = async (taskId: string, checked: boolean) => {
+        if (!data) return;
+        const newTasks = data.tasks.map(t => 
+            t.id === taskId ? { ...t, status: (checked ? 'completed' : 'todo') as TaskStatus, updatedAt: new Date().toISOString() } : t
+        );
+        // Optimistic update
+        setData({ ...data, tasks: newTasks });
+        await updateDB('tasks', newTasks);
+    };
+
+    const handleStartFocus = (task: Task) => {
+        const today = dayjs().startOf('day');
+        const taskDate = dayjs(task.startDate || task.planDate);
+        
+        if (taskDate.isBefore(today)) {
+            message.warning('无法对今日之前的任务进行计时，请先将任务移至今天或以后');
+            return;
+        }
+        if (localStorage.getItem('focus_active') === '1') {
+            message.warning('请先结束当前专注');
+            return;
+        }
+
+        const event = new CustomEvent('start-focus-task', { detail: task });
+        window.dispatchEvent(event);
+    };
+
+    const handleTaskResize = async (taskId: string, newStartTime: string, newEndTime: string) => {
+        if (!data) return;
+        const newTasks = data.tasks.map(t => 
+            t.id === taskId ? { ...t, startTime: newStartTime, endTime: newEndTime, updatedAt: new Date().toISOString() } : t
+        );
+        setData({ ...data, tasks: newTasks });
+        await updateDB('tasks', newTasks);
+        message.success('任务时间已更新');
+    };
+
+    if (loading || !data) {
+        return <CustomLoading size={48} style={{ marginTop: 100 }} />;
+    }
+
+    const startOfWeek = currentDate.startOf('isoWeek');
+    const endOfWeek = currentDate.endOf('isoWeek');
+    
+    const currentSemester = data.semesters.find(s => s.isCurrent) || data.semesters[0];
+    const currentWeekNum = getSemesterWeek(startOfWeek, currentSemester);
+
+    return (
+        <Layout style={{ height: '100%', background: 'transparent', borderRadius: 16, overflow: 'hidden' }}>
+            <Content style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                {/* Header */}
+        <div style={{ 
+            padding: '16px 24px', 
+            background: '#fff', 
+            borderBottom: '1px solid #f0f0f0',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexShrink: 0
+        }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <Title level={4} style={{ margin: 0 }}>
+                            {startOfWeek.format('YYYY年MM月')}
+                        </Title>
+                        {currentSemester && (
+                             <Tag color="blue">第 {currentWeekNum} 周</Tag>
+                        )}
+                    </div>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                        {currentSemester?.name || '未设置学期'}
+                    </Text>
+                </div>
+                <Space>
+                    <Button icon={<LeftOutlined />} onClick={goPrevWeek} />
+                    <Button onClick={goToday}>今天</Button>
+                    <Button icon={<RightOutlined />} onClick={goNextWeek} />
+                </Space>
+            </div>
+            
+            <Space>
+                <Text type="secondary">
+                    {startOfWeek.format('MM.DD')} - {endOfWeek.format('MM.DD')}
+                </Text>
+                <Button 
+                    type="primary" 
+                    icon={<PlusOutlined />}
+                    onClick={() => {
+                        setEditingTask(null);
+                        setIsTaskEditModalVisible(true);
+                    }}
+                >
+                    新建任务
+                </Button>
+                <Button 
+                    icon={<CalendarOutlined />}
+                    onClick={() => setIsCourseListModalVisible(true)}
+                >
+                    课程管理
+                </Button>
+                <Button 
+                    onClick={() => setIsWeeklyReviewModalVisible(true)}
+                >
+                    本周总结
+                </Button>
+                <Button
+                    icon={<SettingOutlined />}
+                    onClick={() => setIsSemesterConfigModalVisible(true)}
+                    title="学期设置"
+                />
+            </Space>
+        </div>
+
+        {/* Calendar Body */}
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#fff' }}>
+            <WeekView 
+                date={currentDate} 
+                data={data}
+                onTaskCheck={handleTaskCheck}
+                onTaskClick={(task) => {
+                    setEditingTask(task);
+                    setTaskEditInitialDate(undefined);
+                    setTaskEditInitialStartTime(undefined);
+                    setTaskEditInitialEndTime(undefined);
+                    setIsTaskEditModalVisible(true);
+                }}
+                onCourseClick={(course, schedule, date) => {
+                    setDetailCourse(course);
+                    setDetailSchedule(schedule);
+                    setDetailDate(date);
+                    setIsCourseDetailModalVisible(true);
+                }}
+                onTaskDrop={async (taskId, date, time) => {
+                    if (!data) return;
+                    const task = data.tasks.find(t => t.id === taskId);
+                    if (!task) return;
+                    
+                    const updatedTask = { ...task, updatedAt: new Date().toISOString() };
+                    
+                    // Force update date to target
+                    updatedTask.startDate = date;
+                    updatedTask.planDate = date; // Sync legacy field
+                    updatedTask.dateMode = 'single'; // Enforce single for now
+                    
+                    if (time) {
+                        const toMinutes = (t: string) => {
+                            const [h, m] = t.split(':').map(Number);
+                            return (h * 60) + m;
+                        };
+                        const toTime = (mins: number) => {
+                            mins = Math.max(0, Math.min(23 * 60 + 59, mins));
+                            const h = Math.floor(mins / 60);
+                            const m = mins % 60;
+                            return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+                        };
+
+                        updatedTask.startTime = time;
+                        const durationMin = (task.startTime && task.endTime)
+                            ? Math.max(1, toMinutes(task.endTime) - toMinutes(task.startTime))
+                            : (typeof task.estimatedTime === 'number' && task.estimatedTime > 0 ? task.estimatedTime : 60);
+                        updatedTask.endTime = toTime(toMinutes(time) + durationMin);
+                    }
+                    
+                    const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
+                    setData({ ...data, tasks: newTasks });
+                    await updateDB('tasks', newTasks);
+                    message.success('任务已更新');
+                }}
+                onTaskMove={async (taskId, date, startTime, endTime) => {
+                    if (!data) return;
+                    const task = data.tasks.find(t => t.id === taskId);
+                    if (!task) return;
+
+                    const updatedTask = { 
+                        ...task, 
+                        startDate: date,
+                        planDate: date,
+                        dateMode: 'single',
+                        startTime,
+                        endTime,
+                        updatedAt: new Date().toISOString() 
+                    } as Task;
+
+                    const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
+                    setData({ ...data, tasks: newTasks });
+                    await updateDB('tasks', newTasks);
+                    message.success('任务已移动');
+                }}
+                onStartFocus={handleStartFocus}
+                onTaskResize={handleTaskResize}
+            />
+        </div>
+
+        <TaskEditModal
+            visible={isTaskEditModalVisible}
+            task={editingTask}
+            onCancel={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+                setTaskEditInitialDate(undefined);
+                setTaskEditInitialStartTime(undefined);
+                setTaskEditInitialEndTime(undefined);
+            }}
+            onSuccess={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+                setTaskEditInitialDate(undefined);
+                setTaskEditInitialStartTime(undefined);
+                setTaskEditInitialEndTime(undefined);
+                fetchData();
+            }}
+            initialDate={taskEditInitialDate || currentDate.format('YYYY-MM-DD')}
+            initialStartTime={taskEditInitialStartTime}
+            initialEndTime={taskEditInitialEndTime}
+        />
+
+        <CourseEditModal
+            visible={isCourseEditModalVisible}
+            course={editingCourse}
+            onCancel={() => {
+                setIsCourseEditModalVisible(false);
+                setEditingCourse(null);
+            }}
+            onSuccess={() => {
+                setIsCourseEditModalVisible(false);
+                setEditingCourse(null);
+                fetchData();
+            }}
+        />
+        
+        <CourseDetailModal
+            visible={isCourseDetailModalVisible}
+            onCancel={() => {
+                setIsCourseDetailModalVisible(false);
+                setDetailCourse(null);
+                setDetailSchedule(null);
+                setDetailDate(null);
+            }}
+            course={detailCourse}
+            schedule={detailSchedule}
+            date={detailDate}
+            exceptions={data?.courseExceptions || []}
+            tasks={data?.tasks || []}
+            onEditCourse={(c) => {
+                setIsCourseDetailModalVisible(false);
+                setEditingCourse(c);
+                setIsCourseEditModalVisible(true);
+            }}
+            onAddTask={(date, startTime, endTime) => {
+                setIsCourseDetailModalVisible(false);
+                setTaskEditInitialDate(date);
+                setTaskEditInitialStartTime(startTime);
+                setTaskEditInitialEndTime(endTime);
+                setEditingTask(null);
+                setIsTaskEditModalVisible(true);
+            }}
+            onRefresh={fetchData}
+        />
+        
+        <SemesterConfigModal
+            visible={isSemesterConfigModalVisible}
+            currentSemester={currentSemester}
+            onCancel={() => setIsSemesterConfigModalVisible(false)}
+            onSuccess={() => {
+                setIsSemesterConfigModalVisible(false);
+                fetchData();
+            }}
+        />
+
+        <WeeklyReviewModal
+            visible={isWeeklyReviewModalVisible}
+            onCancel={() => setIsWeeklyReviewModalVisible(false)}
+            startDate={startOfWeek}
+            endDate={endOfWeek}
+        />
+
+        <Modal
+            title="课程列表"
+            open={isCourseListModalVisible}
+            onCancel={() => setIsCourseListModalVisible(false)}
+            footer={[
+                <Button key="close" onClick={() => setIsCourseListModalVisible(false)}>关闭</Button>
+            ]}
+            width={600}
+        >
+            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
+                 <Button 
+                    type="primary" 
+                    icon={<PlusOutlined />}
+                    onClick={() => {
+                        setEditingCourse(null);
+                        setIsCourseEditModalVisible(true);
+                        // Don't close list modal, so user can return to it? 
+                        // Better to close list modal or keep it open?
+                        // Let's close it for simplicity as CourseEditModal is heavy
+                        setIsCourseListModalVisible(false);
+                    }}
+                >
+                    添加新课程
+                </Button>
+            </div>
+            <List
+                dataSource={data.courses}
+                renderItem={item => (
+                    <List.Item
+                        actions={[
+                            <Button 
+                                type="text" 
+                                icon={<EditOutlined />} 
+                                onClick={() => {
+                                    setEditingCourse(item);
+                                    setIsCourseEditModalVisible(true);
+                                    setIsCourseListModalVisible(false);
+                                }}
+                            >
+                                编辑
+                            </Button>
+                        ]}
+                    >
+                        <List.Item.Meta
+                            avatar={<div style={{ width: 24, height: 24, borderRadius: 4, background: item.color }} />}
+                            title={item.name}
+                            description={
+                                <Space>
+                                    <span>{item.teacher || '无老师'}</span>
+                                    <span>|</span>
+                                    <span>{item.schedule.length} 个时间段</span>
+                                </Space>
+                            }
+                        />
+                    </List.Item>
+                )}
+                locale={{ emptyText: '暂无课程，快去添加吧' }}
+            />
+        </Modal>
+
+      </Content>
+    </Layout>
+  );
+};
+
+export default CalendarPage;

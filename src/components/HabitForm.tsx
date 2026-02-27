@@ -31,7 +31,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     unit: '次',
                     frequencyType: 'daily',
                     timeOfDay: 'any',
-                    color: '#1677ff'
+                    color: '#10b981'
                 });
             }
         }

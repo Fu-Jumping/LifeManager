@@ -22,7 +22,7 @@ const { Option } = Select;
 const CATEGORIES = [
   { label: '重要日', value: 'Anniversary', color: '#f50' },
   { label: '学习/工作', value: 'Work', color: '#108ee9' },
-  { label: '生活', value: 'Life', color: '#87d068' },
+  { label: '生活', value: 'Life', color: '#10b981' },
   { label: '考试', value: 'Exam', color: '#722ed1' },
   { label: '旅行', value: 'Trip', color: '#fa8c16' },
   { label: '纪念日', value: 'Memorial', color: '#eb2f96' },
@@ -334,7 +334,7 @@ const CountdownTimer: React.FC = () => {
                         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: 4 }}>
                           {days > 0 && (
                             <>
-                              <span style={{ fontSize: 32, fontWeight: 'bold', color: '#1890ff' }}>{days}</span>
+                              <span style={{ fontSize: 32, fontWeight: 'bold', color: '#10b981' }}>{days}</span>
                               <span style={{ fontSize: 14, color: '#8c8c8c', marginRight: 8 }}>天</span>
                             </>
                           )}

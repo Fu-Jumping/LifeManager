@@ -3,13 +3,24 @@ import { DBData } from './types';
 
 export {};
 
+declare module '*.ico' {
+  const src: string;
+  export default src;
+}
+
 declare global {
   interface Window {
     electronAPI: {
       dbRead: () => Promise<DBData>;
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
+      selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
       getPathForFile: (file: File) => string;
+      // Window controls
+      minimize: () => void;
+      toggleMaximize: () => void;
+      close: () => void;
+      onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
       onZoomChanged?: (callback: (payload: { factor: number; percent: number }) => void) => (() => void) | void;
     };
   }

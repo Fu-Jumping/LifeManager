@@ -1,0 +1,479 @@
+// src/pages/Calendar/components/WeekView/index.tsx
+import React, { useMemo } from 'react';
+import { message, Modal } from 'antd';
+import dayjs from 'dayjs';
+import { DragDropContext } from '@hello-pangea/dnd';
+import type { DropResult } from '@hello-pangea/dnd';
+import TimeGrid from './TimeGrid';
+import AllDayRow from './AllDayRow';
+import CourseBlock from './CourseBlock';
+import TaskBlock from './TaskBlock';
+import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek } from '../../utils';
+import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
+
+interface WeekViewProps {
+    date: dayjs.Dayjs;
+    data: DBData;
+    onTaskCheck: (taskId: string, checked: boolean) => void;
+    onTaskClick: (task: Task) => void;
+    onCourseClick: (course: Course, schedule: CourseSchedule, date: string) => void;
+    onTaskDrop: (taskId: string, date: string, time?: string) => void;
+    onTaskMove?: (taskId: string, date: string, startTime: string, endTime: string) => void;
+    onStartFocus?: (task: Task) => void;
+    onTaskResize?: (taskId: string, newStartTime: string, newEndTime: string) => void;
+}
+
+const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClick, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize }) => {
+    // 1. Get Week Range
+    const startOfWeek = date.startOf('isoWeek');
+    const weekDays = Array.from({ length: 7 }).map((_, i) => startOfWeek.add(i, 'day'));
+    
+    // 2. Determine current week number for semester
+    const currentSemester = useMemo(() => {
+        return data.semesters.find(s => s.isCurrent) || data.semesters[0];
+    }, [data.semesters]);
+    
+    const weekNumber = useMemo(() => {
+        return getSemesterWeek(startOfWeek, currentSemester);
+    }, [startOfWeek, currentSemester]);
+
+    // 3. Filter Courses for this week
+    const activeCourses = useMemo(() => {
+        return data.courses.flatMap(course => {
+            // Filter schedules active for this week
+            const activeSchedules = course.schedule.filter(sch => {
+                // If no semester configured, assume always active? Or active if weekType is 'all'
+                if (!currentSemester) return true;
+                return isCourseActiveInWeek(sch, weekNumber);
+            });
+            
+            return activeSchedules.map(schedule => ({ course, schedule }));
+        });
+    }, [data.courses, weekNumber, currentSemester]);
+
+    // 4. Filter Tasks
+    const weekTasks = useMemo(() => {
+        const startStr = startOfWeek.format('YYYY-MM-DD');
+        const endStr = startOfWeek.endOf('isoWeek').format('YYYY-MM-DD');
+        
+        return data.tasks.filter(t => {
+             if (t.deletedAt) return false;
+             // Check overlap with week
+             const tStart = t.startDate || t.planDate;
+             if (!tStart) return false;
+             
+             // Simple check: if single date is within week
+             if (tStart >= startStr && tStart <= endStr) return true;
+             
+             // Range check
+             if (t.dateMode === 'range' && t.endDate) {
+                 return (t.startDate! <= endStr && t.endDate >= startStr);
+             }
+             
+             return false;
+        });
+    }, [data.tasks, startOfWeek]);
+
+    const timedTasks = weekTasks.filter(t => t.startTime);
+    const allDayTasks = weekTasks.filter(t => !t.startTime);
+
+    // 5. Add resizing state
+    const [resizingTask, setResizingTask] = React.useState<{ id: string, top: number, height: number, startTime: string, endTime: string } | null>(null);
+
+    const timeToMinutes = (t: string) => {
+        const [h, m] = t.split(':').map(Number);
+        return (h * 60) + m;
+    };
+
+    const minutesToTime = (mins: number) => {
+        mins = Math.max(0, Math.min(23 * 60 + 59, mins));
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    };
+
+    const addMinutes = (t: string, delta: number) => minutesToTime(timeToMinutes(t) + delta);
+
+    const getTaskDurationMinutes = (task: Task) => {
+        if (task.startTime && task.endTime) {
+            const d = timeToMinutes(task.endTime) - timeToMinutes(task.startTime);
+            if (d > 0) return d;
+        }
+        if (typeof task.estimatedTime === 'number' && task.estimatedTime > 0) return task.estimatedTime;
+        return 60;
+    };
+
+    const findCourseByStartTime = (dayIndex: number, startTime: string) => {
+        const startMin = timeToMinutes(startTime);
+        return activeCourses.find(item => {
+            const courseDayIndex = item.schedule.dayOfWeek - 1;
+            if (courseDayIndex !== dayIndex) return false;
+            const courseStart = timeToMinutes(item.schedule.startTime);
+            const courseEnd = timeToMinutes(item.schedule.endTime);
+            return startMin >= courseStart && startMin < courseEnd;
+        });
+    };
+
+    const onDragEnd = (result: DropResult) => {
+        const { destination, source, draggableId } = result;
+
+        if (!destination) return;
+
+        if (destination.droppableId === source.droppableId && destination.index === source.index) {
+            return;
+        }
+
+        if (destination.droppableId.startsWith('day-')) {
+            const parts = destination.droppableId.split('-');
+            
+            if (parts.length >= 4 && parts[2] === 'time') {
+                const dayIndex = parseInt(parts[1], 10);
+                const timeStr = parts[3]; // "09:00"
+                const targetDate = weekDays[dayIndex].format('YYYY-MM-DD');
+                
+                const task = data.tasks.find(t => t.id === draggableId);
+                if (!task) return;
+
+                const originDate = task.startDate || task.planDate;
+                const originDayIndex = originDate ? dayjs(originDate).isoWeekday() - 1 : -1;
+                const originCourse = (originDayIndex >= 0 && task.startTime) ? findCourseByStartTime(originDayIndex, task.startTime) : undefined;
+                const targetCourse = findCourseByStartTime(dayIndex, timeStr);
+
+                const taskDurationMin = getTaskDurationMinutes(task);
+                const nextNormalEndTime = addMinutes(timeStr, taskDurationMin);
+
+                if (!task.startTime) {
+                    if (onTaskMove) {
+                        onTaskMove(draggableId, targetDate, timeStr, addMinutes(timeStr, 60));
+                    } else {
+                        onTaskDrop(draggableId, targetDate, timeStr);
+                        onTaskResize?.(draggableId, timeStr, addMinutes(timeStr, 60));
+                    }
+                    return;
+                }
+
+                if (!targetCourse) {
+                    if (originCourse) {
+                        // Dragged OUT of a course: reset to default 1h
+                        if (onTaskMove) {
+                            onTaskMove(draggableId, targetDate, timeStr, addMinutes(timeStr, 60));
+                        } else {
+                            onTaskDrop(draggableId, targetDate, timeStr);
+                            onTaskResize?.(draggableId, timeStr, addMinutes(timeStr, 60));
+                        }
+                    } else {
+                        // Dragged from outside to outside: keep original duration
+                        if (onTaskMove) {
+                            onTaskMove(draggableId, targetDate, timeStr, nextNormalEndTime);
+                        } else {
+                            onTaskDrop(draggableId, targetDate, timeStr);
+                            onTaskResize?.(draggableId, timeStr, nextNormalEndTime);
+                        }
+                    }
+                    return;
+                }
+
+                const courseDurationMin = timeToMinutes(targetCourse.schedule.endTime) - timeToMinutes(targetCourse.schedule.startTime);
+
+                // Use relaxed check for same course drag (allow date/time match)
+                // When dragging between days, originCourse might be undefined if we only look at originDayIndex
+                // We should check if the task was logically a subtask of ANY course before
+                const sameCourse = originCourse &&
+                    originCourse.course.id === targetCourse.course.id &&
+                    originCourse.schedule.dayOfWeek === targetCourse.schedule.dayOfWeek &&
+                    originCourse.schedule.startTime === targetCourse.schedule.startTime &&
+                    originCourse.schedule.endTime === targetCourse.schedule.endTime;
+
+                const existingSubtasks = timedTasks.filter(t => {
+                    if (t.id === draggableId) return false;
+                    const tDate = dayjs(t.startDate || t.planDate);
+                    if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                    if (!t.startTime) return false;
+                    const tMin = timeToMinutes(t.startTime);
+                    const cStart = timeToMinutes(targetCourse.schedule.startTime);
+                    const cEnd = timeToMinutes(targetCourse.schedule.endTime);
+                    return tMin >= cStart && tMin < cEnd;
+                });
+
+                if (existingSubtasks.length >= 2) {
+                    message.warning('每节课最多添加2个子任务');
+                    return;
+                }
+
+                const applyAsCourseSubtask = () => {
+                    if (onTaskMove) {
+                        onTaskMove(draggableId, targetDate, targetCourse.schedule.startTime, targetCourse.schedule.endTime);
+                    } else {
+                        onTaskDrop(draggableId, targetDate, targetCourse.schedule.startTime);
+                        onTaskResize?.(draggableId, targetCourse.schedule.startTime, targetCourse.schedule.endTime);
+                    }
+                };
+
+                if (sameCourse) {
+                    applyAsCourseSubtask();
+                    return;
+                }
+
+                // Allow dragging task into course even if it was from another day
+                // Just check duration constraint
+                if (taskDurationMin <= courseDurationMin) {
+                    applyAsCourseSubtask();
+                    return;
+                }
+
+                Modal.confirm({
+                    title: '该任务时长大于课程时长，是否将其设定为课程子任务？',
+                    okText: '是',
+                    cancelText: '否',
+                    onOk: applyAsCourseSubtask
+                });
+                return;
+            }
+        }
+    };
+
+    const handleResizeStart = (e: React.MouseEvent, task: Task, direction: 'top' | 'bottom') => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const startY = e.clientY;
+        const startTop = Math.max(0, timeToPixels(task.startTime!));
+        const startHeight = task.endTime 
+            ? Math.max(0, timeToPixels(task.endTime)) - startTop 
+            : (task.estimatedTime || 60);
+
+        const handleMouseMove = (moveEvent: MouseEvent) => {
+            const deltaY = moveEvent.clientY - startY;
+            
+            let newTop = startTop;
+            let newHeight = startHeight;
+
+            // Calculate 15 min snap
+            // 15 mins = 15 pixels if HOUR_HEIGHT is 60
+            const SNAP_PX = 15;
+            
+            if (direction === 'bottom') {
+                newHeight = Math.max(SNAP_PX, startHeight + deltaY);
+                // Snap height
+                newHeight = Math.round(newHeight / SNAP_PX) * SNAP_PX;
+            } else {
+                newTop = Math.max(0, startTop + deltaY);
+                // Snap top
+                newTop = Math.round(newTop / SNAP_PX) * SNAP_PX;
+                
+                // Adjust height to compensate for top change (bottom stays fixed)
+                const originalBottom = startTop + startHeight;
+                newHeight = originalBottom - newTop;
+                
+                if (newHeight < SNAP_PX) {
+                    newHeight = SNAP_PX;
+                    newTop = originalBottom - SNAP_PX;
+                }
+            }
+            
+            const newStartTime = pixelsToTime(newTop);
+            const newEndTime = pixelsToTime(newTop + newHeight);
+            
+            setResizingTask({
+                id: task.id,
+                top: newTop,
+                height: newHeight,
+                startTime: newStartTime,
+                endTime: newEndTime
+            });
+        };
+
+        const handleMouseUp = (upEvent: MouseEvent) => {
+            // Use the last state from resizingTask if available, or calculate one last time
+            // Better to rely on the last mouseMove calculation but that's in state.
+            // Let's just use the state setter in mouseMove to drive UI, and here we commit.
+            // But we can't access latest state inside closure easily without refs.
+            // So we re-calculate logic or use a ref. 
+            // Or just re-run calculation:
+            
+            const deltaY = upEvent.clientY - startY;
+            const SNAP_PX = 15;
+            
+            let finalTop = startTop;
+            let finalHeight = startHeight;
+            
+            if (direction === 'bottom') {
+                finalHeight = Math.max(SNAP_PX, startHeight + deltaY);
+                finalHeight = Math.round(finalHeight / SNAP_PX) * SNAP_PX;
+            } else {
+                finalTop = Math.max(0, startTop + deltaY);
+                finalTop = Math.round(finalTop / SNAP_PX) * SNAP_PX;
+                const originalBottom = startTop + startHeight;
+                finalHeight = originalBottom - finalTop;
+                if (finalHeight < SNAP_PX) {
+                    finalHeight = SNAP_PX;
+                    finalTop = originalBottom - SNAP_PX;
+                }
+            }
+
+            const newStartTime = pixelsToTime(finalTop);
+            const newEndTime = pixelsToTime(finalTop + finalHeight);
+
+            onTaskResize?.(task.id, newStartTime, newEndTime);
+            setResizingTask(null);
+
+            document.removeEventListener('mousemove', handleMouseMove);
+            document.removeEventListener('mouseup', handleMouseUp);
+        };
+
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+    };
+
+    return (
+        <DragDropContext onDragEnd={onDragEnd}>
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+                 {/* Header Row (Days) */}
+                 <div style={{ display: 'flex', paddingLeft: 60, borderBottom: '1px solid #f0f0f0', background: '#fff' }}>
+                     {weekDays.map((d, i) => (
+                         <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: '1px solid transparent' }}>
+                             <div style={{ fontSize: 12, color: '#999' }}>{d.format('ddd')}</div>
+                             <div style={{ 
+                                 fontSize: 18, 
+                                fontWeight: d.isSame(dayjs(), 'day') ? 600 : 400,
+                                color: d.isSame(dayjs(), 'day') ? '#10B981' : '#111827',
+                                width: 32,
+                                height: 32,
+                                lineHeight: '32px',
+                                borderRadius: '50%',
+                                background: d.isSame(dayjs(), 'day') ? '#d1fae5' : 'transparent',
+                                margin: '0 auto'
+                             }}>
+                                 {d.format('D')}
+                             </div>
+                         </div>
+                     ))}
+                 </div>
+
+                 {/* All Day Row */}
+                 <div style={{ flexShrink: 0 }}>
+                     <AllDayRow tasks={allDayTasks} date={startOfWeek} onCheck={onTaskCheck} onTaskClick={onTaskClick} />
+                 </div>
+
+                 {/* Scrollable Time Grid */}
+                 <div style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
+                     <TimeGrid date={startOfWeek}>
+                         {/* Render Courses */}
+                         {activeCourses.map((item, idx) => {
+                             const dayIndex = item.schedule.dayOfWeek - 1;
+                             if (dayIndex < 0 || dayIndex > 6) return null;
+
+                             const top = Math.max(0, timeToPixels(item.schedule.startTime));
+                             const bottom = Math.max(0, timeToPixels(item.schedule.endTime));
+                             const height = bottom - top;
+                             
+                             const overlappingTasks = timedTasks.filter(t => {
+                                 const tDate = dayjs(t.startDate || t.planDate);
+                                 if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                                if (!t.startTime) return false;
+                                const tStart = timeToMinutes(t.startTime);
+                                const cStart = timeToMinutes(item.schedule.startTime);
+                                const cEnd = timeToMinutes(item.schedule.endTime);
+                                return tStart >= cStart && tStart < cEnd;
+                             });
+                             
+                             return (
+                                 <CourseBlock
+                                     key={`course-${item.course.id}-${idx}`}
+                                     course={item.course}
+                                     schedule={item.schedule}
+                                     top={top}
+                                     height={height}
+                                     width={`${100/7}%`}
+                                     left={`${(100/7) * dayIndex}%`}
+                                     onClick={() => onCourseClick(item.course, item.schedule, weekDays[dayIndex].format('YYYY-MM-DD'))}
+                                     hasSubtasks={overlappingTasks.length > 0}
+                                 />
+                             );
+                         })}
+
+                         {/* Render Timed Tasks */}
+                        {timedTasks.map((task, index) => {
+                             const taskDate = dayjs(task.startDate || task.planDate);
+                             const dayIndex = taskDate.isoWeekday() - 1;
+                             if (dayIndex < 0 || dayIndex > 6) return null; 
+
+                             const isResizing = resizingTask?.id === task.id;
+                             const top = isResizing ? resizingTask.top : Math.max(0, timeToPixels(task.startTime!));
+                             let height = isResizing ? resizingTask.height : 60;
+                             if (!isResizing) {
+                                if (task.endTime) {
+                                    const bottom = Math.max(0, timeToPixels(task.endTime));
+                                    height = bottom - top;
+                                } else if (task.estimatedTime) {
+                                    height = task.estimatedTime;
+                                }
+                             }
+                             
+                             const overlapCourse = activeCourses.find(item => {
+                                 const courseDayIndex = item.schedule.dayOfWeek - 1;
+                                 if (courseDayIndex !== dayIndex) return false;
+                                 const courseStartMin = timeToMinutes(item.schedule.startTime);
+                                 const courseEndMin = timeToMinutes(item.schedule.endTime);
+                                 const taskStartMin = timeToMinutes(task.startTime!);
+                                 return taskStartMin >= courseStartMin && taskStartMin < courseEndMin;
+                             });
+
+                             let adjustedTop = top;
+                             let adjustedHeight = height;
+                             let adjustedLeft = `${(100/7) * dayIndex}%`;
+                             let adjustedWidth = `${100/7}%`;
+                             
+                             if (overlapCourse) {
+                                 const courseEnd = Math.max(0, timeToPixels(overlapCourse.schedule.endTime));
+                                 
+                                 const courseTasks = timedTasks.filter(t => {
+                                     const tDate = dayjs(t.startDate || t.planDate);
+                                     if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                                     if (!t.startTime) return false;
+                                     const tStart = timeToMinutes(t.startTime);
+                                     const cStart = timeToMinutes(overlapCourse.schedule.startTime);
+                                     const cEnd = timeToMinutes(overlapCourse.schedule.endTime);
+                                     return tStart >= cStart && tStart < cEnd;
+                                 });
+                                 
+                                 courseTasks.sort((a, b) => a.startTime!.localeCompare(b.startTime!));
+                                 
+                                 const index = courseTasks.findIndex(t => t.id === task.id);
+                                 const ONE_LINE_HEIGHT = 28;
+                                 
+                                adjustedTop = courseEnd - ((index + 1) * ONE_LINE_HEIGHT) - 4;
+                                 adjustedHeight = ONE_LINE_HEIGHT;
+                                 
+                                 if (isResizing) {
+                                     adjustedTop = top;
+                                     adjustedHeight = height;
+                                     adjustedWidth = `calc(${100/7}% - 60px)`;
+                                     adjustedLeft = `calc(${(100/7) * dayIndex}% + 60px)`;
+                                 }
+                             }
+
+                             return (
+                                 <TaskBlock
+                                     key={task.id}
+                                     task={task}
+                                     top={adjustedTop}
+                                     height={adjustedHeight}
+                                     width={adjustedWidth}
+                                     left={adjustedLeft}
+                                    index={index}
+                                     onCheck={(c) => onTaskCheck(task.id, c)}
+                                     onClick={() => onTaskClick(task)}
+                                     onStartFocus={onStartFocus}
+                                     onResizeStart={overlapCourse ? undefined : (e, dir) => handleResizeStart(e, task, dir)}
+                                 />
+                             );
+                         })}
+                     </TimeGrid>
+                 </div>
+            </div>
+        </DragDropContext>
+    );
+};
+
+export default WeekView;

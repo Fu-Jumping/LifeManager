@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
 import type { DBData, Habit, HabitRecord } from '../types';
 import HabitForm from '../components/HabitForm';
+import CustomLoading from '../components/CustomLoading';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
@@ -134,6 +135,15 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     };
 
     // Actions
+    
+    if (loading) {
+        return (
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                <CustomLoading size={48} />
+            </div>
+        );
+    }
+
     const handleCheckIn = async (habit: Habit, value?: number) => {
         const dateStr = selectedDate.format('YYYY-MM-DD');
         const existingRecord = getRecord(habit.id, selectedDate);
@@ -216,7 +226,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 <Card 
                     key={habit.id}
                     hoverable
-                    style={{ marginBottom: 16, borderRadius: 12, borderLeft: `6px solid ${habit.color || '#1677ff'}` }}
+                    style={{ marginBottom: 16, borderRadius: 12, borderLeft: `6px solid ${habit.color || '#10B981'}` }}
                     styles={{ body: { padding: '16px 24px' } }}
                 >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -258,11 +268,15 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                     {habit.type === 'time' && (
                                         <Tooltip title="开始专注">
                                             <Button 
-                                                shape="circle" 
-                                                size="small" 
-                                                icon={<PlayCircleFilled style={{ color: '#1890ff' }} />} 
-                                                onClick={(e) => {
+                                            shape="circle" 
+                                            size="small" 
+                                            icon={<PlayCircleFilled style={{ color: '#10B981' }} />} 
+                                            onClick={(e) => {
                                                     e.stopPropagation();
+                                                    if (localStorage.getItem('focus_active') === '1') {
+                                                        message.warning('请先结束当前专注');
+                                                        return;
+                                                    }
                                                     localStorage.setItem('pendingFocusHabitId', habit.id);
                                                     onNavigate?.('3'); // Navigate to FocusTimer
                                                 }}
@@ -368,7 +382,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                     <Card>
                         <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
                             <div>
-                                <Title level={2} style={{ margin: 0, color: '#1677ff' }}>{calculateStreak(selectedStatsHabit.id)}</Title>
+                                <Title level={2} style={{ margin: 0, color: '#10b981' }}>{calculateStreak(selectedStatsHabit.id)}</Title>
                                 <Text type="secondary">当前连击</Text>
                             </div>
                             <div>
@@ -425,7 +439,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     };
 
     return (
-        <Layout style={{ height: '100%', background: '#fff' }}>
+        <Layout style={{ height: '100%', background: '#fff', borderRadius: 16, overflow: 'hidden' }}>
             <Content style={{ padding: '24px', overflowY: 'auto' }}>
                 <Tabs 
                     activeKey={activeTab} 

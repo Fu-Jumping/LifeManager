@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Button, Space, Radio, InputNumber, Input, message, Modal, Card, Typography, Select, List, Tag, Empty, Row, Col, Tooltip, Slider, Popover, Tabs, Upload, Switch, Progress } from 'antd';
+import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Slider, Popover, Tabs, Switch, Progress, Modal } from 'antd';
 import { 
     PlayCircleFilled, PauseCircleFilled, StopFilled, FullscreenOutlined, FullscreenExitOutlined, 
     PlusCircleOutlined, ClockCircleOutlined, CheckCircleOutlined, InfoCircleOutlined,
     MenuFoldOutlined, MenuUnfoldOutlined, PictureOutlined, SoundOutlined, RetweetOutlined,
-    SettingOutlined, FireOutlined, UploadOutlined, SwapOutlined, FieldTimeOutlined, StepForwardOutlined
+    SettingOutlined, FireOutlined, UploadOutlined, SwapOutlined, FieldTimeOutlined, StepForwardOutlined, DeleteOutlined, FolderOpenOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -17,6 +17,10 @@ import MarkdownEditor from '../components/MarkdownEditor';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+
+interface FocusTimerProps {
+  onFullscreenChange?: (isFullscreen: boolean) => void;
+}
 
 interface BackgroundItem {
     id: string;
@@ -69,10 +73,11 @@ const ExitFullscreenIcon = ({ isFullscreen, onClick }: { isFullscreen: boolean, 
     );
 };
 
-const FocusTimer: React.FC = () => {
+const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // Mode: 'pomodoro' (25min), 'custom' (countdown), 'stopwatch' (count up)
   const [mode, setMode] = useState<'pomodoro' | 'custom' | 'stopwatch'>('stopwatch');
   const [isActive, setIsActive] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [time, setTime] = useState(0); // seconds
   const [initialTime, setInitialTime] = useState(0);
   const [customMinutes, setCustomMinutes] = useState(25);
@@ -83,6 +88,7 @@ const FocusTimer: React.FC = () => {
   const [focusType, setFocusType] = useState<'task' | 'habit' | 'custom' | undefined>(undefined);
   
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const { message: messageApi, modal: modalApi } = AntdApp.useApp();
   
   // UI State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -101,9 +107,191 @@ const FocusTimer: React.FC = () => {
   const [bgMode, setBgMode] = useState<BgMode>('static');
   const [bgTimerInterval, setBgTimerInterval] = useState(1);
   const [cardOpacity, setCardOpacity] = useState(80);
+
+  // Display Settings
+  const [currentTime, setCurrentTime] = useState(dayjs());
+  const [clockMode, setClockMode] = useState<'timer' | 'clock' | 'both'>('timer');
+  const [clockFormat, setClockFormat] = useState('HH:mm:ss');
+  const [fontFamily, setFontFamily] = useState<string>("'JetBrains Mono', 'Roboto Mono', monospace");
+
+  useEffect(() => {
+    const event = new CustomEvent('focus-timer-status', { detail: { isActive: hasStarted && isActive } });
+    window.dispatchEvent(event);
+    if (hasStarted && isActive) localStorage.setItem('focus_active', '1');
+    else localStorage.removeItem('focus_active');
+  }, [isActive, hasStarted]);
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const syncToSecond = () => {
+      const now = dayjs();
+      // Calculate delay to next second
+      const ms = now.millisecond();
+      const delay = 1000 - ms;
+      
+      timerId = setTimeout(() => {
+        setCurrentTime(dayjs()); // Update at HH:mm:ss.000
+        intervalId = setInterval(() => {
+          setCurrentTime(dayjs());
+        }, 1000);
+      }, delay);
+    };
+
+    syncToSecond();
+
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, []);
+
+  useEffect(() => {
+      const savedDisplaySettings = localStorage.getItem('focusDisplaySettings');
+      if (savedDisplaySettings) {
+          try {
+              const settings = JSON.parse(savedDisplaySettings);
+              if (settings.clockMode) setClockMode(settings.clockMode);
+              if (settings.clockFormat) setClockFormat(settings.clockFormat);
+              if (settings.fontFamily) setFontFamily(settings.fontFamily);
+          } catch (e) { console.error('Failed to load display settings', e); }
+      }
+  }, []);
+
+  useEffect(() => {
+      const settings = {
+          clockMode,
+          clockFormat,
+          fontFamily
+      };
+      localStorage.setItem('focusDisplaySettings', JSON.stringify(settings));
+  }, [clockMode, clockFormat, fontFamily]);
   
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const bgTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bgDecodeSeqRef = useRef(0);
+  const bgActiveLayerRef = useRef<'a' | 'b'>('a');
+
+  const normalizeCustomMediaPath = React.useCallback((p: unknown) => {
+    if (typeof p !== 'string') return p as any;
+    if (p.startsWith('lifemanager-file://')) return p;
+    if (/^file:\/\//i.test(p)) return p.replace(/^file:\/\//i, 'lifemanager-file://');
+    if (/^[a-zA-Z]:[\\/]/.test(p)) {
+      const normalizedPath = p.replace(/\\/g, '/');
+      const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
+      return `lifemanager-file:///${encodedPath}`;
+    }
+    return p;
+  }, []);
+
+  const makeThumbUrl = React.useCallback((src: string, size = 96) => {
+    try {
+      const u = new URL(src);
+      if (u.protocol !== 'lifemanager-file:') return src;
+      u.searchParams.set('thumb', '1');
+      u.searchParams.set('w', String(size));
+      u.searchParams.set('h', String(size));
+      return u.toString();
+    } catch {
+      return src;
+    }
+  }, []);
+
+  const isSupportedImagePath = React.useCallback((p: string) => {
+    const m = /(?:\.([^.\\/]+))$/.exec(p);
+    const ext = (m?.[1] || '').toLowerCase();
+    return ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext);
+  }, []);
+
+  const isSupportedAudioPath = React.useCallback((p: string) => {
+    const m = /(?:\.([^.\\/]+))$/.exec(p);
+    const ext = (m?.[1] || '').toLowerCase();
+    return ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'].includes(ext);
+  }, []);
+
+  const getBaseName = React.useCallback((p: string) => {
+    const parts = String(p).split(/[\\/]/);
+    return parts[parts.length - 1] || p;
+  }, []);
+
+  const filePathToMediaUrl = React.useCallback((filePath: string) => {
+    const normalizedPath = String(filePath).replace(/\\/g, '/');
+    const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
+    return `lifemanager-file:///${encodedPath}`;
+  }, []);
+
+  const uniqueName = React.useCallback((base: string, existingNames: Set<string>) => {
+    if (!existingNames.has(base)) return base;
+    let i = 2;
+    while (existingNames.has(`${base} (${i})`)) i += 1;
+    return `${base} (${i})`;
+  }, []);
+
+  const showImportFeedback = React.useCallback((title: string, added: number, skipped: Array<{ name: string; reason: string }>) => {
+    if (added > 0 && skipped.length === 0) {
+      messageApi.success(`${title}：已导入 ${added} 个`);
+      return;
+    }
+    const maxLines = 200;
+    const shown = skipped.slice(0, maxLines);
+    const truncated = skipped.length > maxLines;
+    if (added === 0 && skipped.length > 0) {
+      modalApi.info({
+        title: `${title}：未导入任何文件`,
+        content: (
+          <div style={{ maxHeight: 240, overflow: 'auto' }}>
+            {shown.map((s, idx) => (
+              <div key={`${s.name}-${idx}`} style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
+                <div style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
+                <div style={{ color: '#888' }}>{s.reason}</div>
+              </div>
+            ))}
+            {truncated && <div style={{ color: '#888', marginTop: 8 }}>仅展示前 {maxLines} 条</div>}
+          </div>
+        ),
+      });
+      return;
+    }
+    modalApi.info({
+      title: `${title}：已导入 ${added} 个，跳过 ${skipped.length} 个`,
+      content: (
+        <div style={{ maxHeight: 240, overflow: 'auto' }}>
+          {shown.map((s, idx) => (
+            <div key={`${s.name}-${idx}`} style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
+              <div style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div>
+              <div style={{ color: '#888' }}>{s.reason}</div>
+            </div>
+          ))}
+          {truncated && <div style={{ color: '#888', marginTop: 8 }}>仅展示前 {maxLines} 条</div>}
+        </div>
+      ),
+    });
+  }, [messageApi, modalApi]);
+
+  const playNoise = React.useCallback((noiseId: string) => {
+    setCurrentNoise(noiseId);
+    setIsPlayingNoise(true);
+  }, []);
+
+  const pauseNoise = React.useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.pause();
+    setIsPlayingNoise(false);
+  }, []);
+
+  const startNoise = React.useCallback(() => {
+    if (noises.length === 0) {
+      setIsPlayingNoise(false);
+      messageApi.info('请先导入背景音');
+      return;
+    }
+    const validCurrent = currentNoise && noises.some((n) => n.id === currentNoise);
+    const nextId = validCurrent ? (currentNoise as string) : noises[0].id;
+    setCurrentNoise(nextId);
+    setIsPlayingNoise(true);
+  }, [currentNoise, messageApi, noises]);
 
   // Initialize from LocalStorage
   useEffect(() => {
@@ -111,7 +299,13 @@ const FocusTimer: React.FC = () => {
       if (savedCustomBgs) {
           try {
               const parsed = JSON.parse(savedCustomBgs);
-              setBackgrounds([...DEFAULT_BACKGROUNDS, ...parsed]);
+              const migrated = Array.isArray(parsed)
+                ? parsed.map((b: BackgroundItem) => ({
+                    ...b,
+                    path: normalizeCustomMediaPath(b?.path),
+                  }))
+                : [];
+              setBackgrounds([...DEFAULT_BACKGROUNDS, ...migrated]);
           } catch (e) { console.error('Failed to load custom backgrounds', e); }
       }
 
@@ -119,7 +313,13 @@ const FocusTimer: React.FC = () => {
       if (savedCustomNoises) {
           try {
               const parsed = JSON.parse(savedCustomNoises);
-              setNoises([...DEFAULT_NOISES, ...parsed]);
+              const migrated = Array.isArray(parsed)
+                ? parsed.map((n: NoiseItem) => ({
+                    ...n,
+                    path: normalizeCustomMediaPath(n?.path),
+                  }))
+                : [];
+              setNoises([...DEFAULT_NOISES, ...migrated]);
           } catch (e) { console.error('Failed to load custom noises', e); }
       }
 
@@ -157,8 +357,6 @@ const FocusTimer: React.FC = () => {
 
   // Manual Add Modal State
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
-
-  const [hasStarted, setHasStarted] = useState(false);
   const [selectedTaskForDetail, setSelectedTaskForDetail] = useState<Task | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -230,23 +428,17 @@ const FocusTimer: React.FC = () => {
           if (isPlayingNoise && currentNoise) {
               const noisePath = noises.find(n => n.id === currentNoise)?.path;
               if (noisePath) {
-                   // Handle potential URL encoding differences
-                   const isSameSrc = audioRef.current.src.includes(encodeURI(noisePath).replace(/#/g, '%23')) || 
-                                   audioRef.current.src === noisePath ||
-                                   audioRef.current.src.endsWith(noisePath) ||
-                                   decodeURIComponent(audioRef.current.src) === noisePath ||
-                                   decodeURIComponent(audioRef.current.src).endsWith(noisePath);
-                                   
-                   if (!isSameSrc) {
-                       audioRef.current.src = noisePath;
-                       audioRef.current.play().catch(e => {
+                   const desiredSrc = String(normalizeCustomMediaPath(noisePath));
+                   if (audioRef.current.src !== desiredSrc) {
+                       audioRef.current.src = desiredSrc;
+                   }
+                   if (audioRef.current.paused) {
+                       audioRef.current.play().catch((e: any) => {
+                           const name = (e && typeof e === 'object' && 'name' in e) ? String((e as any).name) : '';
+                           if (name === 'AbortError') return;
                            console.log('Autoplay prevented:', e);
                            setIsPlayingNoise(false);
-                       });
-                   } else if (audioRef.current.paused) {
-                       audioRef.current.play().catch(e => {
-                           console.log('Resume prevented:', e);
-                           setIsPlayingNoise(false);
+                           messageApi.error('无法播放背景音，请检查文件是否可访问（可尝试重新导入）');
                        });
                    }
               }
@@ -254,7 +446,7 @@ const FocusTimer: React.FC = () => {
               audioRef.current.pause();
           }
       }
-  }, [currentNoise, isPlayingNoise, noises]);
+  }, [currentNoise, isPlayingNoise, messageApi, noises, normalizeCustomMediaPath]);
 
   // Audio Ended Handler
   const handleAudioEnded = () => {
@@ -287,8 +479,11 @@ const FocusTimer: React.FC = () => {
       
       if (bgMode === 'random_timer' && bgTimerInterval > 0) {
           bgTimerRef.current = setInterval(() => {
+              if (backgrounds.length === 0) return;
               const randomIndex = Math.floor(Math.random() * backgrounds.length);
-              setCurrentBg(backgrounds[randomIndex].id);
+              const next = backgrounds[randomIndex];
+              if (!next) return;
+              setCurrentBg(next.id);
           }, bgTimerInterval * 60 * 1000);
       }
       
@@ -296,6 +491,19 @@ const FocusTimer: React.FC = () => {
           if (bgTimerRef.current) clearInterval(bgTimerRef.current);
       };
   }, [bgMode, bgTimerInterval, backgrounds]);
+
+  useEffect(() => {
+    if (currentBg && !backgrounds.some((b) => b.id === currentBg)) {
+      setCurrentBg(backgrounds[0]?.id || null);
+    }
+  }, [backgrounds, currentBg]);
+
+  useEffect(() => {
+    if (currentNoise && !noises.some((n) => n.id === currentNoise)) {
+      setCurrentNoise(noises[0]?.id || null);
+      pauseNoise();
+    }
+  }, [currentNoise, noises, pauseNoise]);
 
   const toggleSidebar = () => {
       setIsSidebarCollapsed(!isSidebarCollapsed);
@@ -310,8 +518,7 @@ const FocusTimer: React.FC = () => {
   const handleRandomNoise = () => {
       if (noises.length === 0) return;
       const randomNoise = noises[Math.floor(Math.random() * noises.length)];
-      setCurrentNoise(randomNoise.id);
-      setIsPlayingNoise(true);
+      playNoise(randomNoise.id);
   };
 
   const handleNextTrack = () => {
@@ -340,7 +547,7 @@ const FocusTimer: React.FC = () => {
       }
       
       setCurrentNoise(noises[nextIndex].id);
-      setIsPlayingNoise(true);
+      playNoise(noises[nextIndex].id);
   };
 
   const todayTasks = useMemo(() => {
@@ -416,7 +623,39 @@ const FocusTimer: React.FC = () => {
       await updateDB('habitRecords', nextRecords);
   };
 
+  useEffect(() => {
+    const handleStartFocusTask = (e: Event) => {
+        const customEvent = e as CustomEvent;
+        const task = customEvent.detail;
+        if (task) {
+            handleQuickStart(task);
+        }
+    };
+
+    window.addEventListener('focus-timer-start-task', handleStartFocusTask);
+    
+    // Check local storage for initial task on mount
+    const initialTaskStr = localStorage.getItem('focus_initial_task');
+    if (initialTaskStr) {
+        try {
+            const task = JSON.parse(initialTaskStr);
+            handleQuickStart(task);
+            localStorage.removeItem('focus_initial_task');
+        } catch (e) {
+            console.error('Failed to parse initial focus task', e);
+        }
+    }
+
+    return () => {
+        window.removeEventListener('focus-timer-start-task', handleStartFocusTask);
+    };
+  }, []);
+
   const handleQuickStart = (task: Task) => {
+      if (hasStarted && isActive) {
+          messageApi.info('请先结束当前专注');
+          return;
+      }
       setFocusType('task');
       setSelectedTaskId(task.id);
       setSelectedHabitId(undefined);
@@ -432,12 +671,14 @@ const FocusTimer: React.FC = () => {
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
-      } else {
-          message.info('专注已开始，请先结束当前专注');
       }
   };
 
   const handleQuickStartHabit = (habit: Habit) => {
+      if (hasStarted && isActive) {
+          messageApi.info('请先结束当前专注');
+          return;
+      }
       setFocusType('habit');
       setSelectedHabitId(habit.id);
       setSelectedTaskId(undefined);
@@ -453,8 +694,6 @@ const FocusTimer: React.FC = () => {
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
-      } else {
-          message.info('专注已开始，请先结束当前专注');
       }
   };
 
@@ -463,7 +702,11 @@ const FocusTimer: React.FC = () => {
     if (pendingTaskId && tasks.length > 0) {
         const task = tasks.find(t => t.id === pendingTaskId && !t.deletedAt);
         if (task) {
-            handleQuickStart(task);
+            if (hasStarted && isActive) {
+                messageApi.info('请先结束当前专注');
+            } else {
+                handleQuickStart(task);
+            }
             localStorage.removeItem('pendingFocusTaskId');
         }
     }
@@ -472,7 +715,11 @@ const FocusTimer: React.FC = () => {
     if (pendingHabitId && habits.length > 0) {
         const habit = habits.find(h => h.id === pendingHabitId);
         if (habit) {
-            handleQuickStartHabit(habit);
+            if (hasStarted && isActive) {
+                messageApi.info('请先结束当前专注');
+            } else {
+                handleQuickStartHabit(habit);
+            }
             localStorage.removeItem('pendingFocusHabitId');
         }
     }
@@ -529,7 +776,7 @@ const FocusTimer: React.FC = () => {
     }
 
     if (duration < 1 && !completed) {
-        message.info('时间太短，不保存记录');
+        messageApi.info('时间太短，不保存记录');
         return;
     }
 
@@ -611,17 +858,17 @@ const FocusTimer: React.FC = () => {
           setHabitRecords(updatedHabitRecords);
       }
       
-      message.success('专注记录已保存');
+      messageApi.success('专注记录已保存');
     } catch (err) {
       console.error(err);
-      message.error('保存失败');
+      messageApi.error('保存失败');
     }
   };
 
   const handleComplete = () => {
     setIsActive(false);
     if (timerRef.current) clearInterval(timerRef.current);
-    message.success('专注完成！休息一下吧。');
+    messageApi.success('专注完成！休息一下吧。');
     saveRecord(true);
     resetTimer();
   };
@@ -631,44 +878,41 @@ const FocusTimer: React.FC = () => {
   useEffect(() => {
     handleCompleteRef.current = handleComplete;
   });
+
+  // Timer logic driven by currentTime updates to ensure synchronization
   useEffect(() => {
-    if (isActive) {
-      timerRef.current = setInterval(() => {
-        setTime((prevTime) => {
-          if (mode === 'stopwatch') {
-            return prevTime + 1;
-          } else {
-            if (prevTime <= 0) {
-              handleCompleteRef.current();
-              return 0;
-            }
-            return prevTime - 1;
-          }
-        });
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isActive, mode]);
+    if (!isActive) return;
+
+    // This effect runs whenever currentTime updates (which is aligned to system seconds)
+    setTime((prevTime) => {
+      if (mode === 'stopwatch') {
+        return prevTime + 1;
+      } else {
+        if (prevTime <= 0) {
+          // Delay completion slightly to avoid state update conflict during render
+          setTimeout(() => handleCompleteRef.current(), 0);
+          return 0;
+        }
+        return prevTime - 1;
+      }
+    });
+  }, [currentTime, isActive, mode]); // isActive is dependency to start/stop, currentTime drives the tick
 
   const handleStart = () => {
     if (!focusType && !tag && !selectedTaskId && !selectedHabitId) {
-        message.warning('请先选择专注内容');
+        messageApi.warning('请先选择专注内容');
         return;
     }
     if (focusType === 'custom' && !tag) {
-        message.warning('请输入专注内容');
+        messageApi.warning('请输入专注内容');
         return;
     }
     if (focusType === 'task' && !selectedTaskId) {
-        message.warning('请选择一个任务');
+        messageApi.warning('请选择一个任务');
         return;
     }
     if (focusType === 'habit' && !selectedHabitId) {
-        message.warning('请选择一个习惯');
+        messageApi.warning('请选择一个习惯');
         return;
     }
 
@@ -684,27 +928,35 @@ const FocusTimer: React.FC = () => {
   };
 
   const handleStop = () => {
-    Modal.confirm({
+    modalApi.confirm({
       title: '结束专注?',
       content: '确定要结束当前的专注计时吗？这将保存当前的记录。',
       okText: '确定结束',
       cancelText: '继续',
-      onOk: () => {
-        saveRecord();
+      onOk: async () => {
+        await saveRecord();
         resetTimer();
-      }
+      },
     });
   };
 
+  useEffect(() => {
+    const handler = () => {
+      const next = !!document.fullscreenElement;
+      setIsFullScreen(next);
+      onFullscreenChange?.(next);
+    };
+    document.addEventListener('fullscreenchange', handler);
+    return () => document.removeEventListener('fullscreenchange', handler);
+  }, [onFullscreenChange]);
+
   const toggleFullScreen = () => {
     if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen();
-        setIsFullScreen(true);
-    } else {
-        if (document.exitFullscreen) {
-            document.exitFullscreen();
-            setIsFullScreen(false);
-        }
+      void document.documentElement.requestFullscreen().catch(() => void 0);
+      return;
+    }
+    if (document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => void 0);
     }
   };
 
@@ -747,116 +999,267 @@ const FocusTimer: React.FC = () => {
       }
   };
 
-  useEffect(() => {
-    const pendingTaskId = localStorage.getItem('pendingFocusTaskId');
-    if (pendingTaskId && tasks.length > 0) {
-        const task = tasks.find(t => t.id === pendingTaskId);
-        if (task) {
-            handleQuickStart(task);
-            localStorage.removeItem('pendingFocusTaskId');
-        }
+  const getDirName = React.useCallback((p: string) => {
+    const s = String(p);
+    const out = s.replace(/[\\/][^\\/]*$/, '');
+    return out === s ? '' : out;
+  }, []);
+
+  const addBackgroundsFromPaths = React.useCallback((filePaths: string[], baseDir: string | null) => {
+    const skipped: Array<{ name: string; reason: string }> = [];
+    const existingPaths = new Set(backgrounds.map((b) => String(b.path)));
+    const existingNames = new Set(backgrounds.map((b) => String(b.name)));
+    const next = [...backgrounds];
+    let added = 0;
+
+    for (const p of filePaths) {
+      const name = getBaseName(p);
+      if (!isSupportedImagePath(p)) {
+        skipped.push({ name, reason: '不支持的图片格式' });
+        continue;
+      }
+      const url = String(normalizeCustomMediaPath(filePathToMediaUrl(p)));
+      if (existingPaths.has(url)) {
+        skipped.push({ name, reason: '已在素材库中' });
+        continue;
+      }
+      const finalName = uniqueName(name, existingNames);
+      existingNames.add(finalName);
+      existingPaths.add(url);
+      next.push({ id: uuidv4(), name: finalName, path: url, isCustom: true });
+      added += 1;
     }
-  }, [tasks, isActive, hasStarted]);
 
-  const handleImportBg = (file: File) => {
-      // Use electronAPI to get path if available, or try file.path
-      let filePath = '';
-      if (window.electronAPI && window.electronAPI.getPathForFile) {
-          filePath = window.electronAPI.getPathForFile(file);
-      } else {
-          // @ts-ignore
-          filePath = file.path;
+    setBackgrounds(next);
+    const customBgs = next.filter((b) => b.isCustom);
+    localStorage.setItem('customBackgrounds', JSON.stringify(customBgs));
+
+    if (baseDir) localStorage.setItem('focusImportLastPathBg', baseDir);
+    else if (filePaths.length > 0) {
+      const dir = getDirName(filePaths[0]);
+      if (dir) localStorage.setItem('focusImportLastPathBg', dir);
+    }
+
+    return { added, skipped };
+  }, [backgrounds, filePathToMediaUrl, getBaseName, getDirName, isSupportedImagePath, normalizeCustomMediaPath, uniqueName]);
+
+  const addNoisesFromPaths = React.useCallback((filePaths: string[], baseDir: string | null) => {
+    const skipped: Array<{ name: string; reason: string }> = [];
+    const existingPaths = new Set(noises.map((n) => String(n.path)));
+    const existingNames = new Set(noises.map((n) => String(n.name)));
+    const next = [...noises];
+    let added = 0;
+
+    for (const p of filePaths) {
+      const name = getBaseName(p);
+      if (!isSupportedAudioPath(p)) {
+        skipped.push({ name, reason: '不支持的音频格式' });
+        continue;
       }
+      const url = String(normalizeCustomMediaPath(filePathToMediaUrl(p)));
+      if (existingPaths.has(url)) {
+        skipped.push({ name, reason: '已在素材库中' });
+        continue;
+      }
+      const finalName = uniqueName(name, existingNames);
+      existingNames.add(finalName);
+      existingPaths.add(url);
+      next.push({ id: uuidv4(), name: finalName, path: url, isCustom: true });
+      added += 1;
+    }
 
-      if (!filePath) {
-          // Fallback: try to see if it's in originFileObj (Antd specific)
-          // @ts-ignore
-          if (file.originFileObj && file.originFileObj.path) {
-             // @ts-ignore
-             filePath = file.originFileObj.path;
+    setNoises(next);
+    const customNoises = next.filter((n) => n.isCustom);
+    localStorage.setItem('customNoises', JSON.stringify(customNoises));
+
+    if (baseDir) localStorage.setItem('focusImportLastPathAudio', baseDir);
+    else if (filePaths.length > 0) {
+      const dir = getDirName(filePaths[0]);
+      if (dir) localStorage.setItem('focusImportLastPathAudio', dir);
+    }
+
+    return { added, skipped };
+  }, [filePathToMediaUrl, getBaseName, getDirName, isSupportedAudioPath, noises, normalizeCustomMediaPath, uniqueName]);
+
+  const handleImportViaDialog = React.useCallback(async (kind: 'background' | 'audio', mode: 'files' | 'folder') => {
+    const lastKey = kind === 'background' ? 'focusImportLastPathBg' : 'focusImportLastPathAudio';
+    const defaultPath = localStorage.getItem(lastKey) || undefined;
+    if (!window.electronAPI?.selectMedia) {
+      messageApi.error('当前环境不支持导入，请在桌面应用中使用');
+      return;
+    }
+    const res = await window.electronAPI?.selectMedia?.({ kind, mode, defaultPath });
+    if (!res || res.canceled) return;
+    const result = kind === 'background'
+      ? addBackgroundsFromPaths(res.filePaths, res.baseDir)
+      : addNoisesFromPaths(res.filePaths, res.baseDir);
+    showImportFeedback(kind === 'background' ? '背景导入结果' : '背景音导入结果', result.added, result.skipped);
+  }, [addBackgroundsFromPaths, addNoisesFromPaths, showImportFeedback]);
+
+  const removeBackgroundFromLibrary = React.useCallback((bgId: string) => {
+    const target = backgrounds.find((b) => b.id === bgId);
+    if (!target) return;
+    modalApi.confirm({
+      title: '从素材库移除该背景？',
+      content: '仅会从软件素材库移除，不会删除电脑中的原始文件。',
+      okText: '移除',
+      cancelText: '取消',
+      onOk: () => {
+        const next = backgrounds.filter((b) => b.id !== bgId);
+        setBackgrounds(next);
+        const customBgs = next.filter((b) => b.isCustom);
+        localStorage.setItem('customBackgrounds', JSON.stringify(customBgs));
+
+        if (currentBg === bgId) {
+          const nextId = next[0]?.id || null;
+          setCurrentBg(nextId);
+        }
+      },
+    });
+  }, [backgrounds, currentBg, modalApi]);
+
+  const removeNoiseFromLibrary = React.useCallback((noiseId: string) => {
+    const target = noises.find((n) => n.id === noiseId);
+    if (!target) return;
+    modalApi.confirm({
+      title: '从素材库移除该音频？',
+      content: '仅会从软件素材库移除，不会删除电脑中的原始文件。',
+      okText: '移除',
+      cancelText: '取消',
+      onOk: () => {
+        const next = noises.filter((n) => n.id !== noiseId);
+        setNoises(next);
+        const customNoises = next.filter((n) => n.isCustom);
+        localStorage.setItem('customNoises', JSON.stringify(customNoises));
+
+        if (currentNoise === noiseId) {
+          const nextId = next[0]?.id || null;
+          const wasPlaying = isPlayingNoise;
+          setCurrentNoise(nextId);
+          if (!nextId) {
+            pauseNoise();
+          } else if (wasPlaying) {
+            playNoise(nextId);
+          } else {
+            pauseNoise();
           }
+        }
+      },
+    });
+  }, [currentNoise, isPlayingNoise, modalApi, noises, pauseNoise, playNoise]);
+
+  const currentBgPath = useMemo(() => {
+    if (!currentBg) return null;
+    const item = backgrounds.find(b => b.id === currentBg);
+    if (!item?.path) return null;
+    return String(normalizeCustomMediaPath(item.path));
+  }, [backgrounds, currentBg, normalizeCustomMediaPath]);
+
+  const [bgLayerA, setBgLayerA] = useState<string | null>(null);
+  const [bgLayerB, setBgLayerB] = useState<string | null>(null);
+  const [bgActiveLayer, setBgActiveLayer] = useState<'a' | 'b'>('a');
+
+  useEffect(() => {
+    bgActiveLayerRef.current = bgActiveLayer;
+  }, [bgActiveLayer]);
+
+  useEffect(() => {
+    const nextUrl = currentBgPath;
+    const seq = ++bgDecodeSeqRef.current;
+
+    if (!nextUrl) {
+      setBgLayerA(null);
+      setBgLayerB(null);
+      return;
+    }
+
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = nextUrl;
+
+    (async () => {
+      try {
+        if (img.decode) await img.decode();
+      } catch {
+        void 0;
       }
+      if (bgDecodeSeqRef.current !== seq) return;
 
-      if (!filePath) {
-          message.error('无法获取文件路径，请确保在Electron环境下运行');
-          return false;
-      }
-
-      // Convert Windows path to URL format (file:///)
-      const normalizedPath = filePath.replace(/\\/g, '/');
-      // Encode path to handle special characters (like spaces, #)
-      const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
-      const fileUrl = `file:///${encodedPath}`;
-
-      const newBg: BackgroundItem = {
-          id: uuidv4(),
-          name: file.name,
-          path: fileUrl,
-          isCustom: true
-      };
-      
-      const updated = [...backgrounds, newBg];
-      setBackgrounds(updated);
-      
-      const customBgs = updated.filter(b => b.isCustom);
-      localStorage.setItem('customBackgrounds', JSON.stringify(customBgs));
-      
-      return false;
-  };
-
-  const handleImportNoise = (file: File) => {
-      let filePath = '';
-      if (window.electronAPI && window.electronAPI.getPathForFile) {
-          filePath = window.electronAPI.getPathForFile(file);
+      const active = bgActiveLayerRef.current;
+      if (active === 'a') {
+        setBgLayerB(nextUrl);
+        requestAnimationFrame(() => {
+          if (bgDecodeSeqRef.current === seq) setBgActiveLayer('b');
+        });
       } else {
-          // @ts-ignore
-          filePath = file.path;
+        setBgLayerA(nextUrl);
+        requestAnimationFrame(() => {
+          if (bgDecodeSeqRef.current === seq) setBgActiveLayer('a');
+        });
       }
+    })();
+  }, [currentBgPath]);
 
-      if (!filePath) {
-          // @ts-ignore
-          if (file.originFileObj && file.originFileObj.path) {
-             // @ts-ignore
-             filePath = file.originFileObj.path;
-          }
-      }
+  const displayPanel = (
+    <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
+        <div style={{ marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SettingOutlined /> 显示设置</span>
+            </div>
+        </div>
+        
+        <div style={{ marginBottom: 16 }}>
+           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>显示内容</div>
+           <Radio.Group value={clockMode} onChange={e => setClockMode(e.target.value)} size="small" style={{ width: '100%' }}>
+               <Radio.Button value="timer" style={{ width: '33%', textAlign: 'center' }}>仅计时</Radio.Button>
+               <Radio.Button value="clock" style={{ width: '33%', textAlign: 'center' }}>仅时钟</Radio.Button>
+               <Radio.Button value="both" style={{ width: '33%', textAlign: 'center' }}>全部</Radio.Button>
+           </Radio.Group>
+        </div>
 
-      if (!filePath) {
-          message.error('无法获取文件路径，请确保在Electron环境下运行');
-          return false;
-      }
+        <div style={{ marginBottom: 16 }}>
+           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>时间格式</div>
+           <Select 
+              value={clockFormat} 
+              onChange={setClockFormat} 
+              style={{ width: '100%' }} 
+              size="small"
+              options={[
+                  { label: '24小时制 (14:30:00)', value: 'HH:mm:ss' },
+                  { label: '精简模式 (14:30)', value: 'HH:mm' },
+                  { label: '12小时制 (02:30 PM)', value: 'hh:mm A' },
+              ]}
+           />
+        </div>
 
-      // Convert Windows path to URL format (file:///)
-      const normalizedPath = filePath.replace(/\\/g, '/');
-      const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
-      const fileUrl = `file:///${encodedPath}`;
-
-      const newNoise: NoiseItem = {
-          id: uuidv4(),
-          name: file.name,
-          path: fileUrl,
-          isCustom: true
-      };
-      
-      const updated = [...noises, newNoise];
-      setNoises(updated);
-      
-      const customNoises = updated.filter(n => n.isCustom);
-      localStorage.setItem('customNoises', JSON.stringify(customNoises));
-      
-      return false;
-  };
+        <div style={{ marginBottom: 16 }}>
+           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>字体风格</div>
+           <Select 
+              value={fontFamily} 
+              onChange={setFontFamily} 
+              style={{ width: '100%' }} 
+              size="small"
+              options={[
+                  { label: '默认等宽', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
+                  { label: '现代无衬线', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },
+                  { label: '经典衬线', value: "'Georgia', 'Times New Roman', serif" },
+              ]}
+           />
+        </div>
+    </div>
+  );
 
   const backgroundPanel = (
       <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontWeight: 600 }}><PictureOutlined /> 背景设置</span>
-              <Space>
-                  <Upload beforeUpload={handleImportBg} showUploadList={false} accept="image/*">
-                      <Button size="small" icon={<UploadOutlined />}>导入</Button>
-                  </Upload>
-                  <Button size="small" onClick={() => setCurrentBg(null)}>清除</Button>
-              </Space>
+          <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><PictureOutlined /> 背景设置</span>
+              </div>
+              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                  <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('background', 'files')}>导入文件</Button>
+                  <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('background', 'folder')}>导入文件夹</Button>
+                  <Button style={{ flex: 1 }} size="small" onClick={() => setCurrentBg(null)}>清除背景</Button>
+              </div>
           </div>
           
           <div style={{ marginBottom: 12 }}>
@@ -893,13 +1296,42 @@ const FocusTimer: React.FC = () => {
                               style={{ 
                                   height: 48, 
                                   borderRadius: 4, 
-                                  background: `url("${bg.path}") center/cover`,
+                                  background: '#f5f5f5',
                                   cursor: 'pointer',
-                                  border: currentBg === bg.id ? '2px solid #1890ff' : '1px solid #ddd',
+                                  border: currentBg === bg.id ? '2px solid #10b981' : '1px solid #ddd',
                                   opacity: currentBg === bg.id ? 1 : 0.7,
-                                  position: 'relative'
+                                  position: 'relative',
+                                  overflow: 'hidden'
                               }}
                           >
+                              <img
+                                src={makeThumbUrl(bg.path, 96)}
+                                loading="lazy"
+                                decoding="async"
+                                draggable={false}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
+                              {bg.isCustom && (
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  icon={<DeleteOutlined />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeBackgroundFromLibrary(bg.id);
+                                  }}
+                                  style={{
+                                    position: 'absolute',
+                                    top: 0,
+                                    right: 0,
+                                    padding: 0,
+                                    width: 22,
+                                    height: 22,
+                                    color: '#fff',
+                                    background: 'rgba(0,0,0,0.35)',
+                                  }}
+                                />
+                              )}
                               {currentBg === bg.id && (
                                   <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />
                               )}
@@ -913,19 +1345,23 @@ const FocusTimer: React.FC = () => {
 
   const audioPanel = (
       <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontWeight: 600 }}><SoundOutlined /> 背景音设置</span>
-              <Space>
-                  <Upload beforeUpload={handleImportNoise} showUploadList={false} accept="audio/*">
-                      <Button size="small" icon={<UploadOutlined />}>导入</Button>
-                  </Upload>
-                  <Switch 
-                      checked={isPlayingNoise} 
-                      onChange={setIsPlayingNoise} 
-                      checkedChildren="开" 
-                      unCheckedChildren="关" 
+          <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SoundOutlined /> 背景音设置</span>
+                  <Switch
+                      checked={isPlayingNoise}
+                      onChange={(checked) => {
+                        if (checked) startNoise();
+                        else pauseNoise();
+                      }}
+                      checkedChildren="开"
+                      unCheckedChildren="关"
                   />
-              </Space>
+              </div>
+              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                  <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('audio', 'files')}>导入文件</Button>
+                  <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('audio', 'folder')}>导入文件夹</Button>
+              </div>
           </div>
 
           <div style={{ marginBottom: 12 }}>
@@ -958,31 +1394,42 @@ const FocusTimer: React.FC = () => {
               />
           </div>
 
-          <List
-              size="small"
-              dataSource={noises}
-              style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4 }}
-              renderItem={item => (
-                  <List.Item 
-                      onClick={() => {
-                          setCurrentNoise(item.id);
-                          setIsPlayingNoise(true);
-                      }}
-                      style={{ 
-                          cursor: 'pointer',
-                          background: currentNoise === item.id ? '#e6f7ff' : 'transparent',
-                          color: currentNoise === item.id ? '#1890ff' : 'inherit'
-                      }}
-                  >
-                      <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
-                           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                               {item.name}
-                           </span>
-                           {currentNoise === item.id && isPlayingNoise && <SoundOutlined />}
+          <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4 }}>
+              {noises.length === 0 ? (
+                  <div style={{ padding: 12, color: '#999', fontSize: 12 }}>暂无背景音</div>
+              ) : (
+                  noises.map((item) => (
+                      <div
+                          key={item.id}
+                          onClick={() => playNoise(item.id)}
+                          style={{
+                              cursor: 'pointer',
+                              padding: '8px 12px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              background: currentNoise === item.id ? '#ecfdf5' : 'transparent',
+                              color: currentNoise === item.id ? '#10b981' : 'inherit',
+                          }}
+                      >
+                          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {item.name}
+                          </span>
+                          {currentNoise === item.id && isPlayingNoise && <SoundOutlined />}
+                          {item.isCustom && (
+                              <Button
+                                  type="text"
+                                  size="small"
+                                  icon={<DeleteOutlined />}
+                                  onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeNoiseFromLibrary(item.id);
+                                  }}
+                              />
+                          )}
                       </div>
-                  </List.Item>
+                  ))
               )}
-          />
+          </div>
       </div>
   );
 
@@ -994,13 +1441,11 @@ const FocusTimer: React.FC = () => {
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundImage: currentBg ? `url("${backgrounds.find(b => b.id === currentBg)?.path}")` : 'none',
         backgroundColor: isFullScreen ? '#000' : 'transparent',
         backgroundRepeat: 'no-repeat',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         color: isFullScreen || currentBg ? '#fff' : 'inherit',
-        transition: 'all 0.3s',
         position: isFullScreen ? 'fixed' : 'relative',
         top: isFullScreen ? 0 : 'auto',
         left: isFullScreen ? 0 : 'auto',
@@ -1009,9 +1454,38 @@ const FocusTimer: React.FC = () => {
         overflow: 'hidden',
     }}>
       <audio ref={audioRef} loop />
+
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 0,
+          backgroundImage: bgLayerA ? `url("${bgLayerA}")` : 'none',
+          backgroundRepeat: 'no-repeat',
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          opacity: bgActiveLayer === 'a' ? 1 : 0,
+          transition: 'opacity 260ms ease',
+          willChange: 'opacity',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          zIndex: 0,
+          backgroundImage: bgLayerB ? `url("${bgLayerB}")` : 'none',
+          backgroundRepeat: 'no-repeat',
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          opacity: bgActiveLayer === 'b' ? 1 : 0,
+          transition: 'opacity 260ms ease',
+          willChange: 'opacity',
+        }}
+      />
       
       {/* Background Overlay for readability if image is set */}
-      {currentBg && (
+      {currentBgPath && (
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 0 }} />
       )}
 
@@ -1062,64 +1536,67 @@ const FocusTimer: React.FC = () => {
                                 children: (
                     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
                         {todayTasks.length > 0 ? (
-                            <List
-                                style={{ flex: 1, overflowY: 'auto' }}
-                                dataSource={todayTasks}
-                                renderItem={item => (
-                                    <List.Item 
-                                        style={{ 
-                                            background: item.status === 'completed' ? '#f0fdf4' : '#f9fafb', 
-                                            borderRadius: 12, 
-                                            marginBottom: 8, 
+                            <div style={{ flex: 1, overflowY: 'auto' }}>
+                                {todayTasks.map((item) => (
+                                    <div
+                                        key={item.id}
+                                        className="ant-list-item"
+                                        style={{
+                                            background: item.status === 'completed' ? '#f0fdf4' : '#f9fafb',
+                                            borderRadius: 12,
+                                            marginBottom: 8,
                                             padding: '12px 16px',
                                             border: item.status === 'completed' ? '1px solid #bbf7d0' : '1px solid #f0f0f0',
-                                            cursor: 'pointer',
                                             transition: 'all 0.2s',
-                                            opacity: item.status === 'completed' ? 0.8 : 1
+                                            opacity: item.status === 'completed' ? 0.8 : 1,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 12,
                                         }}
-                                        actions={[
-                                            <Tooltip title={item.status === 'completed' ? "标记为未完成" : "标记为完成"}>
-                                                <Button 
-                                                    type="text" 
-                                                    shape="circle"
-                                                    icon={<CheckCircleOutlined style={{ color: item.status === 'completed' ? '#10b981' : '#d1d5db', fontSize: 20 }} />} 
-                                                    onClick={(e) => handleTaskComplete(item, e)}
-                                                />
-                                            </Tooltip>,
-                                            <Tooltip title="直接开始">
-                                                <Button 
-                                                    type="text" 
-                                                    shape="circle"
-                                                    icon={<PlayCircleFilled style={{ color: '#6366f1', fontSize: 20 }} />} 
-                                                    onClick={() => handleQuickStart(item)}
-                                                />
-                                            </Tooltip>
-                                        ]}
                                     >
-                                        <List.Item.Meta
-                                            title={
-                                                <span 
-                                                    style={{ 
-                                                        fontWeight: 500, 
-                                                        cursor: 'pointer', 
-                                                        color: item.status === 'completed' ? '#9ca3af' : '#1890ff',
-                                                        textDecoration: item.status === 'completed' ? 'line-through' : 'none'
-                                                    }}
-                                                    onClick={() => setSelectedTaskForDetail(item)}
-                                                >
-                                                    {item.title}
-                                                </span>
-                                            }
-                                            description={
+                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                            <div
+                                                style={{
+                                                    fontWeight: 500,
+                                                    cursor: 'pointer',
+                                                    color: item.status === 'completed' ? '#9ca3af' : '#1890ff',
+                                                    textDecoration: item.status === 'completed' ? 'line-through' : 'none',
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    whiteSpace: 'nowrap',
+                                                }}
+                                                onClick={() => setSelectedTaskForDetail(item)}
+                                            >
+                                                {item.title}
+                                            </div>
+                                            <div style={{ marginTop: 6 }}>
                                                 <Space size={4} style={{ fontSize: 12 }}>
                                                     {item.startTime && <Tag style={{ margin: 0 }}>{item.startTime}-{item.endTime}</Tag>}
                                                     {item.timeSpent > 0 && <Tag color="blue" style={{ margin: 0 }}>已投入 {Math.round(item.timeSpent)} min</Tag>}
                                                 </Space>
-                                            }
-                                        />
-                                    </List.Item>
-                                )}
-                            />
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                            <Tooltip title={item.status === 'completed' ? '标记为未完成' : '标记为完成'}>
+                                                <Button
+                                                    type="text"
+                                                    shape="circle"
+                                                    icon={<CheckCircleOutlined style={{ color: item.status === 'completed' ? '#10b981' : '#d1d5db', fontSize: 20 }} />}
+                                                    onClick={(e) => handleTaskComplete(item, e)}
+                                                />
+                                            </Tooltip>
+                                            <Tooltip title="直接开始">
+                                                <Button
+                                                    type="text"
+                                                    shape="circle"
+                                                    icon={<PlayCircleFilled style={{ color: '#10b981', fontSize: 20 }} />}
+                                                    onClick={() => handleQuickStart(item)}
+                                                />
+                                            </Tooltip>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
                         ) : (
                             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <Empty description="今日暂无计划任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -1225,7 +1702,7 @@ const FocusTimer: React.FC = () => {
                                                                                 type="text"
                                                                                 size="small"
                                                                                 shape="circle"
-                                                                                icon={<PlayCircleFilled style={{ color: '#1890ff' }} />}
+                                                                                icon={<PlayCircleFilled style={{ color: '#10b981' }} />}
                                                                                 onClick={() => handleQuickStartHabit(item)}
                                                                             />
                                                                         </Tooltip>
@@ -1305,17 +1782,24 @@ const FocusTimer: React.FC = () => {
                              )}
                              
                              {/* Settings Button */}
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
+                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       type="text" 
                                       icon={<PictureOutlined />} 
                                       style={{ color: '#6b7280' }}
                                   />
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
+                              <Popover content={audioPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       type="text" 
                                       icon={<SoundOutlined />} 
+                                      style={{ color: '#6b7280' }}
+                                  />
+                              </Popover>
+                              <Popover content={displayPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                                  <Button 
+                                      type="text" 
+                                      icon={<SettingOutlined />} 
                                       style={{ color: '#6b7280' }}
                                   />
                               </Popover>
@@ -1325,7 +1809,7 @@ const FocusTimer: React.FC = () => {
                     {/* Fullscreen Settings Button (Top Left) */}
                     {isFullScreen && (
                          <div style={{ position: 'fixed', top: 16, left: 16, zIndex: 9999, display: 'flex', gap: 8 }}>
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
+                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       shape="circle" 
                                       icon={<PictureOutlined />} 
@@ -1336,10 +1820,21 @@ const FocusTimer: React.FC = () => {
                                       }} 
                                   />
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
+                              <Popover content={audioPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       shape="circle" 
                                       icon={<SoundOutlined />} 
+                                      style={{ 
+                                          background: 'rgba(0,0,0,0.3)', 
+                                          border: 'none', 
+                                          color: '#fff' 
+                                      }} 
+                                  />
+                              </Popover>
+                              <Popover content={displayPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                                  <Button 
+                                      shape="circle" 
+                                      icon={<SettingOutlined />} 
                                       style={{ 
                                           background: 'rgba(0,0,0,0.3)', 
                                           border: 'none', 
@@ -1353,7 +1848,7 @@ const FocusTimer: React.FC = () => {
                     {!isFullScreen && (
                         <div style={{ marginBottom: 20 }}>
                             <Title level={3} style={{ marginBottom: 0 }}>
-                                <ClockCircleOutlined style={{ marginRight: 10, color: '#6366f1' }} />
+                                <ClockCircleOutlined style={{ marginRight: 10, color: '#10b981' }} />
                                 专注时刻
                             </Title>
                             <Text type="secondary">保持专注，成就更好的自己</Text>
@@ -1383,7 +1878,7 @@ const FocusTimer: React.FC = () => {
                     {hasStarted && !isActive && (
                          <div style={{ 
                             padding: isFullScreen ? '10px 20px' : 0,
-                            color: isFullScreen ? '#fff' : '#4f46e5',
+                            color: isFullScreen ? '#fff' : '#059669',
                             fontSize: isFullScreen ? '2vw' : '1.5rem',
                             fontWeight: 600
                         }}>
@@ -1459,16 +1954,59 @@ const FocusTimer: React.FC = () => {
                     )}
 
                     <div style={{
-                        fontSize: isFullScreen ? '20vw' : '7rem',
-                        fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
-                        fontWeight: 700,
-                        lineHeight: 1,
-                        color: isFullScreen ? '#fff' : '#4f46e5',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         margin: '20px 0',
-                        textShadow: isFullScreen ? '0 0 20px rgba(0,0,0,0.5)' : 'none',
-                        fontVariantNumeric: 'tabular-nums'
                     }}>
-                        {formatTime(time)}
+                        {/* Real-time Clock (Top) - Only for 'both' mode */}
+                        {clockMode === 'both' && (
+                            <div style={{
+                                fontSize: isFullScreen ? '8vw' : (!hasStarted ? '2.5rem' : '3rem'),
+                                fontFamily: fontFamily,
+                                fontWeight: 600,
+                                lineHeight: 1.2,
+                                color: isFullScreen ? 'rgba(255,255,255,0.9)' : '#4f46e5',
+                                opacity: 0.8,
+                                textShadow: isFullScreen ? '0 0 15px rgba(0,0,0,0.4)' : 'none',
+                                fontVariantNumeric: 'tabular-nums',
+                                transition: 'all 0.3s ease'
+                            }}>
+                                {currentTime.format(clockFormat)}
+                            </div>
+                        )}
+
+                        {/* Main Display Area */}
+                        {clockMode === 'clock' ? (
+                            // Real-time Clock as Main
+                            <div style={{
+                                fontSize: isFullScreen ? '20vw' : '7rem',
+                                fontFamily: fontFamily,
+                                fontWeight: 700,
+                                lineHeight: 1,
+                                color: isFullScreen ? '#fff' : '#4f46e5',
+                                textShadow: isFullScreen ? '0 0 20px rgba(0,0,0,0.5)' : 'none',
+                                fontVariantNumeric: 'tabular-nums',
+                                transition: 'all 0.3s ease'
+                            }}>
+                                {currentTime.format(clockFormat)}
+                            </div>
+                        ) : (
+                            // Timer as Main (for 'timer' and 'both')
+                            <div style={{
+                                fontSize: isFullScreen ? (clockMode === 'both' ? '15vw' : '20vw') : (clockMode === 'both' ? (!hasStarted ? '4rem' : '5rem') : '7rem'),
+                                fontFamily: fontFamily,
+                                fontWeight: 700,
+                                lineHeight: 1,
+                                color: isFullScreen ? '#fff' : '#4f46e5',
+                                textShadow: isFullScreen ? '0 0 20px rgba(0,0,0,0.5)' : 'none',
+                                fontVariantNumeric: 'tabular-nums',
+                                transition: 'all 0.3s ease'
+                            }}>
+                                {formatTime(time)}
+                            </div>
+                        )}
                     </div>
 
                     {/* Show focused task name when timer is running */}
@@ -1494,8 +2032,8 @@ const FocusTimer: React.FC = () => {
                                 width: 80, 
                                 height: 80, 
                                 fontSize: 32, 
-                                boxShadow: (!hasStarted || isActive) ? '0 10px 20px rgba(79, 70, 229, 0.3)' : 'none',
-                                background: (!hasStarted || isActive) ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)' : '#f3f4f6',
+                                boxShadow: (!hasStarted || isActive) ? '0 10px 20px rgba(16, 185, 129, 0.3)' : 'none',
+                                background: (!hasStarted || isActive) ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : '#f3f4f6',
                                 color: (!hasStarted || isActive) ? '#fff' : '#4b5563',
                                 border: 'none',
                                 opacity: (!focusType) ? 0.5 : 1,

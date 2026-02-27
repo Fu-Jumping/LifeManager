@@ -1,5 +1,6 @@
+// src/App.tsx
 import React, { useEffect, useState } from 'react';
-import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, message } from 'antd';
+import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, App as AntdApp } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -8,16 +9,21 @@ import {
   UserOutlined,
   ThunderboltOutlined,
   HourglassOutlined,
+  ScheduleOutlined,
+  HolderOutlined,
 } from '@ant-design/icons';
+import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
 import DailySummary from './pages/DailySummary';
 import TaskManager from './pages/TaskManager';
 import FocusTimer from './pages/FocusTimer';
 import Statistics from './pages/Statistics';
 import HabitTracker from './pages/HabitTracker';
 import CountdownTimer from './pages/CountdownTimer';
+import CalendarPage from './pages/Calendar';
 import { themeConfig } from './theme';
 import './index.css';
 import { checkRecurringTasks } from './services/taskScheduler';
+import appIconUrl from './assets/logo.ico';
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -29,12 +35,18 @@ type MenuItem = {
   component: React.ReactNode;
 };
 
-const items: MenuItem[] = [
+const initialItems: MenuItem[] = [
   {
     key: '1',
     icon: <CalendarOutlined />,
     label: '每日总结',
     component: <DailySummary />,
+  },
+  {
+    key: '7',
+    icon: <ScheduleOutlined />,
+    label: '周历面板',
+    component: <CalendarPage />,
   },
   {
     key: '2',
@@ -68,102 +80,187 @@ const items: MenuItem[] = [
   },
 ];
 
-const App: React.FC = () => {
+const AppInner: React.FC = () => {
   const [currentKey, setCurrentKey] = useState('1');
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
+    const savedOrder = localStorage.getItem('sidebarOrder');
+    if (savedOrder) {
+      const orderKeys = JSON.parse(savedOrder) as string[];
+      const orderedItems = orderKeys.map(k => initialItems.find(i => i.key === k)).filter(Boolean) as MenuItem[];
+      // Add any new items that weren't in saved order
+      const newItems = initialItems.filter(i => !orderKeys.includes(i.key));
+      return [...orderedItems, ...newItems];
+    }
+    return initialItems;
+  });
+
+  const [isFocusFullscreen, setIsFocusFullscreen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved === null ? true : saved === 'true'; // Default to true (collapsed)
   });
+
+  const [isFocusActive, setIsFocusActive] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
+
+  const { message: messageApi } = AntdApp.useApp();
+
+  useEffect(() => {
+    const handleFocusStatus = (e: Event) => {
+        const customEvent = e as CustomEvent;
+        setIsFocusActive(customEvent.detail?.isActive || false);
+    };
+    window.addEventListener('focus-timer-status', handleFocusStatus);
+    return () => window.removeEventListener('focus-timer-status', handleFocusStatus);
+  }, []);
 
   useEffect(() => {
     checkRecurringTasks().catch(console.error);
   }, []);
 
   useEffect(() => {
-    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
-    if (!api?.onZoomChanged) return;
-    const dispose = api.onZoomChanged(({ percent }) => {
-      message.open({
-        key: 'zoom-percent',
-        content: `缩放：${percent}%`,
-        duration: 0.8,
-      });
-    });
-    return () => {
-      if (typeof dispose === 'function') dispose();
+    const handleStartFocusTask = (e: Event) => {
+        const isActiveNow = isFocusActive || localStorage.getItem('focus_active') === '1';
+        if (isActiveNow) {
+            messageApi.warning('请先结束当前专注');
+            return;
+        }
+        const customEvent = e as CustomEvent;
+        const task = customEvent.detail;
+        if (task) {
+            setCurrentKey('3');
+            localStorage.setItem('focus_initial_task', JSON.stringify(task));
+            window.dispatchEvent(new CustomEvent('focus-timer-start-task', { detail: task }));
+        }
     };
-  }, []);
+
+    window.addEventListener('start-focus-task', handleStartFocusTask);
+    return () => {
+        window.removeEventListener('start-focus-task', handleStartFocusTask);
+    };
+  }, [isFocusActive, messageApi]);
+
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    
+    // Zoom handling
+    if (api?.onZoomChanged) {
+      const dispose = api.onZoomChanged(({ percent }) => {
+        messageApi.open({
+          key: 'zoom-percent',
+          content: `缩放：${percent}%`,
+          duration: 0.8,
+        });
+      });
+      // Cleanup for zoom listener if needed (though usually global)
+    }
+
+    // Window maximization handling
+    if (api?.onMaximizedChange) {
+      const cleanup = api.onMaximizedChange((isMax) => {
+        setIsMaximized(isMax);
+      });
+      return () => {
+        if (cleanup) cleanup();
+      };
+    }
+  }, [messageApi]);
 
   const handleCollapse = (value: boolean) => {
       setCollapsed(value);
       localStorage.setItem('sidebarCollapsed', String(value));
   };
 
-  const renderContent = () => {
-    switch (currentKey) {
-        case '1':
-            return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
-        case '2':
-            return <TaskManager />;
-        case '3':
-            return <FocusTimer />;
-        case '4':
-            return <Statistics />;
-        case '5':
-            return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
-        case '6':
-            return <CountdownTimer />;
-        default:
-            return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
-    }
+  const handleMinimize = () => {
+    window.electronAPI?.minimize();
   };
 
-  const currentTitle = items.find(i => i.key === currentKey)?.label;
+  const handleMaximize = () => {
+    window.electronAPI?.toggleMaximize();
+  };
+
+  const handleClose = () => {
+    window.electronAPI?.close();
+  };
+
+  const onDragEnd = (result: DropResult) => {
+    if (!result.destination) return;
+
+    const items = Array.from(menuItems);
+    const [reorderedItem] = items.splice(result.source.index, 1);
+    items.splice(result.destination.index, 0, reorderedItem);
+
+    setMenuItems(items);
+    localStorage.setItem('sidebarOrder', JSON.stringify(items.map(i => i.key)));
+  };
+
+  const renderContent = () => {
+    const component = menuItems.find(i => i.key === currentKey)?.component;
+    return component || <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
+  };
+
+  const currentItem = menuItems.find(i => i.key === currentKey);
+  const currentTitle = currentItem?.label || 'LifeManager';
+  const showFocus = currentKey === '3' || isFocusFullscreen;
+
+  // Window control button styles
+  const controlButtonStyle: React.CSSProperties = {
+    WebkitAppRegion: 'no-drag',
+    height: 32,
+    width: 40,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    transition: 'all 0.2s',
+    borderRadius: 6,
+    border: 'none',
+    background: 'transparent',
+    color: '#047857', // emerald-700
+  } as React.CSSProperties;
 
   return (
-    <ConfigProvider theme={themeConfig}>
-      <Layout style={{ height: '100vh', background: '#f3f4f6' }}>
-        <Sider
-          collapsible
-          collapsed={collapsed}
-          onCollapse={handleCollapse}
-          width={260}
-          style={{
-            boxShadow: '4px 0 15px rgba(0,0,0,0.05)',
-            zIndex: 10,
-            overflow: 'hidden',
-          }}
-          theme="dark"
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            {/* Logo Area */}
+      <Layout style={{ height: '100vh', background: '#F0FDF4', overflow: 'hidden' }}>
+          <Sider
+            collapsible
+            collapsed={collapsed}
+            onCollapse={handleCollapse}
+            width={260}
+            collapsedWidth={80}
+            style={{
+              boxShadow: '4px 0 15px rgba(0,0,0,0.05)',
+              zIndex: 10,
+              overflow: 'hidden',
+              display: isFocusFullscreen ? 'none' : 'block',
+              background: '#064E3B'
+            }}
+            theme="dark"
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+            {/* Logo Area - Draggable */}
             <div style={{
-              height: 80,
+              height: 48, // Match header height
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               borderBottom: '1px solid rgba(255,255,255,0.1)',
               marginBottom: 16,
-              flexShrink: 0
-            }}>
+              flexShrink: 0,
+              WebkitAppRegion: 'drag', // Allow dragging from sidebar top
+              userSelect: 'none',
+            } as React.CSSProperties}>
               <Space size={12} align="center">
-                 <div style={{
-                     width: 32,
-                     height: 32,
-                     background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
-                     borderRadius: 8,
-                     display: 'flex',
-                     alignItems: 'center',
-                     justifyContent: 'center',
-                     color: 'white',
-                     fontWeight: 'bold'
-                 }}>
-                     LM
-                 </div>
+                 <img
+                   src={appIconUrl}
+                   width={24}
+                   height={24}
+                   draggable={false}
+                   style={{ borderRadius: 6, display: 'block' }}
+                 />
                  {!collapsed && (
                      <span style={{ 
                          color: 'white', 
-                         fontSize: 18, 
+                         fontSize: 16, 
                          fontWeight: 600,
                          letterSpacing: '0.5px'
                      }}>
@@ -175,26 +272,80 @@ const App: React.FC = () => {
             
             {/* Menu Area - Flex Grow to take available space */}
             <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
-              <Menu
-                theme="dark"
-                mode="inline"
-                defaultSelectedKeys={['1']}
-                selectedKeys={[currentKey]}
-                items={items.map(item => ({ key: item.key, icon: item.icon, label: item.label }))}
-                onClick={(e) => setCurrentKey(e.key)}
-                style={{ border: 'none', background: 'transparent' }}
-              />
+              <DragDropContext onDragEnd={onDragEnd}>
+                <Droppable droppableId="sidebar-menu">
+                  {(provided) => (
+                    <div
+                      {...provided.droppableProps}
+                      ref={provided.innerRef}
+                      style={{ padding: '0 8px' }}
+                    >
+                      {menuItems.map((item, index) => (
+                        <Draggable key={item.key} draggableId={item.key} index={index}>
+                          {(provided, snapshot) => (
+                            <div
+                              ref={provided.innerRef}
+                              {...provided.draggableProps}
+                              {...provided.dragHandleProps}
+                              onClick={() => setCurrentKey(item.key)}
+                              style={{
+                                ...provided.draggableProps.style,
+                                userSelect: 'none',
+                                padding: '12px 16px',
+                                margin: '4px 0',
+                                borderRadius: 8,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 12,
+                                background: currentKey === item.key 
+                                  ? '#10B981' // Active: Emerald 500
+                                  : snapshot.isDragging 
+                                    ? 'rgba(255,255,255,0.1)' 
+                                    : 'transparent',
+                                color: currentKey === item.key ? 'white' : 'rgba(255,255,255,0.7)',
+                                transition: snapshot.isDragging ? 'none' : 'background 0.2s, color 0.2s',
+                              }}
+                              className="sidebar-item"
+                            >
+                                <span style={{ fontSize: 18, display: 'flex', alignItems: 'center' }}>
+                                  {item.icon}
+                                </span>
+                                {!collapsed && (
+                                  <span style={{ 
+                                    fontSize: 14, 
+                                    fontWeight: 500,
+                                    flex: 1,
+                                    overflow: 'hidden',
+                                    whiteSpace: 'nowrap',
+                                    textOverflow: 'ellipsis'
+                                  }}>
+                                    {item.label}
+                                  </span>
+                                )}
+                                {!collapsed && snapshot.isDragging && (
+                                  <HolderOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />
+                                )}
+                            </div>
+                          )}
+                        </Draggable>
+                      ))}
+                      {provided.placeholder}
+                    </div>
+                  )}
+                </Droppable>
+              </DragDropContext>
             </div>
 
             {/* User Profile Area - Fixed at bottom */}
             <div style={{
                 padding: '24px',
                 flexShrink: 0,
-                marginBottom: 48 // Leave space for trigger
+                marginBottom: 24
             }}>
                 {collapsed ? (
                     <div style={{ textAlign: 'center' }}>
-                         <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#6366f1' }} />
+                         <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#10B981' }} />
                     </div>
                 ) : (
                     <div style={{
@@ -205,7 +356,7 @@ const App: React.FC = () => {
                         alignItems: 'center',
                         gap: 12
                     }}>
-                        <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#6366f1' }} />
+                        <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#10B981' }} />
                         <div style={{ overflow: 'hidden' }}>
                             <div style={{ color: 'white', fontSize: 14, fontWeight: 500 }}>User</div>
                             <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>Pro Plan</div>
@@ -216,47 +367,119 @@ const App: React.FC = () => {
           </div>
         </Sider>
         
-        <Layout style={{ background: '#f3f4f6', minHeight: 0 }}>
-          <Header style={{ 
-              padding: '0 32px', 
-              background: 'transparent', 
-              height: 80,
+        <Layout style={{ background: '#F0FDF4', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          {/* Unified Emerald Glass Header */}
+          {!isFocusFullscreen && (
+            <Header style={{ 
+              padding: '0 16px 0 24px', 
+              background: 'rgba(240, 253, 244, 0.8)', // Emerald-50 with opacity
+              backdropFilter: 'blur(10px)',
+              WebkitBackdropFilter: 'blur(10px)',
+              height: 48,
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between'
-          }}>
-            <Title level={3} style={{ margin: 0, fontWeight: 600, color: '#1f2937' }}>
-                {currentTitle}
-            </Title>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                 <div style={{ color: '#6b7280', fontSize: 14 }}>
-                    {new Date().toLocaleDateString()}
+              justifyContent: 'space-between',
+              flexShrink: 0,
+              borderBottom: '1px solid rgba(16, 185, 129, 0.1)', // Subtle border
+              WebkitAppRegion: 'drag', // Allow dragging
+              zIndex: 20,
+            } as React.CSSProperties}
+            onDoubleClick={() => window.electronAPI?.toggleMaximize()}
+            >
+              {/* Left: Page Title */}
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <Title level={5} style={{ margin: 0, fontWeight: 600, color: '#064E3B', fontSize: '16px' }}>
+                    {currentTitle}
+                </Title>
+              </div>
+
+              {/* Right: Date & Window Controls */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                 <div style={{ color: '#059669', fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                    {(() => {
+                        const date = new Date();
+                        const dateStr = date.toLocaleDateString(undefined, { year: 'numeric', month: 'numeric', day: 'numeric' });
+                        const weekdayStr = date.toLocaleDateString(undefined, { weekday: 'short' });
+                        return (
+                            <Space size={8}>
+                                <span>{dateStr}</span>
+                                <span>{weekdayStr}</span>
+                            </Space>
+                        );
+                    })()}
                  </div>
-            </div>
-          </Header>
+                 
+                 {/* Window Controls Group */}
+                 <div className="window-controls" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <button 
+                      onClick={handleMinimize}
+                      style={controlButtonStyle}
+                      className="window-control-btn"
+                      title="最小化"
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10.2 1"><path d="M0 0h10.2v1H0z" fill="currentColor"/></svg>
+                    </button>
+                    
+                    <button 
+                      onClick={handleMaximize}
+                      style={controlButtonStyle}
+                      className="window-control-btn"
+                      title={isMaximized ? "向下还原" : "最大化"}
+                    >
+                      {isMaximized ? (
+                        <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M2.1 0v2H0v8.1h8.2v-2h2V0H2.1zm5.1 9.1H1V3h6.2v6.1zM9.2 7H8V2H3V1h6.2v6z" fill="currentColor"/></svg>
+                      ) : (
+                        <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M0 0v10.1h10.2V0H0zm9.2 9.1H1V1h8.2v8.1z" fill="currentColor"/></svg>
+                      )}
+                    </button>
+                    
+                    <button 
+                      onClick={handleClose}
+                      style={{...controlButtonStyle, color: '#047857'}}
+                      className="window-control-close"
+                      title="关闭"
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M10.2.7L9.5 0 5.1 4.4.7 0 0 .7l4.4 4.4L0 9.4l.7.7 4.4-4.4 4.4 4.4.7-.7-4.4-4.4z" fill="currentColor"/></svg>
+                    </button>
+                 </div>
+              </div>
+            </Header>
+          )}
           
           <Content style={{ 
-              margin: '0 32px 32px', 
+              margin: isFocusFullscreen ? 0 : '0 24px 24px', 
               display: 'flex',
               flexDirection: 'column',
               flex: 1,
               minHeight: 0,
-              overflow: 'visible'
+              overflow: 'hidden'
           }}>
             <div style={{
                 flex: 1,
-                overflowY: 'auto',
+                overflowY: (isFocusFullscreen || currentKey === '7') ? 'hidden' : 'auto',
                 overflowX: 'hidden',
-                paddingRight: 8,
-                paddingTop: 12,
-                paddingBottom: 12,
+                paddingRight: isFocusFullscreen ? 0 : 8,
+                paddingTop: isFocusFullscreen ? 0 : 16, // Add some top padding since header is smaller
+                paddingBottom: isFocusFullscreen ? 0 : 12,
                 minHeight: 0
             }}>
-                {renderContent()}
+                <div style={{ display: showFocus ? 'block' : 'none', height: '100%' }}>
+                  <FocusTimer onFullscreenChange={setIsFocusFullscreen} />
+                </div>
+                {!showFocus && <div style={{ height: '100%' }}>{renderContent()}</div>}
             </div>
           </Content>
         </Layout>
       </Layout>
+  );
+};
+
+const App: React.FC = () => {
+  return (
+    <ConfigProvider theme={themeConfig}>
+      <AntdApp>
+        <AppInner />
+      </AntdApp>
     </ConfigProvider>
   );
 };

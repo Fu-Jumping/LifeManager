@@ -173,8 +173,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   };
 
     const PRESET_COLORS = [
+        { color: '#10B981', name: '翡翠绿' },
+        { color: '#059669', name: '森林绿' },
         { color: '#1677ff', name: '晴空蓝' },
-        { color: '#52c41a', name: '青草绿' },
         { color: '#faad14', name: '琥珀黄' },
         { color: '#f5222d', name: '火焰红' },
         { color: '#722ed1', name: '罗兰紫' },
@@ -259,7 +260,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 {/* Right Column: Tomorrow Plan */}
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#fff' }}>
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontWeight: 600, color: '#6366f1' }}>明日计划 ({tomorrowTasks.length})</span>
+                        <span style={{ fontWeight: 600, color: '#10B981' }}>明日计划 ({tomorrowTasks.length})</span>
                         {!showTaskPool && (
                             <Button icon={<UnorderedListOutlined />} onClick={() => setShowTaskPool(true)}>
                                 打开任务池
@@ -279,7 +280,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                     {...provided.droppableProps} 
                                     style={{ 
                                         minHeight: '100%',
-                                        background: snapshot.isDraggingOver ? 'rgba(99, 102, 241, 0.05)' : 'transparent',
+                                        background: snapshot.isDraggingOver ? 'rgba(16, 185, 129, 0.05)' : 'transparent',
                                         transition: 'background 0.2s',
                                         borderRadius: 8
                                     }}
@@ -349,7 +350,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 addTaskForm.resetFields();
             }}
         >
-            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: '#1677ff' }}>
+            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: '#10B981' }}>
                 <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />

@@ -13,6 +13,11 @@ body {
   height: 100%;
 }
 
+/* Ensure message and notification are above the custom TitleBar (z-index: 5000) */
+.ant-message, .ant-notification {
+  z-index: 6000 !important;
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -83,4 +88,14 @@ body {
 @keyframes spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
+}
+
+/* Window Control Buttons */
+.window-control-btn:hover {
+  background-color: rgba(16, 185, 129, 0.2) !important; /* emerald-500 with opacity */
+}
+
+.window-control-close:hover {
+  background-color: #ef4444 !important; /* red-500 */
+  color: white !important;
 }

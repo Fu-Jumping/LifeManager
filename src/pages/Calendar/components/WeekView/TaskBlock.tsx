@@ -1,0 +1,169 @@
+import React, { useState } from 'react';
+import { Checkbox, Button, Tooltip } from 'antd';
+import { EditOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { Draggable } from '@hello-pangea/dnd';
+import type { Task } from '../../../../types';
+
+interface TaskBlockProps {
+    task: Task;
+    height: number;
+    top: number;
+    width: string;
+    left: string;
+    onCheck?: (checked: boolean) => void;
+    onClick?: () => void;
+    onStartFocus?: (task: Task) => void;
+    onResizeStart?: (e: React.MouseEvent, direction: 'top' | 'bottom') => void;
+    index?: number; // Needed for draggable
+}
+
+const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, onCheck, onClick, onStartFocus, onResizeStart, index = 0 }) => {
+    const [isHovered, setIsHovered] = useState(false);
+
+    const handleToggle = (e: any) => {
+        e.stopPropagation();
+        onCheck?.(!task.status || task.status === 'todo');
+    };
+
+    const handleResizeMouseDown = (e: React.MouseEvent, direction: 'top' | 'bottom') => {
+        e.preventDefault();
+        e.stopPropagation();
+        onResizeStart?.(e, direction);
+    };
+
+    return (
+        <Draggable draggableId={task.id} index={index}>
+            {(provided, snapshot) => (
+                <div
+                    ref={provided.innerRef}
+                    {...provided.draggableProps}
+                    onMouseEnter={() => setIsHovered(true)}
+                    onMouseLeave={() => setIsHovered(false)}
+                    style={{
+                        position: 'absolute',
+                        top,
+                        left,
+                        width: `calc(${width} - 8px)`,
+                        marginLeft: 4,
+                        height,
+                        background: task.status === 'completed' ? '#f9fafb' : '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderLeft: `4px solid ${task.color || '#3b82f6'}`,
+                        borderRadius: 4,
+                        padding: '0 4px',
+                        overflow: 'hidden',
+                        fontSize: 13,
+                        boxShadow: (isHovered || snapshot.isDragging) ? '0 4px 6px rgba(0,0,0,0.1)' : '0 1px 2px rgba(0,0,0,0.05)',
+                        zIndex: (isHovered || snapshot.isDragging) ? 30 : 20,
+                        cursor: snapshot.isDragging ? 'grabbing' : 'default',
+                        boxSizing: 'border-box',
+                        opacity: (task.status === 'completed' && !snapshot.isDragging) ? 0.7 : 1,
+                        transition: snapshot.isDragging ? 'none' : 'all 0.2s',
+                        display: 'flex',
+                        alignItems: 'center',
+                        ...(snapshot.isDragging ? provided.draggableProps.style : {}),
+                        pointerEvents: snapshot.isDragging ? 'none' : 'auto'
+                    }}
+                >
+                     {/* Resize Handles - Only show if not dragging and resizing enabled */}
+                     {onResizeStart && !snapshot.isDragging && (
+                        <>
+                            {/* Top Handle */}
+                            <div
+                                style={{
+                                    position: 'absolute',
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    height: 4,
+                                    cursor: 'ns-resize',
+                                    zIndex: 40,
+                                    opacity: 0
+                                }}
+                                onMouseDown={(e) => handleResizeMouseDown(e, 'top')}
+                            />
+                            {/* Bottom Handle */}
+                            <div
+                                style={{
+                                    position: 'absolute',
+                                    bottom: 0,
+                                    left: 0,
+                                    right: 0,
+                                    height: 4,
+                                    cursor: 'ns-resize',
+                                    zIndex: 40,
+                                    opacity: 0
+                                }}
+                                onMouseDown={(e) => handleResizeMouseDown(e, 'bottom')}
+                            />
+                        </>
+                     )}
+        
+                     <div {...provided.dragHandleProps} style={{ display: 'flex', alignItems: 'center', width: '100%', height: '100%', cursor: snapshot.isDragging ? 'grabbing' : 'grab' }}>
+                        <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center' }}>
+                            <Checkbox 
+                                checked={task.status === 'completed'} 
+                                onChange={handleToggle}
+                                style={{ transform: 'scale(0.9)', marginRight: 4 }}
+                            />
+                        </div>
+                        
+                        <span 
+                            style={{ 
+                                fontWeight: 500, 
+                                color: task.status === 'completed' ? '#9ca3af' : '#374151',
+                                textDecoration: task.status === 'completed' ? 'line-through' : 'none',
+                                fontSize: 12,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                flex: 1,
+                                cursor: 'pointer',
+                                lineHeight: '28px' 
+                            }}
+                            title={task.title}
+                        >
+                            {task.title}
+                        </span>
+        
+                        {isHovered && !snapshot.isDragging && (
+                            <div style={{ 
+                                display: 'flex', 
+                                gap: 2, 
+                                background: task.status === 'completed' ? '#f9fafb' : '#fff',
+                                paddingLeft: 4
+                            }}>
+                                <Tooltip title="开始专注">
+                                    <Button 
+                                        type="text" 
+                                        size="small" 
+                                        icon={<PlayCircleOutlined style={{ color: '#10b981' }} />} 
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onStartFocus?.(task);
+                                        }}
+                                        style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
+                                    />
+                                </Tooltip>
+                                <Tooltip title="编辑详情">
+                                    <Button 
+                                        type="text" 
+                                        size="small" 
+                                        icon={<EditOutlined style={{ color: '#10B981' }} />} 
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onClick?.();
+                                        }}
+                                        style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
+                                    />
+                                </Tooltip>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+        </Draggable>
+    );
+};
+
+export default TaskBlock;

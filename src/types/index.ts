@@ -122,6 +122,72 @@ export interface DailyStat {
   focusDuration: number; // minutes
 }
 
+// Course Related Types
+export interface CourseSchedule {
+  id: string;
+  dayOfWeek: number;   // 1-7 (Mon-Sun)
+  startTime: string;   // HH:mm
+  endTime: string;     // HH:mm
+  location?: string;   // Classroom
+  
+  weekType: 'all' | 'odd' | 'even'; // Every week | Odd weeks | Even weeks
+  startWeek: number;   // e.g. 1
+  endWeek: number;     // e.g. 16
+}
+
+export interface Course {
+  id: string;
+  name: string;
+  teacher?: string;
+  color: string;
+  defaultLocation?: string;
+  
+  schedule: CourseSchedule[];
+  
+  semesterId: string;
+  createdAt: string;
+}
+
+export interface CourseException {
+  id: string;
+  courseId: string;
+  originalDate: string; // YYYY-MM-DD
+  
+  type: 'cancel' | 'modify' | 'note';
+  
+  // For 'modify'
+  newStartTime?: string;
+  newEndTime?: string;
+  newLocation?: string;
+  reason?: string;
+  
+  // For 'note'
+  note?: string;
+}
+
+export interface Semester {
+  id: string;
+  name: string;         // e.g. "2025-2026 First Semester"
+  startDate: string;    // YYYY-MM-DD
+  totalWeeks: number;   // e.g. 20
+  isCurrent: boolean;
+}
+
+export interface WeeklyReview {
+  id: string;
+  startDate: string; // YYYY-MM-DD (Monday)
+  endDate: string;   // YYYY-MM-DD (Sunday)
+  content: string;   // Markdown content
+  nextWeekPlan?: string;
+  statsSnapshot?: {
+    totalFocusMinutes: number;
+    completedTasks: number;
+    completionRate: number;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DBData {
   tasks: Task[];
   habits: Habit[];
@@ -130,4 +196,10 @@ export interface DBData {
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
   dailyStats?: DailyStat[];
+  
+  // New Collections
+  courses: Course[];
+  courseExceptions: CourseException[];
+  semesters: Semester[];
+  weeklyReviews: WeeklyReview[];
 }

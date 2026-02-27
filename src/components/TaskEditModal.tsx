@@ -19,6 +19,8 @@ interface TaskEditModalProps {
   onSuccess: () => void;
   task?: Task | null; // If provided, edit mode
   initialDate?: string; // Optional default date for new tasks
+  initialStartTime?: string; // HH:mm
+  initialEndTime?: string; // HH:mm
 }
 
 const TaskEditModal: React.FC<TaskEditModalProps> = ({ 
@@ -26,7 +28,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   onCancel, 
   onSuccess, 
   task,
-  initialDate 
+  initialDate,
+  initialStartTime,
+  initialEndTime
 }) => {
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
@@ -56,17 +60,21 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         form.resetFields();
         setDescription('');
         form.setFieldsValue({ 
-            color: '#1677ff',
+            color: '#10b981',
             status: 'todo',
             quadrant: 'q2',
             dateConfig: {
                 dateMode: 'single',
                 startDate: initialDate || dayjs().format('YYYY-MM-DD')
-            }
+            },
+            timeRange: initialStartTime && initialEndTime ? [
+                dayjs(initialStartTime, 'HH:mm'),
+                dayjs(initialEndTime, 'HH:mm')
+            ] : undefined
         });
       }
     }
-  }, [visible, task, initialDate, form]);
+  }, [visible, task, initialDate, initialStartTime, initialEndTime, form]);
 
   const handleOk = async () => {
     try {
@@ -171,8 +179,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   };
 
   const PRESET_COLORS = [
+    { color: '#10b981', name: '翡翠绿' },
     { color: '#1677ff', name: '晴空蓝' },
-    { color: '#52c41a', name: '青草绿' },
     { color: '#faad14', name: '琥珀黄' },
     { color: '#f5222d', name: '火焰红' },
     { color: '#722ed1', name: '罗兰紫' },
