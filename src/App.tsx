@@ -1,6 +1,6 @@
 // src/App.tsx
-import React, { useEffect, useState } from 'react';
-import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, App as AntdApp } from 'antd';
+import React, { useEffect, useRef, useState } from 'react';
+import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, App as AntdApp, Tooltip } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -12,7 +12,7 @@ import {
   ScheduleOutlined,
   HolderOutlined,
 } from '@ant-design/icons';
-import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
+import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import DailySummary from './pages/DailySummary';
 import TaskManager from './pages/TaskManager';
 import FocusTimer from './pages/FocusTimer';
@@ -24,6 +24,11 @@ import { themeConfig } from './theme';
 import './index.css';
 import { checkRecurringTasks } from './services/taskScheduler';
 import appIconUrl from './assets/logo.ico';
+import SplashScreen from './components/SplashScreen';
+import UserOptionsModal from './components/UserOptionsModal';
+import { getDB, DB_UPDATED_EVENT } from './services/db';
+import type { AppSettings } from './types';
+import { formatDate } from './utils/timeUtils';
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -81,6 +86,12 @@ const initialItems: MenuItem[] = [
 ];
 
 const AppInner: React.FC = () => {
+  // Splash Screen State
+  const [showSplash, setShowSplash] = useState(() => {
+      // Show only once per session
+      return !sessionStorage.getItem('splashShown');
+  });
+
   const [currentKey, setCurrentKey] = useState('1');
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
@@ -102,8 +113,76 @@ const AppInner: React.FC = () => {
 
   const [isFocusActive, setIsFocusActive] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
+  const [userSettings, setUserSettings] = useState<AppSettings | null>(null);
 
   const { message: messageApi } = AntdApp.useApp();
+
+  const buttonSfxEnabledRef = useRef(true);
+  const sfxVolumeRef = useRef(0.5);
+
+  useEffect(() => {
+    // Initial fetch of settings
+    const fetchSettings = async () => {
+        const db = await getDB();
+        if (db.settings) {
+            setUserSettings(db.settings);
+            // Check splash setting - if disabled, force close immediately
+            if (db.settings.interface?.showSplashScreen === false) {
+                setShowSplash(false);
+            }
+        }
+    };
+    fetchSettings();
+
+    // Listen for DB updates
+    const handleDbUpdate = (e: Event) => {
+        const detail = (e as CustomEvent).detail;
+        if (detail.key === 'settings') {
+            setUserSettings(detail.value);
+        }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+  }, []);
+
+  useEffect(() => {
+    buttonSfxEnabledRef.current = userSettings?.interface?.buttonSfxEnabled ?? true;
+    const vol = userSettings?.focus?.sounds?.volume ?? 50;
+    sfxVolumeRef.current = Math.max(0, Math.min(1, vol / 100));
+  }, [userSettings]);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (!buttonSfxEnabledRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const btn = target.closest('.ant-btn') as HTMLButtonElement | null;
+      if (!btn) return;
+      if (btn.classList.contains('ant-btn-disabled')) return;
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      if ('disabled' in btn && (btn as HTMLButtonElement).disabled) return;
+
+      const text = (btn.textContent || '').trim();
+      const hasIcon = (name: string) => !!btn.querySelector(`.anticon-${name}`);
+      const isDanger = btn.classList.contains('ant-btn-dangerous');
+
+      let key: string = 'tick';
+      if (isDanger || hasIcon('delete') || text.includes('删除') || text.includes('清除')) key = 'delete';
+      else if (hasIcon('close') || hasIcon('close-circle') || text === '取消' || text.includes('关闭')) key = 'gong';
+      else if (hasIcon('plus') || text.includes('新建') || text.includes('新增') || text.includes('添加') || text.includes('创建')) key = 'bell';
+      else if (hasIcon('download') || text.includes('导出')) key = 'nature';
+      else if (hasIcon('upload') || text.includes('导入')) key = 'alarm';
+      else if (hasIcon('filter') || text.includes('筛选') || text.includes('过滤')) key = 'nature';
+      else if (btn.classList.contains('ant-btn-primary') || text === '确定' || text.includes('保存') || text.includes('完成')) key = 'bell';
+
+      const audio = new Audio(`/sounds/${key}.wav`);
+      audio.volume = sfxVolumeRef.current;
+      audio.play().catch(() => void 0);
+    };
+    document.addEventListener('click', handler, true);
+    return () => document.removeEventListener('click', handler, true);
+  }, []);
 
   useEffect(() => {
     const handleFocusStatus = (e: Event) => {
@@ -219,8 +298,15 @@ const AppInner: React.FC = () => {
     color: '#047857', // emerald-700
   } as React.CSSProperties;
 
+  const handleSplashFinish = () => {
+      setShowSplash(false);
+      sessionStorage.setItem('splashShown', 'true');
+  };
+
   return (
-      <Layout style={{ height: '100vh', background: '#F0FDF4', overflow: 'hidden' }}>
+      <>
+        {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+        <Layout style={{ height: '100vh', background: '#F0FDF4', overflow: 'hidden', opacity: showSplash ? 0 : 1, transition: 'opacity 0.5s' }}>
           <Sider
             collapsible
             collapsed={collapsed}
@@ -283,50 +369,59 @@ const AppInner: React.FC = () => {
                       {menuItems.map((item, index) => (
                         <Draggable key={item.key} draggableId={item.key} index={index}>
                           {(provided, snapshot) => (
-                            <div
-                              ref={provided.innerRef}
-                              {...provided.draggableProps}
-                              {...provided.dragHandleProps}
-                              onClick={() => setCurrentKey(item.key)}
-                              style={{
-                                ...provided.draggableProps.style,
-                                userSelect: 'none',
-                                padding: '12px 16px',
-                                margin: '4px 0',
-                                borderRadius: 8,
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 12,
-                                background: currentKey === item.key 
-                                  ? '#10B981' // Active: Emerald 500
-                                  : snapshot.isDragging 
-                                    ? 'rgba(255,255,255,0.1)' 
-                                    : 'transparent',
-                                color: currentKey === item.key ? 'white' : 'rgba(255,255,255,0.7)',
-                                transition: snapshot.isDragging ? 'none' : 'background 0.2s, color 0.2s',
-                              }}
-                              className="sidebar-item"
+                            <Tooltip 
+                                title={collapsed ? item.label : ''} 
+                                placement="right" 
+                                trigger={collapsed ? ['hover'] : []}
+                                mouseEnterDelay={0.1}
                             >
-                                <span style={{ fontSize: 18, display: 'flex', alignItems: 'center' }}>
-                                  {item.icon}
-                                </span>
-                                {!collapsed && (
-                                  <span style={{ 
-                                    fontSize: 14, 
-                                    fontWeight: 500,
-                                    flex: 1,
-                                    overflow: 'hidden',
-                                    whiteSpace: 'nowrap',
-                                    textOverflow: 'ellipsis'
-                                  }}>
-                                    {item.label}
-                                  </span>
-                                )}
-                                {!collapsed && snapshot.isDragging && (
-                                  <HolderOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />
-                                )}
-                            </div>
+                                <div
+                                  ref={provided.innerRef}
+                                  {...provided.draggableProps}
+                                  {...provided.dragHandleProps}
+                                  onClick={() => setCurrentKey(item.key)}
+                                  className={`sidebar-item ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
+                                  style={{
+                                    ...provided.draggableProps.style,
+                                    userSelect: 'none',
+                                    padding: '12px 16px',
+                                    margin: '4px 0',
+                                    borderRadius: 8,
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: collapsed ? 'center' : 'flex-start',
+                                    gap: 12,
+                                  }}
+                                >
+                                    <span style={{ 
+                                      fontSize: 18, 
+                                      display: 'flex', 
+                                      alignItems: 'center', 
+                                      justifyContent: 'center',
+                                      width: 24, 
+                                      height: 24,
+                                      flexShrink: 0 
+                                    }}>
+                                      {item.icon}
+                                    </span>
+                                    {!collapsed && (
+                                      <span style={{ 
+                                        fontSize: 14, 
+                                        fontWeight: 500,
+                                        flex: 1,
+                                        overflow: 'hidden',
+                                        whiteSpace: 'nowrap',
+                                        textOverflow: 'ellipsis'
+                                      }}>
+                                        {item.label}
+                                      </span>
+                                    )}
+                                    {!collapsed && snapshot.isDragging && (
+                                      <HolderOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />
+                                    )}
+                                </div>
+                            </Tooltip>
                           )}
                         </Draggable>
                       ))}
@@ -338,14 +433,30 @@ const AppInner: React.FC = () => {
             </div>
 
             {/* User Profile Area - Fixed at bottom */}
-            <div style={{
-                padding: '24px',
-                flexShrink: 0,
-                marginBottom: 24
-            }}>
+            <div 
+                style={{
+                    padding: '24px',
+                    flexShrink: 0,
+                    marginBottom: 24,
+                    cursor: 'pointer'
+                }}
+                onClick={() => setIsUserOptionsVisible(true)}
+            >
                 {collapsed ? (
-                    <div style={{ textAlign: 'center' }}>
-                         <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#10B981' }} />
+                    <div style={{ 
+                        textAlign: 'center',
+                        padding: '12px', // Add padding to match expanded state height
+                        height: 56, // Enforce height (32px avatar + 24px padding = 56px)
+                        boxSizing: 'border-box',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                    }}>
+                         <Avatar 
+                            icon={userSettings?.general.avatar ? undefined : <UserOutlined />} 
+                            src={userSettings?.general.avatar}
+                            style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
+                        />
                     </div>
                 ) : (
                     <div style={{
@@ -354,12 +465,22 @@ const AppInner: React.FC = () => {
                         borderRadius: 12,
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 12
+                        gap: 12,
+                        height: 56, // Enforce consistent height
+                        boxSizing: 'border-box'
                     }}>
-                        <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#10B981' }} />
+                        <Avatar 
+                            icon={userSettings?.general.avatar ? undefined : <UserOutlined />} 
+                            src={userSettings?.general.avatar}
+                            style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
+                        />
                         <div style={{ overflow: 'hidden' }}>
-                            <div style={{ color: 'white', fontSize: 14, fontWeight: 500 }}>User</div>
-                            <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>Pro Plan</div>
+                            <div style={{ color: 'white', fontSize: 14, fontWeight: 500 }}>
+                                {userSettings?.general.username || 'User'}
+                            </div>
+                            <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
+                            </div>
                         </div>
                     </div>
                 )}
@@ -398,8 +519,9 @@ const AppInner: React.FC = () => {
                  <div style={{ color: '#059669', fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
                     {(() => {
                         const date = new Date();
-                        const dateStr = date.toLocaleDateString(undefined, { year: 'numeric', month: 'numeric', day: 'numeric' });
-                        const weekdayStr = date.toLocaleDateString(undefined, { weekday: 'short' });
+                        const dateStr = formatDate(date, userSettings || undefined);
+                        const weekdayMap = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+                        const weekdayStr = weekdayMap[date.getDay()] || '';
                         return (
                             <Space size={8}>
                                 <span>{dateStr}</span>
@@ -471,6 +593,8 @@ const AppInner: React.FC = () => {
           </Content>
         </Layout>
       </Layout>
+      <UserOptionsModal visible={isUserOptionsVisible} onClose={() => setIsUserOptionsVisible(false)} />
+      </>
   );
 };
 

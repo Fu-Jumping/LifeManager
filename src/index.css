@@ -99,3 +99,54 @@ body {
   background-color: #ef4444 !important; /* red-500 */
   color: white !important;
 }
+
+/* Sidebar Item Styles */
+.sidebar-item {
+  transition: background 0.2s, color 0.2s;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.sidebar-item:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: white;
+}
+
+.sidebar-item.active {
+  background-color: #10B981 !important;
+  color: white !important;
+}
+
+.sidebar-item.dragging {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: white;
+  transition: none;
+}
+
+/* Remove focus outline for drag and drop items */
+.sidebar-item:focus {
+  outline: none;
+}
+
+.user-options-tabs {
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+}
+
+.user-options-tabs .ant-tabs-content-holder {
+  height: 100%;
+  overflow: hidden;
+}
+
+.user-options-tabs .ant-tabs-content {
+  height: 100%;
+}
+
+.user-options-tabs .ant-tabs-tabpane {
+  height: 100%;
+  min-height: 0;
+}
+
+.user-options-tabs .ant-tabs-tabpane-active {
+  display: flex;
+}

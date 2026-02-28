@@ -7,7 +7,7 @@ import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
-import { getDB, updateDB } from '../../services/db';
+import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
 import TaskEditModal from '../../components/TaskEditModal';
@@ -17,6 +17,7 @@ import WeeklyReviewModal from './components/WeeklyReviewModal';
 import SemesterConfigModal from './components/SemesterConfigModal';
 import { getSemesterWeek } from './utils';
 import CustomLoading from '../../components/CustomLoading';
+import { formatMonthDay, formatMonthTitle } from '../../utils/timeUtils';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -70,6 +71,24 @@ const CalendarPage: React.FC = () => {
 
   useEffect(() => {
     fetchData();
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'settings' && detail.value) {
+        setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
+      }
+      if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
+      }
+      if (detail.key === 'courses' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, courses: detail.value as Course[] } : prev));
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
 
   // Navigation handlers
@@ -141,7 +160,7 @@ const CalendarPage: React.FC = () => {
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Title level={4} style={{ margin: 0 }}>
-                            {startOfWeek.format('YYYY年MM月')}
+                            {formatMonthTitle(startOfWeek, data.settings)}
                         </Title>
                         {currentSemester && (
                              <Tag color="blue">第 {currentWeekNum} 周</Tag>
@@ -160,7 +179,7 @@ const CalendarPage: React.FC = () => {
             
             <Space>
                 <Text type="secondary">
-                    {startOfWeek.format('MM.DD')} - {endOfWeek.format('MM.DD')}
+                    {formatMonthDay(startOfWeek, data.settings)} - {formatMonthDay(endOfWeek, data.settings)}
                 </Text>
                 <Button 
                     type="primary" 
@@ -196,6 +215,9 @@ const CalendarPage: React.FC = () => {
             <WeekView 
                 date={currentDate} 
                 data={data}
+                startHour={data.settings?.schedule.startHour}
+                endHour={data.settings?.schedule.endHour}
+                startOfWeek={data.settings?.schedule.startOfWeek}
                 onTaskCheck={handleTaskCheck}
                 onTaskClick={(task) => {
                     setEditingTask(task);

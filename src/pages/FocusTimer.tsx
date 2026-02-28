@@ -9,8 +9,9 @@ import {
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
-import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord } from '../types';
+import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
+import FocusQuote from '../components/FocusQuote';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 
 import MarkdownEditor from '../components/MarkdownEditor';
@@ -113,6 +114,53 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [clockMode, setClockMode] = useState<'timer' | 'clock' | 'both'>('timer');
   const [clockFormat, setClockFormat] = useState('HH:mm:ss');
   const [fontFamily, setFontFamily] = useState<string>("'JetBrains Mono', 'Roboto Mono', monospace");
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+
+  const playSfx = (fileName: 'start' | 'end' | 'break') => {
+    if (appSettings?.focus?.sounds?.enabled === false) return;
+    const audio = new Audio(`/sounds/${fileName}.wav`);
+    audio.volume = Math.max(0, Math.min(1, volume / 100));
+    audio.play().catch(() => void 0);
+  };
+
+  useEffect(() => {
+    const fetchSettings = async () => {
+      const db = await getDB();
+      if (db.settings) {
+        setAppSettings(db.settings);
+        if (db.settings.focus) {
+           // Only set if not already set by local storage or user interaction? 
+           // For now, let settings override on load to ensure consistency
+           if (db.settings.focus.defaultDuration) {
+               setCustomMinutes(db.settings.focus.defaultDuration);
+           }
+           if (db.settings.focus.sounds?.volume !== undefined) {
+               setVolume(db.settings.focus.sounds.volume);
+           }
+        }
+      }
+    };
+    fetchSettings();
+
+    const handler = (event: Event) => {
+        const detail = (event as CustomEvent).detail;
+        if (detail.key === 'settings') {
+            const newSettings = detail.value as AppSettings;
+            setAppSettings(newSettings);
+            // Sync runtime values
+            if (newSettings.focus?.sounds?.volume !== undefined) {
+                setVolume(newSettings.focus.sounds.volume);
+            }
+            if (newSettings.focus?.defaultDuration) {
+                 // Update custom minutes if not currently running?
+                 // Let's just update the state variable, effect will handle timer reset if needed
+                 setCustomMinutes(newSettings.focus.defaultDuration);
+            }
+        }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
+  }, []);
 
   useEffect(() => {
     const event = new CustomEvent('focus-timer-status', { detail: { isActive: hasStarted && isActive } });
@@ -868,6 +916,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const handleComplete = () => {
     setIsActive(false);
     if (timerRef.current) clearInterval(timerRef.current);
+    playSfx('end');
     messageApi.success('专注完成！休息一下吧。');
     saveRecord(true);
     resetTimer();
@@ -920,6 +969,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         startTimeRef.current = dayjs().format('HH:mm');
         setHasStarted(true);
     }
+    playSfx('start');
     setIsActive(true);
   };
 
@@ -934,11 +984,31 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       okText: '确定结束',
       cancelText: '继续',
       onOk: async () => {
+        playSfx('end');
         await saveRecord();
         resetTimer();
       },
     });
   };
+
+  const lastBreakReminderAtSecondsRef = useRef<number | null>(null);
+  useEffect(() => {
+    const enabled = appSettings?.notifications?.focusReminder?.enabled ?? true;
+    const intervalMin = appSettings?.notifications?.focusReminder?.interval ?? 120;
+    if (!hasStarted || !isActive || !enabled) return;
+    if (!intervalMin || intervalMin <= 0) return;
+
+    const elapsedSeconds = mode === 'stopwatch' ? time : Math.max(0, initialTime - time);
+    if (elapsedSeconds <= 0) return;
+
+    const threshold = intervalMin * 60;
+    if (elapsedSeconds % threshold !== 0) return;
+
+    if (lastBreakReminderAtSecondsRef.current === elapsedSeconds) return;
+    lastBreakReminderAtSecondsRef.current = elapsedSeconds;
+    playSfx('break');
+    messageApi.info('专注一段时间了，休息一下吧');
+  }, [appSettings?.notifications?.focusReminder?.enabled, appSettings?.notifications?.focusReminder?.interval, hasStarted, initialTime, isActive, messageApi, mode, time, volume]);
 
   useEffect(() => {
     const handler = () => {
@@ -1390,7 +1460,31 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                   min={0} 
                   max={100} 
                   value={volume} 
-                  onChange={setVolume} 
+                  onChange={setVolume}
+                  onAfterChange={async (val) => {
+                      // Persist volume to global settings
+                      try {
+                          const db = await getDB();
+                          const settings = db.settings || {} as AppSettings;
+                          const focus = settings.focus || {} as AppSettings['focus'];
+                          const sounds = focus.sounds || {} as AppSettings['focus']['sounds'];
+                          
+                          const newSettings: AppSettings = {
+                              ...settings,
+                              focus: {
+                                  ...focus,
+                                  sounds: {
+                                      ...sounds,
+                                      volume: val
+                                  }
+                              }
+                          } as AppSettings;
+                          
+                          await updateDB('settings', newSettings);
+                      } catch (e) {
+                          console.error('Failed to save volume setting', e);
+                      }
+                  }}
               />
           </div>
 
@@ -1445,7 +1539,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         backgroundRepeat: 'no-repeat',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
-        color: isFullScreen || currentBg ? '#fff' : 'inherit',
+        color: isFullScreen ? '#fff' : 'inherit',
         position: isFullScreen ? 'fixed' : 'relative',
         top: isFullScreen ? 0 : 'auto',
         left: isFullScreen ? 0 : 'auto',
@@ -1603,16 +1697,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             </div>
                         )}
                         
-                        <div style={{ marginTop: 12 }}>
-                            <Button 
-                                type="dashed"
-                                icon={<PlusCircleOutlined />} 
-                                onClick={() => setIsManualModalVisible(true)}
-                                block
-                            >
-                                补录今日专注记录
-                            </Button>
-                        </div>
+                        {appSettings?.focus.allowManualEntry !== false && (
+                            <div style={{ marginTop: 12 }}>
+                                <Button 
+                                    type="dashed"
+                                    icon={<PlusCircleOutlined />} 
+                                    onClick={() => setIsManualModalVisible(true)}
+                                    block
+                                >
+                                    补录今日专注记录
+                                </Button>
+                            </div>
+                        )}
                     </div>
                                 )
                             },
@@ -1744,7 +1840,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'center',
-                    overflowY: isFullScreen ? 'visible' : 'hidden' // Hide scrollbar in non-fullscreen too
+                    overflowY: isFullScreen ? 'visible' : 'hidden', // Hide scrollbar in non-fullscreen too
+                    color: isFullScreen ? '#fff' : 'inherit'
                 }}
                 styles={{ body: { padding: isFullScreen ? 0 : 40, overflow: 'visible' } }}
             >
@@ -1759,7 +1856,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 icon={<FullscreenOutlined />}
                                 onClick={toggleFullScreen}
                                 style={{ 
-                                    color: '#6b7280',
+                                    color: isFullScreen ? '#fff' : '#6b7280',
                                     borderRadius: 20,
                                 }}
                             >
@@ -2092,6 +2189,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     
                         {/* Fullscreen button moved to top */}
                     </Space>
+                    
+                    <FocusQuote visible={hasStarted} />
                 </Card>
           </div>
       </div>

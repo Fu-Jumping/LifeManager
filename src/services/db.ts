@@ -1,27 +1,91 @@
 // src/services/db.ts
-import type { DBData } from '../types';
+import type { DBData, AppSettings } from '../types';
 
 export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 
+const DEFAULT_SETTINGS: AppSettings = {
+  general: {
+    username: 'User',
+    theme: 'light',
+    signature: 'To be a better self',
+    greetings: {
+      morning: '早上好，开启元气满满的一天',
+      afternoon: '下午好，继续加油',
+      evening: '晚上好，享受静谧时光',
+    },
+  },
+  schedule: {
+    startHour: 7,
+    endHour: 23,
+    startOfWeek: 1,
+    dayStartHour: 0,
+    timeFormat: '24h',
+    dateFormat: 'YYYY-MM-DD',
+    dateSeparator: '-',
+  },
+  focus: {
+    defaultDuration: 25,
+    allowManualEntry: true,
+    sounds: {
+      enabled: true,
+      volume: 50,
+    },
+  },
+  notifications: {
+    dailySummary: {
+      enabled: true,
+      time: '21:00',
+    },
+    focusReminder: {
+      enabled: true,
+      interval: 120,
+    },
+  },
+  interface: {
+    showSplashScreen: true,
+    buttonSfxEnabled: true,
+  },
+};
+
 export const getDB = async (): Promise<DBData> => {
+  let data: DBData;
   if (window.electronAPI) {
-    return await window.electronAPI.dbRead();
+    data = await window.electronAPI.dbRead();
+  } else {
+    // Fallback for development in browser (mock data)
+    console.warn('Electron API not found, using mock data');
+    data = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+    };
   }
-  // Fallback for development in browser (mock data)
-  console.warn('Electron API not found, using mock data');
-  return {
-    tasks: [],
-    habits: [],
-    habitRecords: [],
-    focusLogs: [],
-    countdowns: [],
-    journals: {},
-    dailyStats: [],
-    courses: [],
-    courseExceptions: [],
-    semesters: [],
-    weeklyReviews: [],
-  };
+
+  // Ensure settings exist with defaults
+  if (!data.settings) {
+    data.settings = DEFAULT_SETTINGS;
+  } else {
+    // Merge deeply to ensure new fields in future are covered
+    data.settings = {
+        ...DEFAULT_SETTINGS,
+        ...data.settings,
+        general: { ...DEFAULT_SETTINGS.general, ...data.settings.general },
+        schedule: { ...DEFAULT_SETTINGS.schedule, ...data.settings.schedule },
+        focus: { ...DEFAULT_SETTINGS.focus, ...data.settings.focus },
+        notifications: { ...DEFAULT_SETTINGS.notifications, ...data.settings.notifications },
+        interface: { ...DEFAULT_SETTINGS.interface, ...data.settings.interface },
+    };
+  }
+
+  return data;
 };
 
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
@@ -43,5 +107,6 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     courseExceptions: [],
     semesters: [],
     weeklyReviews: [],
+    settings: DEFAULT_SETTINGS,
   };
 };

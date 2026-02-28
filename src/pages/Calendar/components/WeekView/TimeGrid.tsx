@@ -3,17 +3,24 @@ import React, { useRef } from 'react';
 import { Typography } from 'antd';
 import dayjs from 'dayjs';
 import { Droppable } from '@hello-pangea/dnd';
-import { START_HOUR, END_HOUR, HOUR_HEIGHT, TIME_COLUMN_WIDTH } from '../../utils';
+import { DEFAULT_START_HOUR, DEFAULT_END_HOUR, HOUR_HEIGHT, TIME_COLUMN_WIDTH } from '../../utils';
 
 const { Text } = Typography;
 
 interface TimeGridProps {
     date: dayjs.Dayjs; // Start of the week
+    startHour?: number;
+    endHour?: number;
     children?: React.ReactNode;
 }
 
-const TimeGrid: React.FC<TimeGridProps> = ({ date, children }) => {
-    const hours = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => START_HOUR + i);
+const TimeGrid: React.FC<TimeGridProps> = ({ 
+    date, 
+    startHour = DEFAULT_START_HOUR, 
+    endHour = DEFAULT_END_HOUR,
+    children 
+}) => {
+    const hours = Array.from({ length: endHour - startHour + 1 }, (_, i) => startHour + i);
     const containerRef = useRef<HTMLDivElement>(null);
     const today = dayjs();
 
@@ -79,9 +86,9 @@ const TimeGrid: React.FC<TimeGridProps> = ({ date, children }) => {
                     const isToday = currentDay.isSame(today, 'day');
                     
                     const slots = [];
-                    for (let h = START_HOUR; h <= END_HOUR; h++) {
+                    for (let h = startHour; h <= endHour; h++) {
                         slots.push({ hour: h, min: 0 });
-                        if (h < END_HOUR || (h === END_HOUR && 30 < 60)) { 
+                        if (h < endHour || (h === endHour && 30 < 60)) { 
                              slots.push({ hour: h, min: 30 });
                         }
                     }

@@ -52,8 +52,8 @@ dayjs.locale('zh-cn');
 dayjs.updateLocale('zh-cn', {
   weekStart: 1, // Set Monday as start of week
 });
-import { getDB, updateDB } from '../services/db';
-import type { Task, TaskStatus, TaskScene, TaskQuadrant } from '../types';
+import { getDB, updateDB, DB_UPDATED_EVENT } from '../services/db';
+import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, getSceneLabel, getQuadrantLabel, getStatusLabel } from '../utils/constants';
 
 import MarkdownEditor from '../components/MarkdownEditor';
@@ -61,6 +61,7 @@ import TaskDatePicker, { type TaskDateValue } from '../components/TaskDatePicker
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
 import TaskEditModal from '../components/TaskEditModal';
 import RecycleBinModal from '../components/RecycleBinModal';
+import { formatDateRange, formatMonthDay, formatTime } from '../utils/timeUtils';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -272,7 +273,7 @@ const TaskTable: React.FC<TaskTableProps> = React.memo(({ tasks, columns, onTask
   );
 });
 
-const TaskGantt: React.FC<{ tasks: Task[], onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = ({ tasks, onView, onTaskUpdate, onDelete }) => {
+const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = ({ tasks, settings, onView, onTaskUpdate, onDelete }) => {
     // Default range: Yesterday to 30 days after
     const [startDate, setStartDate] = useState(dayjs().subtract(1, 'day').startOf('day'));
     const [daysToShow] = useState(30);
@@ -321,7 +322,7 @@ const TaskGantt: React.FC<{ tasks: Task[], onView: (task: Task) => void, onTaskU
                 <Button onClick={handlePrevRange} icon={<LeftOutlined />}>前30天</Button>
                 <Button onClick={handleResetRange}>回到今天</Button>
                 <Button onClick={handleNextRange} icon={<RightOutlined />}>后30天</Button>
-                <Text type="secondary">{startDate.format('YYYY-MM-DD')} ~ {startDate.add(daysToShow, 'day').format('YYYY-MM-DD')}</Text>
+                <Text type="secondary">{formatDateRange(startDate, startDate.add(daysToShow, 'day'), settings || undefined)}</Text>
             </div>
             <div style={{ display: 'flex', overflowX: 'auto', flex: 1, position: 'relative' }}>
                 <div style={{ minWidth: '100%', minHeight: '100%', position: 'relative' }}>
@@ -497,6 +498,7 @@ const TaskGantt: React.FC<{ tasks: Task[], onView: (task: Task) => void, onTaskU
 const TaskManager: React.FC = () => {
   const [activeTab, setActiveTab] = useState('table');
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -527,6 +529,9 @@ const TaskManager: React.FC = () => {
       if (dbData && dbData.tasks) {
         setTasks(dbData.tasks);
       }
+      if (dbData && dbData.settings) {
+          setSettings(dbData.settings);
+      }
     } catch (error) {
       console.error('Failed to fetch tasks:', error);
     }
@@ -547,6 +552,17 @@ const TaskManager: React.FC = () => {
         window.removeEventListener('focus', handleFocus);
     };
   }, []); // Empty dependency array ensures this runs only once on mount
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
+      if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
+  }, []);
 
   // Filter Logic
   const filteredTasks = useMemo(() => {
@@ -668,14 +684,15 @@ const TaskManager: React.FC = () => {
         if (!dateStr) return <Text type="secondary">-</Text>;
         
         const date = dayjs(dateStr);
-        const monthDay = date.format('MM-DD');
+        const monthDay = formatMonthDay(date, settings || undefined);
         const timeStr = record.startTime; // Assuming startTime is HH:mm
 
         if (timeStr) {
+            const displayTime = formatTime(timeStr, settings || undefined);
             return (
                 <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
                     <Text>{monthDay}</Text>
-                    <Text type="secondary" style={{ fontSize: 12 }}>{timeStr}</Text>
+                    <Text type="secondary" style={{ fontSize: 12 }}>{displayTime}</Text>
                 </div>
             );
         }
@@ -756,7 +773,7 @@ const TaskManager: React.FC = () => {
         </Space>
       ),
     },
-  ]), [handleEdit, handleDelete, handleTaskUpdate, tasks]);
+  ]), [handleEdit, handleDelete, handleTaskUpdate, tasks, settings]);
 
   // --- Calendar Logic ---
   const dateCellRender = (value: dayjs.Dayjs) => {
@@ -1011,7 +1028,7 @@ const TaskManager: React.FC = () => {
         )}
         {activeTab === 'gantt' && (
             <Card style={{ height: '100%', display: 'flex', flexDirection: 'column' }} styles={{ body: { padding: 0, flex: 1, overflow: 'hidden' } }}>
-                <TaskGantt tasks={filteredTasks} onView={handleViewDetail} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />
+                <TaskGantt tasks={filteredTasks} settings={settings} onView={handleViewDetail} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />
             </Card>
         )}
       </div>

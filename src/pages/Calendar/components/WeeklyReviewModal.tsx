@@ -172,7 +172,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         }
     };
 
-    const formattedFocusTime = formatDuration(stats.focusTime);
+    const formatDurationText = (minutes: number) => {
+        const d = formatDuration(minutes);
+        return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
+    };
+    const formattedFocusTime = formatDurationText(stats.focusTime);
 
     return (
         <Modal
@@ -257,7 +261,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                                 <div style={{ background: '#eff6ff', padding: 12, borderRadius: 8, textAlign: 'center' }}>
                                     <ClockCircleOutlined style={{ fontSize: 20, color: '#10B981', marginBottom: 8 }} />
                                     <div style={{ fontSize: 20, fontWeight: 'bold', color: '#1f2937' }}>
-                                        {formattedFocusTime.value}<span style={{ fontSize: 12 }}>{formattedFocusTime.unit}</span>
+                                        {formattedFocusTime}
                                     </div>
                                     <div style={{ fontSize: 10, color: '#6b7280' }}>专注时长</div>
                                 </div>

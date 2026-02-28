@@ -11,8 +11,9 @@ import {
 import dayjs from 'dayjs';
 import duration from 'dayjs/plugin/duration';
 import { v4 as uuidv4 } from 'uuid';
-import { getDB, updateDB } from '../services/db';
-import type { Countdown } from '../types';
+import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import type { AppSettings, Countdown, DBData } from '../types';
+import { formatDate, formatTime } from '../utils/timeUtils';
 
 dayjs.extend(duration);
 
@@ -32,6 +33,7 @@ const CATEGORIES = [
 
 const CountdownTimer: React.FC = () => {
   const [countdowns, setCountdowns] = useState<Countdown[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -49,10 +51,22 @@ const CountdownTimer: React.FC = () => {
       const sorted = [...db.countdowns].sort((a, b) => dayjs(a.targetDate).diff(dayjs(b.targetDate)));
       setCountdowns(sorted);
     }
+    if (db.settings) setSettings(db.settings);
   };
 
   useEffect(() => {
     fetchCountdowns();
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
+      if (detail.key === 'countdowns' && Array.isArray(detail.value)) setCountdowns(detail.value as Countdown[]);
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
 
   // Timer effect
@@ -309,7 +323,13 @@ const CountdownTimer: React.FC = () => {
                       {categoryConfig.label}
                     </Tag>
                     <Text type="secondary" style={{ fontSize: 12 }}>
-                       {dayjs(item.targetDate).format('YYYY-MM-DD HH:mm:ss')}
+                       {(() => {
+                          const target = dayjs(item.targetDate);
+                          const isAllDayEvent = target.hour() === 0 && target.minute() === 0 && target.second() === 0;
+                          const d = formatDate(target, settings || undefined);
+                          if (isAllDayEvent) return d;
+                          return `${d} ${formatTime(target.format('HH:mm'), settings || undefined)}`;
+                       })()}
                     </Text>
                   </div>
                   

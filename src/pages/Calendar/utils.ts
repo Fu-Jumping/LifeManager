@@ -2,18 +2,18 @@
 import dayjs from 'dayjs';
 import type { Course, CourseSchedule, Semester } from '../../types';
 
-export const START_HOUR = 7;
-export const END_HOUR = 23;
+export const DEFAULT_START_HOUR = 7;
+export const DEFAULT_END_HOUR = 23;
 export const HOUR_HEIGHT = 60;
 export const TIME_COLUMN_WIDTH = 60;
 
-export const timeToPixels = (time: string): number => {
+export const timeToPixels = (time: string, startHour: number = DEFAULT_START_HOUR): number => {
     const [h, m] = time.split(':').map(Number);
-    if (h < START_HOUR) return -1; // Indicates before start time
-    return (h - START_HOUR) * HOUR_HEIGHT + (m / 60) * HOUR_HEIGHT;
+    if (h < startHour) return -1; // Indicates before start time
+    return (h - startHour) * HOUR_HEIGHT + (m / 60) * HOUR_HEIGHT;
 };
 
-export const pixelsToTime = (px: number): string => {
+export const pixelsToTime = (px: number, startHour: number = DEFAULT_START_HOUR): string => {
     // Ensure positive
     px = Math.max(0, px);
     
@@ -23,7 +23,7 @@ export const pixelsToTime = (px: number): string => {
     const minutesFromStart = (px / HOUR_HEIGHT) * 60;
     
     // Total minutes from 00:00 (START_HOUR is 7)
-    const totalMinutes = (START_HOUR * 60) + minutesFromStart;
+    const totalMinutes = (startHour * 60) + minutesFromStart;
     
     // Round to nearest 5 minutes
     const roundedMinutes = Math.round(totalMinutes / 5) * 5;

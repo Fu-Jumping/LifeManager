@@ -8,7 +8,7 @@ import TimeGrid from './TimeGrid';
 import AllDayRow from './AllDayRow';
 import CourseBlock from './CourseBlock';
 import TaskBlock from './TaskBlock';
-import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek } from '../../utils';
+import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR } from '../../utils';
 import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
 
 interface WeekViewProps {
@@ -21,11 +21,19 @@ interface WeekViewProps {
     onTaskMove?: (taskId: string, date: string, startTime: string, endTime: string) => void;
     onStartFocus?: (task: Task) => void;
     onTaskResize?: (taskId: string, newStartTime: string, newEndTime: string) => void;
+    startHour?: number;
+    endHour?: number;
+    startOfWeek?: 0 | 1;
 }
 
-const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClick, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize }) => {
+const WeekView: React.FC<WeekViewProps> = ({ 
+    date, data, onTaskCheck, onTaskClick, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize,
+    startHour = DEFAULT_START_HOUR,
+    endHour = DEFAULT_END_HOUR,
+    startOfWeek: weekStartDay = 1
+}) => {
     // 1. Get Week Range
-    const startOfWeek = date.startOf('isoWeek');
+    const startOfWeek = weekStartDay === 1 ? date.startOf('isoWeek') : date.startOf('week');
     const weekDays = Array.from({ length: 7 }).map((_, i) => startOfWeek.add(i, 'day'));
     
     // 2. Determine current week number for semester
@@ -54,7 +62,7 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
     // 4. Filter Tasks
     const weekTasks = useMemo(() => {
         const startStr = startOfWeek.format('YYYY-MM-DD');
-        const endStr = startOfWeek.endOf('isoWeek').format('YYYY-MM-DD');
+        const endStr = startOfWeek.endOf(weekStartDay === 1 ? 'isoWeek' : 'week').format('YYYY-MM-DD');
         
         return data.tasks.filter(t => {
              if (t.deletedAt) return false;
@@ -72,7 +80,7 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
              
              return false;
         });
-    }, [data.tasks, startOfWeek]);
+    }, [data.tasks, startOfWeek, weekStartDay]);
 
     const timedTasks = weekTasks.filter(t => t.startTime);
     const allDayTasks = weekTasks.filter(t => !t.startTime);
@@ -106,8 +114,23 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
     const findCourseByStartTime = (dayIndex: number, startTime: string) => {
         const startMin = timeToMinutes(startTime);
         return activeCourses.find(item => {
-            const courseDayIndex = item.schedule.dayOfWeek - 1;
-            if (courseDayIndex !== dayIndex) return false;
+            // Adjust dayIndex based on startOfWeek
+            // item.schedule.dayOfWeek is 1-7 (Mon-Sun)
+            // If week starts on Mon, dayIndex 0 is Mon (1)
+            // If week starts on Sun, dayIndex 0 is Sun (7)
+            
+            // Map dayIndex (0-6) to ISO Day (1-7)
+            let currentIsoDay;
+            if (weekStartDay === 1) {
+                // Mon=0 -> 1, Sun=6 -> 7
+                currentIsoDay = dayIndex + 1;
+            } else {
+                // Sun=0 -> 7, Mon=1 -> 1
+                currentIsoDay = dayIndex === 0 ? 7 : dayIndex;
+            }
+
+            if (item.schedule.dayOfWeek !== currentIsoDay) return false;
+
             const courseStart = timeToMinutes(item.schedule.startTime);
             const courseEnd = timeToMinutes(item.schedule.endTime);
             return startMin >= courseStart && startMin < courseEnd;
@@ -135,7 +158,9 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                 if (!task) return;
 
                 const originDate = task.startDate || task.planDate;
-                const originDayIndex = originDate ? dayjs(originDate).isoWeekday() - 1 : -1;
+                // Calculate originDayIndex based on weekDays
+                const originDayIndex = weekDays.findIndex(d => d.format('YYYY-MM-DD') === originDate);
+                
                 const originCourse = (originDayIndex >= 0 && task.startTime) ? findCourseByStartTime(originDayIndex, task.startTime) : undefined;
                 const targetCourse = findCourseByStartTime(dayIndex, timeStr);
 
@@ -176,8 +201,6 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                 const courseDurationMin = timeToMinutes(targetCourse.schedule.endTime) - timeToMinutes(targetCourse.schedule.startTime);
 
                 // Use relaxed check for same course drag (allow date/time match)
-                // When dragging between days, originCourse might be undefined if we only look at originDayIndex
-                // We should check if the task was logically a subtask of ANY course before
                 const sameCourse = originCourse &&
                     originCourse.course.id === targetCourse.course.id &&
                     originCourse.schedule.dayOfWeek === targetCourse.schedule.dayOfWeek &&
@@ -187,7 +210,9 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                 const existingSubtasks = timedTasks.filter(t => {
                     if (t.id === draggableId) return false;
                     const tDate = dayjs(t.startDate || t.planDate);
-                    if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                    // Check if date matches target day
+                    if (tDate.format('YYYY-MM-DD') !== targetDate) return false;
+                    
                     if (!t.startTime) return false;
                     const tMin = timeToMinutes(t.startTime);
                     const cStart = timeToMinutes(targetCourse.schedule.startTime);
@@ -237,9 +262,9 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
         e.stopPropagation();
 
         const startY = e.clientY;
-        const startTop = Math.max(0, timeToPixels(task.startTime!));
+        const startTop = Math.max(0, timeToPixels(task.startTime!, startHour));
         const startHeight = task.endTime 
-            ? Math.max(0, timeToPixels(task.endTime)) - startTop 
+            ? Math.max(0, timeToPixels(task.endTime, startHour)) - startTop 
             : (task.estimatedTime || 60);
 
         const handleMouseMove = (moveEvent: MouseEvent) => {
@@ -271,8 +296,8 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                 }
             }
             
-            const newStartTime = pixelsToTime(newTop);
-            const newEndTime = pixelsToTime(newTop + newHeight);
+            const newStartTime = pixelsToTime(newTop, startHour);
+            const newEndTime = pixelsToTime(newTop + newHeight, startHour);
             
             setResizingTask({
                 id: task.id,
@@ -284,13 +309,6 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
         };
 
         const handleMouseUp = (upEvent: MouseEvent) => {
-            // Use the last state from resizingTask if available, or calculate one last time
-            // Better to rely on the last mouseMove calculation but that's in state.
-            // Let's just use the state setter in mouseMove to drive UI, and here we commit.
-            // But we can't access latest state inside closure easily without refs.
-            // So we re-calculate logic or use a ref. 
-            // Or just re-run calculation:
-            
             const deltaY = upEvent.clientY - startY;
             const SNAP_PX = 15;
             
@@ -311,8 +329,8 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                 }
             }
 
-            const newStartTime = pixelsToTime(finalTop);
-            const newEndTime = pixelsToTime(finalTop + finalHeight);
+            const newStartTime = pixelsToTime(finalTop, startHour);
+            const newEndTime = pixelsToTime(finalTop + finalHeight, startHour);
 
             onTaskResize?.(task.id, newStartTime, newEndTime);
             setResizingTask(null);
@@ -357,19 +375,29 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
 
                  {/* Scrollable Time Grid */}
                  <div style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
-                     <TimeGrid date={startOfWeek}>
+                     <TimeGrid date={startOfWeek} startHour={startHour} endHour={endHour}>
                          {/* Render Courses */}
                          {activeCourses.map((item, idx) => {
-                             const dayIndex = item.schedule.dayOfWeek - 1;
+                             // Map ISO day to current view index
+                             const isoDay = item.schedule.dayOfWeek; // 1-7
+                             let dayIndex;
+                             if (weekStartDay === 1) {
+                                 dayIndex = isoDay - 1; // Mon(1)->0, Sun(7)->6
+                             } else {
+                                 dayIndex = isoDay === 7 ? 0 : isoDay; // Sun(7)->0, Mon(1)->1
+                             }
+                             
                              if (dayIndex < 0 || dayIndex > 6) return null;
 
-                             const top = Math.max(0, timeToPixels(item.schedule.startTime));
-                             const bottom = Math.max(0, timeToPixels(item.schedule.endTime));
+                             const top = Math.max(0, timeToPixels(item.schedule.startTime, startHour));
+                             const bottom = Math.max(0, timeToPixels(item.schedule.endTime, startHour));
                              const height = bottom - top;
                              
                              const overlappingTasks = timedTasks.filter(t => {
                                  const tDate = dayjs(t.startDate || t.planDate);
-                                 if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                                 // Fix: Check date match correctly
+                                 if (tDate.format('YYYY-MM-DD') !== weekDays[dayIndex].format('YYYY-MM-DD')) return false;
+
                                 if (!t.startTime) return false;
                                 const tStart = timeToMinutes(t.startTime);
                                 const cStart = timeToMinutes(item.schedule.startTime);
@@ -395,24 +423,35 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                          {/* Render Timed Tasks */}
                         {timedTasks.map((task, index) => {
                              const taskDate = dayjs(task.startDate || task.planDate);
-                             const dayIndex = taskDate.isoWeekday() - 1;
+                             // Calculate dayIndex based on weekDays
+                             const dayIndex = weekDays.findIndex(d => d.format('YYYY-MM-DD') === taskDate.format('YYYY-MM-DD'));
+                             
                              if (dayIndex < 0 || dayIndex > 6) return null; 
 
                              const isResizing = resizingTask?.id === task.id;
-                             const top = isResizing ? resizingTask.top : Math.max(0, timeToPixels(task.startTime!));
+                             const top = isResizing ? resizingTask.top : Math.max(0, timeToPixels(task.startTime!, startHour));
                              let height = isResizing ? resizingTask.height : 60;
                              if (!isResizing) {
                                 if (task.endTime) {
-                                    const bottom = Math.max(0, timeToPixels(task.endTime));
+                                    const bottom = Math.max(0, timeToPixels(task.endTime, startHour));
                                     height = bottom - top;
                                 } else if (task.estimatedTime) {
                                     height = task.estimatedTime;
                                 }
                              }
                              
+                             // Fix overlap logic: match against correct day
                              const overlapCourse = activeCourses.find(item => {
-                                 const courseDayIndex = item.schedule.dayOfWeek - 1;
+                                 const isoDay = item.schedule.dayOfWeek;
+                                 let courseDayIndex;
+                                 if (weekStartDay === 1) {
+                                     courseDayIndex = isoDay - 1;
+                                 } else {
+                                     courseDayIndex = isoDay === 7 ? 0 : isoDay;
+                                 }
+                                 
                                  if (courseDayIndex !== dayIndex) return false;
+                                 
                                  const courseStartMin = timeToMinutes(item.schedule.startTime);
                                  const courseEndMin = timeToMinutes(item.schedule.endTime);
                                  const taskStartMin = timeToMinutes(task.startTime!);
@@ -425,11 +464,12 @@ const WeekView: React.FC<WeekViewProps> = ({ date, data, onTaskCheck, onTaskClic
                              let adjustedWidth = `${100/7}%`;
                              
                              if (overlapCourse) {
-                                 const courseEnd = Math.max(0, timeToPixels(overlapCourse.schedule.endTime));
+                                 const courseEnd = Math.max(0, timeToPixels(overlapCourse.schedule.endTime, startHour));
                                  
                                  const courseTasks = timedTasks.filter(t => {
                                      const tDate = dayjs(t.startDate || t.planDate);
-                                     if (tDate.isoWeekday() - 1 !== dayIndex) return false;
+                                     if (tDate.format('YYYY-MM-DD') !== weekDays[dayIndex].format('YYYY-MM-DD')) return false;
+
                                      if (!t.startTime) return false;
                                      const tStart = timeToMinutes(t.startTime);
                                      const cStart = timeToMinutes(overlapCourse.schedule.startTime);

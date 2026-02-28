@@ -202,4 +202,51 @@ export interface DBData {
   courseExceptions: CourseException[];
   semesters: Semester[];
   weeklyReviews: WeeklyReview[];
+  
+  settings?: AppSettings;
+}
+
+export interface AppSettings {
+  general: {
+    username: string;
+    avatar?: string;
+    theme: 'light' | 'dark' | 'system';
+    signature?: string;
+    greetings?: {
+      morning?: string;
+      afternoon?: string;
+      evening?: string;
+    };
+  };
+  schedule: {
+    startHour: number;
+    endHour: number;
+    startOfWeek: 1 | 0; // 1=Mon, 0=Sun
+    dayStartHour: number; // 0-23, default 0. The hour when "today" effectively starts for DailySummary.
+    timeFormat: '12h' | '24h';
+    dateFormat: 'YYYY-MM-DD' | 'YYYY年MM月DD日' | 'MM/DD/YYYY' | 'DD.MM.YYYY';
+    dateSeparator: '-' | '/' | '.'; // New separator option
+  };
+  focus: {
+    defaultDuration: number; // minutes
+    allowManualEntry: boolean;
+    sounds: {
+      enabled?: boolean;
+      volume: number; // 0-100
+    };
+  };
+  notifications: {
+    dailySummary: {
+      enabled: boolean;
+      time: string; // HH:mm
+    };
+    focusReminder: {
+      enabled: boolean;
+      interval: number; // minutes
+    };
+  };
+  interface: {
+    showSplashScreen: boolean;
+    buttonSfxEnabled?: boolean;
+  };
 }

@@ -2,7 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { DatePicker, Radio, Tabs, Space, Select, InputNumber, Button, Popover, Tag, Typography } from 'antd';
 import { CalendarOutlined, SwapRightOutlined, SyncOutlined, MoreOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
-import type { Task, DateMode } from '../types';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import type { AppSettings, DBData, Task, DateMode } from '../types';
+import { formatMonthDay } from '../utils/timeUtils';
 
 const { RangePicker } = DatePicker;
 const { Option } = Select;
@@ -22,6 +24,7 @@ interface TaskDatePickerProps {
 
 const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     const [open, setOpen] = useState(false);
+    const [settings, setSettings] = useState<AppSettings | null>(null);
     
     const [internalMode, setInternalMode] = useState<DateMode>('single');
     const [singleDate, setSingleDate] = useState<Dayjs | null>(null);
@@ -52,6 +55,18 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
             }
         }
     }, [value]);
+
+    useEffect(() => {
+        getDB().then((db) => {
+            if (db.settings) setSettings(db.settings);
+        });
+        const handler = (event: Event) => {
+            const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+            if (detail?.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
+        };
+        window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+        return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    }, []);
 
     const triggerChange = (updates: Partial<TaskDateValue>) => {
         const newValue = { 
@@ -161,7 +176,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
             const isToday = date.isSame(dayjs(), 'day');
             const isTomorrow = date.isSame(dayjs().add(1, 'day'), 'day');
             
-            let text = date.format('MM-DD');
+            let text = formatMonthDay(date, settings || undefined);
             let color = 'default';
             
             if (isToday) { text = '今天'; color = 'green'; }
@@ -173,7 +188,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
         if (value.dateMode === 'range') {
             return (
                 <Tag color="cyan">
-                    {dayjs(value.startDate).format('MM-DD')} <SwapRightOutlined /> {value.endDate ? dayjs(value.endDate).format('MM-DD') : '?'}
+                    {formatMonthDay(dayjs(value.startDate), settings || undefined)} <SwapRightOutlined /> {value.endDate ? formatMonthDay(dayjs(value.endDate), settings || undefined) : '?'}
                 </Tag>
             );
         }

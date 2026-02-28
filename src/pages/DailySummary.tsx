@@ -13,8 +13,10 @@ import DailySummaryExport from '../components/DailySummaryExport';
 import CustomLoading from '../components/CustomLoading';
 import TaskEditModal from '../components/TaskEditModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
-import { formatDuration, formatTimeRange } from '../utils/timeUtils';
+import TaskEmptyState from '../components/TaskEmptyState';
+import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { useDailyQuote } from '../hooks/useAphorism';
 
 dayjs.locale('zh-cn');
 
@@ -27,9 +29,23 @@ interface DailySummaryProps {
 }
 
 const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
+  const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
-  const [today] = useState(dayjs().format('YYYY-MM-DD'));
+  const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
+  
+  // Calculate today based on dayStartHour setting
+  // We need to fetch data first to know the setting, but we need the date to know what to fetch/display.
+  // Strategy: 
+  // 1. Initial render uses standard today.
+  // 2. Fetch data (including settings).
+  // 3. Re-calculate "logical today" if settings exist.
+  // 4. If logical today differs, re-run data processing for that day.
+  
+  // However, hooks order must be stable. We can use a state for 'currentDate' initialized to standard today,
+  // and update it when we load settings.
+  
+  const [currentDate, setCurrentDate] = useState(() => dayjs().format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
@@ -88,13 +104,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     try {
       setLoading(true);
       const dbData = await getDB();
+      
+      // Determine logical today based on settings
+      const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
+      const now = dayjs();
+      // If now is before start hour, we are still in "yesterday"
+      const logicalDate = now.hour() < dayStartHour 
+          ? now.subtract(1, 'day').format('YYYY-MM-DD') 
+          : now.format('YYYY-MM-DD');
+      
+      if (logicalDate !== currentDate) {
+          setCurrentDate(logicalDate);
+          // Return here to let effect re-trigger with new currentDate
+          // But wait, if we update state, we need to wait for re-render?
+          // Actually, we can just proceed using logicalDate for THIS run, 
+          // and state update will ensure UI consistency later.
+      }
+
       const updatedData = { ...dbData };
       let needsUpdate = false;
 
-      // 1. Initialize today's journal if not exists
-      if (!updatedData.journals[today]) {
+      // 1. Initialize today's journal if not exists (using logicalDate)
+      if (!updatedData.journals[logicalDate]) {
         // Check for yesterday's "tomorrow plan"
-        const yesterday = dayjs().subtract(1, 'day').format('YYYY-MM-DD');
+        const yesterday = dayjs(logicalDate).subtract(1, 'day').format('YYYY-MM-DD');
         const yesterdayJournal = updatedData.journals[yesterday];
 
         if (yesterdayJournal?.tomorrowPlan) {
@@ -110,7 +143,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 title: line,
                 status: 'todo',
                 isDailyPlan: true,
-                planDate: today,
+                planDate: logicalDate, // Use logicalDate for the new task plan
                 timeSpent: 0,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
@@ -123,11 +156,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
         const template = localStorage.getItem('dailyJournalTemplate') || '';
         const newJournal: DailyJournal = {
-          date: today,
+          date: logicalDate,
           lifeLog: template,
           tomorrowPlan: '',
         };
-        updatedData.journals = { ...updatedData.journals, [today]: newJournal };
+        updatedData.journals = { ...updatedData.journals, [logicalDate]: newJournal };
         needsUpdate = true;
       }
 
@@ -135,7 +168,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       // No need to initialize habitRecords as it is a flat list
       
       if (needsUpdate) {
-         if (!dbData.journals[today]) await updateDB('journals', updatedData.journals);
+         if (!dbData.journals[logicalDate]) await updateDB('journals', updatedData.journals);
       }
 
       setData(updatedData);
@@ -146,7 +179,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     } finally {
       setLoading(false);
     }
-  }, [today]);
+  }, [currentDate]);
 
   useEffect(() => {
     fetchData();
@@ -161,6 +194,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       }
       if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, focusLogs: detail.value as FocusLog[] } : prev));
+      }
+      if (detail.key === 'settings' && detail.value) {
+        setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
       }
     };
 
@@ -216,7 +252,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     if (!currentData) return;
     const updatedJournals = {
       ...currentData.journals,
-      [today]: { ...currentData.journals[today], lifeLog: val }
+      [currentDate]: { ...currentData.journals[currentDate], lifeLog: val }
     };
     const nextData = { ...currentData, journals: updatedJournals };
     dataRef.current = nextData;
@@ -255,7 +291,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       });
       const url = canvas.toDataURL('image/png');
       const link = document.createElement('a');
-      link.download = `DailySummary-${today}.png`;
+      link.download = `DailySummary-${currentDate}.png`;
       link.href = url;
       link.click();
       message.success('导出成功！');
@@ -276,7 +312,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       // 2. Range date: startDate <= today <= endDate
       // 3. (Legacy) planDate === today
       
-      const targetDate = today;
+      const targetDate = currentDate;
       
       if (t.dateMode === 'range' && t.startDate && t.endDate) {
           return dayjs(targetDate).isSame(t.startDate, 'day') || 
@@ -297,38 +333,41 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       
       return t.planDate === targetDate;
     });
-  }, [data, today]);
+  }, [data, currentDate]);
 
   const tomorrowTasks = useMemo(() => {
     if (!data) return [];
-    const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD');
+    const tomorrow = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
     return data.tasks.filter(t => {
       if (t.deletedAt) return false;
       return t.planDate === tomorrow;
     });
-  }, [data]);
+  }, [data, currentDate]);
 
   const todayFocusLogs = useMemo(() => {
     if (!data) return [];
     return data.focusLogs
-      .filter(l => l.date === today)
+      .filter(l => l.date === currentDate)
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [data, today]);
+  }, [data, currentDate]);
 
   const totalFocusTime = useMemo(() => {
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
   }, [todayFocusLogs]);
   
-  const formattedTotalFocusTime = formatDuration(totalFocusTime);
+  const formatDurationText = (minutes: number) => {
+    const d = formatDuration(minutes);
+    return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
+  };
 
   const todayStats = useMemo(() => {
-    if (!data) return { focus: '0分钟', words: 0, completion: '0/0', tomorrow: 0 };
+    if (!data) return { focus: '0min', words: 0, completion: '0/0', tomorrow: 0 };
     
     // Focus
-    const focus = `${formattedTotalFocusTime.value}${formattedTotalFocusTime.unit}`;
+    const focus = formatDurationText(totalFocusTime);
     
     // Words
-    const words = data.journals[today]?.lifeLog?.length || 0;
+    const words = data.journals[currentDate]?.lifeLog?.length || 0;
     
     // Completion
     const todayTasks = displayTasks;
@@ -340,7 +379,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     const tomorrowCount = tomorrowTasks.length;
     
     return { focus, words, completion, tomorrow: tomorrowCount };
-  }, [data, today, formattedTotalFocusTime, displayTasks, tomorrowTasks]);
+  }, [data, currentDate, totalFocusTime, displayTasks, tomorrowTasks]);
 
   if (loading || !data) {
     return (
@@ -351,11 +390,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }
 
   const cardStyle = {
-    height: '100%',
+    // height: '100%', // Removed fixed height to allow flex-grow
+    flex: 1, // Let the card grow to fill the column
     borderRadius: 16,
     boxShadow: '0 4px 20px rgba(0,0,0,0.05)',
     border: 'none',
-    overflow: 'hidden',
     display: 'flex',
     flexDirection: 'column',
     minHeight: 0
@@ -368,15 +407,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   } satisfies React.CSSProperties;
 
   const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 6) return '凌晨好，注意休息';
-    if (hour < 12) return '早上好，开启元气满满的一天';
-    if (hour < 18) return '下午好，继续加油';
-    return '晚上好，享受静谧时光';
+    const settings = data?.settings;
+    return getGreetingMessage(settings?.general.username, settings);
   };
 
+  // Format displayed date
+  // If currentDate != actual calendar today, maybe we should indicate it?
+  // User request: "titles... still show today's correct date"
+  // But "Daily Summary content shows yesterday's content".
+  // So the header "今天是 MM月DD日" should show actual calendar date?
+  // User said: "header... still show today's correct date".
+  // BUT, if we are showing data for "Yesterday", saying "Today is [Today]" might be confusing if the data is from [Yesterday].
+  // However, the user explicit instruction: "regardless of title bar... still show today's correct date".
+  // "Only daily summary panel content... is yesterday's".
+  
+  // So we keep `dayjs().format(...)` for the header.
+
   return (
-    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
       <Card
         style={{ 
           marginBottom: 24, 
@@ -392,10 +440,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <Title level={2} style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 28 }}>
                     {getGreeting()}
                 </Title>
+                <div style={{ margin: '8px 0 16px', color: 'rgba(255,255,255,0.9)', fontSize: 16, fontStyle: 'italic', fontFamily: '"Georgia", "Times New Roman", serif' }}>
+                    “{quote}”
+                </div>
                 <div style={{ marginTop: 8, opacity: 0.9, fontSize: 16, display: 'flex', alignItems: 'center', gap: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <CalendarOutlined />
-                        <span>今天是 {dayjs().format('MM月DD日 dddd')}</span>
+                        <span>今天是 {formatDate(dayjs(), data?.settings)} {formatWeekday(dayjs())}</span>
                     </div>
                     <div style={{ width: 1, height: 16, background: 'rgba(255,255,255,0.4)' }} />
                     <Space size={16}>
@@ -424,28 +475,60 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
           <Card 
             title={<Space><ClockCircleOutlined style={{ color: '#10B981' }} /> 今日专注</Space>} 
             extra={
-              <Button 
-                type="dashed" 
-                size="small"
-                icon={<PlusCircleOutlined />} 
-                onClick={() => setIsManualModalVisible(true)}
-                style={{ 
-                  color: '#10B981', 
-                  borderColor: '#10B981', 
-                  background: 'rgba(16, 185, 129, 0.05)',
-                  fontSize: '12px'
-                }}
-              >
-                补录
-              </Button>
+              allowManualFocusEntry ? (
+                <Button 
+                  type="dashed" 
+                  size="small"
+                  icon={<PlusCircleOutlined />} 
+                  onClick={() => setIsManualModalVisible(true)}
+                  style={{ 
+                    color: '#10B981', 
+                    borderColor: '#10B981', 
+                    background: 'rgba(16, 185, 129, 0.05)',
+                    fontSize: '12px'
+                  }}
+                >
+                  补录
+                </Button>
+              ) : null
             }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' } }}
+            styles={{ header: headerStyle, body: { padding: 24, flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' } }}
           >
              <div style={{ textAlign: 'center', marginBottom: 32, flexShrink: 0 }}>
-                <div style={{ fontSize: 48, fontWeight: 800, color: '#10B981', lineHeight: 1 }}>
-                    {formattedTotalFocusTime.value}
-                    <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 4 }}>{formattedTotalFocusTime.unit}</span>
+                <div style={{ fontWeight: 800, color: '#10B981', lineHeight: 1, whiteSpace: 'nowrap' }}>
+                    {(() => {
+                        const d = formatDuration(totalFocusTime);
+                        if (d.unit === 'h') {
+                            return (
+                                <span>
+                                    <span style={{ fontSize: 46 }}>{d.value}</span>
+                                    <span style={{ fontSize: 16, fontWeight: 700, marginLeft: 6, letterSpacing: 1 }}>H</span>
+                                </span>
+                            );
+                        }
+                        if (d.value.includes('h ')) {
+                            const [h, m] = d.value.split('h ');
+                            return (
+                                <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 10 }}>
+                                    <span>
+                                        <span style={{ fontSize: 38 }}>{h}</span>
+                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>H</span>
+                                    </span>
+                                    <span>
+                                        <span style={{ fontSize: 38 }}>{m}</span>
+                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>MIN</span>
+                                    </span>
+                                </span>
+                            );
+                        }
+                        return (
+                            <span>
+                                <span style={{ fontSize: 46 }}>{d.value}</span>
+                                <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 6, letterSpacing: 1 }}>MIN</span>
+                            </span>
+                        );
+                    })()}
                 </div>
                 <Text type="secondary">今日总专注时长</Text>
              </div>
@@ -471,16 +554,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <Tag color="blue">
-                                        {formatTimeRange(item.startTime, item.endTime)}
+                                        {formatTimeRange(item.startTime, item.endTime, data?.settings)}
                                     </Tag>
                                 </div>
                                 <span style={{ fontWeight: 500, color: '#374151', wordBreak: 'break-word' }}>{item.tag}</span>
                             </div>
                             <span style={{ color: '#6b7280', whiteSpace: 'nowrap', marginLeft: 8 }}>
-                                {(() => {
-                                    const { value, unit } = formatDuration(item.duration);
-                                    return `${value}${unit}`;
-                                })()}
+                                {formatDurationText(item.duration)}
                             </span>
                         </div>
                     </div>
@@ -525,7 +605,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 </div>
             } 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
           >
             <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                 <style>
@@ -543,7 +623,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 </style>
                 <div className="daily-journal-card" style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
                     <MarkdownEditor
-                        value={data.journals[today]?.lifeLog || ''}
+                        value={data.journals[currentDate]?.lifeLog || ''}
                         onChange={(val) => handleLifeLogChange(val || '')}
                         placeholder="记录今天发生的趣事、感悟..."
                         height="100%"
@@ -570,7 +650,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 />
             }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
                 <div>
@@ -636,13 +716,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         ))}
                     </div>
                      {displayTasks.length === 0 && (
-                         <div style={{ textAlign: 'center', padding: 20 }}>
-                             <Text type="secondary">今日暂无任务</Text>
-                             <Button type="primary" size="small" onClick={() => {
-                                 setEditingTask(null);
-                                 setIsTaskEditModalVisible(true);
-                             }}>新建任务</Button>
-                         </div>
+                         <TaskEmptyState onAction={() => {
+                             setEditingTask(null);
+                             setIsTaskEditModalVisible(true);
+                         }} />
                      )}
                 </div>
 
@@ -654,8 +731,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <span style={{ fontWeight: 600, color: '#374151' }}>习惯打卡</span>
                     </div>
                     {data.habits.map((item: Habit) => {
-                        // Find today's record
-                        const todayRecord = data.habitRecords.find(r => r.habitId === item.id && r.date === today);
+                        // Find today's record (using logical currentDate)
+                        const todayRecord = data.habitRecords.find(r => r.habitId === item.id && r.date === currentDate);
                         const current = todayRecord?.value || 0;
                         const isCompleted = todayRecord?.completed || false;
                         const percent = Math.min(100, Math.round((current / item.goal) * 100));
@@ -664,7 +741,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         const isDue = (() => {
                             if (item.archived) return false;
                             const { type, days, interval } = item.frequency;
-                            const date = dayjs(today);
+                            const date = dayjs(currentDate);
                             if (type === 'daily') return true;
                             if (type === 'weekly') return days?.includes(date.day());
                             if (type === 'monthly') return days?.includes(date.date());
@@ -696,7 +773,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                             if (todayRecord) {
                                                 newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
                                             } else {
-                                                newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                                newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
                                             }
                                             await updateDB('habitRecords', newRecords);
                                             fetchData();
@@ -719,7 +796,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                     if (todayRecord) {
                                                         newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
                                                     } else {
-                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
                                                     }
                                                     await updateDB('habitRecords', newRecords);
                                                     fetchData();
@@ -740,7 +817,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                     if (todayRecord) {
                                                         newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
                                                     } else {
-                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: today, value: newValue, completed });
+                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
                                                     }
                                                     await updateDB('habitRecords', newRecords);
                                                     fetchData();
@@ -780,8 +857,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title="明日计划" 
+            extra={
+                <Button 
+                    type="primary" 
+                    size="small"
+                    icon={<PlusCircleOutlined />}
+                    onClick={() => setIsPlanningModalVisible(true)}
+                >
+                    开始计划
+                </Button>
+            }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' } }}
+            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ flex: 1 }}>
@@ -801,7 +888,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                 <span style={{ color: '#374151', flex: 1 }}>{item.title}</span>
                                 <Button 
                                     type="text" 
-                                    size="small"
+                                    size="small" 
                                     icon={<InfoCircleOutlined style={{ color: '#9ca3af', fontSize: 12 }} />} 
                                 />
                             </div>
@@ -815,16 +902,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         />
                     )}
                 </div>
-                
-                <Button 
-                    type="primary" 
-                    block 
-                    icon={<PlusCircleOutlined />}
-                    onClick={() => setIsPlanningModalVisible(true)}
-                    style={{ marginTop: 16, borderRadius: 8, height: 40 }}
-                >
-                    开始计划
-                </Button>
             </div>
           </Card>
         </Col>
@@ -863,7 +940,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             setEditingTask(null);
             fetchData();
         }}
-        initialDate={today}
+        initialDate={currentDate}
       />
 
       <FocusRecordDetailModal
@@ -906,13 +983,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         <div ref={exportRef} style={{ width: '100%' }}>
             {data && (
                 <DailySummaryExport
-                    date={today}
+                    date={currentDate}
                     stats={todayStats}
                     focusLogs={todayFocusLogs}
                     tasks={displayTasks}
                     habits={data.habits}
                     habitRecords={data.habitRecords}
-                    journal={data.journals[today]?.lifeLog || ''}
+                    journal={data.journals[currentDate]?.lifeLog || ''}
                     tomorrowTasks={tomorrowTasks}
                 />
             )}

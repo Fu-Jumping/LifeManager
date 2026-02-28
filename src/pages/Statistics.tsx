@@ -1,6 +1,6 @@
 // src/pages/Statistics.tsx
 import React, { useEffect, useMemo, useState, useRef } from 'react';
-import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, Popconfirm, message, Empty } from 'antd';
+import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, message, Empty } from 'antd';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, AreaChart, Area, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -16,7 +16,6 @@ const { RangePicker } = DatePicker;
 const Statistics: React.FC = () => {
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [clearing, setClearing] = useState(false);
 
   const [rangeType, setRangeType] = useState<'today' | 'week' | 'month' | 'custom'>('week');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([
@@ -81,32 +80,6 @@ const Statistics: React.FC = () => {
           console.error(error);
           message.error('导出失败');
       }
-  };
-
-  const handleClearAllData = async () => {
-    if (clearing) return;
-    setClearing(true);
-    try {
-      await updateDB('tasks', []);
-      await updateDB('habits', []);
-      await updateDB('habitRecords', []);
-      await updateDB('focusLogs', []);
-      await updateDB('countdowns', []);
-      await updateDB('journals', {});
-      await updateDB('dailyStats', []);
-      await updateDB('courses', []);
-      await updateDB('courseExceptions', []);
-      await updateDB('semesters', []);
-      await updateDB('weeklyReviews', []);
-      const dbData = await getDB();
-      setData(dbData);
-      message.success('已清除所有数据');
-    } catch (error) {
-      console.error('Failed to clear all data:', error);
-      message.error('清除失败，请重试');
-    } finally {
-      setClearing(false);
-    }
   };
 
   // Derived data
@@ -297,16 +270,6 @@ const Statistics: React.FC = () => {
               </Space>
               <Space align="center">
                   <Button icon={<DownloadOutlined />} onClick={handleExport}>导出统计图</Button>
-                  <Popconfirm
-                    title="确认清除所有数据？"
-                    description="此操作不可恢复，会清空任务、习惯、专注记录、倒计时与日志等全部数据。"
-                    okText="确认清除"
-                    cancelText="取消"
-                    okButtonProps={{ danger: true, loading: clearing }}
-                    onConfirm={handleClearAllData}
-                  >
-                      <Button danger loading={clearing}>清除所有数据</Button>
-                  </Popconfirm>
               </Space>
           </div>
       </Card>

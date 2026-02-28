@@ -20,3 +20,11 @@ if (typeof HTMLMediaElement !== 'undefined') {
   })
 }
 
+if (typeof globalThis !== 'undefined' && !(globalThis as any).ResizeObserver) {
+  class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  ;(globalThis as any).ResizeObserver = ResizeObserver
+}

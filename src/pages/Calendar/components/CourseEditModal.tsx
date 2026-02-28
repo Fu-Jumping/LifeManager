@@ -199,10 +199,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
                                         <Form.Item
                                             {...restField}
                                             name={[name, 'dayOfWeek']}
-                                            rules={[{ required: true, message: '请选择星期' }]}
+                                            rules={[{ required: true, message: '请选择周几' }]}
                                             style={{ width: 100, marginBottom: 0 }}
                                         >
-                                            <Select placeholder="星期">
+                                            <Select placeholder="周几">
                                                 <Option value={1}>周一</Option>
                                                 <Option value={2}>周二</Option>
                                                 <Option value={3}>周三</Option>

@@ -161,7 +161,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     if (type === 'weekly') {
                                         return (
                                             <Form.Item name="frequencyDays">
-                                                <Select mode="multiple" placeholder="选择星期">
+                                                <Select mode="multiple" placeholder="选择周几">
                                                     <Option value={1}>周一</Option>
                                                     <Option value={2}>周二</Option>
                                                     <Option value={3}>周三</Option>
