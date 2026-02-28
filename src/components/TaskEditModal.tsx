@@ -9,6 +9,8 @@ import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import TaskDatePicker from './TaskDatePicker';
 import MarkdownEditor from './MarkdownEditor';
 
+import { useTheme } from '../context/ThemeContext';
+
 const { Option } = Select;
 const { TextArea } = Input;
 const { RangePicker } = DatePicker;
@@ -35,6 +37,19 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
   const [description, setDescription] = useState('');
+  const { currentTheme } = useTheme();
+
+  const getDefaultColor = () => {
+    switch (currentTheme) {
+      case 'mist': return '#64748b'; // Mist Gray
+      case 'sunrise': return '#faad14'; // Sunrise Yellow
+      case 'emerald': return '#10b981'; // Emerald Green
+      case 'sky': return '#0EA5E9'; // Sky Blue
+      case 'sunset': return '#722ed1'; // Twilight Purple
+      case 'soil': return '#374151'; // Soil Black
+      default: return '#10b981';
+    }
+  };
 
   // Reset form when opening
   useEffect(() => {
@@ -60,7 +75,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         form.resetFields();
         setDescription('');
         form.setFieldsValue({ 
-            color: '#10b981',
+            color: getDefaultColor(),
             status: 'todo',
             quadrant: 'q2',
             dateConfig: {
@@ -74,7 +89,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         });
       }
     }
-  }, [visible, task, initialDate, initialStartTime, initialEndTime, form]);
+  }, [visible, task, initialDate, initialStartTime, initialEndTime, form, currentTheme]);
 
   const handleOk = async () => {
     try {
@@ -179,11 +194,13 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   };
 
   const PRESET_COLORS = [
-    { color: '#10b981', name: '翡翠绿' },
-    { color: '#1677ff', name: '晴空蓝' },
-    { color: '#faad14', name: '琥珀黄' },
-    { color: '#f5222d', name: '火焰红' },
-    { color: '#722ed1', name: '罗兰紫' },
+    { color: '#64748b', name: '晨雾灰' },
+    { color: '#faad14', name: '朝阳黄' },
+    { color: '#10b981', name: '翠叶绿' },
+    { color: '#0EA5E9', name: '晴空蓝' },
+    { color: '#722ed1', name: '暮光紫' },
+    { color: '#374151', name: '深壤黑' },
+    { color: '#f5222d', name: '玫瑰红' },
     { color: '#eb2f96', name: '蔷薇粉' },
     { color: '#13c2c2', name: '碧海青' },
     { color: '#fa8c16', name: '落日橙' },

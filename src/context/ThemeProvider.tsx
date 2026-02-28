@@ -40,6 +40,20 @@ const THEME_PRESETS: Record<string, {
     bgContainer: '#FFFFFF',
     algorithm: antdTheme.defaultAlgorithm,
   },
+  mist: {
+    primary: '#64748b',
+    bgLayout: '#f8fafc',
+    bgSider: '#475569',
+    bgContainer: '#ffffff',
+    algorithm: antdTheme.defaultAlgorithm,
+  },
+  sky: {
+    primary: '#0EA5E9',
+    bgLayout: '#F0F9FF',
+    bgSider: '#0C4A6E',
+    bgContainer: '#FFFFFF',
+    algorithm: antdTheme.defaultAlgorithm,
+  },
 };
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -72,9 +86,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const calculateTheme = () => {
       if (userTheme === 'auto' || userTheme === 'system') {
         const hour = new Date().getHours();
-        if (hour >= 5 && hour < 11) return 'sunrise';
-        if (hour >= 11 && hour < 16) return 'emerald';
-        if (hour >= 16 && hour < 20) return 'sunset';
+        if (hour >= 5 && hour < 8) return 'mist';
+        if (hour >= 8 && hour < 11) return 'sunrise';
+        if (hour >= 11 && hour < 14) return 'emerald';
+        if (hour >= 14 && hour < 16) return 'sky';
+        if (hour >= 16 && hour < 19) return 'sunset';
         return 'soil';
       }
 

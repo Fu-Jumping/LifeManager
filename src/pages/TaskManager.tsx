@@ -586,10 +586,10 @@ const TaskManager: React.FC = () => {
       });
   }, [tasks, sceneFilter, quadrantFilter, statusFilter, showCompleted, activeTab, kanbanGroupBy]);
 
-  const handleAdd = () => {
+  const handleAdd = useCallback(() => {
     setEditingTask(null);
     setIsTaskEditModalVisible(true);
-  };
+  }, []);
 
   const handleEdit = useCallback((task: Task) => {
     setEditingTask(task);
@@ -874,15 +874,17 @@ const TaskManager: React.FC = () => {
 
   // Preset colors (Same as Habits)
     const PRESET_COLORS = [
-        { color: '#10b981', name: '翡翠绿' },
-        { color: '#1677ff', name: '晴空蓝' },
-        { color: '#faad14', name: '琥珀黄' },
-        { color: '#f5222d', name: '火焰红' },
-        { color: '#722ed1', name: '罗兰紫' },
-        { color: '#eb2f96', name: '蔷薇粉' },
-        { color: '#13c2c2', name: '碧海青' },
-        { color: '#fa8c16', name: '落日橙' },
-    ];
+    { color: '#64748b', name: '晨雾灰' },
+    { color: '#faad14', name: '朝阳黄' },
+    { color: '#10b981', name: '翠叶绿' },
+    { color: '#0EA5E9', name: '晴空蓝' },
+    { color: '#722ed1', name: '暮光紫' },
+    { color: '#374151', name: '深壤黑' },
+    { color: '#f5222d', name: '玫瑰红' },
+    { color: '#eb2f96', name: '蔷薇粉' },
+    { color: '#13c2c2', name: '碧海青' },
+    { color: '#fa8c16', name: '落日橙' },
+  ];
 
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

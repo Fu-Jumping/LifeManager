@@ -701,6 +701,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
+          playSfx('start');
       }
   }
 
@@ -727,15 +728,19 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
+          playSfx('start');
       }
   }
+
+  const handlersRef = useRef({ handleQuickStart, handleQuickStartHabit });
+  handlersRef.current = { handleQuickStart, handleQuickStartHabit };
 
   useEffect(() => {
     const handleStartFocusTask = (e: Event) => {
         const customEvent = e as CustomEvent;
         const task = customEvent.detail;
         if (task) {
-            handleQuickStart(task);
+            handlersRef.current.handleQuickStart(task);
             localStorage.removeItem('focus_initial_task');
         }
     };
@@ -746,7 +751,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         const customEvent = e as CustomEvent;
         const habit = customEvent.detail;
         if (habit) {
-            handleQuickStartHabit(habit);
+            handlersRef.current.handleQuickStartHabit(habit);
             localStorage.removeItem('focus_initial_habit');
         }
     };
@@ -757,7 +762,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     if (initialTaskStr) {
         try {
             const task = JSON.parse(initialTaskStr);
-            handleQuickStart(task);
+            handlersRef.current.handleQuickStart(task);
             localStorage.removeItem('focus_initial_task');
         } catch (e) {
             console.error('Failed to parse initial focus task', e);
@@ -768,7 +773,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     if (initialHabitStr) {
         try {
             const habit = JSON.parse(initialHabitStr);
-            handleQuickStartHabit(habit);
+            handlersRef.current.handleQuickStartHabit(habit);
             localStorage.removeItem('focus_initial_habit');
         } catch (e) {
             console.error('Failed to parse initial focus habit', e);

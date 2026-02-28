@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from 'react';
 
-export type ThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'auto';
+export type ThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'mist' | 'sky' | 'auto';
 
 interface ThemeContextType {
   currentTheme: ThemeMode;

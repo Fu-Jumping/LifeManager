@@ -361,7 +361,9 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                             <Select>
                                 <Option value="emerald">🌿 翠叶 (Day)</Option>
                                 <Option value="soil">🟤 深壤 (Night)</Option>
-                                <Option value="sunrise">🌅 晨曦 (Morning)</Option>
+                                <Option value="mist">🌫️ 晨雾 (Mist)</Option>
+                                <Option value="sunrise">🌅 朝阳 (Morning)</Option>
+                                <Option value="sky">🌌 晴空 (Clear Sky)</Option>
                                 <Option value="sunset">🌇 暮光 (Evening)</Option>
                                 <Option value="auto">⏰ 自动跟随时间 (Auto)</Option>
                             </Select>
@@ -371,7 +373,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                                 getFieldValue('theme') === 'auto' ? (
                                     <Alert 
                                         message="自动模式时间表" 
-                                        description="05:00-11:00 晨曦 | 11:00-16:00 翠叶 | 16:00-20:00 暮光 | 20:00-05:00 深壤" 
+                                        description="05:00-08:00 晨雾 | 08:00-11:00 朝阳 | 11:00-14:00 翠叶 | 14:00-16:00 晴空 | 16:00-19:00 暮光 | 19:00-05:00 深壤" 
                                         type="info" 
                                         showIcon 
                                         style={{ marginBottom: 24 }} 

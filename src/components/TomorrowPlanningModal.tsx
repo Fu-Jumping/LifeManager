@@ -9,6 +9,8 @@ import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { getDB, updateDB } from '../services/db';
 import TaskDatePicker from './TaskDatePicker';
 
+import { useTheme } from '../context/ThemeContext';
+
 const { Option } = Select;
 const { TextArea } = Input;
 const { RangePicker } = DatePicker;
@@ -24,8 +26,21 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [addTaskForm] = Form.useForm();
+  const { currentTheme } = useTheme();
   
   const tomorrow = useMemo(() => dayjs().add(1, 'day').format('YYYY-MM-DD'), []);
+
+  const getDefaultColor = () => {
+    switch (currentTheme) {
+      case 'mist': return '#64748b'; // Mist Gray
+      case 'sunrise': return '#faad14'; // Sunrise Yellow
+      case 'emerald': return '#10b981'; // Emerald Green
+      case 'sky': return '#0EA5E9'; // Sky Blue
+      case 'sunset': return '#722ed1'; // Twilight Purple
+      case 'soil': return '#374151'; // Soil Black
+      default: return '#10b981';
+    }
+  };
 
   const fetchTasks = async () => {
     const dbData = await getDB();
@@ -173,12 +188,13 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   };
 
     const PRESET_COLORS = [
-        { color: '#10B981', name: '翡翠绿' },
-        { color: '#059669', name: '森林绿' },
-        { color: '#1677ff', name: '晴空蓝' },
-        { color: '#faad14', name: '琥珀黄' },
-        { color: '#f5222d', name: '火焰红' },
-        { color: '#722ed1', name: '罗兰紫' },
+        { color: '#64748b', name: '晨雾灰' },
+        { color: '#faad14', name: '朝阳黄' },
+        { color: '#10b981', name: '翠叶绿' },
+        { color: '#0EA5E9', name: '晴空蓝' },
+        { color: '#722ed1', name: '暮光紫' },
+        { color: '#374151', name: '深壤黑' },
+        { color: '#f5222d', name: '玫瑰红' },
         { color: '#eb2f96', name: '蔷薇粉' },
         { color: '#13c2c2', name: '碧海青' },
         { color: '#fa8c16', name: '落日橙' },
@@ -352,7 +368,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 addTaskForm.resetFields();
             }}
         >
-            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: '#10B981' }}>
+            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: getDefaultColor() }}>
                 <div style={{ display: 'flex', gap: 16 }}>
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />

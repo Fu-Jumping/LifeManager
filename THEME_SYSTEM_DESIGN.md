@@ -28,14 +28,6 @@
 
 ### 2.2 配色方案预设 (Theme Presets)
 
-#### 🌿 方案 A: 翠叶 (Emerald - Day Mode)
-*默认方案，对应正午阳光充足的生长时刻。*
-*   **Primary**: `#10B981` (Emerald 500)
-*   **Bg Layout**: `#F0FDF4` (Emerald 50 - 晨雾)
-*   **Bg Sider**: `#064E3B` (Emerald 900 - 深林)
-*   **Bg Container**: `#FFFFFF` (纯净)
-*   **Text Main**: `#1F2937` (Gray 800)
-
 #### 🟤 方案 B: 深壤 (Deep Soil - Night Mode)
 *对应深夜，降低蓝光，模拟植物根系在土壤中的休眠。*
 *   **Primary**: `#34D399` (Emerald 400 - 荧光藻)
@@ -44,16 +36,40 @@
 *   **Bg Container**: `#374151` (Gray 700 - 石头)
 *   **Text Main**: `#F3F4F6` (Gray 100)
 
-#### 🌅 方案 C: 晨曦 (Sunrise - Morning Mode)
-*05:00 - 11:00，温暖、柔和，唤醒感。*
+#### 🌫️ 方案 E: 晨雾 (Mist - Early Morning Mode)
+*05:00 - 08:00，灰白色调，清晨的静谧与朦胧。*
+*   **Primary**: `#64748b` (Slate 500)
+*   **Bg Layout**: `#f8fafc` (Slate 50)
+*   **Bg Sider**: `#475569` (Slate 600)
+*   **Bg Container**: `#ffffff`
+*   **Text Main**: `#1e293b` (Slate 800)
+
+#### 🌅 方案 C: 朝阳 (Sunrise - Morning Mode)
+*08:00 - 11:00，温暖、柔和，唤醒感。*
 *   **Primary**: `#F59E0B` (Amber 500 - 初阳)
 *   **Bg Layout**: `#FFFBEB` (Amber 50 - 暖光)
 *   **Bg Sider**: `#78350F` (Amber 900 - 树干)
 *   **Bg Container**: `#FFFFFF`
 *   **Text Main**: `#451A03` (Amber 950)
 
+#### 🌿 方案 A: 翠叶 (Emerald - Day Mode)
+*11:00 - 14:00，正午阳光充足的生长时刻。*
+*   **Primary**: `#10B981` (Emerald 500)
+*   **Bg Layout**: `#F0FDF4` (Emerald 50 - 晨雾)
+*   **Bg Sider**: `#064E3B` (Emerald 900 - 深林)
+*   **Bg Container**: `#FFFFFF` (纯净)
+*   **Text Main**: `#1F2937` (Gray 800)
+
+#### 🌌 方案 F: 晴空 (Clear Sky - Afternoon Mode)
+*14:00 - 16:00，清澈蓝天，专注与宁静。*
+*   **Primary**: `#0EA5E9` (Sky 500)
+*   **Bg Layout**: `#F0F9FF` (Sky 50)
+*   **Bg Sider**: `#0C4A6E` (Sky 900)
+*   **Bg Container**: `#FFFFFF`
+*   **Text Main**: `#0C4A6E` (Sky 950)
+
 #### 🌇 方案 D: 暮光 (Sunset - Evening Mode)
-*16:00 - 20:00，紫色调与橙色交织，平静。*
+*16:00 - 19:00，紫色调与橙色交织，平静。*
 *   **Primary**: `#8B5CF6` (Violet 500 - 薰衣草)
 *   **Bg Layout**: `#F5F3FF` (Violet 50)
 *   **Bg Sider**: `#4C1D95` (Violet 900)
@@ -70,7 +86,7 @@
 
 ```typescript
 type ThemeMode = 'auto' | 'manual';
-type ThemePreset = 'emerald' | 'soil' | 'sunrise' | 'sunset';
+type ThemePreset = 'emerald' | 'soil' | 'mist' | 'sunrise' | 'sunset';
 
 interface ThemeState {
   mode: ThemeMode;
@@ -87,10 +103,11 @@ interface ThemeState {
 // 伪代码逻辑
 const getAutoTheme = (): ThemePreset => {
   const hour = new Date().getHours();
-  if (hour >= 5 && hour < 11) return 'sunrise';
+  if (hour >= 5 && hour < 8) return 'mist';
+  if (hour >= 8 && hour < 11) return 'sunrise';
   if (hour >= 11 && hour < 16) return 'emerald';
-  if (hour >= 16 && hour < 20) return 'sunset';
-  return 'soil'; // 20:00 - 05:00
+  if (hour >= 16 && hour < 19) return 'sunset';
+  return 'soil'; // 19:00 - 05:00
 };
 ```
 
