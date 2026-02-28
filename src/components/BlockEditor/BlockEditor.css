@@ -13,6 +13,7 @@
   padding: 24px;
   /* Prevent horizontal scroll */
   overflow-x: hidden;
+  min-height: 0;
   width: 100%;
   box-sizing: border-box;
 }

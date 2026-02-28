@@ -13,7 +13,7 @@ import type { BlockType } from '../../utils/markdownUtils';
 interface ToolbarProps {
   onToggleType: (type: BlockType) => void;
   onToggleBold: () => void;
-  onAddImage: () => void;
+  onAddImage: () => void | Promise<void>;
   currentType: BlockType | null;
 }
 

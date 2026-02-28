@@ -32,6 +32,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
   // Set initial content and update if block.id changes (recycling component)
   useLayoutEffect(() => {
+    if (block.type === 'image') return;
     const el = contentRef.current;
     if (!el) return;
     if (block.content === el.innerHTML) return;
@@ -98,6 +99,30 @@ const BlockItem: React.FC<BlockItemProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (block.type === 'image') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addBlock(block.id);
+        return;
+      }
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        removeBlock(block.id);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        focusPrevious(block.id);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        focusNext(block.id);
+        return;
+      }
+      return;
+    }
+
     if (e.key === 'Enter') {
       e.preventDefault();
       // Split block logic
@@ -145,6 +170,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
       tempDivLeft.appendChild(leftFragment);
       const leftContent = tempDivLeft.innerHTML;
 
+      if (contentRef.current) {
+        contentRef.current.innerHTML = leftContent;
+      }
       splitBlock(block.id, leftContent, rightContent);
       
     } else if (e.key === 'Backspace') {
@@ -173,6 +201,14 @@ const BlockItem: React.FC<BlockItemProps> = ({
                   }
               }
           }
+      }
+    } else if (e.key === 'Delete') {
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount > 0 && selection.isCollapsed) {
+        if (!contentRef.current?.textContent) {
+          e.preventDefault();
+          removeBlock(block.id);
+        }
       }
     } else if (e.key === 'ArrowUp') {
       // Only move if at top line?
@@ -232,22 +268,33 @@ const BlockItem: React.FC<BlockItemProps> = ({
   // Render based on type
   if (block.type === 'image') {
     return (
-      <div className="block-item image-block" contentEditable={false}>
-        <img 
-            src={block.src} 
-            alt={block.alt} 
-            style={{ maxWidth: '100%', borderRadius: 8, cursor: 'pointer' }}
-            onClick={() => focusBlock(block.id)}
-            className={isFocused ? 'focused-image' : ''}
-        />
-        <div 
-            ref={contentRef} 
-            contentEditable 
-            onKeyDown={handleKeyDown} 
-            data-block-id={block.id}
-            onFocus={() => focusBlock(block.id)}
-            style={{ width: 1, height: 1, opacity: 0, position: 'absolute' }} 
-        />
+      <div
+        className="block-item image-block"
+        contentEditable={false}
+        ref={contentRef}
+        tabIndex={0}
+        data-block-id={block.id}
+        onFocus={() => focusBlock(block.id)}
+        onKeyDown={handleKeyDown}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLDivElement).focus();
+          focusBlock(block.id);
+        }}
+      >
+        {block.src ? (
+          <img 
+              src={block.src} 
+              alt={block.alt || ''}
+              style={{ maxWidth: '100%', borderRadius: 8, cursor: 'pointer' }}
+              className={isFocused ? 'focused-image' : ''}
+              draggable={false}
+          />
+        ) : (
+          <div style={{ padding: 16, borderRadius: 8, border: '1px dashed #d1d5db', color: '#6b7280' }}>
+            图片未设置地址
+          </div>
+        )}
       </div>
     );
   }

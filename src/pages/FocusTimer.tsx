@@ -13,6 +13,7 @@ import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { computeFocusTimerState } from '../utils/focusTimer';
 
 import MarkdownEditor from '../components/MarkdownEditor';
 
@@ -220,6 +221,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const bgTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const bgDecodeSeqRef = useRef(0);
   const bgActiveLayerRef = useRef<'a' | 'b'>('a');
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startTimeRef = useRef<string | null>(null);
+  const runningSinceMsRef = useRef<number | null>(null);
+  const elapsedMsRef = useRef(0);
+  const didCompleteRef = useRef(false);
 
   const normalizeCustomMediaPath = React.useCallback((p: unknown) => {
     if (typeof p !== 'string') return p as any;
@@ -406,9 +412,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // Manual Add Modal State
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [selectedTaskForDetail, setSelectedTaskForDetail] = useState<Task | null>(null);
-
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startTimeRef = useRef<string | null>(null);
   
   // Tasks & Habits Data
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -716,6 +719,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
       
       if (!isActive && !hasStarted) {
+          elapsedMsRef.current = 0;
+          runningSinceMsRef.current = Date.now();
+          didCompleteRef.current = false;
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
@@ -739,6 +745,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
       
       if (!isActive && !hasStarted) {
+          elapsedMsRef.current = 0;
+          runningSinceMsRef.current = Date.now();
+          didCompleteRef.current = false;
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
@@ -777,6 +786,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     setIsActive(false);
     setHasStarted(false);
     startTimeRef.current = null;
+    runningSinceMsRef.current = null;
+    elapsedMsRef.current = 0;
+    didCompleteRef.current = false;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     if (mode === 'pomodoro') {
       setTime(25 * 60);
       setInitialTime(25 * 60);
@@ -795,6 +811,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         setIsActive(false);
         setHasStarted(false);
         startTimeRef.current = null;
+        runningSinceMsRef.current = null;
+        elapsedMsRef.current = 0;
+        didCompleteRef.current = false;
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
         if (mode === 'pomodoro') {
           setTime(25 * 60);
           setInitialTime(25 * 60);
@@ -815,12 +838,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const saveRecord = async (completed = false) => {
     if (!startTimeRef.current) return;
 
+    const nowMs = Date.now();
+    const extraMs = runningSinceMsRef.current !== null ? nowMs - runningSinceMsRef.current : 0;
+    const elapsedMs = Math.max(0, elapsedMsRef.current + extraMs);
+    const elapsedSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+    const timeSeconds = mode === 'stopwatch' ? elapsedSeconds : Math.max(0, initialTime - elapsedSeconds);
+
     let duration = 0;
     if (mode === 'stopwatch') {
-      duration = Math.round(time / 60);
+      duration = Math.round(timeSeconds / 60);
     } else {
       // For countdown, duration is how much time passed
-      duration = Math.round((initialTime - time) / 60);
+      duration = Math.round((initialTime - timeSeconds) / 60);
     }
 
     if (duration < 1 && !completed) {
@@ -914,7 +943,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const handleComplete = () => {
+    if (runningSinceMsRef.current !== null) {
+      elapsedMsRef.current += Math.max(0, Date.now() - runningSinceMsRef.current);
+      runningSinceMsRef.current = null;
+    }
     setIsActive(false);
+    didCompleteRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
     playSfx('end');
     messageApi.success('专注完成！休息一下吧。');
@@ -928,24 +962,58 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     handleCompleteRef.current = handleComplete;
   });
 
-  // Timer logic driven by currentTime updates to ensure synchronization
-  useEffect(() => {
-    if (!isActive) return;
+  const computeTimeSecondsAt = React.useCallback((nowMs: number) => {
+    const extraMs = isActive && runningSinceMsRef.current !== null ? nowMs - runningSinceMsRef.current : 0;
+    const elapsedMs = Math.max(0, elapsedMsRef.current + extraMs);
+    const { elapsedSeconds, timeSeconds } = computeFocusTimerState({ mode, initialTimeSeconds: initialTime, elapsedMs });
+    return { timeSeconds, elapsedSeconds };
+  }, [initialTime, isActive, mode]);
 
-    // This effect runs whenever currentTime updates (which is aligned to system seconds)
-    setTime((prevTime) => {
-      if (mode === 'stopwatch') {
-        return prevTime + 1;
-      } else {
-        if (prevTime <= 0) {
-          // Delay completion slightly to avoid state update conflict during render
-          setTimeout(() => handleCompleteRef.current(), 0);
-          return 0;
-        }
-        return prevTime - 1;
+  const syncTimerFromNow = React.useCallback(() => {
+    if (!hasStarted) return;
+    const nowMs = Date.now();
+    const { timeSeconds, elapsedSeconds } = computeTimeSecondsAt(nowMs);
+    setTime(timeSeconds);
+    if (mode !== 'stopwatch' && isActive && timeSeconds <= 0 && elapsedSeconds >= initialTime) {
+      if (!didCompleteRef.current) {
+        didCompleteRef.current = true;
+        setTimeout(() => handleCompleteRef.current(), 0);
       }
-    });
-  }, [currentTime, isActive, mode]); // isActive is dependency to start/stop, currentTime drives the tick
+    }
+  }, [computeTimeSecondsAt, hasStarted, initialTime, isActive, mode]);
+
+  useEffect(() => {
+    if (!hasStarted) return;
+    const handler = () => syncTimerFromNow();
+    document.addEventListener('visibilitychange', handler);
+    window.addEventListener('focus', handler);
+    return () => {
+      document.removeEventListener('visibilitychange', handler);
+      window.removeEventListener('focus', handler);
+    };
+  }, [hasStarted, syncTimerFromNow]);
+
+  useEffect(() => {
+    if (!hasStarted) return;
+    syncTimerFromNow();
+    if (!isActive) return;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    const delay = 1000 - (Date.now() % 1000);
+    timeoutId = setTimeout(() => {
+      syncTimerFromNow();
+      intervalId = setInterval(syncTimerFromNow, 1000);
+      timerRef.current = intervalId;
+    }, delay);
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (intervalId) clearInterval(intervalId);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [hasStarted, isActive, syncTimerFromNow]);
 
   const handleStart = () => {
     if (!focusType && !tag && !selectedTaskId && !selectedHabitId) {
@@ -968,12 +1036,21 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     if (!startTimeRef.current) {
         startTimeRef.current = dayjs().format('HH:mm');
         setHasStarted(true);
+        elapsedMsRef.current = 0;
     }
     playSfx('start');
+    if (runningSinceMsRef.current === null) {
+      runningSinceMsRef.current = Date.now();
+    }
+    didCompleteRef.current = false;
     setIsActive(true);
   };
 
   const handlePause = () => {
+    if (runningSinceMsRef.current !== null) {
+      elapsedMsRef.current += Math.max(0, Date.now() - runningSinceMsRef.current);
+      runningSinceMsRef.current = null;
+    }
     setIsActive(false);
   };
 
@@ -985,6 +1062,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       cancelText: '继续',
       onOk: async () => {
         playSfx('end');
+        syncTimerFromNow();
+        if (runningSinceMsRef.current !== null) {
+          elapsedMsRef.current += Math.max(0, Date.now() - runningSinceMsRef.current);
+          runningSinceMsRef.current = null;
+        }
         await saveRecord();
         resetTimer();
       },

@@ -21,7 +21,14 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   const blocksRef = useRef<Block[]>([]);
   const pendingFocusIdRef = useRef<string | null>(null);
   const pendingCaretRef = useRef<'start' | 'end'>('end');
+  const pendingTextOffsetRef = useRef<number | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const dragAnchorRangeRef = useRef<Range | null>(null);
+  const dragAnchorBlockIdRef = useRef<string | null>(null);
+  const isDragSelectingRef = useRef(false);
+  const isCrossBlockSelectingRef = useRef(false);
+  const lastCrossBlockRangeRef = useRef<Range | null>(null);
+  const selectionRafIdRef = useRef<number | null>(null);
 
   // Initialize blocks from value
   useEffect(() => {
@@ -34,6 +41,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     const currentSerialized = serializeMarkdown(blocksRef.current);
     if (currentSerialized === value && blocksRef.current.length > 0) return;
 
+    blocksRef.current = parsed;
     setBlocks(parsed);
   }, [value]);
 
@@ -41,10 +49,66 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     blocksRef.current = blocks;
   }, [blocks]);
 
-  const requestProgrammaticFocus = (id: string, caret: 'start' | 'end' = 'end') => {
+  const isEditableElement = (el: HTMLElement) => {
+    return (el as any).isContentEditable === true || el.getAttribute('contenteditable') === 'true';
+  };
+
+  const applyCaret = (el: HTMLElement, caret: 'start' | 'end', textOffset: number | null) => {
+    if (!isEditableElement(el)) return;
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+
+    if (typeof textOffset === 'number' && Number.isFinite(textOffset)) {
+      const target = Math.max(0, Math.floor(textOffset));
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node: Node | null = walker.nextNode();
+      let remaining = target;
+      while (node) {
+        const len = (node.textContent ?? '').length;
+        if (remaining <= len) break;
+        remaining -= len;
+        node = walker.nextNode();
+      }
+      if (node) {
+        range.setStart(node, Math.min(remaining, (node.textContent ?? '').length));
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(el);
+        range.collapse(false);
+      }
+    } else {
+      range.selectNodeContents(el);
+      range.collapse(caret === 'start');
+    }
+
+    try {
+      if (typeof (selection as any).removeAllRanges === 'function') {
+        (selection as any).removeAllRanges();
+      }
+      if (typeof selection.addRange === 'function') {
+        selection.addRange(range);
+      }
+    } catch {
+      void 0;
+    }
+  };
+
+  const requestProgrammaticFocus = (id: string, caret: 'start' | 'end' = 'end', textOffset: number | null = null) => {
     pendingFocusIdRef.current = id;
     pendingCaretRef.current = caret;
+    pendingTextOffsetRef.current = textOffset;
     setFocusedBlockId(id);
+    setTimeout(() => {
+      if (pendingFocusIdRef.current !== id) return;
+      const el = editorRef.current?.querySelector(`[data-block-id="${id}"]`) as HTMLElement | null;
+      if (!el) return;
+      pendingFocusIdRef.current = null;
+      el.focus();
+      const off = pendingTextOffsetRef.current;
+      pendingTextOffsetRef.current = null;
+      applyCaret(el, caret, off);
+    }, 0);
   };
 
   useEffect(() => {
@@ -63,21 +127,9 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     // Programmatic focus
     el.focus();
     
-    // Set caret
-    const selection = window.getSelection();
-    if (!selection) return;
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    range.collapse(pendingCaretRef.current === 'start');
-    // JSDOM may not implement selection APIs fully
-    try {
-      if (typeof (selection as any).removeAllRanges === 'function') {
-        selection.removeAllRanges();
-      }
-      if (typeof selection.addRange === 'function') {
-        selection.addRange(range);
-      }
-    } catch { /* noop for non-browser envs */ }
+    const off = pendingTextOffsetRef.current;
+    pendingTextOffsetRef.current = null;
+    applyCaret(el, pendingCaretRef.current, off);
   }, [focusedBlockId, blocks]);
 
   const emitChange = useCallback((newBlocks: Block[]) => {
@@ -186,9 +238,14 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
   const removeBlock = (id: string) => {
     const prev = blocksRef.current;
     const index = prev.findIndex(b => b.id === id);
-    if (index <= 0 && prev.length === 1) {
-          // Don't remove the last block
-          return;
+    if (prev.length === 1) {
+      const newId = uuidv4();
+      const newBlocks: Block[] = [{ id: newId, type: 'p', content: '' }];
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(newId, 'start');
+      return;
     }
       
     const newBlocks = prev.filter(b => b.id !== id);
@@ -248,7 +305,12 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     // Content update happens via onInput in BlockItem
   };
 
-  const handleAddImage = () => {
+  const toLifeManagerFileUrl = (filePath: string) => {
+    const normalized = filePath.replace(/\\/g, '/');
+    return `lifemanager-file:///${encodeURI(normalized)}`;
+  };
+
+  const handleAddImage = async () => {
     // If no block is focused, use the last block or first block?
     // If blocks is empty (unlikely as we init with one P), use it.
     let targetId = focusedBlockId;
@@ -261,23 +323,425 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
         }
     }
 
-    const url = prompt('Enter Image URL:');
-    if (url && targetId) {
-       // Replace current block if empty, else add new
-       const currentBlock = blocks.find(b => b.id === targetId);
-       if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
-           updateBlock(targetId, { type: 'image', src: url, alt: 'Image' });
-       } else {
-           addBlock(targetId, 'image', '', { src: url, alt: 'Image' });
-       }
+    let urls: string[] = [];
+
+    if (window.electronAPI?.selectMedia) {
+      const res = await window.electronAPI.selectMedia({ kind: 'background', mode: 'files' });
+      if (!res.canceled && res.filePaths.length > 0) {
+        urls = res.filePaths.map(toLifeManagerFileUrl);
+      }
+    }
+
+    if (urls.length === 0) {
+      const url = prompt('Enter Image URL:');
+      if (url) urls = [url];
+    }
+
+    if (urls.length === 0 || !targetId) return;
+
+    const firstUrl = urls[0];
+    const rest = urls.slice(1);
+
+    const currentBlock = blocks.find(b => b.id === targetId);
+    if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
+      updateBlock(targetId, { type: 'image', src: firstUrl, alt: 'Image' });
+    } else {
+      addBlock(targetId, 'image', '', { src: firstUrl, alt: 'Image' });
+      targetId = blocksRef.current[blocksRef.current.length - 1]?.id ?? targetId;
+    }
+
+    for (const u of rest) {
+      addBlock(targetId, 'image', '', { src: u, alt: 'Image' });
+      targetId = blocksRef.current[blocksRef.current.length - 1]?.id ?? targetId;
     }
   };
 
   // Get current type for toolbar
   const currentBlock = blocks.find(b => b.id === focusedBlockId);
 
+  const getCaretRangeFromPoint = (x: number, y: number) => {
+    const anyDoc = document as any;
+    if (typeof anyDoc.caretRangeFromPoint === 'function') {
+      return anyDoc.caretRangeFromPoint(x, y) as Range | null;
+    }
+    if (typeof anyDoc.caretPositionFromPoint === 'function') {
+      const pos = anyDoc.caretPositionFromPoint(x, y) as { offsetNode: Node; offset: number } | null;
+      if (!pos?.offsetNode) return null;
+      const r = document.createRange();
+      r.setStart(pos.offsetNode, pos.offset);
+      r.collapse(true);
+      return r;
+    }
+    return null;
+  };
+
+  const getBlockIdFromNode = (node: Node | null) => {
+    const el = (node && (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)) ?? null;
+    const direct = el?.closest?.('[data-block-id]') as HTMLElement | null;
+    if (direct) return direct.getAttribute('data-block-id') ?? null;
+    const blockItem = el?.closest?.('.block-item') as HTMLElement | null;
+    if (!blockItem) return null;
+    const candidateEditable = blockItem.querySelector('[data-block-id]') as HTMLElement | null;
+    return candidateEditable?.getAttribute('data-block-id') ?? null;
+  };
+
+  const getBlockIdFromPoint = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y) as Element | null;
+    const direct = el?.closest?.('[data-block-id]') as HTMLElement | null;
+    if (direct) return direct.getAttribute('data-block-id') ?? null;
+    const blockItem = el?.closest?.('.block-item') as HTMLElement | null;
+    if (!blockItem) return null;
+    const candidateEditable = blockItem.querySelector('[data-block-id]') as HTMLElement | null;
+    return candidateEditable?.getAttribute('data-block-id') ?? null;
+  };
+
+  const rangeAtStartOfBlock = (blockId: string) => {
+    const el = editorRef.current?.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null;
+    if (!el) return null;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(true);
+    return r;
+  };
+
+  const rangeAtEndOfBlock = (blockId: string) => {
+    const el = editorRef.current?.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null;
+    if (!el) return null;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    return r;
+  };
+
+  const caretRangeInBlockAtPoint = (blockId: string, x: number, y: number) => {
+    const el = editorRef.current?.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    const cx = Math.max(rect.left + 1, Math.min(rect.right - 1, x));
+    const cy = Math.max(rect.top + 1, Math.min(rect.bottom - 1, y));
+    const r = getCaretRangeFromPoint(cx, cy);
+    const resolvedId = r ? getBlockIdFromNode(r.startContainer) : null;
+    if (r && resolvedId === blockId) return r;
+    return null;
+  };
+
+  const getHtmlBefore = (root: HTMLElement, container: Node, offset: number) => {
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    r.setEnd(container, offset);
+    const frag = r.cloneContents();
+    const tmp = document.createElement('div');
+    tmp.appendChild(frag);
+    return { html: tmp.innerHTML, textLen: (tmp.textContent ?? '').length };
+  };
+
+  const getHtmlAfter = (root: HTMLElement, container: Node, offset: number) => {
+    const r = document.createRange();
+    r.selectNodeContents(root);
+    r.setStart(container, offset);
+    const frag = r.cloneContents();
+    const tmp = document.createElement('div');
+    tmp.appendChild(frag);
+    return tmp.innerHTML;
+  };
+
+  const normalizeBoundaryIntoEditable = (editable: HTMLElement, container: Node, offset: number, blockId: string) => {
+    // Handle wrapper case specifically
+    if (container.nodeType === Node.ELEMENT_NODE) {
+      const el = container as HTMLElement;
+      if (el.classList.contains('block-item') || el.classList.contains('block-editor-content')) {
+        // Find if the editable is before or after this offset
+        // If container is block-item, editable is likely a child
+        // If container is block-editor-content, editable is a descendant of a child
+        
+        // Simple heuristic: compare position of editable vs point(container, offset)
+        const pointRange = document.createRange();
+        try {
+          pointRange.setStart(container, offset);
+          pointRange.collapse(true);
+          const startR = rangeAtStartOfBlock(blockId);
+          const endR = rangeAtEndOfBlock(blockId);
+          
+          if (startR && pointRange.compareBoundaryPoints(Range.START_TO_START, startR) <= 0) return startR;
+          if (endR && pointRange.compareBoundaryPoints(Range.START_TO_START, endR) >= 0) return endR;
+          
+          // If inside (shouldn't happen for wrapper unless structure implies it), default to start
+          return startR || pointRange;
+        } catch {
+           // Fallback
+        }
+      }
+    }
+
+    const point = document.createRange();
+    try {
+      point.setStart(container, offset);
+      point.collapse(true);
+    } catch {
+      // If setting start fails (e.g. offset out of bounds), default to end to be safe? 
+      // No, usually implies we are at the end of something or detached.
+      // But for "delete selection", defaulting to END means "keep everything before".
+      // Defaulting to START means "delete everything after".
+      // Let's try to be smart: if container is editable, cap offset.
+      if (editable.contains(container)) {
+         // Cap offset?
+         return rangeAtEndOfBlock(blockId);
+      }
+      return rangeAtEndOfBlock(blockId);
+    }
+
+    if (editable.contains(container)) return point;
+
+    const startR = rangeAtStartOfBlock(blockId);
+    const endR = rangeAtEndOfBlock(blockId);
+    if (!startR || !endR) return point;
+
+    try {
+      if (point.compareBoundaryPoints(Range.START_TO_START, startR) <= 0) return startR;
+      if (point.compareBoundaryPoints(Range.START_TO_START, endR) >= 0) return endR;
+    } catch {
+      void 0;
+    }
+
+    return endR;
+  };
+
+  const handleContentKeyDownCapture = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    if (sel.isCollapsed) return;
+
+    const range = sel.getRangeAt(0);
+    const startId = getBlockIdFromNode(range.startContainer);
+    const endId = getBlockIdFromNode(range.endContainer);
+    if (!startId || !endId || startId === endId) return;
+
+    const prevBlocks = blocksRef.current;
+    const startIndex = prevBlocks.findIndex((b) => b.id === startId);
+    const endIndex = prevBlocks.findIndex((b) => b.id === endId);
+    if (startIndex === -1 || endIndex === -1) return;
+
+    const from = Math.min(startIndex, endIndex);
+    const to = Math.max(startIndex, endIndex);
+    const startBlockId = prevBlocks[from].id;
+    const endBlockId = prevBlocks[to].id;
+
+    const startEl = editorRef.current?.querySelector(`[data-block-id="${startBlockId}"]`) as HTMLElement | null;
+    const endEl = editorRef.current?.querySelector(`[data-block-id="${endBlockId}"]`) as HTMLElement | null;
+    if (!startEl || !endEl) return;
+    if (!isEditableElement(startEl) || !isEditableElement(endEl)) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
+    const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
+
+    const { html: leftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
+    const rightHtml = getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset);
+    const merged = leftHtml + rightHtml;
+
+    // Manually update DOM to bypass BlockItem's activeElement protection
+    // This ensures the visual state reflects the merge immediately
+    if (startEl) {
+      startEl.innerHTML = merged;
+    }
+
+    const updatedStart = { ...prevBlocks[from], content: merged };
+    const newBlocks = [...prevBlocks];
+    newBlocks[from] = updatedStart;
+    newBlocks.splice(from + 1, to - from);
+
+    blocksRef.current = newBlocks;
+    setBlocks(newBlocks);
+    emitChange(newBlocks);
+    requestProgrammaticFocus(startBlockId, 'start', leftTextLen);
+  };
+
+  const handleContentMouseDownCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    if (e.button !== 0) return;
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('.block-editor-toolbar')) return;
+    if (target.closest('input,button,select,textarea')) return;
+
+    const editableHost = target.closest('[data-block-id]') as HTMLElement | null;
+    const isInsideEditable = Boolean(editableHost && (editableHost as any).isContentEditable);
+
+    if (!isInsideEditable) {
+      const blockItem = target.closest('.block-item') as HTMLElement | null;
+      const candidateEditable = blockItem?.querySelector('[data-block-id]') as HTMLElement | null;
+      const id = candidateEditable?.getAttribute('data-block-id') ?? null;
+
+      if (id) {
+        e.preventDefault();
+        requestProgrammaticFocus(id, 'end');
+        return;
+      }
+
+      const lastId = blocksRef.current[blocksRef.current.length - 1]?.id ?? null;
+      if (lastId) {
+        e.preventDefault();
+        requestProgrammaticFocus(lastId, 'end');
+      }
+      return;
+    }
+
+    const anchorRange = getCaretRangeFromPoint(e.clientX, e.clientY);
+    if (!anchorRange) return;
+    const anchorBlockId = getBlockIdFromNode(anchorRange.startContainer);
+    if (!anchorBlockId) return;
+
+    isDragSelectingRef.current = true;
+    dragAnchorRangeRef.current = anchorRange;
+    dragAnchorBlockIdRef.current = anchorBlockId;
+    isCrossBlockSelectingRef.current = false;
+    lastCrossBlockRangeRef.current = null;
+    if (selectionRafIdRef.current !== null) {
+      cancelAnimationFrame(selectionRafIdRef.current);
+      selectionRafIdRef.current = null;
+    }
+
+    const ensureSelectionRaf = () => {
+      if (selectionRafIdRef.current !== null) return;
+      const tick = () => {
+        if (!isDragSelectingRef.current || !isCrossBlockSelectingRef.current) {
+          selectionRafIdRef.current = null;
+          return;
+        }
+        const r = lastCrossBlockRangeRef.current;
+        const sel = window.getSelection();
+        if (r && sel) {
+          try {
+            if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+            if (typeof sel.addRange === 'function') sel.addRange(r);
+          } catch {
+            void 0;
+          }
+        }
+        selectionRafIdRef.current = requestAnimationFrame(tick);
+      };
+      selectionRafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      if (!isDragSelectingRef.current) return;
+      if ((ev.buttons & 1) === 0) {
+        onUp(ev);
+        return;
+      }
+
+      const anchorBlockIdNow = dragAnchorBlockIdRef.current;
+      if (!anchorBlockIdNow) return;
+
+      const focusBlockIdFromPoint = getBlockIdFromPoint(ev.clientX, ev.clientY);
+      if (focusBlockIdFromPoint && focusBlockIdFromPoint !== anchorBlockIdNow) {
+        isCrossBlockSelectingRef.current = true;
+      }
+      if (!isCrossBlockSelectingRef.current) return;
+      ensureSelectionRaf();
+
+      if (focusBlockIdFromPoint) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+
+      const anchorRangeNow = dragAnchorRangeRef.current;
+      if (!anchorRangeNow) return;
+
+      let focusRange: Range | null =
+        getCaretRangeFromPoint(ev.clientX, ev.clientY)
+        ?? (focusBlockIdFromPoint ? caretRangeInBlockAtPoint(focusBlockIdFromPoint, ev.clientX, ev.clientY) : null);
+
+      const focusBlockIdResolved = focusRange ? getBlockIdFromNode(focusRange.startContainer) : null;
+      if (focusBlockIdFromPoint && (!focusRange || focusBlockIdResolved !== focusBlockIdFromPoint)) {
+        focusRange = caretRangeInBlockAtPoint(focusBlockIdFromPoint, ev.clientX, ev.clientY);
+      }
+
+      const focusBlockId = focusBlockIdFromPoint ?? focusBlockIdResolved;
+      if (focusBlockIdFromPoint && !focusRange) {
+        const anchorIndex = blocksRef.current.findIndex((b) => b.id === anchorBlockIdNow);
+        const focusIndex = blocksRef.current.findIndex((b) => b.id === focusBlockIdFromPoint);
+        const forwardByIndex = anchorIndex !== -1 && focusIndex !== -1 ? focusIndex >= anchorIndex : true;
+        focusRange = forwardByIndex ? rangeAtEndOfBlock(focusBlockIdFromPoint) : rangeAtStartOfBlock(focusBlockIdFromPoint);
+      }
+
+      if (!focusRange) return;
+      if (!focusBlockId) return;
+
+      const sel = window.getSelection();
+      if (!sel) return;
+
+      const r = document.createRange();
+      let forward = true;
+      try {
+        forward = anchorRangeNow.compareBoundaryPoints(Range.START_TO_START, focusRange) <= 0;
+      } catch {
+        const anchorIndex = blocksRef.current.findIndex((b) => b.id === anchorBlockIdNow);
+        const focusIndex = blocksRef.current.findIndex((b) => b.id === focusBlockId);
+        forward = anchorIndex !== -1 && focusIndex !== -1 ? focusIndex >= anchorIndex : true;
+      }
+
+      if (forward) {
+        r.setStart(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
+        r.setEnd(focusRange.startContainer, focusRange.startOffset);
+      } else {
+        r.setStart(focusRange.startContainer, focusRange.startOffset);
+        r.setEnd(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
+      }
+
+      try {
+        if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+        if (typeof sel.addRange === 'function') sel.addRange(r);
+      } catch {
+        void 0;
+      }
+      lastCrossBlockRangeRef.current = r.cloneRange();
+
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+
+    const onUp = (ev?: MouseEvent) => {
+      if (isCrossBlockSelectingRef.current && lastCrossBlockRangeRef.current) {
+        const sel = window.getSelection();
+        if (sel) {
+          try {
+            if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+            if (typeof sel.addRange === 'function') sel.addRange(lastCrossBlockRangeRef.current);
+          } catch {
+            void 0;
+          }
+        }
+        if (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      }
+      isDragSelectingRef.current = false;
+      dragAnchorRangeRef.current = null;
+      dragAnchorBlockIdRef.current = null;
+      isCrossBlockSelectingRef.current = false;
+      lastCrossBlockRangeRef.current = null;
+      if (selectionRafIdRef.current !== null) {
+        cancelAnimationFrame(selectionRafIdRef.current);
+        selectionRafIdRef.current = null;
+      }
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+    };
+
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+  };
+
   return (
-    <div className="block-editor-container" style={{ minHeight: '100%', cursor: 'text' }}>
+    <div className="block-editor-container" style={{ cursor: 'text' }}>
       {!readOnly && (
         <Toolbar 
             onToggleType={handleToggleType} 
@@ -286,7 +750,12 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
             currentType={currentBlock?.type || null}
         />
       )}
-      <div className="block-editor-content" ref={editorRef} style={{ minHeight: '100%' }}>
+      <div
+        className="block-editor-content"
+        ref={editorRef}
+        onMouseDownCapture={handleContentMouseDownCapture}
+        onKeyDownCapture={handleContentKeyDownCapture}
+      >
         {blocks.map((block, i) => {
           let index: number | undefined;
           if (block.type === 'ol') {

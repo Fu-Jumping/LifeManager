@@ -28,12 +28,12 @@ export const parseMarkdown = (markdown: string): Block[] => {
 
   // Regex patterns
   const patterns = {
-    h1: /^#\s+(.+)$/,
-    h2: /^##\s+(.+)$/,
-    h3: /^###\s+(.+)$/,
-    ul: /^[-*]\s+(.+)$/,
-    ol: /^\d+\.\s+(.+)$/,
-    checkbox: /^- \[([ x])\]\s+(.+)$/,
+    h1: /^#\s+(.*)$/,
+    h2: /^##\s+(.*)$/,
+    h3: /^###\s+(.*)$/,
+    ul: /^[-*]\s+(.*)$/,
+    ol: /^\d+\.\s+(.*)$/,
+    checkbox: /^- \[([ x])\]\s+(.*)$/,
     image: /^!\[(.*?)\]\((.*?)\)$/
   };
 
@@ -151,6 +151,11 @@ export const serializeMarkdown = (blocks: Block[]): string => {
       .replace(/&quot;/g, '"')
       .replace(/&#039;/g, "'")
       .replace(/&amp;/g, "&");
+    
+    const normalized = content.trim().toLowerCase();
+    if (normalized === '<br>' || normalized === '<br/>' || normalized === '<br />') {
+      content = '';
+    }
 
     switch (block.type) {
       case 'h1':

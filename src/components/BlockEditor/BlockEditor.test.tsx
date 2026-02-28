@@ -24,6 +24,8 @@ const mockSelection = {
     insertNode: () => {},
   }),
   isCollapsed: true,
+  removeAllRanges: vi.fn(),
+  addRange: vi.fn(),
 };
 window.getSelection = vi.fn(() => mockSelection as any);
 
@@ -171,4 +173,152 @@ describe('BlockEditor Interaction', () => {
       expect(screen.getByText('编号内容')).toBeInTheDocument();
     });
   });
+
+  it('focuses last block when clicking empty editor area', async () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value={'第一行\n第二行'} onChange={onChange} />);
+
+    const focusSpy = vi.spyOn(window.HTMLElement.prototype, 'focus');
+    const content = container.querySelector('.block-editor-content') as HTMLElement;
+    expect(content).toBeTruthy();
+
+    fireEvent.mouseDown(content, { button: 0, clientX: 10, clientY: 10 });
+
+    await waitFor(() => {
+      expect(focusSpy).toHaveBeenCalled();
+    });
+
+    focusSpy.mockRestore();
+  });
+
+  it('splits block correctly on Enter without duplicating tail', async () => {
+    const onChange = vi.fn();
+    const prevGetSelection = window.getSelection;
+
+    const { container } = render(<BlockEditor value={'HelloWorld'} onChange={onChange} />);
+    const editable = container.querySelector('[data-block-id]') as HTMLElement;
+    expect(editable).toBeTruthy();
+
+    const textNode = editable.firstChild as Text | null;
+    expect(textNode && textNode.nodeType === Node.TEXT_NODE).toBeTruthy();
+
+    const range = document.createRange();
+    range.setStart(textNode as Text, 5);
+    range.setEnd(textNode as Text, 5);
+
+    const sel = {
+      rangeCount: 1,
+      isCollapsed: true,
+      getRangeAt: () => range,
+      removeAllRanges: vi.fn(),
+      addRange: vi.fn(),
+    };
+    window.getSelection = vi.fn(() => sel as any);
+
+    fireEvent.click(editable);
+    fireEvent.keyDown(editable, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Hello')).toBeInTheDocument();
+      expect(screen.getByText('World')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('HelloWorld')).not.toBeInTheDocument();
+
+    window.getSelection = prevGetSelection;
+  });
+
+  it('deletes image block with Delete key', async () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value={'![x](http://example.com/a.png)'} onChange={onChange} />);
+
+    const img = container.querySelector('img') as HTMLImageElement;
+    expect(img).toBeTruthy();
+    const imageBlock = img.closest('[data-block-id]') as HTMLElement;
+    expect(imageBlock).toBeTruthy();
+
+    fireEvent.mouseDown(imageBlock, { button: 0 });
+    fireEvent.keyDown(imageBlock, { key: 'Delete' });
+
+    await waitFor(() => {
+      expect(container.querySelector('img')).toBeFalsy();
+    });
+  });
+
+  it('deletes multi-block selection fully with Backspace', async () => {
+    const onChange = vi.fn();
+    const prevGetSelection = window.getSelection;
+
+    const { container } = render(<BlockEditor value={'Hello\nWorld'} onChange={onChange} />);
+    const editables = Array.from(container.querySelectorAll('[data-block-id]')) as HTMLElement[];
+    expect(editables.length).toBeGreaterThanOrEqual(2);
+
+    const startNode = editables[0].firstChild as Text | null;
+    const endNode = editables[1].firstChild as Text | null;
+    expect(startNode && startNode.nodeType === Node.TEXT_NODE).toBeTruthy();
+    expect(endNode && endNode.nodeType === Node.TEXT_NODE).toBeTruthy();
+
+    const r = document.createRange();
+    r.setStart(startNode as Text, 2);
+    r.setEnd(endNode as Text, 3);
+
+    const sel = {
+      rangeCount: 1,
+      isCollapsed: false,
+      getRangeAt: () => r,
+      removeAllRanges: vi.fn(),
+      addRange: vi.fn(),
+    };
+    window.getSelection = vi.fn(() => sel as any);
+
+    fireEvent.keyDown(editables[0], { key: 'Backspace' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Held')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Hello')).not.toBeInTheDocument();
+    expect(screen.queryByText('World')).not.toBeInTheDocument();
+    expect(onChange).toHaveBeenCalledWith('Held');
+
+    window.getSelection = prevGetSelection;
+  });
+
+  it('deletes multi-block selection fully with Backspace (reverse direction)', async () => {
+    const onChange = vi.fn();
+    const prevGetSelection = window.getSelection;
+
+    const { container } = render(<BlockEditor value={'Hello\nWorld'} onChange={onChange} />);
+    const editables = Array.from(container.querySelectorAll('[data-block-id]')) as HTMLElement[];
+    expect(editables.length).toBeGreaterThanOrEqual(2);
+
+    const startNode = editables[0].firstChild as Text | null;
+    const endNode = editables[1].firstChild as Text | null;
+    expect(startNode && startNode.nodeType === Node.TEXT_NODE).toBeTruthy();
+    expect(endNode && endNode.nodeType === Node.TEXT_NODE).toBeTruthy();
+
+    // Even in reverse drag, DOM Range is always start-to-end in document order
+    const r = document.createRange();
+    r.setStart(startNode as Text, 2);
+    r.setEnd(endNode as Text, 3);
+
+    const sel = {
+      rangeCount: 1,
+      isCollapsed: false,
+      getRangeAt: () => r,
+      removeAllRanges: vi.fn(),
+      addRange: vi.fn(),
+    };
+    window.getSelection = vi.fn(() => sel as any);
+
+    // Simulate keydown on the END block (where cursor would be in reverse drag)
+    fireEvent.keyDown(editables[1], { key: 'Backspace' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Held')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Hello')).not.toBeInTheDocument();
+    expect(screen.queryByText('World')).not.toBeInTheDocument();
+    
+    window.getSelection = prevGetSelection;
+  });
+
 });
