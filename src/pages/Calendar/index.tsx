@@ -149,8 +149,8 @@ const CalendarPage: React.FC = () => {
                 {/* Header */}
         <div style={{ 
             padding: '16px 24px', 
-            background: '#fff', 
-            borderBottom: '1px solid #f0f0f0',
+            background: 'var(--color-bg-container)', 
+            borderBottom: '1px solid var(--color-border-light)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -211,7 +211,7 @@ const CalendarPage: React.FC = () => {
         </div>
 
         {/* Calendar Body */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: '#fff' }}>
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--color-bg-container)' }}>
             <WeekView 
                 date={currentDate} 
                 data={data}

@@ -37,7 +37,8 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                 transition: 'all 0.2s',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 2
+                gap: 2,
+                color: 'var(--color-text-main)' // Ensure text color is readable
             }}
             title={`${course.name} (${schedule.startTime}-${schedule.endTime})`}
         >
@@ -48,14 +49,14 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                 // Line 3: Location
                 <>
                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 0 }}>
-                        <div style={{ fontWeight: 600, color: '#1f2937', lineHeight: '1.1', fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginRight: 4, flex: 1 }}>
+                        <div style={{ fontWeight: 600, color: 'var(--color-text-main)', lineHeight: '1.1', fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginRight: 4, flex: 1 }}>
                             {course.name}
                         </div>
                         {schedule.weekType !== 'all' && (
                             <div style={{ 
                                 fontSize: 9, 
                                 color: course.color || '#10B981',
-                                background: '#fff',
+                                background: 'var(--color-bg-container)',
                                 padding: '0 2px',
                                 borderRadius: 2,
                                 opacity: 0.9,
@@ -66,14 +67,14 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                         )}
                      </div>
 
-                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#4b5563', opacity: 0.9, marginTop: 0, lineHeight: '1.1' }}>
+                     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--color-text-secondary)', opacity: 0.9, marginTop: 0, lineHeight: '1.1' }}>
                          <span>{schedule.startTime}-{schedule.endTime}</span>
                          {course.teacher && (
-                            <span style={{ color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{course.teacher}</span>
+                            <span style={{ color: 'var(--color-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{course.teacher}</span>
                          )}
                      </div>
 
-                     <div style={{ display: 'flex', alignItems: 'center', color: '#4b5563', marginTop: 0, lineHeight: '1.1' }}>
+                     <div style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-secondary)', marginTop: 0, lineHeight: '1.1' }}>
                          <EnvironmentOutlined style={{ fontSize: 11, marginRight: 2 }} />
                          <span style={{ fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                              {schedule.location || course.defaultLocation || '未定'}
@@ -83,14 +84,14 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
             ) : (
                 // Standard Layout
                 <>
-                    <div style={{ fontWeight: 600, color: '#1f2937', lineHeight: '1.2', marginBottom: 0, fontSize: 14 }}>{course.name}</div>
+                    <div style={{ fontWeight: 600, color: 'var(--color-text-main)', lineHeight: '1.2', marginBottom: 0, fontSize: 14 }}>{course.name}</div>
                     
                     {/* Additional Info: Time & Location */}
-                    <div style={{ fontSize: 12, color: '#4b5563', opacity: 0.9 }}>
+                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', opacity: 0.9 }}>
                         {schedule.startTime}-{schedule.endTime}
                     </div>
                     
-                    <div style={{ display: 'flex', alignItems: 'center', color: '#4b5563', marginTop: 'auto' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', color: 'var(--color-text-secondary)', marginTop: 'auto' }}>
                         <EnvironmentOutlined style={{ fontSize: 12, marginRight: 2 }} />
                         <span style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {schedule.location || course.defaultLocation || '未定'}
@@ -98,7 +99,7 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                     </div>
                     
                     {course.teacher && (
-                        <div style={{ fontSize: 11, color: '#6b7280', marginTop: 1 }}>{course.teacher}</div>
+                        <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 1 }}>{course.teacher}</div>
                     )}
 
                     {/* Display week type if not 'all' (Standard Mode Only - Compact handled above) */}
@@ -109,7 +110,7 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                             right: 4, 
                             fontSize: 10, 
                             color: course.color || '#10B981',
-                            background: '#fff',
+                            background: 'var(--color-bg-container)',
                             padding: '0 4px',
                             borderRadius: 4,
                             opacity: 0.8

@@ -20,7 +20,7 @@ import Statistics from './pages/Statistics';
 import HabitTracker from './pages/HabitTracker';
 import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
-import { themeConfig } from './theme';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import './index.css';
 import { checkRecurringTasks } from './services/taskScheduler';
 import appIconUrl from './assets/logo.ico';
@@ -295,7 +295,7 @@ const AppInner: React.FC = () => {
     borderRadius: 6,
     border: 'none',
     background: 'transparent',
-    color: '#047857', // emerald-700
+    color: 'var(--color-window-btn)',
   } as React.CSSProperties;
 
   const handleSplashFinish = () => {
@@ -306,7 +306,7 @@ const AppInner: React.FC = () => {
   return (
       <>
         {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
-        <Layout style={{ height: '100vh', background: '#F0FDF4', overflow: 'hidden', opacity: showSplash ? 0 : 1, transition: 'opacity 0.5s' }}>
+        <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden', opacity: showSplash ? 0 : 1, transition: 'opacity 0.5s' }}>
           <Sider
             collapsible
             collapsed={collapsed}
@@ -318,7 +318,7 @@ const AppInner: React.FC = () => {
               zIndex: 10,
               overflow: 'hidden',
               display: isFocusFullscreen ? 'none' : 'block',
-              background: '#064E3B'
+              background: 'var(--color-bg-sider)'
             }}
             theme="dark"
           >
@@ -488,12 +488,12 @@ const AppInner: React.FC = () => {
           </div>
         </Sider>
         
-        <Layout style={{ background: '#F0FDF4', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <Layout style={{ background: 'var(--color-bg-layout)', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           {/* Unified Emerald Glass Header */}
           {!isFocusFullscreen && (
             <Header style={{ 
               padding: '0 16px 0 24px', 
-              background: 'rgba(240, 253, 244, 0.8)', // Emerald-50 with opacity
+              background: 'color-mix(in srgb, var(--color-bg-layout), transparent 20%)',
               backdropFilter: 'blur(10px)',
               WebkitBackdropFilter: 'blur(10px)',
               height: 48,
@@ -501,7 +501,7 @@ const AppInner: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'space-between',
               flexShrink: 0,
-              borderBottom: '1px solid rgba(16, 185, 129, 0.1)', // Subtle border
+              borderBottom: '1px solid var(--color-item-hover)',
               WebkitAppRegion: 'drag', // Allow dragging
               zIndex: 20,
             } as React.CSSProperties}
@@ -509,14 +509,14 @@ const AppInner: React.FC = () => {
             >
               {/* Left: Page Title */}
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <Title level={5} style={{ margin: 0, fontWeight: 600, color: '#064E3B', fontSize: '16px' }}>
+                <Title level={5} style={{ margin: 0, fontWeight: 600, color: 'var(--color-primary)', fontSize: '16px' }}>
                     {currentTitle}
                 </Title>
               </div>
 
               {/* Right: Date & Window Controls */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                 <div style={{ color: '#059669', fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
+                 <div style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
                     {(() => {
                         const date = new Date();
                         const dateStr = formatDate(date, userSettings || undefined);
@@ -600,11 +600,11 @@ const AppInner: React.FC = () => {
 
 const App: React.FC = () => {
   return (
-    <ConfigProvider theme={themeConfig}>
+    <ThemeProvider>
       <AntdApp>
         <AppInner />
       </AntdApp>
-    </ConfigProvider>
+    </ThemeProvider>
   );
 };
 

@@ -46,14 +46,14 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         width: `calc(${width} - 8px)`,
                         marginLeft: 4,
                         height,
-                        background: task.status === 'completed' ? '#f9fafb' : '#fff',
-                        border: '1px solid #e5e7eb',
+                        background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                        border: '1px solid var(--color-border-light)',
                         borderLeft: `4px solid ${task.color || '#3b82f6'}`,
                         borderRadius: 4,
                         padding: '0 4px',
                         overflow: 'hidden',
                         fontSize: 13,
-                        boxShadow: (isHovered || snapshot.isDragging) ? '0 4px 6px rgba(0,0,0,0.1)' : '0 1px 2px rgba(0,0,0,0.05)',
+                        boxShadow: (isHovered || snapshot.isDragging) ? '0 4px 6px var(--color-shadow)' : '0 1px 2px var(--color-shadow)',
                         zIndex: (isHovered || snapshot.isDragging) ? 30 : 20,
                         cursor: snapshot.isDragging ? 'grabbing' : 'default',
                         boxSizing: 'border-box',
@@ -111,7 +111,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         <span 
                             style={{ 
                                 fontWeight: 500, 
-                                color: task.status === 'completed' ? '#9ca3af' : '#374151',
+                                color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                 textDecoration: task.status === 'completed' ? 'line-through' : 'none',
                                 fontSize: 12,
                                 whiteSpace: 'nowrap',
@@ -130,14 +130,14 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                             <div style={{ 
                                 display: 'flex', 
                                 gap: 2, 
-                                background: task.status === 'completed' ? '#f9fafb' : '#fff',
+                                background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
                                 paddingLeft: 4
                             }}>
                                 <Tooltip title="开始专注">
                                     <Button 
                                         type="text" 
                                         size="small" 
-                                        icon={<PlayCircleOutlined style={{ color: '#10b981' }} />} 
+                                        icon={<PlayCircleOutlined style={{ color: 'var(--color-primary)' }} />} 
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             onStartFocus?.(task);
@@ -149,7 +149,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                                     <Button 
                                         type="text" 
                                         size="small" 
-                                        icon={<EditOutlined style={{ color: '#10B981' }} />} 
+                                        icon={<EditOutlined style={{ color: 'var(--color-primary)' }} />} 
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             onClick?.();

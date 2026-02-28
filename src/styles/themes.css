@@ -1,0 +1,107 @@
+:root {
+  /* Default (Emerald) - Day Mode */
+  --color-primary: #10B981;
+  --color-primary-hover: #34D399;
+  --color-bg-layout: #F0FDF4;
+  --color-bg-sider: #064E3B;
+  --color-bg-container: #FFFFFF;
+  --color-bg-elevated: #FFFFFF;
+  --color-bg-spotlight: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  --color-bg-module: #FFFFFF; /* Daily Summary Modules */
+  --color-bg-header: linear-gradient(to right, #f8f9fa, #ffffff);
+  --color-bg-subtle: #f9fafb; /* Habit cards, Kanban columns */
+  --color-bg-item-hover: #f3f4f6;
+  --color-bg-weekend: #f0f9ff;
+  --color-bg-danger-subtle: #FEF2F2;
+  --color-text-main: #1F2937;
+  --color-text-secondary: #4B5563;
+  --color-text-tertiary: #9CA3AF;
+  --color-text-inverse: #FFFFFF;
+  --color-border: #E5E7EB;
+  --color-border-light: #f0f0f0;
+  --color-border-danger: #FECACA;
+  --color-item-hover: rgba(16, 185, 129, 0.1);
+  --color-window-btn: #047857;
+  --color-shadow: rgba(0, 0, 0, 0.05);
+}
+
+[data-theme='soil'] {
+  /* Deep Soil - Night Mode */
+  --color-primary: #34D399; /* Emerald 400 - Bright enough for dark bg */
+  --color-primary-hover: #10B981;
+  --color-bg-layout: #111827; /* Gray 900 */
+  --color-bg-sider: #000000; /* Pure Black for distinct sidebar */
+  --color-bg-container: #1F2937; /* Gray 800 */
+  --color-bg-elevated: #374151; /* Gray 700 */
+  --color-bg-spotlight: linear-gradient(135deg, #065F46 0%, #064E3B 100%); /* Darker Green Gradient */
+  --color-bg-module: #1F2937;
+  --color-bg-header: linear-gradient(to right, #374151, #1F2937);
+  --color-bg-subtle: #111827; /* Darker than container */
+  --color-bg-item-hover: #374151;
+  --color-bg-weekend: #1e293b;
+  --color-bg-danger-subtle: rgba(220, 38, 38, 0.1);
+  --color-text-main: #F3F4F6; /* Gray 100 */
+  --color-text-secondary: #D1D5DB; /* Gray 300 */
+  --color-text-tertiary: #6B7280; /* Gray 500 */
+  --color-text-inverse: #FFFFFF;
+  --color-border: #374151; /* Gray 700 */
+  --color-border-light: #374151;
+  --color-border-danger: rgba(220, 38, 38, 0.3);
+  --color-item-hover: rgba(52, 211, 153, 0.1);
+  --color-window-btn: #34D399;
+  --color-shadow: rgba(0, 0, 0, 0.3);
+}
+
+[data-theme='sunrise'] {
+  /* Sunrise - Morning Mode */
+  --color-primary: #F59E0B; /* Amber 500 */
+  --color-primary-hover: #FBBF24;
+  --color-bg-layout: #FFFBEB; /* Amber 50 */
+  --color-bg-sider: #78350F; /* Amber 900 */
+  --color-bg-container: #FFFFFF;
+  --color-bg-elevated: #FFFFFF;
+  --color-bg-spotlight: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+  --color-bg-module: #FFFFFF;
+  --color-bg-header: linear-gradient(to right, #fff7ed, #ffffff);
+  --color-bg-subtle: #fff7ed;
+  --color-bg-item-hover: #ffedd5;
+  --color-bg-weekend: #fffbeb;
+  --color-bg-danger-subtle: #FEF2F2;
+  --color-text-main: #451A03; /* Amber 950 */
+  --color-text-secondary: #92400E; /* Amber 800 */
+  --color-text-tertiary: #B45309;
+  --color-text-inverse: #FFFFFF;
+  --color-border: #FDE68A; /* Amber 200 */
+  --color-border-light: #FEF3C7;
+  --color-border-danger: #FECACA;
+  --color-item-hover: rgba(245, 158, 11, 0.1);
+  --color-window-btn: #B45309;
+  --color-shadow: rgba(245, 158, 11, 0.1);
+}
+
+[data-theme='sunset'] {
+  /* Sunset - Evening Mode */
+  --color-primary: #8B5CF6; /* Violet 500 */
+  --color-primary-hover: #A78BFA;
+  --color-bg-layout: #F5F3FF; /* Violet 50 */
+  --color-bg-sider: #4C1D95; /* Violet 900 */
+  --color-bg-container: #FFFFFF;
+  --color-bg-elevated: #FFFFFF;
+  --color-bg-spotlight: linear-gradient(135deg, #8B5CF6 0%, #7C3AED 100%);
+  --color-bg-module: #FFFFFF;
+  --color-bg-header: linear-gradient(to right, #f5f3ff, #ffffff);
+  --color-bg-subtle: #f5f3ff;
+  --color-bg-item-hover: #ede9fe;
+  --color-bg-weekend: #f3e8ff;
+  --color-bg-danger-subtle: #FEF2F2;
+  --color-text-main: #1F2937;
+  --color-text-secondary: #4B5563;
+  --color-text-tertiary: #6D28D9;
+  --color-text-inverse: #FFFFFF;
+  --color-border: #DDD6FE; /* Violet 200 */
+  --color-border-light: #EDE9FE;
+  --color-border-danger: #FECACA;
+  --color-item-hover: rgba(139, 92, 246, 0.1);
+  --color-window-btn: #6D28D9;
+  --color-shadow: rgba(139, 92, 246, 0.1);
+}

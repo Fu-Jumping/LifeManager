@@ -1570,9 +1570,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               />
           </div>
 
-          <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4 }}>
+          <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 4 }}>
               {noises.length === 0 ? (
-                  <div style={{ padding: 12, color: '#999', fontSize: 12 }}>暂无背景音</div>
+                  <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景音</div>
               ) : (
                   noises.map((item) => (
                       <div
@@ -1699,7 +1699,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     extra={
                         <Button type="text" icon={<MenuFoldOutlined />} onClick={toggleSidebar} />
                     }
-                    style={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 16, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', background: `rgba(255, 255, 255, ${cardOpacity / 100})` }}
+                    style={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 16, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: `color-mix(in srgb, var(--color-bg-container), transparent ${100 - cardOpacity}%)` }}
                     styles={{ body: { flex: 1, overflowY: 'auto', padding: '0 12px 12px 12px', display: 'flex', flexDirection: 'column' } }}
                   >
                       <Tabs 
@@ -1718,11 +1718,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         key={item.id}
                                         className="ant-list-item"
                                         style={{
-                                            background: item.status === 'completed' ? '#f0fdf4' : '#f9fafb',
+                                            background: item.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
                                             borderRadius: 12,
                                             marginBottom: 8,
                                             padding: '12px 16px',
-                                            border: item.status === 'completed' ? '1px solid #bbf7d0' : '1px solid #f0f0f0',
+                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid var(--color-border-light)',
                                             transition: 'all 0.2s',
                                             opacity: item.status === 'completed' ? 0.8 : 1,
                                             display: 'flex',
@@ -1735,7 +1735,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                 style={{
                                                     fontWeight: 500,
                                                     cursor: 'pointer',
-                                                    color: item.status === 'completed' ? '#9ca3af' : '#1890ff',
+                                                    color: item.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-primary)',
                                                     textDecoration: item.status === 'completed' ? 'line-through' : 'none',
                                                     overflow: 'hidden',
                                                     textOverflow: 'ellipsis',
@@ -1757,7 +1757,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                 <Button
                                                     type="text"
                                                     shape="circle"
-                                                    icon={<CheckCircleOutlined style={{ color: item.status === 'completed' ? '#10b981' : '#d1d5db', fontSize: 20 }} />}
+                                                    icon={<CheckCircleOutlined style={{ color: item.status === 'completed' ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 20 }} />}
                                                     onClick={(e) => handleTaskComplete(item, e)}
                                                 />
                                             </Tooltip>
@@ -1765,7 +1765,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                 <Button
                                                     type="text"
                                                     shape="circle"
-                                                    icon={<PlayCircleFilled style={{ color: '#10b981', fontSize: 20 }} />}
+                                                    icon={<PlayCircleFilled style={{ color: 'var(--color-primary)', fontSize: 20 }} />}
                                                     onClick={() => handleQuickStart(item)}
                                                 />
                                             </Tooltip>
@@ -1786,6 +1786,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                     icon={<PlusCircleOutlined />} 
                                     onClick={() => setIsManualModalVisible(true)}
                                     block
+                                    style={{
+                                        color: 'var(--color-text-secondary)',
+                                        borderColor: 'var(--color-border)'
+                                    }}
                                 >
                                     补录今日专注记录
                                 </Button>
@@ -1813,9 +1817,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                             style={{
                                                                 marginBottom: 12,
                                                                 padding: '10px 12px',
-                                                                background: isCompleted ? '#f0fdf4' : '#f9fafb',
+                                                                background: isCompleted ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
                                                                 borderRadius: 12,
-                                                                border: isCompleted ? '1px solid #bbf7d0' : '1px solid #f0f0f0',
+                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid var(--color-border-light)',
                                                                 borderLeft: `4px solid ${item.color || '#1677ff'}`,
                                                                 opacity: isCompleted ? 0.9 : 1
                                                             }}
@@ -1825,7 +1829,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     style={{
                                                                         fontWeight: 500,
                                                                         textDecoration: isCompleted ? 'line-through' : 'none',
-                                                                        color: isCompleted ? '#6b7280' : 'inherit',
+                                                                        color: isCompleted ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                                                         flex: 1,
                                                                         cursor: item.type === 'boolean' ? 'pointer' : 'default'
                                                                     }}
@@ -1880,7 +1884,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                                 type="text"
                                                                                 size="small"
                                                                                 shape="circle"
-                                                                                icon={<PlayCircleFilled style={{ color: '#10b981' }} />}
+                                                                                icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />}
                                                                                 onClick={() => handleQuickStartHabit(item)}
                                                                             />
                                                                         </Tooltip>
@@ -1911,20 +1915,20 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
             <Card 
                 variant="borderless"
                 style={{ 
-                    width: isFullScreen ? '100%' : '100%', 
-                    maxWidth: isFullScreen ? 'none' : 600,
-                    background: isFullScreen ? 'transparent' : `rgba(255, 255, 255, ${cardOpacity / 100})`,
-                    boxShadow: isFullScreen ? 'none' : '0 10px 40px rgba(0,0,0,0.05)',
-                    borderRadius: 24,
-                    textAlign: 'center',
-                    height: isFullScreen ? '100%' : 'auto',
-                    maxHeight: isFullScreen ? 'none' : '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'center',
-                    overflowY: isFullScreen ? 'visible' : 'hidden', // Hide scrollbar in non-fullscreen too
-                    color: isFullScreen ? '#fff' : 'inherit'
-                }}
+                        width: isFullScreen ? '100%' : '100%', 
+                        maxWidth: isFullScreen ? 'none' : 600,
+                        background: isFullScreen ? 'transparent' : `color-mix(in srgb, var(--color-bg-container), transparent ${100 - cardOpacity}%)`,
+                        boxShadow: isFullScreen ? 'none' : '0 10px 40px var(--color-shadow)',
+                        borderRadius: 24,
+                        textAlign: 'center',
+                        height: isFullScreen ? '100%' : 'auto',
+                        maxHeight: isFullScreen ? 'none' : '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'center',
+                        overflowY: isFullScreen ? 'visible' : 'hidden', // Hide scrollbar in non-fullscreen too
+                        color: isFullScreen ? '#fff' : 'var(--color-text-main)'
+                    }}
                 styles={{ body: { padding: isFullScreen ? 0 : 40, overflow: 'visible' } }}
             >
                 <Space orientation="vertical" align="center" size="large" style={{ width: '100%', position: 'relative' }}>
@@ -2026,8 +2030,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
                     {!isFullScreen && (
                         <div style={{ marginBottom: 20 }}>
-                            <Title level={3} style={{ marginBottom: 0 }}>
-                                <ClockCircleOutlined style={{ marginRight: 10, color: '#10b981' }} />
+                            <Title level={3} style={{ marginBottom: 0, color: 'var(--color-text-main)' }}>
+                                <ClockCircleOutlined style={{ marginRight: 10, color: 'var(--color-primary)' }} />
                                 专注时刻
                             </Title>
                             <Text type="secondary">保持专注，成就更好的自己</Text>
@@ -2057,7 +2061,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     {hasStarted && !isActive && (
                          <div style={{ 
                             padding: isFullScreen ? '10px 20px' : 0,
-                            color: isFullScreen ? '#fff' : '#059669',
+                            color: isFullScreen ? '#fff' : 'var(--color-primary)',
                             fontSize: isFullScreen ? '2vw' : '1.5rem',
                             fontWeight: 600
                         }}>
@@ -2070,10 +2074,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             display: 'flex', 
                             alignItems: 'center', 
                             gap: 10, 
-                            background: isFullScreen ? 'rgba(255,255,255,0.1)' : '#f9fafb', 
+                            background: isFullScreen ? 'rgba(255,255,255,0.1)' : 'var(--color-bg-subtle)', 
                             padding: '10px 20px', 
                             borderRadius: 12,
-                            color: isFullScreen ? '#fff' : 'inherit'
+                            color: isFullScreen ? '#fff' : 'var(--color-text-main)'
                         }}>
                             <span>设置时长(分): </span>
                             <InputNumber 
@@ -2082,7 +2086,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 value={customMinutes} 
                                 onChange={v => setCustomMinutes(v || 25)} 
                                 bordered={false}
-                                style={{ background: isFullScreen ? 'rgba(255,255,255,0.2)' : 'white', borderRadius: 6, width: 60, color: isFullScreen ? 'white' : 'inherit' }}
+                                style={{ background: isFullScreen ? 'rgba(255,255,255,0.2)' : 'var(--color-bg-container)', borderRadius: 6, width: 60, color: isFullScreen ? 'white' : 'var(--color-text-main)' }}
                             />
                         </div>
                     )}
@@ -2146,7 +2150,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 fontFamily: fontFamily,
                                 fontWeight: 600,
                                 lineHeight: 1.2,
-                                color: isFullScreen ? 'rgba(255,255,255,0.9)' : '#4f46e5',
+                                color: isFullScreen ? 'rgba(255,255,255,0.9)' : 'var(--color-primary)',
                                 opacity: 0.8,
                                 textShadow: isFullScreen ? '0 0 15px rgba(0,0,0,0.4)' : 'none',
                                 fontVariantNumeric: 'tabular-nums',
@@ -2164,7 +2168,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 fontFamily: fontFamily,
                                 fontWeight: 700,
                                 lineHeight: 1,
-                                color: isFullScreen ? '#fff' : '#4f46e5',
+                                color: isFullScreen ? '#fff' : 'var(--color-primary)',
                                 textShadow: isFullScreen ? '0 0 20px rgba(0,0,0,0.5)' : 'none',
                                 fontVariantNumeric: 'tabular-nums',
                                 transition: 'all 0.3s ease'
@@ -2178,7 +2182,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 fontFamily: fontFamily,
                                 fontWeight: 700,
                                 lineHeight: 1,
-                                color: isFullScreen ? '#fff' : '#4f46e5',
+                                color: isFullScreen ? '#fff' : 'var(--color-primary)',
                                 textShadow: isFullScreen ? '0 0 20px rgba(0,0,0,0.5)' : 'none',
                                 fontVariantNumeric: 'tabular-nums',
                                 transition: 'all 0.3s ease'
@@ -2192,7 +2196,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     {isActive && tag && (
                         <div style={{ 
                             fontSize: isFullScreen ? '3vw' : '1.5rem', 
-                            color: isFullScreen ? '#fff' : '#4f46e5',
+                            color: isFullScreen ? '#fff' : 'var(--color-primary)',
                             fontWeight: 600,
                             marginBottom: 20,
                             textShadow: isFullScreen ? '0 0 10px rgba(0,0,0,0.5)' : 'none'
@@ -2212,8 +2216,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 height: 80, 
                                 fontSize: 32, 
                                 boxShadow: (!hasStarted || isActive) ? '0 10px 20px rgba(16, 185, 129, 0.3)' : 'none',
-                                background: (!hasStarted || isActive) ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : '#f3f4f6',
-                                color: (!hasStarted || isActive) ? '#fff' : '#4b5563',
+                                background: (!hasStarted || isActive) ? 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%)' : 'var(--color-bg-subtle)',
+                                color: (!hasStarted || isActive) ? '#fff' : 'var(--color-text-tertiary)',
                                 border: 'none',
                                 opacity: (!focusType) ? 0.5 : 1,
                                 cursor: (!focusType) ? 'not-allowed' : 'pointer'
@@ -2240,8 +2244,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 width: 80, 
                                     height: 80, 
                                     fontSize: 32,
-                                    background: hasStarted ? '#fee2e2' : '#f3f4f6',
-                                    color: hasStarted ? '#ef4444' : '#d1d5db',
+                                    background: hasStarted ? '#fee2e2' : 'var(--color-bg-subtle)',
+                                    color: hasStarted ? '#ef4444' : 'var(--color-text-tertiary)',
                                     border: 'none',
                                     cursor: hasStarted ? 'pointer' : 'not-allowed',
                                     opacity: hasStarted ? 1 : 0.5
@@ -2260,8 +2264,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         width: 80, 
                                         height: 80, 
                                         fontSize: 32,
-                                        background: isFullScreen ? 'rgba(255,255,255,0.2)' : '#f3f4f6',
-                                        color: isFullScreen ? '#fff' : '#4b5563',
+                                        background: isFullScreen ? 'rgba(255,255,255,0.2)' : 'var(--color-bg-subtle)',
+                                        color: isFullScreen ? '#fff' : 'var(--color-text-secondary)',
                                         border: 'none',
                                         cursor: 'pointer'
                                     }}

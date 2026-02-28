@@ -189,10 +189,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                             {fields.map(({ key, name, ...restField }) => (
                                 <div key={key} style={{ 
-                                    background: '#f9fafb', 
+                                    background: 'var(--color-bg-subtle)', 
                                     padding: 16, 
                                     borderRadius: 8, 
-                                    border: '1px solid #f0f0f0',
+                                    border: '1px solid var(--color-border-light)',
                                     position: 'relative' 
                                 }}>
                                     <Space style={{ display: 'flex', marginBottom: 8 }} align="start">

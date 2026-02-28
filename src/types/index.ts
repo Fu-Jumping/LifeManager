@@ -210,7 +210,7 @@ export interface AppSettings {
   general: {
     username: string;
     avatar?: string;
-    theme: 'light' | 'dark' | 'system';
+    theme: 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'auto' | 'light' | 'dark' | 'system'; // Expanded
     signature?: string;
     greetings?: {
       morning?: string;

@@ -117,11 +117,11 @@ const DataSettings: React.FC = () => {
             </Paragraph>
             
             <Space orientation="vertical" style={{ width: '100%' }} size="large">
-                <div style={{ background: '#F9FAFB', padding: 16, borderRadius: 8, border: '1px solid #E5E7EB' }}>
+                <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 8, border: '1px solid var(--color-border)' }}>
                     <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
                         <div>
-                            <div style={{ fontWeight: 500 }}>导出数据</div>
-                            <div style={{ fontSize: 12, color: '#6B7280' }}>下载当前所有数据的备份文件</div>
+                            <div style={{ fontWeight: 500, color: 'var(--color-text-main)' }}>导出数据</div>
+                            <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>下载当前所有数据的备份文件</div>
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
                             <Select value={exportFormat} onChange={setExportFormat} style={{ width: 100 }} disabled>
@@ -136,11 +136,11 @@ const DataSettings: React.FC = () => {
                     </Space>
                 </div>
 
-                <div style={{ background: '#F9FAFB', padding: 16, borderRadius: 8, border: '1px solid #E5E7EB' }}>
+                <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 8, border: '1px solid var(--color-border)' }}>
                     <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
                         <div>
-                            <div style={{ fontWeight: 500 }}>导入数据</div>
-                            <div style={{ fontSize: 12, color: '#6B7280' }}>从备份文件恢复数据 (将覆盖现有数据)</div>
+                            <div style={{ fontWeight: 500, color: 'var(--color-text-main)' }}>导入数据</div>
+                            <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>从备份文件恢复数据 (将覆盖现有数据)</div>
                         </div>
                         <Upload beforeUpload={handleImport} showUploadList={false} accept=".json">
                             <Button icon={<UploadOutlined />}>
@@ -152,7 +152,7 @@ const DataSettings: React.FC = () => {
 
                 <Divider />
                 
-                <div style={{ background: '#FEF2F2', padding: 16, borderRadius: 8, border: '1px solid #FECACA' }}>
+                <div style={{ background: 'var(--color-bg-danger-subtle)', padding: 16, borderRadius: 8, border: '1px solid var(--color-border-danger)' }}>
                     <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
                         <div>
                             <div style={{ fontWeight: 500, color: '#DC2626' }}>危险区域</div>

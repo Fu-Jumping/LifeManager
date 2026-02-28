@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import BlockEditor from './BlockEditor/BlockEditor';
 
 interface MarkdownEditorProps {
@@ -22,6 +22,21 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   // Note: 'live' and 'edit' both mean editable in our WYSIWYG editor
   const readOnly = preview === 'preview';
   const containerRef = useRef<HTMLDivElement>(null);
+  const [colorMode, setColorMode] = useState<'light' | 'dark'>('light');
+
+  useEffect(() => {
+    const updateTheme = () => {
+      const theme = document.documentElement.getAttribute('data-theme');
+      setColorMode(theme === 'soil' ? 'dark' : 'light');
+    };
+
+    updateTheme(); // Initial check
+
+    const observer = new MutationObserver(updateTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    return () => observer.disconnect();
+  }, []);
 
   const handleChange = (newValue: string) => {
     onChange(newValue);
@@ -62,7 +77,7 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     <div 
       ref={containerRef}
       className="markdown-editor-container" 
-      data-color-mode="light"
+      data-color-mode={colorMode}
       style={containerStyle}
       onMouseDownCapture={handleMouseDownCapture}
     >

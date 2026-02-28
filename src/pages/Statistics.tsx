@@ -65,10 +65,13 @@ const Statistics: React.FC = () => {
   const handleExport = async () => {
       if (!exportRef.current) return;
       try {
+          // Get current theme color from body
+          const bgColor = getComputedStyle(document.body).getPropertyValue('--color-bg-layout').trim() || '#F0FDF4';
+          
           const canvas = await html2canvas(exportRef.current, {
               useCORS: true,
               scale: 2,
-              backgroundColor: '#F0FDF4' // Match page background
+              backgroundColor: bgColor
           });
           const url = canvas.toDataURL('image/png');
           const link = document.createElement('a');
@@ -211,9 +214,10 @@ const Statistics: React.FC = () => {
 
   const cardStyle = {
     borderRadius: 16,
-    boxShadow: '0 4px 15px rgba(0,0,0,0.03)',
+    boxShadow: '0 4px 15px var(--color-shadow)',
     border: 'none',
-    height: '100%'
+    height: '100%',
+    background: 'var(--color-bg-container)'
   };
 
   return (
@@ -300,29 +304,29 @@ const Statistics: React.FC = () => {
             <Col xs={24} sm={12} lg={6}>
               <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
                 <Statistic 
-                    title={<span style={{ color: '#6b7280' }}>区间专注时长</span>}
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>区间专注时长</span>}
                     value={totalFocusTimeInRange} 
                     suffix="分钟"
-                    styles={{ content: { color: '#10B981', fontWeight: 700 } }}
-                    prefix={<ClockCircleOutlined style={{ marginRight: 8, color: '#10B981' }} />}
+                    styles={{ content: { color: 'var(--color-primary)', fontWeight: 700 } }}
+                    prefix={<ClockCircleOutlined style={{ marginRight: 8, color: 'var(--color-primary)' }} />}
                 />
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
               <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
                 <Statistic 
-                    title={<span style={{ color: '#6b7280' }}>已完成任务</span>}
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>已完成任务</span>}
                     value={taskStats.completed}
                     suffix={`/ ${taskStats.total}`} 
-                    styles={{ content: { color: '#10b981', fontWeight: 700 } }}
-                    prefix={<CheckCircleOutlined style={{ marginRight: 8, color: '#10b981' }} />}
+                    styles={{ content: { color: 'var(--color-primary)', fontWeight: 700 } }}
+                    prefix={<CheckCircleOutlined style={{ marginRight: 8, color: 'var(--color-primary)' }} />}
                 />
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
               <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
                  <Statistic 
-                    title={<span style={{ color: '#6b7280' }}>平均习惯打卡率</span>}
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>平均习惯打卡率</span>}
                     value={habitData.length > 0 ? Math.round(habitData.reduce((acc, cur) => acc + cur.rate, 0) / habitData.length) : 0} 
                     suffix="%"
                     styles={{ content: { color: '#f59e0b', fontWeight: 700 } }}
@@ -333,11 +337,11 @@ const Statistics: React.FC = () => {
             <Col xs={24} sm={12} lg={6}>
               <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
                  <Statistic 
-                    title={<span style={{ color: '#6b7280' }}>日均专注</span>}
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>日均专注</span>}
                     value={datesInView.length > 0 ? Math.round(totalFocusTimeInRange / datesInView.length) : 0} 
                     suffix="分钟"
-                    styles={{ content: { color: '#10B981', fontWeight: 700 } }}
-                    prefix={<RiseOutlined style={{ marginRight: 8, color: '#10B981' }} />}
+                    styles={{ content: { color: 'var(--color-primary)', fontWeight: 700 } }}
+                    prefix={<RiseOutlined style={{ marginRight: 8, color: 'var(--color-primary)' }} />}
                 />
               </Card>
             </Col>
@@ -423,15 +427,15 @@ const Statistics: React.FC = () => {
                       >
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart data={focusData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
-                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-                              <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
-                              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
+                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border-light)" />
+                              <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                              <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
                               <Tooltip 
-                                  contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
-                                  cursor={{ fill: '#f3f4f6' }}
+                                  contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: 'var(--color-bg-elevated)', color: 'var(--color-text-main)' }}
+                                  cursor={{ fill: 'var(--color-bg-item-hover)' }}
                               />
                               <Legend iconType="circle" />
-                              <Bar dataKey="minutes" name="专注时长(分)" fill="#10B981" radius={[4, 4, 0, 0]} barSize={30} />
+                              <Bar dataKey="minutes" name="专注时长(分)" fill="var(--color-primary)" radius={[4, 4, 0, 0]} barSize={30} />
                           </BarChart>
                         </ResponsiveContainer>
                       </Card>
@@ -447,16 +451,16 @@ const Statistics: React.FC = () => {
                           <AreaChart data={habitData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
                             <defs>
                               <linearGradient id="colorRate" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
-                                <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                                <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.2}/>
+                                <stop offset="95%" stopColor="var(--color-primary)" stopOpacity={0}/>
                               </linearGradient>
                             </defs>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-                            <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
-                            <YAxis axisLine={false} tickLine={false} tick={{ fill: '#9ca3af' }} />
-                            <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border-light)" />
+                            <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                            <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                            <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: 'var(--color-bg-elevated)', color: 'var(--color-text-main)' }} />
                             <Legend iconType="circle" />
-                            <Area type="monotone" dataKey="rate" name="完成率(%)" stroke="#10b981" fillOpacity={1} fill="url(#colorRate)" strokeWidth={3} />
+                            <Area type="monotone" dataKey="rate" name="完成率(%)" stroke="var(--color-primary)" fillOpacity={1} fill="url(#colorRate)" strokeWidth={3} />
                           </AreaChart>
                         </ResponsiveContainer>
                       </Card>

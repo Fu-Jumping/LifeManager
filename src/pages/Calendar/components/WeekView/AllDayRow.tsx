@@ -14,18 +14,18 @@ interface AllDayRowProps {
 
 const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick }) => {
     return (
-        <div style={{ display: 'flex', borderBottom: '1px solid #e5e7eb', minHeight: 60 }}>
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border-light)', minHeight: 60 }}>
             {/* Label Column */}
             <div style={{ 
                 width: 60, 
-                borderRight: '1px solid #f0f0f0', 
+                borderRight: '1px solid var(--color-border-light)', 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center', 
-                background: '#fafafa',
+                background: 'var(--color-bg-subtle)',
                 flexShrink: 0
             }}>
-                <span style={{ fontSize: 12, color: '#9ca3af' }}>全天</span>
+                <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>全天</span>
             </div>
             
             {/* Days Columns */}
@@ -57,7 +57,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                 <div 
                                     ref={provided.innerRef}
                                     {...provided.droppableProps}
-                                    style={{ flex: 1, borderRight: '1px solid #f0f0f0', padding: 4, minWidth: 0 }}
+                                    style={{ flex: 1, borderRight: '1px solid var(--color-border-light)', padding: 4, minWidth: 0 }}
                                 >
                                     {dayTasks.map((task, index) => (
                                         <Draggable key={task.id} draggableId={task.id} index={index}>
@@ -68,7 +68,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                                     {...provided.dragHandleProps}
                                                     onClick={() => onTaskClick?.(task)}
                                                     style={{
-                                                        background: task.status === 'completed' ? '#f3f4f6' : '#ecfdf5',
+                                                        background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
                                                         fontSize: 11,
                                                         padding: '2px 4px',
                                                         marginBottom: 2,
@@ -91,7 +91,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                                     />
                                                     <span style={{ 
                                                         textDecoration: task.status === 'completed' ? 'line-through' : 'none',
-                                                        color: task.status === 'completed' ? '#9ca3af' : '#1f2937',
+                                                        color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                                         whiteSpace: 'nowrap',
                                                         overflow: 'hidden',
                                                         textOverflow: 'ellipsis'

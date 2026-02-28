@@ -123,7 +123,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                 ref={provided.innerRef}
                 {...provided.droppableProps}
                 style={{
-                  background: snapshot.isDraggingOver ? '#f3f4f6' : '#f9fafb',
+                  background: snapshot.isDraggingOver ? 'var(--color-bg-item-hover)' : 'var(--color-bg-subtle)',
                   padding: 16,
                   width: 320,
                   minWidth: 320,
@@ -131,11 +131,11 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                   display: 'flex',
                   flexDirection: 'column',
                   height: '100%',
-                  border: '1px solid #e5e7eb'
+                  border: '1px solid var(--color-border)'
                 }}
               >
                 <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 600, fontSize: 16, color: '#374151' }}>{col.title}</span>
+                    <span style={{ fontWeight: 600, fontSize: 16, color: 'var(--color-text-main)' }}>{col.title}</span>
                     <Tag color={col.color} style={{ borderRadius: 10, margin: 0 }}>{tasksByGroup[col.id]?.length || 0}</Tag>
                 </div>
                 
@@ -157,11 +157,12 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                             size="small"
                             variant="borderless"
                             style={{
-                                boxShadow: snapshot.isDragging ? '0 10px 25px rgba(0,0,0,0.1)' : '0 2px 5px rgba(0,0,0,0.02)',
+                                boxShadow: snapshot.isDragging ? '0 10px 25px var(--color-shadow)' : '0 2px 5px var(--color-shadow)',
                                 borderRadius: 12,
                                 transition: 'all 0.2s',
                                 cursor: 'grab',
-                                borderLeft: task.color ? `4px solid ${task.color}` : 'none'
+                                borderLeft: task.color ? `4px solid ${task.color}` : 'none',
+                                background: 'var(--color-bg-container)'
                             }}
                             styles={{ body: { padding: 16 } }}
                             onClick={() => onView(task)}
@@ -182,7 +183,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                     <Button
                                         type="text"
                                         size="small"
-                                        icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : '#d9d9d9' }} />}
+                                        icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
                                         onClick={async (e) => { 
                                             e.stopPropagation(); 
                                             const newStatus = task.status === 'completed' ? 'todo' : 'completed';
@@ -193,14 +194,14 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                                 window.location.reload();
                                             }
                                         }}
-                                        style={{ color: '#9ca3af', marginLeft: 'auto', marginRight: 4 }}
+                                        style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto', marginRight: 4 }}
                                     />
                                     <Button
                                         type="text"
                                         size="small"
                                         icon={<EditOutlined />}
                                         onClick={(e) => { e.stopPropagation(); onEdit(task); }}
-                                        style={{ color: '#9ca3af', marginLeft: 'auto' }}
+                                        style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto' }}
                                     />
                                     {onDelete && (
                                         <Popconfirm
@@ -221,8 +222,8 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                         </Popconfirm>
                                     )}
                                 </div>
-                                <div style={{ fontWeight: 500, fontSize: 15, marginBottom: 12, color: '#1f2937' }}>{task.title}</div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#6b7280' }}>
+                                <div style={{ fontWeight: 500, fontSize: 15, marginBottom: 12, color: 'var(--color-text-main)' }}>{task.title}</div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--color-text-secondary)' }}>
                                     <Space size={4}>
                                     </Space>
                                     {task.isDailyPlan && (
@@ -340,8 +341,8 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                         <div style={{ 
                             width: 200, 
                             flexShrink: 0, 
-                            borderRight: '1px solid #e5e7eb', 
-                            background: '#fff',
+                            borderRight: '1px solid var(--color-border-light)', 
+                            background: 'var(--color-bg-container)',
                             position: 'sticky',
                             left: 0,
                             zIndex: 2,
@@ -354,16 +355,16 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                 <div key={d.format('YYYY-MM-DD')} style={{
                                     width: cellWidth,
                                     flexShrink: 0,
-                                    borderRight: '1px solid #e5e7eb',
-                                    background: isToday ? 'rgba(255, 251, 230, 0.5)' : (isWeekend ? '#f0f9ff' : 'transparent')
+                                    borderRight: '1px solid var(--color-border-light)',
+                                    background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'transparent')
                                 }} />
                             );
                         })}
                     </div>
 
                     {/* Header */}
-                    <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid #e5e7eb', position: 'sticky', top: 0, background: '#fff', zIndex: 10 }}>
-                        <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid #e5e7eb', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: '#fff' }}>任务</div>
+                    <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
+                        <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>任务</div>
                         {allDates.map(d => {
                             const isWeekend = d.day() === 0 || d.day() === 6;
                             const isFirstDay = d.date() === 1;
@@ -373,17 +374,17 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                     width: cellWidth, 
                                     flexShrink: 0, 
                                     textAlign: 'center', 
-                                    borderRight: isFirstDay ? '2px solid #10b981' : '1px solid #e5e7eb', 
+                                    borderRight: isFirstDay ? '2px solid var(--color-primary)' : '1px solid var(--color-border-light)', 
                                     fontSize: 12,
-                                    background: isToday ? '#fffbe6' : (isWeekend ? '#ecfdf5' : '#fff'),
+                                    background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'var(--color-bg-container)'),
                                     display: 'flex',
                                     flexDirection: 'column',
                                     justifyContent: 'center',
                                     position: 'relative'
                                 }}>
-                                    {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: '#10b981' }} />}
-                                    <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? '#faad14' : (isWeekend ? '#10b981' : (isFirstDay ? '#10b981' : 'inherit')) }}>{d.format('DD')}</div>
-                                    <div style={{ color: isWeekend ? '#10b981' : '#999', fontSize: 10 }}>{['周日','周一','周二','周三','周四','周五','周六'][d.day()]}</div>
+                                    {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: 'var(--color-primary)' }} />}
+                                    <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? 'var(--color-primary)' : (isWeekend ? 'var(--color-primary)' : (isFirstDay ? 'var(--color-primary)' : 'var(--color-text-main)')) }}>{d.format('DD')}</div>
+                                    <div style={{ color: isWeekend ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 10 }}>{['周日','周一','周二','周三','周四','周五','周六'][d.day()]}</div>
                                 </div>
                             );
                         })}
@@ -415,12 +416,12 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                             const width = durationDays * cellWidth;
                             
                             return (
-                                <div key={task.id} style={{ display: 'flex', height: rowHeight, borderBottom: '1px solid #e5e7eb', alignItems: 'center', position: 'relative' }}>
+                                <div key={task.id} style={{ display: 'flex', height: rowHeight, borderBottom: '1px solid var(--color-border-light)', alignItems: 'center', position: 'relative' }}>
                                     <div style={{ 
                                         width: 200, 
                                         flexShrink: 0, 
                                         padding: '0 16px', 
-                                        borderRight: '1px solid #e5e7eb', 
+                                        borderRight: '1px solid var(--color-border-light)', 
                                         overflow: 'hidden', 
                                         textOverflow: 'ellipsis', 
                                         whiteSpace: 'nowrap',
@@ -429,14 +430,14 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                         justifyContent: 'space-between',
                                         position: 'sticky',
                                         left: 0,
-                                        background: '#fff',
+                                        background: 'var(--color-bg-container)',
                                         zIndex: 15,
                                         height: '100%'
                                     }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden', flex: 1 }}>
                                             {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
                                             <span 
-                                                style={{ cursor: 'pointer', color: task.status === 'completed' ? '#999' : '#333', textDecoration: task.status === 'completed' ? 'line-through' : 'none' }}
+                                                style={{ cursor: 'pointer', color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)', textDecoration: task.status === 'completed' ? 'line-through' : 'none' }}
                                                 onClick={() => onView(task)}
                                                 title={task.title}
                                             >
@@ -447,7 +448,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                             <Button 
                                                 type="text" 
                                                 size="small" 
-                                                icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : '#d9d9d9' }} />} 
+                                                icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />} 
                                                 onClick={async (e) => {
                                                     e.stopPropagation();
                                                     const newStatus = task.status === 'completed' ? 'todo' : 'completed';
@@ -457,7 +458,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                                         await updateDB('tasks', tasks.map(t => t.id === task.id ? { ...t, status: newStatus } : t));
                                                     }
                                                 }}
-                                                style={{ color: '#9ca3af' }}
+                                                style={{ color: 'var(--color-text-secondary)' }}
                                             />
                                             {onDelete && (
                                                 <Popconfirm
@@ -988,7 +989,7 @@ const TaskManager: React.FC = () => {
                             );
                         }
                         return (
-                            <div style={{ padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #f0f0f0' }}>
+                            <div style={{ padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border-light)' }}>
                                 <Space>
                                     <Select
                                         size="middle"

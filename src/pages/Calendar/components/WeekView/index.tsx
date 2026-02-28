@@ -347,19 +347,19 @@ const WeekView: React.FC<WeekViewProps> = ({
         <DragDropContext onDragEnd={onDragEnd}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
                  {/* Header Row (Days) */}
-                 <div style={{ display: 'flex', paddingLeft: 60, borderBottom: '1px solid #f0f0f0', background: '#fff' }}>
+                 <div style={{ display: 'flex', paddingLeft: 60, borderBottom: '1px solid var(--color-border-light)', background: 'var(--color-bg-container)' }}>
                      {weekDays.map((d, i) => (
                          <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: '1px solid transparent' }}>
-                             <div style={{ fontSize: 12, color: '#999' }}>{d.format('ddd')}</div>
+                             <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{d.format('ddd')}</div>
                              <div style={{ 
                                  fontSize: 18, 
                                 fontWeight: d.isSame(dayjs(), 'day') ? 600 : 400,
-                                color: d.isSame(dayjs(), 'day') ? '#10B981' : '#111827',
+                                color: d.isSame(dayjs(), 'day') ? 'var(--color-primary)' : 'var(--color-text-main)',
                                 width: 32,
                                 height: 32,
                                 lineHeight: '32px',
                                 borderRadius: '50%',
-                                background: d.isSame(dayjs(), 'day') ? '#d1fae5' : 'transparent',
+                                background: d.isSame(dayjs(), 'day') ? 'var(--color-item-hover)' : 'transparent',
                                 margin: '0 auto'
                              }}>
                                  {d.format('D')}

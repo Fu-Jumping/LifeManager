@@ -39,8 +39,8 @@ const TimeGrid: React.FC<TimeGridProps> = ({
             <div style={{ 
                 width: TIME_COLUMN_WIDTH, 
                 flexShrink: 0, 
-                borderRight: '1px solid #f0f0f0',
-                background: '#fafafa',
+                borderRight: '1px solid var(--color-border-light)',
+                background: 'var(--color-bg-subtle)',
                 position: 'sticky',
                 left: 0,
                 zIndex: 10
@@ -50,7 +50,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                         key={hour} 
                         style={{ 
                             height: HOUR_HEIGHT, 
-                            borderBottom: '1px solid #f0f0f0',
+                            borderBottom: '1px solid var(--color-border-light)',
                             position: 'relative',
                             textAlign: 'right',
                             paddingRight: 8,
@@ -73,7 +73,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                             key={`line-${hour}`} 
                             style={{ 
                                 height: HOUR_HEIGHT, 
-                                borderBottom: '1px solid #f0f0f0',
+                                borderBottom: '1px solid var(--color-border-light)',
                                 boxSizing: 'border-box'
                             }} 
                         />
@@ -98,9 +98,9 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                             key={dayIndex}
                             style={{ 
                                 flex: 1, 
-                                borderRight: '1px solid #f0f0f0',
+                                borderRight: '1px solid var(--color-border-light)',
                                 position: 'relative',
-                                background: isToday ? 'rgba(99, 102, 241, 0.04)' : 'transparent',
+                                background: isToday ? 'var(--color-item-hover)' : 'transparent',
                                 zIndex: 1
                             }}
                         >
@@ -118,7 +118,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                                                     height: HOUR_HEIGHT / 2, // 30px
                                                     width: '100%',
                                                     background: snapshot.isDraggingOver 
-                                                        ? 'rgba(99, 102, 241, 0.2)' 
+                                                        ? 'var(--color-item-hover)' 
                                                         : 'transparent',
                                                     transition: 'background 0.2s',
                                                 }}

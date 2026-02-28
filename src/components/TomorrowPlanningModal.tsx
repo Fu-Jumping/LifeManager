@@ -201,9 +201,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             <div style={{ display: 'flex', height: '100%' }}>
                 {/* Left Column: Task Pool */}
                 {showTaskPool && (
-                    <div style={{ flex: 1, borderRight: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', background: '#f9fafb' }}>
-                        <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontWeight: 600 }}>任务池 ({poolTasks.length})</span>
+                    <div style={{ flex: 1, borderRight: '1px solid var(--color-border-light)', display: 'flex', flexDirection: 'column', background: 'var(--color-bg-subtle)' }}>
+                        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--color-border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>任务池 ({poolTasks.length})</span>
                             <Button type="text" size="small" onClick={() => setShowTaskPool(false)}>收起</Button>
                         </div>
                         <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
@@ -230,13 +230,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                                         style={{ 
                                                             marginBottom: 8, 
                                                             cursor: 'grab',
-                                                            boxShadow: snapshot.isDragging ? '0 8px 24px rgba(0,0,0,0.15)' : '0 1px 2px rgba(0,0,0,0.05)',
+                                                            boxShadow: snapshot.isDragging ? '0 8px 24px var(--color-shadow)' : '0 1px 2px var(--color-shadow)',
                                                             opacity: snapshot.isDragging ? 0.9 : 1,
-                                                            transform: snapshot.isDragging ? provided.draggableProps.style?.transform : 'none'
+                                                            transform: snapshot.isDragging ? provided.draggableProps.style?.transform : 'none',
+                                                            background: 'var(--color-bg-container)'
                                                         }}
                                                     >
                                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                            <span>{task.title}</span>
+                                                            <span style={{ color: 'var(--color-text-main)' }}>{task.title}</span>
                                                             <Button 
                                                                 type="text" 
                                                                 size="small" 
@@ -258,9 +259,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 )}
 
                 {/* Right Column: Tomorrow Plan */}
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#fff' }}>
-                    <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontWeight: 600, color: '#10B981' }}>明日计划 ({tomorrowTasks.length})</span>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--color-bg-container)' }}>
+                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--color-border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--color-primary)' }}>明日计划 ({tomorrowTasks.length})</span>
                         {!showTaskPool && (
                             <Button icon={<UnorderedListOutlined />} onClick={() => setShowTaskPool(true)}>
                                 打开任务池
@@ -268,7 +269,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                         )}
                     </div>
                     
-                    <div style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--color-border-light)' }}>
                         <Button type="primary" icon={<PlusOutlined />} block onClick={() => setIsAddTaskModalVisible(true)}>添加新任务</Button>
                     </div>
 
@@ -280,7 +281,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                     {...provided.droppableProps} 
                                     style={{ 
                                         minHeight: '100%',
-                                        background: snapshot.isDraggingOver ? 'rgba(16, 185, 129, 0.05)' : 'transparent',
+                                        background: snapshot.isDraggingOver ? 'var(--color-item-hover)' : 'transparent',
                                         transition: 'background 0.2s',
                                         borderRadius: 8
                                     }}
@@ -297,17 +298,18 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                                         marginBottom: 8, 
                                                         cursor: 'grab',
                                                         borderLeft: '3px solid #6366f1',
-                                                        boxShadow: snapshot.isDragging ? '0 8px 24px rgba(0,0,0,0.15)' : '0 1px 2px rgba(0,0,0,0.05)',
-                                                        opacity: snapshot.isDragging ? 0.9 : 1
+                                                        boxShadow: snapshot.isDragging ? '0 8px 24px var(--color-shadow)' : '0 1px 2px var(--color-shadow)',
+                                                        opacity: snapshot.isDragging ? 0.9 : 1,
+                                                        background: 'var(--color-bg-container)'
                                                     }}
                                                 >
                                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                            <DragOutlined style={{ color: '#d1d5db' }} />
+                                                            <DragOutlined style={{ color: 'var(--color-text-tertiary)' }} />
                                                             <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                                <span>{task.title}</span>
+                                                                <span style={{ color: 'var(--color-text-main)' }}>{task.title}</span>
                                                                 {(task.startTime || task.endTime) && (
-                                                                    <span style={{ fontSize: 10, color: '#9ca3af' }}>
+                                                                    <span style={{ fontSize: 10, color: 'var(--color-text-secondary)' }}>
                                                                         {task.startTime || '?'} - {task.endTime || '?'}
                                                                     </span>
                                                                 )}
@@ -327,7 +329,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                     ))}
                                     {provided.placeholder}
                                     {tomorrowTasks.length === 0 && (
-                                        <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af' }}>
+                                        <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--color-text-tertiary)' }}>
                                             <p>明日暂无计划</p>
                                             <p style={{ fontSize: 12 }}>从任务池拖拽或直接添加</p>
                                         </div>
@@ -351,7 +353,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             }}
         >
             <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: '#10B981' }}>
-                <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+                <div style={{ display: 'flex', gap: 16 }}>
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />
                     </Form.Item>
@@ -361,7 +363,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                 <Option key={color} value={color}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <div style={{ width: 16, height: 16, borderRadius: 4, background: color }} />
-                                        {name}
+                                        <span style={{ color: 'var(--color-text-main)' }}>{name}</span>
                                     </div>
                                 </Option>
                             ))}
@@ -371,7 +373,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 <Form.Item name="status" label="任务状态" rules={[{ required: true, message: '请选择任务状态' }]}>
                     <Select>
                         {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
-                            <Option key={key} value={key}>{emoji} {label}</Option>
+                            <Option key={key} value={key}>
+                                <span style={{ color: 'var(--color-text-main)' }}>{emoji} {label}</span>
+                            </Option>
                         ))}
                     </Select>
                 </Form.Item>

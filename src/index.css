@@ -1,10 +1,14 @@
+@import './styles/themes.css';
+
 body {
   margin: 0;
   padding: 0;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: 'Nunito', 'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f3f4f6;
+  background-color: var(--color-bg-layout);
+  color: var(--color-text-main);
+  transition: background-color 0.3s ease, color 0.3s ease;
   height: 100vh;
   overflow: hidden;
 }
@@ -50,12 +54,23 @@ body {
   border: none !important;
   box-shadow: none !important;
   background-color: transparent !important;
+  color: var(--color-text-main) !important;
 }
 
 .w-md-editor-toolbar {
   background-color: transparent !important;
-  border-bottom: 1px solid #f0f0f0 !important;
+  border-bottom: 1px solid var(--color-border-light) !important;
   padding: 4px 10px !important;
+  color: var(--color-text-secondary) !important;
+}
+
+.w-md-editor-toolbar li > button {
+  color: var(--color-text-secondary) !important;
+}
+
+.w-md-editor-toolbar li > button:hover {
+  background-color: var(--color-item-hover) !important;
+  color: var(--color-text-main) !important;
 }
 
 .w-md-editor-content {
@@ -64,15 +79,33 @@ body {
 
 .wmde-markdown {
   background-color: transparent !important;
-  font-family: 'Inter', sans-serif !important;
-  color: #374151 !important;
+  font-family: 'Nunito', sans-serif !important;
+  color: var(--color-text-main) !important;
+}
+
+/* Fix for dark mode text in editor */
+[data-theme='soil'] .wmde-markdown,
+[data-theme='soil'] .w-md-editor-text-input {
+  color: #F3F4F6 !important;
+  caret-color: #F3F4F6;
+}
+
+/* Scrollbar adaptation */
+::-webkit-scrollbar-thumb {
+  background: var(--color-text-tertiary);
+  border-radius: 3px;
+  opacity: 0.5;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-secondary);
 }
 
 /* Loading Spinner */
 .loader {
-  border: 3px solid #f3f3f3;
+  border: 3px solid var(--color-bg-layout);
   border-radius: 50%;
-  border-top: 3px solid #6366f1;
+  border-top: 3px solid var(--color-primary);
   width: 24px;
   height: 24px;
   -webkit-animation: spin 1s linear infinite; /* Safari */
@@ -92,7 +125,7 @@ body {
 
 /* Window Control Buttons */
 .window-control-btn:hover {
-  background-color: rgba(16, 185, 129, 0.2) !important; /* emerald-500 with opacity */
+  background-color: var(--color-item-hover) !important;
 }
 
 .window-control-close:hover {
@@ -112,7 +145,7 @@ body {
 }
 
 .sidebar-item.active {
-  background-color: #10B981 !important;
+  background-color: var(--color-primary) !important;
   color: white !important;
 }
 

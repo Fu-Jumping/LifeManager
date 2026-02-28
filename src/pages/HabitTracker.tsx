@@ -226,7 +226,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 <Card 
                     key={habit.id}
                     hoverable
-                    style={{ marginBottom: 16, borderRadius: 12, borderLeft: `6px solid ${habit.color || '#10B981'}` }}
+                    style={{ marginBottom: 16, borderRadius: 12, borderLeft: `6px solid ${habit.color || 'var(--color-primary)'}`, background: 'var(--color-bg-subtle)' }}
                     styles={{ body: { padding: '16px 24px' } }}
                 >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -238,11 +238,11 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                     width: 32, 
                                     height: 32, 
                                     borderRadius: '50%', 
-                                    border: `2px solid ${isCompleted ? '#52c41a' : '#d9d9d9'}`,
+                                    border: `2px solid ${isCompleted ? '#52c41a' : 'var(--color-border)'}`,
                                     display: 'flex', 
                                     alignItems: 'center', 
                                     justifyContent: 'center',
-                                    background: isCompleted ? '#f6ffed' : 'transparent',
+                                    background: isCompleted ? 'rgba(82, 196, 26, 0.1)' : 'transparent',
                                     transition: 'all 0.3s'
                                 }}
                             >
@@ -250,7 +250,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                             </div>
                             
                             <div style={{ flex: 1 }} onClick={() => { setSelectedStatsHabit(habit); setStatsVisible(true); }}>
-                                <Text strong style={{ fontSize: 16, textDecoration: isCompleted ? 'line-through' : 'none', color: isCompleted ? '#8c8c8c' : 'inherit' }}>
+                                <Text strong style={{ fontSize: 16, textDecoration: isCompleted ? 'line-through' : 'none', color: isCompleted ? 'var(--color-text-tertiary)' : 'var(--color-text-main)' }}>
                                     {habit.title}
                                 </Text>
                                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
@@ -270,7 +270,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                             <Button 
                                             shape="circle" 
                                             size="small" 
-                                            icon={<PlayCircleFilled style={{ color: '#10B981' }} />} 
+                                            icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} 
                                             onClick={(e) => {
                                                     e.stopPropagation();
                                                     if (localStorage.getItem('focus_active') === '1') {
@@ -382,7 +382,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                     <Card>
                         <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
                             <div>
-                                <Title level={2} style={{ margin: 0, color: '#10b981' }}>{calculateStreak(selectedStatsHabit.id)}</Title>
+                                <Title level={2} style={{ margin: 0, color: 'var(--color-primary)' }}>{calculateStreak(selectedStatsHabit.id)}</Title>
                                 <Text type="secondary">当前连击</Text>
                             </div>
                             <div>
@@ -395,7 +395,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 
                 <div style={{ marginBottom: 24 }}>
                     <Title level={5}>打卡日历</Title>
-                    <div style={{ border: '1px solid #f0f0f0', borderRadius: 8, padding: 8 }}>
+                    <div style={{ border: '1px solid var(--color-border-light)', borderRadius: 8, padding: 8 }}>
                         <Calendar 
                             fullscreen={false} 
                             dateFullCellRender={(date) => {
@@ -439,7 +439,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     };
 
     return (
-        <Layout style={{ height: '100%', background: '#fff', borderRadius: 16, overflow: 'hidden' }}>
+        <Layout style={{ height: '100%', background: 'var(--color-bg-container)', borderRadius: 16, overflow: 'hidden' }}>
             <Content style={{ padding: '24px', overflowY: 'auto' }}>
                 <Tabs 
                     activeKey={activeTab} 

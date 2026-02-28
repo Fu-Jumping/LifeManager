@@ -228,7 +228,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                         <Option key={color} value={color}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 <div style={{ width: 16, height: 16, borderRadius: 4, background: color }} />
-                                {name}
+                                <span style={{ color: 'var(--color-text-main)' }}>{name}</span>
                             </div>
                         </Option>
                     ))}
@@ -240,7 +240,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             <Form.Item name="status" label="任务状态" style={{ flex: 1 }}>
                 <Select>
                     {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
-                        <Option key={key} value={key}>{emoji} {label}</Option>
+                        <Option key={key} value={key}>
+                            <span style={{ color: 'var(--color-text-main)' }}>{emoji} {label}</span>
+                        </Option>
                     ))}
                 </Select>
             </Form.Item>

@@ -19,15 +19,7 @@ interface ToolbarProps {
 
 const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImage, currentType }) => {
   return (
-    <div className="block-editor-toolbar" style={{ 
-      padding: '8px', 
-      borderBottom: '1px solid #eee', 
-      marginBottom: '8px',
-      display: 'flex',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: '4px'
-    }}>
+    <div className="block-editor-toolbar">
       <Tooltip title="普通文本 (Normal Text)">
         <Button 
           icon={<FontSizeOutlined />} 
@@ -45,7 +37,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         />
       </Tooltip>
       
-      <div style={{ width: 1, height: 20, background: '#eee', margin: '0 8px' }} />
+      <div className="toolbar-divider" />
 
       <Tooltip title="一级标题 (Heading 1)">
         <Button 
@@ -66,7 +58,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         >H3</Button>
       </Tooltip>
 
-      <div style={{ width: 1, height: 20, background: '#eee', margin: '0 8px' }} />
+      <div className="toolbar-divider" />
 
       <Tooltip title="无序列表 (Bullet List)">
         <Button 
@@ -93,7 +85,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         />
       </Tooltip>
 
-      <div style={{ width: 1, height: 20, background: '#eee', margin: '0 8px' }} />
+      <div className="toolbar-divider" />
 
       <Tooltip title="插入图片 (Image)">
         <Button 

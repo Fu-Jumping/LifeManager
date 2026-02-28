@@ -314,7 +314,8 @@ const CountdownTimer: React.FC = () => {
                     borderRadius: 16,
                     overflow: 'hidden',
                     borderTop: `6px solid ${item.color || categoryConfig.color}`,
-                    opacity: isPast ? 0.8 : 1
+                    opacity: isPast ? 0.8 : 1,
+                    background: 'var(--color-bg-container)'
                   }}
                   bodyStyle={{ flex: 1, padding: '20px 24px' }}
                 >
@@ -322,7 +323,7 @@ const CountdownTimer: React.FC = () => {
                     <Tag color={item.color || categoryConfig.color} style={{ marginRight: 0 }}>
                       {categoryConfig.label}
                     </Tag>
-                    <Text type="secondary" style={{ fontSize: 12 }}>
+                    <Text type="secondary" style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
                        {(() => {
                           const target = dayjs(item.targetDate);
                           const isAllDayEvent = target.hour() === 0 && target.minute() === 0 && target.second() === 0;
@@ -333,14 +334,14 @@ const CountdownTimer: React.FC = () => {
                     </Text>
                   </div>
                   
-                  <Title level={4} style={{ marginBottom: 24, marginTop: 0 }} ellipsis={{ tooltip: item.title }}>
+                  <Title level={4} style={{ marginBottom: 24, marginTop: 0, color: 'var(--color-text-main)' }} ellipsis={{ tooltip: item.title }}>
                     {item.title}
                   </Title>
                   
                   <div style={{ textAlign: 'center', marginBottom: 20 }}>
                     {isPast ? (
                       <div>
-                        <div style={{ color: '#8c8c8c', fontSize: 14, marginBottom: 4 }}>已过去</div>
+                        <div style={{ color: 'var(--color-text-tertiary)', fontSize: 14, marginBottom: 4 }}>已过去</div>
                         <div style={{ color: '#ff4d4f', fontSize: 24, fontWeight: 'bold' }}>
                             {days > 0 && `${days}天 `}
                             {hours.toString().padStart(2, '0')}:
@@ -350,26 +351,26 @@ const CountdownTimer: React.FC = () => {
                       </div>
                     ) : (
                       <div>
-                        <div style={{ color: '#8c8c8c', fontSize: 14, marginBottom: 4 }}>还有</div>
+                        <div style={{ color: 'var(--color-text-tertiary)', fontSize: 14, marginBottom: 4 }}>还有</div>
                         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'baseline', gap: 4 }}>
                           {days > 0 && (
                             <>
-                              <span style={{ fontSize: 32, fontWeight: 'bold', color: '#10b981' }}>{days}</span>
-                              <span style={{ fontSize: 14, color: '#8c8c8c', marginRight: 8 }}>天</span>
+                              <span style={{ fontSize: 32, fontWeight: 'bold', color: 'var(--color-primary)' }}>{days}</span>
+                              <span style={{ fontSize: 14, color: 'var(--color-text-tertiary)', marginRight: 8 }}>天</span>
                             </>
                           )}
-                          <span style={{ fontSize: 24, fontWeight: 600 }}>{hours.toString().padStart(2, '0')}</span>
-                          <span style={{ fontSize: 14, color: '#8c8c8c' }}>:</span>
-                          <span style={{ fontSize: 24, fontWeight: 600 }}>{minutes.toString().padStart(2, '0')}</span>
-                          <span style={{ fontSize: 14, color: '#8c8c8c' }}>:</span>
-                          <span style={{ fontSize: 24, fontWeight: 600 }}>{seconds.toString().padStart(2, '0')}</span>
+                          <span style={{ fontSize: 24, fontWeight: 600, color: 'var(--color-text-main)' }}>{hours.toString().padStart(2, '0')}</span>
+                          <span style={{ fontSize: 14, color: 'var(--color-text-tertiary)' }}>:</span>
+                          <span style={{ fontSize: 24, fontWeight: 600, color: 'var(--color-text-main)' }}>{minutes.toString().padStart(2, '0')}</span>
+                          <span style={{ fontSize: 14, color: 'var(--color-text-tertiary)' }}>:</span>
+                          <span style={{ fontSize: 24, fontWeight: 600, color: 'var(--color-text-main)' }}>{seconds.toString().padStart(2, '0')}</span>
                         </div>
                       </div>
                     )}
                   </div>
                   
                   <div style={{ marginTop: 'auto' }}>
-                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#8c8c8c', marginBottom: 4 }}>
+                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--color-text-tertiary)', marginBottom: 4 }}>
                         <span>进度</span>
                         <span>{isPast ? '100%' : `${percent}%`}</span>
                      </div>
