@@ -24,7 +24,7 @@ export const formatDate = (input: DateInput, settings?: AppSettings): string => 
     const date = dayjs(input);
     if (!date.isValid()) return typeof input === 'string' ? input : String(input);
     
-    let format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
+    const format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
     const separator = settings?.schedule?.dateSeparator || '-';
     
     // Replace separators if format allows customization

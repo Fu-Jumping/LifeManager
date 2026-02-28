@@ -20,7 +20,8 @@ import Statistics from './pages/Statistics';
 import HabitTracker from './pages/HabitTracker';
 import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
-import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { useTheme } from './context/ThemeContext';
+import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
 import { checkRecurringTasks } from './services/taskScheduler';
 import appIconUrl from './assets/logo.ico';
@@ -220,6 +221,28 @@ const AppInner: React.FC = () => {
   }, [isFocusActive, messageApi]);
 
   useEffect(() => {
+    const handleStartFocusHabit = (e: Event) => {
+        const isActiveNow = isFocusActive || localStorage.getItem('focus_active') === '1';
+        if (isActiveNow) {
+            messageApi.warning('请先结束当前专注');
+            return;
+        }
+        const customEvent = e as CustomEvent;
+        const habit = customEvent.detail;
+        if (habit) {
+            setCurrentKey('3');
+            localStorage.setItem('focus_initial_habit', JSON.stringify(habit));
+            window.dispatchEvent(new CustomEvent('focus-timer-start-habit', { detail: habit }));
+        }
+    };
+
+    window.addEventListener('start-focus-habit', handleStartFocusHabit);
+    return () => {
+        window.removeEventListener('start-focus-habit', handleStartFocusHabit);
+    };
+  }, [isFocusActive, messageApi]);
+
+  useEffect(() => {
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     
     // Zoom handling
@@ -274,6 +297,8 @@ const AppInner: React.FC = () => {
   };
 
   const renderContent = () => {
+    if (currentKey === '1') return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
+    if (currentKey === '5') return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
     const component = menuItems.find(i => i.key === currentKey)?.component;
     return component || <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
   };

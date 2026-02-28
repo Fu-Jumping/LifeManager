@@ -137,8 +137,9 @@ const CalendarPage: React.FC = () => {
         return <CustomLoading size={48} style={{ marginTop: 100 }} />;
     }
 
-    const startOfWeek = currentDate.startOf('isoWeek');
-    const endOfWeek = currentDate.endOf('isoWeek');
+    const weekStartDay = data.settings?.schedule.startOfWeek ?? 1;
+    const startOfWeek = weekStartDay === 1 ? currentDate.startOf('isoWeek') : currentDate.startOf('week');
+    const endOfWeek = weekStartDay === 1 ? currentDate.endOf('isoWeek') : currentDate.endOf('week');
     
     const currentSemester = data.semesters.find(s => s.isCurrent) || data.semesters[0];
     const currentWeekNum = getSemesterWeek(startOfWeek, currentSemester);

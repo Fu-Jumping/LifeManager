@@ -713,8 +713,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                 message.warning('请先结束当前专注');
                                                 return;
                                             }
-                                            localStorage.setItem('pendingFocusTaskId', item.id);
-                                            onNavigate?.('3');
+                                            window.dispatchEvent(new CustomEvent('start-focus-task', { detail: item }));
                                         }}
                                         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                     />
@@ -838,8 +837,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                 size="small" 
                                                 icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} 
                                                 onClick={() => {
-                                                    localStorage.setItem('pendingFocusHabitId', item.id);
-                                                    onNavigate?.('3'); // Navigate to FocusTimer
+                                                    if (localStorage.getItem('focus_active') === '1') {
+                                                        message.warning('请先结束当前专注');
+                                                        return;
+                                                    }
+                                                    window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: item }));
                                                 }}
                                             />
                                         )}

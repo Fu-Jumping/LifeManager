@@ -417,6 +417,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = useState<HabitRecord[]>([]);
+  const [dbLoaded, setDbLoaded] = useState(false);
   const [today] = useState(dayjs().format('YYYY-MM-DD'));
 
   const fetchTasks = async () => {
@@ -426,6 +427,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         setHabits(dbData.habits || []);
         setHabitRecords(dbData.habitRecords || []);
     }
+    setDbLoaded(true);
   };
 
   useEffect(() => {
@@ -453,18 +455,20 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, []);
 
   useEffect(() => {
+    if (!dbLoaded) return;
     if (selectedTaskId && !tasks.some(t => t.id === selectedTaskId && !t.deletedAt)) {
       setSelectedTaskId(undefined);
       if (focusType === 'task') setFocusType(undefined);
     }
-  }, [tasks, selectedTaskId, focusType]);
+  }, [tasks, selectedTaskId, focusType, dbLoaded]);
 
   useEffect(() => {
+    if (!dbLoaded) return;
     if (selectedHabitId && !habits.some(h => h.id === selectedHabitId && !h.archived)) {
       setSelectedHabitId(undefined);
       if (focusType === 'habit') setFocusType(undefined);
     }
-  }, [habits, selectedHabitId, focusType]);
+  }, [habits, selectedHabitId, focusType, dbLoaded]);
 
   // Volume Control Effect
   useEffect(() => {
@@ -674,35 +678,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       await updateDB('habitRecords', nextRecords);
   };
 
-  useEffect(() => {
-    const handleStartFocusTask = (e: Event) => {
-        const customEvent = e as CustomEvent;
-        const task = customEvent.detail;
-        if (task) {
-            handleQuickStart(task);
-        }
-    };
-
-    window.addEventListener('focus-timer-start-task', handleStartFocusTask);
-    
-    // Check local storage for initial task on mount
-    const initialTaskStr = localStorage.getItem('focus_initial_task');
-    if (initialTaskStr) {
-        try {
-            const task = JSON.parse(initialTaskStr);
-            handleQuickStart(task);
-            localStorage.removeItem('focus_initial_task');
-        } catch (e) {
-            console.error('Failed to parse initial focus task', e);
-        }
-    }
-
-    return () => {
-        window.removeEventListener('focus-timer-start-task', handleStartFocusTask);
-    };
-  }, []);
-
-  const handleQuickStart = (task: Task) => {
+  function handleQuickStart(task: Task) {
       if (hasStarted && isActive) {
           messageApi.info('请先结束当前专注');
           return;
@@ -726,9 +702,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           setHasStarted(true);
           setIsActive(true);
       }
-  };
+  }
 
-  const handleQuickStartHabit = (habit: Habit) => {
+  function handleQuickStartHabit(habit: Habit) {
       if (hasStarted && isActive) {
           messageApi.info('请先结束当前专注');
           return;
@@ -752,7 +728,58 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           setHasStarted(true);
           setIsActive(true);
       }
-  };
+  }
+
+  useEffect(() => {
+    const handleStartFocusTask = (e: Event) => {
+        const customEvent = e as CustomEvent;
+        const task = customEvent.detail;
+        if (task) {
+            handleQuickStart(task);
+            localStorage.removeItem('focus_initial_task');
+        }
+    };
+
+    window.addEventListener('focus-timer-start-task', handleStartFocusTask);
+
+    const handleStartFocusHabit = (e: Event) => {
+        const customEvent = e as CustomEvent;
+        const habit = customEvent.detail;
+        if (habit) {
+            handleQuickStartHabit(habit);
+            localStorage.removeItem('focus_initial_habit');
+        }
+    };
+
+    window.addEventListener('focus-timer-start-habit', handleStartFocusHabit);
+    
+    const initialTaskStr = localStorage.getItem('focus_initial_task');
+    if (initialTaskStr) {
+        try {
+            const task = JSON.parse(initialTaskStr);
+            handleQuickStart(task);
+            localStorage.removeItem('focus_initial_task');
+        } catch (e) {
+            console.error('Failed to parse initial focus task', e);
+        }
+    }
+
+    const initialHabitStr = localStorage.getItem('focus_initial_habit');
+    if (initialHabitStr) {
+        try {
+            const habit = JSON.parse(initialHabitStr);
+            handleQuickStartHabit(habit);
+            localStorage.removeItem('focus_initial_habit');
+        } catch (e) {
+            console.error('Failed to parse initial focus habit', e);
+        }
+    }
+
+    return () => {
+        window.removeEventListener('focus-timer-start-task', handleStartFocusTask);
+        window.removeEventListener('focus-timer-start-habit', handleStartFocusHabit);
+    };
+  }, []);
 
   useEffect(() => {
     const pendingTaskId = localStorage.getItem('pendingFocusTaskId');
@@ -2276,7 +2303,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                         {/* Fullscreen button moved to top */}
                     </Space>
                     
-                    <FocusQuote visible={hasStarted} />
+                    <FocusQuote visible={hasStarted} color={isFullScreen ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.72)'} />
                 </Card>
           </div>
       </div>

@@ -277,8 +277,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                                         message.warning('请先结束当前专注');
                                                         return;
                                                     }
-                                                    localStorage.setItem('pendingFocusHabitId', habit.id);
-                                                    onNavigate?.('3'); // Navigate to FocusTimer
+                                                    window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
                                                 }}
                                             />
                                         </Tooltip>

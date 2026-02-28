@@ -6,11 +6,12 @@ const { Text } = Typography;
 
 interface FocusQuoteProps {
   visible: boolean;
+  color?: string;
 }
 
 const FOCUS_CATEGORIES = ['focus', 'grit', 'challenge'];
 
-const FocusQuote: React.FC<FocusQuoteProps> = ({ visible }) => {
+const FocusQuote: React.FC<FocusQuoteProps> = ({ visible, color }) => {
   const { quote, refresh } = useRandomQuote(FOCUS_CATEGORIES);
   const [opacity, setOpacity] = useState(0);
 
@@ -41,7 +42,7 @@ const FocusQuote: React.FC<FocusQuoteProps> = ({ visible }) => {
         style={{ 
           fontSize: 16, 
           fontFamily: '"Georgia", "Times New Roman", "Songti SC", "SimSun", serif', 
-          color: 'rgba(255,255,255,0.7)',
+          color: color ?? 'rgba(255,255,255,0.7)',
           letterSpacing: 0.5,
           cursor: 'pointer'
         }}

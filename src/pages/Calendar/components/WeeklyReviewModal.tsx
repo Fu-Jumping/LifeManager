@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, message, Tabs, Divider } from 'antd';
+import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, message, Tabs, Divider, Tooltip } from 'antd';
 import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -153,6 +153,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     };
 
     const handleExport = async () => {
+        if (!dayjs().isSame(endDate, 'day')) {
+            message.warning('仅在本周最后一天可导出');
+            return;
+        }
         if (!exportRef.current) return;
         try {
             const canvas = await html2canvas(exportRef.current, {
@@ -177,6 +181,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
     };
     const formattedFocusTime = formatDurationText(stats.focusTime);
+    const canExport = dayjs().isSame(endDate, 'day');
 
     return (
         <Modal
@@ -198,7 +203,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                         </div>
                         <Space>
                             <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>
-                            <Button icon={<DownloadOutlined />} onClick={handleExport}>导出图片</Button>
+                            <Tooltip title={canExport ? '导出图片' : `仅在本周最后一天（${endDate.format('MM.DD')}）可导出`}>
+                                <span>
+                                    <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={!canExport}>导出图片</Button>
+                                </span>
+                            </Tooltip>
                         </Space>
                     </div>
 
