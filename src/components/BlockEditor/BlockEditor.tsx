@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { parseMarkdown, serializeMarkdown } from '../../utils/markdownUtils';
 import type { Block, BlockType } from '../../utils/markdownUtils';
+import { filePathToLifeManagerFileUrl } from '../../utils/urlUtils';
 import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
 import './BlockEditor.css';
@@ -338,8 +339,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   const toLifeManagerFileUrl = (filePath: string) => {
-    const normalized = filePath.replace(/\\/g, '/');
-    return `lifemanager-file:///${encodeURI(normalized)}`;
+    return filePathToLifeManagerFileUrl(filePath);
   };
 
   const handleAddImage = async () => {

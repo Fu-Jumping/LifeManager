@@ -37,12 +37,19 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+    const [appVersion, setAppVersion] = useState<string>('2.0.3');
 
     // Fetch settings when modal opens
     useEffect(() => {
         if (visible) {
             setActiveTab(initialTab);
             fetchSettings();
+            void (async () => {
+                try {
+                    const v = await window.electronAPI?.getAppVersion?.();
+                    if (v) setAppVersion(v);
+                } catch {}
+            })();
         } else {
             form.resetFields();
             setAvatarUrl(undefined);
@@ -650,7 +657,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         style={{ width: 80, height: 80, borderRadius: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} 
                     />
                     <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>LifeManager</Title>
-                    <Text type="secondary" style={{ marginBottom: 32 }}>v2.0.0</Text>
+                    <Text type="secondary" style={{ marginBottom: 32 }}>v{appVersion}</Text>
 
                     <div style={{  
                         background: 'var(--color-bg-layout)', 

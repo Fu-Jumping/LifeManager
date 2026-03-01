@@ -15,6 +15,7 @@ declare global {
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
+      getAppVersion?: () => Promise<string>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
       saveImage?: (data: string, fileName: string) => Promise<{ canceled: boolean; filePath?: string }>;
       getPathForFile: (file: File) => string;

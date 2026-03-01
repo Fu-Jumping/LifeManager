@@ -8,6 +8,7 @@ import { getDB, updateDB } from '../../../services/db';
 import DietIconPicker from './DietIconPicker';
 import { ICON_MAP } from '../../../utils/icons';
 import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
+import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 
 const { Text } = Typography;
 
@@ -91,9 +92,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         const result = await window.electronAPI.selectMedia({ kind: 'background' }); // reuse existing API
         if (!result.canceled && result.filePaths.length > 0) {
           const path = result.filePaths[0];
-          // Convert to lifemanager-file protocol URL for preview
-          const url = `lifemanager-file:///${path.replace(/\\/g, '/')}`;
-          setImagePath(url);
+          setImagePath(filePathToLifeManagerFileUrl(path));
         }
       } catch (error) {
         console.error('Failed to select image:', error);

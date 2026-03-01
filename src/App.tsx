@@ -34,6 +34,7 @@ import { getDB, DB_UPDATED_EVENT } from './services/db';
 import type { AppSettings } from './types';
 import { formatDate } from './utils/timeUtils';
 import { DEFAULT_AVATAR } from './utils/constants';
+import { resolveAppAssetUrl } from './utils/urlUtils';
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -187,7 +188,7 @@ const AppInner: React.FC = () => {
       else if (hasIcon('filter') || text.includes('筛选') || text.includes('过滤')) key = 'nature';
       else if (btn.classList.contains('ant-btn-primary') || text === '确定' || text.includes('保存') || text.includes('完成')) key = 'bell';
 
-      const audio = new Audio(`/sounds/${key}.wav`);
+      const audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
       audio.volume = sfxVolumeRef.current;
       audio.play().catch(() => void 0);
     };

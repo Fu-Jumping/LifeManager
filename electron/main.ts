@@ -2,11 +2,12 @@
 import { app, BrowserWindow, ipcMain, protocol, net, nativeImage, dialog } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { setupDB } from './db';
 import { getZoomAction, nextZoomFactor } from './zoom';
 import fs from 'fs';
 import Store from 'electron-store';
+import { Readable } from 'stream';
 
 const store = new Store();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -298,6 +299,10 @@ app.whenReady().then(async () => {
     }
   });
 
+  ipcMain.handle('app:get-version', () => {
+    return app.getVersion();
+  });
+
   // Auto Update IPC
   ipcMain.handle('update:check', async () => {
     return autoUpdater.checkForUpdates();
@@ -310,13 +315,33 @@ app.whenReady().then(async () => {
   protocol.handle('lifemanager-file', (request) => {
     try {
       const u = new URL(request.url);
-      let pathname = decodeURIComponent(u.pathname || '');
-      // Windows drive letter fix for URL pathname (e.g. /C:/...)
+      const safeDecode = (input: string) => {
+        try {
+          return decodeURIComponent(input);
+        } catch {
+          return input;
+        }
+      };
+
+      const rawHost = String(u.host || '');
+      const rawPathname = String(u.pathname || '');
+      let pathname = safeDecode(rawPathname);
+
       if (process.platform === 'win32') {
-         if (pathname.startsWith('/') && /^[a-zA-Z]:/.test(pathname.slice(1))) {
-            pathname = pathname.slice(1);
-         }
+        const hostDecoded = safeDecode(rawHost);
+        const driveFromHost = /^[a-zA-Z]$/.test(hostDecoded)
+          ? hostDecoded
+          : /^[a-zA-Z]:$/.test(hostDecoded)
+            ? hostDecoded.slice(0, 1)
+            : null;
+
+        if (driveFromHost) {
+          pathname = `${driveFromHost.toUpperCase()}:${pathname}`;
+        } else if (pathname.startsWith('/') && /^[a-zA-Z]:/.test(pathname.slice(1))) {
+          pathname = pathname.slice(1);
+        }
       }
+
       const resolved = path.resolve(pathname);
       
       const allowedRoots = [
@@ -330,8 +355,21 @@ app.whenReady().then(async () => {
       ].map((p) => path.resolve(p));
 
       const isAllowed = allowedRoots.some((root) => {
-        const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep;
-        return resolved === root || resolved.startsWith(rootWithSep);
+        // Method 1: path.relative
+        const rel = path.relative(root, resolved);
+        const relativeCheck = !rel.startsWith('..') && !path.isAbsolute(rel);
+        if (relativeCheck) return true;
+
+        // Method 2: String matching (Fallback for Windows drive letter inconsistencies)
+        if (process.platform === 'win32') {
+          const r = root.toLowerCase().replace(/[\\/]+$/, ''); // Remove trailing slashes
+          const t = resolved.toLowerCase();
+          // Check if t is r or t is inside r
+          if (t === r || t.startsWith(r + path.sep)) {
+            return true;
+          }
+        }
+        return false;
       });
 
       if (!isAllowed) {
@@ -346,7 +384,14 @@ app.whenReady().then(async () => {
         const width = Number.isFinite(widthParam) ? Math.max(16, Math.min(512, Math.floor(widthParam))) : 96;
         const height = Number.isFinite(heightParam) ? Math.max(16, Math.min(512, Math.floor(heightParam))) : 96;
 
-        const stat = fs.statSync(resolved);
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(resolved);
+        } catch (e) {
+          console.error('Thumbnail stat failed:', resolved, e);
+          return new Response('Not Found', { status: 404 });
+        }
+
         const cacheKey = `${resolved}|${width}x${height}`;
         const cached = thumbnailCache.get(cacheKey);
         if (cached && cached.mtimeMs === stat.mtimeMs) {
@@ -360,7 +405,7 @@ app.whenReady().then(async () => {
           });
         }
 
-        const img = nativeImage.createFromPath(resolved);
+        let img = nativeImage.createFromPath(resolved);
         if (img.isEmpty()) {
           return new Response('Not Found', { status: 404 });
         }
@@ -377,12 +422,68 @@ app.whenReady().then(async () => {
         });
       }
 
-      // Convert back to file:// URL for net.fetch
-      const fileUrl = 'file:///' + resolved.replace(/\\/g, '/');
-      const headers = new Headers(request.headers);
-      return net.fetch(new Request(fileUrl, { method: request.method, headers }));
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(resolved);
+      } catch (e) {
+        console.error('File stat failed:', resolved, e);
+        return new Response('Not Found', { status: 404 });
+      }
+
+      if (!stat.isFile()) {
+        return new Response('Not Found', { status: 404 });
+      }
+
+      const ext = path.extname(resolved).toLowerCase();
+      const contentType =
+        ext === '.png' ? 'image/png'
+        : (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg'
+        : ext === '.webp' ? 'image/webp'
+        : ext === '.gif' ? 'image/gif'
+        : ext === '.bmp' ? 'image/bmp'
+        : ext === '.svg' ? 'image/svg+xml'
+        : ext === '.mp3' ? 'audio/mpeg'
+        : ext === '.wav' ? 'audio/wav'
+        : ext === '.ogg' ? 'audio/ogg'
+        : ext === '.m4a' ? 'audio/mp4'
+        : ext === '.flac' ? 'audio/flac'
+        : ext === '.aac' ? 'audio/aac'
+        : 'application/octet-stream';
+
+      const range = request.headers.get('range');
+      if (range) {
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
+        if (m) {
+          const size = stat.size;
+          const start = m[1] ? Number(m[1]) : 0;
+          const end = m[2] ? Number(m[2]) : size - 1;
+          const safeStart = Number.isFinite(start) ? Math.max(0, Math.min(size - 1, Math.floor(start))) : 0;
+          const safeEnd = Number.isFinite(end) ? Math.max(safeStart, Math.min(size - 1, Math.floor(end))) : size - 1;
+          const stream = fs.createReadStream(resolved, { start: safeStart, end: safeEnd });
+          return new Response(Readable.toWeb(stream) as any, {
+            status: 206,
+            headers: {
+              'Content-Type': contentType,
+              'Accept-Ranges': 'bytes',
+              'Content-Range': `bytes ${safeStart}-${safeEnd}/${size}`,
+              'Content-Length': String(safeEnd - safeStart + 1),
+            },
+          });
+        }
+      }
+
+      const stream = fs.createReadStream(resolved);
+      return new Response(Readable.toWeb(stream) as any, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(stat.size),
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
     } catch (e) {
-      console.error('Protocol handler error:', e);
+      console.error('Protocol handler error:', request.url, e);
       return new Response('Internal Server Error', { status: 500 });
     }
   });

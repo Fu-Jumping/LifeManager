@@ -1,4 +1,5 @@
 import { Tag } from 'antd';
+import { resolveAppAssetUrl } from './urlUtils';
 
 export type TaskScene = 'life' | 'study' | 'internship' | 'club' | 'self_growth' | 'finance';
 export type TaskQuadrant = 'q1' | 'q2' | 'q3' | 'q4' | 'someday';
@@ -32,4 +33,4 @@ export const getSceneLabel = (key?: TaskScene) => key ? TASK_SCENES[key]?.label 
 export const getQuadrantLabel = (key?: TaskQuadrant) => key ? TASK_QUADRANTS[key]?.label : '未分类';
 export const getStatusLabel = (key?: TaskStatus) => key ? TASK_STATUSES[key]?.label : '未知状态';
 
-export const DEFAULT_AVATAR = '/Four-leaf clover.jpg';
+export const DEFAULT_AVATAR = resolveAppAssetUrl('Four-leaf clover.jpg');

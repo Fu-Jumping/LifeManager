@@ -16,6 +16,7 @@ import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
+import { filePathToLifeManagerFileUrl, resolveAppAssetUrl } from '../utils/urlUtils';
 
 import MarkdownEditor from '../components/MarkdownEditor';
 
@@ -121,7 +122,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const playSfx = (fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
-    const audio = new Audio(`/sounds/${fileName}.wav`);
+    const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
     audio.volume = Math.max(0, Math.min(1, volume / 100));
     audio.play().catch(() => void 0);
   };
@@ -231,12 +232,24 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const normalizeCustomMediaPath = React.useCallback((p: unknown) => {
     if (typeof p !== 'string') return p as any;
-    if (p.startsWith('lifemanager-file://')) return p;
+    if (p.startsWith('lifemanager-file://')) {
+      const m = /^lifemanager-file:\/\/([a-zA-Z])\/(.*)$/.exec(p);
+      if (m) {
+        const drive = m[1].toUpperCase();
+        const rest = m[2];
+        return filePathToLifeManagerFileUrl(`${drive}:/${rest}`);
+      }
+      const m2 = /^lifemanager-file:\/\/([a-zA-Z]):\/(.*)$/.exec(p);
+      if (m2) {
+        const drive = m2[1].toUpperCase();
+        const rest = m2[2];
+        return filePathToLifeManagerFileUrl(`${drive}:/${rest}`);
+      }
+      return p;
+    }
     if (/^file:\/\//i.test(p)) return p.replace(/^file:\/\//i, 'lifemanager-file://');
     if (/^[a-zA-Z]:[\\/]/.test(p)) {
-      const normalizedPath = p.replace(/\\/g, '/');
-      const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
-      return `lifemanager-file:///${encodedPath}`;
+      return filePathToLifeManagerFileUrl(p);
     }
     return p;
   }, []);
@@ -272,9 +285,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, []);
 
   const filePathToMediaUrl = React.useCallback((filePath: string) => {
-    const normalizedPath = String(filePath).replace(/\\/g, '/');
-    const encodedPath = encodeURI(normalizedPath).replace(/#/g, '%23');
-    return `lifemanager-file:///${encodedPath}`;
+    return filePathToLifeManagerFileUrl(filePath);
   }, []);
 
   const uniqueName = React.useCallback((base: string, existingNames: Set<string>) => {
