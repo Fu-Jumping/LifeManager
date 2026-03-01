@@ -31,3 +31,5 @@ export const TASK_STATUSES: { [key in TaskStatus]: { label: string; color: strin
 export const getSceneLabel = (key?: TaskScene) => key ? TASK_SCENES[key]?.label : '未分类';
 export const getQuadrantLabel = (key?: TaskQuadrant) => key ? TASK_QUADRANTS[key]?.label : '未分类';
 export const getStatusLabel = (key?: TaskStatus) => key ? TASK_STATUSES[key]?.label : '未知状态';
+
+export const DEFAULT_AVATAR = '/Four-leaf clover.jpg';

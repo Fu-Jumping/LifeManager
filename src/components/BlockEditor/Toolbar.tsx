@@ -15,85 +15,92 @@ interface ToolbarProps {
   onToggleBold: () => void;
   onAddImage: () => void | Promise<void>;
   currentType: BlockType | null;
+  activeFormats?: string[];
 }
 
-const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImage, currentType }) => {
+const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImage, currentType, activeFormats = [] }) => {
+  const isBold = activeFormats.includes('bold');
+
   return (
-    <div className="block-editor-toolbar">
-      <Tooltip title="普通文本 (Normal Text)">
+    <div className="block-editor-toolbar" style={{ padding: '4px 8px', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+      <Tooltip title="普通文本">
         <Button 
-          icon={<FontSizeOutlined />} 
-          onClick={() => onToggleType('p')} 
-          aria-label="normal-text"
-          type={currentType === 'p' ? 'primary' : 'text'}
+          size="small"
+          type={!currentType || currentType === 'p' ? 'primary' : 'text'}
+          icon={<FontSizeOutlined />}
+          onClick={() => onToggleType('p')}
         />
       </Tooltip>
-      <Tooltip title="加粗 (Bold) Ctrl+B">
+      <Tooltip title="加粗 (Ctrl+B)">
         <Button 
-          icon={<BoldOutlined />} 
-          onClick={onToggleBold} 
-          aria-label="bold"
-          type="text" 
+          size="small"
+          type={isBold ? 'primary' : 'text'}
+          icon={<BoldOutlined />}
+          onClick={onToggleBold}
         />
+      </Tooltip>
+      <Tooltip title="标题 1">
+        <Button 
+          size="small"
+          style={{ padding: '0 4px', minWidth: 'auto' }}
+          type={currentType === 'h1' ? 'primary' : 'text'}
+          onClick={() => onToggleType('h1')}
+        >
+          H1
+        </Button>
+      </Tooltip>
+      <Tooltip title="标题 2">
+        <Button 
+          size="small"
+          style={{ padding: '0 4px', minWidth: 'auto' }}
+          type={currentType === 'h2' ? 'primary' : 'text'}
+          onClick={() => onToggleType('h2')}
+        >
+          H2
+        </Button>
+      </Tooltip>
+      <Tooltip title="标题 3">
+        <Button 
+          size="small"
+          style={{ padding: '0 4px', minWidth: 'auto' }}
+          type={currentType === 'h3' ? 'primary' : 'text'}
+          onClick={() => onToggleType('h3')}
+        >
+          H3
+        </Button>
       </Tooltip>
       
-      <div className="toolbar-divider" />
-
-      <Tooltip title="一级标题 (Heading 1)">
+      <Tooltip title="无序列表">
         <Button 
-          onClick={() => onToggleType('h1')} 
-          type={currentType === 'h1' ? 'primary' : 'text'}
-        >H1</Button>
-      </Tooltip>
-      <Tooltip title="二级标题 (Heading 2)">
-        <Button 
-          onClick={() => onToggleType('h2')} 
-          type={currentType === 'h2' ? 'primary' : 'text'}
-        >H2</Button>
-      </Tooltip>
-      <Tooltip title="三级标题 (Heading 3)">
-        <Button 
-          onClick={() => onToggleType('h3')} 
-          type={currentType === 'h3' ? 'primary' : 'text'}
-        >H3</Button>
-      </Tooltip>
-
-      <div className="toolbar-divider" />
-
-      <Tooltip title="无序列表 (Bullet List)">
-        <Button 
-          icon={<UnorderedListOutlined />} 
-          onClick={() => onToggleType('ul')} 
-          aria-label="bullet-list"
+          size="small"
           type={currentType === 'ul' ? 'primary' : 'text'}
+          icon={<UnorderedListOutlined />}
+          onClick={() => onToggleType('ul')}
         />
       </Tooltip>
-      <Tooltip title="有序列表 (Ordered List)">
+      <Tooltip title="有序列表">
         <Button 
-          icon={<OrderedListOutlined />} 
-          onClick={() => onToggleType('ol')} 
-          aria-label="ordered-list"
+          size="small"
           type={currentType === 'ol' ? 'primary' : 'text'}
+          icon={<OrderedListOutlined />}
+          onClick={() => onToggleType('ol')}
         />
       </Tooltip>
-      <Tooltip title="复选框 (Checkbox)">
+      <Tooltip title="待办列表">
         <Button 
-          icon={<CheckSquareOutlined />} 
-          onClick={() => onToggleType('checkbox')} 
-          aria-label="checkbox"
+          size="small"
           type={currentType === 'checkbox' ? 'primary' : 'text'}
+          icon={<CheckSquareOutlined />}
+          onClick={() => onToggleType('checkbox')}
         />
       </Tooltip>
 
-      <div className="toolbar-divider" />
-
-      <Tooltip title="插入图片 (Image)">
+      <Tooltip title="插入图片">
         <Button 
-          icon={<FileImageOutlined />} 
-          onClick={onAddImage} 
-          aria-label="image"
-          onMouseDown={(e) => e.preventDefault()} // Prevent focus loss
+          size="small"
           type="text"
+          icon={<FileImageOutlined />}
+          onClick={onAddImage}
         />
       </Tooltip>
     </div>

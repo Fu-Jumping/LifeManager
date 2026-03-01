@@ -1,21 +1,31 @@
-import React, { useMemo } from 'react';
-import { Typography, Row, Col, Tag } from 'antd';
-import { CalendarOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, SmileOutlined } from '@ant-design/icons';
+import React from 'react';
+import { Typography, Row, Col, Tag, Card, Divider } from 'antd';
+import { 
+  CalendarOutlined, 
+  CheckCircleOutlined, 
+  FireOutlined, 
+  ClockCircleOutlined, 
+  SmileOutlined,
+  BarChartOutlined
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid } from 'recharts';
-import MarkdownEditor from './MarkdownEditor';
+import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, BarChart, Bar, XAxis, YAxis } from 'recharts';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
-import type { Task, Habit, HabitRecord, FocusLog } from '../types';
+import type { Task, Habit, HabitRecord, FocusLog, SleepRecord } from '../types';
+import type { ThemeMode } from '../context/ThemeContext';
+import MarkdownEditor from './MarkdownEditor';
+import appIconUrl from '../assets/logo.ico';
+import { QUALITY_OPTIONS } from './Sleep/constants';
 
 const { Title, Text } = Typography;
 
 interface DailySummaryExportProps {
   date: string;
   stats: {
-    focus: string;
+    focus: string; // "XXh YYm"
     words: number;
-    completion: string;
+    completion: string; // "XX%"
     tomorrow: number;
   };
   focusLogs: FocusLog[];
@@ -24,9 +34,16 @@ interface DailySummaryExportProps {
   habitRecords: HabitRecord[];
   journal: string;
   tomorrowTasks: Task[];
+  theme?: ThemeMode;
+  username?: string;
+  sleep?: SleepRecord;
 }
 
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658', '#8dd1e1'];
+// Color palettes for charts
+const CHART_COLORS = {
+  light: ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'],
+  dark: ['#38BDF8', '#34D399', '#FBBF24', '#A78BFA', '#F472B6', '#818CF8', '#A3E635', '#FB923C']
+};
 
 const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   date,
@@ -37,260 +54,327 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   habitRecords,
   journal,
   tomorrowTasks,
+  theme = 'emerald',
+  username = 'User',
+  sleep,
 }) => {
+  const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme); // Simplistic check, ideally pass isDarkMode
+  const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
+  const quote = useDailyQuote();
+
+  // Process Focus Data for Timeline Chart
+  const timelineData = React.useMemo(() => {
+      const data = Array(24).fill(0).map((_, i) => ({ hour: i, value: 0 }));
+      focusLogs.forEach(log => {
+          const [sh, sm] = log.startTime.split(':').map(Number);
+          const [eh, em] = log.endTime.split(':').map(Number);
+          const start = sh * 60 + sm;
+          let end = eh * 60 + em;
+          if (end < start) end += 24 * 60; // Handle cross-day
+
+          // Simple bucket distribution
+          for (let i = 0; i < 24; i++) {
+              const hourStart = i * 60;
+              const hourEnd = (i + 1) * 60;
+              
+              // Intersection logic
+              const overlapStart = Math.max(start, hourStart);
+              const overlapEnd = Math.min(end, hourEnd);
+              
+              if (overlapEnd > overlapStart) {
+                  data[i].value += (overlapEnd - overlapStart);
+              }
+          }
+      });
+      return data;
+  }, [focusLogs]);
+
+  // Process Focus Data for Pie Chart
+  const pieData = React.useMemo(() => {
+    const map = new Map<string, number>();
+    focusLogs.forEach(log => {
+      const tag = log.tag || '无标签';
+      map.set(tag, (map.get(tag) || 0) + log.duration);
+    });
+    return Array.from(map.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value);
+  }, [focusLogs]);
+
+  // Styles using CSS variables
+  const containerStyle: React.CSSProperties = {
+    width: '800px',
+    backgroundColor: 'var(--color-bg-container)',
+    color: 'var(--color-text-main)',
+    padding: '40px',
+    boxSizing: 'border-box',
+    fontFamily: 'var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
+    position: 'relative',
+    overflow: 'hidden', // Ensure rounded corners work if applied
+  };
+
+  const cardStyle: React.CSSProperties = {
+    backgroundColor: 'var(--color-bg-layout)', // Slightly different from container
+    borderRadius: '12px',
+    padding: '16px',
+    marginBottom: '16px',
+    border: '1px solid var(--color-border-light)',
+  };
+
+  const sectionHeaderStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    marginBottom: '12px',
+    color: 'var(--color-text-main)',
+    fontWeight: 600,
+    fontSize: '16px',
+    borderBottom: '2px solid var(--color-border)',
+    paddingBottom: '8px',
+  };
+
+  const statValueStyle: React.CSSProperties = {
+    fontSize: '24px',
+    fontWeight: 700,
+    color: 'var(--color-primary)',
+    lineHeight: 1.2,
+  };
+
+  const statLabelStyle: React.CSSProperties = {
+    fontSize: '12px',
+    color: 'var(--color-text-secondary)',
+  };
+
   const formatDurationText = (minutes: number) => {
     const d = formatDuration(minutes);
     return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
   };
-  
-  // Calculate data for Pie Chart
-  const pieData = useMemo(() => {
-    const tagMap = new Map<string, number>();
-    focusLogs.forEach(log => {
-      const current = tagMap.get(log.tag) || 0;
-      tagMap.set(log.tag, current + log.duration);
-    });
-    
-    return Array.from(tagMap.entries()).map(([name, value]) => ({
-      name,
-      value
-    })).sort((a, b) => b.value - a.value);
-  }, [focusLogs]);
-
-  // Calculate data for Line Chart (Focus Distribution 08:00 - 22:00)
-  const lineData = useMemo(() => {
-    // Initialize buckets: 08, 09, 10, ... 22
-    // Keys are hours: 8, 9, 10, ... 22
-    const buckets = new Map<number, number>();
-    for (let h = 8; h <= 22; h++) {
-        buckets.set(h, 0);
-    }
-
-    const timeToMinutes = (timeStr: string) => {
-      const [h, m] = timeStr.split(':').map(Number);
-      return h * 60 + m;
-    };
-
-    focusLogs.forEach(log => {
-      const startTotal = timeToMinutes(log.startTime);
-      const endTotal = timeToMinutes(log.endTime);
-
-      // We are only interested in 08:00 (480 min) to 23:00 (1380 min) to cover up to 22:59
-      const rangeStart = Math.max(startTotal, 480);
-      const rangeEnd = Math.min(endTotal, 1380);
-
-      if (rangeStart >= rangeEnd) return;
-
-      // Distribute duration into 1-hour buckets (60 min)
-      let current = rangeStart;
-      while (current < rangeEnd) {
-        // Find which 1-hour bucket this time falls into
-        // Bucket index relative to 8:00
-        const bucketIndex = Math.floor((current - 480) / 60);
-        
-        // Calculate the end of this bucket
-        const bucketEnd = 480 + (bucketIndex + 1) * 60;
-        
-        // Determine the end of the segment within this bucket
-        const segmentEnd = Math.min(rangeEnd, bucketEnd);
-        
-        // Add duration to the bucket
-        const duration = segmentEnd - current;
-        const bucketStartHour = 8 + bucketIndex;
-        
-        if (buckets.has(bucketStartHour)) {
-          buckets.set(bucketStartHour, (buckets.get(bucketStartHour) || 0) + duration);
-        }
-
-        // Move current time to the end of this segment
-        current = segmentEnd;
-      }
-    });
-
-    return Array.from(buckets.entries()).map(([hour, value]) => ({
-      time: `${hour.toString().padStart(2, '0')}:00`,
-      value: Math.round(value) // Round to nearest minute
-    }));
-  }, [focusLogs]);
-
-  const quote = useDailyQuote();
-
-  const containerStyle: React.CSSProperties = {
-    width: '800px', // Fixed width for A4-like ratio or just consistent export
-    backgroundColor: '#ffffff',
-    padding: '40px',
-    boxSizing: 'border-box',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-  };
-
-  const sectionTitleStyle: React.CSSProperties = {
-    fontSize: '18px',
-    fontWeight: 600,
-    color: '#333',
-    marginBottom: '16px',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    borderBottom: '2px solid #f0f0f0',
-    paddingBottom: '8px',
-  };
 
   return (
-    <div id="daily-summary-export" style={containerStyle}>
+    <div id="daily-summary-export" style={containerStyle} data-theme={theme}>
+      {/* Decorative Top Bar */}
+      <div style={{ 
+        position: 'absolute', top: 0, left: 0, right: 0, height: '6px', 
+        background: 'linear-gradient(90deg, var(--color-primary), var(--color-window-btn))' 
+      }} />
+
       {/* Header */}
-      <div style={{ marginBottom: '32px', borderBottom: '1px solid #e8e8e8', paddingBottom: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-          <div>
-            <Title level={2} style={{ margin: 0, color: '#1f2937' }}>LifeManager</Title>
-            <Text type="secondary" style={{ fontSize: '14px' }}>每日复盘与计划</Text>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <Title level={4} style={{ margin: 0, color: '#374151' }}>{dayjs(date).format('YYYY年MM月DD日 dddd')}</Title>
-            <Text style={{ fontSize: '16px', color: '#6b7280', fontFamily: '"Georgia", "Times New Roman", "Songti SC", "SimSun", serif', fontStyle: 'italic' }}>“{quote}”</Text>
+      <div style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <div>
+          <Title level={2} style={{ margin: 0, color: 'var(--color-text-main)' }}>每日总结</Title>
+          <div style={{ color: 'var(--color-text-secondary)', fontSize: '16px', marginTop: '4px' }}>
+            <span style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-primary)', marginRight: '8px' }}>
+              {dayjs(date).format('DD')}
+            </span>
+            {dayjs(date).format('MM月 · dddd · YYYY')}
           </div>
         </div>
-        
-        {/* Stats Bar */}
-        <div style={{ 
-          marginTop: '24px', 
-          display: 'flex', 
-          justifyContent: 'space-around', 
-          backgroundColor: '#f9fafb', 
-          padding: '16px', 
-          borderRadius: '8px' 
-        }}>
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#10B981' }}>{stats.focus}</div>
-            <div style={{ fontSize: '12px', color: '#6b7280' }}>今日专注</div>
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#ec4899' }}>{stats.words}</div>
-            <div style={{ fontSize: '12px', color: '#6b7280' }}>记录字数</div>
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#10b981' }}>{stats.completion}</div>
-            <div style={{ fontSize: '12px', color: '#6b7280' }}>任务完成</div>
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#f59e0b' }}>{stats.tomorrow}</div>
-            <div style={{ fontSize: '12px', color: '#6b7280' }}>明日计划</div>
-          </div>
+        <div style={{ textAlign: 'right', maxWidth: '400px' }}>
+           <Text style={{ 
+             fontSize: '14px', 
+             fontStyle: 'italic', 
+             color: 'var(--color-text-tertiary)',
+             fontFamily: '"Georgia", serif' 
+           }}>
+             “{quote}”
+           </Text>
         </div>
       </div>
 
-      <Row gutter={[32, 32]}>
+      {/* Key Stats Row */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '16px', marginBottom: '24px' }}>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>专注时长</div>
+          <div style={statValueStyle}>{stats.focus}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>任务完成</div>
+          <div style={statValueStyle}>{stats.completion}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>明日待办</div>
+          <div style={statValueStyle}>{stats.tomorrow}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>记录字数</div>
+          <div style={statValueStyle}>{stats.words}</div>
+        </div>
+      </div>
+
+      <Row gutter={24}>
         {/* Left Column: Focus & Habits */}
         <Col span={10}>
-          {/* Focus Section */}
-          <div style={{ marginBottom: '32px' }}>
-            <div style={sectionTitleStyle}>
-              <ClockCircleOutlined style={{ color: '#10B981' }} />
+          {/* Sleep Section */}
+          <div style={{ ...cardStyle, padding: '16px' }}>
+            <div style={sectionHeaderStyle}>
+              <span style={{ fontSize: '16px' }}>😴</span>
+              昨日睡眠
+            </div>
+            {sleep ? (
+              <div>
+                <div style={{ display: 'flex', alignItems: 'flex-end', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-primary)', marginRight: '8px' }}>
+                    {formatDurationText(sleep.duration)}
+                  </span>
+                  <span style={{ fontSize: '14px', color: 'var(--color-text-secondary)', marginBottom: '4px' }}>
+                    {QUALITY_OPTIONS.find(q => q.value === sleep.quality)?.label || '未知'}
+                  </span>
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginBottom: '8px' }}>
+                  {sleep.bedTime} - {sleep.wakeTime}
+                </div>
+                {sleep.tags && sleep.tags.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                    {sleep.tags.map(tag => (
+                      <Tag key={tag} style={{ margin: 0, fontSize: '10px' }}>{tag}</Tag>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Text type="secondary" style={{ fontSize: '13px' }}>未记录</Text>
+            )}
+          </div>
+
+          {/* Focus Distribution Chart */}
+          <div style={{ ...cardStyle, padding: '20px' }}>
+            <div style={sectionHeaderStyle}>
+              <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+              专注分布
+            </div>
+            {pieData.length > 0 ? (
+              <div style={{ height: '220px', position: 'relative' }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={pieData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={40}
+                      outerRadius={70}
+                      paddingAngle={5}
+                      dataKey="value"
+                      isAnimationActive={false}
+                      label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }) => {
+                        const RADIAN = Math.PI / 180;
+                        const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
+                        const x = cx + radius * Math.cos(-midAngle * RADIAN);
+                        const y = cy + radius * Math.sin(-midAngle * RADIAN);
+                        return percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : '';
+                      }}
+                      labelLine={false}
+                    >
+                      {pieData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="none" />
+                      ))}
+                    </Pie>
+                    <Tooltip 
+                      contentStyle={{ 
+                        backgroundColor: 'var(--color-bg-elevated)', 
+                        borderColor: 'var(--color-border)',
+                        color: 'var(--color-text-main)',
+                        borderRadius: '8px'
+                      }} 
+                    />
+                    <Legend 
+                       layout="horizontal" 
+                       verticalAlign="bottom" 
+                       align="center"
+                       wrapperStyle={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', color: 'var(--color-text-tertiary)', padding: '30px 0' }}>暂无数据</div>
+            )}
+          </div>
+
+          {/* Timeline Chart */}
+          <div style={{ ...cardStyle, padding: '16px' }}>
+            <div style={sectionHeaderStyle}>
+              <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
+              时段分布
+            </div>
+            <div style={{ height: '100px' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={timelineData} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
+                  <XAxis 
+                    dataKey="hour" 
+                    tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 
+                    interval={3}
+                    tickFormatter={(val) => `${val}`}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis hide domain={[0, 60]} />
+                  <Tooltip
+                    cursor={{ fill: 'var(--color-bg-item-hover)' }}
+                    contentStyle={{ 
+                      backgroundColor: 'var(--color-bg-elevated)', 
+                      borderColor: 'var(--color-border)',
+                      color: 'var(--color-text-main)',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      padding: '8px'
+                    }}
+                    formatter={(val: number) => [`${val.toFixed(0)}min`, '专注']}
+                    labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
+                  />
+                  <Bar dataKey="value" fill="var(--color-primary)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Focus Timeline (Simplified List) */}
+          <div style={{ marginBottom: '24px' }}>
+             <div style={sectionHeaderStyle}>
+              <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
               专注记录
             </div>
-            
-            {/* Pie Chart */}
-            {pieData.length > 0 && (
-              <div style={{ marginBottom: '24px' }}>
-                <div style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <PieChart width={300} height={200}>
-                        <Pie
-                          data={pieData}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={40}
-                          outerRadius={70}
-                          paddingAngle={5}
-                          dataKey="value"
-                          label={({ percent }) => `${(((percent ?? 0) * 100)).toFixed(0)}%`}
-                        >
-                          {pieData.map((_, index) => (
-                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip formatter={(value: any) => {
-                            const { value: v, unit } = formatDuration(Number(value));
-                            return `${v}${unit}`;
-                        }} />
-                        <Legend layout="vertical" verticalAlign="middle" align="right" />
-                      </PieChart>
-                </div>
-              </div>
-            )}
-
-            {/* Line Chart (Focus Distribution) */}
-            {lineData.some(d => d.value > 0) && (
-               <div style={{ marginBottom: '24px' }}>
-                  <div style={{ fontSize: '14px', fontWeight: 600, color: '#6b7280', marginBottom: '8px', textAlign: 'center' }}>
-                    专注时段分布 (08:00 - 23:00)
-                  </div>
-                  <div style={{ height: '180px', width: '100%' }}>
-                      <LineChart
-                        width={300}
-                        height={180}
-                        data={lineData}
-                        margin={{ top: 5, right: 20, left: 10, bottom: 5 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis 
-                          dataKey="time" 
-                          tick={{ fontSize: 10 }} 
-                          axisLine={false} 
-                          tickLine={false} 
-                          interval={1}
-                        />
-                        <YAxis 
-                          domain={[0, 60]} 
-                          tick={{ fontSize: 10 }}
-                          width={30}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip 
-                          formatter={(value: any) => [`${value}分钟`, '专注时长']}
-                          labelFormatter={(label) => `${label} - ${parseInt(label) + 1}:00`}
-                        />
-                        <Line 
-                          type="monotone" 
-                          dataKey="value" 
-                          stroke="#8884d8" 
-                          strokeWidth={2} 
-                          dot={{ r: 2 }} 
-                          activeDot={{ r: 4 }} 
-                        />
-                      </LineChart>
-                  </div>
-               </div>
-            )}
-
-            {/* Focus List */}
-            <div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {focusLogs.length > 0 ? (
-                focusLogs.map((item, index) => (
+                focusLogs.slice(0, 8).map((item, index) => (
                   <div key={index} style={{ 
                     display: 'flex', 
                     justifyContent: 'space-between', 
-                    padding: '8px 0',
-                    borderBottom: '1px solid #f3f4f6'
+                    alignItems: 'center',
+                    padding: '8px 12px',
+                    backgroundColor: 'var(--color-bg-layout)',
+                    borderRadius: '6px',
+                    fontSize: '13px'
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Tag color="blue">{formatTimeRange(item.startTime, item.endTime)}</Tag>
-                      <span style={{ fontWeight: 500, color: '#374151' }}>{item.tag}</span>
+                      <span style={{ 
+                        width: '6px', height: '6px', borderRadius: '50%', 
+                        backgroundColor: chartColors[index % chartColors.length] 
+                      }} />
+                      <span style={{ color: 'var(--color-text-main)', fontWeight: 500 }}>{item.tag}</span>
                     </div>
-                    <span style={{ color: '#6b7280' }}>
-                      {formatDurationText(item.duration)}
-                    </span>
+                    <div style={{ color: 'var(--color-text-secondary)' }}>
+                      {formatTimeRange(item.startTime, item.endTime)}
+                      <span style={{ marginLeft: '8px', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                        {formatDurationText(item.duration)}
+                      </span>
+                    </div>
                   </div>
                 ))
               ) : (
-                <div style={{ textAlign: 'center', color: '#9ca3af', padding: '16px' }}>暂无专注记录</div>
+                <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无记录</Text>
+              )}
+              {focusLogs.length > 8 && (
+                <div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
+                  ... 还有 {focusLogs.length - 8} 条记录
+                </div>
               )}
             </div>
           </div>
 
-          {/* Habits Section */}
-          <div style={{ marginBottom: '32px' }}>
-            <div style={sectionTitleStyle}>
-              <FireOutlined style={{ color: '#f59e0b' }} />
+          {/* Habits */}
+          <div>
+            <div style={sectionHeaderStyle}>
+              <FireOutlined style={{ color: 'var(--color-primary)' }} />
               习惯打卡
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -301,6 +385,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                  
                  if (habit.archived) return null;
                  
+                 // Check if due (Simplified logic same as original)
                  const isDue = (() => {
                       const { type, days, interval } = habit.frequency;
                       const d = dayjs(date);
@@ -320,105 +405,110 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                  return (
                    <div key={habit.id} style={{ 
                      padding: '8px 12px', 
-                     backgroundColor: '#f9fafb', 
+                     backgroundColor: isCompleted ? 'rgba(16, 185, 129, 0.1)' : 'var(--color-bg-layout)',
                      borderRadius: '6px',
-                     borderLeft: `3px solid ${habit.color || '#1677ff'}`,
+                     borderLeft: `3px solid ${habit.color || 'var(--color-primary)'}`,
                      display: 'flex',
                      justifyContent: 'space-between',
                      alignItems: 'center'
                    }}>
                      <span style={{ 
                        fontWeight: 500, 
-                       color: isCompleted ? '#9ca3af' : '#374151',
-                       textDecoration: isCompleted ? 'line-through' : 'none'
+                       color: isCompleted ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
+                       textDecoration: isCompleted ? 'line-through' : 'none',
+                       fontSize: '13px'
                      }}>
                        {habit.title}
                      </span>
-                     <span style={{ fontSize: '12px', color: '#6b7280' }}>
-                       {current}/{habit.goal} {habit.unit}
-                     </span>
+                     {isCompleted && <CheckCircleOutlined style={{ color: '#10B981' }} />}
                    </div>
                  );
               })}
-              {habits.length === 0 && <div style={{ textAlign: 'center', color: '#9ca3af' }}>暂无习惯</div>}
+              {habits.length === 0 && <Text type="secondary" style={{ fontSize: '13px' }}>暂无习惯</Text>}
             </div>
           </div>
         </Col>
 
-        {/* Right Column: Journal, Tasks, Tomorrow */}
+        {/* Right Column: Journal & Tasks */}
         <Col span={14}>
-          {/* Journal Section */}
-          <div style={{ marginBottom: '32px' }}>
-            <div style={sectionTitleStyle}>
-              <SmileOutlined style={{ color: '#ec4899' }} />
+          {/* Journal */}
+          <div style={{ marginBottom: '24px' }}>
+            <div style={sectionHeaderStyle}>
+              <SmileOutlined style={{ color: 'var(--color-primary)' }} />
               今日记录
             </div>
             <div style={{ 
-              backgroundColor: '#fff', 
-              minHeight: '100px',
+              backgroundColor: 'var(--color-bg-layout)', 
+              padding: '16px', 
+              borderRadius: '12px',
+              minHeight: '120px',
+              fontSize: '14px',
+              color: 'var(--color-text-main)'
             }}>
-               {journal ? (
-                 <MarkdownEditor
-                    value={journal}
-                    onChange={() => {}}
-                    preview="preview"
-                    height="auto" // Auto height for full content
-                 />
-               ) : (
-                 <div style={{ textAlign: 'center', color: '#9ca3af', padding: '16px' }}>暂无今日记录</div>
-               )}
+              {journal ? (
+                <div className="markdown-body" style={{ background: 'transparent' }}>
+                    <MarkdownEditor 
+                        value={journal} 
+                        onChange={() => {}} 
+                        readOnly={true}
+                        hideToolbar={true}
+                        height={300} // auto height effectively
+                    />
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', color: 'var(--color-text-tertiary)', paddingTop: '40px' }}>
+                  今日未写日记
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Tasks Section */}
-          <div style={{ marginBottom: '32px' }}>
-            <div style={sectionTitleStyle}>
-              <CheckCircleOutlined style={{ color: '#10b981' }} />
-              待办清单
+          {/* Completed Tasks */}
+          <div style={{ marginBottom: '24px' }}>
+             <div style={sectionHeaderStyle}>
+              <CheckCircleOutlined style={{ color: 'var(--color-primary)' }} />
+              完成任务
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {tasks.length > 0 ? (
-                tasks.map(task => (
+              {tasks.filter(t => t.status === 'completed').length > 0 ? (
+                tasks.filter(t => t.status === 'completed').map(task => (
                   <div key={task.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                    <CheckCircleOutlined style={{ color: '#10B981', marginTop: '4px' }} />
                     <span style={{ 
-                      color: task.status === 'completed' ? '#10b981' : '#d1d5db',
-                      fontSize: '16px',
-                      lineHeight: '1.5'
-                    }}>
-                      {task.status === 'completed' ? '☑' : '☐'}
-                    </span>
-                    <span style={{ 
-                      flex: 1, 
-                      color: task.status === 'completed' ? '#9ca3af' : '#374151',
-                      textDecoration: task.status === 'completed' ? 'line-through' : 'none',
-                      wordBreak: 'break-all'
+                      color: 'var(--color-text-tertiary)',
+                      textDecoration: 'line-through',
+                      fontSize: '14px'
                     }}>
                       {task.title}
                     </span>
                   </div>
                 ))
               ) : (
-                <div style={{ textAlign: 'center', color: '#9ca3af', padding: '8px' }}>今日无任务</div>
+                <Text type="secondary" style={{ fontSize: '13px' }}>今日无完成任务</Text>
               )}
             </div>
           </div>
 
-          {/* Tomorrow Plan Section */}
+          {/* Tomorrow's Plan */}
           <div>
-            <div style={sectionTitleStyle}>
-              <CalendarOutlined style={{ color: '#10B981' }} />
+            <div style={sectionHeaderStyle}>
+              <CalendarOutlined style={{ color: 'var(--color-primary)' }} />
               明日计划
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ 
+              backgroundColor: 'var(--color-bg-layout)',
+              borderRadius: '8px',
+              padding: '12px'
+            }}>
               {tomorrowTasks.length > 0 ? (
                 tomorrowTasks.map(task => (
-                  <div key={task.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10B981' }}></span>
-                    <span style={{ color: '#374151' }}>{task.title}</span>
+                  <div key={task.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0' }}>
+                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--color-primary)' }}></span>
+                    <span style={{ color: 'var(--color-text-main)', fontSize: '14px' }}>{task.title}</span>
                   </div>
                 ))
               ) : (
-                <div style={{ textAlign: 'center', color: '#9ca3af', padding: '8px' }}>暂无明日计划</div>
+                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无计划</Text>
               )}
             </div>
           </div>
@@ -426,12 +516,26 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       </Row>
 
       {/* Footer */}
-      <div style={{ marginTop: '40px', paddingTop: '16px', borderTop: '1px solid #e8e8e8', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ fontSize: '14px', fontStyle: 'italic', fontFamily: '"Georgia", "Times New Roman", "Songti SC", "SimSun", serif', color: '#4b5563' }}>
-            “{quote}”
-        </Text>
-        <Text type="secondary" style={{ fontSize: '12px' }}>
-          LifeManager • {dayjs(date).format('YYYY-MM-DD')}
+      <div style={{ 
+        marginTop: '40px', 
+        paddingTop: '16px', 
+        borderTop: '1px solid var(--color-border-light)', 
+        display: 'flex', 
+        justifyContent: 'space-between', 
+        alignItems: 'center' 
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <img 
+              src={appIconUrl} 
+              alt="LifeManager" 
+              style={{ width: '24px', height: '24px', borderRadius: '6px' }} 
+            />
+            <Text style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+              LifeManager Botanical
+            </Text>
+        </div>
+        <Text type="secondary" style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
+          {username} • Generated on {dayjs().format('YYYY-MM-DD HH:mm')}
         </Text>
       </div>
     </div>

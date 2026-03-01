@@ -3,6 +3,7 @@ import { Form, Input, Select, Upload, Avatar, Divider, message } from 'antd';
 import { UserOutlined, SettingOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import type { AppSettings } from '../../types';
+import { DEFAULT_AVATAR } from '../../utils/constants';
 
 interface GeneralSettingsProps {
     form: any;
@@ -34,8 +35,7 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
                     <div style={{ position: 'relative', cursor: 'pointer' }}>
                         <Avatar 
                             size={64} 
-                            icon={<UserOutlined />} 
-                            src={avatarUrl}
+                            src={avatarUrl || DEFAULT_AVATAR}
                             style={{ backgroundColor: '#10B981', marginRight: 24 }} 
                         />
                         <div style={{

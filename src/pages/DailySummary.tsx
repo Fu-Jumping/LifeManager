@@ -6,7 +6,7 @@ import 'dayjs/locale/zh-cn';
 import html2canvas from 'html2canvas';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
-import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog } from '../types';
+import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog, SleepRecord } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
 import DailySummaryExport from '../components/DailySummaryExport';
@@ -14,9 +14,11 @@ import CustomLoading from '../components/CustomLoading';
 import TaskEditModal from '../components/TaskEditModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import TaskEmptyState from '../components/TaskEmptyState';
+import SleepCard from '../components/Sleep/SleepCard';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { useDailyQuote } from '../hooks/useAphorism';
+import { useTheme } from '../context/ThemeContext';
 
 dayjs.locale('zh-cn');
 
@@ -29,6 +31,7 @@ interface DailySummaryProps {
 }
 
 const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
+  const { currentTheme } = useTheme();
   const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
@@ -195,6 +198,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, focusLogs: detail.value as FocusLog[] } : prev));
       }
+      if (detail.key === 'sleepRecords' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, sleepRecords: detail.value as SleepRecord[] } : prev));
+      }
       if (detail.key === 'settings' && detail.value) {
         setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
       }
@@ -287,14 +293,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         scale: 2,
         height: exportRef.current.scrollHeight,
         windowHeight: exportRef.current.scrollHeight,
-        backgroundColor: '#ffffff'
+        backgroundColor: null
       });
       const url = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.download = `DailySummary-${currentDate}.png`;
-      link.href = url;
-      link.click();
-      message.success('导出成功！');
+      
+      if (window.electronAPI?.saveImage) {
+        const result = await window.electronAPI.saveImage(url, `LifeManager_DailySummary_${currentDate}.png`);
+        if (!result.canceled) {
+          message.success('导出成功！');
+        }
+      } else {
+        const link = document.createElement('a');
+        link.download = `LifeManager_DailySummary_${currentDate}.png`;
+        link.href = url;
+        link.click();
+        message.success('导出成功！');
+      }
     } catch (err) {
       console.error(err);
       message.error('导出失败');
@@ -479,8 +493,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       <Row gutter={[24, 24]} style={{ flex: 1, minHeight: 0 }}>
         {/* Column 1: 今日学习 & 专注 */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <SleepCard 
+            currentDate={currentDate}
+            sleepData={data.sleepRecords || []}
+            onDataChange={fetchData}
+          />
           <Card 
-            title={<Space><ClockCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日专注</Space>} 
+            title={<Space><ClockCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日专注</Space>}  
             extra={
               allowManualFocusEntry ? (
                 <Button 
@@ -1000,6 +1019,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     habitRecords={data.habitRecords}
                     journal={data.journals[currentDate]?.lifeLog || ''}
                     tomorrowTasks={tomorrowTasks}
+                    theme={currentTheme}
+                    username={data.settings?.general?.username || 'User'}
+                    sleep={data.sleepRecords?.find(r => r.date === currentDate)}
                 />
             )}
         </div>

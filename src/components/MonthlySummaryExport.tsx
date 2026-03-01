@@ -1,0 +1,354 @@
+import React from 'react';
+import { Typography, Row, Col, Card } from 'antd';
+import { 
+  CalendarOutlined, 
+  CheckCircleOutlined, 
+  FireOutlined, 
+  ClockCircleOutlined, 
+  SmileOutlined,
+  BarChartOutlined,
+  LineChartOutlined
+} from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { 
+  PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, 
+  LineChart, Line, XAxis, YAxis, CartesianGrid 
+} from 'recharts';
+import { formatDuration } from '../utils/timeUtils';
+import type { ThemeMode } from '../context/ThemeContext';
+import { QUALITY_OPTIONS } from './Sleep/constants';
+import appIconUrl from '../assets/logo.ico';
+
+const { Title, Text } = Typography;
+
+export interface MonthlySummaryExportProps {
+  startDate: string;
+  endDate: string;
+  stats: {
+    totalFocus: number;
+    avgFocus: number;
+    completionRate: string;
+  };
+  dailyFocus: { date: string; value: number; label: string }[];
+  tagDistribution: { name: string; value: number }[];
+  habits: { 
+    id: string; 
+    title: string; 
+    completedDays: number; 
+    goal: number; 
+    unit: string; 
+    color?: string;
+  }[];
+  sleepStats?: {
+    avgDuration: number;
+    avgQuality: number;
+    totalRecords: number;
+  };
+  theme?: ThemeMode;
+  username?: string;
+}
+
+const CHART_COLORS = {
+  light: ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'],
+  dark: ['#38BDF8', '#34D399', '#FBBF24', '#A78BFA', '#F472B6', '#818CF8', '#A3E635', '#FB923C']
+};
+
+const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
+  startDate,
+  endDate,
+  stats,
+  dailyFocus,
+  tagDistribution,
+  habits,
+  sleepStats,
+  theme = 'emerald',
+  username = 'User',
+}) => {
+  const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme);
+  const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
+  
+  // Chart styles
+  const axisStyle = { 
+    fontSize: '10px', 
+    fill: 'var(--color-text-secondary)',
+    fontFamily: 'sans-serif' 
+  };
+  
+  const gridColor = isDarkMode ? '#374151' : '#E5E7EB';
+
+  // CSS Variables Wrapper Style
+  const containerStyle: React.CSSProperties = {
+    width: '900px',
+    backgroundColor: 'var(--color-bg-container)',
+    color: 'var(--color-text-main)',
+    padding: '40px',
+    boxSizing: 'border-box',
+    fontFamily: 'var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
+    position: 'relative',
+    overflow: 'hidden',
+  };
+
+  const cardStyle: React.CSSProperties = {
+    backgroundColor: 'var(--color-bg-layout)',
+    borderRadius: '12px',
+    padding: '20px',
+    marginBottom: '20px',
+    border: '1px solid var(--color-border-light)',
+  };
+
+  const sectionHeaderStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    marginBottom: '16px',
+    color: 'var(--color-text-main)',
+    fontWeight: 600,
+    fontSize: '16px',
+    borderBottom: '2px solid var(--color-border)',
+    paddingBottom: '8px',
+  };
+
+  const statValueStyle: React.CSSProperties = {
+    fontSize: '28px',
+    fontWeight: 700,
+    color: 'var(--color-primary)',
+    lineHeight: 1.2,
+  };
+
+  const statLabelStyle: React.CSSProperties = {
+    fontSize: '12px',
+    color: 'var(--color-text-secondary)',
+    marginBottom: '4px',
+  };
+
+  const formatDurationText = (minutes: number) => {
+    const d = formatDuration(minutes);
+    return d.unit === 'h' ? `${d.value}h` : `${d.value}m`;
+  };
+
+  return (
+    <div id="monthly-summary-export" style={containerStyle} data-theme={theme}>
+      {/* Decorative Top Bar */}
+      <div style={{ 
+        position: 'absolute', top: 0, left: 0, right: 0, height: '8px', 
+        background: 'linear-gradient(90deg, var(--color-primary), var(--color-window-btn))' 
+      }} />
+
+      {/* Header */}
+      <div style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div>
+          <div style={{ 
+             fontSize: '12px', 
+             letterSpacing: '2px', 
+             textTransform: 'uppercase', 
+             color: 'var(--color-primary)',
+             fontWeight: 700,
+             marginBottom: '4px'
+          }}>Monthly Review</div>
+          <Title level={2} style={{ margin: 0, color: 'var(--color-text-main)' }}>本月总结</Title>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)' }}>
+            {dayjs(startDate).format('MM月')}
+          </Title>
+          <Text style={{ color: 'var(--color-text-secondary)' }}>{dayjs(startDate).format('YYYY-MM-DD')} - {dayjs(endDate).format('YYYY-MM-DD')}</Text>
+        </div>
+      </div>
+
+      {/* Stats Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '20px', marginBottom: '32px' }}>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>总专注时长</div>
+          <div style={statValueStyle}>{formatDurationText(stats.totalFocus)}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>日均专注</div>
+          <div style={statValueStyle}>{formatDurationText(stats.avgFocus)}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>任务完成率</div>
+          <div style={statValueStyle}>{stats.completionRate}</div>
+        </div>
+        <div style={cardStyle}>
+          <div style={statLabelStyle}>平均睡眠</div>
+          <div style={statValueStyle}>
+            {sleepStats && sleepStats.totalRecords > 0 
+              ? formatDurationText(sleepStats.avgDuration) 
+              : <span style={{ fontSize: '16px', color: 'var(--color-text-tertiary)', fontWeight: 'normal' }}>暂无记录</span>
+            }
+          </div>
+          {sleepStats && sleepStats.totalRecords > 0 && (
+            <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+              质量: {QUALITY_OPTIONS.find(q => q.value === Math.round(sleepStats.avgQuality))?.label || '未知'} ({sleepStats.avgQuality.toFixed(1)})
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Charts Section */}
+      <Row gutter={24} style={{ marginBottom: '12px' }}>
+        <Col span={14}>
+          <div style={{ ...cardStyle, height: '320px' }}>
+            <div style={sectionHeaderStyle}>
+              <LineChartOutlined style={{ color: 'var(--color-primary)' }} />
+              专注趋势
+            </div>
+            <ResponsiveContainer width="100%" height="85%">
+              <LineChart data={dailyFocus} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                <XAxis 
+                  dataKey="label" 
+                  tick={axisStyle} 
+                  axisLine={{ stroke: gridColor }}
+                  tickLine={false}
+                  interval={4} // Show every 5th label to avoid crowding for 30 days
+                />
+                <YAxis 
+                  tick={axisStyle} 
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(val) => val >= 60 ? `${(val/60).toFixed(1)}h` : `${val}m`}
+                />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: 'var(--color-bg-elevated)', 
+                    borderColor: 'var(--color-border)',
+                    color: 'var(--color-text-main)',
+                    borderRadius: '8px'
+                  }}
+                  formatter={(val: number) => [formatDurationText(val), '专注时长']}
+                  labelFormatter={(label) => `日期: ${label}`}
+                />
+                <Line 
+                  type="monotone" 
+                  dataKey="value" 
+                  stroke="var(--color-primary)" 
+                  strokeWidth={2}
+                  dot={false} // Hide dots for monthly view to reduce noise
+                  activeDot={{ r: 6 }}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </Col>
+        <Col span={10}>
+          <div style={{ ...cardStyle, height: '320px' }}>
+            <div style={sectionHeaderStyle}>
+              <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+              专注分布
+            </div>
+            {tagDistribution.length > 0 ? (
+              <ResponsiveContainer width="100%" height="85%">
+                <PieChart>
+                  <Pie
+                    data={tagDistribution}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={60}
+                    outerRadius={80}
+                    paddingAngle={5}
+                    dataKey="value"
+                    isAnimationActive={false}
+                    label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }) => {
+                        const RADIAN = Math.PI / 180;
+                        const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
+                        const x = cx + radius * Math.cos(-midAngle * RADIAN);
+                        const y = cy + radius * Math.sin(-midAngle * RADIAN);
+                        return percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : '';
+                    }}
+                    labelLine={false}
+                  >
+                    {tagDistribution.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="none" />
+                    ))}
+                  </Pie>
+                  <Tooltip 
+                    contentStyle={{ 
+                      backgroundColor: 'var(--color-bg-elevated)', 
+                      borderColor: 'var(--color-border)',
+                      color: 'var(--color-text-main)',
+                      borderRadius: '8px'
+                    }}
+                    formatter={(val: number) => [formatDurationText(val), '时长']}
+                  />
+                  <Legend 
+                    layout="horizontal" 
+                    verticalAlign="bottom" 
+                    align="center"
+                    wrapperStyle={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-tertiary)' }}>
+                暂无数据
+              </div>
+            )}
+          </div>
+        </Col>
+      </Row>
+
+      {/* Habits Section */}
+      <div style={{ marginBottom: '20px' }}>
+        <div style={sectionHeaderStyle}>
+          <FireOutlined style={{ color: 'var(--color-primary)' }} />
+          习惯概览
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
+          {habits.map(habit => (
+            <div key={habit.id} style={{ 
+              backgroundColor: 'var(--color-bg-layout)',
+              borderRadius: '8px',
+              padding: '12px',
+              borderLeft: `3px solid ${habit.color || 'var(--color-primary)'}`,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <div>
+                <div style={{ fontWeight: 500, color: 'var(--color-text-main)', fontSize: '14px' }}>{habit.title}</div>
+                <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                   目标: {habit.goal} {habit.unit}
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                 <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-primary)' }}>
+                   {habit.completedDays}
+                 </div>
+                 <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>天达成</div>
+              </div>
+            </div>
+          ))}
+          {habits.length === 0 && <Text type="secondary">本月无习惯记录</Text>}
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div style={{ 
+        marginTop: '20px', 
+        paddingTop: '16px', 
+        borderTop: '1px solid var(--color-border-light)', 
+        display: 'flex', 
+        justifyContent: 'space-between', 
+        alignItems: 'center' 
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <img 
+              src={appIconUrl} 
+              alt="LifeManager" 
+              style={{ width: '24px', height: '24px', borderRadius: '6px' }} 
+            />
+            <Text style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+              LifeManager Botanical
+            </Text>
+        </div>
+        <Text type="secondary" style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
+          {username} • Generated on {dayjs().format('YYYY-MM-DD HH:mm')}
+        </Text>
+      </div>
+    </div>
+  );
+};
+
+export default MonthlySummaryExport;

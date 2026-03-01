@@ -53,7 +53,7 @@ dayjs.updateLocale('zh-cn', {
   weekStart: 1, // Set Monday as start of week
 });
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../services/db';
-import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings } from '../types';
+import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, getSceneLabel, getQuadrantLabel, getStatusLabel } from '../utils/constants';
 
 import MarkdownEditor from '../components/MarkdownEditor';

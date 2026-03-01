@@ -6,15 +6,30 @@ import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
 import './BlockEditor.css';
 
+import { DownOutlined, UpOutlined } from '@ant-design/icons';
+import { Button, Tooltip } from 'antd';
+
 interface BlockEditorProps {
   value: string;
   onChange: (value: string) => void;
   readOnly?: boolean;
+  hideToolbar?: boolean;
+  collapsibleToolbar?: boolean;
+  toolbarBackground?: string;
 }
 
-const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = false }) => {
+const BlockEditor: React.FC<BlockEditorProps> = ({ 
+  value, 
+  onChange, 
+  readOnly = false,
+  hideToolbar = false,
+  collapsibleToolbar = false,
+  toolbarBackground = 'var(--color-bg-container)'
+}) => {
   const [blocks, setBlocks] = useState<Block[]>([]);
+  const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+  const [activeFormats, setActiveFormats] = useState<string[]>([]);
   
   // Ref to track if we should ignore value updates (avoid loop)
   const isInternalChange = useRef(false);
@@ -137,6 +152,23 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
     const markdown = serializeMarkdown(newBlocks);
     onChange(markdown);
   }, [onChange]);
+
+  // Detect active formats on selection change
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      if (!editorRef.current?.contains(document.activeElement)) {
+        setActiveFormats([]);
+        return;
+      }
+      const formats: string[] = [];
+      if (document.queryCommandState('bold')) formats.push('bold');
+      if (document.queryCommandState('italic')) formats.push('italic');
+      setActiveFormats(formats);
+    };
+
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => document.removeEventListener('selectionchange', handleSelectionChange);
+  }, []);
 
   const updateBlock = (id: string, updates: Partial<Block>) => {
     const prev = blocksRef.current;
@@ -742,13 +774,35 @@ const BlockEditor: React.FC<BlockEditorProps> = ({ value, onChange, readOnly = f
 
   return (
     <div className="block-editor-container" style={{ cursor: 'text' }}>
-      {!readOnly && (
-        <Toolbar 
-            onToggleType={handleToggleType} 
-            onToggleBold={handleToggleBold} 
-            onAddImage={handleAddImage}
-            currentType={currentBlock?.type || null}
-        />
+      {!readOnly && !hideToolbar && (
+        <div style={{ position: 'sticky', top: 0, zIndex: 10, background: toolbarBackground, borderBottom: '1px solid var(--color-border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          {!isToolbarCollapsed ? (
+            <div style={{ flex: 1, minWidth: 0 }}>
+                <Toolbar 
+                    onToggleType={handleToggleType} 
+                    onToggleBold={handleToggleBold} 
+                    onAddImage={handleAddImage} 
+                    currentType={currentBlock?.type || null}
+                    activeFormats={activeFormats}
+                />
+            </div>
+          ) : (
+            <div style={{ flex: 1 }} /> // Spacer when collapsed
+          )}
+          
+          {collapsibleToolbar && (
+            <div style={{ padding: '0 8px', borderLeft: isToolbarCollapsed ? 'none' : '1px solid var(--color-border-light)' }}>
+              <Tooltip title={isToolbarCollapsed ? "展开工具栏" : "折叠工具栏"}>
+                <Button 
+                  type="text" 
+                  size="small" 
+                  icon={isToolbarCollapsed ? <DownOutlined /> : <UpOutlined />} 
+                  onClick={() => setIsToolbarCollapsed(!isToolbarCollapsed)}
+                />
+              </Tooltip>
+            </div>
+          )}
+        </div>
       )}
       <div
         className="block-editor-content"

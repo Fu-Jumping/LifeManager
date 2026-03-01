@@ -188,6 +188,21 @@ export interface WeeklyReview {
   updatedAt: string;
 }
 
+export type SleepQuality = 1 | 2 | 3 | 4 | 5;
+
+export interface SleepRecord {
+  id: string;
+  date: string;       // YYYY-MM-DD (The "morning of" date)
+  bedTime: string;    // HH:mm (e.g., 23:30)
+  wakeTime: string;   // HH:mm (e.g., 07:00)
+  duration: number;   // minutes
+  quality: SleepQuality; 
+  tags: string[];     // e.g., 'caffeine', 'late_screen'
+  memo?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DBData {
   tasks: Task[];
   habits: Habit[];
@@ -202,6 +217,7 @@ export interface DBData {
   courseExceptions: CourseException[];
   semesters: Semester[];
   weeklyReviews: WeeklyReview[];
+  sleepRecords: SleepRecord[];
   
   settings?: AppSettings;
 }

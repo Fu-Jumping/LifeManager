@@ -30,6 +30,7 @@ import UserOptionsModal from './components/UserOptionsModal';
 import { getDB, DB_UPDATED_EVENT } from './services/db';
 import type { AppSettings } from './types';
 import { formatDate } from './utils/timeUtils';
+import { DEFAULT_AVATAR } from './utils/constants';
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -478,8 +479,7 @@ const AppInner: React.FC = () => {
                         justifyContent: 'center'
                     }}>
                          <Avatar 
-                            icon={userSettings?.general.avatar ? undefined : <UserOutlined />} 
-                            src={userSettings?.general.avatar}
+                            src={userSettings?.general.avatar || DEFAULT_AVATAR}
                             style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
                         />
                     </div>
@@ -495,8 +495,7 @@ const AppInner: React.FC = () => {
                         boxSizing: 'border-box'
                     }}>
                         <Avatar 
-                            icon={userSettings?.general.avatar ? undefined : <UserOutlined />} 
-                            src={userSettings?.general.avatar}
+                            src={userSettings?.general.avatar || DEFAULT_AVATAR}
                             style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
                         />
                         <div style={{ overflow: 'hidden' }}>

@@ -18,6 +18,7 @@ import { getDB, updateDB } from '../services/db';
 import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
+import { DEFAULT_AVATAR } from '../utils/constants';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -242,7 +243,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                             'tasks', 'habits', 'habitRecords', 'focusLogs', 
                             'countdowns', 'journals', 'dailyStats', 
                             'courses', 'courseExceptions', 'semesters', 
-                            'weeklyReviews', 'settings'
+                            'weeklyReviews', 'sleepRecords', 'settings'
                         ];
 
                         for (const key of keys) {
@@ -284,6 +285,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     courseExceptions: [],
                     semesters: [],
                     weeklyReviews: [],
+                    sleepRecords: [],
                     settings: settings || undefined // Keep settings or reset? Usually reset too.
                  };
                  
@@ -292,7 +294,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     'tasks', 'habits', 'habitRecords', 'focusLogs', 
                     'countdowns', 'journals', 'dailyStats', 
                     'courses', 'courseExceptions', 'semesters', 
-                    'weeklyReviews'
+                    'weeklyReviews', 'sleepRecords'
                 ];
 
                 for (const key of keys) {
@@ -328,8 +330,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                                 <div style={{ position: 'relative', cursor: 'pointer' }}>
                                     <Avatar 
                                         size={64} 
-                                        icon={<UserOutlined />} 
-                                        src={avatarUrl}
+                                        src={avatarUrl || DEFAULT_AVATAR}
                                         style={{ backgroundColor: 'var(--color-primary)', marginRight: 24 }} 
                                     />
                                     <div style={{

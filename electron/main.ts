@@ -5,7 +5,9 @@ import { fileURLToPath } from 'url';
 import { setupDB } from './db';
 import { getZoomAction, nextZoomFactor } from './zoom';
 import fs from 'fs';
+import Store from 'electron-store';
 
+const store = new Store();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let windowIpcRegistered = false;
@@ -234,6 +236,35 @@ app.whenReady().then(async () => {
     }
     addExtraRoots(res.filePaths.map((p) => path.dirname(p)));
     return { canceled: false, filePaths: res.filePaths, baseDir: null as string | null };
+  });
+
+  ipcMain.handle('dialog:save-image', async (_, { data, fileName }) => {
+    try {
+      const lastPath = store.get('lastExportPath');
+      const defaultPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
+
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        defaultPath,
+        filters: [{ name: 'Images', extensions: ['png'] }]
+      });
+
+      if (canceled || !filePath) {
+        return { canceled: true };
+      }
+
+      // Save the directory for next time
+      store.set('lastExportPath', path.dirname(filePath));
+
+      // Remove header (data:image/png;base64,)
+      const base64Data = data.replace(/^data:image\/\w+;base64,/, "");
+      const buffer = Buffer.from(base64Data, 'base64');
+      
+      fs.writeFileSync(filePath, buffer);
+      return { canceled: false, filePath };
+    } catch (error) {
+      console.error('Failed to save image:', error);
+      throw error;
+    }
   });
 
   protocol.handle('lifemanager-file', (request) => {

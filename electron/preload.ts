@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
+  saveImage: (data: string, fileName: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName }),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),

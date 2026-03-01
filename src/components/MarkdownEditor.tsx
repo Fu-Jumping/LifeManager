@@ -8,6 +8,10 @@ interface MarkdownEditorProps {
   preview?: 'live' | 'edit' | 'preview';
   placeholder?: string;
   focusToEndOnContainerClick?: boolean;
+  hideToolbar?: boolean;
+  readOnly?: boolean;
+  collapsibleToolbar?: boolean;
+  toolbarBackground?: string;
 }
 
 const MarkdownEditor: React.FC<MarkdownEditorProps> = ({ 
@@ -16,11 +20,15 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   height = 400,
   preview = 'live',
   placeholder,
-  focusToEndOnContainerClick = false
+  focusToEndOnContainerClick = false,
+  hideToolbar = false,
+  readOnly: propsReadOnly,
+  collapsibleToolbar = false,
+  toolbarBackground
 }) => {
   // If preview is 'preview', we set readOnly to true
   // Note: 'live' and 'edit' both mean editable in our WYSIWYG editor
-  const readOnly = preview === 'preview';
+  const readOnly = propsReadOnly || preview === 'preview';
   const containerRef = useRef<HTMLDivElement>(null);
   const [colorMode, setColorMode] = useState<'light' | 'dark'>('light');
 
@@ -94,6 +102,9 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         value={value || ''}
         onChange={handleChange}
         readOnly={readOnly}
+        hideToolbar={hideToolbar || readOnly}
+        collapsibleToolbar={collapsibleToolbar}
+        toolbarBackground={toolbarBackground}
       />
     </div>
   );

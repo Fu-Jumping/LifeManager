@@ -1,14 +1,18 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, message, Tabs, Divider, Tooltip } from 'antd';
-import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined } from '@ant-design/icons';
+import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, message, Tabs, Divider, Tooltip, List, Checkbox, Popconfirm } from 'antd';
+import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import html2canvas from 'html2canvas';
 import { getDB, updateDB } from '../../../services/db';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import MarkdownEditor from '../../../components/MarkdownEditor';
-import { formatDuration } from '../../../utils/timeUtils';
+import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
+import WeeklySummaryExport from '../../../components/WeeklySummaryExport';
+import { useTheme } from '../../../context/ThemeContext';
+import appIconUrl from '../../../assets/logo.ico';
+import TaskEditModal from '../../../components/TaskEditModal';
 
 const { Title, Text } = Typography;
 
@@ -20,21 +24,38 @@ interface WeeklyReviewModalProps {
 }
 
 const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel, startDate, endDate }) => {
+    const { currentTheme } = useTheme();
     const [data, setData] = useState<DBData | null>(null);
     const [content, setContent] = useState('');
     const [nextWeekPlan, setNextWeekPlan] = useState('');
     const [reviewId, setReviewId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const exportRef = useRef<HTMLDivElement>(null);
+    const lastWeekExportRef = useRef<HTMLDivElement>(null); // Ref for "Export Last Week" feature
+    
+    // View State
+    const [currentViewStart, setCurrentViewStart] = useState(startDate);
+    
+    // Task Management
+    const [isTaskModalVisible, setIsTaskModalVisible] = useState(false);
+    const [editingTask, setEditingTask] = useState<Task | null>(null);
 
-    const startStr = startDate.format('YYYY-MM-DD');
-    const endStr = endDate.format('YYYY-MM-DD');
+    const startStr = currentViewStart.format('YYYY-MM-DD');
+    const endStr = currentViewStart.add(6, 'day').format('YYYY-MM-DD');
+    const isReadOnly = currentViewStart.isBefore(startDate, 'day'); // Read-only if viewing past week relative to "Current Week"
+
+    useEffect(() => {
+        if (visible) {
+            // Reset view to current week when opening
+            setCurrentViewStart(startDate);
+        }
+    }, [visible, startDate]);
 
     useEffect(() => {
         if (visible) {
             loadData();
         }
-    }, [visible, startStr]);
+    }, [visible, startStr]); // Reload when view changes
 
     const loadData = async () => {
         try {
@@ -42,7 +63,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             const dbData = await getDB();
             setData(dbData);
 
-            // Check if review exists
+            // Check if review exists for current VIEW
             const existingReview = dbData.weeklyReviews?.find(r => r.startDate === startStr);
             if (existingReview) {
                 setReviewId(existingReview.id);
@@ -62,11 +83,47 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     };
 
     const stats = useMemo(() => {
-        if (!data) return { focusTime: 0, completedTasks: 0, completionRate: 0, habitCount: 0 };
+        if (!data) return { 
+            focusTime: 0, 
+            completedTasks: 0, 
+            completionRate: 0, 
+            habitCount: 0,
+            avgFocus: 0,
+            dailyFocus: [],
+            tagDistribution: [],
+            habits: []
+        };
 
         // 1. Focus Time
         const weekLogs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr);
         const focusTime = weekLogs.reduce((acc, cur) => acc + cur.duration, 0);
+        const avgFocus = Math.round(focusTime / 7);
+
+        // Daily Focus Breakdown
+        const dailyFocus = [];
+        let curr = currentViewStart.clone();
+        const viewEnd = currentViewStart.add(6, 'day');
+        while (curr.isBefore(viewEnd) || curr.isSame(viewEnd, 'day')) {
+            const dateStr = curr.format('YYYY-MM-DD');
+            const dayLogs = weekLogs.filter(l => l.date === dateStr);
+            const duration = dayLogs.reduce((acc, cur) => acc + cur.duration, 0);
+            dailyFocus.push({
+                date: dateStr,
+                value: duration,
+                label: formatWeekday(curr) // Using util to get Mon/Tue/etc.
+            });
+            curr = curr.add(1, 'day');
+        }
+
+        // Tag Distribution
+        const tagMap = new Map<string, number>();
+        weekLogs.forEach(log => {
+            const tag = log.tag || '无标签';
+            tagMap.set(tag, (tagMap.get(tag) || 0) + log.duration);
+        });
+        const tagDistribution = Array.from(tagMap.entries())
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
 
         // 2. Tasks
         // Filter tasks that were completed/updated in this week OR planDate is in this week
@@ -85,20 +142,129 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         const weekHabitRecords = data.habitRecords.filter(r => r.date >= startStr && r.date <= endStr && r.completed);
         const habitCount = weekHabitRecords.length;
 
-        return { focusTime, completedTasks, completionRate, habitCount, totalTasks };
+        // 4. Sleep Stats
+        const weekSleepRecords = data.sleepRecords?.filter(r => r.date >= startStr && r.date <= endStr) || [];
+        const totalSleepRecords = weekSleepRecords.length;
+        const avgDuration = totalSleepRecords > 0 
+            ? Math.round(weekSleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / totalSleepRecords) 
+            : 0;
+        const avgQuality = totalSleepRecords > 0
+            ? weekSleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / totalSleepRecords
+            : 0;
+
+        // Detailed Habit Stats
+        const habits = data.habits
+            .filter(h => !h.archived)
+            .map(h => {
+                const completedDays = data.habitRecords.filter(r => 
+                    r.habitId === h.id && 
+                    r.date >= startStr && 
+                    r.date <= endStr && 
+                    r.completed
+                ).length;
+                return {
+                    id: h.id,
+                    title: h.title,
+                    completedDays,
+                    goal: h.goal,
+                    unit: h.unit,
+                    color: h.color
+                };
+            })
+            .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
+
+        return { 
+            focusTime, 
+            completedTasks, 
+            completionRate, 
+            habitCount, 
+            totalTasks,
+            avgFocus,
+            dailyFocus,
+            tagDistribution,
+            habits,
+            sleepStats: {
+                avgDuration,
+                avgQuality,
+                totalRecords: totalSleepRecords
+            }
+        };
     }, [data, startStr, endStr]);
 
+    // Next Week Tasks Logic
+    const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday
+    const nextWeekEnd = nextWeekStart.add(6, 'day'); // Following week Sunday
+
+    const nextWeekTasks = useMemo(() => {
+        if (!data?.tasks) return [];
+        return data.tasks.filter(t => {
+            if (t.deletedAt) return false;
+            // Filter tasks for next week
+            // Logic: planDate or startDate falls within next week range
+            const d = t.planDate || t.startDate;
+            if (!d) return false;
+            return d >= nextWeekStart.format('YYYY-MM-DD') && d <= nextWeekEnd.format('YYYY-MM-DD');
+        }).sort((a, b) => {
+            // Sort by date then status
+            const dateA = a.planDate || a.startDate || '';
+            const dateB = b.planDate || b.startDate || '';
+            if (dateA !== dateB) return dateA.localeCompare(dateB);
+            return a.status === 'completed' ? 1 : -1;
+        });
+    }, [data?.tasks, nextWeekStart, nextWeekEnd]);
+
+    // Computed string for export compatibility
+    const nextWeekPlanString = useMemo(() => {
+        return nextWeekTasks.map(t => `- [${dayjs(t.planDate || t.startDate).format('MM-DD')}] ${t.title}`).join('\n');
+    }, [nextWeekTasks]);
+
+    // Sync nextWeekPlan state with tasks for export persistence if needed, 
+    // but primarily we rely on tasks DB. 
+    // We update the state just so it's passed to handleSave if we want to snapshot it.
+    useEffect(() => {
+        setNextWeekPlan(nextWeekPlanString);
+    }, [nextWeekPlanString]);
+
+    const handleTaskDelete = async (taskId: string) => {
+        if (!data) return;
+        const newTasks = data.tasks.map(t => t.id === taskId ? { ...t, deletedAt: new Date().toISOString() } : t);
+        await updateDB('tasks', newTasks);
+        loadData(); // Refresh
+    };
+
+    const handleTaskStatusChange = async (taskId: string, checked: boolean) => {
+        if (!data) return;
+        const newTasks = data.tasks.map(t => t.id === taskId ? { ...t, status: checked ? 'completed' : 'todo' } : t);
+        await updateDB('tasks', newTasks);
+        loadData();
+    };
+
+    // Unsaved changes tracking
+    const initialContentRef = useRef('');
+    
+    // Update initial content when loaded
+    useEffect(() => {
+        if (reviewId) {
+            // Wait for content to be set
+            initialContentRef.current = content;
+        } else {
+            initialContentRef.current = '';
+        }
+    }, [reviewId]); // When reviewId changes (load or save), update baseline
+
+    // Manual update of baseline after save
     const handleSave = async () => {
         if (!data) return;
         try {
             setLoading(true);
             const now = new Date().toISOString();
+            // Snapshot the plan string for history
             const newReview: WeeklyReview = {
                 id: reviewId || uuidv4(),
                 startDate: startStr,
                 endDate: endStr,
                 content,
-                nextWeekPlan,
+                nextWeekPlan: nextWeekPlanString, // Use computed string
                 statsSnapshot: {
                     totalFocusMinutes: stats.focusTime,
                     completedTasks: stats.completedTasks,
@@ -117,32 +283,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
             await updateDB('weeklyReviews', newReviews);
             setReviewId(newReview.id);
+            initialContentRef.current = content; // Update baseline to current content
             message.success('保存成功');
             
-            // Generate Next Week Tasks if plan is present
-            if (nextWeekPlan.trim()) {
-                const lines = nextWeekPlan.split('\n').filter(l => l.trim());
-                if (lines.length > 0) {
-                    const nextMonday = endDate.add(1, 'day').format('YYYY-MM-DD');
-                    const newTasks: Task[] = lines.map(line => ({
-                        id: uuidv4(),
-                        title: line.replace(/^[-*]\s/, ''), // Remove markdown list marker
-                        status: 'todo',
-                        startDate: nextMonday,
-                        planDate: nextMonday,
-                        dateMode: 'single',
-                        isDailyPlan: false,
-                        timeSpent: 0,
-                        createdAt: now,
-                        updatedAt: now
-                    }));
-                    
-                    // Ask user before adding? Or just add. Let's just add for convenience.
-                    const updatedTasks = [...data.tasks, ...newTasks];
-                    await updateDB('tasks', updatedTasks);
-                    message.info(`已自动创建 ${newTasks.length} 个下周待办`);
-                }
-            }
+            // Tasks are already saved via their own modal, no need to create from string anymore.
             
         } catch (error) {
             console.error(error);
@@ -152,24 +296,158 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         }
     };
 
-    const handleExport = async () => {
-        if (!dayjs().isSame(endDate, 'day')) {
-            message.warning('仅在本周最后一天可导出');
-            return;
+    const handleClose = () => {
+        const isDirty = content !== initialContentRef.current;
+        if (isDirty && !isReadOnly) {
+            const confirmModal = Modal.confirm({
+                title: '未保存的内容',
+                content: '您有未保存的复盘内容，是否保存？',
+                okText: '保存并关闭',
+                cancelText: '直接关闭',
+                closable: true,
+                onOk: async () => {
+                    await handleSave();
+                    onCancel();
+                },
+                onCancel: (close) => {
+                    // Force destroy confirm modal then close parent
+                    confirmModal.destroy();
+                    onCancel();
+                }
+            });
+        } else {
+            onCancel();
         }
-        if (!exportRef.current) return;
+    };
+
+    // Last Week Data for Export (only relevant if in current week and not end of week)
+    const lastWeekExportData = useMemo(() => {
+        if (!data || isReadOnly) return null;
+        
+        const lastWeekStart = currentViewStart.subtract(1, 'week');
+        const lastWeekEnd = lastWeekStart.add(6, 'day');
+        const lastWeekStartStr = lastWeekStart.format('YYYY-MM-DD');
+        const lastWeekEndStr = lastWeekEnd.format('YYYY-MM-DD');
+        
+        // 1. Focus Stats
+        const logs = data.focusLogs.filter(l => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr);
+        const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
+        const avgFocus = Math.round(focusTime / 7);
+        
+        // Daily Focus
+        const dailyFocus = [];
+        let curr = lastWeekStart.clone();
+        while (curr.isBefore(lastWeekEnd) || curr.isSame(lastWeekEnd, 'day')) {
+            const dStr = curr.format('YYYY-MM-DD');
+            const dLogs = logs.filter(l => l.date === dStr);
+            const val = dLogs.reduce((acc, cur) => acc + cur.duration, 0);
+            dailyFocus.push({ date: dStr, value: val, label: formatWeekday(curr) });
+            curr = curr.add(1, 'day');
+        }
+        
+        // Tag Distribution
+        const tagMap = new Map<string, number>();
+        logs.forEach(log => {
+            const tag = log.tag || '无标签';
+            tagMap.set(tag, (tagMap.get(tag) || 0) + log.duration);
+        });
+        const tagDistribution = Array.from(tagMap.entries())
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value);
+            
+        // Tasks
+        const tasks = data.tasks.filter(t => {
+            const d = t.startDate || t.planDate;
+            return d && d >= lastWeekStartStr && d <= lastWeekEndStr;
+        });
+        const completedTasks = tasks.filter(t => t.status === 'completed').length;
+        const completionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
+        
+        // Habits
+        const habits = data.habits.filter(h => !h.archived).map(h => {
+            const completedDays = data.habitRecords.filter(r => 
+                r.habitId === h.id && 
+                r.date >= lastWeekStartStr && 
+                r.date <= lastWeekEndStr && 
+                r.completed
+            ).length;
+            return {
+                id: h.id, title: h.title, completedDays, goal: h.goal, unit: h.unit, color: h.color
+            };
+        }).sort((a, b) => b.completedDays - a.completedDays);
+        
+        // Sleep
+        const sleepRecords = data.sleepRecords?.filter(r => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr) || [];
+        const avgSleepDuration = sleepRecords.length > 0 
+            ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length) 
+            : 0;
+        const avgSleepQuality = sleepRecords.length > 0
+            ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
+            : 0;
+            
+        // Content
+        const review = data.weeklyReviews?.find(r => r.startDate === lastWeekStartStr);
+        const reviewContent = review?.content || '';
+        const nextWeekPlanStr = review?.nextWeekPlan || ''; // Or regenerate? Usually use saved one.
+        
+        return {
+            startDate: lastWeekStartStr,
+            endDate: lastWeekEndStr,
+            stats: { totalFocus: focusTime, avgFocus, completionRate: `${completionRate}%` },
+            dailyFocus,
+            tagDistribution,
+            habits,
+            sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
+            reviewContent,
+            nextWeekPlan: nextWeekPlanStr
+        };
+    }, [data, currentViewStart, isReadOnly]);
+
+    const handleExport = async () => {
+        // Decide what to export
+        const isEndOfWeek = dayjs().isSame(endStr, 'day'); // Today matches view end date
+        
+        // Logic:
+        // 1. If ReadOnly (Past Week): Export Current View.
+        // 2. If Current Week:
+        //    a. If End of Week: Export Current View.
+        //    b. If Not End of Week: Export Last Week (using hidden component).
+        
+        let targetRef = exportRef;
+        let filenameDate = `${startStr}_${endStr}`;
+        
+        if (!isReadOnly && !isEndOfWeek) {
+            // "Export Last Week" mode
+            if (!lastWeekExportRef.current || !lastWeekExportData) {
+                message.warning('无法导出上周数据');
+                return;
+            }
+            targetRef = lastWeekExportRef;
+            filenameDate = `${lastWeekExportData.startDate}_${lastWeekExportData.endDate}`;
+        }
+        
+        if (!targetRef.current) return;
+        
         try {
-            const canvas = await html2canvas(exportRef.current, {
+            const canvas = await html2canvas(targetRef.current, {
                 useCORS: true,
                 scale: 2,
-                backgroundColor: '#ffffff'
+                backgroundColor: null
             });
             const url = canvas.toDataURL('image/png');
-            const link = document.createElement('a');
-            link.download = `WeeklyReview-${startStr}.png`;
-            link.href = url;
-            link.click();
-            message.success('导出成功');
+            
+            if (window.electronAPI?.saveImage) {
+                const result = await window.electronAPI.saveImage(url, `LifeManager_WeeklyReview_${filenameDate}.png`);
+                if (!result.canceled) {
+                    message.success('导出成功');
+                }
+            } else {
+                const link = document.createElement('a');
+                link.download = `LifeManager_WeeklyReview_${filenameDate}.png`;
+                link.href = url;
+                link.click();
+                message.success('导出成功');
+            }
         } catch (error) {
             console.error(error);
             message.error('导出失败');
@@ -181,31 +459,61 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
     };
     const formattedFocusTime = formatDurationText(stats.focusTime);
-    const canExport = dayjs().isSame(endDate, 'day');
+    const isCurrentWeek = currentViewStart.isSame(startDate, 'day');
+    const isEndOfWeek = dayjs().isSame(endDate, 'day'); // True only if TODAY is Sunday (relative to current week prop)
+    // Actually, export button text logic:
+    // If viewing Past Week: "导出图片"
+    // If viewing Current Week:
+    //   If Today is End of Week: "导出图片"
+    //   Else: "导出上周总结"
+    
+    const exportButtonText = useMemo(() => {
+        if (isReadOnly) return '导出图片';
+        if (isEndOfWeek) return '导出图片';
+        return '导出上周总结';
+    }, [isReadOnly, isEndOfWeek]);
 
     return (
         <Modal
             open={visible}
-            onCancel={onCancel}
+            onCancel={handleClose}
             width={900}
-            title={null}
+            title={
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+                    <Button 
+                        type="text" 
+                        icon={<LeftOutlined />} 
+                        onClick={() => setCurrentViewStart(prev => prev.subtract(1, 'week'))}
+                    />
+                    <span style={{ fontSize: 16, fontWeight: 600 }}>
+                        {startStr} ~ {endStr}
+                        {isCurrentWeek && <span style={{ fontSize: 12, fontWeight: 400, marginLeft: 8, color: 'var(--color-primary)', background: 'var(--color-bg-subtle)', padding: '2px 8px', borderRadius: 4 }}>本周</span>}
+                    </span>
+                    <Button 
+                        type="text" 
+                        icon={<RightOutlined />} 
+                        onClick={() => setCurrentViewStart(prev => prev.add(1, 'week'))}
+                        disabled={isCurrentWeek}
+                    />
+                </div>
+            }
             footer={null}
             style={{ top: 20 }}
-            styles={{ body: { padding: 0, overflow: 'hidden', borderRadius: 8 } }}
+            styles={{ body: { padding: 0, overflow: 'hidden', borderRadius: 8, backgroundColor: 'var(--color-bg-container)' } }}
         >
-            <div style={{ display: 'flex', height: '80vh' }}>
+            <div style={{ display: 'flex', height: '80vh', backgroundColor: 'var(--color-bg-container)' }}>
                 {/* Left: Content & Edit */}
                 <div style={{ flex: 1, padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
                         <div>
-                            <Title level={3} style={{ margin: 0 }}>本周总结</Title>
-                            <Text type="secondary">{startDate.format('MM.DD')} - {endDate.format('MM.DD')}</Text>
+                            <Title level={3} style={{ margin: 0, color: 'var(--color-text-main)' }}>本周总结</Title>
+                            <Text style={{ color: 'var(--color-text-secondary)' }}>{startStr} - {endStr}</Text>
                         </div>
                         <Space>
-                            <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>
-                            <Tooltip title={canExport ? '导出图片' : `仅在本周最后一天（${endDate.format('MM.DD')}）可导出`}>
+                            {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
+                            <Tooltip title={exportButtonText}>
                                 <span>
-                                    <Button icon={<DownloadOutlined />} onClick={handleExport} disabled={!canExport}>导出图片</Button>
+                                    <Button icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
                                 </span>
                             </Tooltip>
                         </Space>
@@ -222,8 +530,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                                         <MarkdownEditor
                                             value={content}
                                             onChange={val => setContent(val || '')}
-                                            placeholder="记录本周的成就、反思与感悟..."
+                                            placeholder={isReadOnly ? "未填写复盘内容" : "记录本周的成就、反思与感悟..."}
                                             height={400}
+                                            readOnly={isReadOnly}
+                                            collapsibleToolbar={true}
                                         />
                                     </div>
                                 )
@@ -233,13 +543,62 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                                 label: '下周计划',
                                 children: (
                                     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                                        <Text type="secondary" style={{ marginBottom: 8 }}>输入下周重点事项（每行一个），保存时将自动添加到下周一的待办列表中。</Text>
-                                        <MarkdownEditor
-                                            value={nextWeekPlan}
-                                            onChange={val => setNextWeekPlan(val || '')}
-                                            placeholder="- 完成英语作业\n- 预习高数"
-                                            height={400}
-                                        />
+                                        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <Text style={{ color: 'var(--color-text-secondary)' }}>
+                                                下周 ({nextWeekStart.format('MM.DD')} - {nextWeekEnd.format('MM.DD')}) 的待办事项。
+                                            </Text>
+                                            {!isReadOnly && (
+                                                <Button 
+                                                    type="primary" 
+                                                    icon={<PlusOutlined />} 
+                                                    onClick={() => {
+                                                        setEditingTask(null);
+                                                        setIsTaskModalVisible(true);
+                                                    }}
+                                                >
+                                                    新建下周任务
+                                                </Button>
+                                            )}
+                                        </div>
+                                        
+                                        <div style={{ flex: 1, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 8, padding: 8 }}>
+                                            <List
+                                                dataSource={nextWeekTasks}
+                                                locale={{ emptyText: '暂无下周计划' }}
+                                                renderItem={item => (
+                                                    <List.Item
+                                                        actions={!isReadOnly ? [
+                                                            <Button 
+                                                                type="text" 
+                                                                icon={<EditOutlined />} 
+                                                                onClick={() => {
+                                                                    setEditingTask(item);
+                                                                    setIsTaskModalVisible(true);
+                                                                }}
+                                                            />,
+                                                            <Popconfirm title="确定删除吗？" onConfirm={() => handleTaskDelete(item.id)}>
+                                                                <Button type="text" danger icon={<DeleteOutlined />} />
+                                                            </Popconfirm>
+                                                        ] : []}
+                                                    >
+                                                        <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+                                                            <Checkbox 
+                                                                checked={item.status === 'completed'} 
+                                                                onChange={e => handleTaskStatusChange(item.id, e.target.checked)}
+                                                                style={{ marginRight: 8 }}
+                                                                disabled={isReadOnly}
+                                                            />
+                                                            <div style={{ flex: 1 }}>
+                                                                <Text delete={item.status === 'completed'}>{item.title}</Text>
+                                                                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+                                                                    {item.planDate || item.startDate} ({dayjs(item.planDate || item.startDate).format('dddd')})
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </List.Item>
+                                                )}
+                                            />
+                                        </div>
                                     </div>
                                 )
                             }
@@ -252,63 +611,65 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 <div 
                     style={{ 
                         width: 350, 
-                        background: '#f9fafb', 
-                        borderLeft: '1px solid #f0f0f0', 
+                        background: 'var(--color-bg-layout)', 
+                        borderLeft: '1px solid var(--color-border-light)', 
                         overflowY: 'auto',
                         padding: 24
                     }}
                 >
-                    <div ref={exportRef} style={{ background: 'white', padding: 24, borderRadius: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
+                    <div style={{ background: 'var(--color-bg-container)', padding: 24, borderRadius: 16, boxShadow: '0 4px 12px var(--color-shadow)' }}>
                         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                            <div style={{ fontSize: 12, color: '#999', letterSpacing: 2, marginBottom: 4 }}>WEEKLY REVIEW</div>
-                            <Title level={4} style={{ margin: 0 }}>本周总结</Title>
-                            <Text type="secondary" style={{ fontSize: 12 }}>{startDate.format('YYYY.MM.DD')} - {endDate.format('MM.DD')}</Text>
+                            <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', letterSpacing: 2, marginBottom: 4 }}>WEEKLY REVIEW</div>
+                            <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)' }}>本周总结</Title>
+                            <Text style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{startDate.format('YYYY.MM.DD')} - {endDate.format('MM.DD')}</Text>
                         </div>
 
                         <Row gutter={[12, 12]} style={{ marginBottom: 24 }}>
                             <Col span={12}>
-                                <div style={{ background: '#eff6ff', padding: 12, borderRadius: 8, textAlign: 'center' }}>
+                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
                                     <ClockCircleOutlined style={{ fontSize: 20, color: '#10B981', marginBottom: 8 }} />
-                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: '#1f2937' }}>
+                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--color-text-main)' }}>
                                         {formattedFocusTime}
                                     </div>
-                                    <div style={{ fontSize: 10, color: '#6b7280' }}>专注时长</div>
+                                    <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>专注时长</div>
                                 </div>
                             </Col>
                             <Col span={12}>
-                                <div style={{ background: '#ecfdf5', padding: 12, borderRadius: 8, textAlign: 'center' }}>
+                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
                                     <CheckCircleOutlined style={{ fontSize: 20, color: '#10b981', marginBottom: 8 }} />
-                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: '#1f2937' }}>
+                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--color-text-main)' }}>
                                         {stats.completionRate}%
                                     </div>
-                                    <div style={{ fontSize: 10, color: '#6b7280' }}>任务完成率</div>
+                                    <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>任务完成率</div>
                                 </div>
                             </Col>
                             <Col span={24}>
-                                <div style={{ background: '#fff7ed', padding: 12, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
                                     <FireOutlined style={{ fontSize: 20, color: '#f59e0b' }} />
                                     <div>
-                                        <div style={{ fontSize: 16, fontWeight: 'bold', color: '#1f2937' }}>{stats.habitCount} 次</div>
-                                        <div style={{ fontSize: 10, color: '#6b7280' }}>习惯打卡</div>
+                                        <div style={{ fontSize: 16, fontWeight: 'bold', color: 'var(--color-text-main)' }}>{stats.habitCount} 次</div>
+                                        <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>习惯打卡</div>
                                     </div>
                                 </div>
                             </Col>
                         </Row>
 
-                        <Divider dashed style={{ borderColor: '#e5e7eb' }} />
+                        <Divider dashed style={{ borderColor: 'var(--color-border-light)' }} />
 
                         <div style={{ marginBottom: 24 }}>
-                            <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: '#374151', display: 'flex', alignItems: 'center' }}>
+                            <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
                                 <span style={{ width: 4, height: 16, background: '#10B981', borderRadius: 2, marginRight: 8 }}></span>
                                 复盘记录
                             </div>
-                            <div className="markdown-body" style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.6 }}>
+                            <div className="markdown-body" style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
                                 {content ? (
-                                    <div dangerouslySetInnerHTML={{ __html:  
-                                        // Simple render for preview, or use a proper markdown renderer if available
-                                        // For now just displaying text with simple formatting
-                                        content.split('\n').map((line, i) => <p key={i} style={{ margin: '4px 0' }}>{line}</p>) 
-                                    }} />
+                                    <div>
+                                        {content.split('\n').map((line, i) => (
+                                            <p key={i} style={{ margin: '4px 0', minHeight: line.trim() ? 'auto' : '1em' }}>
+                                                {line}
+                                            </p>
+                                        ))}
+                                    </div>
                                 ) : (
                                     <Text type="secondary" italic>暂无内容</Text>
                                 )}
@@ -317,15 +678,15 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
                         {nextWeekPlan && (
                             <div style={{ marginBottom: 24 }}>
-                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: '#374151', display: 'flex', alignItems: 'center' }}>
+                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
                                     <span style={{ width: 4, height: 16, background: '#10b981', borderRadius: 2, marginRight: 8 }}></span>
                                     下周计划
                                 </div>
-                                <div style={{ fontSize: 13, color: '#4b5563' }}>
+                                <div style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>
                                     {nextWeekPlan.split('\n').map((line, i) => (
                                         <div key={i} style={{ display: 'flex', alignItems: 'start', marginBottom: 4 }}>
-                                            <span style={{ marginRight: 8, color: '#9ca3af' }}>•</span>
-                                            <span>{line.replace(/^[-*]\s/, '')}</span>
+                                            <span style={{ marginRight: 8, color: 'var(--color-text-tertiary)' }}>{line.startsWith('- [') ? '•' : ''}</span>
+                                            <span>{line.replace(/^- \[\d{2}-\d{2}\]\s/, '').replace(/^[-*]\s/, '')}</span>
                                         </div>
                                     ))}
                                 </div>
@@ -334,13 +695,64 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
                         <div style={{ textAlign: 'center', marginTop: 32 }}>
                             <Space align="center" size={8}>
-                                <img src="/icon.ico" width={20} height={20} style={{ borderRadius: 4 }} />
-                                <span style={{ fontSize: 12, fontWeight: 600, color: '#1f2937' }}>LifeManager</span>
+                                <img src={appIconUrl} width={20} height={20} style={{ borderRadius: 4 }} />
+                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-main)' }}>LifeManager</span>
                             </Space>
                         </div>
                     </div>
                 </div>
             </div>
+
+            {/* Hidden Export Component */}
+            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900, height: 1200, overflow: 'hidden' }}>
+                <div ref={exportRef}>
+                    <WeeklySummaryExport
+                        startDate={startStr}
+                        endDate={endStr}
+                        stats={{
+                            totalFocus: stats.focusTime,
+                            avgFocus: stats.avgFocus,
+                            completionRate: `${stats.completionRate}%`
+                        }}
+                        dailyFocus={stats.dailyFocus}
+                        tagDistribution={stats.tagDistribution}
+                        habits={stats.habits}
+                        sleepStats={stats.sleepStats}
+                        reviewContent={content}
+                        nextWeekPlan={nextWeekPlan}
+                        theme={currentTheme}
+                        username={data?.settings?.general?.username || 'User'}
+                    />
+                </div>
+            </div>
+
+            {/* Hidden Last Week Export Component */}
+            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900, height: 1200, overflow: 'hidden' }}>
+                <div ref={lastWeekExportRef}>
+                    {lastWeekExportData && (
+                        <WeeklySummaryExport
+                            {...lastWeekExportData}
+                            theme={currentTheme}
+                            username={data?.settings?.general?.username || 'User'}
+                        />
+                    )}
+                </div>
+            </div>
+            
+            <TaskEditModal
+                visible={isTaskModalVisible}
+                task={editingTask}
+                onCancel={() => {
+                    setIsTaskModalVisible(false);
+                    setEditingTask(null);
+                }}
+                onSuccess={() => {
+                    setIsTaskModalVisible(false);
+                    setEditingTask(null);
+                    loadData(); // Refresh tasks
+                }}
+                initialDate={nextWeekStart.format('YYYY-MM-DD')}
+            />
         </Modal>
     );
 };

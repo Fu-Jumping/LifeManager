@@ -66,6 +66,7 @@ export const getDB = async (): Promise<DBData> => {
       courseExceptions: [],
       semesters: [],
       weeklyReviews: [],
+      sleepRecords: [],
     };
   }
 
@@ -107,6 +108,7 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     courseExceptions: [],
     semesters: [],
     weeklyReviews: [],
+    sleepRecords: [],
     settings: DEFAULT_SETTINGS,
   };
 };

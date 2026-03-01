@@ -30,6 +30,7 @@ const CalendarPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
   const [currentDate, setCurrentDate] = useState(dayjs());
+  const [weeklyReviewDate, setWeeklyReviewDate] = useState(dayjs());
   
   // Task Modals
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -199,7 +200,43 @@ const CalendarPage: React.FC = () => {
                     课程管理
                 </Button>
                 <Button 
-                    onClick={() => setIsWeeklyReviewModalVisible(true)}
+                    onClick={() => {
+                        // Intelligent Weekly Review Logic
+                        // If today is the start of the week, default to reviewing Last Week
+                        if (!data) {
+                            setIsWeeklyReviewModalVisible(true);
+                            return;
+                        }
+                        const startOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
+                        const isFirstDayOfWeek = currentDate.day() === startOfWeek;
+                        const isViewingCurrentWeek = currentDate.isSame(dayjs(), 'week') || 
+                            (currentDate.isAfter(dayjs().startOf('week')) && currentDate.isBefore(dayjs().endOf('week')));
+                        
+                        // Wait, currentDate is the VIEW date.
+                        // If I am viewing This Week (which is just starting), and I click Review.
+                        // It makes sense to review Last Week.
+                        // But WeeklyReviewModal takes props? No, it takes state in this component?
+                        // Let's check how WeeklyReviewModal is rendered.
+                        // It uses `currentDate` state of this component to determine the week.
+                        // If I want to review Last Week, I need to pass Last Week's date to it.
+                        // But I don't want to change the Calendar View (currentDate).
+                        // So I need a separate state for WeeklyReviewModal's target date.
+                        
+                        // Since I can't easily change the modal's props without state, 
+                        // and currently it likely uses `currentDate`.
+                        // I will add a new state `weeklyReviewDate` initialized to `currentDate`.
+                        
+                        // Actually, let's look at how it's rendered below.
+                        // <WeeklyReviewModal ... startDate={currentDate.startOf('week')} ... />
+                        // Yes. So I need to introduce a state.
+                        
+                        const targetDate = (isFirstDayOfWeek && dayjs().isSame(currentDate, 'week')) 
+                            ? currentDate.subtract(1, 'week') 
+                            : currentDate;
+                            
+                        setWeeklyReviewDate(targetDate);
+                        setIsWeeklyReviewModalVisible(true);
+                    }}
                 >
                     本周总结
                 </Button>
@@ -373,8 +410,8 @@ const CalendarPage: React.FC = () => {
         <WeeklyReviewModal
             visible={isWeeklyReviewModalVisible}
             onCancel={() => setIsWeeklyReviewModalVisible(false)}
-            startDate={startOfWeek}
-            endDate={endOfWeek}
+            startDate={weeklyReviewDate.startOf('week')}
+            endDate={weeklyReviewDate.endOf('week')}
         />
 
         <Modal

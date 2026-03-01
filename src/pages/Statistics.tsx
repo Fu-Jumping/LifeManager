@@ -9,11 +9,16 @@ import { getDB, updateDB } from '../services/db';
 import type { DBData, DailyStat } from '../types';
 import { formatDuration } from '../utils/timeUtils';
 import CustomLoading from '../components/CustomLoading';
+import DailySummaryExport from '../components/DailySummaryExport';
+import WeeklySummaryExport from '../components/WeeklySummaryExport';
+import MonthlySummaryExport from '../components/MonthlySummaryExport';
+import { useTheme } from '../context/ThemeContext';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const Statistics: React.FC = () => {
+  const { currentTheme } = useTheme();
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -62,23 +67,105 @@ const Statistics: React.FC = () => {
       }
   }, [rangeType]);
 
+  const [lastPeriodExportRef] = useState(() => React.createRef<HTMLDivElement>());
+
   const handleExport = async () => {
-      if (!exportRef.current) return;
-      try {
-          // Get current theme color from body
-          const bgColor = getComputedStyle(document.body).getPropertyValue('--color-bg-layout').trim() || '#F0FDF4';
+      // Logic to determine if we should export Last Period instead
+      const [start, end] = dateRange;
+      const startOfWeek = data?.settings?.schedule?.startOfWeek ?? 1;
+      
+      let useLastPeriod = false;
+      let exportRefToUse = exportRef;
+      let filenameDate = dayjs().format('YYYYMMDD');
+
+      // Weekly Export Constraint & "Last Week" Logic
+      if (rangeType === 'week') {
+          const isFirstDayOfWeek = dayjs().day() === startOfWeek;
+          const isViewingCurrentWeek = dayjs().isSame(end, 'day') || (dayjs().isAfter(start) && dayjs().isBefore(end));
           
-          const canvas = await html2canvas(exportRef.current, {
+          if (isFirstDayOfWeek && isViewingCurrentWeek) {
+              // Special Case: On Monday (start of week), allow exporting Last Week
+              useLastPeriod = true;
+              exportRefToUse = lastPeriodExportRef;
+              // Filename date should be end of last week
+              filenameDate = end.subtract(1, 'week').format('YYYYMMDD');
+          } else if (!dayjs().isSame(end, 'day')) {
+               // Strict Check: Must be end of week
+               if (dayjs().isBefore(end, 'day')) {
+                   message.warning(`本周总结仅可在周${end.format('dd')}导出`);
+                   return;
+               }
+          }
+      }
+
+      // Monthly Export Constraint & "Last Month" Logic
+      if (rangeType === 'month') {
+          const now = dayjs();
+          const isFirstDayOfMonth = now.date() === 1;
+          const isViewingCurrentMonth = now.isSame(start, 'month');
+          
+          if (isFirstDayOfMonth && isViewingCurrentMonth) {
+              // Special Case: On 1st of month, allow exporting Last Month
+              useLastPeriod = true;
+              exportRefToUse = lastPeriodExportRef;
+              // Filename date should be end of last month
+              filenameDate = end.subtract(1, 'month').format('YYYYMMDD');
+          } else {
+              // Strict Check
+              const daysInMonth = end.date();
+              const allowedStartDay = daysInMonth - 2; 
+              const isLast3Days = now.isSame(end, 'month') && now.date() >= allowedStartDay;
+              // Note: We already handled "Next Month First Day" above as a special export case.
+              // So if we are here, it means we are NOT on the 1st day (or we are but not viewing current month).
+              // Actually, if we are on 1st day of Next Month, but user manually selected "Last Month", 
+              // then isViewingCurrentMonth is false. So we fall through here.
+              // The logic "isNextMonthFirstDay" in previous code was:
+              // const isNextMonthFirstDay = now.date() === 1 && now.subtract(1, 'month').isSame(start, 'month');
+              
+              if (!isLast3Days) {
+                  // If we are viewing a past month explicitly, allow it?
+                  // The constraint "Only support exporting... within 4 days" implies a ritual.
+                  // But if I go back to Jan in March, can I export? 
+                  // If we want strict ritual: NO.
+                  // If we want usability: YES.
+                  // Given "Only support... within these 4 days", I'll stick to strict for current context.
+                  // But wait, if I am on Mar 1st, and I select Feb, I should be able to export Feb.
+                  // Logic: 
+                  // If viewing Month X. 
+                  // Allow if Today is in (End of X - 3 days) OR Today is (Start of X+1).
+                  const nextMonthFirst = end.add(1, 'day');
+                  const isNextMonthFirst = now.isSame(nextMonthFirst, 'day');
+                  
+                  if (!isLast3Days && !isNextMonthFirst) {
+                      message.warning('本月总结仅可在月末最后3天或次月1日导出');
+                      return;
+                  }
+              }
+          }
+      }
+
+      if (!exportRefToUse.current) return;
+
+      try {
+          const canvas = await html2canvas(exportRefToUse.current, {
               useCORS: true,
               scale: 2,
-              backgroundColor: bgColor
+              backgroundColor: null
           });
           const url = canvas.toDataURL('image/png');
-          const link = document.createElement('a');
-          link.download = `Statistics-${rangeType}-${dayjs().format('YYYYMMDDHHmmss')}.png`;
-          link.href = url;
-          link.click();
-          message.success('导出成功');
+          
+          if (window.electronAPI?.saveImage) {
+              const result = await window.electronAPI.saveImage(url, `LifeManager_Statistics_${rangeType}_${filenameDate}.png`);
+              if (!result.canceled) {
+                  message.success('导出成功');
+              }
+          } else {
+              const link = document.createElement('a');
+              link.download = `LifeManager_Statistics_${rangeType}_${filenameDate}.png`;
+              link.href = url;
+              link.click();
+              message.success('导出成功');
+          }
       } catch (error) {
           console.error(error);
           message.error('导出失败');
@@ -202,6 +289,271 @@ const Statistics: React.FC = () => {
       ].filter(d => d.value > 0);
   }, [data, rangeType, dateRange]);
 
+  const exportData = useMemo(() => {
+      if (!data) return null;
+      const username = data.settings?.general?.username || 'User';
+      const [start, end] = dateRange;
+      const startStr = start.format('YYYY-MM-DD');
+      const endStr = end.format('YYYY-MM-DD');
+
+      if (rangeType === 'today') {
+          // Prepare daily export props
+          const todayStr = dateRange[0].format('YYYY-MM-DD');
+          const logs = data.focusLogs.filter(l => l.date === todayStr).sort((a, b) => a.startTime.localeCompare(b.startTime));
+          const tasks = data.tasks.filter(t => {
+              const d = t.startDate || t.planDate;
+              return d === todayStr;
+          });
+          const habits = data.habits;
+          const records = data.habitRecords;
+          const journal = data.journals[todayStr]?.lifeLog || '';
+          const tomorrow = dayjs(todayStr).add(1, 'day').format('YYYY-MM-DD');
+          const tomorrowTasks = data.tasks.filter(t => t.planDate === tomorrow);
+          const sleep = data.sleepRecords?.find(r => r.date === todayStr);
+
+          // Calculate stats
+          const focusMin = logs.reduce((acc, cur) => acc + cur.duration, 0);
+          const completed = tasks.filter(t => t.status === 'completed').length;
+          
+          return (
+              <DailySummaryExport 
+                  date={todayStr}
+                  stats={{
+                      focus: formatDuration(focusMin).unit === 'h' ? `${formatDuration(focusMin).value}h` : `${formatDuration(focusMin).value}min`,
+                      words: journal.length,
+                      completion: `${completed}/${tasks.length}`,
+                      tomorrow: tomorrowTasks.length
+                  }}
+                  focusLogs={logs}
+                  tasks={tasks}
+                  habits={habits}
+                  habitRecords={records}
+                  journal={journal}
+                  tomorrowTasks={tomorrowTasks}
+                  theme={currentTheme}
+                  username={username}
+                  sleep={sleep}
+              />
+          );
+      } else {
+          // Weekly or Monthly or Custom -> Use Weekly/Monthly Summary Export
+          // Logic is similar to WeeklyReviewModal's stats calculation
+          const logs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr);
+          const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
+          const daysDiff = end.diff(start, 'day') + 1;
+          const avgFocus = Math.round(focusTime / daysDiff);
+
+          // Tasks
+          const rangeTasks = data.tasks.filter(t => {
+              const d = t.startDate || t.planDate;
+              return d && d >= startStr && d <= endStr;
+          });
+          const completedTasks = rangeTasks.filter(t => t.status === 'completed').length;
+          const completionRate = rangeTasks.length > 0 ? Math.round((completedTasks / rangeTasks.length) * 100) : 0;
+
+          // Habits
+          const habitStats = data.habits
+              .filter(h => !h.archived)
+              .map(h => {
+                  const completedDays = data.habitRecords.filter(r => 
+                      r.habitId === h.id && 
+                      r.date >= startStr && 
+                      r.date <= endStr && 
+                      r.completed
+                  ).length;
+                  return {
+                      id: h.id,
+                      title: h.title,
+                      completedDays,
+                      goal: h.goal,
+                      unit: h.unit,
+                      color: h.color
+                  };
+              })
+              .sort((a, b) => b.completedDays - a.completedDays);
+
+          // Sleep
+          const sleepRecords = data.sleepRecords?.filter(r => r.date >= startStr && r.date <= endStr) || [];
+          const avgSleepDuration = sleepRecords.length > 0 
+              ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length) 
+              : 0;
+          const avgSleepQuality = sleepRecords.length > 0
+              ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
+              : 0;
+
+          // Daily Focus
+          const dailyFocus = [];
+          let curr = start.clone();
+          while (curr.isBefore(end) || curr.isSame(end, 'day')) {
+              const dStr = curr.format('YYYY-MM-DD');
+              const dLogs = logs.filter(l => l.date === dStr);
+              const val = dLogs.reduce((acc, cur) => acc + cur.duration, 0);
+              dailyFocus.push({ date: dStr, value: val, label: rangeType === 'week' ? curr.format('dddd') : dStr });
+              curr = curr.add(1, 'day');
+          }
+
+          // Tag Distribution
+          const tagMap: {[k: string]: number} = {};
+          logs.forEach(l => {
+              const tag = l.tag || '无标签';
+              tagMap[tag] = (tagMap[tag] || 0) + l.duration;
+          });
+          const tagDist = Object.entries(tagMap)
+              .map(([name, value]) => ({ name, value }))
+              .sort((a, b) => b.value - a.value);
+
+          const props = {
+              startDate: startStr,
+              endDate: endStr,
+              stats: {
+                  totalFocus: focusTime,
+                  avgFocus,
+                  completionRate: `${completionRate}%`
+              },
+              dailyFocus,
+              tagDistribution: tagDist,
+              habits: habitStats,
+              sleepStats: {
+                  avgDuration: avgSleepDuration,
+                  avgQuality: avgSleepQuality,
+                  totalRecords: sleepRecords.length
+              },
+              reviewContent: '', // Stats page doesn't have review content
+              nextWeekPlan: '',
+              theme: currentTheme,
+              username
+          };
+
+          if (rangeType === 'month') {
+              return <MonthlySummaryExport {...props} />;
+          }
+          return <WeeklySummaryExport {...props} />;
+      }
+  }, [data, rangeType, dateRange, currentTheme]);
+
+  const lastPeriodExportData = useMemo(() => {
+      if (!data) return null;
+      const username = data.settings?.general?.username || 'User';
+      const startOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
+      
+      let startStr = '';
+      let endStr = '';
+      let targetRangeType = rangeType;
+
+      if (rangeType === 'week') {
+          // Last Week
+          targetRangeType = 'week';
+          const currentEnd = dateRange[1];
+          const lastWeekEnd = currentEnd.subtract(1, 'week');
+          const lastWeekStart = lastWeekEnd.startOf('week');
+          startStr = lastWeekStart.format('YYYY-MM-DD');
+          endStr = lastWeekEnd.format('YYYY-MM-DD');
+      } else if (rangeType === 'month') {
+          // Last Month
+          targetRangeType = 'month';
+          const currentEnd = dateRange[1];
+          const lastMonthEnd = currentEnd.subtract(1, 'month').endOf('month');
+          const lastMonthStart = lastMonthEnd.startOf('month');
+          startStr = lastMonthStart.format('YYYY-MM-DD');
+          endStr = lastMonthEnd.format('YYYY-MM-DD');
+      } else {
+          return null;
+      }
+
+      // Reuse logic from exportData but with startStr/endStr
+      const logs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr);
+      const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
+      const daysDiff = dayjs(endStr).diff(dayjs(startStr), 'day') + 1;
+      const avgFocus = Math.round(focusTime / daysDiff);
+
+      // Tasks
+      const rangeTasks = data.tasks.filter(t => {
+          const d = t.startDate || t.planDate;
+          return d && d >= startStr && d <= endStr;
+      });
+      const completedTasks = rangeTasks.filter(t => t.status === 'completed').length;
+      const completionRate = rangeTasks.length > 0 ? Math.round((completedTasks / rangeTasks.length) * 100) : 0;
+
+      // Habits
+      const habitStats = data.habits
+          .filter(h => !h.archived)
+          .map(h => {
+              const completedDays = data.habitRecords.filter(r => 
+                  r.habitId === h.id && 
+                  r.date >= startStr && 
+                  r.date <= endStr && 
+                  r.completed
+              ).length;
+              return {
+                  id: h.id,
+                  title: h.title,
+                  completedDays,
+                  goal: h.goal,
+                  unit: h.unit,
+                  color: h.color
+              };
+          })
+          .sort((a, b) => b.completedDays - a.completedDays);
+
+      // Sleep
+      const sleepRecords = data.sleepRecords?.filter(r => r.date >= startStr && r.date <= endStr) || [];
+      const avgSleepDuration = sleepRecords.length > 0 
+          ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length) 
+          : 0;
+      const avgSleepQuality = sleepRecords.length > 0
+          ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
+          : 0;
+
+      // Daily Focus
+      const dailyFocus = [];
+      let curr = dayjs(startStr);
+      const endObj = dayjs(endStr);
+      while (curr.isBefore(endObj) || curr.isSame(endObj, 'day')) {
+          const dStr = curr.format('YYYY-MM-DD');
+          const dLogs = logs.filter(l => l.date === dStr);
+          const val = dLogs.reduce((acc, cur) => acc + cur.duration, 0);
+          dailyFocus.push({ date: dStr, value: val, label: targetRangeType === 'week' ? curr.format('dddd') : dStr });
+          curr = curr.add(1, 'day');
+      }
+
+      // Tag Distribution
+      const tagMap: {[k: string]: number} = {};
+      logs.forEach(l => {
+          const tag = l.tag || '无标签';
+          tagMap[tag] = (tagMap[tag] || 0) + l.duration;
+      });
+      const tagDist = Object.entries(tagMap)
+          .map(([name, value]) => ({ name, value }))
+          .sort((a, b) => b.value - a.value);
+
+      const props = {
+          startDate: startStr,
+          endDate: endStr,
+          stats: {
+              totalFocus: focusTime,
+              avgFocus,
+              completionRate: `${completionRate}%`
+          },
+          dailyFocus,
+          tagDistribution: tagDist,
+          habits: habitStats,
+          sleepStats: {
+              avgDuration: avgSleepDuration,
+              avgQuality: avgSleepQuality,
+              totalRecords: sleepRecords.length
+          },
+          reviewContent: '', 
+          nextWeekPlan: '',
+          theme: currentTheme,
+          username
+      };
+
+      if (targetRangeType === 'month') {
+          return <MonthlySummaryExport {...props} />;
+      }
+      return <WeeklySummaryExport {...props} />;
+  }, [data, rangeType, dateRange, currentTheme]);
+
   const COLORS = ['#10B981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6'];
 
   if (loading || !data) {
@@ -273,14 +625,47 @@ const Statistics: React.FC = () => {
                   )}
               </Space>
               <Space align="center">
-                  <Button icon={<DownloadOutlined />} onClick={handleExport}>导出统计图</Button>
+                  <Button 
+                      icon={<DownloadOutlined />} 
+                      onClick={handleExport}
+                  >
+                      {(() => {
+                          const startOfWeek = data?.settings?.schedule?.startOfWeek ?? 1;
+                          if (rangeType === 'month' && dayjs().date() === 1) {
+                              return '导出上月统计图';
+                          }
+                          if (rangeType === 'week' && dayjs().day() === startOfWeek) {
+                              // Only show "Export Last Week" if we are viewing the current empty week
+                              // But logic in handleExport handles this. The button text should reflect availability.
+                              // If I am viewing last week already, it just says "Export Statistics".
+                              // If I am viewing THIS week (empty), it says "Export Last Week".
+                              const [start, end] = dateRange;
+                              const isViewingCurrentWeek = dayjs().isSame(end, 'day') || (dayjs().isAfter(start) && dayjs().isBefore(end));
+                              if (isViewingCurrentWeek) return '导出上周统计图';
+                          }
+                          return '导出统计图';
+                      })()}
+                  </Button>
               </Space>
           </div>
       </Card>
 
-      {/* Exportable Area */}
+      {/* Hidden Export Area */}
+      <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: rangeType === 'today' ? 800 : 900 }}>
+          <div ref={exportRef}>
+              {exportData}
+          </div>
+      </div>
+
+      {/* Hidden Last Period Export Area */}
+      <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 900 }}>
+          <div ref={lastPeriodExportRef}>
+              {lastPeriodExportData}
+          </div>
+      </div>
+
+      {/* Scrollable Content Area */}
       <div 
-        ref={exportRef} 
         style={{ 
             flex: 1, 
             minHeight: 0, 
