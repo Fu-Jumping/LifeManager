@@ -60,6 +60,7 @@ import MarkdownEditor from '../components/MarkdownEditor';
 import TaskDatePicker, { type TaskDateValue } from '../components/TaskDatePicker';
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
 import TaskEditModal from '../components/TaskEditModal';
+import TaskInfoModal from '../components/TaskInfoModal';
 import RecycleBinModal from '../components/RecycleBinModal';
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/timeUtils';
 
@@ -503,6 +504,7 @@ const TaskManager: React.FC = () => {
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [viewingTask, setViewingTask] = useState<Task | null>(null);
   
   // Filter States
   const [sceneFilter, setSceneFilter] = useState<string | null>(null);
@@ -596,9 +598,9 @@ const TaskManager: React.FC = () => {
     setIsTaskEditModalVisible(true);
   }, []);
 
-  const handleViewDetail = (task: Task) => {
-      handleEdit(task);
-  };
+  const handleViewDetail = useCallback((task: Task) => {
+    setViewingTask(task);
+  }, []);
 
   const handleTaskUpdate = useCallback(async (task: Task) => {
     const updatedTasks = tasks.map(t => t.id === task.id ? task : t);
@@ -1047,6 +1049,19 @@ const TaskManager: React.FC = () => {
             setIsTaskEditModalVisible(false);
             setEditingTask(null);
             fetchTasks();
+        }}
+      />
+
+      <TaskInfoModal
+        open={!!viewingTask}
+        task={viewingTask}
+        onClose={() => setViewingTask(null)}
+        onEdit={(t) => {
+          setViewingTask(null);
+          handleEdit(t);
+        }}
+        onChanged={() => {
+          fetchTasks();
         }}
       />
 

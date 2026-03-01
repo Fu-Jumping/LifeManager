@@ -6,13 +6,15 @@ import {
   FireOutlined, 
   ClockCircleOutlined, 
   SmileOutlined,
-  BarChartOutlined
+  BarChartOutlined,
+  CoffeeOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, BarChart, Bar, XAxis, YAxis } from 'recharts';
+import { PieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis } from 'recharts';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
-import type { Task, Habit, HabitRecord, FocusLog, SleepRecord } from '../types';
+import LegendPieChart from './LegendPieChart';
+import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import type { ThemeMode } from '../context/ThemeContext';
 import MarkdownEditor from './MarkdownEditor';
 import appIconUrl from '../assets/logo.ico';
@@ -37,6 +39,8 @@ interface DailySummaryExportProps {
   theme?: ThemeMode;
   username?: string;
   sleep?: SleepRecord;
+  dietRecords?: DietRecord[];
+  waterRecord?: DailyWater;
 }
 
 // Color palettes for charts
@@ -57,6 +61,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   theme = 'emerald',
   username = 'User',
   sleep,
+  dietRecords,
+  waterRecord,
 }) => {
   const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme); // Simplistic check, ideally pass isDarkMode
   const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
@@ -204,6 +210,41 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       <Row gutter={24}>
         {/* Left Column: Focus & Habits */}
         <Col span={10}>
+          {/* Diet Section */}
+          <div style={{ ...cardStyle, padding: '16px' }}>
+            <div style={sectionHeaderStyle}>
+              <CoffeeOutlined style={{ color: 'var(--color-primary)' }} />
+              今日饮食
+            </div>
+            {/* Water */}
+            <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>饮水摄入</span>
+                <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-main)' }}>
+                    {waterRecord ? `${waterRecord.amount} / ${waterRecord.goal} ml` : '未记录'}
+                </span>
+            </div>
+            {/* Meals Timeline */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {(dietRecords || [])
+                    .filter(r => r.date === date)
+                    .sort((a, b) => a.time.localeCompare(b.time))
+                    .map(meal => (
+                    <div key={meal.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '13px' }}>
+                        <span style={{ color: 'var(--color-text-tertiary)', minWidth: 40 }}>{meal.time}</span>
+                        <Tag style={{ margin: 0 }}>
+                            {{ breakfast: '早', lunch: '午', dinner: '晚', snack: '零' }[meal.type] || '餐'}
+                        </Tag>
+                        <span style={{ color: 'var(--color-text-main)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {meal.name}
+                        </span>
+                    </div>
+                ))}
+                {(!dietRecords || dietRecords.filter(r => r.date === date).length === 0) && (
+                    <Text type="secondary" style={{ fontSize: '13px' }}>今日无饮食记录</Text>
+                )}
+            </div>
+          </div>
+
           {/* Sleep Section */}
           <div style={{ ...cardStyle, padding: '16px' }}>
             <div style={sectionHeaderStyle}>
@@ -243,47 +284,13 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               专注分布
             </div>
             {pieData.length > 0 ? (
-              <div style={{ height: '220px', position: 'relative' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pieData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={40}
-                      outerRadius={70}
-                      paddingAngle={5}
-                      dataKey="value"
-                      isAnimationActive={false}
-                      label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }) => {
-                        const RADIAN = Math.PI / 180;
-                        const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
-                        const x = cx + radius * Math.cos(-midAngle * RADIAN);
-                        const y = cy + radius * Math.sin(-midAngle * RADIAN);
-                        return percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : '';
-                      }}
-                      labelLine={false}
-                    >
-                      {pieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="none" />
-                      ))}
-                    </Pie>
-                    <Tooltip 
-                      contentStyle={{ 
-                        backgroundColor: 'var(--color-bg-elevated)', 
-                        borderColor: 'var(--color-border)',
-                        color: 'var(--color-text-main)',
-                        borderRadius: '8px'
-                      }} 
-                    />
-                    <Legend 
-                       layout="horizontal" 
-                       verticalAlign="bottom" 
-                       align="center"
-                       wrapperStyle={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+              <div style={{ height: '300px', position: 'relative' }}>
+                <LegendPieChart 
+                    data={pieData}
+                    colors={chartColors}
+                    innerRadius={40}
+                    outerRadius={70}
+                />
               </div>
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--color-text-tertiary)', padding: '30px 0' }}>暂无数据</div>
@@ -296,34 +303,32 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
               时段分布
             </div>
-            <div style={{ height: '100px' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={timelineData} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
-                  <XAxis 
-                    dataKey="hour" 
-                    tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 
-                    interval={3}
-                    tickFormatter={(val) => `${val}`}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis hide domain={[0, 60]} />
-                  <Tooltip
-                    cursor={{ fill: 'var(--color-bg-item-hover)' }}
-                    contentStyle={{ 
-                      backgroundColor: 'var(--color-bg-elevated)', 
-                      borderColor: 'var(--color-border)',
-                      color: 'var(--color-text-main)',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      padding: '8px'
-                    }}
-                    formatter={(val: number) => [`${val.toFixed(0)}min`, '专注']}
-                    labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
-                  />
-                  <Bar dataKey="value" fill="var(--color-primary)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div style={{ height: '100px', width: '100%', overflow: 'hidden' }}>
+              <BarChart width={740} height={100} data={timelineData} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
+                <XAxis 
+                  dataKey="hour" 
+                  tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 
+                  interval={3}
+                  tickFormatter={(val) => `${val}`}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis hide domain={[0, 60]} />
+                <Tooltip
+                  cursor={{ fill: 'var(--color-bg-item-hover)' }}
+                  contentStyle={{ 
+                    backgroundColor: 'var(--color-bg-elevated)', 
+                    borderColor: 'var(--color-border)',
+                    color: 'var(--color-text-main)',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    padding: '8px'
+                  }}
+                  formatter={(val: number) => [`${val.toFixed(0)}min`, '专注']}
+                  labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
+                />
+                <Bar dataKey="value" fill="var(--color-primary)" radius={[2, 2, 0, 0]} isAnimationActive={false} />
+              </BarChart>
             </div>
           </div>
 

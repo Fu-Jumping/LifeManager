@@ -12,6 +12,8 @@ import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
 import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
+import TaskEditModal from '../components/TaskEditModal';
+import TaskInfoModal from '../components/TaskInfoModal';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 
@@ -412,6 +414,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // Manual Add Modal State
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [selectedTaskForDetail, setSelectedTaskForDetail] = useState<Task | null>(null);
+  const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   
   // Tasks & Habits Data
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -2322,55 +2326,33 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 </Card>
           </div>
       </div>
-      <Modal
-        title="任务详情"
-        open={!!selectedTaskForDetail}
-        onCancel={() => setSelectedTaskForDetail(null)}
-        footer={[
-            <Button key="close" onClick={() => setSelectedTaskForDetail(null)}>关闭</Button>
-        ]}
-      >
-        {selectedTaskForDetail && (
-            <div>
-                <Title level={4}>{selectedTaskForDetail.title}</Title>
-                <div style={{ marginBottom: 16 }}>
-                    <Tag color={TASK_STATUSES[selectedTaskForDetail.status || 'todo'].color}>
-                        {TASK_STATUSES[selectedTaskForDetail.status || 'todo'].emoji} {TASK_STATUSES[selectedTaskForDetail.status || 'todo'].label}
-                    </Tag>
-                    {selectedTaskForDetail.scene && (
-                        <Tag color={TASK_SCENES[selectedTaskForDetail.scene]?.color}>
-                            {TASK_SCENES[selectedTaskForDetail.scene]?.emoji} {TASK_SCENES[selectedTaskForDetail.scene]?.label}
-                        </Tag>
-                    )}
-                    {selectedTaskForDetail.quadrant && (
-                        <Tag color={TASK_QUADRANTS[selectedTaskForDetail.quadrant]?.color}>
-                            {TASK_QUADRANTS[selectedTaskForDetail.quadrant]?.emoji} {TASK_QUADRANTS[selectedTaskForDetail.quadrant]?.label}
-                        </Tag>
-                    )}
-                    {selectedTaskForDetail.startTime && (
-                        <Tag color="blue">{selectedTaskForDetail.startTime} - {selectedTaskForDetail.endTime}</Tag>
-                    )}
-                </div>
-                
-                <div style={{ marginBottom: 16 }}>
-                    <Text type="secondary">计划日期: {selectedTaskForDetail.planDate || '未设置'}</Text>
-                    <br />
-                    <Text type="secondary">已投入时间: {selectedTaskForDetail.timeSpent || 0} 分钟</Text>
-                </div>
+      <TaskEditModal
+        visible={isTaskEditModalVisible}
+        task={editingTask}
+        onCancel={() => {
+          setIsTaskEditModalVisible(false);
+          setEditingTask(null);
+        }}
+        onSuccess={() => {
+          setIsTaskEditModalVisible(false);
+          setEditingTask(null);
+          fetchTasks();
+        }}
+      />
 
-                {selectedTaskForDetail.description && (
-                    <Card size="small" title="任务描述">
-                        <MarkdownEditor
-                            value={selectedTaskForDetail.description}
-                            onChange={() => {}}
-                            preview="preview"
-                            height={200}
-                        />
-                    </Card>
-                )}
-            </div>
-        )}
-      </Modal>
+      <TaskInfoModal
+        open={!!selectedTaskForDetail}
+        task={selectedTaskForDetail}
+        onClose={() => setSelectedTaskForDetail(null)}
+        onEdit={(t) => {
+          setSelectedTaskForDetail(null);
+          setEditingTask(t);
+          setIsTaskEditModalVisible(true);
+        }}
+        onChanged={() => {
+          fetchTasks();
+        }}
+      />
     </div>
   );
 };

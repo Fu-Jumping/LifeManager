@@ -15,6 +15,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid 
 } from 'recharts';
 import { formatDuration } from '../utils/timeUtils';
+import LegendPieChart from './LegendPieChart';
 import type { ThemeMode } from '../context/ThemeContext';
 import { QUALITY_OPTIONS } from './Sleep/constants';
 import appIconUrl from '../assets/logo.ico';
@@ -239,47 +240,14 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
               专注分布
             </div>
             {tagDistribution.length > 0 ? (
-              <ResponsiveContainer width="100%" height="85%">
-                <PieChart>
-                  <Pie
+              <div style={{ width: '100%', height: '85%' }}>
+                <LegendPieChart 
                     data={tagDistribution}
-                    cx="50%"
-                    cy="50%"
+                    colors={chartColors}
                     innerRadius={60}
                     outerRadius={80}
-                    paddingAngle={5}
-                    dataKey="value"
-                    isAnimationActive={false}
-                    label={({ cx, cy, midAngle, innerRadius, outerRadius, percent, index }) => {
-                        const RADIAN = Math.PI / 180;
-                        const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
-                        const x = cx + radius * Math.cos(-midAngle * RADIAN);
-                        const y = cy + radius * Math.sin(-midAngle * RADIAN);
-                        return percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : '';
-                    }}
-                    labelLine={false}
-                  >
-                    {tagDistribution.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} stroke="none" />
-                    ))}
-                  </Pie>
-                  <Tooltip 
-                    contentStyle={{ 
-                      backgroundColor: 'var(--color-bg-elevated)', 
-                      borderColor: 'var(--color-border)',
-                      color: 'var(--color-text-main)',
-                      borderRadius: '8px'
-                    }}
-                    formatter={(val: number) => [formatDurationText(val), '时长']}
-                  />
-                  <Legend 
-                    layout="horizontal" 
-                    verticalAlign="bottom" 
-                    align="center"
-                    wrapperStyle={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+                />
+              </div>
             ) : (
               <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-tertiary)' }}>
                 暂无数据

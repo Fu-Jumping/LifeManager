@@ -6,15 +6,17 @@ import 'dayjs/locale/zh-cn';
 import html2canvas from 'html2canvas';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
-import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog, SleepRecord } from '../types';
+import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
 import DailySummaryExport from '../components/DailySummaryExport';
 import CustomLoading from '../components/CustomLoading';
 import TaskEditModal from '../components/TaskEditModal';
+import TaskInfoModal from '../components/TaskInfoModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import TaskEmptyState from '../components/TaskEmptyState';
 import SleepCard from '../components/Sleep/SleepCard';
+import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { useDailyQuote } from '../hooks/useAphorism';
@@ -63,6 +65,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   // Task Edit Modal
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [viewingTask, setViewingTask] = useState<Task | null>(null);
 
   // Focus Detail Modal
   const [selectedFocusLog, setSelectedFocusLog] = useState<FocusLog | null>(null);
@@ -203,6 +206,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       }
       if (detail.key === 'settings' && detail.value) {
         setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
+      }
+      if (detail.key === 'dietRecords' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, dietRecords: detail.value as DietRecord[] } : prev));
+      }
+      if (detail.key === 'waterRecords' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, waterRecords: detail.value as DailyWater[] } : prev));
       }
     };
 
@@ -600,6 +609,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
         {/* Column 2: 今日生活 (Markdown) */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <DailyDietOverview 
+            date={currentDate}
+            dietRecords={data.dietRecords || []}
+            waterRecord={(data.waterRecords || []).find(r => r.date === currentDate)}
+            onNavigate={() => onNavigate?.('8')}
+          />
           <Card 
             title={
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
@@ -695,31 +710,35 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     justifyContent: 'space-between'
                                 }}
                             >
-                                <Checkbox
+                                <div style={{ flex: 1, display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+                                  <Checkbox
                                     checked={item.status === 'completed'}
                                     onChange={e => handleTaskCheck(item.id, e.target.checked)}
-                                    style={{ flex: 1, display: 'flex', alignItems: 'center' }}
-                                >
-                                    <span style={{ 
-                                        textDecoration: item.status === 'completed' ? 'line-through' : 'none', 
-                                        color: item.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
-                                        transition: 'all 0.2s',
-                                        wordBreak: 'break-all',
-                                        whiteSpace: 'normal',
-                                        display: 'inline-block',
-                                        width: '100%'
-                                    }}>
-                                        {item.title}
-                                    </span>
-                                </Checkbox>
+                                    style={{ marginTop: 2, flexShrink: 0 }}
+                                  />
+                                  <span
+                                    style={{ 
+                                      textDecoration: item.status === 'completed' ? 'line-through' : 'none', 
+                                      color: item.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
+                                      transition: 'all 0.2s',
+                                      wordBreak: 'break-all',
+                                      whiteSpace: 'normal',
+                                      display: 'inline-block',
+                                      width: '100%',
+                                      cursor: 'pointer'
+                                    }}
+                                    onClick={() => setViewingTask(item)}
+                                  >
+                                    {item.title}
+                                  </span>
+                                </div>
                                 <Space size={4}>
                                     <Button 
                                         type="text" 
                                         size="small"
                                         icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)' }} />} 
                                         onClick={() => {
-                                            setEditingTask(item);
-                                            setIsTaskEditModalVisible(true);
+                                            setViewingTask(item);
                                         }}
                                         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                     />
@@ -908,8 +927,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             <div 
                                 style={{ display: 'flex', alignItems: 'center', width: '100%', cursor: 'pointer' }}
                                 onClick={() => {
-                                    setEditingTask(item);
-                                    setIsTaskEditModalVisible(true);
+                                    setViewingTask(item);
                                 }}
                             >
                                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-primary)', marginRight: 8, flexShrink: 0 }}></span>
@@ -918,6 +936,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     type="text" 
                                     size="small" 
                                     icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)', fontSize: 12 }} />} 
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setViewingTask(item);
+                                    }}
                                 />
                             </div>
                         </div>
@@ -971,6 +993,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         initialDate={currentDate}
       />
 
+      <TaskInfoModal
+        open={!!viewingTask}
+        task={viewingTask}
+        todayDate={currentDate}
+        onClose={() => setViewingTask(null)}
+        onEdit={(t) => {
+          setViewingTask(null);
+          setEditingTask(t);
+          setIsTaskEditModalVisible(true);
+        }}
+        onChanged={() => {
+          fetchData();
+        }}
+      />
+
       <FocusRecordDetailModal
         visible={isFocusDetailVisible}
         record={selectedFocusLog}
@@ -1022,6 +1059,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     theme={currentTheme}
                     username={data.settings?.general?.username || 'User'}
                     sleep={data.sleepRecords?.find(r => r.date === currentDate)}
+                    dietRecords={data.dietRecords || []}
+                    waterRecord={data.waterRecords?.find(r => r.date === currentDate)}
                 />
             )}
         </div>

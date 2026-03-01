@@ -11,6 +11,7 @@ import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
 import TaskEditModal from '../../components/TaskEditModal';
+import TaskInfoModal from '../../components/TaskInfoModal';
 import CourseEditModal from './components/CourseEditModal';
 import CourseDetailModal from './components/CourseDetailModal';
 import WeeklyReviewModal from './components/WeeklyReviewModal';
@@ -35,6 +36,7 @@ const CalendarPage: React.FC = () => {
   // Task Modals
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
+  const [viewingTask, setViewingTask] = useState<Task | null>(null);
   const [taskEditInitialDate, setTaskEditInitialDate] = useState<string | undefined>();
   const [taskEditInitialStartTime, setTaskEditInitialStartTime] = useState<string | undefined>();
   const [taskEditInitialEndTime, setTaskEditInitialEndTime] = useState<string | undefined>();
@@ -258,6 +260,10 @@ const CalendarPage: React.FC = () => {
                 startOfWeek={data.settings?.schedule.startOfWeek}
                 onTaskCheck={handleTaskCheck}
                 onTaskClick={(task) => {
+                    setViewingTask(task);
+                }}
+                onTaskEdit={(task) => {
+                    setViewingTask(null);
                     setEditingTask(task);
                     setTaskEditInitialDate(undefined);
                     setTaskEditInitialStartTime(undefined);
@@ -352,6 +358,24 @@ const CalendarPage: React.FC = () => {
             initialDate={taskEditInitialDate || currentDate.format('YYYY-MM-DD')}
             initialStartTime={taskEditInitialStartTime}
             initialEndTime={taskEditInitialEndTime}
+        />
+
+        <TaskInfoModal
+            open={!!viewingTask}
+            task={viewingTask}
+            todayDate={dayjs().format('YYYY-MM-DD')}
+            onClose={() => setViewingTask(null)}
+            onEdit={(t) => {
+                setViewingTask(null);
+                setEditingTask(t);
+                setTaskEditInitialDate(undefined);
+                setTaskEditInitialStartTime(undefined);
+                setTaskEditInitialEndTime(undefined);
+                setIsTaskEditModalVisible(true);
+            }}
+            onChanged={() => {
+                fetchData();
+            }}
         />
 
         <CourseEditModal

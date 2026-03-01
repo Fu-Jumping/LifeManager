@@ -1,0 +1,349 @@
+import React, { useState, useEffect } from 'react';
+import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, message, theme } from 'antd';
+import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { v4 as uuidv4 } from 'uuid';
+import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../types';
+import { getDB, updateDB } from '../../../services/db';
+import DietIconPicker from './DietIconPicker';
+import { ICON_MAP } from '../../../utils/icons';
+import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
+
+const { Text } = Typography;
+
+interface DietEntryModalProps {
+  visible: boolean;
+  onClose: () => void;
+  defaultDate?: string;
+  initialValues?: Partial<DietRecord>;
+}
+
+const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
+  { value: 'hungry', label: '没吃饱', icon: '😫' },
+  { value: 'perfect', label: '正好', icon: '😋' },
+  { value: 'full', label: '饱了', icon: '😌' },
+  { value: 'stuffed', label: '太撑了', icon: '🤢' },
+  { value: 'greasy', label: '不好吃', icon: '🥴' },
+  { value: 'light', label: '真好吃', icon: '🥗' },
+];
+
+const MEAL_TYPES = Object.entries(MEAL_LABELS).map(([value, label]) => ({
+  value: value as MealType,
+  label
+}));
+
+const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
+  value: value as FoodSource,
+  label
+}));
+
+const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defaultDate, initialValues }) => {
+  const [form] = Form.useForm();
+  const { token } = theme.useToken();
+  const [imagePath, setImagePath] = useState<string | undefined>(initialValues?.image);
+  const [loading, setLoading] = useState(false);
+  const [isIconPickerVisible, setIsIconPickerVisible] = useState(false);
+  const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (visible) {
+      if (initialValues) {
+        form.setFieldsValue({
+          ...initialValues,
+          time: dayjs(initialValues.time, 'HH:mm'),
+        });
+        setImagePath(initialValues.image);
+        
+        // Handle icon migration: prefer icons array, fallback to single icon wrapped in array
+        if (initialValues.icons && initialValues.icons.length > 0) {
+          setSelectedIcons(initialValues.icons);
+        } else if (initialValues.icon) {
+          setSelectedIcons([initialValues.icon]);
+        } else {
+          setSelectedIcons([]);
+        }
+      } else {
+        // Auto-select meal type based on current time
+        const hour = dayjs().hour();
+        let type: MealType = 'snack';
+        if (hour >= 5 && hour < 10) type = 'breakfast';
+        else if (hour >= 10 && hour < 15) type = 'lunch';
+        else if (hour >= 15 && hour < 21) type = 'dinner';
+        
+        form.setFieldsValue({
+          date: defaultDate || dayjs().format('YYYY-MM-DD'),
+          time: dayjs(),
+          type,
+          tags: [],
+          feeling: 'perfect',
+        });
+        setImagePath(undefined);
+        setSelectedIcons([]);
+      }
+    }
+  }, [visible, initialValues, defaultDate, form]);
+
+  const handleSelectImage = async () => {
+    if (window.electronAPI?.selectMedia) {
+      try {
+        const result = await window.electronAPI.selectMedia({ kind: 'background' }); // reuse existing API
+        if (!result.canceled && result.filePaths.length > 0) {
+          const path = result.filePaths[0];
+          // Convert to lifemanager-file protocol URL for preview
+          const url = `lifemanager-file:///${path.replace(/\\/g, '/')}`;
+          setImagePath(url);
+        }
+      } catch (error) {
+        console.error('Failed to select image:', error);
+        message.error('选择图片失败');
+      }
+    } else {
+      // Fallback for browser dev
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (file) {
+          const url = URL.createObjectURL(file);
+          setImagePath(url);
+        }
+      };
+      input.click();
+    }
+  };
+
+  const handleSubmit = async (values: any) => {
+    try {
+      setLoading(true);
+      const db = await getDB();
+      
+      const record: DietRecord = {
+        id: initialValues?.id || uuidv4(),
+        date: defaultDate || dayjs().format('YYYY-MM-DD'),
+        time: values.time.format('HH:mm'),
+        type: values.type,
+        name: values.name,
+        image: imagePath,
+        icons: selectedIcons, // Save array
+        icon: selectedIcons.length > 0 ? selectedIcons[0] : undefined, // Backward compatibility
+        tags: values.tags,
+        feeling: values.feeling,
+        createdAt: initialValues?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      let newRecords = [...db.dietRecords];
+      if (initialValues?.id) {
+        newRecords = newRecords.map(r => r.id === record.id ? record : r);
+      } else {
+        newRecords.push(record);
+      }
+      
+      await updateDB('dietRecords', newRecords);
+      message.success('记录已保存 🥗');
+      onClose();
+    } catch (error) {
+      console.error('Failed to save diet record:', error);
+      message.error('保存失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={initialValues ? "编辑饮食记录" : "记一笔饮食"}
+      open={visible}
+      onCancel={onClose}
+      onOk={form.submit}
+      confirmLoading={loading}
+      width={500}
+      centered
+      okText="保存"
+      cancelText="取消"
+    >
+      <Form form={form} layout="vertical" onFinish={handleSubmit}>
+        <div style={{ display: 'flex', gap: 16 }}>
+          <Form.Item name="time" label="时间" rules={[{ required: true }]} style={{ flex: 1 }}>
+            <TimePicker format="HH:mm" style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="type" label="餐次" rules={[{ required: true }]} style={{ flex: 2 }}>
+            <Select>
+              {MEAL_TYPES.map(t => <Select.Option key={t.value} value={t.value}>{t.label}</Select.Option>)}
+            </Select>
+          </Form.Item>
+        </div>
+
+        <Form.Item label="吃了什么" required>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <div 
+              onClick={() => setIsIconPickerVisible(true)}
+              style={{
+                width: 100, // Significantly larger
+                height: 80, // Taller
+                borderRadius: 12,
+                border: `2px dashed ${token.colorBorder}`, // Make it look like a placeholder/add area
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                background: token.colorBgContainer,
+                flexShrink: 0,
+                transition: 'all 0.2s',
+                position: 'relative',
+                overflow: 'hidden'
+              }}
+              title="点击配置餐盘图标"
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = token.colorPrimary;
+                e.currentTarget.style.background = token.colorBgTextHover;
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = token.colorBorder;
+                e.currentTarget.style.background = token.colorBgContainer;
+              }}
+            >
+              {selectedIcons.length > 0 ? (
+                <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  {selectedIcons.slice(0, 3).map((icon, index) => {
+                     const IconComp = ICON_MAP[icon];
+                     if (!IconComp) return null;
+                     return (
+                       <div key={icon} style={{
+                         position: 'absolute',
+                         left: 16 + (index * 16), // Adjusted spacing for larger button
+                         zIndex: index,
+                         background: token.colorBgContainer,
+                         borderRadius: '50%',
+                         boxShadow: '-2px 0 4px rgba(0,0,0,0.1)',
+                         padding: 4
+                       }}>
+                         <IconComp size={28} color={token.colorText} />
+                       </div>
+                     );
+                  })}
+                  {selectedIcons.length > 3 && (
+                    <div style={{
+                       position: 'absolute',
+                       right: 4,
+                       bottom: 4,
+                       fontSize: 10,
+                       background: token.colorPrimary,
+                       color: 'white',
+                       borderRadius: '8px',
+                       padding: '2px 6px',
+                       fontWeight: 'bold'
+                    }}>+{selectedIcons.length - 3}</div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                   <span style={{ fontSize: 28 }}>🍽️</span>
+                   <span style={{ fontSize: 10, color: token.colorTextSecondary }}>配置餐盘</span>
+                </div>
+              )}
+            </div>
+            <Form.Item name="name" noStyle rules={[{ required: true, message: '请输入食物名称' }]}>
+              <Input placeholder="例如：食堂二楼黄焖鸡" allowClear style={{ flex: 1 }} />
+            </Form.Item>
+          </div>
+        </Form.Item>
+
+        <Form.Item label="照片">
+          {imagePath ? (
+            <div style={{ position: 'relative', width: '100%', height: 200, borderRadius: 8, overflow: 'hidden', border: `1px solid ${token.colorBorder}` }}>
+              <img src={imagePath} alt="food" style={{ width: '100%', height: '100%', objectFit: 'contain', background: token.colorBgLayout }} />
+              <div 
+                style={{ 
+                  position: 'absolute', 
+                  top: 8, 
+                  right: 8, 
+                  background: 'rgba(0,0,0,0.5)', 
+                  borderRadius: '50%', 
+                  padding: 8, 
+                  cursor: 'pointer',
+                  color: 'white',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 32,
+                  height: 32
+                }}
+                onClick={() => setImagePath(undefined)}
+              >
+                <DeleteOutlined />
+              </div>
+            </div>
+          ) : (
+            <div 
+              onClick={handleSelectImage}
+              style={{ 
+                width: '100%', 
+                height: 120, 
+                border: `1px dashed ${token.colorBorder}`, 
+                borderRadius: 8, 
+                display: 'flex', 
+                flexDirection: 'column',
+                alignItems: 'center', 
+                justifyContent: 'center',
+                cursor: 'pointer',
+                background: token.colorBgContainer,
+                transition: 'all 0.3s'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = token.colorPrimary;
+                e.currentTarget.style.background = token.colorBgTextHover;
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = token.colorBorder;
+                e.currentTarget.style.background = token.colorBgContainer;
+              }}
+            >
+              <CameraOutlined style={{ fontSize: 24, color: token.colorTextSecondary, marginBottom: 8 }} />
+              <Text type="secondary">点击上传/拍摄照片</Text>
+            </div>
+          )}
+        </Form.Item>
+
+        <Form.Item name="tags" label="标签">
+          <Select mode="tags" placeholder="选择或输入标签" options={TAG_OPTIONS} />
+        </Form.Item>
+
+        <Form.Item name="feeling" label="吃完感觉如何">
+          <Radio.Group style={{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+            {FEELING_OPTIONS.map(opt => (
+              <Radio.Button 
+                key={opt.value} 
+                value={opt.value} 
+                style={{ 
+                  flex: 1, 
+                  textAlign: 'center', 
+                  padding: '8px 4px', 
+                  height: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  lineHeight: 1.2
+                }}
+              >
+                <div style={{ fontSize: 24, marginBottom: 4 }}>{opt.icon}</div>
+                <div style={{ fontSize: 12 }}>{opt.label}</div>
+              </Radio.Button>
+            ))}
+          </Radio.Group>
+        </Form.Item>
+      </Form>
+      
+      <DietIconPicker 
+        visible={isIconPickerVisible} 
+        onClose={() => setIsIconPickerVisible(false)} 
+        value={selectedIcons}
+        onChange={setSelectedIcons} 
+      />
+    </Modal>
+  );
+};
+
+export default DietEntryModal;

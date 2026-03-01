@@ -219,7 +219,42 @@ export interface DBData {
   weeklyReviews: WeeklyReview[];
   sleepRecords: SleepRecord[];
   
+  // Diet Records
+  dietRecords: DietRecord[];
+  waterRecords: DailyWater[];
+  
   settings?: AppSettings;
+}
+
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+export type FoodSource = 'canteen' | 'takeout' | 'homemade' | 'restaurant' | 'fruit' | 'snack' | 'drink' | 'other' | 'healthy' | 'unhealthy' | 'high-protein' | 'low-carb' | 'vegan' | 'spicy' | 'sweet' | 'salty' | 'greasy' | 'light';
+export type DietFeeling = 'hungry' | 'perfect' | 'full' | 'stuffed' | 'greasy' | 'light';
+
+export interface DietRecord {
+  id: string;
+  date: string;       // YYYY-MM-DD
+  time: string;       // HH:mm
+  type: MealType;
+  
+  name: string;
+  image?: string;     // lifemanager-file://...
+  icon?: string;      // react-icons identifier (Deprecated: use icons instead)
+  icons?: string[];   // Multiple icons support
+  tags: FoodSource[];
+  
+  feeling?: DietFeeling;
+  cost?: number;
+  healthScore?: 1 | 2 | 3 | 4 | 5;
+  
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyWater {
+  date: string;       // YYYY-MM-DD
+  amount: number;     // ml
+  goal: number;       // ml (default 2000)
+  intakes: { time: string; amount: number }[];
 }
 
 export interface AppSettings {
@@ -264,5 +299,8 @@ export interface AppSettings {
   interface: {
     showSplashScreen: boolean;
     buttonSfxEnabled?: boolean;
+  };
+  diet: {
+    dailyWaterGoal: number;
   };
 }

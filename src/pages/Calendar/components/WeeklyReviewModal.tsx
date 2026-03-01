@@ -13,6 +13,7 @@ import WeeklySummaryExport from '../../../components/WeeklySummaryExport';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
 import TaskEditModal from '../../../components/TaskEditModal';
+import TaskInfoModal from '../../../components/TaskInfoModal';
 
 const { Title, Text } = Typography;
 
@@ -39,6 +40,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     // Task Management
     const [isTaskModalVisible, setIsTaskModalVisible] = useState(false);
     const [editingTask, setEditingTask] = useState<Task | null>(null);
+    const [viewingTask, setViewingTask] = useState<Task | null>(null);
 
     const startStr = currentViewStart.format('YYYY-MM-DD');
     const endStr = currentViewStart.add(6, 'day').format('YYYY-MM-DD');
@@ -589,7 +591,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                                                                 disabled={isReadOnly}
                                                             />
                                                             <div style={{ flex: 1 }}>
-                                                                <Text delete={item.status === 'completed'}>{item.title}</Text>
+                                                                <Text
+                                                                    delete={item.status === 'completed'}
+                                                                    style={{ cursor: 'pointer' }}
+                                                                    onClick={() => setViewingTask(item)}
+                                                                >
+                                                                    {item.title}
+                                                                </Text>
                                                                 <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
                                                                     {item.planDate || item.startDate} ({dayjs(item.planDate || item.startDate).format('dddd')})
                                                                 </div>
@@ -753,8 +761,23 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 }}
                 initialDate={nextWeekStart.format('YYYY-MM-DD')}
             />
+
+                <TaskInfoModal
+                    open={!!viewingTask}
+                    task={viewingTask}
+                    onClose={() => setViewingTask(null)}
+                    onEdit={(t) => {
+                        setViewingTask(null);
+                        setEditingTask(t);
+                        setIsTaskModalVisible(true);
+                    }}
+                    onChanged={() => {
+                        loadData();
+                    }}
+                />
         </Modal>
     );
 };
+
 
 export default WeeklyReviewModal;

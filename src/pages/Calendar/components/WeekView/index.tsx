@@ -16,6 +16,7 @@ interface WeekViewProps {
     data: DBData;
     onTaskCheck: (taskId: string, checked: boolean) => void;
     onTaskClick: (task: Task) => void;
+    onTaskEdit?: (task: Task) => void;
     onCourseClick: (course: Course, schedule: CourseSchedule, date: string) => void;
     onTaskDrop: (taskId: string, date: string, time?: string) => void;
     onTaskMove?: (taskId: string, date: string, startTime: string, endTime: string) => void;
@@ -27,7 +28,7 @@ interface WeekViewProps {
 }
 
 const WeekView: React.FC<WeekViewProps> = ({ 
-    date, data, onTaskCheck, onTaskClick, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize,
+    date, data, onTaskCheck, onTaskClick, onTaskEdit, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize,
     startHour = DEFAULT_START_HOUR,
     endHour = DEFAULT_END_HOUR,
     startOfWeek: weekStartDay = 1
@@ -503,7 +504,8 @@ const WeekView: React.FC<WeekViewProps> = ({
                                      left={adjustedLeft}
                                     index={index}
                                      onCheck={(c) => onTaskCheck(task.id, c)}
-                                     onClick={() => onTaskClick(task)}
+                                     onView={() => onTaskClick(task)}
+                                     onEdit={() => (onTaskEdit ? onTaskEdit(task) : onTaskClick(task))}
                                      onStartFocus={onStartFocus}
                                      onResizeStart={overlapCourse ? undefined : (e, dir) => handleResizeStart(e, task, dir)}
                                  />

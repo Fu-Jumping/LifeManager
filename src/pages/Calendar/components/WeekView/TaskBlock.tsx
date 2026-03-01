@@ -11,13 +11,14 @@ interface TaskBlockProps {
     width: string;
     left: string;
     onCheck?: (checked: boolean) => void;
-    onClick?: () => void;
+    onView?: () => void;
+    onEdit?: () => void;
     onStartFocus?: (task: Task) => void;
     onResizeStart?: (e: React.MouseEvent, direction: 'top' | 'bottom') => void;
     index?: number; // Needed for draggable
 }
 
-const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, onCheck, onClick, onStartFocus, onResizeStart, index = 0 }) => {
+const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, onCheck, onView, onEdit, onStartFocus, onResizeStart, index = 0 }) => {
     const [isHovered, setIsHovered] = useState(false);
 
     const handleToggle = (e: any) => {
@@ -122,6 +123,10 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                                 lineHeight: '28px' 
                             }}
                             title={task.title}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onView?.();
+                            }}
                         >
                             {task.title}
                         </span>
@@ -152,7 +157,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                                         icon={<EditOutlined style={{ color: 'var(--color-primary)' }} />} 
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            onClick?.();
+                                            onEdit?.();
                                         }}
                                         style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
                                     />

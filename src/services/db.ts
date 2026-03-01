@@ -45,6 +45,9 @@ const DEFAULT_SETTINGS: AppSettings = {
     showSplashScreen: true,
     buttonSfxEnabled: true,
   },
+  diet: {
+    dailyWaterGoal: 2000,
+  },
 };
 
 export const getDB = async (): Promise<DBData> => {
@@ -67,6 +70,8 @@ export const getDB = async (): Promise<DBData> => {
       semesters: [],
       weeklyReviews: [],
       sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
     };
   }
 
@@ -83,7 +88,15 @@ export const getDB = async (): Promise<DBData> => {
         focus: { ...DEFAULT_SETTINGS.focus, ...data.settings.focus },
         notifications: { ...DEFAULT_SETTINGS.notifications, ...data.settings.notifications },
         interface: { ...DEFAULT_SETTINGS.interface, ...data.settings.interface },
+        diet: { ...DEFAULT_SETTINGS.diet, ...data.settings.diet },
     };
+  }
+
+  if (!data.dietRecords) {
+    data.dietRecords = [];
+  }
+  if (!data.waterRecords) {
+    data.waterRecords = [];
   }
 
   return data;
@@ -109,6 +122,8 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     semesters: [],
     weeklyReviews: [],
     sleepRecords: [],
+    dietRecords: [],
+    waterRecords: [],
     settings: DEFAULT_SETTINGS,
   };
 };

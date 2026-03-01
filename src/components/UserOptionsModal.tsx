@@ -148,6 +148,9 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                 interface: {
                         showSplashScreen: values.showSplashScreen,
                         buttonSfxEnabled: values.buttonSfxEnabled
+                },
+                diet: {
+                    dailyWaterGoal: settings.diet?.dailyWaterGoal ?? 2000
                 }
             };
 
@@ -286,6 +289,8 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     semesters: [],
                     weeklyReviews: [],
                     sleepRecords: [],
+                    dietRecords: [],
+                    waterRecords: [],
                     settings: settings || undefined // Keep settings or reset? Usually reset too.
                  };
                  
@@ -294,7 +299,8 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     'tasks', 'habits', 'habitRecords', 'focusLogs', 
                     'countdowns', 'journals', 'dailyStats', 
                     'courses', 'courseExceptions', 'semesters', 
-                    'weeklyReviews', 'sleepRecords'
+                    'weeklyReviews', 'sleepRecords',
+                    'dietRecords', 'waterRecords'
                 ];
 
                 for (const key of keys) {

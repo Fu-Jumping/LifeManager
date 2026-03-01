@@ -2,17 +2,20 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, message, Empty } from 'antd';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, AreaChart, Area, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined } from '@ant-design/icons';
+import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined, CoffeeOutlined, ExperimentOutlined, SmileOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import html2canvas from 'html2canvas';
-import { getDB, updateDB } from '../services/db';
-import type { DBData, DailyStat } from '../types';
-import { formatDuration } from '../utils/timeUtils';
-import CustomLoading from '../components/CustomLoading';
-import DailySummaryExport from '../components/DailySummaryExport';
-import WeeklySummaryExport from '../components/WeeklySummaryExport';
-import MonthlySummaryExport from '../components/MonthlySummaryExport';
-import { useTheme } from '../context/ThemeContext';
+import { getDB, updateDB } from '../../services/db';
+import type { DBData, DailyStat, FoodSource, DietFeeling } from '../../types';
+import { formatDuration } from '../../utils/timeUtils';
+import CustomLoading from '../../components/CustomLoading';
+import DailySummaryExport from '../../components/DailySummaryExport';
+import WeeklySummaryExport from '../../components/WeeklySummaryExport';
+import MonthlySummaryExport from '../../components/MonthlySummaryExport';
+import { useTheme } from '../../context/ThemeContext';
+import LegendPieChart from '../../components/LegendPieChart';
+import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
+import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -288,6 +291,130 @@ const Statistics: React.FC = () => {
           { name: '待办', value: dist.todo, color: '#e5e7eb' }
       ].filter(d => d.value > 0);
   }, [data, rangeType, dateRange]);
+
+
+
+  // Diet Statistics
+  const dietStats = useMemo(() => {
+    if (!data) return { totalMeals: 0, avgWater: 0, totalWater: 0 };
+    const [start, end] = dateRange;
+    const startStr = start.format('YYYY-MM-DD');
+    const endStr = end.format('YYYY-MM-DD');
+
+    // Filter diet records
+    const relevantMeals = (data.dietRecords || []).filter(r => 
+        r.date >= startStr && r.date <= endStr
+    );
+
+    // Filter water records
+    const relevantWater = (data.waterRecords || []).filter(r => 
+        r.date >= startStr && r.date <= endStr
+    );
+
+    const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
+    const daysCount = end.diff(start, 'day') + 1;
+    const avgWater = daysCount > 0 ? Math.round(totalWater / daysCount) : 0;
+
+    return {
+        totalMeals: relevantMeals.length,
+        totalWater,
+        avgWater
+    };
+  }, [data, dateRange]);
+
+  const waterTrend = useMemo(() => {
+    if (!data) return [];
+    
+    return datesInView.map(date => {
+        const record = (data.waterRecords || []).find(r => r.date === date);
+        return {
+            date: dayjs(date).format('MM-DD'),
+            amount: record?.amount || 0,
+            goal: record?.goal || 2000
+        };
+    });
+  }, [data, datesInView]);
+
+  const foodSourceDistribution = useMemo(() => {
+    if (!data) return [];
+    const [start, end] = dateRange;
+    const startStr = start.format('YYYY-MM-DD');
+    const endStr = end.format('YYYY-MM-DD');
+
+    const relevantMeals = (data.dietRecords || []).filter(r => 
+        r.date >= startStr && r.date <= endStr
+    );
+
+    const dist: Record<string, number> = {};
+    relevantMeals.forEach(meal => {
+        (meal.tags || []).forEach(tag => {
+            const label = TAG_LABELS[tag] || tag;
+            dist[label] = (dist[label] || 0) + 1;
+        });
+    });
+
+    return Object.entries(dist)
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
+  }, [data, dateRange]);
+
+  // New: Ingredient/Icon Type Distribution
+  const ingredientDistribution = useMemo(() => {
+    if (!data) return [];
+    const [start, end] = dateRange;
+    const startStr = start.format('YYYY-MM-DD');
+    const endStr = end.format('YYYY-MM-DD');
+
+    const relevantMeals = (data.dietRecords || []).filter(r => 
+        r.date >= startStr && r.date <= endStr
+    );
+
+    // Create a map for fast lookup
+    const iconLabelMap = new Map<string, string>();
+    DIET_ICON_CATEGORIES.forEach(cat => {
+      cat.icons.forEach(icon => {
+        iconLabelMap.set(icon.id, icon.label);
+      });
+    });
+
+    const dist: Record<string, number> = {};
+    relevantMeals.forEach(meal => {
+        // Handle both single icon (legacy) and icons array
+        const icons = meal.icons && meal.icons.length > 0 ? meal.icons : (meal.icon ? [meal.icon] : []);
+        
+        icons.forEach(iconId => {
+            const label = iconLabelMap.get(iconId) || iconId;
+            dist[label] = (dist[label] || 0) + 1;
+        });
+    });
+
+    return Object.entries(dist)
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
+  }, [data, dateRange]);
+
+  const feelingDistribution = useMemo(() => {
+    if (!data) return [];
+    const [start, end] = dateRange;
+    const startStr = start.format('YYYY-MM-DD');
+    const endStr = end.format('YYYY-MM-DD');
+
+    const relevantMeals = (data.dietRecords || []).filter(r => 
+        r.date >= startStr && r.date <= endStr
+    );
+
+    const dist: Record<string, number> = {};
+    relevantMeals.forEach(meal => {
+        if (meal.feeling) {
+            const label = FEELING_LABELS[meal.feeling] || meal.feeling;
+            dist[label] = (dist[label] || 0) + 1;
+        }
+    });
+
+    return Object.entries(dist)
+        .map(([name, value]) => ({ name, value }))
+        .sort((a, b) => b.value - a.value);
+  }, [data, dateRange]);
 
   const exportData = useMemo(() => {
       if (!data) return null;
@@ -743,27 +870,10 @@ const Statistics: React.FC = () => {
                         styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
                       >
                         {todayFocusDistribution.length > 0 ? (
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={todayFocusDistribution}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={60}
-                                        outerRadius={80}
-                                        fill="#8884d8"
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                        label={({name, percent}) => `${name} ${(((percent ?? 0) * 100)).toFixed(0)}%`}
-                                    >
-                                        {todayFocusDistribution.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip />
-                                    <Legend />
-                                </PieChart>
-                            </ResponsiveContainer>
+                            <LegendPieChart 
+                                data={todayFocusDistribution}
+                                colors={COLORS}
+                            />
                         ) : (
                             <Empty description="今日暂无专注记录" />
                         )}
@@ -776,26 +886,10 @@ const Statistics: React.FC = () => {
                         styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
                       >
                         {todayTaskDistribution.length > 0 ? (
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart>
-                                    <Pie
-                                        data={todayTaskDistribution}
-                                        cx="50%"
-                                        cy="50%"
-                                        innerRadius={60}
-                                        outerRadius={80}
-                                        fill="#8884d8"
-                                        paddingAngle={5}
-                                        dataKey="value"
-                                    >
-                                        {todayTaskDistribution.map((entry, index) => (
-                                            <Cell key={`cell-${index}`} fill={entry.color || COLORS[index % COLORS.length]} />
-                                        ))}
-                                    </Pie>
-                                    <Tooltip />
-                                    <Legend />
-                                </PieChart>
-                            </ResponsiveContainer>
+                            <LegendPieChart 
+                                data={todayTaskDistribution}
+                                colors={COLORS}
+                            />
                         ) : (
                             <Empty description="今日无任务" />
                         )}
@@ -852,6 +946,107 @@ const Statistics: React.FC = () => {
                     </Col>
                 </>
             )}
+          </Row>
+
+          <div style={{ marginTop: 32, marginBottom: 16 }}>
+            <Title level={4}>饮食健康</Title>
+          </div>
+
+          <Row gutter={[24, 24]}>
+            <Col xs={24} sm={12} lg={6}>
+              <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
+                <Statistic 
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>区间总饮水 / 日均</span>}
+                    value={`${dietStats.totalWater} / ${dietStats.avgWater}`} 
+                    suffix="ml"
+                    styles={{ content: { color: '#3b82f6', fontWeight: 700 } }}
+                    prefix={<CoffeeOutlined style={{ marginRight: 8, color: '#3b82f6' }} />}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
+                <Statistic 
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>记录用餐次数</span>}
+                    value={dietStats.totalMeals}
+                    suffix="次"
+                    styles={{ content: { color: '#ec4899', fontWeight: 700 } }}
+                    prefix={<ExperimentOutlined style={{ marginRight: 8, color: '#ec4899' }} />}
+                />
+              </Card>
+            </Col>
+          </Row>
+
+          <Row gutter={[24, 24]} style={{ marginTop: 24 }}>
+            <Col span={24} lg={8}>
+                <Card 
+                    title="饮水趋势" 
+                    style={cardStyle} 
+                    styles={{ body: { height: 300 } }}
+                >
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={waterTrend} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border-light)" />
+                            <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                            <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                            <Tooltip 
+                                contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: 'var(--color-bg-elevated)', color: 'var(--color-text-main)' }}
+                                cursor={{ fill: 'var(--color-bg-item-hover)' }}
+                            />
+                            <Legend iconType="circle" />
+                            <Bar dataKey="amount" name="饮水量(ml)" fill="#3b82f6" radius={[4, 4, 0, 0]} barSize={30} />
+                        </BarChart>
+                    </ResponsiveContainer>
+                </Card>
+            </Col>
+            <Col span={24} lg={5}>
+                <Card 
+                    title="食材类型" 
+                    style={cardStyle} 
+                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                >
+                    {ingredientDistribution.length > 0 ? (
+                        <LegendPieChart 
+                            data={ingredientDistribution}
+                            colors={COLORS}
+                            innerRadius={40}
+                            outerRadius={60}
+                        />
+                    ) : <Empty description="暂无数据" />}
+                </Card>
+            </Col>
+            <Col span={24} lg={5}>
+                <Card 
+                    title="饮食来源" 
+                    style={cardStyle} 
+                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                >
+                    {foodSourceDistribution.length > 0 ? (
+                        <LegendPieChart 
+                            data={foodSourceDistribution}
+                            colors={COLORS}
+                            innerRadius={40}
+                            outerRadius={60}
+                        />
+                    ) : <Empty description="暂无数据" />}
+                </Card>
+            </Col>
+            <Col span={24} lg={6}>
+                <Card 
+                    title="用餐感受" 
+                    style={cardStyle} 
+                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                >
+                    {feelingDistribution.length > 0 ? (
+                        <LegendPieChart 
+                            data={feelingDistribution}
+                            colors={COLORS} // The original code offset the colors, but for consistency we can use the same palette or offset it if needed. Let's stick to standard colors for now.
+                            innerRadius={40}
+                            outerRadius={60}
+                        />
+                    ) : <Empty description="暂无数据" />}
+                </Card>
+            </Col>
           </Row>
       </div>
     </div>

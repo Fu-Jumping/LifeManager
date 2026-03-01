@@ -28,3 +28,23 @@ if (typeof globalThis !== 'undefined' && !(globalThis as any).ResizeObserver) {
   }
   ;(globalThis as any).ResizeObserver = ResizeObserver
 }
+
+if (typeof window !== 'undefined' && !(window as any).matchMedia) {
+  ;(window as any).matchMedia = (query: string) => {
+    const mql = {
+      matches: false,
+      media: query,
+      onchange: null as ((this: MediaQueryList, ev: MediaQueryListEvent) => any) | null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    }
+    return mql as unknown as MediaQueryList
+  }
+}
+
+if (typeof document !== 'undefined' && typeof (document as any).queryCommandState !== 'function') {
+  ;(document as any).queryCommandState = vi.fn(() => false)
+}

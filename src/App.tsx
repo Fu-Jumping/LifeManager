@@ -11,6 +11,7 @@ import {
   HourglassOutlined,
   ScheduleOutlined,
   HolderOutlined,
+  CoffeeOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import DailySummary from './pages/DailySummary';
@@ -20,6 +21,7 @@ import Statistics from './pages/Statistics';
 import HabitTracker from './pages/HabitTracker';
 import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
+import DietRecordPage from './pages/DietRecord';
 import { useTheme } from './context/ThemeContext';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -54,6 +56,12 @@ const initialItems: MenuItem[] = [
     icon: <ScheduleOutlined />,
     label: '周历面板',
     component: <CalendarPage />,
+  },
+  {
+    key: '8',
+    icon: <CoffeeOutlined />,
+    label: '饮食记录',
+    component: <DietRecordPage />,
   },
   {
     key: '2',
