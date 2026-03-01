@@ -1,54 +1,78 @@
-# LifeManager
+# LifeManager 2.0 - Botanical Edition
 
-LifeManager 是一款基于 Electron + React 的桌面应用，面向个人生活与成长管理场景，提供任务管理、专注计时、每日总结与数据统计等核心能力。
+LifeManager is a desktop application designed for personal growth and life management, transforming the cold "efficiency tool" concept into a warm "digital garden". It helps you cultivate habits, manage tasks, and track your growth journey with a natural, breathing interface.
 
-## 核心功能
+## Core Philosophy: Digital Garden
 
-- 每日总结：记录当日复盘与明日计划，支持补录遗漏的专注记录
-- 任务管理：创建、编辑、分类与状态流转，支持拖拽排序
-- 专注时钟：番茄钟/自定义计时，沉淀专注记录并参与统计
-- 数据统计：以图表形式展示任务、习惯与专注等多维度数据
+The application treats your tasks and habits like plants in a garden. The interface reflects the circadian rhythm, changing themes from the misty morning to the deep soil of the night, providing a calm and focused environment for your daily life.
 
-## 技术栈与版本要求
+## Key Features
 
-- Node.js：建议 18+（推荐使用当前 LTS）
-- 桌面框架：Electron ^40.1.0
-- 前端框架：React ^19.2.0 + TypeScript ~5.9.3
-- 构建工具：Vite ^7.2.4（集成 vite-plugin-electron / vite-plugin-electron-renderer）
-- UI：Ant Design ^6.2.2 + @ant-design/icons ^6.1.0
-- 本地数据：LowDB ^7.0.1
-- 测试：Vitest ^4.0.18 + Testing Library
+- **🌱 Task Management**: Create, organize, and prioritize tasks. Support for Kanban-style status updates and drag-and-drop sorting.
+- **⏱️ Focus Timer**: Integrated Pomodoro and custom timer to help you stay in the flow. Includes supplementary record entry for missed sessions.
+- **📝 Daily Summary**: A dedicated space for daily reviews and planning for tomorrow.
+- **📊 Statistics & Insights**: Visualize your productivity with detailed charts for tasks, focus duration, and habit consistency.
+- **🥗 Diet & Water Tracking**: Log your meals and hydration intake to maintain a healthy lifestyle.
+- **🎨 Dynamic Botanical Themes**: The interface automatically adapts to the time of day:
+  - **Mist (05:00 - 08:00)**: Calm and low contrast for waking up.
+  - **Sunrise (08:00 - 11:00)**: Warm amber tones for a hopeful start.
+  - **Emerald (11:00 - 14:00)**: Fresh green for high efficiency (Day Mode).
+  - **Sky (14:00 - 16:00)**: Clear blue for deep focus.
+  - **Sunset (16:00 - 19:00)**: Purple hues for reflection.
+  - **Soil (19:00 - 05:00)**: Dark mode for eye protection and rest.
 
-## 安装与本地开发
+## Tech Stack
 
-在仓库根目录执行：
+- **Runtime**: Electron ^40.1.0
+- **Frontend**: React ^19.2.0 + TypeScript ~5.9.3
+- **Build Tool**: Vite ^7.2.4 (with `vite-plugin-electron`)
+- **UI Framework**: Ant Design ^6.2.2 + Tailwind CSS
+- **Data Storage**: LowDB ^7.0.1 (Local JSON storage)
+- **Testing**: Vitest ^4.0.18 + React Testing Library
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 18+ (LTS recommended)
+
+### Installation
+
+Clone the repository and install dependencies:
 
 ```bash
 npm install
 ```
 
-启动开发环境（Vite Dev Server + Electron）：
+### Development
+
+Start the development server (Vite + Electron):
 
 ```bash
 npm run dev
 ```
 
-## 测试与构建
+### Build & Release
 
-运行测试：
+Run tests:
 
 ```bash
 npm test
 ```
 
-生产构建与打包（TypeScript 编译 + Vite 构建 + electron-builder 打包）：
+Build for production (TypeScript compile + Vite build + Electron builder):
 
 ```bash
 npm run build
 ```
 
-构建产物：
+The build artifacts will be available in:
+- `dist/`: Web resources
+- `dist-electron/`: Main process resources
+- `release/<version>/`: Final installers
 
-- Web 资源：dist/
-- Electron 主进程编译产物：dist-electron/
-- 安装包与发布产物：release/`<version>`/
+## Documentation
+
+- [Design Philosophy & Upgrade Plan](docs/DESIGN_UPGRADE_BOTANICAL.md)
+- [Theme System Design](docs/THEME_SYSTEM_DESIGN.md)
+- [Changelog](docs/CHANGELOG.md)

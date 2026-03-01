@@ -127,3 +127,39 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     settings: DEFAULT_SETTINGS,
   };
 };
+
+export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<DBData> => {
+  const keepSettings = opts?.keepSettings !== false;
+
+  if (window.electronAPI?.dbClearAll) {
+    const result = await window.electronAPI.dbClearAll({ keepSettings });
+    (Object.keys(result) as (keyof DBData)[]).forEach((key) => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value: (result as any)[key] } }));
+    });
+    return result;
+  }
+
+  const empty: DBData = {
+    tasks: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
+    sleepRecords: [],
+    dietRecords: [],
+    waterRecords: [],
+    ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
+  };
+
+  (Object.keys(empty) as (keyof DBData)[]).forEach((key) => {
+    window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value: (empty as any)[key] } }));
+  });
+
+  return empty;
+};

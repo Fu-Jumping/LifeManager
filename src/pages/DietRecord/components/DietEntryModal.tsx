@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme } from 'antd';
+import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
 import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -77,6 +77,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
           type,
           tags: [],
           feeling: 'perfect',
+          cost: undefined,
         });
         setImagePath(undefined);
         setSelectedIcons([]);
@@ -130,6 +131,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         icon: selectedIcons.length > 0 ? selectedIcons[0] : undefined, // Backward compatibility
         tags: values.tags,
         feeling: values.feeling,
+        cost: values.cost,
         createdAt: initialValues?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -309,6 +311,10 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
 
         <Form.Item name="tags" label="标签">
           <Select mode="tags" placeholder="选择或输入标签" options={TAG_OPTIONS} />
+        </Form.Item>
+
+        <Form.Item name="cost" label="花费 (元)">
+          <InputNumber style={{ width: '100%' }} placeholder="输入金额" min={0} precision={2} />
         </Form.Item>
 
         <Form.Item name="feeling" label="吃完感觉如何">

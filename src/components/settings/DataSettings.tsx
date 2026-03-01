@@ -1,9 +1,9 @@
 import React from 'react';
-import { Button, Upload, Space, Divider, Typography, Modal, message, Select } from 'antd';
+import { Button, Upload, Space, Divider, Typography, Modal, message, Select, Input } from 'antd';
 import { DownloadOutlined, UploadOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
-import { getDB, updateDB } from '../../services/db';
+import { clearAllData, getDB, updateDB } from '../../services/db';
 import type { DBData } from '../../types';
 
 const { Title, Paragraph } = Typography;
@@ -75,38 +75,42 @@ const DataSettings: React.FC = () => {
     };
 
     const handleClearData = () => {
-        Modal.confirm({
+        let confirmText = '';
+        const confirmModal = Modal.confirm({
             title: '危险操作：清除所有数据',
-            content: '此操作将永久删除所有任务、习惯、专注记录等数据。请输入 "DELETE" 确认。',
+            content: (
+                <div>
+                    <div>此操作将永久删除所有任务、习惯、专注记录等数据。</div>
+                    <div style={{ marginTop: 8 }}>请输入 "DELETE" 确认。</div>
+                    <Input
+                        autoFocus
+                        placeholder="DELETE"
+                        onChange={(e) => {
+                            confirmText = e.target.value;
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                        }}
+                        onPressEnter={() => {
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                        }}
+                        style={{ marginTop: 12 }}
+                    />
+                </div>
+            ),
             okText: '清除数据',
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
-                 const emptyData: Partial<DBData> = {
-                    tasks: [],
-                    habits: [],
-                    habitRecords: [],
-                    focusLogs: [],
-                    countdowns: [],
-                    journals: {},
-                    dailyStats: [],
-                    courses: [],
-                    courseExceptions: [],
-                    semesters: [],
-                    weeklyReviews: [],
-                    // settings: undefined // Keep settings
-                 };
-                 
-                 const keys = Object.keys(emptyData) as (keyof DBData)[];
-
-                for (const key of keys) {
-                    await updateDB(key, emptyData[key]);
+                if (confirmText.trim() !== 'DELETE') {
+                    message.error('请输入 "DELETE" 确认');
+                    throw new Error('DELETE confirmation required');
                 }
+                await clearAllData({ keepSettings: true });
                 
                 message.success('所有数据已清除');
                 setTimeout(() => window.location.reload(), 1000);
             }
         });
+        confirmModal.update({ okButtonProps: { disabled: true } });
     };
 
     return (

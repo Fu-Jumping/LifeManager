@@ -338,5 +338,32 @@ export const setupDB = async () => {
     return JSON.parse(JSON.stringify(db.data));
   });
 
+  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
+    const keepSettings = opts?.keepSettings !== false;
+    const current = db.data as any;
+    const settings = keepSettings ? current.settings : undefined;
+
+    db.data = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      ...(keepSettings ? { settings } : {}),
+    } as any;
+
+    await db.write();
+    return JSON.parse(JSON.stringify(db.data));
+  });
+
   // Specific handlers for granular updates can be added here
 };

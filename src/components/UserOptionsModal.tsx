@@ -14,7 +14,7 @@ import {
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { TimePicker, Slider, Radio, InputNumber } from 'antd';
-import { getDB, updateDB } from '../services/db';
+import { clearAllData, getDB, updateDB } from '../services/db';
 import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
@@ -269,49 +269,42 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     };
 
     const handleClearData = () => {
-        modal.confirm({
+        let confirmText = '';
+        const confirmModal = modal.confirm({
             title: '危险操作：清除所有数据',
-            content: '此操作将永久删除所有任务、习惯、专注记录等数据。请输入 "DELETE" 确认。',
+            content: (
+                <div>
+                    <div>此操作将永久删除所有任务、习惯、专注记录等数据。</div>
+                    <div style={{ marginTop: 8 }}>请输入 "DELETE" 确认。</div>
+                    <Input
+                        autoFocus
+                        placeholder="DELETE"
+                        onChange={(e) => {
+                            confirmText = e.target.value;
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                        }}
+                        onPressEnter={() => {
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                        }}
+                        style={{ marginTop: 12 }}
+                    />
+                </div>
+            ),
             okText: '清除数据',
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
-                 // Reset all data
-                 const emptyData: DBData = {
-                    tasks: [],
-                    habits: [],
-                    habitRecords: [],
-                    focusLogs: [],
-                    countdowns: [],
-                    journals: {},
-                    dailyStats: [],
-                    courses: [],
-                    courseExceptions: [],
-                    semesters: [],
-                    weeklyReviews: [],
-                    sleepRecords: [],
-                    dietRecords: [],
-                    waterRecords: [],
-                    settings: settings || undefined // Keep settings or reset? Usually reset too.
-                 };
-                 
-                 // We need to update each key to empty
-                 const keys: (keyof DBData)[] = [
-                    'tasks', 'habits', 'habitRecords', 'focusLogs', 
-                    'countdowns', 'journals', 'dailyStats', 
-                    'courses', 'courseExceptions', 'semesters', 
-                    'weeklyReviews', 'sleepRecords',
-                    'dietRecords', 'waterRecords'
-                ];
-
-                for (const key of keys) {
-                    await updateDB(key, emptyData[key]);
+                if (confirmText.trim() !== 'DELETE') {
+                    message.error('请输入 "DELETE" 确认');
+                    throw new Error('DELETE confirmation required');
                 }
+                await clearAllData({ keepSettings: true });
                 
                 message.success('所有数据已清除');
                 setTimeout(() => window.location.reload(), 1000);
             }
         });
+        confirmModal.update({ okButtonProps: { disabled: true } });
     };
 
     const items = [

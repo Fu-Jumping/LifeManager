@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, Empty, App } from 'antd';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, AreaChart, Area, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined, CoffeeOutlined, ExperimentOutlined, SmileOutlined } from '@ant-design/icons';
+import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined, CoffeeOutlined, ExperimentOutlined, SmileOutlined, HeartOutlined, PayCircleOutlined, HomeOutlined, RocketOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import html2canvas from 'html2canvas';
 import { getDB, updateDB } from '../../services/db';
@@ -321,10 +321,24 @@ const Statistics: React.FC = () => {
     const daysCount = end.diff(start, 'day') + 1;
     const avgWater = daysCount > 0 ? Math.round(totalWater / daysCount) : 0;
 
+    // Calculate total cost
+    const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
+
+    // Calculate takeout rate (Base: canteen, takeout, homemade, restaurant)
+    const validBaseMeals = relevantMeals.filter(r => 
+        r.tags && r.tags.some(tag => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
+    );
+    const takeoutCount = validBaseMeals.filter(r => r.tags.includes('takeout')).length;
+    const takeoutRate = validBaseMeals.length > 0
+        ? Math.round((takeoutCount / validBaseMeals.length) * 100)
+        : 0;
+
     return {
         totalMeals: relevantMeals.length,
         totalWater,
-        avgWater
+        avgWater,
+        totalCost,
+        takeoutRate
     };
   }, [data, dateRange]);
 
@@ -535,6 +549,34 @@ const Statistics: React.FC = () => {
               .map(([name, value]) => ({ name, value }))
               .sort((a, b) => b.value - a.value);
 
+          // Diet Stats for Export
+          const relevantMeals = (data.dietRecords || []).filter(r => 
+              r.date >= startStr && r.date <= endStr
+          );
+          const relevantWater = (data.waterRecords || []).filter(r => 
+              r.date >= startStr && r.date <= endStr
+          );
+          const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
+          const waterDays = end.diff(start, 'day') + 1;
+          const avgWater = waterDays > 0 ? Math.round(totalWater / waterDays) : 0;
+          const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
+          
+          const validBaseMeals = relevantMeals.filter(r => 
+              r.tags && r.tags.some(tag => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
+          );
+          const takeoutCount = validBaseMeals.filter(r => r.tags.includes('takeout')).length;
+          const takeoutRate = validBaseMeals.length > 0
+              ? Math.round((takeoutCount / validBaseMeals.length) * 100)
+              : 0;
+
+          const exportDietStats = {
+              totalWater,
+              avgWater,
+              totalMeals: relevantMeals.length,
+              totalCost,
+              takeoutRate
+          };
+
           const props = {
               startDate: startStr,
               endDate: endStr,
@@ -551,6 +593,7 @@ const Statistics: React.FC = () => {
                   avgQuality: avgSleepQuality,
                   totalRecords: sleepRecords.length
               },
+              dietStats: exportDietStats,
               reviewContent: '', // Stats page doesn't have review content
               nextWeekPlan: '',
               theme: currentTheme,
@@ -659,6 +702,33 @@ const Statistics: React.FC = () => {
           .map(([name, value]) => ({ name, value }))
           .sort((a, b) => b.value - a.value);
 
+      // Diet Stats for Export
+      const relevantMeals = (data.dietRecords || []).filter(r => 
+          r.date >= startStr && r.date <= endStr
+      );
+      const relevantWater = (data.waterRecords || []).filter(r => 
+          r.date >= startStr && r.date <= endStr
+      );
+      const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
+      const avgWater = daysDiff > 0 ? Math.round(totalWater / daysDiff) : 0;
+      const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
+      
+      const validBaseMeals = relevantMeals.filter(r => 
+          r.tags && r.tags.some(tag => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
+      );
+      const takeoutCount = validBaseMeals.filter(r => r.tags.includes('takeout')).length;
+      const takeoutRate = validBaseMeals.length > 0
+          ? Math.round((takeoutCount / validBaseMeals.length) * 100)
+          : 0;
+
+      const exportDietStats = {
+          totalWater,
+          avgWater,
+          totalMeals: relevantMeals.length,
+          totalCost,
+          takeoutRate
+      };
+
       const props = {
           startDate: startStr,
           endDate: endStr,
@@ -675,6 +745,7 @@ const Statistics: React.FC = () => {
               avgQuality: avgSleepQuality,
               totalRecords: sleepRecords.length
           },
+          dietStats: exportDietStats,
           reviewContent: '', 
           nextWeekPlan: '',
           theme: currentTheme,
@@ -879,6 +950,12 @@ const Statistics: React.FC = () => {
                             <LegendPieChart 
                                 data={todayFocusDistribution}
                                 colors={COLORS}
+                                height={260}
+                                innerRadius={40}
+                                outerRadius={60}
+                                scrollable={true}
+                                legendCols={2}
+                                minChartHeight={160}
                             />
                         ) : (
                             <Empty description="今日暂无专注记录" />
@@ -895,6 +972,12 @@ const Statistics: React.FC = () => {
                             <LegendPieChart 
                                 data={todayTaskDistribution}
                                 colors={COLORS}
+                                height={260}
+                                innerRadius={40}
+                                outerRadius={60}
+                                scrollable={true}
+                                legendCols={2}
+                                minChartHeight={160}
                             />
                         ) : (
                             <Empty description="今日无任务" />
@@ -978,6 +1061,28 @@ const Statistics: React.FC = () => {
                     suffix="次"
                     styles={{ content: { color: '#ec4899', fontWeight: 700 } }}
                     prefix={<ExperimentOutlined style={{ marginRight: 8, color: '#ec4899' }} />}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
+                <Statistic 
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>外卖比例</span>}
+                    value={dietStats.takeoutRate}
+                    suffix="%"
+                    styles={{ content: { color: '#f97316', fontWeight: 700 } }}
+                    prefix={<RocketOutlined style={{ marginRight: 8, color: '#f97316' }} />}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} lg={6}>
+              <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
+                <Statistic 
+                    title={<span style={{ color: 'var(--color-text-secondary)' }}>饮食总支出</span>}
+                    value={dietStats.totalCost}
+                    prefix={<PayCircleOutlined style={{ marginRight: 8, color: '#f59e0b' }} />}
+                    suffix="元"
+                    styles={{ content: { color: '#f59e0b', fontWeight: 700 } }}
                 />
               </Card>
             </Col>

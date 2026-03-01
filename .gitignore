@@ -39,3 +39,9 @@ Thumbs.db
 *.sw?
 
 .vercel/
+
+# Markdown files
+*.md
+!README.md
+!docs/aphorism.md
+

@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme } from 'antd';
-import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PayCircleOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
 import DietEntryModal from './DietEntryModal';
@@ -280,9 +280,17 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
                         {record.feeling ? (FEELING_LABELS[record.feeling] || record.feeling) : ''}
                       </Text>
                     </Space>
-                    <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.2 }}>
-                      {MEAL_LABELS[record.type] || record.type}
-                    </Text>
+                    <Space size={12}>
+                      {record.cost !== undefined && record.cost !== null && (
+                        <Space size={4} style={{ color: '#f59e0b' }}>
+                          <PayCircleOutlined />
+                          <Text style={{ color: '#f59e0b', fontWeight: 500 }}>{record.cost}</Text>
+                        </Space>
+                      )}
+                      <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.2 }}>
+                        {MEAL_LABELS[record.type] || record.type}
+                      </Text>
+                    </Space>
                   </div>
 
                   <div

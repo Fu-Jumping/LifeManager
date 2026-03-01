@@ -14,6 +14,7 @@ interface LegendPieChartProps {
   scrollable?: boolean; // Whether the legend should be scrollable (for interactive UI)
   maxLegendHeight?: number | string; // Max height for scrollable legend
   legendCols?: number; // Number of columns in legend grid (default 1 or 2)
+  minChartHeight?: number; // Min height for chart section
 }
 
 const DEFAULT_COLORS = ['#10B981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#84cc16', '#f97316'];
@@ -27,7 +28,8 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
   centerText,
   scrollable = false,
   maxLegendHeight = 150,
-  legendCols = 1
+  legendCols = 1,
+  minChartHeight = 200
 }) => {
   // Sort data by value descending
   const sortedData = useMemo(() => {
@@ -44,7 +46,7 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
       <div style={{ 
         flex: '0 0 auto', 
         height: scrollable ? (typeof height === 'number' ? height * 0.6 : '60%') : (typeof height === 'number' ? height - (scrollable ? 0 : 50) : 250), 
-        minHeight: 200, 
+        minHeight: minChartHeight, 
         position: 'relative' 
       }}>
         <ResponsiveContainer width="100%" height="100%">

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
+  dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   saveImage: (data: string, fileName: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName }),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),

@@ -7,7 +7,9 @@ import {
   ClockCircleOutlined, 
   SmileOutlined,
   BarChartOutlined,
-  LineChartOutlined
+  LineChartOutlined,
+  CoffeeOutlined,
+  HomeOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { 
@@ -45,6 +47,13 @@ export interface MonthlySummaryExportProps {
     avgQuality: number;
     totalRecords: number;
   };
+  dietStats?: {
+    totalWater: number;
+    avgWater: number;
+    totalMeals: number;
+    takeoutRate: number;
+    totalCost: number;
+  };
   theme?: ThemeMode;
   username?: string;
 }
@@ -62,6 +71,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   tagDistribution,
   habits,
   sleepStats,
+  dietStats,
   theme = 'emerald',
   username = 'User',
 }) => {
@@ -296,6 +306,34 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
           {habits.length === 0 && <Text type="secondary">本月无习惯记录</Text>}
         </div>
       </div>
+
+      {/* Diet Health Section */}
+      {dietStats && (
+        <div style={{ marginBottom: '20px' }}>
+          <div style={sectionHeaderStyle}>
+            <CoffeeOutlined style={{ color: 'var(--color-primary)' }} />
+            饮食健康
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '20px' }}>
+            <div style={cardStyle}>
+              <div style={statLabelStyle}>区间总饮水</div>
+              <div style={statValueStyle}>{dietStats.totalWater}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>ml</span></div>
+            </div>
+            <div style={cardStyle}>
+              <div style={statLabelStyle}>记录用餐次数</div>
+              <div style={statValueStyle}>{dietStats.totalMeals}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>次</span></div>
+            </div>
+            <div style={cardStyle}>
+              <div style={statLabelStyle}>外卖比例</div>
+              <div style={{ ...statValueStyle, color: '#f97316' }}>{dietStats.takeoutRate}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>%</span></div>
+            </div>
+            <div style={cardStyle}>
+              <div style={statLabelStyle}>饮食总支出</div>
+              <div style={{ ...statValueStyle, color: '#f59e0b' }}>{dietStats.totalCost}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>元</span></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <div style={{ 
