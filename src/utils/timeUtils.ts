@@ -93,7 +93,37 @@ export const formatTimeRange = (start: string, end: string, settings?: AppSettin
 };
 
 export const getGreetingMessage = (username: string = 'User', settings?: AppSettings) => {
-    return getGreeting(username, settings);
+    const hour = new Date().getHours();
+    let greeting = '';
+    let icon = '';
+
+    if (hour < 5) {
+        greeting = '凌晨好，注意休息';
+        icon = '🌙';
+    } else if (hour < 8) {
+        greeting = settings?.general?.greetings?.morning || `早上好，${username}`;
+        icon = '🌅'; // Sunrise
+    } else if (hour < 11) {
+        greeting = settings?.general?.greetings?.morning || `上午好，${username}`;
+        icon = '☀️'; // Sun
+    } else if (hour < 13) {
+        greeting = `中午好，${username}`;
+        icon = '🌞'; // High Sun
+    } else if (hour < 17) {
+        greeting = settings?.general?.greetings?.afternoon || `下午好，${username}`;
+        icon = '☕'; // Tea/Coffee time
+    } else if (hour < 19) {
+        greeting = `傍晚好，${username}`;
+        icon = '🌇'; // Sunset
+    } else if (hour < 22) {
+        greeting = settings?.general?.greetings?.evening || `晚上好，${username}`;
+        icon = '🌃'; // Night city
+    } else {
+        greeting = `夜深了，早点休息`;
+        icon = '🦉'; // Owl/Night
+    }
+
+    return { greeting, icon };
 };
 
 export const formatDuration = (minutes: number): { value: string; unit: 'min' | 'h' } => {

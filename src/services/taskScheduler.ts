@@ -4,64 +4,58 @@ import { getDB, updateDB } from './db';
 import type { Task } from '../types';
 
 export const checkRecurringTasks = async () => {
-    console.log('Checking recurring tasks...');
-    const dbData = await getDB();
-    if (!dbData) return;
-    
-    const tasks = dbData.tasks;
-    const recurringTasks = tasks.filter(t => t.dateMode === 'recurring' && t.recurringRule);
-    
-    if (recurringTasks.length === 0) return;
+    try {
+        const dbData = await getDB();
+        if (!dbData) return;
 
-    const today = dayjs();
-    // Check today and tomorrow
-    const targets = [today, today.add(1, 'day')];
-    
-    const newTasks: Task[] = [];
+        const tasks = dbData.tasks ?? [];
+        const recurringTasks = tasks.filter((t) => t.dateMode === 'recurring' && t.recurringRule);
 
-    for (const ruleTask of recurringTasks) {
-        if (!ruleTask.recurringRule) continue;
-        
-        for (const target of targets) {
-            const targetStr = target.format('YYYY-MM-DD');
-            
-            // Check if already generated
-            // We check matching parentTaskId and startDate
-            const exists = tasks.find(t => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
-            if (exists) continue;
-            
-            // Check if newly generated in this batch
-            const alreadyInBatch = newTasks.find(t => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
-            if (alreadyInBatch) continue;
+        if (recurringTasks.length === 0) return;
 
-            // Check rule match
-            if (isMatch(ruleTask, target)) {
-                console.log(`Generating recurring task instance for ${ruleTask.title} on ${targetStr}`);
-                // Create instance
-                const newTask: Task = {
-                    ...ruleTask,
-                    id: uuidv4(),
-                    dateMode: 'single',
-                    startDate: targetStr,
-                    planDate: targetStr, // Compatibility
-                    parentTaskId: ruleTask.id,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                    status: 'todo',
-                    timeSpent: 0,
-                    isDailyPlan: target.isSame(today, 'day') // Auto add to daily plan if today
-                };
-                // Remove recursion from instance to avoid infinite loop if logic fails
-                delete newTask.recurringRule; 
-                
-                newTasks.push(newTask);
+        const today = dayjs();
+        const targets = [today, today.add(1, 'day')];
+
+        const newTasks: Task[] = [];
+
+        for (const ruleTask of recurringTasks) {
+            if (!ruleTask.recurringRule) continue;
+
+            for (const target of targets) {
+                const targetStr = target.format('YYYY-MM-DD');
+
+                const exists = tasks.find((t) => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
+                if (exists) continue;
+
+                const alreadyInBatch = newTasks.find((t) => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
+                if (alreadyInBatch) continue;
+
+                if (isMatch(ruleTask, target)) {
+                    const newTask: Task = {
+                        ...ruleTask,
+                        id: uuidv4(),
+                        dateMode: 'single',
+                        startDate: targetStr,
+                        planDate: targetStr,
+                        parentTaskId: ruleTask.id,
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                        status: 'todo',
+                        timeSpent: 0,
+                        isDailyPlan: target.isSame(today, 'day')
+                    };
+                    delete newTask.recurringRule;
+
+                    newTasks.push(newTask);
+                }
             }
         }
-    }
-    
-    if (newTasks.length > 0) {
-        await updateDB('tasks', [...tasks, ...newTasks]);
-        console.log(`Generated ${newTasks.length} recurring task instances.`);
+
+        if (newTasks.length > 0) {
+            await updateDB('tasks', [...tasks, ...newTasks]);
+        }
+    } catch (e) {
+        console.error('checkRecurringTasks failed', e);
     }
 };
 

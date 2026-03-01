@@ -87,7 +87,7 @@
   --color-bg-sider: #4C1D95; /* Violet 900 */
   --color-bg-container: #FFFFFF;
   --color-bg-elevated: #FFFFFF;
-  --color-bg-spotlight: linear-gradient(135deg, #8B5CF6 0%, #7C3AED 100%);
+  --color-bg-spotlight: linear-gradient(135deg, #7C3AED 0%, #5B21B6 100%); /* Stronger Violet Gradient */
   --color-bg-module: #FFFFFF;
   --color-bg-header: linear-gradient(to right, #f5f3ff, #ffffff);
   --color-bg-subtle: #f5f3ff;
@@ -103,7 +103,7 @@
   --color-border-danger: #FECACA;
   --color-item-hover: rgba(139, 92, 246, 0.1);
   --color-window-btn: #6D28D9;
-  --color-shadow: rgba(139, 92, 246, 0.1);
+  --color-shadow: rgba(139, 92, 246, 0.25); /* Increased shadow opacity */
 }
 
 [data-theme='mist'] {
@@ -114,7 +114,7 @@
   --color-bg-sider: #475569; /* Slate 600 */
   --color-bg-container: #ffffff;
   --color-bg-elevated: #ffffff;
-  --color-bg-spotlight: linear-gradient(135deg, #94a3b8 0%, #64748b 100%);
+  --color-bg-spotlight: linear-gradient(135deg, #64748b 0%, #334155 100%); /* Stronger Slate Gradient */
   --color-bg-module: #ffffff;
   --color-bg-header: linear-gradient(to right, #f8fafc, #ffffff);
   --color-bg-subtle: #f1f5f9;
@@ -130,7 +130,7 @@
   --color-border-danger: #fecaca;
   --color-item-hover: rgba(100, 116, 139, 0.1);
   --color-window-btn: #475569;
-  --color-shadow: rgba(100, 116, 139, 0.1);
+  --color-shadow: rgba(100, 116, 139, 0.25); /* Increased shadow opacity */
 }
 
 [data-theme='sky'] {

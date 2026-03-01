@@ -122,19 +122,20 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
   const percent = waterRecord ? Math.min(100, Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100)) : 0;
   
-  // Determine if we are in a dark context based on token brightness (rough approximation) or just use standard tokens
-  // A simple gradient that works for both or adapts
+  // Fixed blue theme for Water Tracker regardless of global theme
   const bgStyle = {
-    background: `linear-gradient(135deg, ${token.colorInfoBg} 0%, ${token.colorInfoBgHover} 100%)`,
+    background: 'linear-gradient(135deg, rgba(22, 119, 255, 0.2) 0%, rgba(22, 119, 255, 0.1) 100%)',
     borderRadius: 16,
-    boxShadow: `0 4px 12px ${token.colorInfoBgHover}`,
-    border: `1px solid ${token.colorInfoBorder}`
+    boxShadow: '0 4px 12px rgba(22, 119, 255, 0.15)',
+    border: '1px solid rgba(22, 119, 255, 0.3)',
+    backdropFilter: 'blur(10px)'
   };
 
   return (
     <>
       <Card 
         variant="borderless"
+        className="water-tracker-card"
         style={bgStyle}
         styles={{ body: { padding: '16px 24px' } }}
       >
@@ -144,9 +145,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               type="circle" 
               percent={percent} 
               size={60}
-              strokeColor={token.colorInfo} 
-              railColor={token.colorFillSecondary}
-              format={() => <span style={{ color: token.colorInfoText, fontSize: 12 }}>{percent}%</span>}
+              strokeColor="#1677ff" 
+              railColor="rgba(22, 119, 255, 0.1)"
+              format={() => <span style={{ color: token.colorText, fontSize: 12, fontWeight: 600 }}>{percent}%</span>}
             />
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -170,6 +171,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           <Space>
             <Tooltip title="喝了一杯水 (200ml)">
               <Button 
+                aria-label="add-water-200"
                 type="primary" 
                 shape="circle" 
                 icon={<span style={{ fontSize: 12 }}>💧</span>} 
@@ -179,6 +181,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             </Tooltip>
             <Tooltip title="喝了一瓶水 (500ml)">
               <Button 
+                aria-label="add-water-500"
                 type="primary" 
                 shape="circle" 
                 icon={<span style={{ fontSize: 14 }}>🥤</span>} 

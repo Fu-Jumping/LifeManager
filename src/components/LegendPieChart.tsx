@@ -76,7 +76,11 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
                 color: 'var(--color-text-main)' 
               }}
               itemStyle={{ color: 'var(--color-text-main)' }}
-              formatter={(value: number) => [value, '']}
+              formatter={(value) => {
+                const n = typeof value === 'number' ? value : Number(value ?? 0);
+                const safe = Number.isFinite(n) ? n : 0;
+                return [safe, ''];
+              }}
             />
           </PieChart>
         </ResponsiveContainer>

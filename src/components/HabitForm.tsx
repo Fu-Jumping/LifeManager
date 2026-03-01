@@ -37,8 +37,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         }
     }, [visible, initialValues, form]);
 
-    const handleOk = () => {
-        form.validateFields().then(values => {
+    const handleOk = async () => {
+        try {
+            const values = await form.validateFields();
             const habitData = {
                 title: values.title,
                 type: values.type,
@@ -55,7 +56,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 id: initialValues?.id
             };
             onSave(habitData);
-        });
+        } catch {
+            void 0;
+        }
     };
 
     // Preset colors

@@ -71,11 +71,11 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
       const dbData = await getDB();
       const newTasks = dbData.tasks.map(t => (t.id === task.id ? { ...t, deletedAt: new Date().toISOString() } : t));
       await updateDB('tasks', newTasks);
-      message.success('任务已移至回收站');
+      message?.success?.('任务已移至回收站');
       onClose();
       onChanged?.();
     } catch {
-      message.error('删除失败');
+      message?.error?.('删除失败');
     } finally {
       setIsActing(false);
     }
@@ -98,11 +98,11 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
         };
       });
       await updateDB('tasks', newTasks);
-      message.success('已推迟到明天');
+      message?.success?.('已推迟到明天');
       onClose();
       onChanged?.();
     } catch {
-      message.error('推迟失败');
+      message?.error?.('推迟失败');
     } finally {
       setIsActing(false);
     }

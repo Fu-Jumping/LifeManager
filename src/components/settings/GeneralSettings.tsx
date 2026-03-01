@@ -24,7 +24,7 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
 
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
-            <Divider orientation="left">个人资料</Divider>
+            <Divider titlePlacement="left">个人资料</Divider>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 24 }}>
                 <Upload
                     name="avatar"
@@ -70,7 +70,7 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
                 </div>
             </div>
 
-            <Divider orientation="left">智能问候语</Divider>
+            <Divider titlePlacement="left">智能问候语</Divider>
             <Form.Item name={['general', 'greetings', 'morning']} label="早晨 (06:00 - 12:00)">
                 <Input placeholder="早上好，开启元气满满的一天" />
             </Form.Item>
@@ -81,7 +81,7 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
                 <Input placeholder="晚上好，享受静谧时光" />
             </Form.Item>
 
-            <Divider orientation="left">界面偏好</Divider>
+            <Divider titlePlacement="left">界面偏好</Divider>
             <Form.Item name={['general', 'theme']} label="主题模式">
                 <Select>
                     <Select.Option value="light">浅色模式 (Light)</Select.Option>

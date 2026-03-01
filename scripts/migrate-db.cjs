@@ -1,10 +1,22 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 // strictly matches productName in package.json
 // Electron default is usually productName or name
 const appName = 'LifeManager'; 
-const dbPath = path.join(process.env.APPDATA, appName, 'db.json');
+const baseDir =
+  process.env.APPDATA ||
+  (process.platform === 'win32'
+    ? path.join(os.homedir(), 'AppData', 'Roaming')
+    : (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')));
+
+if (!baseDir) {
+  console.error('No suitable app data directory found (APPDATA/XDG_CONFIG_HOME missing).');
+  process.exit(1);
+}
+
+const dbPath = path.join(baseDir, appName, 'db.json');
 
 console.log('Migrating database at:', dbPath);
 

@@ -204,7 +204,9 @@ const AppInner: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    checkRecurringTasks().catch(console.error);
+    void checkRecurringTasks().catch((e) => {
+      console.error('checkRecurringTasks failed', e);
+    });
   }, []);
 
   useEffect(() => {
@@ -372,6 +374,7 @@ const AppInner: React.FC = () => {
               <Space size={12} align="center">
                  <img
                    src={appIconUrl}
+                   alt="LifeManager Logo"
                    width={24}
                    height={24}
                    draggable={false}
@@ -634,6 +637,7 @@ const App: React.FC = () => {
   return (
     <ThemeProvider>
       <AntdApp>
+        <div className="app-texture-overlay" />
         <AppInner />
       </AntdApp>
     </ThemeProvider>

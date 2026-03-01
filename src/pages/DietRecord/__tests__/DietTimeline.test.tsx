@@ -43,9 +43,8 @@ describe('DietTimeline', () => {
 
     await waitFor(() => {
       expect(screen.getByText('食堂二楼黄焖鸡')).toBeInTheDocument();
-      expect(screen.getByText('canteen')).toBeInTheDocument();
-      expect(screen.getByText('spicy')).toBeInTheDocument();
+      expect(screen.getByText('食堂')).toBeInTheDocument();
+      expect(screen.getByText('辛辣')).toBeInTheDocument();
     });
   });
 });
-

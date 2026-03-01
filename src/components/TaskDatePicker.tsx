@@ -57,9 +57,14 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     }, [value]);
 
     useEffect(() => {
-        getDB().then((db) => {
-            if (db.settings) setSettings(db.settings);
-        });
+        void (async () => {
+            try {
+                const db = await getDB();
+                if (db.settings) setSettings(db.settings);
+            } catch (e) {
+                console.error('Failed to load settings db', e);
+            }
+        })();
         const handler = (event: Event) => {
             const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
             if (detail?.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);

@@ -35,30 +35,35 @@ const Statistics: React.FC = () => {
   const exportRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    getDB().then((dbData) => {
-        // Migration logic for dailyStats from focusLogs if needed
+    void (async () => {
+      try {
+        const dbData = await getDB();
+
         if ((!dbData.dailyStats || dbData.dailyStats.length === 0) && dbData.focusLogs && dbData.focusLogs.length > 0) {
-            const statsMap: {[date: string]: number} = {};
-            dbData.focusLogs.forEach(log => {
-                statsMap[log.date] = (statsMap[log.date] || 0) + log.duration;
-            });
-            
-            const newStats: DailyStat[] = Object.entries(statsMap).map(([date, duration]) => ({
-                date,
-                focusDuration: duration
-            }));
-            
-            const newData = { ...dbData, dailyStats: newStats };
-            setData(newData);
-            setLoading(false);
-            
-            updateDB('dailyStats', newStats);
+          const statsMap: { [date: string]: number } = {};
+          dbData.focusLogs.forEach((log) => {
+            statsMap[log.date] = (statsMap[log.date] || 0) + log.duration;
+          });
+
+          const newStats: DailyStat[] = Object.entries(statsMap).map(([date, duration]) => ({
+            date,
+            focusDuration: duration,
+          }));
+
+          const newData = { ...dbData, dailyStats: newStats };
+          setData(newData);
+          await updateDB('dailyStats', newStats);
         } else {
-            setData(dbData);
-            setLoading(false);
+          setData(dbData);
         }
-    });
-  }, []);
+      } catch (e) {
+        console.error('Failed to load statistics db', e);
+        message.error('读取统计数据失败');
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [message]);
 
   // Update date range when type changes
   useEffect(() => {

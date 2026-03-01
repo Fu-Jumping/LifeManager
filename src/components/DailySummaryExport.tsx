@@ -325,7 +325,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                     fontSize: '12px',
                     padding: '8px'
                   }}
-                  formatter={(val: number) => [`${val.toFixed(0)}min`, '专注']}
+                  formatter={(val) => {
+                    const n = typeof val === 'number' ? val : Number(val ?? 0);
+                    const safe = Number.isFinite(n) ? n : 0;
+                    return [`${safe.toFixed(0)}min`, '专注'];
+                  }}
                   labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
                 />
                 <Bar dataKey="value" fill="var(--color-primary)" radius={[2, 2, 0, 0]} isAnimationActive={false} />

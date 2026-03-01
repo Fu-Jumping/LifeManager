@@ -231,7 +231,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         journalsUpdateTimer.current = null;
         const latestData = dataRef.current;
         if (latestData) {
-          void updateDB('journals', latestData.journals);
+          void updateDB('journals', latestData.journals).catch((e) => {
+            console.error('Failed to persist journals on unmount', e);
+          });
         }
       }
     };
@@ -433,7 +435,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
   const getGreeting = () => {
     const settings = data?.settings;
-    return getGreetingMessage(settings?.general.username, settings);
+    const { greeting, icon } = getGreetingMessage(settings?.general.username, settings);
+    return (
+        <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 32 }}>{icon}</span>
+            <span>{greeting}</span>
+        </span>
+    );
   };
 
   // Format displayed date

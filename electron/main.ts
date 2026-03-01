@@ -128,11 +128,15 @@ function createWindow () {
   });
 
   if (process.env.VITE_DEV_SERVER_URL) {
-    win.loadURL(process.env.VITE_DEV_SERVER_URL);
+    void win.loadURL(process.env.VITE_DEV_SERVER_URL).catch((e) => {
+      console.error('Failed to load VITE_DEV_SERVER_URL', e);
+    });
     // Open the DevTools.
     win.webContents.openDevTools()
   } else {
-    win.loadFile('dist/index.html');
+    void win.loadFile('dist/index.html').catch((e) => {
+      console.error('Failed to load dist/index.html', e);
+    });
   }
 }
 
@@ -148,7 +152,8 @@ app.whenReady().then(async () => {
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [] as string[];
       return parsed.filter((p) => typeof p === 'string').map((p) => path.resolve(p));
-    } catch {
+    } catch (e) {
+      console.error('readExtraRoots failed', e);
       return [] as string[];
     }
   };
@@ -156,8 +161,8 @@ app.whenReady().then(async () => {
   const writeExtraRoots = (roots: string[]) => {
     try {
       fs.writeFileSync(mediaRootsPath, JSON.stringify(roots, null, 2), 'utf-8');
-    } catch {
-      void 0;
+    } catch (e) {
+      console.error('writeExtraRoots failed', e);
     }
   };
 

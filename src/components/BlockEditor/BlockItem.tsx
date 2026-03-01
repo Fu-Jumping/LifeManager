@@ -179,10 +179,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const selection = window.getSelection();
       // Check if cursor is at start
       if (selection && selection.rangeCount > 0 && selection.isCollapsed) {
-          if (!contentRef.current?.textContent && block.type !== 'image') {
-            e.preventDefault();
-            removeBlock(block.id);
-          } else if (block.type === 'image') {
+          if (!contentRef.current?.textContent) {
             e.preventDefault();
             removeBlock(block.id);
           } else {
@@ -329,6 +326,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       <div className="block-item checkbox-block" style={{ display: 'flex', alignItems: 'center' }}>
         <input 
           type="checkbox" 
+          aria-label="Toggle todo item"
           checked={block.checked} 
           onChange={(e) => updateBlock(block.id, { checked: e.target.checked })}
           style={{ marginRight: 8 }}

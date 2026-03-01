@@ -223,7 +223,10 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                         </Popconfirm>
                                     )}
                                 </div>
-                                <div style={{ fontWeight: 500, fontSize: 15, marginBottom: 12, color: 'var(--color-text-main)' }}>{task.title}</div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                                    {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
+                                    <div style={{ fontWeight: 500, fontSize: 15, color: 'var(--color-text-main)', wordBreak: 'break-word', lineHeight: 1.4 }}>{task.title}</div>
+                                </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--color-text-secondary)' }}>
                                     <Space size={4}>
                                     </Space>
@@ -538,6 +541,7 @@ const TaskManager: React.FC = () => {
       }
     } catch (error) {
       console.error('Failed to fetch tasks:', error);
+      message.error('加载任务失败');
     }
   };
 
@@ -613,7 +617,7 @@ const TaskManager: React.FC = () => {
     const newTasks = tasks.map(t => t.id === task.id ? { ...t, deletedAt: new Date().toISOString() } : t);
     setTasks(newTasks);
     await updateDB('tasks', newTasks);
-    message.success('任务已移至回收站');
+    message?.success?.('任务已移至回收站');
   }, [tasks]);
 
   // --- Kanban Logic ---

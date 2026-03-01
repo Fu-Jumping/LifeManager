@@ -107,6 +107,7 @@
   text-align: right;
   margin-right: 8px;
   color: var(--color-text-secondary, #6b7280);
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -142,8 +143,8 @@
   word-break: break-word;
   white-space: pre-wrap; /* Preserve whitespace */
   border: none !important; /* Remove any border */
-  box-shadow: none !important; /* Remove any shadow/outline */
   -webkit-box-shadow: none !important;
+  box-shadow: none !important; /* Remove any shadow/outline */
 }
 
 .block-content-editable:focus,
@@ -152,8 +153,8 @@
 [contenteditable]:focus-visible {
   outline: none !important;
   border: none !important;
-  box-shadow: none !important;
   -webkit-box-shadow: none !important;
+  box-shadow: none !important;
   background: transparent !important;
 }
 

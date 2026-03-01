@@ -1399,7 +1399,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [currentBgPath]);
 
   const displayPanel = (
-    <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
+    <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
         <div style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SettingOutlined /> 显示设置</span>
@@ -1407,7 +1407,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         </div>
         
         <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>显示内容</div>
+           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>显示内容</div>
            <Radio.Group value={clockMode} onChange={e => setClockMode(e.target.value)} size="small" style={{ width: '100%' }}>
                <Radio.Button value="timer" style={{ width: '33%', textAlign: 'center' }}>仅计时</Radio.Button>
                <Radio.Button value="clock" style={{ width: '33%', textAlign: 'center' }}>仅时钟</Radio.Button>
@@ -1416,7 +1416,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         </div>
 
         <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>时间格式</div>
+           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时间格式</div>
            <Select 
               value={clockFormat} 
               onChange={setClockFormat} 
@@ -1431,7 +1431,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         </div>
 
         <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>字体风格</div>
+           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>字体风格</div>
            <Select 
               value={fontFamily} 
               onChange={setFontFamily} 
@@ -1448,7 +1448,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   );
 
   const backgroundPanel = (
-      <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
+      <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
           <div style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><PictureOutlined /> 背景设置</span>
@@ -1461,7 +1461,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           </div>
           
           <div style={{ marginBottom: 12 }}>
-             <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>切换模式</div>
+             <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
              <Radio.Group value={bgMode} onChange={e => setBgMode(e.target.value as BgMode)} size="small" style={{ width: '100%' }}>
                  <Radio.Button value="static" style={{ width: '50%', textAlign: 'center' }}>固定</Radio.Button>
                  <Radio.Button value="random_timer" style={{ width: '50%', textAlign: 'center' }}>定时随机</Radio.Button>
@@ -1475,16 +1475,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               </div>
           )}
 
-          <div style={{ marginBottom: 12 }}>
-             <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>面板不透明度 (%)</div>
-             <Slider 
-                 min={0} 
-                 max={100} 
-                 value={cardOpacity} 
-                 onChange={setCardOpacity} 
-             />
-          </div>
-
           <div style={{ maxHeight: 300, overflowY: 'auto' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
                   {backgrounds.map(bg => (
@@ -1494,9 +1484,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                               style={{ 
                                   height: 48, 
                                   borderRadius: 4, 
-                                  background: '#f5f5f5',
+                                  background: 'var(--color-bg-subtle)',
                                   cursor: 'pointer',
-                                  border: currentBg === bg.id ? '2px solid #10b981' : '1px solid #ddd',
+                                  border: currentBg === bg.id ? '2px solid #10b981' : '1px solid var(--color-border)',
                                   opacity: currentBg === bg.id ? 1 : 0.7,
                                   position: 'relative',
                                   overflow: 'hidden'
@@ -1542,7 +1532,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   );
 
   const audioPanel = (
-      <div style={{ padding: 16, width: 320, color: '#000', background: '#fff' }}>
+      <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
           <div style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SoundOutlined /> 背景音设置</span>
@@ -1563,7 +1553,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           </div>
 
           <div style={{ marginBottom: 12 }}>
-             <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>播放模式</div>
+             <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
              <Radio.Group value={audioMode} onChange={e => setAudioMode(e.target.value as AudioMode)} size="small" style={{ width: '100%' }}>
                  <Radio.Button value="sequence" style={{ width: '33%', textAlign: 'center' }}>
                     <Tooltip title="顺序播放">
@@ -1629,8 +1619,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                               padding: '8px 12px',
                               display: 'flex',
                               alignItems: 'center',
-                              background: currentNoise === item.id ? '#ecfdf5' : 'transparent',
-                              color: currentNoise === item.id ? '#10b981' : 'inherit',
+                              background: currentNoise === item.id ? 'var(--color-item-hover)' : 'transparent',
+                              color: currentNoise === item.id ? 'var(--color-primary)' : 'inherit',
                           }}
                       >
                           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1741,20 +1731,22 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               background: 'transparent',
           }}>
               <Card 
-                    title="今日目标"
+                    title={<span>今日目标</span>}
                     extra={
                         <Button type="text" icon={<MenuFoldOutlined />} onClick={toggleSidebar} />
                     }
-                    style={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 16, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: `color-mix(in srgb, var(--color-bg-container), transparent ${100 - cardOpacity}%)` }}
+                    className="glass-effect focus-sidebar-card"
+                    style={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 16, border: '1px solid rgba(255,255,255,0.3)', boxShadow: '0 8px 32px 0 rgba(31, 38, 135, 0.15)' }}
                     styles={{ body: { flex: 1, overflowY: 'auto', padding: '0 12px 12px 12px', display: 'flex', flexDirection: 'column' } }}
                   >
                       <Tabs 
+                        className="focus-sidebar-tabs"
                         activeKey={sidebarTab} 
                         onChange={setSidebarTab}
                         items={[
                             {
                                 key: 'tasks',
-                                label: <span><CheckCircleOutlined /> 今日任务</span>,
+                                label: <span className="focus-sidebar-tab-label"><CheckCircleOutlined /> 今日任务</span>,
                                 children: (
                     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
                         {todayTasks.length > 0 ? (
@@ -1764,11 +1756,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         key={item.id}
                                         className="ant-list-item"
                                         style={{
-                                            background: item.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                                            background: item.status === 'completed' ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.6)',
                                             borderRadius: 12,
                                             marginBottom: 8,
                                             padding: '12px 16px',
-                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid var(--color-border-light)',
+                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid rgba(0,0,0,0.05)',
                                             transition: 'all 0.2s',
                                             opacity: item.status === 'completed' ? 0.8 : 1,
                                             display: 'flex',
@@ -1786,6 +1778,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                     overflow: 'hidden',
                                                     textOverflow: 'ellipsis',
                                                     whiteSpace: 'nowrap',
+                                                    textShadow: '0 0 1px rgba(0,0,0,0.05)'
                                                 }}
                                                 onClick={() => setSelectedTaskForDetail(item)}
                                             >
@@ -1846,7 +1839,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             },
                             {
                                 key: 'habits',
-                                label: <span><FireOutlined /> 习惯打卡</span>,
+                                label: <span className="focus-sidebar-tab-label"><FireOutlined /> 习惯打卡</span>,
                                 children: (
                                     <div style={{ height: '100%', overflowY: 'auto' }}>
                                         {todayHabits.length > 0 ? (
@@ -1863,9 +1856,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                             style={{
                                                                 marginBottom: 12,
                                                                 padding: '10px 12px',
-                                                                background: isCompleted ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                                                                background: isCompleted ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.6)',
                                                                 borderRadius: 12,
-                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid var(--color-border-light)',
+                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid rgba(0,0,0,0.05)',
                                                                 borderLeft: `4px solid ${item.color || '#1677ff'}`,
                                                                 opacity: isCompleted ? 0.9 : 1
                                                             }}
@@ -1877,7 +1870,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                         textDecoration: isCompleted ? 'line-through' : 'none',
                                                                         color: isCompleted ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                                                         flex: 1,
-                                                                        cursor: item.type === 'boolean' ? 'pointer' : 'default'
+                                                                        cursor: item.type === 'boolean' ? 'pointer' : 'default',
+                                                                        textShadow: '0 0 1px rgba(0,0,0,0.05)'
                                                                     }}
                                                                     onClick={async () => {
                                                                         if (item.type !== 'boolean') return;
@@ -1960,11 +1954,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           <div style={{ flex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
             <Card 
                 variant="borderless"
+                className={!isFullScreen ? "glass-effect" : ""}
                 style={{ 
                         width: isFullScreen ? '100%' : '100%', 
                         maxWidth: isFullScreen ? 'none' : 600,
-                        background: isFullScreen ? 'transparent' : `color-mix(in srgb, var(--color-bg-container), transparent ${100 - cardOpacity}%)`,
-                        boxShadow: isFullScreen ? 'none' : '0 10px 40px var(--color-shadow)',
+                        background: isFullScreen ? 'transparent' : 'rgba(255, 255, 255, 0.1)',
+                        boxShadow: isFullScreen ? 'none' : '0 10px 40px rgba(0, 0, 0, 0.1)',
                         borderRadius: 24,
                         textAlign: 'center',
                         height: isFullScreen ? '100%' : 'auto',
@@ -1973,7 +1968,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                         flexDirection: 'column',
                         justifyContent: 'center',
                         overflowY: isFullScreen ? 'visible' : 'hidden', // Hide scrollbar in non-fullscreen too
-                        color: isFullScreen ? '#fff' : 'var(--color-text-main)'
+                        color: isFullScreen ? '#fff' : 'var(--color-text-main)',
+                        border: isFullScreen ? 'none' : '1px solid rgba(255,255,255,0.3)',
+                        backdropFilter: isFullScreen ? 'none' : 'blur(16px)'
                     }}
                 styles={{ body: { padding: isFullScreen ? 0 : 40, overflow: 'visible' } }}
             >
@@ -2014,22 +2011,22 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                               <Popover content={backgroundPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       type="text" 
-                                      icon={<PictureOutlined />} 
-                                      style={{ color: '#6b7280' }}
+                                      icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                   />
                               </Popover>
                               <Popover content={audioPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       type="text" 
-                                      icon={<SoundOutlined />} 
-                                      style={{ color: '#6b7280' }}
+                                      icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                   />
                               </Popover>
                               <Popover content={displayPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
                                   <Button 
                                       type="text" 
-                                      icon={<SettingOutlined />} 
-                                      style={{ color: '#6b7280' }}
+                                      icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                   />
                               </Popover>
                         </div>
@@ -2076,11 +2073,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
                     {!isFullScreen && (
                         <div style={{ marginBottom: 20 }}>
-                            <Title level={3} style={{ marginBottom: 0, color: 'var(--color-text-main)' }}>
-                                <ClockCircleOutlined style={{ marginRight: 10, color: 'var(--color-primary)' }} />
+                            <Title level={3} style={{ marginBottom: 0, color: '#fff', textShadow: '0 2px 4px rgba(0,0,0,0.5)' }}>
+                                <ClockCircleOutlined style={{ marginRight: 10, color: '#fff', filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))' }} />
                                 专注时刻
                             </Title>
-                            <Text type="secondary">保持专注，成就更好的自己</Text>
+                            <Text style={{ textShadow: '0 1px 2px rgba(0,0,0,0.5)', color: '#fff', opacity: 0.9 }}>保持专注，成就更好的自己</Text>
                         </div>
                     )}
 

@@ -54,7 +54,7 @@ const DailyDietOverview: React.FC<DailyDietOverviewProps> = ({ date, dietRecords
             <Progress 
               type="circle" 
               percent={waterPercent} 
-              width={40} 
+              size={40} 
               strokeWidth={8}
               strokeColor="#0ea5e9" 
               format={() => <span style={{ fontSize: 10, color: 'var(--color-text-secondary)' }}>{waterPercent}%</span>}

@@ -704,7 +704,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
                         <div style={{ textAlign: 'center', marginTop: 32 }}>
                             <Space align="center" size={8}>
-                                <img src={appIconUrl} width={20} height={20} style={{ borderRadius: 4 }} />
+                                <img src={appIconUrl} alt="Logo" width={20} height={20} style={{ borderRadius: 4 }} />
                                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-main)' }}>LifeManager</span>
                             </Space>
                         </div>

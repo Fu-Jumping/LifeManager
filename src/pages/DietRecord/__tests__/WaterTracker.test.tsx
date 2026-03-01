@@ -47,10 +47,7 @@ describe('WaterTracker', () => {
     
     await waitFor(() => screen.getByText('1000 / 2000 ml'));
     
-    // Find button by icon or tooltip
-    const buttons = screen.getAllByRole('button');
-    // Assuming first button is 200ml cup (based on order in component)
-    fireEvent.click(buttons[0]);
+    fireEvent.click(screen.getByLabelText('add-water-200'));
     
     await waitFor(() => {
       expect(updateDB).toHaveBeenCalledWith('waterRecords', expect.arrayContaining([
@@ -67,9 +64,7 @@ describe('WaterTracker', () => {
     
     await waitFor(() => screen.getByText('1000 / 2000 ml'));
     
-    const buttons = screen.getAllByRole('button');
-    // Second button is 500ml
-    fireEvent.click(buttons[1]);
+    fireEvent.click(screen.getByLabelText('add-water-500'));
     
     await waitFor(() => {
       expect(updateDB).toHaveBeenCalledWith('waterRecords', expect.arrayContaining([

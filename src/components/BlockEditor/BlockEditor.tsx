@@ -477,7 +477,16 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     return tmp.innerHTML;
   };
 
-  const normalizeBoundaryIntoEditable = (editable: HTMLElement, container: Node, offset: number, blockId: string) => {
+  const normalizeBoundaryIntoEditable = (editable: HTMLElement, container: Node, offset: number, blockId: string): Range => {
+    const fallbackEnd = () => {
+      const endR = rangeAtEndOfBlock(blockId);
+      if (endR) return endR;
+      const r = document.createRange();
+      r.selectNodeContents(editable);
+      r.collapse(false);
+      return r;
+    };
+
     // Handle wrapper case specifically
     if (container.nodeType === Node.ELEMENT_NODE) {
       const el = container as HTMLElement;
@@ -516,10 +525,9 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       // Defaulting to START means "delete everything after".
       // Let's try to be smart: if container is editable, cap offset.
       if (editable.contains(container)) {
-         // Cap offset?
-         return rangeAtEndOfBlock(blockId);
+        return fallbackEnd();
       }
-      return rangeAtEndOfBlock(blockId);
+      return fallbackEnd();
     }
 
     if (editable.contains(container)) return point;

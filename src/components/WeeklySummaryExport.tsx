@@ -222,7 +222,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                     color: 'var(--color-text-main)',
                     borderRadius: '8px'
                   }}
-                  formatter={(val: number) => [formatDurationText(val), '专注时长']}
+                  formatter={(val) => {
+                    const n = typeof val === 'number' ? val : Number(val ?? 0);
+                    const safe = Number.isFinite(n) ? n : 0;
+                    return [formatDurationText(safe), '专注时长'];
+                  }}
                 />
                 <Line 
                   type="monotone" 

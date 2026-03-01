@@ -210,7 +210,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
                   transition: 'all 0.2s'
                 }}
               >
-                <div style={{ fontSize: 24 }}>{opt.icon}</div>
+                <div style={{ fontSize: 24 }}>{opt.emoji}</div>
                 <div style={{ fontSize: 12 }}>{opt.label}</div>
               </div>
             ))}

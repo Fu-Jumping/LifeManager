@@ -13,7 +13,7 @@ const NotificationSettings: React.FC = () => {
                 style={{ marginBottom: 24 }}
             />
 
-            <Divider orientation="left">每日总结提醒</Divider>
+            <Divider titlePlacement="left">每日总结提醒</Divider>
             <Form.Item name={['notifications', 'dailySummary', 'enabled']} label="启用每日总结提醒" valuePropName="checked">
                 <Switch />
             </Form.Item>
@@ -37,7 +37,7 @@ const NotificationSettings: React.FC = () => {
                 }}
             </Form.Item>
 
-            <Divider orientation="left">专注提醒</Divider>
+            <Divider titlePlacement="left">专注提醒</Divider>
             <Form.Item name={['notifications', 'focusReminder', 'enabled']} label="启用长时间专注提醒" valuePropName="checked">
                 <Switch />
             </Form.Item>

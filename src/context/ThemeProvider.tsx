@@ -119,10 +119,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         colorPrimary: preset.primary,
         colorBgLayout: preset.bgLayout,
         colorBgContainer: preset.bgContainer,
-        borderRadius: 8,
+        borderRadius: 12,
         fontFamily: "'Nunito', 'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
       },
       components: {
+        Button: {
+          borderRadius: 999,
+        },
+        Card: {
+          headerBg: 'transparent',
+          actionsBg: 'transparent',
+        },
         Layout: {
           siderBg: preset.bgSider,
           triggerBg: preset.bgSider,

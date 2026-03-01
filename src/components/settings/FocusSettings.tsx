@@ -7,7 +7,7 @@ const { Option } = Select;
 const FocusSettings: React.FC = () => {
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
-            <Divider orientation="left">番茄钟设置</Divider>
+            <Divider titlePlacement="left">番茄钟设置</Divider>
             <Form.Item name={['focus', 'defaultDuration']} label="默认专注时长 (分钟)">
                 <InputNumber min={1} max={180} />
             </Form.Item>
@@ -16,7 +16,7 @@ const FocusSettings: React.FC = () => {
                 <Switch />
             </Form.Item>
 
-            <Divider orientation="left">声音设置</Divider>
+            <Divider titlePlacement="left">声音设置</Divider>
             <Form.Item name={['focus', 'sounds', 'volume']} label="提示音量">
                 <Slider 
                     min={0} 
