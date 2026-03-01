@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Card, Col, Row, Typography, Checkbox, Progress, Button, message, Statistic, Divider, Tag, Empty, Space, Modal } from 'antd';
+import { Card, Col, Row, Typography, Checkbox, Progress, Button, Statistic, Divider, Tag, Empty, Space, Modal, App } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -34,6 +34,7 @@ interface DailySummaryProps {
 
 const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const { currentTheme } = useTheme();
+  const { message, modal } = App.useApp();
   const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
@@ -93,7 +94,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   };
 
   const handleClearContent = () => {
-      Modal.confirm({
+      modal.confirm({
           title: '确定清空今日记录？',
           content: '此操作将清除当前输入的所有内容。',
           onOk: () => handleLifeLogChange(''),

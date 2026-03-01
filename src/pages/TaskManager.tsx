@@ -11,7 +11,6 @@ import {
   Tag,
   Space,
   Card,
-  message,
   Popconfirm,
   Checkbox,
   Tooltip,
@@ -23,7 +22,8 @@ import {
   Dropdown,
   Calendar,
   Badge,
-  Empty
+  Empty,
+  App
 } from 'antd';
 import {
   PlusOutlined,
@@ -498,6 +498,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
 };
 
 const TaskManager: React.FC = () => {
+  const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState('table');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);

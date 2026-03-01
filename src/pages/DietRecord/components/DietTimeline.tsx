@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, message, Space, theme } from 'antd';
+import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme } from 'antd';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
@@ -31,6 +31,7 @@ const FEELING_ICONS: Record<DietFeeling, string> = {
 
 const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
   const [records, setRecords] = useState<DietRecord[]>([]);
+  const { message, modal } = App.useApp();
   const [editingRecord, setEditingRecord] = useState<DietRecord | null>(null);
   const { token } = theme.useToken();
   const ENTRY_GAP = 24;
@@ -70,7 +71,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
   }, [date]);
 
   const handleDelete = (id: string) => {
-    Modal.confirm({
+    modal.confirm({
       title: '确认删除',
       content: '确定要删除这条饮食记录吗？',
       okText: '删除',

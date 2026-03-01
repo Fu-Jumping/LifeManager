@@ -284,12 +284,13 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               专注分布
             </div>
             {pieData.length > 0 ? (
-              <div style={{ height: '300px', position: 'relative' }}>
+              <div style={{ minHeight: '300px', position: 'relative' }}>
                 <LegendPieChart 
                     data={pieData}
                     colors={chartColors}
                     innerRadius={40}
                     outerRadius={70}
+                    legendCols={2}
                 />
               </div>
             ) : (

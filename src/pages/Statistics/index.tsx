@@ -1,6 +1,6 @@
 // src/pages/Statistics.tsx
 import React, { useEffect, useMemo, useState, useRef } from 'react';
-import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, message, Empty } from 'antd';
+import { Card, Col, Row, Statistic, Typography, Spin, Radio, DatePicker, Space, Button, Empty, App } from 'antd';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, AreaChart, Area, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, DownloadOutlined, CoffeeOutlined, ExperimentOutlined, SmileOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -22,6 +22,7 @@ const { RangePicker } = DatePicker;
 
 const Statistics: React.FC = () => {
   const { currentTheme } = useTheme();
+  const { message } = App.useApp();
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -978,11 +979,11 @@ const Statistics: React.FC = () => {
           </Row>
 
           <Row gutter={[24, 24]} style={{ marginTop: 24 }}>
-            <Col span={24} lg={8}>
+            <Col span={24} lg={6}>
                 <Card 
                     title="饮水趋势" 
                     style={cardStyle} 
-                    styles={{ body: { height: 300 } }}
+                    styles={{ body: { height: 350 } }}
                 >
                     <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={waterTrend} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
@@ -999,11 +1000,11 @@ const Statistics: React.FC = () => {
                     </ResponsiveContainer>
                 </Card>
             </Col>
-            <Col span={24} lg={5}>
+            <Col span={24} lg={6}>
                 <Card 
                     title="食材类型" 
                     style={cardStyle} 
-                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                    styles={{ body: { height: 350, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
                 >
                     {ingredientDistribution.length > 0 ? (
                         <LegendPieChart 
@@ -1011,15 +1012,18 @@ const Statistics: React.FC = () => {
                             colors={COLORS}
                             innerRadius={40}
                             outerRadius={60}
+                            scrollable={true}
+                            legendCols={2}
+                            height={350}
                         />
                     ) : <Empty description="暂无数据" />}
                 </Card>
             </Col>
-            <Col span={24} lg={5}>
+            <Col span={24} lg={6}>
                 <Card 
                     title="饮食来源" 
                     style={cardStyle} 
-                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                    styles={{ body: { height: 350, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
                 >
                     {foodSourceDistribution.length > 0 ? (
                         <LegendPieChart 
@@ -1027,6 +1031,9 @@ const Statistics: React.FC = () => {
                             colors={COLORS}
                             innerRadius={40}
                             outerRadius={60}
+                            scrollable={true}
+                            legendCols={2}
+                            height={350}
                         />
                     ) : <Empty description="暂无数据" />}
                 </Card>
@@ -1035,7 +1042,7 @@ const Statistics: React.FC = () => {
                 <Card 
                     title="用餐感受" 
                     style={cardStyle} 
-                    styles={{ body: { height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
+                    styles={{ body: { height: 350, display: 'flex', alignItems: 'center', justifyContent: 'center' } }}
                 >
                     {feelingDistribution.length > 0 ? (
                         <LegendPieChart 
@@ -1043,6 +1050,9 @@ const Statistics: React.FC = () => {
                             colors={COLORS} // The original code offset the colors, but for consistency we can use the same palette or offset it if needed. Let's stick to standard colors for now.
                             innerRadius={40}
                             outerRadius={60}
+                            scrollable={true}
+                            legendCols={2}
+                            height={350}
                         />
                     ) : <Empty description="暂无数据" />}
                 </Card>

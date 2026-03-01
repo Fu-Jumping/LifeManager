@@ -2,8 +2,8 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { 
     Modal, Tabs, Form, Input, Select, Switch, Button, 
-    Upload, message, Avatar, Space, Typography, Divider,
-    Popconfirm, Alert
+    Upload, Avatar, Space, Typography, Divider,
+    Popconfirm, Alert, App
 } from 'antd';
 import { 
     UserOutlined, CalendarOutlined, DatabaseOutlined, 
@@ -30,6 +30,7 @@ interface UserOptionsModalProps {
 }
 
 const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'general' }) => {
+    const { message, modal } = App.useApp();
     const [activeTab, setActiveTab] = useState(initialTab);
     const [settings, setSettings] = useState<AppSettings | null>(null);
     const [loading, setLoading] = useState(false);
@@ -171,7 +172,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
             onClose();
             return;
         }
-        Modal.confirm({
+        modal.confirm({
             title: '未保存更改',
             content: '是否保存本次修改？',
             okText: '保存并关闭',
@@ -228,7 +229,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     throw new Error('Invalid data format');
                 }
 
-                Modal.confirm({
+                modal.confirm({
                     title: '确认导入数据？',
                     content: '这将覆盖当前的所有数据，且无法撤销。建议先备份当前数据。',
                     okText: '确认导入',
@@ -268,7 +269,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     };
 
     const handleClearData = () => {
-        Modal.confirm({
+        modal.confirm({
             title: '危险操作：清除所有数据',
             content: '此操作将永久删除所有任务、习惯、专注记录等数据。请输入 "DELETE" 确认。',
             okText: '清除数据',

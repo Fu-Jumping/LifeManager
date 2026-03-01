@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Layout, Tabs, Button, List, Card, Progress, Tag, Space, Typography, Tooltip, message, Popconfirm, Calendar, Badge, Modal, Input, InputNumber, Drawer, Empty, Avatar, DatePicker } from 'antd';
+import { Layout, Tabs, Button, List, Card, Progress, Tag, Space, Typography, Tooltip, Popconfirm, Calendar, Badge, Modal, Input, InputNumber, Drawer, Empty, Avatar, DatePicker, App } from 'antd';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined, EditOutlined, DeleteOutlined, BarChartOutlined, FireOutlined, CalendarOutlined, ThunderboltOutlined, ReloadOutlined, UnorderedListOutlined, PlayCircleFilled } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -17,6 +17,7 @@ interface HabitTrackerProps {
 }
 
 const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
+    const { message } = App.useApp();
     const [habits, setHabits] = useState<Habit[]>([]);
     const [records, setRecords] = useState<HabitRecord[]>([]);
     const [loading, setLoading] = useState(true);

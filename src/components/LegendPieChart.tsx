@@ -7,10 +7,13 @@ const { Text } = Typography;
 interface LegendPieChartProps {
   data: { name: string; value: number; color?: string }[];
   colors?: string[];
-  height?: number;
+  height?: number | string;
   innerRadius?: number;
   outerRadius?: number;
   centerText?: string; // Optional text in the center of the donut
+  scrollable?: boolean; // Whether the legend should be scrollable (for interactive UI)
+  maxLegendHeight?: number | string; // Max height for scrollable legend
+  legendCols?: number; // Number of columns in legend grid (default 1 or 2)
 }
 
 const DEFAULT_COLORS = ['#10B981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#84cc16', '#f97316'];
@@ -21,7 +24,10 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
   height = 300,
   innerRadius = 60,
   outerRadius = 80,
-  centerText
+  centerText,
+  scrollable = false,
+  maxLegendHeight = 150,
+  legendCols = 1
 }) => {
   // Sort data by value descending
   const sortedData = useMemo(() => {
@@ -33,9 +39,14 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
   }, [sortedData]);
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ width: '100%', height: scrollable ? '100%' : 'auto', display: 'flex', flexDirection: 'column' }}>
       {/* Chart Section */}
-      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+      <div style={{ 
+        flex: '0 0 auto', 
+        height: scrollable ? (typeof height === 'number' ? height * 0.6 : '60%') : (typeof height === 'number' ? height - (scrollable ? 0 : 50) : 250), 
+        minHeight: 200, 
+        position: 'relative' 
+      }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
             <Pie
@@ -87,19 +98,28 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
       {/* Legend Section */}
       <div style={{ 
         marginTop: 16, 
-        display: 'flex', 
-        flexWrap: 'wrap', 
-        justifyContent: 'center', 
-        gap: '12px 24px' 
+        flex: scrollable ? 1 : '0 0 auto',
+        overflowY: scrollable ? 'auto' : 'visible',
+        maxHeight: scrollable ? maxLegendHeight : 'none',
+        paddingRight: scrollable ? 8 : 0, // Space for scrollbar
       }}>
+        <div style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(${legendCols}, 1fr)`,
+            gap: '8px 16px',
+            width: '100%'
+        }}>
         {sortedData.map((entry, index) => {
           const percent = total > 0 ? Math.round((entry.value / total) * 100) : 0;
           const color = entry.color || colors[index % colors.length];
           
           return (
-            <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
-              <Text style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+            <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <div style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+              <Text 
+                style={{ fontSize: 12, color: 'var(--color-text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={entry.name}
+              >
                 {entry.name}
               </Text>
               <Text strong style={{ fontSize: 12, color: 'var(--color-text-main)' }}>
@@ -108,6 +128,7 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
             </div>
           );
         })}
+        </div>
       </div>
     </div>
   );

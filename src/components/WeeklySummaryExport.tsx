@@ -238,18 +238,19 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           </div>
         </Col>
         <Col span={10}>
-          <div style={{ ...cardStyle, height: '320px' }}>
+          <div style={{ ...cardStyle, minHeight: '320px' }}>
             <div style={sectionHeaderStyle}>
               <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
               专注分布
             </div>
             {tagDistribution.length > 0 ? (
-              <div style={{ width: '100%', height: '85%' }}>
+              <div style={{ width: '100%', minHeight: '85%' }}>
                   <LegendPieChart 
                     data={tagDistribution}
                     colors={chartColors}
                     innerRadius={50}
                     outerRadius={70}
+                    legendCols={2}
                   />
               </div>
             ) : (

@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, message, Tabs, Divider, Tooltip, List, Checkbox, Popconfirm } from 'antd';
+import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divider, Tooltip, List, Checkbox, Popconfirm, App } from 'antd';
 import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -26,6 +26,7 @@ interface WeeklyReviewModalProps {
 
 const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel, startDate, endDate }) => {
     const { currentTheme } = useTheme();
+    const { message, modal } = App.useApp();
     const [data, setData] = useState<DBData | null>(null);
     const [content, setContent] = useState('');
     const [nextWeekPlan, setNextWeekPlan] = useState('');
@@ -301,7 +302,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     const handleClose = () => {
         const isDirty = content !== initialContentRef.current;
         if (isDirty && !isReadOnly) {
-            const confirmModal = Modal.confirm({
+            const confirmModal = modal.confirm({
                 title: '未保存的内容',
                 content: '您有未保存的复盘内容，是否保存？',
                 okText: '保存并关闭',

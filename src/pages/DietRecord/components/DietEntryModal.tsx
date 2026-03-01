@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, message, theme } from 'antd';
+import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme } from 'antd';
 import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -39,6 +39,7 @@ const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
 
 const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defaultDate, initialValues }) => {
   const [form] = Form.useForm();
+  const { message } = App.useApp();
   const { token } = theme.useToken();
   const [imagePath, setImagePath] = useState<string | undefined>(initialValues?.image);
   const [loading, setLoading] = useState(false);

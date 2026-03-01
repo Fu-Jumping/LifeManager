@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Typography, Card, Button, Modal, Form, Input, DatePicker, 
-  Select, Tag, Row, Col, Progress, message, Space, Empty, Popconfirm,
-  Radio, TimePicker, Checkbox
+  Select, Tag, Row, Col, Progress, Space, Empty, Popconfirm,
+  Radio, TimePicker, Checkbox, App
 } from 'antd';
 import { 
   PlusOutlined, DeleteOutlined, EditOutlined, 
@@ -32,6 +32,7 @@ const CATEGORIES = [
 ];
 
 const CountdownTimer: React.FC = () => {
+  const { message } = App.useApp();
   const [countdowns, setCountdowns] = useState<Countdown[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isModalVisible, setIsModalVisible] = useState(false);

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Descriptions, Divider, message, Modal, Popconfirm, Space, Tag, Typography } from 'antd';
+import { Button, Descriptions, Divider, Modal, Popconfirm, Space, Tag, Typography, App } from 'antd';
 import { DeleteOutlined, EditOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { getDB, updateDB } from '../services/db';
@@ -19,6 +19,7 @@ type Props = {
 };
 
 const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate, onChanged }) => {
+  const { message } = App.useApp();
   const [isActing, setIsActing] = useState(false);
   const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
 
