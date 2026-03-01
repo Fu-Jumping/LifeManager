@@ -1,5 +1,6 @@
 // electron/main.ts
 import { app, BrowserWindow, ipcMain, protocol, net, nativeImage, dialog } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { setupDB } from './db';
@@ -9,6 +10,10 @@ import Store from 'electron-store';
 
 const store = new Store();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// Configure autoUpdater
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = true;
 
 let windowIpcRegistered = false;
 
@@ -125,6 +130,27 @@ function createWindow () {
     const next = nextZoomFactor(current, action, ZOOM_STEP, ZOOM_MIN, ZOOM_MAX);
     applyZoomFactor(next);
     win.webContents.send('lifemanager:zoom-changed', { factor: next, percent: Math.round(next * 100) });
+  });
+
+  // Update events
+  autoUpdater.on('update-available', (info) => {
+    win.webContents.send('update-available', info);
+  });
+
+  autoUpdater.on('update-not-available', (info) => {
+    win.webContents.send('update-not-available', info);
+  });
+
+  autoUpdater.on('error', (err) => {
+    win.webContents.send('update-error', err.toString());
+  });
+
+  autoUpdater.on('download-progress', (progressObj) => {
+    win.webContents.send('download-progress', progressObj);
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    win.webContents.send('update-downloaded', info);
   });
 
   if (process.env.VITE_DEV_SERVER_URL) {
@@ -272,6 +298,15 @@ app.whenReady().then(async () => {
     }
   });
 
+  // Auto Update IPC
+  ipcMain.handle('update:check', async () => {
+    return autoUpdater.checkForUpdates();
+  });
+
+  ipcMain.handle('update:quit-and-install', () => {
+    autoUpdater.quitAndInstall();
+  });
+
   protocol.handle('lifemanager-file', (request) => {
     try {
       const u = new URL(request.url);
@@ -360,6 +395,13 @@ app.whenReady().then(async () => {
       createWindow();
     }
   });
+
+  // Check for updates on startup
+  if (app.isPackaged) {
+    autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+      console.error('Failed to check for updates:', err);
+    });
+  }
 });
 
 app.on('window-all-closed', () => {

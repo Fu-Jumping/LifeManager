@@ -22,4 +22,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('lifemanager:zoom-changed', listener);
     return () => ipcRenderer.removeListener('lifemanager:zoom-changed', listener);
   },
+  // Auto Updater
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  quitAndInstall: () => ipcRenderer.invoke('update:quit-and-install'),
+  onUpdateAvailable: (callback: (info: any) => void) => {
+    const listener = (_event: unknown, info: any) => callback(info);
+    ipcRenderer.on('update-available', listener);
+    return () => ipcRenderer.removeListener('update-available', listener);
+  },
+  onUpdateDownloaded: (callback: (info: any) => void) => {
+    const listener = (_event: unknown, info: any) => callback(info);
+    ipcRenderer.on('update-downloaded', listener);
+    return () => ipcRenderer.removeListener('update-downloaded', listener);
+  },
+  onUpdateError: (callback: (err: string) => void) => {
+    const listener = (_event: unknown, err: string) => callback(err);
+    ipcRenderer.on('update-error', listener);
+    return () => ipcRenderer.removeListener('update-error', listener);
+  },
 });

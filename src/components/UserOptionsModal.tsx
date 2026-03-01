@@ -650,9 +650,9 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         style={{ width: 80, height: 80, borderRadius: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} 
                     />
                     <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>LifeManager</Title>
-                    <Text type="secondary" style={{ marginBottom: 32 }}>v1.0.0</Text>
+                    <Text type="secondary" style={{ marginBottom: 32 }}>v2.0.0</Text>
 
-                    <div style={{ 
+                    <div style={{  
                         background: 'var(--color-bg-layout)', 
                         padding: '24px', 
                         borderRadius: 16, 
@@ -676,7 +676,8 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
 
                     <Space orientation="vertical" align="center" size={4}>
                         <Text type="secondary" style={{ fontSize: 12 }}>Designed for Personal Growth</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>© 2026 Claude Code</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>https://github.com/sjsjysfj/LifeManager.git</Text>
+                        <Text type="secondary" style={{ fontSize: 12 }}>© 2026 付jumping</Text>
                     </Space>
                 </div>
                 </div>

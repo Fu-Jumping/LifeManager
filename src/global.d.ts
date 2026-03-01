@@ -24,6 +24,12 @@ declare global {
       close: () => void;
       onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
       onZoomChanged?: (callback: (payload: { factor: number; percent: number }) => void) => (() => void) | void;
+      // Auto Update
+      checkForUpdates: () => Promise<any>;
+      quitAndInstall: () => Promise<void>;
+      onUpdateAvailable: (callback: (info: any) => void) => (() => void);
+      onUpdateDownloaded: (callback: (info: any) => void) => (() => void);
+      onUpdateError: (callback: (err: string) => void) => (() => void);
     };
   }
 }

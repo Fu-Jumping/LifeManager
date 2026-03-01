@@ -1,7 +1,7 @@
 {
   "name": "lifemanager",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "main": "dist-electron/main.js",
   "type": "module",
   "author": "Claude Code",
@@ -59,7 +59,7 @@
   "build": {
     "appId": "com.lifemanager.app",
     "productName": "LifeManager",
-    "copyright": "Copyright © 2026 Claude Code",
+    "copyright": "Copyright © 2026 付jumping",
     "directories": {
       "output": "release/${version}",
       "buildResources": "build"
@@ -82,6 +82,13 @@
           "arch": [
             "x64"
           ]
+        }
+      ],
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "sjsjysfj",
+          "repo": "LifeManager"
         }
       ]
     },

@@ -29,6 +29,7 @@ import { checkRecurringTasks } from './services/taskScheduler';
 import appIconUrl from './assets/logo.ico';
 import SplashScreen from './components/SplashScreen';
 import UserOptionsModal from './components/UserOptionsModal';
+import UpdateNotification from './components/UpdateNotification';
 import { getDB, DB_UPDATED_EVENT } from './services/db';
 import type { AppSettings } from './types';
 import { formatDate } from './utils/timeUtils';
@@ -343,6 +344,7 @@ const AppInner: React.FC = () => {
       <>
         {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
         <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden', opacity: showSplash ? 0 : 1, transition: 'opacity 0.5s' }}>
+        <UpdateNotification />
           <Sider
             collapsible
             collapsed={collapsed}

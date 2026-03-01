@@ -6,7 +6,7 @@ export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 const DEFAULT_SETTINGS: AppSettings = {
   general: {
     username: 'User',
-    theme: 'light',
+    theme: 'auto',
     signature: 'To be a better self',
     greetings: {
       morning: '早上好，开启元气满满的一天',
