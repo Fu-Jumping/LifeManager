@@ -1,7 +1,7 @@
 {
   "name": "lifemanager",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "main": "dist-electron/main.js",
   "type": "module",
   "author": "Claude Code",
@@ -81,6 +81,25 @@
           "target": "nsis",
           "arch": [
             "x64"
+          ]
+        }
+      ],
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "sjsjysfj",
+          "repo": "LifeManager"
+        }
+      ]
+    },
+    "mac": {
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
           ]
         }
       ],

@@ -29,7 +29,36 @@ jobs:
       - name: Build Vite (renderer)
         run: npx vite build
 
-      - name: Build & Publish Electron app
+      - name: Build & Publish Electron app (Windows)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: npx electron-builder --win --publish always
+
+  build-macos:
+    name: Build macOS Release
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript
+        run: npx tsc -b
+
+      - name: Build Vite (renderer)
+        run: npx vite build
+
+      - name: Build & Publish Electron app (macOS)
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --mac --publish always
