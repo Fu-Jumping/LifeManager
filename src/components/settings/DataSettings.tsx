@@ -105,6 +105,10 @@ const DataSettings: React.FC = () => {
                     throw new Error('DELETE confirmation required');
                 }
                 await clearAllData({ keepSettings: true });
+                // 同时清除专注时钟的背景图和背景音素材库（不删除原始文件）
+                localStorage.removeItem('customBackgrounds');
+                localStorage.removeItem('customNoises');
+                localStorage.removeItem('focusSettings');
                 
                 message.success('所有数据已清除');
                 setTimeout(() => window.location.reload(), 1000);

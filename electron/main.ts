@@ -408,12 +408,7 @@ app.whenReady().then(async () => {
       }
 
       const thumb = u.searchParams.get('thumb');
-      // Simplified thumbnail: Just return the file.
-      // The browser is efficient at resizing, and this avoids nativeImage failures with specific formats.
-      // Frontend CSS object-fit: cover handles the display aspect.
-      if (thumb === '1') {
-         // Fall through to standard file serving
-      }
+      const thumbSize = parseInt(u.searchParams.get('size') || '128', 10);
 
       let stat: fs.Stats;
       try {
@@ -421,6 +416,53 @@ app.whenReady().then(async () => {
       } catch (e) {
         console.error('File stat failed:', resolved, e);
         return new Response('Not Found', { status: 404 });
+      }
+
+      // Generate real thumbnail using nativeImage
+      if (thumb === '1') {
+        try {
+          const cacheDir = path.join(app.getPath('userData'), 'thumb-cache');
+          if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+
+          const hash = crypto.createHash('md5').update(resolved + stat.mtimeMs).digest('hex');
+          const cachePath = path.join(cacheDir, `${hash}_${thumbSize}.jpg`);
+
+          if (fs.existsSync(cachePath)) {
+            const cached = fs.readFileSync(cachePath);
+            return new Response(cached, {
+              status: 200,
+              headers: {
+                'Content-Type': 'image/jpeg',
+                'Content-Length': String(cached.byteLength),
+                'Cache-Control': 'public, max-age=31536000, immutable',
+              },
+            });
+          }
+
+          const img = nativeImage.createFromPath(resolved);
+          if (!img.isEmpty()) {
+            const size = img.getSize();
+            const scale = Math.min(thumbSize / size.width, thumbSize / size.height, 1);
+            const resized = img.resize({
+              width: Math.round(size.width * scale),
+              height: Math.round(size.height * scale),
+              quality: 'good',
+            });
+            const jpegBuf = resized.toJPEG(75);
+            fs.writeFileSync(cachePath, jpegBuf);
+            return new Response(jpegBuf, {
+              status: 200,
+              headers: {
+                'Content-Type': 'image/jpeg',
+                'Content-Length': String(jpegBuf.byteLength),
+                'Cache-Control': 'public, max-age=31536000, immutable',
+              },
+            });
+          }
+          // If nativeImage failed, fall through to serve original
+        } catch (thumbErr) {
+          // Fall through to serve original file
+        }
       }
 
       if (!stat.isFile()) {
@@ -453,13 +495,14 @@ app.whenReady().then(async () => {
         });
       } else {
         const stream = fs.createReadStream(resolved);
+        const isImage = contentType.startsWith('image/');
         return new Response(Readable.toWeb(stream) as any, {
           status: 200,
           headers: {
             'Content-Length': String(size),
             'Content-Type': contentType,
             'Accept-Ranges': 'bytes',
-            'Cache-Control': 'public, max-age=3600',
+            'Cache-Control': isImage ? 'public, max-age=86400' : 'public, max-age=3600',
           },
         });
       }

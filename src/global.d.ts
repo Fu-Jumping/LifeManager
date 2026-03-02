@@ -29,8 +29,10 @@ declare global {
       checkForUpdates: () => Promise<any>;
       quitAndInstall: () => Promise<void>;
       onUpdateAvailable: (callback: (info: any) => void) => (() => void);
+      onUpdateNotAvailable?: (callback: (info: any) => void) => (() => void);
       onUpdateDownloaded: (callback: (info: any) => void) => (() => void);
       onUpdateError: (callback: (err: string) => void) => (() => void);
+      onDownloadProgress?: (callback: (progress: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => void) => (() => void);
     };
   }
 }

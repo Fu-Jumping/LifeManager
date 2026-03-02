@@ -3,13 +3,14 @@ import React, { useEffect, useState, useRef } from 'react';
 import { 
     Modal, Tabs, Form, Input, Select, Switch, Button, 
     Upload, Avatar, Space, Typography, Divider,
-    Popconfirm, Alert, App
+    Popconfirm, Alert, App, Progress, Tag
 } from 'antd';
 import { 
     UserOutlined, CalendarOutlined, DatabaseOutlined, 
     InfoCircleOutlined, UploadOutlined, DownloadOutlined,
     DeleteOutlined, SettingOutlined, ClockCircleOutlined,
-    BellOutlined, LayoutOutlined
+    BellOutlined, LayoutOutlined, SyncOutlined, CheckCircleOutlined,
+    CloseCircleOutlined, CloudDownloadOutlined
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
@@ -37,7 +38,14 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-    const [appVersion, setAppVersion] = useState<string>('2.0.8');
+    const [appVersion, setAppVersion] = useState<string>('2.0.10');
+
+    // Auto update states
+    type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
+    const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+    const [updateInfo, setUpdateInfo] = useState<{ version?: string; releaseNotes?: string } | null>(null);
+    const [downloadProgress, setDownloadProgress] = useState<number>(0);
+    const [updateError, setUpdateError] = useState<string>('');
 
     // Fetch settings when modal opens
     useEffect(() => {
@@ -56,6 +64,63 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
             setSettings(null);
         }
     }, [visible, initialTab]);
+
+    // Register auto-update event listeners
+    useEffect(() => {
+        const api = window.electronAPI;
+        if (!api) return;
+
+        const unsubAvailable = api.onUpdateAvailable((info) => {
+            setUpdateStatus('available');
+            setUpdateInfo(info);
+        });
+
+        const unsubNotAvailable = api.onUpdateNotAvailable?.((info) => {
+            setUpdateStatus('not-available');
+            setUpdateInfo(info);
+        });
+
+        const unsubProgress = api.onDownloadProgress?.((progress) => {
+            setUpdateStatus('downloading');
+            setDownloadProgress(Math.round(progress.percent));
+        });
+
+        const unsubDownloaded = api.onUpdateDownloaded((info) => {
+            setUpdateStatus('downloaded');
+            setUpdateInfo(info);
+            setDownloadProgress(100);
+        });
+
+        const unsubError = api.onUpdateError((err) => {
+            setUpdateStatus('error');
+            setUpdateError(err);
+        });
+
+        return () => {
+            unsubAvailable?.();
+            unsubNotAvailable?.();
+            unsubProgress?.();
+            unsubDownloaded?.();
+            unsubError?.();
+        };
+    }, []);
+
+    const handleCheckUpdate = async () => {
+        setUpdateStatus('checking');
+        setUpdateError('');
+        setUpdateInfo(null);
+        setDownloadProgress(0);
+        try {
+            await window.electronAPI?.checkForUpdates();
+        } catch (err: any) {
+            setUpdateStatus('error');
+            setUpdateError(err?.message || '检查更新失败');
+        }
+    };
+
+    const handleQuitAndInstall = () => {
+        window.electronAPI?.quitAndInstall();
+    };
 
     const fetchSettings = async () => {
         try {
@@ -306,6 +371,10 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     throw new Error('DELETE confirmation required');
                 }
                 await clearAllData({ keepSettings: true });
+                // 同时清除专注时钟的背景图和背景音素材库（不删除原始文件）
+                localStorage.removeItem('customBackgrounds');
+                localStorage.removeItem('customNoises');
+                localStorage.removeItem('focusSettings');
                 
                 message.success('所有数据已清除');
                 setTimeout(() => window.location.reload(), 1000);
@@ -657,16 +726,97 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         style={{ width: 80, height: 80, borderRadius: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} 
                     />
                     <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>LifeManager</Title>
-                    <Text type="secondary" style={{ marginBottom: 32 }}>v{appVersion}</Text>
+                    <Text type="secondary" style={{ marginBottom: 24 }}>v{appVersion}</Text>
+
+                    {/* 检查更新区域 */}
+                    <div style={{
+                        background: 'var(--color-bg-subtle)',
+                        border: '1px solid var(--color-border-light)',
+                        borderRadius: 12,
+                        padding: '16px 20px',
+                        width: '100%',
+                        maxWidth: 420,
+                        marginBottom: 24,
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: updateStatus !== 'idle' ? 12 : 0 }}>
+                            <div>
+                                <div style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: 14 }}>软件更新</div>
+                                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 2 }}>
+                                    {updateStatus === 'idle' && '点击检查是否有可用更新'}
+                                    {updateStatus === 'checking' && '正在检查更新...'}
+                                    {updateStatus === 'not-available' && '当前已是最新版本'}
+                                    {updateStatus === 'available' && `发现新版本 v${updateInfo?.version || ''}`}
+                                    {updateStatus === 'downloading' && `正在下载更新... ${downloadProgress}%`}
+                                    {updateStatus === 'downloaded' && `v${updateInfo?.version || ''} 已下载完成，可以安装`}
+                                    {updateStatus === 'error' && '检查更新失败'}
+                                </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 12 }}>
+                                {updateStatus === 'downloaded' ? (
+                                    <Button
+                                        type="primary"
+                                        size="small"
+                                        icon={<CloudDownloadOutlined />}
+                                        onClick={handleQuitAndInstall}
+                                    >
+                                        立即安装
+                                    </Button>
+                                ) : (
+                                    <Button
+                                        size="small"
+                                        icon={<SyncOutlined spin={updateStatus === 'checking'} />}
+                                        onClick={handleCheckUpdate}
+                                        disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
+                                    >
+                                        {updateStatus === 'checking' ? '检查中...' : '检查更新'}
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* 状态标签 */}
+                        {updateStatus === 'not-available' && (
+                            <Tag icon={<CheckCircleOutlined />} color="success" style={{ marginTop: 4 }}>
+                                已是最新版本
+                            </Tag>
+                        )}
+                        {updateStatus === 'available' && (
+                            <Tag icon={<CloudDownloadOutlined />} color="processing" style={{ marginTop: 4 }}>
+                                正在自动下载新版本...
+                            </Tag>
+                        )}
+                        {updateStatus === 'downloading' && (
+                            <Progress
+                                percent={downloadProgress}
+                                size="small"
+                                status="active"
+                                style={{ marginTop: 4 }}
+                            />
+                        )}
+                        {updateStatus === 'downloaded' && (
+                            <Tag icon={<CheckCircleOutlined />} color="success" style={{ marginTop: 4 }}>
+                                更新已准备好，安装后自动重启
+                            </Tag>
+                        )}
+                        {updateStatus === 'error' && (
+                            <Alert
+                                message={updateError || '网络错误或暂无更新服务'}
+                                type="error"
+                                showIcon
+                                icon={<CloseCircleOutlined />}
+                                style={{ marginTop: 8, fontSize: 12 }}
+                            />
+                        )}
+                    </div>
 
                     <div style={{  
                         background: 'var(--color-bg-layout)', 
                         padding: '24px', 
                         borderRadius: 16, 
                         width: '100%', 
-                        maxWidth: 400,
+                        maxWidth: 420,
                         textAlign: 'center',
-                        marginBottom: 32,
+                        marginBottom: 24,
                         border: '1px solid var(--color-border)'
                     }}>
                         <Paragraph style={{ 
@@ -677,7 +827,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                             fontSize: 18,
                             fontStyle: 'italic'
                         }}>
-                            “{coreSpirit}”
+                            "{coreSpirit}"
                         </Paragraph>
                     </div>
 

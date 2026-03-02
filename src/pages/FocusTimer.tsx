@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Slider, Popover, Tabs, Switch, Progress, Modal } from 'antd';
+import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Slider, Popover, Tabs, Switch, Progress, Modal, Popconfirm } from 'antd';
 import { 
     PlayCircleFilled, PauseCircleFilled, StopFilled, FullscreenOutlined, FullscreenExitOutlined, 
     PlusCircleOutlined, ClockCircleOutlined, CheckCircleOutlined, InfoCircleOutlined,
@@ -53,42 +53,23 @@ type BackgroundGridProps = {
 };
 
 const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove, makeThumbUrl }) => {
-  const [scrollTop, setScrollTop] = useState(0);
-  const rafRef = useRef<number | null>(null);
   const containerHeight = 300;
   const cols = 4;
   const itemHeight = 48;
   const gap = 8;
   const rowHeight = itemHeight + gap;
-  const overscanRows = 4;
 
-  useEffect(() => {
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
-
-  const rowCount = Math.ceil(backgrounds.length / cols);
-  const totalHeight = rowCount * rowHeight;
-  const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscanRows);
-  const endRow = Math.min(rowCount, startRow + Math.ceil(containerHeight / rowHeight) + overscanRows * 2);
-  const startIndex = startRow * cols;
-  const endIndex = Math.min(backgrounds.length, endRow * cols);
-  const slice = backgrounds.slice(startIndex, endIndex);
-  const offsetTop = startRow * rowHeight;
-
+  // Simple flat list - let the browser handle scrolling natively via CSS overflow
+  // No virtual scrolling state needed for ~100-300 items of tiny thumbnails
   return (
-    <div
-      style={{ height: containerHeight, overflowY: 'auto' }}
-      onScroll={(e) => {
-        const next = (e.currentTarget as HTMLDivElement).scrollTop;
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        rafRef.current = requestAnimationFrame(() => setScrollTop(next));
-      }}
-    >
-      <div style={{ height: totalHeight, position: 'relative' }}>
-        <div style={{ position: 'absolute', top: offsetTop, left: 0, right: 0, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap }}>
-          {slice.map((bg) => (
+    <div style={{ height: containerHeight, overflowY: 'auto' }}>
+      {backgrounds.length === 0 ? (
+        <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 12 }}>
+          暂无背景图，请导入
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap }}>
+          {backgrounds.map((bg) => (
             <div
               key={bg.id}
               title={bg.name}
@@ -105,38 +86,51 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
               }}
             >
               <img
-                src={makeThumbUrl(bg.path, 96)}
+                src={makeThumbUrl(bg.path, 128)}
+                alt={bg.name}
                 loading="lazy"
                 decoding="async"
+                width={96}
+                height={48}
                 draggable={false}
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
               {bg.isCustom && (
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<DeleteOutlined />}
-                  onClick={(e) => {
-                    e.stopPropagation();
+                <Popconfirm
+                  title="移除该背景？"
+                  description="仅从素材库移除，不会删除原始文件。"
+                  okText="移除"
+                  cancelText="取消"
+                  okType="danger"
+                  onConfirm={(e) => {
+                    e?.stopPropagation();
                     onRemove(bg.id);
                   }}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    right: 0,
-                    padding: 0,
-                    width: 22,
-                    height: 22,
-                    color: '#fff',
-                    background: 'rgba(0,0,0,0.35)',
-                  }}
-                />
+                  onCancel={(e) => e?.stopPropagation()}
+                >
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<DeleteOutlined />}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      padding: 0,
+                      width: 22,
+                      height: 22,
+                      color: '#fff',
+                      background: 'rgba(0,0,0,0.35)',
+                    }}
+                  />
+                </Popconfirm>
               )}
               {currentBg === bg.id && <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />}
             </div>
           ))}
         </div>
-      </div>
+      )}
     </div>
   );
 });
@@ -356,9 +350,28 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     return p;
   }, []);
 
-  const makeThumbUrl = React.useCallback((src: string, size = 96) => {
-    // We now use direct file access, so no special thumb url needed.
-    // The browser handles resizing via CSS object-fit.
+  const makeThumbUrl = React.useCallback((src: string, size = 128) => {
+    if (typeof src !== 'string') return src;
+    // Convert file:/// URL to lifemanager-file://DRIVE/path format for thumbnail generation
+    // The protocol handler expects drive letter as host: lifemanager-file://C/Users/...
+    if (src.startsWith('file:///')) {
+      const afterScheme = src.slice(8); // strip "file:///"
+      // Match encoded drive letter: C%3A/ or C%3a/
+      const m = /^([a-zA-Z])%3[aA]\/(.*)$/.exec(afterScheme);
+      if (m) {
+        return `lifemanager-file://${m[1]}/${m[2]}?thumb=1&size=${size}`;
+      }
+      // Match unencoded drive letter: C:/
+      const m2 = /^([a-zA-Z]):\/(.*)$/.exec(afterScheme);
+      if (m2) {
+        return `lifemanager-file://${m2[1]}/${m2[2]}?thumb=1&size=${size}`;
+      }
+    }
+    // Already lifemanager-file protocol
+    if (src.startsWith('lifemanager-file://')) {
+      const sep = src.includes('?') ? '&' : '?';
+      return `${src}${sep}thumb=1&size=${size}`;
+    }
     return src;
   }, []);
 
@@ -1401,56 +1414,28 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [addBackgroundsFromPaths, addNoisesFromPaths, showImportFeedback]);
 
   const removeBackgroundFromLibrary = React.useCallback((bgId: string) => {
-    const target = backgrounds.find((b) => b.id === bgId);
-    if (!target) return;
-    modalApi.confirm({
-      title: '从素材库移除该背景？',
-      content: '仅会从软件素材库移除，不会删除电脑中的原始文件。',
-      okText: '移除',
-      cancelText: '取消',
-      onOk: () => {
-        const next = backgrounds.filter((b) => b.id !== bgId);
-        setBackgrounds(next);
-        const customBgs = next.filter((b) => b.isCustom);
-        localStorage.setItem('customBackgrounds', JSON.stringify(customBgs));
-
-        if (currentBg === bgId) {
-          const nextId = next[0]?.id || null;
-          setCurrentBg(nextId);
-        }
-      },
+    setBackgrounds((prev) => {
+      const next = prev.filter((b) => b.id !== bgId);
+      const customBgs = next.filter((b) => b.isCustom);
+      localStorage.setItem('customBackgrounds', JSON.stringify(customBgs));
+      return next;
     });
-  }, [backgrounds, currentBg, modalApi]);
+    setCurrentBg((prev) => prev === bgId ? null : prev);
+  }, []);
 
   const removeNoiseFromLibrary = React.useCallback((noiseId: string) => {
-    const target = noises.find((n) => n.id === noiseId);
-    if (!target) return;
-    modalApi.confirm({
-      title: '从素材库移除该音频？',
-      content: '仅会从软件素材库移除，不会删除电脑中的原始文件。',
-      okText: '移除',
-      cancelText: '取消',
-      onOk: () => {
-        const next = noises.filter((n) => n.id !== noiseId);
-        setNoises(next);
-        const customNoises = next.filter((n) => n.isCustom);
-        localStorage.setItem('customNoises', JSON.stringify(customNoises));
-
-        if (currentNoise === noiseId) {
-          const nextId = next[0]?.id || null;
-          const wasPlaying = isPlayingNoise;
-          setCurrentNoise(nextId);
-          if (!nextId) {
-            pauseNoise();
-          } else if (wasPlaying) {
-            playNoise(nextId);
-          } else {
-            pauseNoise();
-          }
-        }
-      },
+    setNoises((prev) => {
+      const next = prev.filter((n) => n.id !== noiseId);
+      const customNoises = next.filter((n) => n.isCustom);
+      localStorage.setItem('customNoises', JSON.stringify(customNoises));
+      return next;
     });
-  }, [currentNoise, isPlayingNoise, modalApi, noises, pauseNoise, playNoise]);
+    setCurrentNoise((prev) => {
+      if (prev !== noiseId) return prev;
+      pauseNoise();
+      return null;
+    });
+  }, [pauseNoise]);
 
   const currentBgPath = useMemo(() => {
     if (!currentBg) return null;
@@ -1504,7 +1489,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     })();
   }, [currentBgPath]);
 
-  const displayPanel = (
+  const displayPanel = useMemo(() => (
     <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
         <div style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1551,7 +1536,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
            />
         </div>
     </div>
-  );
+  ), [clockMode, clockFormat, fontFamily, setClockMode, setClockFormat, setFontFamily]);
 
   const backgroundPanel = useMemo(() => (
     <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
@@ -1591,7 +1576,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     </div>
   ), [backgrounds, bgMode, bgTimerInterval, currentBg, handleImportViaDialog, makeThumbUrl, removeBackgroundFromLibrary]);
 
-  const audioPanel = (
+  const audioPanel = useMemo(() => (
       <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
           <div style={{ marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1688,22 +1673,32 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                           </span>
                           {currentNoise === item.id && isPlayingNoise && <SoundOutlined />}
                           {item.isCustom && (
-                              <Button
-                                  type="text"
-                                  size="small"
-                                  icon={<DeleteOutlined />}
-                                  onClick={(e) => {
-                                      e.stopPropagation();
+                              <Popconfirm
+                                  title="移除该音频？"
+                                  description="仅从素材库移除，不会删除原始文件。"
+                                  okText="移除"
+                                  cancelText="取消"
+                                  okType="danger"
+                                  onConfirm={(e) => {
+                                      e?.stopPropagation();
                                       removeNoiseFromLibrary(item.id);
                                   }}
-                              />
+                                  onCancel={(e) => e?.stopPropagation()}
+                              >
+                                  <Button
+                                      type="text"
+                                      size="small"
+                                      icon={<DeleteOutlined />}
+                                      onClick={(e) => e.stopPropagation()}
+                                  />
+                              </Popconfirm>
                           )}
                       </div>
                   ))
               )}
           </div>
       </div>
-  );
+  ), [isPlayingNoise, startNoise, pauseNoise, audioMode, volume, noises, currentNoise, playNoise, removeNoiseFromLibrary, handleImportViaDialog]);
 
   return (
     <div style={{
@@ -2068,21 +2063,21 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                              )}
                              
                              {/* Settings Button */}
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       type="text" 
                                       icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
                                       style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                   />
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       type="text" 
                                       icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
                                       style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                   />
                               </Popover>
-                              <Popover content={displayPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={displayPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       type="text" 
                                       icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
@@ -2095,7 +2090,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     {/* Fullscreen Settings Button (Top Left) */}
                     {isFullScreen && (
                          <div style={{ position: 'fixed', top: 16, left: 16, zIndex: 9999, display: 'flex', gap: 8 }}>
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       shape="circle" 
                                       icon={<PictureOutlined />} 
@@ -2106,7 +2101,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       }} 
                                   />
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       shape="circle" 
                                       icon={<SoundOutlined />} 
@@ -2117,7 +2112,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       }} 
                                   />
                               </Popover>
-                              <Popover content={displayPanel} trigger="click" placement="bottomLeft" destroyOnHidden>
+                              <Popover content={displayPanel} trigger="click" placement="bottomLeft">
                                   <Button 
                                       shape="circle" 
                                       icon={<SettingOutlined />} 

@@ -41,4 +41,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('update-error', listener);
     return () => ipcRenderer.removeListener('update-error', listener);
   },
+  onDownloadProgress: (callback: (progress: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => void) => {
+    const listener = (_event: unknown, progress: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => callback(progress);
+    ipcRenderer.on('download-progress', listener);
+    return () => ipcRenderer.removeListener('download-progress', listener);
+  },
+  onUpdateNotAvailable: (callback: (info: any) => void) => {
+    const listener = (_event: unknown, info: any) => callback(info);
+    ipcRenderer.on('update-not-available', listener);
+    return () => ipcRenderer.removeListener('update-not-available', listener);
+  },
 });
