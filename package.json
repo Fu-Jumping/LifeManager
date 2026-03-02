@@ -74,6 +74,14 @@
         "to": "icon.ico"
       }
     ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sjsjysfj",
+        "repo": "LifeManager",
+        "releaseType": "release"
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [
@@ -82,13 +90,6 @@
           "arch": [
             "x64"
           ]
-        }
-      ],
-      "publish": [
-        {
-          "provider": "github",
-          "owner": "sjsjysfj",
-          "repo": "LifeManager"
         }
       ]
     },
@@ -101,13 +102,6 @@
             "x64",
             "arm64"
           ]
-        }
-      ],
-      "publish": [
-        {
-          "provider": "github",
-          "owner": "sjsjysfj",
-          "repo": "LifeManager"
         }
       ]
     },
