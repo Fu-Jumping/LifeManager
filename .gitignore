@@ -27,7 +27,10 @@ lifemanager/
 .idea
 .trae/
 .cursor/
+.cursor-plugin/
 .claude/
+.cursorrules
+AGENTS.md
 
 # OS files
 .DS_Store
@@ -44,4 +47,6 @@ Thumbs.db
 *.md
 !README.md
 !docs/aphorism.md
+!docs/WeeklyCalendarDesign.md
+!docs/WeeklyCalendar_Phase2.md
 

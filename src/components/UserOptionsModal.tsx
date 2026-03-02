@@ -56,7 +56,9 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                 try {
                     const v = await window.electronAPI?.getAppVersion?.();
                     if (v) setAppVersion(v);
-                } catch {}
+                } catch {
+                    // Ignore version fetch errors
+                }
             })();
         } else {
             form.resetFields();
