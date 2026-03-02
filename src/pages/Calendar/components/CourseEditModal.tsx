@@ -137,6 +137,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
     ];
 
     return (
+        <>
+        <Form form={form} component={false} />
         <Modal
             title={course ? "编辑课程" : "添加课程"}
             open={visible}
@@ -294,6 +296,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
                 </Form.List>
             </Form>
         </Modal>
+        </>
     );
 };
 

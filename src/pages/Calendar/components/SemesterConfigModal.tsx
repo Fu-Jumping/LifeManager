@@ -76,6 +76,8 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({ visible, onCa
     };
 
     return (
+        <>
+        <Form form={form} component={false} />
         <Modal
             title="学期设置"
             open={visible}
@@ -95,6 +97,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({ visible, onCa
                 </Form.Item>
             </Form>
         </Modal>
+        </>
     );
 };
 

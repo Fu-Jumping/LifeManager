@@ -37,7 +37,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-    const [appVersion, setAppVersion] = useState<string>('2.0.3');
+    const [appVersion, setAppVersion] = useState<string>('2.0.8');
 
     // Fetch settings when modal opens
     useEffect(() => {
@@ -714,6 +714,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
             maskClosable={false}
             styles={{ body: { height: 500, padding: 0, overflow: 'hidden', display: 'flex' } }}
         >
+            <Form form={form} component={false} />
             <Tabs 
                 activeKey={activeTab}
                 onChange={setActiveTab}

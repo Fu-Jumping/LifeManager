@@ -1,7 +1,7 @@
 {
   "name": "lifemanager",
   "private": true,
-  "version": "2.0.3",
+  "version": "2.0.8",
   "main": "dist-electron/main.js",
   "type": "module",
   "author": "Claude Code",

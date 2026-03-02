@@ -154,6 +154,8 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
   };
 
   return (
+    <>
+    <Form form={form} component={false} />
     <Modal
       title={initialValues ? "编辑饮食记录" : "记一笔饮食"}
       open={visible}
@@ -349,6 +351,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         onChange={setSelectedIcons} 
       />
     </Modal>
+    </>
   );
 };
 

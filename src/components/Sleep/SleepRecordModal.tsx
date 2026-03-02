@@ -163,6 +163,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
   };
 
   return (
+    <>
+    <Form form={form} component={false} />
     <Modal
       title={`记录睡眠 (${currentDate})`}
       open={visible}
@@ -240,6 +242,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
         </Form.Item>
       </Form>
     </Modal>
+    </>
   );
 };
 

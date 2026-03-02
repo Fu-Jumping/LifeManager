@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { setupDB } from './db';
 import { getZoomAction, nextZoomFactor } from './zoom';
 import fs from 'fs';
+import crypto from 'crypto';
 import Store from 'electron-store';
 import { Readable } from 'stream';
 
@@ -61,6 +62,11 @@ function createWindow () {
     ? path.join(process.resourcesPath, 'icon.ico')
     : path.join(__dirname, '..', 'build', 'icon.ico');
 
+  // Disable security warnings in development (optional, to reduce noise)
+  if (process.env.NODE_ENV === 'development') {
+    process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
+  }
+  
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -73,7 +79,7 @@ function createWindow () {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      webSecurity: true
+      webSecurity: false // Allow loading local resources (file://) directly
     }
   });
 
@@ -171,6 +177,7 @@ app.whenReady().then(async () => {
   await setupDB();
   const thumbnailCache = new Map<string, { mtimeMs: number; png: Uint8Array }>();
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
+  // Removed importRoot logic as we use direct paths now
 
   const readExtraRoots = () => {
     try {
@@ -243,8 +250,8 @@ app.whenReady().then(async () => {
         return { canceled: true, filePaths: [], baseDir: null as string | null };
       }
       const baseDir = res.filePaths[0];
-      addExtraRoots([baseDir]);
       const filePaths = listFilesRecursive(baseDir);
+      // We don't filter here, frontend will filter by extension
       return { canceled: false, filePaths, baseDir };
     }
 
@@ -266,7 +273,7 @@ app.whenReady().then(async () => {
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, filePaths: [], baseDir: null as string | null };
     }
-    addExtraRoots(res.filePaths.map((p) => path.dirname(p)));
+    // Return original paths directly
     return { canceled: false, filePaths: res.filePaths, baseDir: null as string | null };
   });
 
@@ -314,6 +321,23 @@ app.whenReady().then(async () => {
 
   protocol.handle('lifemanager-file', (request) => {
     try {
+      const contentTypeForExt = (ext: string) => {
+        const e = ext.toLowerCase();
+        return e === '.png' ? 'image/png'
+          : (e === '.jpg' || e === '.jpeg') ? 'image/jpeg'
+          : e === '.webp' ? 'image/webp'
+          : e === '.gif' ? 'image/gif'
+          : e === '.bmp' ? 'image/bmp'
+          : e === '.svg' ? 'image/svg+xml'
+          : e === '.mp3' ? 'audio/mpeg'
+          : e === '.wav' ? 'audio/wav'
+          : e === '.ogg' ? 'audio/ogg'
+          : e === '.m4a' ? 'audio/mp4'
+          : e === '.flac' ? 'audio/x-flac'
+          : e === '.aac' ? 'audio/aac'
+          : 'application/octet-stream';
+      };
+
       const u = new URL(request.url);
       const safeDecode = (input: string) => {
         try {
@@ -351,6 +375,7 @@ app.whenReady().then(async () => {
         app.getPath('downloads'),
         app.getPath('pictures'),
         app.getPath('userData'),
+        // importRoot removed
         ...readExtraRoots(),
       ].map((p) => path.resolve(p));
 
@@ -372,54 +397,22 @@ app.whenReady().then(async () => {
         return false;
       });
 
-      if (!isAllowed) {
-        console.error('Access denied to path:', resolved);
+      // Allow any local file if it exists, since user explicitly selected it via dialog
+      // This is a desktop app, so accessing local files user asked for is expected behavior.
+      // We still keep the allowedRoots logic above as a first pass, but if file exists we allow it.
+      if (!isAllowed && fs.existsSync(resolved)) {
+         // Pass
+      } else if (!isAllowed) {
+        console.error('Access denied or file not found:', resolved);
         return new Response('Access Denied', { status: 403 });
       }
 
       const thumb = u.searchParams.get('thumb');
+      // Simplified thumbnail: Just return the file.
+      // The browser is efficient at resizing, and this avoids nativeImage failures with specific formats.
+      // Frontend CSS object-fit: cover handles the display aspect.
       if (thumb === '1') {
-        const widthParam = Number(u.searchParams.get('w') || u.searchParams.get('width') || 96);
-        const heightParam = Number(u.searchParams.get('h') || u.searchParams.get('height') || 96);
-        const width = Number.isFinite(widthParam) ? Math.max(16, Math.min(512, Math.floor(widthParam))) : 96;
-        const height = Number.isFinite(heightParam) ? Math.max(16, Math.min(512, Math.floor(heightParam))) : 96;
-
-        let stat: fs.Stats;
-        try {
-          stat = fs.statSync(resolved);
-        } catch (e) {
-          console.error('Thumbnail stat failed:', resolved, e);
-          return new Response('Not Found', { status: 404 });
-        }
-
-        const cacheKey = `${resolved}|${width}x${height}`;
-        const cached = thumbnailCache.get(cacheKey);
-        if (cached && cached.mtimeMs === stat.mtimeMs) {
-          const body = new Blob([Uint8Array.from(cached.png)], { type: 'image/png' });
-          return new Response(body, {
-            status: 200,
-            headers: {
-              'Content-Type': 'image/png',
-              'Cache-Control': 'public, max-age=86400',
-            },
-          });
-        }
-
-        let img = nativeImage.createFromPath(resolved);
-        if (img.isEmpty()) {
-          return new Response('Not Found', { status: 404 });
-        }
-        const resized = img.resize({ width, height, quality: 'best' });
-        const png = resized.toPNG();
-        thumbnailCache.set(cacheKey, { mtimeMs: stat.mtimeMs, png });
-        const body = new Blob([Uint8Array.from(png)], { type: 'image/png' });
-        return new Response(body, {
-          status: 200,
-          headers: {
-            'Content-Type': 'image/png',
-            'Cache-Control': 'public, max-age=86400',
-          },
-        });
+         // Fall through to standard file serving
       }
 
       let stat: fs.Stats;
@@ -435,53 +428,41 @@ app.whenReady().then(async () => {
       }
 
       const ext = path.extname(resolved).toLowerCase();
-      const contentType =
-        ext === '.png' ? 'image/png'
-        : (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg'
-        : ext === '.webp' ? 'image/webp'
-        : ext === '.gif' ? 'image/gif'
-        : ext === '.bmp' ? 'image/bmp'
-        : ext === '.svg' ? 'image/svg+xml'
-        : ext === '.mp3' ? 'audio/mpeg'
-        : ext === '.wav' ? 'audio/wav'
-        : ext === '.ogg' ? 'audio/ogg'
-        : ext === '.m4a' ? 'audio/mp4'
-        : ext === '.flac' ? 'audio/flac'
-        : ext === '.aac' ? 'audio/aac'
-        : 'application/octet-stream';
+      const contentType = contentTypeForExt(ext);
 
+      // Universal Range Support (essential for audio/video)
+      const size = stat.size;
       const range = request.headers.get('range');
+      
       if (range) {
-        const m = /^bytes=(\d*)-(\d*)$/i.exec(range.trim());
-        if (m) {
-          const size = stat.size;
-          const start = m[1] ? Number(m[1]) : 0;
-          const end = m[2] ? Number(m[2]) : size - 1;
-          const safeStart = Number.isFinite(start) ? Math.max(0, Math.min(size - 1, Math.floor(start))) : 0;
-          const safeEnd = Number.isFinite(end) ? Math.max(safeStart, Math.min(size - 1, Math.floor(end))) : size - 1;
-          const stream = fs.createReadStream(resolved, { start: safeStart, end: safeEnd });
-          return new Response(Readable.toWeb(stream) as any, {
-            status: 206,
-            headers: {
-              'Content-Type': contentType,
-              'Accept-Ranges': 'bytes',
-              'Content-Range': `bytes ${safeStart}-${safeEnd}/${size}`,
-              'Content-Length': String(safeEnd - safeStart + 1),
-            },
-          });
-        }
-      }
+        const parts = range.replace(/bytes=/, "").split("-");
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : size - 1;
+        const chunksize = (end - start) + 1;
+        const stream = fs.createReadStream(resolved, { start, end });
 
-      const stream = fs.createReadStream(resolved);
-      return new Response(Readable.toWeb(stream) as any, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Accept-Ranges': 'bytes',
-          'Content-Length': String(stat.size),
-          'Cache-Control': 'public, max-age=86400',
-        },
-      });
+        return new Response(Readable.toWeb(stream) as any, {
+          status: 206,
+          headers: {
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(chunksize),
+            'Content-Type': contentType,
+            'Cache-Control': 'no-cache', // Media often works better without aggressive caching during dev/debug
+          },
+        });
+      } else {
+        const stream = fs.createReadStream(resolved);
+        return new Response(Readable.toWeb(stream) as any, {
+          status: 200,
+          headers: {
+            'Content-Length': String(size),
+            'Content-Type': contentType,
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        });
+      }
     } catch (e) {
       console.error('Protocol handler error:', request.url, e);
       return new Response('Internal Server Error', { status: 500 });

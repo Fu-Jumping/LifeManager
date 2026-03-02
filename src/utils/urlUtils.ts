@@ -6,5 +6,5 @@ export const resolveAppAssetUrl = (relativePath: string) => {
 export const filePathToLifeManagerFileUrl = (filePath: string) => {
   const normalized = String(filePath).replace(/\\/g, '/');
   const encoded = normalized.split('/').map((seg) => encodeURIComponent(seg)).join('/');
-  return `lifemanager-file:///${encoded}`;
+  return `file:///${encoded}`;
 };

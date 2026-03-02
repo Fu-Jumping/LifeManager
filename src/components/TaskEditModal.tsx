@@ -207,6 +207,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   ];
 
   return (
+    <>
+    <Form form={form} component={false} />
     <Modal
       title={task ? "编辑任务" : "新建任务"}
       open={visible}
@@ -301,6 +303,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         </Form.Item>
       </Form>
     </Modal>
+    </>
   );
 };
 

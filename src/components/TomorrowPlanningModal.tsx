@@ -202,6 +202,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
 
   return (
     <>
+        <Form form={addTaskForm} component={false} />
         <Modal
         title={`明日计划 (${tomorrow})`}
         open={visible}

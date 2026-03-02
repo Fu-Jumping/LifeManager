@@ -44,6 +44,103 @@ interface NoiseItem {
 type AudioMode = 'sequence' | 'random' | 'single';
 type BgMode = 'static' | 'random_timer';
 
+type BackgroundGridProps = {
+  backgrounds: BackgroundItem[];
+  currentBg: string | null;
+  onSelect: (bgId: string) => void;
+  onRemove: (bgId: string) => void;
+  makeThumbUrl: (src: string, size?: number) => string;
+};
+
+const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove, makeThumbUrl }) => {
+  const [scrollTop, setScrollTop] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  const containerHeight = 300;
+  const cols = 4;
+  const itemHeight = 48;
+  const gap = 8;
+  const rowHeight = itemHeight + gap;
+  const overscanRows = 4;
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const rowCount = Math.ceil(backgrounds.length / cols);
+  const totalHeight = rowCount * rowHeight;
+  const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscanRows);
+  const endRow = Math.min(rowCount, startRow + Math.ceil(containerHeight / rowHeight) + overscanRows * 2);
+  const startIndex = startRow * cols;
+  const endIndex = Math.min(backgrounds.length, endRow * cols);
+  const slice = backgrounds.slice(startIndex, endIndex);
+  const offsetTop = startRow * rowHeight;
+
+  return (
+    <div
+      style={{ height: containerHeight, overflowY: 'auto' }}
+      onScroll={(e) => {
+        const next = (e.currentTarget as HTMLDivElement).scrollTop;
+        if (rafRef.current) cancelAnimationFrame(rafRef.current);
+        rafRef.current = requestAnimationFrame(() => setScrollTop(next));
+      }}
+    >
+      <div style={{ height: totalHeight, position: 'relative' }}>
+        <div style={{ position: 'absolute', top: offsetTop, left: 0, right: 0, display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap }}>
+          {slice.map((bg) => (
+            <div
+              key={bg.id}
+              title={bg.name}
+              onClick={() => onSelect(bg.id)}
+              style={{
+                height: itemHeight,
+                borderRadius: 4,
+                background: 'var(--color-bg-subtle)',
+                cursor: 'pointer',
+                border: currentBg === bg.id ? '2px solid #10b981' : '1px solid var(--color-border)',
+                opacity: currentBg === bg.id ? 1 : 0.7,
+                position: 'relative',
+                overflow: 'hidden',
+              }}
+            >
+              <img
+                src={makeThumbUrl(bg.path, 96)}
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
+              {bg.isCustom && (
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<DeleteOutlined />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemove(bg.id);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    right: 0,
+                    padding: 0,
+                    width: 22,
+                    height: 22,
+                    color: '#fff',
+                    background: 'rgba(0,0,0,0.35)',
+                  }}
+                />
+              )}
+              {currentBg === bg.id && <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 // Constants for assets (Placeholders)
 const DEFAULT_BACKGROUNDS: BackgroundItem[] = [];
 
@@ -232,6 +329,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const normalizeCustomMediaPath = React.useCallback((p: unknown) => {
     if (typeof p !== 'string') return p as any;
+    // Convert legacy lifemanager-file protocol to file protocol
     if (p.startsWith('lifemanager-file://')) {
       const m = /^lifemanager-file:\/\/([a-zA-Z])\/(.*)$/.exec(p);
       if (m) {
@@ -245,9 +343,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         const rest = m2[2];
         return filePathToLifeManagerFileUrl(`${drive}:/${rest}`);
       }
-      return p;
+      return p.replace('lifemanager-file://', 'file://');
     }
-    if (/^file:\/\//i.test(p)) return p.replace(/^file:\/\//i, 'lifemanager-file://');
+    // If it's already a file url, ensure it's normalized
+    if (/^file:\/\//i.test(p)) {
+        return p; 
+    }
+    // If it's a local path (C:\...), convert to file url
     if (/^[a-zA-Z]:[\\/]/.test(p)) {
       return filePathToLifeManagerFileUrl(p);
     }
@@ -255,16 +357,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, []);
 
   const makeThumbUrl = React.useCallback((src: string, size = 96) => {
-    try {
-      const u = new URL(src);
-      if (u.protocol !== 'lifemanager-file:') return src;
-      u.searchParams.set('thumb', '1');
-      u.searchParams.set('w', String(size));
-      u.searchParams.set('h', String(size));
-      return u.toString();
-    } catch {
-      return src;
-    }
+    // We now use direct file access, so no special thumb url needed.
+    // The browser handles resizing via CSS object-fit.
+    return src;
   }, []);
 
   const isSupportedImagePath = React.useCallback((p: string) => {
@@ -1458,89 +1553,43 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     </div>
   );
 
-  const backgroundPanel = (
-      <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
-          <div style={{ marginBottom: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><PictureOutlined /> 背景设置</span>
-              </div>
-              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                  <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('background', 'files')}>导入文件</Button>
-                  <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('background', 'folder')}>导入文件夹</Button>
-                  <Button style={{ flex: 1 }} size="small" onClick={() => setCurrentBg(null)}>清除背景</Button>
-              </div>
-          </div>
-          
-          <div style={{ marginBottom: 12 }}>
-             <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
-             <Radio.Group value={bgMode} onChange={e => setBgMode(e.target.value as BgMode)} size="small" style={{ width: '100%' }}>
-                 <Radio.Button value="static" style={{ width: '50%', textAlign: 'center' }}>固定</Radio.Button>
-                 <Radio.Button value="random_timer" style={{ width: '50%', textAlign: 'center' }}>定时随机</Radio.Button>
-             </Radio.Group>
-          </div>
-
-          {bgMode === 'random_timer' && (
-              <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 12 }}>切换间隔(分):</span>
-                  <InputNumber size="small" min={1} max={60} value={bgTimerInterval} onChange={v => setBgTimerInterval(v || 15)} />
-              </div>
-          )}
-
-          <div style={{ maxHeight: 300, overflowY: 'auto' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                  {backgrounds.map(bg => (
-                      <Tooltip key={bg.id} title={bg.name}>
-                          <div 
-                              onClick={() => setCurrentBg(bg.id)}
-                              style={{ 
-                                  height: 48, 
-                                  borderRadius: 4, 
-                                  background: 'var(--color-bg-subtle)',
-                                  cursor: 'pointer',
-                                  border: currentBg === bg.id ? '2px solid #10b981' : '1px solid var(--color-border)',
-                                  opacity: currentBg === bg.id ? 1 : 0.7,
-                                  position: 'relative',
-                                  overflow: 'hidden'
-                              }}
-                          >
-                              <img
-                                src={makeThumbUrl(bg.path, 96)}
-                                loading="lazy"
-                                decoding="async"
-                                draggable={false}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                              />
-                              {bg.isCustom && (
-                                <Button
-                                  type="text"
-                                  size="small"
-                                  icon={<DeleteOutlined />}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    removeBackgroundFromLibrary(bg.id);
-                                  }}
-                                  style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    right: 0,
-                                    padding: 0,
-                                    width: 22,
-                                    height: 22,
-                                    color: '#fff',
-                                    background: 'rgba(0,0,0,0.35)',
-                                  }}
-                                />
-                              )}
-                              {currentBg === bg.id && (
-                                  <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />
-                              )}
-                          </div>
-                      </Tooltip>
-                  ))}
-              </div>
-          </div>
+  const backgroundPanel = useMemo(() => (
+    <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><PictureOutlined /> 背景设置</span>
+        </div>
+        <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+          <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('background', 'files')}>导入文件</Button>
+          <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('background', 'folder')}>导入文件夹</Button>
+          <Button style={{ flex: 1 }} size="small" onClick={() => setCurrentBg(null)}>清除背景</Button>
+        </div>
       </div>
-  );
+      
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
+        <Radio.Group value={bgMode} onChange={e => setBgMode(e.target.value as BgMode)} size="small" style={{ width: '100%' }}>
+          <Radio.Button value="static" style={{ width: '50%', textAlign: 'center' }}>固定</Radio.Button>
+          <Radio.Button value="random_timer" style={{ width: '50%', textAlign: 'center' }}>定时随机</Radio.Button>
+        </Radio.Group>
+      </div>
+
+      {bgMode === 'random_timer' && (
+        <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12 }}>切换间隔(分):</span>
+          <InputNumber size="small" min={1} max={60} value={bgTimerInterval} onChange={v => setBgTimerInterval(v || 15)} />
+        </div>
+      )}
+
+      <BackgroundGrid
+        backgrounds={backgrounds}
+        currentBg={currentBg}
+        onSelect={setCurrentBg}
+        onRemove={removeBackgroundFromLibrary}
+        makeThumbUrl={makeThumbUrl}
+      />
+    </div>
+  ), [backgrounds, bgMode, bgTimerInterval, currentBg, handleImportViaDialog, makeThumbUrl, removeBackgroundFromLibrary]);
 
   const audioPanel = (
       <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
@@ -1767,11 +1816,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         key={item.id}
                                         className="ant-list-item"
                                         style={{
-                                            background: item.status === 'completed' ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.6)',
+                                            background: item.status === 'completed' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)',
                                             borderRadius: 12,
                                             marginBottom: 8,
                                             padding: '12px 16px',
-                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid rgba(0,0,0,0.05)',
+                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid rgba(255,255,255,0.14)',
                                             transition: 'all 0.2s',
                                             opacity: item.status === 'completed' ? 0.8 : 1,
                                             display: 'flex',
@@ -1867,9 +1916,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                             style={{
                                                                 marginBottom: 12,
                                                                 padding: '10px 12px',
-                                                                background: isCompleted ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.6)',
+                                                                background: isCompleted ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)',
                                                                 borderRadius: 12,
-                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid rgba(0,0,0,0.05)',
+                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid rgba(255,255,255,0.14)',
                                                                 borderLeft: `4px solid ${item.color || '#1677ff'}`,
                                                                 opacity: isCompleted ? 0.9 : 1
                                                             }}

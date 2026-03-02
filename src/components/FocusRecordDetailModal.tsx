@@ -143,7 +143,9 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   };
 
   return (
-    <Modal
+    <>
+      <Form form={form} component={false} />
+      <Modal
       title="专注记录详情"
       open={visible}
       onOk={handleUpdate}
@@ -199,6 +201,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         </Form.Item>
       </Form>
     </Modal>
+    </>
   );
 };
 
