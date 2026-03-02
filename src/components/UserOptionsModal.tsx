@@ -38,7 +38,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-    const [appVersion, setAppVersion] = useState<string>('2.0.10');
+    const [appVersion, setAppVersion] = useState<string>('2.1.0');
 
     // Auto update states
     type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
