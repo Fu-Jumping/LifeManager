@@ -76,3 +76,13 @@ The build artifacts will be available in:
 - [Design Philosophy & Upgrade Plan](docs/DESIGN_UPGRADE_BOTANICAL.md)
 - [Theme System Design](docs/THEME_SYSTEM_DESIGN.md)
 - [Changelog](docs/CHANGELOG.md)
+
+---
+
+## 版权声明 / Copyright Notice
+
+**[ZH] 版权所有 © 2026 付赞平。保留所有权利。**
+本软件及其相关文档的所有权归付赞平所有。未经作者明确书面许可，严禁对本软件进行任何形式的复制、修改、分发、出版或销售。任何未经授权的使用行为均视为侵权，作者保留追究法律责任的权利。
+
+**[EN] Copyright © 2026 Fu Zanping. All Rights Reserved.**
+This software and its associated documentation are the exclusive property of Fu Zanping. Any unauthorized reproduction, modification, distribution, publication, or sale of this software, in any form, is strictly prohibited without prior written permission from the author. Unauthorized use will be considered an infringement, and the author reserves the right to pursue legal action.
