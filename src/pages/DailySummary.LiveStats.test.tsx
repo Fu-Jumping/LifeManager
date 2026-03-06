@@ -81,8 +81,8 @@ describe('DailySummary 今日统计随数据更新', () => {
   it('专注时长与任务完成数随 focusLogs/tasks 更新', async () => {
     render(<DailySummary />);
 
-    await screen.findByText(/今日专注:\s*50min/);
-    await screen.findByText(/目标完成:\s*1\/2/);
+    await screen.findByText(/专注:\s*50min/);
+    await screen.findByText(/完成:\s*1\/2/);
 
     const today = dayjs().format('YYYY-MM-DD');
 
@@ -117,8 +117,8 @@ describe('DailySummary 今日统计随数据更新', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/今日专注:\s*30min/)).toBeInTheDocument();
-      expect(screen.getByText(/目标完成:\s*1\/1/)).toBeInTheDocument();
+      expect(screen.getByText(/专注:\s*30min/)).toBeInTheDocument();
+      expect(screen.getByText(/完成:\s*1\/1/)).toBeInTheDocument();
     });
   });
 });

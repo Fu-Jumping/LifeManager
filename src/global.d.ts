@@ -17,7 +17,7 @@ declare global {
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
       getAppVersion?: () => Promise<string>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
-      saveImage?: (data: string, fileName: string) => Promise<{ canceled: boolean; filePath?: string }>;
+      saveImage?: (data: string, fileName: string, defaultPath?: string) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;
       getPathForFile: (file: File) => string;
       // Window controls
       minimize: () => void;

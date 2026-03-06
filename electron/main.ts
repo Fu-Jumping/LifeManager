@@ -277,29 +277,66 @@ app.whenReady().then(async () => {
     return { canceled: false, filePaths: res.filePaths, baseDir: null as string | null };
   });
 
-  ipcMain.handle('dialog:save-image', async (_, { data, fileName }) => {
+  ipcMain.handle('dialog:save-image', async (_, { data, fileName, defaultPath: explicitDefaultPath }) => {
     try {
-      const lastPath = store.get('lastExportPath');
-      const defaultPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
+      let filePath: string | undefined;
+      
+      if (explicitDefaultPath && typeof explicitDefaultPath === 'string' && explicitDefaultPath.length > 0) {
+        const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+        let dir = path.resolve(explicitDefaultPath.trim());
+        const ext = path.extname(dir).toLowerCase();
+        if (ext && imageExts.has(ext)) {
+          dir = path.dirname(dir);
+        }
 
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        defaultPath,
-        filters: [{ name: 'Images', extensions: ['png'] }]
-      });
+        if (!fs.existsSync(dir)) {
+          return { canceled: true, error: '导出路径不存在，请在用户选项中重新设置', normalizedDir: dir };
+        }
 
-      if (canceled || !filePath) {
-        return { canceled: true };
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(dir);
+        } catch {
+          return { canceled: true, error: '导出路径不可访问，请在用户选项中重新设置', normalizedDir: dir };
+        }
+
+        if (!stat.isDirectory()) {
+          return { canceled: true, error: '导出路径必须是文件夹，请在用户选项中重新设置', normalizedDir: dir };
+        }
+
+        try {
+          fs.accessSync(dir, fs.constants.W_OK);
+        } catch {
+          return { canceled: true, error: '导出路径不可写，请在用户选项中重新设置', normalizedDir: dir };
+        }
+
+        filePath = path.join(dir, fileName);
       }
 
-      // Save the directory for next time
-      store.set('lastExportPath', path.dirname(filePath));
+      if (!filePath) {
+          const lastPath = store.get('lastExportPath');
+          const defaultDialogPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
+
+          const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
+            defaultPath: defaultDialogPath,
+            filters: [{ name: 'Images', extensions: ['png'] }]
+          });
+
+          if (canceled || !dialogPath) {
+            return { canceled: true };
+          }
+          filePath = dialogPath;
+          
+          // Save the directory for next time
+          store.set('lastExportPath', path.dirname(filePath));
+      }
 
       // Remove header (data:image/png;base64,)
       const base64Data = data.replace(/^data:image\/\w+;base64,/, "");
       const buffer = Buffer.from(base64Data, 'base64');
       
       fs.writeFileSync(filePath, buffer);
-      return { canceled: false, filePath };
+      return { canceled: false, filePath, ...(explicitDefaultPath ? { normalizedDir: path.dirname(filePath) } : {}) };
     } catch (error) {
       console.error('Failed to save image:', error);
       throw error;

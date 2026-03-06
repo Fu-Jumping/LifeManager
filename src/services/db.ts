@@ -1,5 +1,6 @@
 // src/services/db.ts
 import type { DBData, AppSettings } from '../types';
+import { normalizeExportDir } from '../utils/exportPath';
 
 export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 
@@ -97,6 +98,15 @@ export const getDB = async (): Promise<DBData> => {
   }
   if (!data.waterRecords) {
     data.waterRecords = [];
+  }
+
+  const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
+  if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
+    data.settings.general.exportPath = normalizedExportPath;
+    if (window.electronAPI) {
+      await window.electronAPI.dbUpdate('settings', data.settings);
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings', value: data.settings } }));
+    }
   }
 
   return data;

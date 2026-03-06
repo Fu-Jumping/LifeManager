@@ -14,6 +14,7 @@ import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
 import TaskEditModal from '../../../components/TaskEditModal';
 import TaskInfoModal from '../../../components/TaskInfoModal';
+import { normalizeExportDir } from '../../../utils/exportPath';
 
 const { Title, Text } = Typography;
 
@@ -440,7 +441,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             const url = canvas.toDataURL('image/png');
             
             if (window.electronAPI?.saveImage) {
-                const result = await window.electronAPI.saveImage(url, `LifeManager_WeeklyReview_${filenameDate}.png`);
+                const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);
+                const result = await window.electronAPI.saveImage(url, `LifeManager_WeeklyReview_${filenameDate}.png`, exportPath);
+                if ((result as any).normalizedDir && exportPath && (result as any).normalizedDir !== exportPath && data?.settings) {
+                    const newSettings = {
+                        ...data.settings,
+                        general: { ...data.settings.general, exportPath: (result as any).normalizedDir }
+                    };
+                    await updateDB('settings', newSettings);
+                    setData(prev => prev ? { ...prev, settings: newSettings } : prev);
+                }
+                if ((result as any).error) {
+                    message.error((result as any).error);
+                    return;
+                }
                 if (!result.canceled) {
                     message.success('导出成功');
                 }

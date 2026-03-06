@@ -20,6 +20,7 @@ import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import { DEFAULT_AVATAR } from '../utils/constants';
+import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -140,6 +141,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                 form.setFieldsValue({
                     // General
                     ...dbData.settings.general,
+                    exportPath: normalizeExportDir(dbData.settings.general.exportPath),
                     greetingMorning: dbData.settings.general.greetings?.morning,
                     greetingAfternoon: dbData.settings.general.greetings?.afternoon,
                     greetingEvening: dbData.settings.general.greetings?.evening,
@@ -187,6 +189,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     avatar: avatarUrl, // Use state for avatar
                     theme: values.theme,
                     signature: values.signature,
+                    exportPath: values.exportPath,
                     greetings: {
                         morning: values.greetingMorning,
                         afternoon: values.greetingAfternoon,
@@ -468,6 +471,44 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         <Title level={4} style={{ color: 'var(--color-text-main)', marginTop: 24, marginBottom: 16 }}>个性化内容</Title>
                         <Form.Item name="signature" label="个性签名 / 座右铭">
                             <Input placeholder="写下一句激励自己的话..." maxLength={20} showCount />
+                        </Form.Item>
+
+                        <Form.Item label="每日总结图片导出路径">
+                            <Space style={{ width: '100%' }}>
+                                <Form.Item shouldUpdate={(prev, curr) => prev.exportPath !== curr.exportPath} noStyle>
+                                     {({ getFieldValue }) => (
+                                         <Input 
+                                             readOnly 
+                                             placeholder="未设置（默认弹出选择框）" 
+                                             style={{ width: 280 }}
+                                             value={getFieldValue('exportPath') || undefined}
+                                         />
+                                     )}
+                                 </Form.Item>
+                                <Button 
+                                    onClick={async () => {
+                                        if (window.electronAPI?.selectMedia) {
+                                            const res = await window.electronAPI.selectMedia({ mode: 'folder' });
+                                            const dir = getSelectedDirFromMediaSelect(res);
+                                            if (dir) form.setFieldsValue({ exportPath: dir });
+                                        }
+                                    }}
+                                >
+                                    更改
+                                </Button>
+                                <Button 
+                                    danger
+                                    type="text"
+                                    onClick={() => {
+                                        form.setFieldsValue({ exportPath: undefined });
+                                    }}
+                                >
+                                    清除
+                                </Button>
+                            </Space>
+                            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 4 }}>
+                                设置后，导出图片将自动保存到此文件夹，不再弹出选择框。
+                            </div>
                         </Form.Item>
                         
                         <Form.Item label="自定义问候语">

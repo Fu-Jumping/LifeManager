@@ -1,9 +1,10 @@
 import React from 'react';
-import { Form, Input, Select, Upload, Avatar, Divider, message } from 'antd';
-import { UserOutlined, SettingOutlined } from '@ant-design/icons';
+import { Form, Input, Select, Upload, Avatar, Divider, message, Button } from 'antd';
+import { UserOutlined, SettingOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import type { AppSettings } from '../../types';
 import { DEFAULT_AVATAR } from '../../utils/constants';
+import { getSelectedDirFromMediaSelect } from '../../utils/exportPath';
 
 interface GeneralSettingsProps {
     form: any;
@@ -20,6 +21,25 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
             onAvatarChange(base64);
         };
         return false; // Prevent actual upload
+    };
+
+    const handleSelectExportPath = async () => {
+        if (!window.electronAPI?.selectMedia) {
+            message.warning('此功能仅在桌面端可用');
+            return;
+        }
+
+        try {
+            const result = await window.electronAPI.selectMedia({ mode: 'folder' });
+            const dir = getSelectedDirFromMediaSelect(result);
+            if (dir) {
+                form.setFieldValue(['general', 'exportPath'], dir);
+                message.success('已选择导出路径');
+            }
+        } catch (error) {
+            console.error('Failed to select folder:', error);
+            message.error('选择文件夹失败');
+        }
     };
 
     return (
@@ -88,6 +108,18 @@ const GeneralSettings: React.FC<GeneralSettingsProps> = ({ form, avatarUrl, onAv
                     <Select.Option value="dark" disabled>深色模式 (Dark - Coming Soon)</Select.Option>
                     <Select.Option value="system" disabled>跟随系统 (System)</Select.Option>
                 </Select>
+            </Form.Item>
+            
+            <Divider titlePlacement="left">导出设置</Divider>
+            <Form.Item label="默认图片导出路径" extra="每日总结图片将默认保存到此文件夹，不再弹出选择框。">
+                <div style={{ display: 'flex', gap: 8 }}>
+                    <Form.Item name={['general', 'exportPath']} noStyle>
+                        <Input readOnly placeholder="未设置 (每次导出时询问)" />
+                    </Form.Item>
+                    <Button icon={<FolderOpenOutlined />} onClick={handleSelectExportPath}>
+                        选择
+                    </Button>
+                </div>
             </Form.Item>
         </div>
     );

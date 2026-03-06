@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Card, Col, Row, Typography, Checkbox, Progress, Button, Statistic, Divider, Tag, Empty, Space, Modal, App } from 'antd';
+import { Card, Col, Row, Typography, Checkbox, Progress, Button, Statistic, Divider, Tag, Empty, Space, Modal, App, Segmented } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -21,6 +21,7 @@ import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, format
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTheme } from '../context/ThemeContext';
+import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 
 dayjs.locale('zh-cn');
 
@@ -40,17 +41,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const [data, setData] = useState<DBData | null>(null);
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
   
-  // Calculate today based on dayStartHour setting
-  // We need to fetch data first to know the setting, but we need the date to know what to fetch/display.
-  // Strategy: 
-  // 1. Initial render uses standard today.
-  // 2. Fetch data (including settings).
-  // 3. Re-calculate "logical today" if settings exist.
-  // 4. If logical today differs, re-run data processing for that day.
-  
-  // However, hooks order must be stable. We can use a state for 'currentDate' initialized to standard today,
-  // and update it when we load settings.
-  
+  const [viewMode, setViewMode] = useState<'today' | 'yesterday'>('today');
   const [currentDate, setCurrentDate] = useState(() => dayjs().format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
@@ -115,11 +106,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       // Determine logical today based on settings
       const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
       const now = dayjs();
-      // If now is before start hour, we are still in "yesterday"
-      const logicalDate = now.hour() < dayStartHour 
+      // If now is before start hour, we are still in "yesterday" (logical previous day)
+      let logicalDate = now.hour() < dayStartHour 
           ? now.subtract(1, 'day').format('YYYY-MM-DD') 
           : now.format('YYYY-MM-DD');
       
+      // Apply View Mode Offset
+      if (viewMode === 'yesterday') {
+          logicalDate = dayjs(logicalDate).subtract(1, 'day').format('YYYY-MM-DD');
+      }
+
       if (logicalDate !== currentDate) {
           setCurrentDate(logicalDate);
           // Return here to let effect re-trigger with new currentDate
@@ -132,7 +128,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       let needsUpdate = false;
 
       // 1. Initialize today's journal if not exists (using logicalDate)
-      if (!updatedData.journals[logicalDate]) {
+      // Only initialize if viewMode is TODAY. We shouldn't auto-create yesterday's journal if viewing yesterday?
+      // Or maybe we should if it's missing? 
+      // Requirement: "If user forgot to export yesterday... switch to yesterday... display yesterday data".
+      // So we just fetch/display. Initialization usually happens on "Today".
+      
+      // However, if we are viewing "Today", we must initialize.
+      if (viewMode === 'today' && !updatedData.journals[logicalDate]) {
         // Check for yesterday's "tomorrow plan"
         const yesterday = dayjs(logicalDate).subtract(1, 'day').format('YYYY-MM-DD');
         const yesterdayJournal = updatedData.journals[yesterday];
@@ -186,7 +188,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentDate]);
+  }, [currentDate, viewMode]);
 
   useEffect(() => {
     fetchData();
@@ -308,15 +310,36 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         backgroundColor: null
       });
       const url = canvas.toDataURL('image/png');
+      const fileName = `LifeManager_DailySummary_${currentDate}.png`;
       
-      if (window.electronAPI?.saveImage) {
-        const result = await window.electronAPI.saveImage(url, `LifeManager_DailySummary_${currentDate}.png`);
-        if (!result.canceled) {
-          message.success('导出成功！');
-        }
+      if (window.electronAPI?.saveImage && window.electronAPI?.selectMedia) {
+        const persistExportPath = async (dir: string) => {
+          const currentSettings = (data?.settings || { general: {}, schedule: {}, focus: {}, notifications: {}, interface: {}, diet: {} }) as any;
+          const newSettings = {
+            ...currentSettings,
+            general: { ...currentSettings.general, exportPath: dir },
+          };
+          await updateDB('settings', newSettings);
+          setData(prev => (prev ? { ...prev, settings: newSettings } : prev));
+        };
+
+        await runExportWithDefaultPath({
+          exportPath: data?.settings?.general?.exportPath,
+          confirm: (config) => modal.confirm(config),
+          selectFolder: () => window.electronAPI!.selectMedia!({ mode: 'folder' }),
+          persistExportPath,
+          saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
+          notify: (type, msg) => {
+            if (type === 'success') message.success(msg);
+            if (type === 'error') message.error(msg);
+            if (type === 'info') message.info(msg);
+          },
+          dataUrl: url,
+          fileName,
+        });
       } else {
         const link = document.createElement('a');
-        link.download = `LifeManager_DailySummary_${currentDate}.png`;
+        link.download = fileName;
         link.href = url;
         link.click();
         message.success('导出成功！');
@@ -479,32 +502,90 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <div style={{ marginTop: 8, opacity: 0.9, fontSize: 16, display: 'flex', alignItems: 'center', gap: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <CalendarOutlined />
-                        <span>今天是 {formatDate(dayjs(), data?.settings)} {formatWeekday(dayjs())}</span>
+                        <span>{formatDate(dayjs(currentDate), data?.settings)} {formatWeekday(dayjs(currentDate))}</span>
                     </div>
                     <div style={{ width: 1, height: 16, background: 'rgba(255,255,255,0.4)' }} />
                     <Space size={16}>
-                        <span>今日专注: {todayStats.focus}</span>
-                        <span>今日记录: {todayStats.words}字</span>
-                        <span>目标完成: {todayStats.completion}</span>
-                        <span>明日计划: {todayStats.tomorrow}个</span>
+                        <span>专注: {todayStats.focus}</span>
+                        <span>记录: {todayStats.words}字</span>
+                        <span>完成: {todayStats.completion}</span>
+                        <span>计划: {todayStats.tomorrow}个</span>
                     </Space>
                 </div>
             </div>
-            <Button 
-                ghost 
-                icon={<ExportOutlined />} 
-                onClick={handleExport}
-                size="large"
-                style={{ 
-                    borderRadius: 12, 
-                    height: 44, 
-                    padding: '0 24px', 
-                    border: '2px solid rgba(255,255,255,0.6)',
-                    color: '#ffffff'
-                }}
-            >
-                导出图片
-            </Button>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 12 }}>
+                <div style={{ 
+                    background: 'rgba(255,255,255,0.15)', 
+                    borderRadius: 999, 
+                    padding: 4, 
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    backdropFilter: 'blur(10px)'
+                }}>
+                    <Segmented
+                        value={viewMode}
+                        onChange={(val) => setViewMode(val as 'today' | 'yesterday')}
+                        options={[
+                            { 
+                                label: (
+                                    <div style={{ padding: '0 12px', fontWeight: viewMode === 'today' ? 600 : 400 }}>今日</div>
+                                ), 
+                                value: 'today' 
+                            },
+                            { 
+                                label: (
+                                    <div style={{ padding: '0 12px', fontWeight: viewMode === 'yesterday' ? 600 : 400 }}>昨日</div>
+                                ), 
+                                value: 'yesterday' 
+                            }
+                        ]}
+                        style={{ 
+                            background: 'transparent', 
+                            color: 'white', 
+                            border: 'none',
+                        }}
+                        className="custom-segmented-capsule"
+                    />
+                    <style>
+                    {`
+                        .custom-segmented-capsule .ant-segmented-item-selected {
+                            background: white !important;
+                            color: var(--color-primary) !important;
+                            border-radius: 999px !important;
+                            box-shadow: 0 2px 8px rgba(0,0,0,0.15) !important;
+                        }
+                        .custom-segmented-capsule .ant-segmented-item {
+                            color: rgba(255,255,255,0.8);
+                            transition: all 0.3s;
+                        }
+                        .custom-segmented-capsule .ant-segmented-item:hover {
+                            color: white;
+                            background: rgba(255,255,255,0.1);
+                            border-radius: 999px;
+                        }
+                    `}
+                    </style>
+                </div>
+                <Button 
+                    ghost 
+                    icon={<ExportOutlined />} 
+                    onClick={handleExport}
+                    size="large"
+                    shape="round"
+                    style={{ 
+                        height: 44, 
+                        padding: '0 24px', 
+                        border: '2px solid rgba(255,255,255,0.6)',
+                        color: '#ffffff',
+                        fontWeight: 600,
+                        backdropFilter: 'blur(4px)',
+                        background: 'rgba(255,255,255,0.1)'
+                    }}
+                >
+                    导出图片
+                </Button>
+            </div>
         </div>
       </Card>
 
@@ -917,6 +998,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <Button 
                     type="primary" 
                     size="small"
+                    shape="round"
                     icon={<PlusCircleOutlined />}
                     onClick={() => setIsPlanningModalVisible(true)}
                 >

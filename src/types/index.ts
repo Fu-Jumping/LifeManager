@@ -263,6 +263,7 @@ export interface AppSettings {
     avatar?: string;
     theme: 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'auto' | 'light' | 'dark' | 'system'; // Expanded
     signature?: string;
+    exportPath?: string; // Default export path for images
     greetings?: {
       morning?: string;
       afternoon?: string;

@@ -16,6 +16,7 @@ import { useTheme } from '../../context/ThemeContext';
 import LegendPieChart from '../../components/LegendPieChart';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
+import { normalizeExportDir } from '../../utils/exportPath';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -164,7 +165,20 @@ const Statistics: React.FC = () => {
           const url = canvas.toDataURL('image/png');
           
           if (window.electronAPI?.saveImage) {
-              const result = await window.electronAPI.saveImage(url, `LifeManager_Statistics_${rangeType}_${filenameDate}.png`);
+              const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);
+              const result = await window.electronAPI.saveImage(url, `LifeManager_Statistics_${rangeType}_${filenameDate}.png`, exportPath);
+              if ((result as any).normalizedDir && exportPath && (result as any).normalizedDir !== exportPath && data?.settings) {
+                  const newSettings = {
+                      ...data.settings,
+                      general: { ...data.settings.general, exportPath: (result as any).normalizedDir }
+                  };
+                  await updateDB('settings', newSettings);
+                  setData(prev => prev ? { ...prev, settings: newSettings } : prev);
+              }
+              if ((result as any).error) {
+                  message.error((result as any).error);
+                  return;
+              }
               if (!result.canceled) {
                   message.success('导出成功');
               }
