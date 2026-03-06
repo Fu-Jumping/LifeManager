@@ -28,6 +28,7 @@ const CATEGORIES = [
   { label: '旅行', value: 'Trip', color: '#fa8c16' },
   { label: '纪念日', value: 'Memorial', color: '#eb2f96' },
   { label: '生日', value: 'Birthday', color: '#fadb14' },
+  { label: '节日', value: 'Festival', color: '#ff4d4f' },
   { label: '其他', value: 'Other', color: '#bfbfbf' },
 ];
 

@@ -8,8 +8,8 @@ interface LegendPieChartProps {
   data: { name: string; value: number; color?: string }[];
   colors?: string[];
   height?: number | string;
-  innerRadius?: number;
-  outerRadius?: number;
+  innerRadius?: number | string;
+  outerRadius?: number | string;
   centerText?: string; // Optional text in the center of the donut
   scrollable?: boolean; // Whether the legend should be scrollable (for interactive UI)
   maxLegendHeight?: number | string; // Max height for scrollable legend
@@ -50,7 +50,7 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
         position: 'relative' 
       }}>
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
+          <PieChart margin={{ top: 8, right: 8, bottom: 8, left: 8 }}>
             <Pie
               data={sortedData}
               cx="50%"

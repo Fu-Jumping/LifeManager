@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme } from 'antd';
+import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme, Image } from 'antd';
 import { DeleteOutlined, EditOutlined, PayCircleOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
@@ -136,10 +136,11 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
                     }}
                     styles={{ body: { padding: 0, height: '100%' } }}
                   >
-                    <img
+                    <Image
                       src={record.image}
                       alt={record.name}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      wrapperStyle={{ width: '100%', height: '100%' }}
                     />
                   </Card>
                 ) : (

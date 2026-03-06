@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Modal, Form, Input, Select, DatePicker, message, Button, Popconfirm, Space, Tag } from 'antd';
+import { Modal, Form, Input, Select, DatePicker, message, Button, Popconfirm, Space, Tag, Radio } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -37,6 +37,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
   const [description, setDescription] = useState('');
+  const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const { currentTheme } = useTheme();
 
   const getDefaultColor = () => {
@@ -57,9 +58,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       if (task) {
         // Edit Mode
         setDescription(task.description || '');
+        const hasTime = !!(task.startTime && task.endTime);
+        setTimeMode(hasTime ? 'time' : 'all_day');
         form.setFieldsValue({
           ...task,
-          timeRange: task.startTime && task.endTime ? [
+          timeRange: hasTime ? [
             dayjs(task.startTime, 'HH:mm'),
             dayjs(task.endTime, 'HH:mm')
           ] : undefined,
@@ -74,10 +77,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         // Create Mode
         form.resetFields();
         setDescription('');
+        setTimeMode(initialStartTime ? 'time' : 'all_day');
         form.setFieldsValue({ 
             color: getDefaultColor(),
             status: 'todo',
             quadrant: 'q2',
+            scene: 'study', // Default to study
             dateConfig: {
                 dateMode: 'single',
                 startDate: initialDate || dayjs().format('YYYY-MM-DD')
@@ -99,7 +104,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       let startTime: string | undefined;
       let endTime: string | undefined;
       
-      if (values.timeRange) {
+      if (timeMode === 'time' && values.timeRange) {
           startTime = values.timeRange[0].format('HH:mm');
           endTime = values.timeRange[1].format('HH:mm');
       }
@@ -289,8 +294,19 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             <TaskDatePicker />
         </Form.Item>
 
-        <Form.Item name="timeRange" label="时间安排">
-            <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} />
+        <Form.Item label="时间安排" style={{ marginBottom: 0 }}>
+            <Space align="start" style={{ display: 'flex', width: '100%', marginBottom: 16 }}>
+                 <Radio.Group value={timeMode} onChange={e => setTimeMode(e.target.value)} buttonStyle="solid">
+                     <Radio.Button value="all_day">全天任务</Radio.Button>
+                     <Radio.Button value="time">指定时间</Radio.Button>
+                 </Radio.Group>
+            </Space>
+            
+            {timeMode === 'time' && (
+                <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>
+                    <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} />
+                </Form.Item>
+            )}
         </Form.Item>
 
         <Form.Item label="任务描述">

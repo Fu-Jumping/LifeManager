@@ -39,7 +39,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-    const [appVersion, setAppVersion] = useState<string>('2.1.1');
+    const [appVersion, setAppVersion] = useState<string>('2.1.2');
 
     // Auto update states
     type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
@@ -876,7 +876,6 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
 
                     <Space orientation="vertical" align="center" size={4}>
                         <Text type="secondary" style={{ fontSize: 12 }}>Designed for Personal Growth</Text>
-                        <Text type="secondary" style={{ fontSize: 12 }}>https://github.com/sjsjysfj/LifeManager.git</Text>
                         <Text type="secondary" style={{ fontSize: 12 }}>© 2026 付jumping</Text>
                     </Space>
                 </div>

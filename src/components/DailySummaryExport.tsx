@@ -10,7 +10,7 @@ import {
   CoffeeOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts';
+import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
 import LegendPieChart from './LegendPieChart';
@@ -270,9 +270,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 <LegendPieChart 
                     data={pieData}
                     colors={chartColors}
-                    innerRadius={40}
-                    outerRadius={70}
+                    innerRadius="56%"
+                    outerRadius="80%"
+                    height={260}
                     legendCols={2}
+                    minChartHeight={190}
                 />
               </div>
             ) : (
@@ -286,52 +288,54 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
               时段分布
             </div>
-            <div style={{ height: '150px', width: '100%', overflow: 'hidden' }}>
-              <LineChart width={250} height={150} data={timelineData} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
-                <ReferenceLine y={45} stroke="var(--color-border)" strokeDasharray="3 3" />
-                <XAxis 
-                  dataKey="hour" 
-                  tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 
-                  interval={3}
-                  tickFormatter={(val) => `${val}`}
-                  axisLine={{ stroke: 'var(--color-border)' }}
-                  tickLine={false}
-                />
-                <YAxis 
-                    tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }}
-                    axisLine={false}
+            <div style={{ height: '160px', width: '100%' }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={timelineData} margin={{ top: 12, right: 12, left: -8, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
+                  <ReferenceLine y={45} stroke="var(--color-border)" strokeDasharray="3 3" />
+                  <XAxis 
+                    dataKey="hour" 
+                    tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 
+                    interval={3}
+                    tickFormatter={(val) => `${val}`}
+                    axisLine={{ stroke: 'var(--color-border)' }}
                     tickLine={false}
-                    width={30}
-                    domain={[0, 60]}
-                    ticks={[0, 15, 30, 45, 60]}
-                />
-                <Tooltip
-                  cursor={{ stroke: 'var(--color-primary)', strokeWidth: 1 }}
-                  contentStyle={{ 
-                    backgroundColor: 'var(--color-bg-elevated)', 
-                    borderColor: 'var(--color-border)',
-                    color: 'var(--color-text-main)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    padding: '8px'
-                  }}
-                  formatter={(val) => {
-                    const n = typeof val === 'number' ? val : Number(val ?? 0);
-                    const safe = Number.isFinite(n) ? n : 0;
-                    return [`${safe.toFixed(0)}min`, '专注'];
-                  }}
-                  labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
-                />
-                <Line 
-                    type="monotone" 
-                    dataKey="value" 
-                    stroke="var(--color-primary)" 
-                    strokeWidth={2} 
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                />
-              </LineChart>
+                  />
+                  <YAxis 
+                      tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={30}
+                      domain={[0, 60]}
+                      ticks={[0, 15, 30, 45, 60]}
+                  />
+                  <Tooltip
+                    cursor={{ stroke: 'var(--color-primary)', strokeWidth: 1 }}
+                    contentStyle={{ 
+                      backgroundColor: 'var(--color-bg-elevated)', 
+                      borderColor: 'var(--color-border)',
+                      color: 'var(--color-text-main)',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      padding: '8px'
+                    }}
+                    formatter={(val) => {
+                      const n = typeof val === 'number' ? val : Number(val ?? 0);
+                      const safe = Number.isFinite(n) ? n : 0;
+                      return [`${safe.toFixed(0)}min`, '专注'];
+                    }}
+                    labelFormatter={(label) => `${label}:00 - ${label + 1}:00`}
+                  />
+                  <Line 
+                      type="monotone" 
+                      dataKey="value" 
+                      stroke="var(--color-primary)" 
+                      strokeWidth={2} 
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
             </div>
           </div>
 

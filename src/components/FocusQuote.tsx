@@ -7,11 +7,12 @@ const { Text } = Typography;
 interface FocusQuoteProps {
   visible: boolean;
   color?: string;
+  shadow?: boolean;
 }
 
 const FOCUS_CATEGORIES = ['focus', 'grit', 'challenge'];
 
-const FocusQuote: React.FC<FocusQuoteProps> = ({ visible, color }) => {
+const FocusQuote: React.FC<FocusQuoteProps> = ({ visible, color, shadow }) => {
   const { quote, refresh } = useRandomQuote(FOCUS_CATEGORIES);
   const [opacity, setOpacity] = useState(0);
 
@@ -44,7 +45,8 @@ const FocusQuote: React.FC<FocusQuoteProps> = ({ visible, color }) => {
           fontFamily: '"Georgia", "Times New Roman", "Songti SC", "SimSun", serif', 
           color: color ?? 'rgba(255,255,255,0.7)',
           letterSpacing: 0.5,
-          cursor: 'pointer'
+          cursor: 'pointer',
+          textShadow: shadow ? '0 1px 3px rgba(0,0,0,0.8)' : 'none'
         }}
         onClick={refresh}
         title="点击切换"
