@@ -10,7 +10,7 @@ import {
   CoffeeOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid } from 'recharts';
+import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine } from 'recharts';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
 import LegendPieChart from './LegendPieChart';
@@ -18,7 +18,7 @@ import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, Daily
 import type { ThemeMode } from '../context/ThemeContext';
 import MarkdownEditor from './MarkdownEditor';
 import appIconUrl from '../assets/logo.ico';
-import { QUALITY_OPTIONS } from './Sleep/constants';
+import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
 
 const { Title, Text } = Typography;
 
@@ -243,9 +243,14 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 </div>
                 {sleep.tags && sleep.tags.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                    {sleep.tags.map(tag => (
-                      <Tag key={tag} style={{ margin: 0, fontSize: '10px' }}>{tag}</Tag>
-                    ))}
+                    {sleep.tags.map(tag => {
+                      const tagDef = SLEEP_TAGS.find(t => t.value === tag);
+                      return (
+                        <Tag key={tag} style={{ margin: 0, fontSize: '10px' }}>
+                          {tagDef ? tagDef.label : tag}
+                        </Tag>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -284,6 +289,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             <div style={{ height: '150px', width: '100%', overflow: 'hidden' }}>
               <LineChart width={250} height={150} data={timelineData} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
+                <ReferenceLine y={45} stroke="var(--color-border)" strokeDasharray="3 3" />
                 <XAxis 
                   dataKey="hour" 
                   tick={{ fontSize: 10, fill: 'var(--color-text-tertiary)' }} 

@@ -44,7 +44,7 @@ export async function runExportWithDefaultPath(opts: {
       return;
     }
     if (!result.canceled) {
-      opts.notify('success', '导出成功！');
+      opts.notify('success', '已导出到默认路径');
     }
     return;
   }

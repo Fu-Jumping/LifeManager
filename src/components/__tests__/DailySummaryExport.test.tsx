@@ -18,6 +18,7 @@ vi.mock('recharts', () => ({
   XAxis: () => <div>XAxis</div>,
   YAxis: () => <div>YAxis</div>,
   CartesianGrid: () => <div>CartesianGrid</div>,
+  ReferenceLine: () => <div>ReferenceLine</div>,
 }));
 
 // Mock useDailyQuote hook
@@ -45,5 +46,24 @@ describe('DailySummaryExport', () => {
   it('renders daily summary export component', () => {
     render(<DailySummaryExport {...mockProps} />);
     expect(screen.getByText('每日总结')).toBeInTheDocument();
+  });
+
+  it('renders translated sleep tags', () => {
+    const propsWithSleep = {
+      ...mockProps,
+      sleep: {
+        date: '2023-10-25',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        quality: 4,
+        tags: ['caffeine', 'reading'], // English tags
+        remark: ''
+      }
+    };
+    render(<DailySummaryExport {...propsWithSleep} />);
+    // Should display Chinese labels
+    expect(screen.getByText('☕ 咖啡因')).toBeInTheDocument();
+    expect(screen.getByText('📖 阅读')).toBeInTheDocument();
   });
 });
