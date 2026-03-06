@@ -57,7 +57,7 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
               cy="50%"
               innerRadius={innerRadius}
               outerRadius={outerRadius}
-              paddingAngle={2}
+              paddingAngle={0}
               dataKey="value"
               stroke="none" // Fix for white border in dark mode
             >
