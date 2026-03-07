@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox } from 'antd';
+import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Select } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { addSupplementaryRecord } from '../services/focusService';
 import { checkTimeConflict } from '../utils/timeUtils';
 import { getDB } from '../services/db';
-import type { FocusLog } from '../types';
+import type { FocusLog, Task } from '../types';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -19,6 +19,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   const [manualContent, setManualContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
   const [existingLogs, setExistingLogs] = useState<FocusLog[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tagDirty, setTagDirty] = useState(false);
 
   // Fetch existing logs when modal opens
   useEffect(() => {
@@ -26,14 +28,21 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         const fetchLogs = async () => {
             const dbData = await getDB();
             setExistingLogs(dbData.focusLogs);
+            setTasks((dbData.tasks || []).filter(t => !t.deletedAt));
         };
         fetchLogs();
+        setTagDirty(false);
     }
   }, [visible]);
 
   // Watch form values to auto-calculate duration
   const onValuesChange = (changedValues: any, allValues: any) => {
     const { startTime, endTime, duration } = allValues;
+    if ('tag' in changedValues) setTagDirty(true);
+    if ('taskId' in changedValues && changedValues.taskId && !tagDirty) {
+      const t = tasks.find(x => x.id === changedValues.taskId);
+      if (t) manualForm.setFieldsValue({ tag: t.title });
+    }
     
     // Case 1: If user manually changes duration, mark as manual override
     if ('duration' in changedValues) {
@@ -121,9 +130,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         duration,
         tag: values.tag,
         content: manualContent,
+        taskId: values.taskId || undefined,
       });
 
-      message.success('学习记录补录成功！');
+      message.success('记录补录成功！');
       onSuccess();
       manualForm.resetFields();
       setManualContent('');
@@ -143,7 +153,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     <>
       <Form form={manualForm} component={false} />
       <Modal
-        title="手动添加学习记录"
+        title="手动添加记录"
         open={visible}
         onOk={handleManualAdd}
         confirmLoading={confirmLoading}
@@ -200,6 +210,15 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             >
               <InputNumber min={1} />
             </Form.Item>
+            <Form.Item name="taskId" label="关联任务" style={{ width: 260 }}>
+              <Select
+                allowClear
+                showSearch
+                placeholder="不关联"
+                optionFilterProp="label"
+                options={tasks.map(t => ({ label: t.title, value: t.id }))}
+              />
+            </Form.Item>
             <Form.Item name="tag" label="标签" rules={[{ required: true }]} style={{ flex: 1 }}>
               <Input />
             </Form.Item>
@@ -207,7 +226,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           <Form.Item name="isConcurrent" valuePropName="checked">
             <Checkbox>允许时间重叠</Checkbox>
           </Form.Item>
-          <Form.Item label="学习内容/笔记 (Markdown)">
+          <Form.Item label="记录内容/笔记 (Markdown)">
             <MarkdownEditor 
               value={manualContent} 
               onChange={(val) => setManualContent(val || '')}

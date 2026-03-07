@@ -1,6 +1,7 @@
 // src/services/db.ts
 import type { DBData, AppSettings } from '../types';
 import { normalizeExportDir } from '../utils/exportPath';
+import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 
 export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 
@@ -63,6 +64,7 @@ export const getDB = async (): Promise<DBData> => {
       habits: [],
       habitRecords: [],
       focusLogs: [],
+      progressRecords: [],
       countdowns: [],
       journals: {},
       dailyStats: [],
@@ -99,13 +101,26 @@ export const getDB = async (): Promise<DBData> => {
   if (!data.waterRecords) {
     data.waterRecords = [];
   }
-
-  const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
-  if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
-    data.settings.general.exportPath = normalizedExportPath;
+  if (!data.progressRecords) {
+    data.progressRecords = [];
+  }
+  const migrated = migrateLegacyTaskLogsToRecords(data);
+  if (migrated !== data) {
+    data = migrated;
     if (window.electronAPI) {
-      await window.electronAPI.dbUpdate('settings', data.settings);
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings', value: data.settings } }));
+      await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'progressRecords', value: data.progressRecords } }));
+    }
+  }
+
+  if (data.settings?.general) {
+    const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
+    if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
+      data.settings.general.exportPath = normalizedExportPath;
+      if (window.electronAPI) {
+        await window.electronAPI.dbUpdate('settings', data.settings);
+        window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings', value: data.settings } }));
+      }
     }
   }
 

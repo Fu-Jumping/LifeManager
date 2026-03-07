@@ -23,7 +23,8 @@ import {
   Calendar,
   Badge,
   Empty,
-  App
+  App,
+  Progress
 } from 'antd';
 import {
   PlusOutlined,
@@ -53,8 +54,9 @@ dayjs.updateLocale('zh-cn', {
   weekStart: 1, // Set Monday as start of week
 });
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../services/db';
-import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData } from '../types';
+import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData, ProgressRecord } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, getSceneLabel, getQuadrantLabel, getStatusLabel } from '../utils/constants';
+import { fromMinutes, toMinutes } from '../utils/progressTime';
 
 import MarkdownEditor from '../components/MarkdownEditor';
 import TaskDatePicker, { type TaskDateValue } from '../components/TaskDatePicker';
@@ -227,6 +229,34 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                     {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
                                     <div style={{ fontWeight: 500, fontSize: 15, color: 'var(--color-text-main)', wordBreak: 'break-word', lineHeight: 1.4 }}>{task.title}</div>
                                 </div>
+                                {task.dateMode === 'progress' && task.progressConfig && (
+                                    <div style={{ marginBottom: 12 }}>
+                                        {(() => {
+                                          const cfg = task.progressConfig!;
+                                          const isTime = cfg.type === 'time';
+                                          const isDayTime = isTime && cfg.unit === '天';
+                                          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
+                                          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(task.timeSpent || 0)) : (cfg.currentCount || 0);
+                                          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
+                                          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
+                                          const totalDisplay = cfg.total;
+                                          return (
+                                            <>
+                                              <Progress
+                                                percent={percent}
+                                                size="small"
+                                                showInfo={false}
+                                                strokeColor={task.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                                              />
+                                              <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
+                                                <span>进度</span>
+                                                <span>{currentDisplay} / {totalDisplay} {cfg.unit}</span>
+                                              </div>
+                                            </>
+                                          );
+                                        })()}
+                                    </div>
+                                )}
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--color-text-secondary)' }}>
                                     <Space size={4}>
                                     </Space>
@@ -486,7 +516,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                     </div>
                                     
                                     <div style={{ position: 'absolute', left: left, width: width - 8, height: 24, background: task.color || '#10b981', borderRadius: 4, opacity: 0.8, cursor: 'pointer', marginLeft: 4 }} onClick={() => onView(task)}>
-                                        <div style={{ padding: '0 8px', color: '#fff', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: '24px' }}>
+                                        <div style={{ padding: '0 8px', color: 'var(--color-text-inverse)', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: '24px' }}>
                                             {task.title}
                                         </div>
                                     </div>
@@ -500,10 +530,64 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
     );
 };
 
+import ProgressTaskItem from '../components/ProgressTaskItem';
+
+// ... (existing imports)
+
+const TaskProgressView: React.FC<{ tasks: Task[], progressRecords: ProgressRecord[], onTaskRefresh: () => void }> = ({ tasks, progressRecords, onTaskRefresh }) => {
+    // Filtered by parent 'filteredTasks', so we just double check dateMode for safety
+    const progressTasks = useMemo(() => {
+        return tasks.filter(t => t.dateMode === 'progress');
+    }, [tasks]);
+
+    if (progressTasks.length === 0) {
+        return <Empty description="暂无进度型任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+    }
+
+    return (
+        <div style={{ padding: 24, height: '100%', overflowY: 'auto' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 24 }}>
+                {progressTasks.map(task => (
+                    <Card key={task.id} style={{ borderRadius: 16, boxShadow: '0 4px 12px var(--color-shadow)', border: 'none' }}>
+                        <ProgressTaskItem 
+                            task={task} 
+                            onUpdate={onTaskRefresh} 
+                            onStartFocus={(t) => {
+                                window.dispatchEvent(new CustomEvent('start-focus-task', { detail: t }));
+                            }}
+                        />
+                        <div style={{ marginTop: 16 }}>
+                            <Text type="secondary" style={{ fontSize: 12 }}>历史记录</Text>
+                            <div style={{ maxHeight: 150, overflowY: 'auto', marginTop: 8 }}>
+                                {progressRecords.filter(r => r.taskId === task.id && !r.deletedAt).slice().sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)).slice(0, 50).map((r) => {
+                                  const cfg = task.progressConfig;
+                                  const unit = r.unitType === 'minute' ? (cfg?.unit || '分钟') : r.unitType === 'day' ? '天' : (cfg?.unit || '次');
+                                  const value = r.unitType === 'minute' ? fromMinutes(r.delta, unit) : r.delta;
+                                  const text = `${value > 0 ? '+' : ''}${value} ${unit}`;
+                                  return (
+                                    <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 0', borderBottom: '1px solid var(--color-border-light)' }}>
+                                      <Text type="secondary">{r.date}</Text>
+                                      <Text style={{ color: r.delta > 0 ? '#52c41a' : '#f5222d' }}>{text}</Text>
+                                    </div>
+                                  );
+                                })}
+                                {progressRecords.filter(r => r.taskId === task.id && !r.deletedAt).length === 0 && (
+                                  <div style={{ color: 'var(--color-text-tertiary)', fontSize: 12, textAlign: 'center', padding: '8px 0' }}>暂无记录</div>
+                                )}
+                            </div>
+                        </div>
+                    </Card>
+                ))}
+            </div>
+        </div>
+    );
+};
+
 const TaskManager: React.FC = () => {
   const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState('table');
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
@@ -521,7 +605,19 @@ const TaskManager: React.FC = () => {
   // Grouping State for Kanban
   const [kanbanGroupBy, setKanbanGroupBy] = useState<'status' | 'scene'>('status');
 
-  // Ref to track saving state and modal visibility for the event listener
+    useEffect(() => {
+        const handleOpenDetail = (e: Event) => {
+            const customEvent = e as CustomEvent;
+            const task = customEvent.detail;
+            if (task) {
+                setViewingTask(task);
+            }
+        };
+        window.addEventListener('open-task-detail', handleOpenDetail);
+        return () => window.removeEventListener('open-task-detail', handleOpenDetail);
+    }, []);
+
+    // Ref to track saving state and modal visibility for the event listener
   const isSaving = React.useRef(false);
   const isModalVisibleRef = React.useRef(isTaskEditModalVisible);
 
@@ -530,12 +626,24 @@ const TaskManager: React.FC = () => {
     isModalVisibleRef.current = isTaskEditModalVisible;
   }, [isTaskEditModalVisible]);
 
+  // Sync viewingTask with tasks state
+  useEffect(() => {
+      if (viewingTask) {
+          const updated = tasks.find(t => t.id === viewingTask.id);
+          // Only update if content changed to avoid loop, though tasks update should be enough trigger
+          if (updated && updated !== viewingTask) {
+              setViewingTask(updated);
+          }
+      }
+  }, [tasks, viewingTask]);
+
   const fetchTasks = async () => {
     try {
       const dbData = await getDB();
       if (dbData && dbData.tasks) {
         setTasks(dbData.tasks);
       }
+      setProgressRecords(dbData.progressRecords || []);
       if (dbData && dbData.settings) {
           setSettings(dbData.settings);
       }
@@ -567,6 +675,7 @@ const TaskManager: React.FC = () => {
       if (!detail?.key) return;
       if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
       if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
+      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) setProgressRecords(detail.value as ProgressRecord[]);
     };
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
@@ -574,24 +683,28 @@ const TaskManager: React.FC = () => {
 
   // Filter Logic
   const filteredTasks = useMemo(() => {
-      return tasks.filter(task => {
-          if (task.deletedAt) return false;
+        return tasks.filter(task => {
+            if (task.deletedAt) return false;
 
-          // 1. Show/Hide Completed Logic
-          // Table/Gantt: always respect. Kanban: only if grouped by scene.
-          const shouldCheckCompleted = activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene');
+            // 1. Show/Hide Completed Logic
+            // Table/Gantt: always respect. Kanban: only if grouped by scene.
+            const shouldCheckCompleted = activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene');
 
-          if (shouldCheckCompleted && !showCompleted && task.status === 'completed') {
-              return false;
-          }
+            if (shouldCheckCompleted && !showCompleted && task.status === 'completed') {
+                return false;
+            }
 
-          // 2. Standard Filters
-          if (sceneFilter && task.scene !== sceneFilter) return false;
-          if (quadrantFilter && task.quadrant !== quadrantFilter) return false;
-          if (statusFilter && task.status !== statusFilter) return false;
-          return true;
-      });
-  }, [tasks, sceneFilter, quadrantFilter, statusFilter, showCompleted, activeTab, kanbanGroupBy]);
+            // 2. Standard Filters
+            if (sceneFilter && task.scene !== sceneFilter) return false;
+            if (quadrantFilter && task.quadrant !== quadrantFilter) return false;
+            if (statusFilter && task.status !== statusFilter) return false;
+            
+            // 3. View specific filters
+            if (activeTab === 'progress' && task.dateMode !== 'progress') return false;
+
+            return true;
+        });
+    }, [tasks, sceneFilter, quadrantFilter, statusFilter, showCompleted, activeTab, kanbanGroupBy]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -671,7 +784,7 @@ const TaskManager: React.FC = () => {
                 style={{ 
                     fontWeight: 500, 
                     cursor: 'pointer', 
-                    color: record.status === 'completed' ? '#999' : '#10b981',
+                    color: record.status === 'completed' ? 'var(--color-text-tertiary)' : '#10b981',
                     textDecoration: record.status === 'completed' ? 'line-through' : 'none'
                 }}
                 onClick={() => handleViewDetail(record)}
@@ -718,6 +831,32 @@ const TaskManager: React.FC = () => {
       }
     },
     {
+      title: '进度',
+      key: 'progress',
+      width: 150,
+      render: (_: unknown, record: Task) => {
+          if (record.dateMode !== 'progress' || !record.progressConfig) return <Text type="secondary">-</Text>;
+          
+          const cfg = record.progressConfig;
+          const isTime = cfg.type === 'time';
+          const isDayTime = isTime && cfg.unit === '天';
+          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
+          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(record.timeSpent || 0)) : (cfg.currentCount || 0);
+          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
+          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
+          const totalDisplay = cfg.total;
+          
+          return (
+              <div style={{ width: 120 }}>
+                  <Progress percent={percent} size="small" showInfo={false} strokeColor={record.status === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
+                  <div style={{ fontSize: 10, color: 'var(--color-text-secondary)' }}>
+                      {currentDisplay} / {totalDisplay} {cfg.unit}
+                  </div>
+              </div>
+          );
+      }
+    },
+    {
       title: '场景',
       dataIndex: 'scene',
       key: 'scene',
@@ -757,7 +896,7 @@ const TaskManager: React.FC = () => {
           <Tooltip title={record.status === 'completed' ? '标记为未完成' : '标记为完成'}>
             <Button 
                 type="text" 
-                icon={<CheckCircleOutlined style={{ color: record.status === 'completed' ? '#52c41a' : '#d9d9d9' }} />} 
+                icon={<CheckCircleOutlined style={{ color: record.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />} 
                 onClick={async () => {
                     const newStatus: TaskStatus = record.status === 'completed' ? 'todo' : 'completed';
                     if (handleTaskUpdate) {
@@ -807,7 +946,7 @@ const TaskManager: React.FC = () => {
                     text={
                         <span style={{ 
                             fontSize: 10, 
-                            color: item.status === 'completed' ? '#999' : '#333',
+                            color: item.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                             textDecoration: item.status === 'completed' ? 'line-through' : 'none'
                         }}>
                             {item.title}
@@ -825,7 +964,7 @@ const TaskManager: React.FC = () => {
   // ...
   
   const filterMenu = (
-      <div style={{ padding: 12, background: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,0.15)', borderRadius: 8, minWidth: 200 }}>
+      <div style={{ padding: 12, background: 'var(--color-bg-elevated)', boxShadow: '0 2px 8px var(--color-shadow)', borderRadius: 8, minWidth: 200 }}>
           <div style={{ marginBottom: 12 }}>
               <div style={{ marginBottom: 4, fontWeight: 500 }}>场景分类</div>
               <Select 
@@ -905,11 +1044,12 @@ const TaskManager: React.FC = () => {
                 { key: 'quadrant', label: <span><DashboardOutlined />四象限</span> },
                 { key: 'calendar', label: <span><CalendarOutlined />日历视图</span> },
                 { key: 'gantt', label: <span><BarChartOutlined />甘特图</span> },
+                { key: 'progress', label: <span><BarChartOutlined />进度视图</span> },
             ]}
             style={{ marginBottom: -16, flex: 1 }} 
         />
         
-        <Space>
+        <Space className="task-manager-filters">
             {/* Toggle Show Completed (Table, Gantt, and Kanban by Scene) */}
             {(activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene')) && (
                 <Radio.Group 
@@ -1040,6 +1180,9 @@ const TaskManager: React.FC = () => {
             <Card style={{ height: '100%', display: 'flex', flexDirection: 'column' }} styles={{ body: { padding: 0, flex: 1, overflow: 'hidden' } }}>
                 <TaskGantt tasks={filteredTasks} settings={settings} onView={handleViewDetail} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />
             </Card>
+        )}
+        {activeTab === 'progress' && (
+            <TaskProgressView tasks={filteredTasks} progressRecords={progressRecords} onTaskRefresh={fetchTasks} />
         )}
       </div>
 

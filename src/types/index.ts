@@ -4,7 +4,23 @@ import type { TaskScene, TaskQuadrant, TaskStatus } from '../utils/constants';
 
 export type { TaskScene, TaskQuadrant, TaskStatus };
 export type TaskType = 'study' | 'life' | 'habit';
-export type DateMode = 'single' | 'range' | 'recurring';
+export type DateMode = 'single' | 'range' | 'recurring' | 'progress';
+
+export type ProgressUnitType = 'count' | 'minute' | 'day';
+
+export interface ProgressRecord {
+  id: string;
+  taskId: string;
+  date: string; // YYYY-MM-DD
+  unitType: ProgressUnitType;
+  delta: number;
+  note?: string;
+  source?: 'manual' | 'detail' | 'daily' | 'manager' | 'focus' | 'import';
+  revisedFromId?: string;
+  createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string;
+}
 
 export interface Task {
   id: string;
@@ -32,6 +48,19 @@ export interface Task {
     byDay?: number[]; // e.g. [1, 3, 5] (Mon, Wed, Fri)
     until?: string;   // End date
   };
+
+  progressConfig?: {
+    type: 'time' | 'count';
+    total: number;       // 目标总量 (时长为分钟，次数为数量)
+    unit: string;        // 单位 (时长型固定为'分钟'，次数型自定义)
+    currentCount?: number; // 次数型专用当前值 (时长型直接使用 task.timeSpent)
+    logs?: {
+      date: string;     // YYYY-MM-DD
+      value: number;    // Change value (+1, +5, etc.) or absolute? Let's store change for "contribution"
+      absoluteValue: number; // The value after change
+      timestamp: number;
+    }[];
+  };
   
   parentTaskId?: string; // For generated instances of recurring tasks
 
@@ -53,6 +82,9 @@ export interface Task {
   
   // Deletion
   deletedAt?: string; // ISO string if soft deleted
+  
+  // Archiving
+  archived?: boolean;
 }
 
 export type HabitType = 'boolean' | 'count' | 'time';
@@ -208,6 +240,7 @@ export interface DBData {
   habits: Habit[];
   habitRecords: HabitRecord[]; // Changed from habitLogs map
   focusLogs: FocusLog[];
+  progressRecords?: ProgressRecord[];
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
   dailyStats?: DailyStat[];

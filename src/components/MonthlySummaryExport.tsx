@@ -17,8 +17,10 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid 
 } from 'recharts';
 import { formatDuration } from '../utils/timeUtils';
+import { fromMinutes } from '../utils/progressTime';
 import LegendPieChart from './LegendPieChart';
 import type { ThemeMode } from '../context/ThemeContext';
+import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
 import appIconUrl from '../assets/logo.ico';
 
@@ -54,6 +56,7 @@ export interface MonthlySummaryExportProps {
     takeoutRate: number;
     totalCost: number;
   };
+  progressTasks?: Task[];
   theme?: ThemeMode;
   username?: string;
 }
@@ -72,6 +75,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   habits,
   sleepStats,
   dietStats,
+  progressTasks,
   theme = 'emerald',
   username = 'User',
 }) => {
@@ -331,6 +335,78 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
               <div style={statLabelStyle}>饮食总支出</div>
               <div style={{ ...statValueStyle, color: '#f59e0b' }}>{dietStats.totalCost}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>元</span></div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Project Progress Tasks */}
+      {progressTasks && progressTasks.length > 0 && (
+        <div style={{ marginBottom: '20px' }}>
+          <div style={sectionHeaderStyle}>
+            <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+            项目进度
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
+            {progressTasks.map(task => {
+                const cfg = task.progressConfig;
+                if (!cfg) return null;
+                
+                const isTime = cfg.type === 'time';
+                const unit = cfg.unit || (isTime ? '分钟' : '次');
+                const total = cfg.total || 100;
+                const current = isTime 
+                  ? fromMinutes(task.timeSpent || 0, unit) 
+                  : (cfg.currentCount || 0);
+                
+                const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+                const isCompleted = task.status === 'completed' || percent >= 100;
+
+                return (
+                  <div key={task.id} style={{ 
+                    padding: '16px', 
+                    backgroundColor: 'var(--color-bg-layout)',
+                    borderRadius: '8px',
+                    borderLeft: `4px solid ${task.color || 'var(--color-primary)'}`,
+                    border: '1px solid var(--color-border-light)',
+                    borderLeftWidth: '4px'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                        <span style={{ 
+                            fontWeight: 600, 
+                            color: 'var(--color-text-main)',
+                            fontSize: '14px',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            maxWidth: '180px'
+                        }}>
+                            {task.title}
+                        </span>
+                        <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+                            {percent}%
+                        </span>
+                    </div>
+                    <div style={{ 
+                        height: '8px', 
+                        width: '100%', 
+                        backgroundColor: 'var(--color-border)', 
+                        borderRadius: '4px',
+                        overflow: 'hidden',
+                        marginBottom: '4px'
+                    }}>
+                        <div style={{ 
+                            height: '100%', 
+                            width: `${percent}%`, 
+                            backgroundColor: isCompleted ? '#10B981' : (task.color || 'var(--color-primary)'), 
+                            borderRadius: '4px'
+                        }} />
+                    </div>
+                    <div style={{ textAlign: 'right', fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
+                        {current} / {total} {unit}
+                    </div>
+                  </div>
+                );
+            })}
           </div>
         </div>
       )}

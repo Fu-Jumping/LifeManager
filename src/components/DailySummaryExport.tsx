@@ -12,6 +12,7 @@ import {
 import dayjs from 'dayjs';
 import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
+import { fromMinutes } from '../utils/progressTime';
 import { useDailyQuote } from '../hooks/useAphorism';
 import LegendPieChart from './LegendPieChart';
 import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
@@ -106,6 +107,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
   }, [focusLogs]);
+
+  const progressTasks = tasks.filter(t => t.dateMode === 'progress' && !t.archived);
 
   // Styles using CSS variables
   const containerStyle: React.CSSProperties = {
@@ -500,7 +503,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                         onChange={() => {}} 
                         readOnly={true}
                         hideToolbar={true}
-                        height={300} // auto height effectively
+                        height="auto"
                     />
                 </div>
               ) : (
@@ -560,7 +563,72 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               )}
             </div>
           </div>
+
+          {/* Project Progress Tasks */}
+          {progressTasks.length > 0 && (
+            <div style={cardStyle}>
+               <div style={sectionHeaderStyle}>
+                <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+                项目进度
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {progressTasks.map(task => {
+                   const cfg = task.progressConfig;
+                   if (!cfg) return null;
+                   
+                   const isTime = cfg.type === 'time';
+                   const unit = cfg.unit || (isTime ? '分钟' : '次');
+                   const total = cfg.total || 100;
+                   const current = isTime 
+                      ? fromMinutes(task.timeSpent || 0, unit) 
+                      : (cfg.currentCount || 0);
+                   
+                   const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+                   const isCompleted = task.status === 'completed' || percent >= 100;
+                   
+                   return (
+                     <div key={task.id} style={{ 
+                       padding: '12px', 
+                       backgroundColor: 'var(--color-bg-container)',
+                       borderRadius: '8px',
+                       border: '1px solid var(--color-border-light)'
+                     }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                            <span style={{ 
+                                fontWeight: 500, 
+                                fontSize: '14px',
+                                color: isCompleted ? 'var(--color-text-secondary)' : 'var(--color-text-main)',
+                                textDecoration: isCompleted ? 'line-through' : 'none'
+                            }}>
+                                {task.title}
+                            </span>
+                            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                                {current} / {total} {unit}
+                            </span>
+                        </div>
+                        <div style={{ 
+                            height: '6px', 
+                            width: '100%', 
+                            backgroundColor: 'var(--color-border-light)', // Background track
+                            borderRadius: '3px',
+                            overflow: 'hidden'
+                        }}>
+                            <div style={{ 
+                                height: '100%', 
+                                width: `${percent}%`, 
+                                backgroundColor: isCompleted ? '#10B981' : 'var(--color-primary)', // Green if done, primary if active
+                                borderRadius: '3px',
+                                transition: 'width 0.3s ease'
+                            }} />
+                        </div>
+                     </div>
+                   );
+                })}
+              </div>
+            </div>
+          )}
         </Col>
+
       </Row>
 
       {/* Footer */}

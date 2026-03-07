@@ -403,7 +403,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             habits,
             sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
             reviewContent,
-            nextWeekPlan: nextWeekPlanStr
+            nextWeekPlan: nextWeekPlanStr,
+            progressTasks: data.tasks.filter(t => t.dateMode === 'progress' && !t.archived)
         };
     }, [data, currentViewStart, isReadOnly]);
 
@@ -727,7 +728,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             </div>
 
             {/* Hidden Export Component */}
-            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900, height: 1200, overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}>
                 <div ref={exportRef}>
                     <WeeklySummaryExport
                         startDate={startStr}
@@ -743,6 +744,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                         sleepStats={stats.sleepStats}
                         reviewContent={content}
                         nextWeekPlan={nextWeekPlan}
+                        progressTasks={data?.tasks.filter(t => t.dateMode === 'progress' && !t.archived)}
                         theme={currentTheme}
                         username={data?.settings?.general?.username || 'User'}
                     />
@@ -750,7 +752,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             </div>
 
             {/* Hidden Last Week Export Component */}
-            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900, height: 1200, overflow: 'hidden' }}>
+            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}>
                 <div ref={lastWeekExportRef}>
                     {lastWeekExportData && (
                         <WeeklySummaryExport

@@ -17,6 +17,8 @@ import TaskInfoModal from '../components/TaskInfoModal';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import { filePathToLifeManagerFileUrl, resolveAppAssetUrl } from '../utils/urlUtils';
+import { fromMinutes, toMinutes } from '../utils/progressTime';
+import { applyFocusLogToDayProgress } from '../utils/focusToDayProgress';
 
 import MarkdownEditor from '../components/MarkdownEditor';
 
@@ -1041,6 +1043,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       
       // Also update task timeSpent if associated
       let updatedTasks = dbData.tasks;
+      let updatedProgressRecords = dbData.progressRecords || [];
       if (selectedTaskId) {
           updatedTasks = dbData.tasks.map(t => {
               if (t.id === selectedTaskId) {
@@ -1052,6 +1055,17 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               }
               return t;
           });
+
+          const task = updatedTasks.find(t => t.id === selectedTaskId);
+          if (task) {
+            const { updatedTask, addedRecords } = applyFocusLogToDayProgress({ task, records: updatedProgressRecords, date: logDate });
+            if (addedRecords.length > 0) {
+              updatedProgressRecords = [...updatedProgressRecords, ...addedRecords];
+            }
+            if (updatedTask !== task) {
+              updatedTasks = updatedTasks.map(t => (t.id === updatedTask.id ? updatedTask : t));
+            }
+          }
       }
       
       // Update habit record if associated
@@ -1093,6 +1107,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       await updateDB('dailyStats', updatedDailyStats);
       if (selectedTaskId) {
           await updateDB('tasks', updatedTasks);
+          await updateDB('progressRecords', updatedProgressRecords);
           setTasks(updatedTasks); // Update local state
       }
       if (selectedHabitId) {
@@ -1914,6 +1929,33 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                     {item.startTime && <Tag style={{ margin: 0 }}>{item.startTime}-{item.endTime}</Tag>}
                                                     {item.timeSpent > 0 && <Tag color="blue" style={{ margin: 0 }}>已投入 {Math.round(item.timeSpent)} min</Tag>}
                                                 </Space>
+                                                {item.dateMode === 'progress' && item.progressConfig && (
+                                                    <div style={{ marginTop: 4 }}>
+                                                        {(() => {
+                                                          const cfg = item.progressConfig!;
+                                                          const isTime = cfg.type === 'time';
+                                                          const isDayTime = isTime && cfg.unit === '天';
+                                                          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
+                                                          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(item.timeSpent || 0)) : (cfg.currentCount || 0);
+                                                          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
+                                                          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
+                                                          const totalDisplay = cfg.total;
+                                                          return (
+                                                            <>
+                                                              <Progress
+                                                                percent={percent}
+                                                                size="small"
+                                                                showInfo={false}
+                                                                strokeColor={item.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                                                              />
+                                                              <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 2 }}>
+                                                                进度: {currentDisplay} / {totalDisplay} {cfg.unit}
+                                                              </div>
+                                                            </>
+                                                          );
+                                                        })()}
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

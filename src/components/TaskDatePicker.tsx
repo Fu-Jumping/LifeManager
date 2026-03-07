@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { DatePicker, Radio, Tabs, Space, Select, InputNumber, Button, Popover, Tag, Typography } from 'antd';
-import { CalendarOutlined, SwapRightOutlined, SyncOutlined, MoreOutlined, CloseCircleOutlined } from '@ant-design/icons';
+import { DatePicker, Radio, Tabs, Space, Select, InputNumber, Button, Popover, Tag, Typography, Input, Form } from 'antd';
+import { CalendarOutlined, SwapRightOutlined, SyncOutlined, MoreOutlined, CloseCircleOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import type { AppSettings, DBData, Task, DateMode } from '../types';
@@ -15,6 +15,7 @@ export interface TaskDateValue {
     startDate?: string;
     endDate?: string;
     recurringRule?: Task['recurringRule'];
+    progressConfig?: Task['progressConfig'];
 }
 
 interface TaskDatePickerProps {
@@ -34,27 +35,59 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     const [freq, setFreq] = useState<'daily' | 'weekly' | 'monthly' | 'yearly'>('daily');
     const [interval, setInterval] = useState(1);
 
+    // Progress state
+    const [progressType, setProgressType] = useState<'time' | 'count'>('count');
+    const [progressTotal, setProgressTotal] = useState<number | null>(10);
+    const [progressUnit, setProgressUnit] = useState<string>('次');
+    const [progressCurrent, setProgressCurrent] = useState<number | null>(0);
+
+    // Update default unit when type changes
     useEffect(() => {
-        if (value) {
-            setInternalMode(value.dateMode || 'single');
-            if (value.startDate) {
-                setSingleDate(dayjs(value.startDate));
-                if (value.endDate) {
-                    setRangeDates([dayjs(value.startDate), dayjs(value.endDate)]);
-                } else {
-                    setRangeDates([dayjs(value.startDate), null]);
-                }
-            } else {
-                setSingleDate(null);
-                setRangeDates([null, null]);
-            }
-            
-            if (value.recurringRule) {
-                setFreq(value.recurringRule.frequency);
-                setInterval(value.recurringRule.interval);
-            }
+        if (progressType === 'time' && progressUnit === '次') {
+            setProgressUnit('分钟');
+        } else if (progressType === 'count' && (progressUnit === '分钟' || progressUnit === '小时' || progressUnit === '天')) {
+            setProgressUnit('次');
         }
-    }, [value]);
+    }, [progressType]);
+
+    useEffect(() => {
+        if (!value) return;
+
+        setInternalMode(value.dateMode || 'single');
+        if (value.startDate) {
+            setSingleDate(dayjs(value.startDate));
+            if (value.endDate) {
+                setRangeDates([dayjs(value.startDate), dayjs(value.endDate)]);
+            } else {
+                setRangeDates([dayjs(value.startDate), null]);
+            }
+        } else {
+            setSingleDate(null);
+            setRangeDates([null, null]);
+        }
+        
+        if (value.recurringRule) {
+            setFreq(value.recurringRule.frequency);
+            setInterval(value.recurringRule.interval);
+        }
+
+        if (value.progressConfig) {
+            setProgressType(value.progressConfig.type);
+            setProgressTotal(value.progressConfig.total ?? 10);
+            setProgressUnit(value.progressConfig.unit);
+            setProgressCurrent(value.progressConfig.currentCount ?? 0);
+        }
+    }, [
+        value?.dateMode,
+        value?.startDate,
+        value?.endDate,
+        value?.recurringRule?.frequency,
+        value?.recurringRule?.interval,
+        value?.progressConfig?.type,
+        value?.progressConfig?.total,
+        value?.progressConfig?.unit,
+        value?.progressConfig?.currentCount,
+    ]);
 
     useEffect(() => {
         void (async () => {
@@ -79,6 +112,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
             startDate: singleDate?.format('YYYY-MM-DD'),
             endDate: undefined,
             recurringRule: undefined,
+            progressConfig: undefined,
             ...updates 
         };
         
@@ -86,11 +120,24 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
         if (newValue.dateMode === 'single') {
             newValue.endDate = undefined;
             newValue.recurringRule = undefined;
+            newValue.progressConfig = undefined;
         } else if (newValue.dateMode === 'range') {
             newValue.recurringRule = undefined;
+            newValue.progressConfig = undefined;
         } else if (newValue.dateMode === 'recurring') {
-            // For recurring, startDate is the start of the rule
             newValue.endDate = undefined; 
+            newValue.progressConfig = undefined;
+        } else if (newValue.dateMode === 'progress') {
+            newValue.recurringRule = undefined;
+            // Ensure config is populated if we are in progress mode
+            if (!newValue.progressConfig) {
+                newValue.progressConfig = {
+                    type: progressType,
+                    total: progressTotal || 0,
+                    unit: progressUnit,
+                    currentCount: progressType === 'count' ? (progressCurrent || 0) : 0
+                };
+            }
         }
 
         onChange?.(newValue as TaskDateValue);
@@ -127,22 +174,20 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     };
 
     const handleStartDateChange = (date: Dayjs | null) => {
-        const newRange: [Dayjs | null, Dayjs | null] = [date, rangeDates[1]];
-        setRangeDates(newRange);
+        const prevEnd = rangeDates[1];
+        const nextRange: [Dayjs | null, Dayjs | null] =
+          date && prevEnd && date.isAfter(prevEnd) ? [date, null] : [date, prevEnd];
+        setRangeDates(nextRange);
         
-        // Ensure end date is after start date if both exist
-        if (date && rangeDates[1] && date.isAfter(rangeDates[1])) {
-             // Reset end date if invalid
-             newRange[1] = null;
-             setRangeDates([date, null]);
-        }
-        
-        if (newRange[0] && newRange[1]) {
+        // Update both range and progress mode start date
+        if (internalMode === 'range' && nextRange[0] && nextRange[1]) {
             triggerChange({
                 dateMode: 'range',
-                startDate: newRange[0].format('YYYY-MM-DD'),
-                endDate: newRange[1].format('YYYY-MM-DD')
+                startDate: nextRange[0].format('YYYY-MM-DD'),
+                endDate: nextRange[1].format('YYYY-MM-DD')
             });
+        } else if (internalMode === 'progress' && nextRange[0]) {
+             handleProgressChange({ startDate: nextRange[0].format('YYYY-MM-DD') });
         }
     };
 
@@ -150,26 +195,52 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
         const newRange: [Dayjs | null, Dayjs | null] = [rangeDates[0], date];
         setRangeDates(newRange);
         
-        if (newRange[0] && newRange[1]) {
+        if (internalMode === 'range' && newRange[0] && newRange[1]) {
             triggerChange({
                 dateMode: 'range',
                 startDate: newRange[0].format('YYYY-MM-DD'),
                 endDate: newRange[1].format('YYYY-MM-DD')
             });
+        } else if (internalMode === 'progress') {
+             handleProgressChange({ endDate: date ? date.format('YYYY-MM-DD') : undefined });
         }
     };
 
     const handleRecurringChange = () => {
-        // Build rule
         const rule = {
             frequency: freq,
             interval: interval
         };
         triggerChange({
             dateMode: 'recurring',
-            startDate: singleDate?.format('YYYY-MM-DD') || dayjs().format('YYYY-MM-DD'), // Default start today
+            startDate: singleDate?.format('YYYY-MM-DD') || dayjs().format('YYYY-MM-DD'),
             recurringRule: rule
         });
+    };
+
+    const handleProgressChange = (overrides?: Partial<TaskDateValue> & { progressConfig?: any }) => {
+        if (!progressTotal || progressTotal < 1) {
+            return;
+        }
+        const config = {
+            type: progressType,
+            total: progressTotal,
+            unit: progressUnit,
+            currentCount: progressType === 'count' ? (progressCurrent || 0) : 0
+        };
+        
+        triggerChange({
+            dateMode: 'progress',
+            startDate: rangeDates[0]?.format('YYYY-MM-DD') || dayjs().format('YYYY-MM-DD'),
+            endDate: rangeDates[1]?.format('YYYY-MM-DD'),
+            progressConfig: config,
+            ...overrides
+        });
+        
+        // Close popover on explicit save
+        if (!overrides || Object.keys(overrides).length === 0) {
+            setOpen(false);
+        }
     };
 
     // Render summary text
@@ -201,13 +272,17 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
         if (value.dateMode === 'recurring') {
             return <Tag color="purple"><SyncOutlined /> 循环</Tag>;
         }
+
+        if (value.dateMode === 'progress') {
+            return <Tag color="orange"><RiseOutlined /> 进度</Tag>;
+        }
         
         return <Text type="secondary">无日期</Text>;
     };
 
     // Extract content to avoid re-rendering issues
     const datePickerContent = useMemo(() => (
-        <div style={{ width: 320 }}>
+        <div style={{ width: 340 }}>
             <Tabs
                 activeKey={internalMode}
                 onChange={(k) => handleModeChange(k as DateMode)}
@@ -282,11 +357,103 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
                                 <Button type="primary" onClick={handleRecurringChange} block>应用规则</Button>
                             </div>
                         )
+                    },
+                    {
+                        key: 'progress',
+                        label: '进度',
+                        children: (
+                            <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                <Radio.Group 
+                                    value={progressType} 
+                                    onChange={e => setProgressType(e.target.value)} 
+                                    buttonStyle="solid"
+                                    size="small"
+                                    style={{ width: '100%', display: 'flex' }}
+                                >
+                                    <Radio.Button value="count" style={{ flex: 1, textAlign: 'center' }}>计数 (集/页/次)</Radio.Button>
+                                    <Radio.Button value="time" style={{ flex: 1, textAlign: 'center' }}>时长 (分钟)</Radio.Button>
+                                </Radio.Group>
+
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                    <div style={{ flex: 1 }}>
+                                        <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>总目标</div>
+                                        <InputNumber 
+                                            value={progressTotal} 
+                                            onChange={setProgressTotal} 
+                                            style={{ width: '100%' }}
+                                            min={1}
+                                            controls={true}
+                                        />
+                                    </div>
+                                    <div style={{ width: 80 }}>
+                                        <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>单位</div>
+                                        {progressType === 'time' ? (
+                                            <Select 
+                                                value={progressUnit} 
+                                                onChange={setProgressUnit}
+                                                style={{ width: '100%' }}
+                                                options={[
+                                                    { label: '分钟', value: '分钟' },
+                                                    { label: '小时', value: '小时' },
+                                                    { label: '天', value: '天' }
+                                                ]}
+                                            />
+                                        ) : (
+                                            <Input 
+                                                value={progressUnit} 
+                                                onChange={e => setProgressUnit(e.target.value)}
+                                            />
+                                        )}
+                                    </div>
+                                </div>
+
+                                {progressType === 'count' && (
+                                    <div>
+                                        <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>当前进度</div>
+                                        <InputNumber 
+                                            value={progressCurrent} 
+                                            onChange={setProgressCurrent} 
+                                            style={{ width: '100%' }}
+                                            min={0}
+                                            controls={true}
+                                        />
+                                    </div>
+                                )}
+
+                                <div style={{ borderTop: '1px solid var(--color-border-light)', paddingTop: 12, marginTop: 4 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                                        <span style={{ width: 60, fontSize: 12 }}>开始:</span>
+                                        <DatePicker 
+                                            value={rangeDates[0] || dayjs()} 
+                                            onChange={handleStartDateChange} 
+                                            style={{ flex: 1 }} 
+                                            placeholder="开始日期"
+                                            size="small"
+                                        />
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <span style={{ width: 60, fontSize: 12 }}>结束:</span>
+                                        <DatePicker 
+                                            value={rangeDates[1]} 
+                                            onChange={handleEndDateChange} 
+                                            style={{ flex: 1 }} 
+                                            placeholder="预估结束 (可选)"
+                                            size="small"
+                                            disabledDate={(current) => {
+                                                return rangeDates[0] ? current.isBefore(rangeDates[0], 'day') : false;
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+
+                                <Button type="primary" onClick={() => handleProgressChange()} block>保存配置</Button>
+                            </div>
+                        )
                     }
                 ]}
             />
         </div>
-    ), [internalMode, singleDate, rangeDates, interval, freq]);
+    ), [internalMode, singleDate, rangeDates, interval, freq, progressType, progressTotal, progressUnit, progressCurrent, settings]);
 
     return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -300,7 +467,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
             {/* Advanced Trigger */}
             <Popover
                 content={datePickerContent}
-                title="日期设置"
+                title="日期与进度设置"
                 trigger="click"
                 open={open}
                 onOpenChange={setOpen}

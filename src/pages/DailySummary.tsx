@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { Card, Col, Row, Typography, Checkbox, Progress, Button, Statistic, Divider, Tag, Empty, Space, Modal, App, Segmented } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined } from '@ant-design/icons';
+import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import html2canvas from 'html2canvas';
@@ -15,6 +15,7 @@ import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import TaskEmptyState from '../components/TaskEmptyState';
+import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
@@ -223,8 +224,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }, []);
 
   useEffect(() => {
+    const handleOpenDetail = (e: Event) => {
+        const customEvent = e as CustomEvent;
+        const task = customEvent.detail;
+        if (task) {
+            setViewingTask(task);
+        }
+    };
+    window.addEventListener('open-task-detail', handleOpenDetail);
+    return () => window.removeEventListener('open-task-detail', handleOpenDetail);
+  }, []);
+
+  useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  // Sync viewingTask with data.tasks
+  useEffect(() => {
+      if (viewingTask && data) {
+          const updated = data.tasks.find(t => t.id === viewingTask.id);
+          if (updated && updated !== viewingTask) {
+              setViewingTask(updated);
+          }
+      }
+  }, [data, viewingTask]);
 
   useEffect(() => {
     return () => {
@@ -790,7 +813,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>待办清单</span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        {displayTasks.map(item => (
+                        {displayTasks.filter(t => t.dateMode !== 'progress').map(item => {
+                            return (
                             <div 
                                 key={item.id}
                                 style={{ 
@@ -847,14 +871,46 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     />
                                 </Space>
                             </div>
-                        ))}
+                        );
+                        })}
                     </div>
-                     {displayTasks.length === 0 && (
+                     {displayTasks.filter(t => t.dateMode !== 'progress').length === 0 && (
                          <TaskEmptyState onAction={() => {
                              setEditingTask(null);
                              setIsTaskEditModalVisible(true);
                          }} />
                      )}
+                </div>
+
+                <Divider style={{ margin: '12px 0' }} />
+
+                <div style={{ marginBottom: 24 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+                        <RiseOutlined style={{ color: '#1890ff', marginRight: 8 }} />
+                        <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>项目进度</span>
+                    </div>
+                    {displayTasks.filter(t => t.dateMode === 'progress').length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            {displayTasks.filter(t => t.dateMode === 'progress').map(item => (
+                                <ProgressTaskItem 
+                                    key={item.id} 
+                                    task={item} 
+                                    onUpdate={fetchData}
+                                    onStartFocus={(task) => {
+                                        if (localStorage.getItem('focus_active') === '1') {
+                                            message.warning('请先结束当前专注');
+                                            return;
+                                        }
+                                        window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
+                                    }}
+                                />
+                            ))}
+                        </div>
+                    ) : (
+                        <div style={{ textAlign: 'center', padding: 20 }}>
+                             <div style={{ color: 'var(--color-text-tertiary)' }}>暂无进行中的子项目</div>
+                        </div>
+                    )}
                 </div>
 
                 <Divider style={{ margin: '12px 0' }} />

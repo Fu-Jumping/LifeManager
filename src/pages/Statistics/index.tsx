@@ -6,7 +6,7 @@ import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined, D
 import dayjs from 'dayjs';
 import html2canvas from 'html2canvas';
 import { getDB, updateDB } from '../../services/db';
-import type { DBData, DailyStat, FoodSource, DietFeeling } from '../../types';
+import type { DBData, DailyStat, FoodSource, DietFeeling, ProgressUnitType } from '../../types';
 import { formatDuration } from '../../utils/timeUtils';
 import CustomLoading from '../../components/CustomLoading';
 import DailySummaryExport from '../../components/DailySummaryExport';
@@ -17,6 +17,7 @@ import LegendPieChart from '../../components/LegendPieChart';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { normalizeExportDir } from '../../utils/exportPath';
+import { buildProjectProgressSeries } from './progressChart';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -32,6 +33,7 @@ const Statistics: React.FC = () => {
       dayjs().startOf('week'), 
       dayjs().endOf('week')
   ]);
+  const [progressUnitType, setProgressUnitType] = useState<ProgressUnitType>('count');
   
   const exportRef = useRef<HTMLDivElement>(null);
 
@@ -273,8 +275,48 @@ const Statistics: React.FC = () => {
     });
 
     const completed = relevantTasks.filter(t => t.status === 'completed').length;
-    return { completed, total: relevantTasks.length };
+    
+    // Filter out incomplete progress tasks from total
+    const validTotal = relevantTasks.filter(t => {
+        if (t.dateMode === 'progress' && t.status !== 'completed') return false;
+        return true;
+    }).length;
+
+    return { completed, total: validTotal };
   }, [data, dateRange]);
+
+  const progressUpdates = useMemo(() => {
+      if (!data) return [];
+      const [start, end] = dateRange;
+      const startStr = start.format('YYYY-MM-DD');
+      const endStr = end.format('YYYY-MM-DD');
+
+      const tasksById = new Map(data.tasks.map(t => [t.id, t]));
+      const updates: { taskName: string; value: number; unit: string; date: string; createdAt: string }[] = [];
+
+      (data.progressRecords || []).forEach((r) => {
+        if (r.deletedAt) return;
+        if (r.date < startStr || r.date > endStr) return;
+        const t = tasksById.get(r.taskId);
+        if (!t || t.dateMode !== 'progress') return;
+        const unit =
+          r.unitType === 'minute' ? '分钟' : r.unitType === 'day' ? '天' : (t.progressConfig?.unit || '次');
+        updates.push({ taskName: t.title, value: r.delta, unit, date: r.date, createdAt: r.createdAt });
+      });
+
+      updates.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      return updates;
+  }, [data, dateRange]);
+
+  const projectProgressSeries = useMemo(() => {
+    if (!data) return [];
+    return buildProjectProgressSeries({
+      datesInView,
+      tasks: data.tasks,
+      records: data.progressRecords || [],
+      unitType: progressUnitType,
+    });
+  }, [data, datesInView, progressUnitType]);
 
   // Today specific: Focus distribution by tag
   const todayFocusDistribution = useMemo(() => {
@@ -610,6 +652,7 @@ const Statistics: React.FC = () => {
               dietStats: exportDietStats,
               reviewContent: '', // Stats page doesn't have review content
               nextWeekPlan: '',
+              progressTasks: data.tasks.filter(t => t.dateMode === 'progress' && !t.archived),
               theme: currentTheme,
               username
           };
@@ -1049,6 +1092,71 @@ const Statistics: React.FC = () => {
                     </Col>
                 </>
             )}
+          </Row>
+
+          <div style={{ marginTop: 32, marginBottom: 16 }}>
+            <Title level={4}>进度追踪</Title>
+          </div>
+          
+          <Row gutter={[24, 24]}>
+              <Col span={24}>
+                  <Card
+                    title="项目进度趋势"
+                    style={cardStyle}
+                    extra={
+                      <Radio.Group
+                        value={progressUnitType}
+                        onChange={(e) => setProgressUnitType(e.target.value)}
+                        size="small"
+                        optionType="button"
+                        buttonStyle="solid"
+                      >
+                        <Radio.Button value="count">次数</Radio.Button>
+                        <Radio.Button value="minute">时长</Radio.Button>
+                        <Radio.Button value="day">天</Radio.Button>
+                      </Radio.Group>
+                    }
+                    styles={{ body: { height: 300 } }}
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={projectProgressSeries} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="colorProjectProgress" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.2} />
+                            <stop offset="95%" stopColor="var(--color-primary)" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border-light)" />
+                        <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                        <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--color-text-secondary)' }} />
+                        <Tooltip contentStyle={{ borderRadius: 8, border: 'none', boxShadow: '0 4px 12px var(--color-shadow)', background: 'var(--color-bg-elevated)', color: 'var(--color-text-main)' }} />
+                        <Legend iconType="circle" />
+                        <Area type="monotone" dataKey="value" name="每日贡献" stroke="var(--color-primary)" fillOpacity={1} fill="url(#colorProjectProgress)" strokeWidth={3} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </Card>
+              </Col>
+              <Col span={24}>
+                  <Card style={cardStyle} styles={{ body: { padding: 24 } }}>
+                      {progressUpdates.length > 0 ? (
+                          <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+                              {progressUpdates.map((u, i) => (
+                                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--color-border-light)' }}>
+                                      <Space>
+                                          <span style={{ color: 'var(--color-text-secondary)' }}>{u.date}</span>
+                                          <span style={{ fontWeight: 500 }}>{u.taskName}</span>
+                                      </Space>
+                                      <span style={{ color: u.value > 0 ? '#52c41a' : '#f5222d', fontWeight: 600 }}>
+                                          {u.value > 0 ? '+' : ''}{u.value} {u.unit}
+                                      </span>
+                                  </div>
+                              ))}
+                          </div>
+                      ) : (
+                          <Empty description="暂无进度记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                      )}
+                  </Card>
+              </Col>
           </Row>
 
           <div style={{ marginTop: 32, marginBottom: 16 }}>

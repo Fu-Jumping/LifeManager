@@ -60,7 +60,7 @@ describe('DailySummary Supplementary Button', () => {
     render(<DailySummary />);
     const button = await screen.findByText('补录');
     fireEvent.click(button);
-    const modalTitle = await screen.findByText('手动添加学习记录');
+    const modalTitle = await screen.findByText('手动添加记录');
     expect(modalTitle).toBeInTheDocument();
   });
 

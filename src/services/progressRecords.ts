@@ -1,0 +1,52 @@
+import type { DBData, ProgressRecord, ProgressUnitType, Task } from '../types';
+
+export function getUnitTypeForTask(task: Task): ProgressUnitType {
+  const cfg = task.progressConfig;
+  if (!cfg) return 'count';
+  if (cfg.type === 'time') return cfg.unit === '天' ? 'day' : 'minute';
+  if (cfg.unit === '天') return 'day';
+  return 'count';
+}
+
+export function sumTaskProgress(taskId: string, records: ProgressRecord[], unitType: ProgressUnitType): number {
+  return records
+    .filter(r => r.taskId === taskId && r.unitType === unitType && !r.deletedAt)
+    .reduce((acc, cur) => acc + cur.delta, 0);
+}
+
+export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
+  const tasks = db.tasks || [];
+  const existing = db.progressRecords || [];
+  const existingIds = new Set(existing.map(r => r.id));
+  const added: ProgressRecord[] = [];
+
+  tasks.forEach((t) => {
+    if (t.dateMode !== 'progress') return;
+    const logs = t.progressConfig?.logs || [];
+    if (!Array.isArray(logs) || logs.length === 0) return;
+
+    const unitType = getUnitTypeForTask(t);
+    const cfg = t.progressConfig;
+    logs.forEach((log) => {
+      const id = `${t.id}:${log.timestamp}`;
+      if (existingIds.has(id)) return;
+      existingIds.add(id);
+      let delta = log.value;
+      if (unitType === 'minute' && cfg?.type === 'time') {
+        if (cfg.unit === '小时') delta = log.value * 60;
+      }
+      added.push({
+        id,
+        taskId: t.id,
+        date: log.date,
+        unitType,
+        delta,
+        source: 'import',
+        createdAt: new Date(log.timestamp).toISOString(),
+      });
+    });
+  });
+
+  if (added.length === 0) return db;
+  return { ...db, progressRecords: [...existing, ...added] };
+}

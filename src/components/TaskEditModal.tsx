@@ -70,7 +70,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               dateMode: task.dateMode || 'single',
               startDate: task.startDate || task.planDate,
               endDate: task.endDate,
-              recurringRule: task.recurringRule
+              recurringRule: task.recurringRule,
+              progressConfig: task.progressConfig
           }
         });
       } else {
@@ -118,6 +119,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           dateProps.startDate = dateConfig.startDate;
           dateProps.endDate = dateConfig.endDate;
           dateProps.recurringRule = dateConfig.recurringRule;
+          
+          if (dateConfig.dateMode === 'progress' && dateConfig.progressConfig) {
+              dateProps.progressConfig = dateConfig.progressConfig;
+          } else {
+              dateProps.progressConfig = undefined;
+          }
           
           if (dateConfig.dateMode === 'single') {
               dateProps.planDate = dateConfig.startDate;

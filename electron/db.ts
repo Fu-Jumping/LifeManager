@@ -171,11 +171,28 @@ interface WeeklyReview {
   updatedAt: string;
 }
 
+type ProgressUnitType = 'count' | 'minute' | 'day';
+
+interface ProgressRecord {
+  id: string;
+  taskId: string;
+  date: string;
+  unitType: ProgressUnitType;
+  delta: number;
+  note?: string;
+  source?: string;
+  revisedFromId?: string;
+  createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string;
+}
+
 interface DBData {
   tasks: Task[];
   habits: Habit[];
   habitRecords: HabitRecord[];
   focusLogs: FocusLog[];
+  progressRecords: ProgressRecord[];
   countdowns: Countdown[];
   journals: { [date: string]: DailyJournal };
   
@@ -231,6 +248,7 @@ const defaultData: DBData = {
   ],
   habitRecords: [],
   focusLogs: [],
+  progressRecords: [],
   countdowns: [],
   journals: {},
   courses: [],
@@ -269,6 +287,10 @@ export const setupDB = async () => {
   }
   if (!db.data.weeklyReviews) {
       db.data.weeklyReviews = [];
+      needsMigration = true;
+  }
+  if (!db.data.progressRecords) {
+      db.data.progressRecords = [];
       needsMigration = true;
   }
   
@@ -348,6 +370,7 @@ export const setupDB = async () => {
       habits: [],
       habitRecords: [],
       focusLogs: [],
+      progressRecords: [],
       countdowns: [],
       journals: {},
       dailyStats: [],
