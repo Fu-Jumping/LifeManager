@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Card, Col, Row, Typography, Checkbox, Progress, Button, Statistic, Divider, Tag, Empty, Space, Modal, App, Segmented } from 'antd';
+import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -13,6 +13,7 @@ import DailySummaryExport from '../components/DailySummaryExport';
 import CustomLoading from '../components/CustomLoading';
 import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
+import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
@@ -42,7 +43,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const [data, setData] = useState<DBData | null>(null);
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
   
-  const [viewMode, setViewMode] = useState<'today' | 'yesterday'>('today');
+  type ViewMode = 'today' | 'yesterday' | 'past';
+  const [viewMode, setViewMode] = useState<ViewMode>('today');
+  const [pastDate, setPastDate] = useState(() => dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
+  const [isPastPickerOpen, setIsPastPickerOpen] = useState(false);
   const [currentDate, setCurrentDate] = useState(() => dayjs().format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
@@ -51,6 +55,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const dataRef = useRef<DBData | null>(null);
   const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isProcessingRef = useRef(false);
+  const defaultViewModeInitializedRef = useRef(false);
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -103,26 +108,28 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     try {
       setLoading(true);
       const dbData = await getDB();
-      
-      // Determine logical today based on settings
+
       const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
       const now = dayjs();
-      // If now is before start hour, we are still in "yesterday" (logical previous day)
-      let logicalDate = now.hour() < dayStartHour 
-          ? now.subtract(1, 'day').format('YYYY-MM-DD') 
-          : now.format('YYYY-MM-DD');
-      
-      // Apply View Mode Offset
-      if (viewMode === 'yesterday') {
-          logicalDate = dayjs(logicalDate).subtract(1, 'day').format('YYYY-MM-DD');
+
+      let effectiveViewMode: ViewMode = viewMode;
+      if (!defaultViewModeInitializedRef.current) {
+        effectiveViewMode = now.hour() < dayStartHour ? 'yesterday' : 'today';
+        defaultViewModeInitializedRef.current = true;
+        if (effectiveViewMode !== viewMode) setViewMode(effectiveViewMode);
       }
 
-      if (logicalDate !== currentDate) {
-          setCurrentDate(logicalDate);
-          // Return here to let effect re-trigger with new currentDate
-          // But wait, if we update state, we need to wait for re-render?
-          // Actually, we can just proceed using logicalDate for THIS run, 
-          // and state update will ensure UI consistency later.
+      const todayStr = now.format('YYYY-MM-DD');
+      const yesterdayStr = now.subtract(1, 'day').format('YYYY-MM-DD');
+      const targetDate =
+        effectiveViewMode === 'today'
+          ? todayStr
+          : effectiveViewMode === 'yesterday'
+            ? yesterdayStr
+            : pastDate;
+
+      if (targetDate !== currentDate) {
+        setCurrentDate(targetDate);
       }
 
       const updatedData = { ...dbData };
@@ -135,9 +142,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       // So we just fetch/display. Initialization usually happens on "Today".
       
       // However, if we are viewing "Today", we must initialize.
-      if (viewMode === 'today' && !updatedData.journals[logicalDate]) {
+      if (effectiveViewMode === 'today' && !updatedData.journals[targetDate]) {
         // Check for yesterday's "tomorrow plan"
-        const yesterday = dayjs(logicalDate).subtract(1, 'day').format('YYYY-MM-DD');
+        const yesterday = dayjs(targetDate).subtract(1, 'day').format('YYYY-MM-DD');
         const yesterdayJournal = updatedData.journals[yesterday];
 
         if (yesterdayJournal?.tomorrowPlan) {
@@ -153,7 +160,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 title: line,
                 status: 'todo',
                 isDailyPlan: true,
-                planDate: logicalDate, // Use logicalDate for the new task plan
+                planDate: targetDate,
                 timeSpent: 0,
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString()
@@ -166,11 +173,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
         const template = localStorage.getItem('dailyJournalTemplate') || '';
         const newJournal: DailyJournal = {
-          date: logicalDate,
+          date: targetDate,
           lifeLog: template,
           tomorrowPlan: '',
         };
-        updatedData.journals = { ...updatedData.journals, [logicalDate]: newJournal };
+        updatedData.journals = { ...updatedData.journals, [targetDate]: newJournal };
         needsUpdate = true;
       }
 
@@ -178,7 +185,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       // No need to initialize habitRecords as it is a flat list
       
       if (needsUpdate) {
-         if (!dbData.journals[logicalDate]) await updateDB('journals', updatedData.journals);
+         if (!dbData.journals[targetDate]) await updateDB('journals', updatedData.journals);
       }
 
       setData(updatedData);
@@ -189,7 +196,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentDate, viewMode]);
+  }, [currentDate, pastDate, viewMode]);
 
   useEffect(() => {
     fetchData();
@@ -547,8 +554,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     backdropFilter: 'blur(10px)'
                 }}>
                     <Segmented
-                        value={viewMode}
-                        onChange={(val) => setViewMode(val as 'today' | 'yesterday')}
+                        value={viewMode === 'past' ? null : viewMode}
+                        onChange={(val) => {
+                          setIsPastPickerOpen(false);
+                          setViewMode(val as 'today' | 'yesterday');
+                        }}
                         options={[
                             { 
                                 label: (
@@ -570,6 +580,63 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         }}
                         className="custom-segmented-capsule"
                     />
+                    <Popover
+                      open={isPastPickerOpen}
+                      onOpenChange={(open) => setIsPastPickerOpen(open)}
+                      trigger="click"
+                      placement="bottomRight"
+                      styles={{
+                        container: {
+                          background: 'var(--color-bg-module)',
+                          border: '1px solid var(--color-border-light)',
+                          borderRadius: 12,
+                          boxShadow: '0 10px 25px -5px var(--color-shadow)',
+                        },
+                      }}
+                      content={
+                        <div style={{ width: 320 }}>
+                          <Calendar
+                            fullscreen={false}
+                            value={dayjs(pastDate)}
+                            onSelect={(d) => {
+                              const selected = d;
+                              const today = dayjs();
+                              const yesterday = dayjs().subtract(1, 'day');
+                              
+                              if (selected.isSame(today, 'day')) {
+                                  setViewMode('today');
+                              } else if (selected.isSame(yesterday, 'day')) {
+                                  setViewMode('yesterday');
+                              } else {
+                                  setPastDate(selected.format('YYYY-MM-DD'));
+                                  setViewMode('past');
+                              }
+                              setIsPastPickerOpen(false);
+                            }}
+                          />
+                        </div>
+                      }
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        onClick={() => {
+                          setViewMode('past');
+                          setIsPastPickerOpen(true);
+                        }}
+                        style={{
+                          height: 32,
+                          padding: '0 12px',
+                          borderRadius: 999,
+                          marginLeft: 4,
+                          color: viewMode === 'past' ? 'var(--color-primary)' : 'rgba(255,255,255,0.8)',
+                          background: viewMode === 'past' ? 'white' : 'transparent',
+                          fontWeight: viewMode === 'past' ? 600 : 400,
+                        }}
+                      >
+                        自选
+                      </Button>
+                    </Popover>
                     <style>
                     {`
                         .custom-segmented-capsule .ant-segmented-item-selected {
@@ -735,26 +802,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <Space><SmileOutlined style={{ color: 'var(--color-primary)' }} /> 今日记录</Space>
                     </div>
                     <Space size={0}>
-                        <Button
-                            type="text"
-                            size="small"
-                            icon={<DeleteOutlined />}
-                            title="清空内容"
-                            onClick={handleClearContent}
-                        />
-                        <Button
-                            type="text"
-                            size="small"
-                            icon={<SettingOutlined />}
-                            title="模板设置"
-                            onClick={() => setIsTemplateModalVisible(true)}
-                        />
-                        <Button 
-                            type="text" 
-                            size="small" 
-                            icon={editorToolbarCollapsed ? <DownOutlined /> : <UpOutlined />} 
-                            onClick={toggleEditorToolbar}
-                        />
+                        <Tooltip title="清空内容">
+                            <Button
+                                type="text"
+                                size="small"
+                                icon={<DeleteOutlined />}
+                                onClick={handleClearContent}
+                            />
+                        </Tooltip>
+                        <Tooltip title="模板设置">
+                            <Button
+                                type="text"
+                                size="small"
+                                icon={<SettingOutlined />}
+                                onClick={() => setIsTemplateModalVisible(true)}
+                            />
+                        </Tooltip>
+                        <Tooltip title={editorToolbarCollapsed ? "展开工具栏" : "收起工具栏"}>
+                            <Button 
+                                type="text" 
+                                size="small" 
+                                icon={editorToolbarCollapsed ? <DownOutlined /> : <UpOutlined />} 
+                                onClick={toggleEditorToolbar}
+                            />
+                        </Tooltip>
                     </Space>
                 </div>
             } 
@@ -772,6 +843,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             padding: ${editorToolbarCollapsed ? '0 !important' : 'initial'};
                             border-bottom: ${editorToolbarCollapsed ? 'none !important' : 'initial'};
                             display: ${editorToolbarCollapsed ? 'none !important' : 'flex'};
+                            border-radius: 0 !important;
+                        }
+                        .daily-journal-card .block-editor-container {
+                            border: none !important;
+                            border-radius: 0 !important;
+                            background: transparent !important;
+                        }
+                        .daily-journal-card .ProseMirror {
+                            border-radius: 0 !important;
                         }
                     `}
                 </style>
@@ -794,14 +874,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
           <Card 
             title={<Space><CheckCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日目标</Space>} 
             extra={
-                <Button 
-                    type="text" 
-                    icon={<PlusCircleOutlined />} 
-                    onClick={() => {
-                        setEditingTask(null);
-                        setIsTaskEditModalVisible(true);
-                    }}
-                />
+                <Tooltip title="添加任务">
+                    <Button 
+                        type="text" 
+                        icon={<PlusCircleOutlined />} 
+                        onClick={() => {
+                            setEditingTask(null);
+                            setIsTaskEditModalVisible(true);
+                        }}
+                    />
+                </Tooltip>
             }
             style={cardStyle}
             styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
@@ -847,28 +929,32 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                   </span>
                                 </div>
                                 <Space size={4}>
-                                    <Button 
-                                        type="text" 
-                                        size="small"
-                                        icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)' }} />} 
-                                        onClick={() => {
-                                            setViewingTask(item);
-                                        }}
-                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                    />
-                                    <Button 
-                                        type="text" 
-                                        size="small"
-                                        icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} 
-                                        onClick={() => {
-                                            if (localStorage.getItem('focus_active') === '1') {
-                                                message.warning('请先结束当前专注');
-                                                return;
-                                            }
-                                            window.dispatchEvent(new CustomEvent('start-focus-task', { detail: item }));
-                                        }}
-                                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                    />
+                                    <Tooltip title="查看详情">
+                                        <Button 
+                                            type="text" 
+                                            size="small"
+                                            icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)' }} />} 
+                                            onClick={() => {
+                                                setViewingTask(item);
+                                            }}
+                                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                        />
+                                    </Tooltip>
+                                    <Tooltip title="开始专注">
+                                        <Button 
+                                            type="text" 
+                                            size="small"
+                                            icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} 
+                                            onClick={() => {
+                                                if (localStorage.getItem('focus_active') === '1') {
+                                                    message.warning('请先结束当前专注');
+                                                    return;
+                                                }
+                                                window.dispatchEvent(new CustomEvent('start-focus-task', { detail: item }));
+                                            }}
+                                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                        />
+                                    </Tooltip>
                                 </Space>
                             </div>
                         );
@@ -1049,7 +1135,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         {/* Column 4: 明日计划 */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
-            title="明日计划" 
+            title={<Space><CalendarOutlined style={{ color: 'var(--color-primary)' }} /> 明日计划</Space>} 
             extra={
                 <Button 
                     type="primary" 
@@ -1140,20 +1226,37 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         initialDate={currentDate}
       />
 
-      <TaskInfoModal
-        open={!!viewingTask}
-        task={viewingTask}
-        todayDate={currentDate}
-        onClose={() => setViewingTask(null)}
-        onEdit={(t) => {
-          setViewingTask(null);
-          setEditingTask(t);
-          setIsTaskEditModalVisible(true);
-        }}
-        onChanged={() => {
-          fetchData();
-        }}
-      />
+      {viewingTask?.dateMode === 'progress' ? (
+        <ProgressTaskInfoModal
+          open={!!viewingTask}
+          task={viewingTask}
+          todayDate={currentDate}
+          onClose={() => setViewingTask(null)}
+          onEdit={(t) => {
+            setViewingTask(null);
+            setEditingTask(t);
+            setIsTaskEditModalVisible(true);
+          }}
+          onChanged={() => {
+            fetchData();
+          }}
+        />
+      ) : (
+        <TaskInfoModal
+          open={!!viewingTask}
+          task={viewingTask}
+          todayDate={currentDate}
+          onClose={() => setViewingTask(null)}
+          onEdit={(t) => {
+            setViewingTask(null);
+            setEditingTask(t);
+            setIsTaskEditModalVisible(true);
+          }}
+          onChanged={() => {
+            fetchData();
+          }}
+        />
+      )}
 
       <FocusRecordDetailModal
         visible={isFocusDetailVisible}

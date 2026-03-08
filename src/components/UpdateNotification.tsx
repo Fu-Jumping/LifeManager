@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Modal, message, notification } from 'antd';
 import { CloudDownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { UPDATES_ENABLED } from '../constants/features';
 
 const UpdateNotification: React.FC = () => {
     const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -8,6 +9,8 @@ const UpdateNotification: React.FC = () => {
     const [versionInfo, setVersionInfo] = useState<any>(null);
 
     useEffect(() => {
+        if (!UPDATES_ENABLED) return;
+
         const api = window.electronAPI;
         if (!api) return;
 
@@ -64,6 +67,7 @@ const UpdateNotification: React.FC = () => {
         window.electronAPI?.quitAndInstall();
     };
 
+    if (!UPDATES_ENABLED) return null;
     if (!updateDownloaded) return null;
 
     // Persistent floating button for update

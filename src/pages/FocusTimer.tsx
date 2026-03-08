@@ -14,6 +14,7 @@ import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
 import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
+import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import { filePathToLifeManagerFileUrl, resolveAppAssetUrl } from '../utils/urlUtils';
@@ -166,7 +167,9 @@ const ExitFullscreenIcon = ({ isFullscreen, onClick }: { isFullscreen: boolean, 
             onMouseLeave={(e) => e.currentTarget.style.opacity = '0.6'}
             onClick={onClick}
         >
-            <FullscreenExitOutlined style={{ fontSize: 20, color: '#fff' }} />
+            <Tooltip title="退出全屏" placement="left">
+                <FullscreenExitOutlined style={{ fontSize: 20, color: '#fff', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />
+            </Tooltip>
         </div>
     );
 };
@@ -1873,7 +1876,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               <Card 
                     title={<span>今日目标</span>}
                     extra={
-                        <Button type="text" icon={<MenuFoldOutlined />} onClick={toggleSidebar} />
+                        <Tooltip title="收起今日目标">
+                            <Button 
+                                type="text" 
+                                icon={<MenuFoldOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                onClick={toggleSidebar} 
+                                style={{ color: '#fff' }}
+                            />
+                        </Tooltip>
                     }
                     className="liquid-glass focus-sidebar-card"
                     style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
@@ -1981,7 +1991,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             </div>
                         ) : (
                             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <Empty description="今日暂无计划任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                                <Empty 
+                                    image={Empty.PRESENTED_IMAGE_SIMPLE} 
+                                    description={<span style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无计划任务</span>} 
+                                />
                             </div>
                         )}
                         
@@ -2106,7 +2119,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                             </div>
                                         ) : (
                                             <div style={{ padding: 24 }}>
-                                                <Empty description="今日暂无习惯" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                                                <Empty 
+                                                    image={Empty.PRESENTED_IMAGE_SIMPLE} 
+                                                    description={<span style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无习惯</span>} 
+                                                />
                                             </div>
                                         )}
                                     </div>
@@ -2147,16 +2163,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     
                     {!isFullScreen && (
                          <div style={{ position: 'absolute', top: 0, right: 0, zIndex: 20 }}>
-                            <Button
-                                type="text"
-                                icon={<FullscreenOutlined />}
-                                onClick={toggleFullScreen}
-                                style={{ 
-                                    color: isFullScreen ? '#fff' : '#6b7280',
-                                    borderRadius: 20,
-                                }}
-                            >
-                            </Button>
+                            <Tooltip title="全屏模式">
+                                <Button
+                                    type="text"
+                                    icon={<FullscreenOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />}
+                                    onClick={toggleFullScreen}
+                                    style={{ 
+                                        color: '#fff',
+                                        textShadow: '0 1px 2px rgba(0,0,0,0.5)',
+                                        borderRadius: 20,
+                                    }}
+                                />
+                            </Tooltip>
                         </div>
                     )}
 
@@ -2167,34 +2185,40 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 <Tooltip title="展开今日目标">
                                     <Button 
                                         type="text" 
-                                        icon={<MenuUnfoldOutlined />} 
+                                        icon={<MenuUnfoldOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
                                         onClick={toggleSidebar} 
-                                        style={{ color: '#6b7280' }}
+                                        style={{ color: '#fff' }}
                                     />
                                 </Tooltip>
                              )}
                              
                              {/* Settings Button */}
                               <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      type="text" 
-                                      icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                  />
+                                  <Tooltip title="背景图设置">
+                                      <Button 
+                                          type="text" 
+                                          icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                      />
+                                  </Tooltip>
                               </Popover>
                               <Popover content={audioPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      type="text" 
-                                      icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                  />
+                                  <Tooltip title="背景音设置">
+                                      <Button 
+                                          type="text" 
+                                          icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                      />
+                                  </Tooltip>
                               </Popover>
                               <Popover content={displayPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      type="text" 
-                                      icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                      style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                  />
+                                  <Tooltip title="显示设置">
+                                      <Button 
+                                          type="text" 
+                                          icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
+                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                      />
+                                  </Tooltip>
                               </Popover>
                         </div>
                     )}
@@ -2203,37 +2227,43 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     {isFullScreen && (
                          <div style={{ position: 'fixed', top: 16, left: 16, zIndex: 9999, display: 'flex', gap: 8 }}>
                               <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      shape="circle" 
-                                      icon={<PictureOutlined />} 
-                                      style={{ 
-                                          background: 'rgba(0,0,0,0.3)', 
-                                          border: 'none', 
-                                          color: '#fff' 
-                                      }} 
-                                  />
+                                  <Tooltip title="背景图设置">
+                                      <Button 
+                                          shape="circle" 
+                                          icon={<PictureOutlined />} 
+                                          style={{ 
+                                              background: 'rgba(0,0,0,0.3)', 
+                                              border: 'none', 
+                                              color: '#fff' 
+                                          }} 
+                                      />
+                                  </Tooltip>
                               </Popover>
                               <Popover content={audioPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      shape="circle" 
-                                      icon={<SoundOutlined />} 
-                                      style={{ 
-                                          background: 'rgba(0,0,0,0.3)', 
-                                          border: 'none', 
-                                          color: '#fff' 
-                                      }} 
-                                  />
+                                  <Tooltip title="背景音设置">
+                                      <Button 
+                                          shape="circle" 
+                                          icon={<SoundOutlined />} 
+                                          style={{ 
+                                              background: 'rgba(0,0,0,0.3)', 
+                                              border: 'none', 
+                                              color: '#fff' 
+                                          }} 
+                                      />
+                                  </Tooltip>
                               </Popover>
                               <Popover content={displayPanel} trigger="click" placement="bottomLeft">
-                                  <Button 
-                                      shape="circle" 
-                                      icon={<SettingOutlined />} 
-                                      style={{ 
-                                          background: 'rgba(0,0,0,0.3)', 
-                                          border: 'none', 
-                                          color: '#fff' 
-                                      }} 
-                                  />
+                                  <Tooltip title="显示设置">
+                                      <Button 
+                                          shape="circle" 
+                                          icon={<SettingOutlined />} 
+                                          style={{ 
+                                              background: 'rgba(0,0,0,0.3)', 
+                                              border: 'none', 
+                                              color: '#fff' 
+                                          }} 
+                                      />
+                                  </Tooltip>
                               </Popover>
                         </div>
                     )}
@@ -2416,44 +2446,47 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     )}
 
                     <Space size={32}>
-                        <Button 
-                            type="primary" 
-                            shape="circle" 
-                            icon={!hasStarted || !isActive ? <PlayCircleFilled /> : <PauseCircleFilled />} 
-                            size="large" 
-                            style={{ 
-                                width: 80, 
-                                height: 80, 
-                                fontSize: 32, 
-                                boxShadow: (!hasStarted || isActive) ? '0 10px 20px rgba(16, 185, 129, 0.3)' : 'none',
-                                background: (!hasStarted || isActive) ? 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%)' : 'var(--color-bg-subtle)',
-                                color: (!hasStarted || isActive) ? '#fff' : 'var(--color-text-tertiary)',
-                                border: 'none',
-                                opacity: (!focusType) ? 0.5 : 1,
-                                cursor: (!focusType) ? 'not-allowed' : 'pointer'
-                            }} 
-                            onClick={() => {
-                                if (!hasStarted) {
-                                    handleStart();
-                                } else if (isActive) {
-                                    handlePause();
-                                } else {
-                                    // Resume
-                                    setIsActive(true);
-                                }
-                            }} 
-                            disabled={!focusType}
-                        />
-
-                        <Button 
-                            danger 
-                            shape="circle" 
-                            icon={<StopFilled />} 
-                            size="large" 
-                            style={{ 
-                                width: 80, 
+                        <Tooltip title={!hasStarted ? "开始专注" : (isActive ? "暂停计时" : "继续专注")}>
+                            <Button 
+                                type="primary" 
+                                shape="circle" 
+                                icon={!hasStarted || !isActive ? <PlayCircleFilled /> : <PauseCircleFilled />} 
+                                size="large" 
+                                style={{ 
+                                    width: 80, 
                                     height: 80, 
-                                    fontSize: 32,
+                                    fontSize: 32, 
+                                    boxShadow: (!hasStarted || isActive) ? '0 10px 20px rgba(16, 185, 129, 0.3)' : 'none',
+                                    background: (!hasStarted || isActive) ? 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%)' : 'var(--color-bg-subtle)',
+                                    color: (!hasStarted || isActive) ? '#fff' : 'var(--color-text-tertiary)',
+                                    border: 'none',
+                                    opacity: (!focusType) ? 0.5 : 1,
+                                    cursor: (!focusType) ? 'not-allowed' : 'pointer'
+                                }} 
+                                onClick={() => {
+                                    if (!hasStarted) {
+                                        handleStart();
+                                    } else if (isActive) {
+                                        handlePause();
+                                    } else {
+                                        // Resume
+                                        setIsActive(true);
+                                    }
+                                }} 
+                                disabled={!focusType}
+                            />
+                        </Tooltip>
+
+                        <Tooltip title="结束专注">
+                            <Button 
+                                danger 
+                                shape="circle" 
+                                icon={<StopFilled />} 
+                                size="large" 
+                                style={{ 
+                                    width: 80, 
+                                    height: 80, 
+                                    fontSize: 32, 
                                     background: hasStarted ? '#fee2e2' : 'var(--color-bg-subtle)',
                                     color: hasStarted ? '#ef4444' : 'var(--color-text-tertiary)',
                                     border: 'none',
@@ -2463,6 +2496,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 onClick={handleStop} 
                                 disabled={!hasStarted} 
                             />
+                        </Tooltip>
 
                             <Tooltip title="切换下一首背景音">
                                 <Button 
@@ -2504,19 +2538,35 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         }}
       />
 
-      <TaskInfoModal
-        open={!!selectedTaskForDetail}
-        task={selectedTaskForDetail}
-        onClose={() => setSelectedTaskForDetail(null)}
-        onEdit={(t) => {
-          setSelectedTaskForDetail(null);
-          setEditingTask(t);
-          setIsTaskEditModalVisible(true);
-        }}
-        onChanged={() => {
-          fetchTasks();
-        }}
-      />
+      {selectedTaskForDetail?.dateMode === 'progress' ? (
+        <ProgressTaskInfoModal
+          open={!!selectedTaskForDetail}
+          task={selectedTaskForDetail}
+          onClose={() => setSelectedTaskForDetail(null)}
+          onEdit={(t) => {
+            setSelectedTaskForDetail(null);
+            setEditingTask(t);
+            setIsTaskEditModalVisible(true);
+          }}
+          onChanged={() => {
+            fetchTasks();
+          }}
+        />
+      ) : (
+        <TaskInfoModal
+          open={!!selectedTaskForDetail}
+          task={selectedTaskForDetail}
+          onClose={() => setSelectedTaskForDetail(null)}
+          onEdit={(t) => {
+            setSelectedTaskForDetail(null);
+            setEditingTask(t);
+            setIsTaskEditModalVisible(true);
+          }}
+          onChanged={() => {
+            fetchTasks();
+          }}
+        />
+      )}
     </div>
   );
 };

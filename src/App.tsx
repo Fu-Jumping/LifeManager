@@ -30,9 +30,9 @@ import appIconUrl from './assets/logo.ico';
 import SplashScreen from './components/SplashScreen';
 import UserOptionsModal from './components/UserOptionsModal';
 import UpdateNotification from './components/UpdateNotification';
+import TitlebarDate from './components/TitlebarDate';
 import { getDB, DB_UPDATED_EVENT } from './services/db';
 import type { AppSettings } from './types';
-import { formatDate } from './utils/timeUtils';
 import { DEFAULT_AVATAR } from './utils/constants';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 
@@ -554,20 +554,7 @@ const AppInner: React.FC = () => {
 
               {/* Right: Date & Window Controls */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                 <div style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 500, fontFamily: 'monospace' }}>
-                    {(() => {
-                        const date = new Date();
-                        const dateStr = formatDate(date, userSettings || undefined);
-                        const weekdayMap = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-                        const weekdayStr = weekdayMap[date.getDay()] || '';
-                        return (
-                            <Space size={8}>
-                                <span>{dateStr}</span>
-                                <span>{weekdayStr}</span>
-                            </Space>
-                        );
-                    })()}
-                 </div>
+                 <TitlebarDate userSettings={userSettings || undefined} />
                  
                  {/* Window Controls Group */}
                  <div className="window-controls" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

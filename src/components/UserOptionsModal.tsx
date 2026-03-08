@@ -3,14 +3,13 @@ import React, { useEffect, useState, useRef } from 'react';
 import { 
     Modal, Tabs, Form, Input, Select, Switch, Button, 
     Upload, Avatar, Space, Typography, Divider,
-    Popconfirm, Alert, App, Progress, Tag
+    Popconfirm, Alert, App
 } from 'antd';
 import { 
     UserOutlined, CalendarOutlined, DatabaseOutlined, 
     InfoCircleOutlined, UploadOutlined, DownloadOutlined,
     DeleteOutlined, SettingOutlined, ClockCircleOutlined,
-    BellOutlined, LayoutOutlined, SyncOutlined, CheckCircleOutlined,
-    CloseCircleOutlined, CloudDownloadOutlined
+    BellOutlined, LayoutOutlined
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
@@ -41,13 +40,6 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const [appVersion, setAppVersion] = useState<string>('2.1.2');
 
-    // Auto update states
-    type UpdateStatus = 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
-    const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
-    const [updateInfo, setUpdateInfo] = useState<{ version?: string; releaseNotes?: string } | null>(null);
-    const [downloadProgress, setDownloadProgress] = useState<number>(0);
-    const [updateError, setUpdateError] = useState<string>('');
-
     // Fetch settings when modal opens
     useEffect(() => {
         if (visible) {
@@ -67,63 +59,6 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
             setSettings(null);
         }
     }, [visible, initialTab]);
-
-    // Register auto-update event listeners
-    useEffect(() => {
-        const api = window.electronAPI;
-        if (!api) return;
-
-        const unsubAvailable = api.onUpdateAvailable((info) => {
-            setUpdateStatus('available');
-            setUpdateInfo(info);
-        });
-
-        const unsubNotAvailable = api.onUpdateNotAvailable?.((info) => {
-            setUpdateStatus('not-available');
-            setUpdateInfo(info);
-        });
-
-        const unsubProgress = api.onDownloadProgress?.((progress) => {
-            setUpdateStatus('downloading');
-            setDownloadProgress(Math.round(progress.percent));
-        });
-
-        const unsubDownloaded = api.onUpdateDownloaded((info) => {
-            setUpdateStatus('downloaded');
-            setUpdateInfo(info);
-            setDownloadProgress(100);
-        });
-
-        const unsubError = api.onUpdateError((err) => {
-            setUpdateStatus('error');
-            setUpdateError(err);
-        });
-
-        return () => {
-            unsubAvailable?.();
-            unsubNotAvailable?.();
-            unsubProgress?.();
-            unsubDownloaded?.();
-            unsubError?.();
-        };
-    }, []);
-
-    const handleCheckUpdate = async () => {
-        setUpdateStatus('checking');
-        setUpdateError('');
-        setUpdateInfo(null);
-        setDownloadProgress(0);
-        try {
-            await window.electronAPI?.checkForUpdates();
-        } catch (err: any) {
-            setUpdateStatus('error');
-            setUpdateError(err?.message || '检查更新失败');
-        }
-    };
-
-    const handleQuitAndInstall = () => {
-        window.electronAPI?.quitAndInstall();
-    };
 
     const fetchSettings = async () => {
         try {
@@ -599,7 +534,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         <Title level={4} style={{ color: 'var(--color-text-main)', marginTop: 24, marginBottom: 16 }}>每日总结逻辑</Title>
                         <Title level={5} style={{ margin: '8px 0', fontWeight: 700, color: 'var(--color-text-main)' }}>每日开始时间</Title>
                         <Alert 
-                            description="设定每日总结的刷新时间点。如果您习惯熬夜，可以将其设置为凌晨（例如 4:00），这样在 4:00 之前打开每日总结，依然会显示“昨天”的内容。"
+                            description="设定每日总结的默认视图切换时间点：在该时间点之前打开每日总结，默认显示“昨日”；到达时间点后默认显示“今日”。如果您习惯熬夜，可将其设置为凌晨（例如 4:00）。"
                             type="warning"
                             showIcon
                             style={{ marginBottom: 24 }}
@@ -770,87 +705,6 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                     />
                     <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>LifeManager</Title>
                     <Text type="secondary" style={{ marginBottom: 24 }}>v{appVersion}</Text>
-
-                    {/* 检查更新区域 */}
-                    <div style={{
-                        background: 'var(--color-bg-subtle)',
-                        border: '1px solid var(--color-border-light)',
-                        borderRadius: 12,
-                        padding: '16px 20px',
-                        width: '100%',
-                        maxWidth: 420,
-                        marginBottom: 24,
-                    }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: updateStatus !== 'idle' ? 12 : 0 }}>
-                            <div>
-                                <div style={{ fontWeight: 600, color: 'var(--color-text-main)', fontSize: 14 }}>软件更新</div>
-                                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                                    {updateStatus === 'idle' && '点击检查是否有可用更新'}
-                                    {updateStatus === 'checking' && '正在检查更新...'}
-                                    {updateStatus === 'not-available' && '当前已是最新版本'}
-                                    {updateStatus === 'available' && `发现新版本 v${updateInfo?.version || ''}`}
-                                    {updateStatus === 'downloading' && `正在下载更新... ${downloadProgress}%`}
-                                    {updateStatus === 'downloaded' && `v${updateInfo?.version || ''} 已下载完成，可以安装`}
-                                    {updateStatus === 'error' && '检查更新失败'}
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 12 }}>
-                                {updateStatus === 'downloaded' ? (
-                                    <Button
-                                        type="primary"
-                                        size="small"
-                                        icon={<CloudDownloadOutlined />}
-                                        onClick={handleQuitAndInstall}
-                                    >
-                                        立即安装
-                                    </Button>
-                                ) : (
-                                    <Button
-                                        size="small"
-                                        icon={<SyncOutlined spin={updateStatus === 'checking'} />}
-                                        onClick={handleCheckUpdate}
-                                        disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
-                                    >
-                                        {updateStatus === 'checking' ? '检查中...' : '检查更新'}
-                                    </Button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* 状态标签 */}
-                        {updateStatus === 'not-available' && (
-                            <Tag icon={<CheckCircleOutlined />} color="success" style={{ marginTop: 4 }}>
-                                已是最新版本
-                            </Tag>
-                        )}
-                        {updateStatus === 'available' && (
-                            <Tag icon={<CloudDownloadOutlined />} color="processing" style={{ marginTop: 4 }}>
-                                正在自动下载新版本...
-                            </Tag>
-                        )}
-                        {updateStatus === 'downloading' && (
-                            <Progress
-                                percent={downloadProgress}
-                                size="small"
-                                status="active"
-                                style={{ marginTop: 4 }}
-                            />
-                        )}
-                        {updateStatus === 'downloaded' && (
-                            <Tag icon={<CheckCircleOutlined />} color="success" style={{ marginTop: 4 }}>
-                                更新已准备好，安装后自动重启
-                            </Tag>
-                        )}
-                        {updateStatus === 'error' && (
-                            <Alert
-                                message={updateError || '网络错误或暂无更新服务'}
-                                type="error"
-                                showIcon
-                                icon={<CloseCircleOutlined />}
-                                style={{ marginTop: 8, fontSize: 12 }}
-                            />
-                        )}
-                    </div>
 
                     <div style={{  
                         background: 'var(--color-bg-layout)', 

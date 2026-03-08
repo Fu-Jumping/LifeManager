@@ -220,20 +220,46 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
         </Form.Item>
 
         <Form.Item label="影响因素">
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {SLEEP_TAGS.map(tag => (
-              <Tag.CheckableTag
-                key={tag.value}
-                checked={selectedTags.includes(tag.value)}
-                onChange={() => toggleTag(tag.value)}
-                style={{ 
-                  border: selectedTags.includes(tag.value) ? 'none' : '1px solid #d9d9d9',
-                  padding: '4px 12px'
-                }}
-              >
-                {tag.label}
-              </Tag.CheckableTag>
-            ))}
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>消极因素 (睡前/日间)</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {SLEEP_TAGS.filter(t => t.type === 'negative').map(tag => (
+                <Tag.CheckableTag
+                  key={tag.value}
+                  checked={selectedTags.includes(tag.value)}
+                  onChange={() => toggleTag(tag.value)}
+                  style={{ 
+                    border: selectedTags.includes(tag.value) ? '1px solid #ffccc7' : '1px solid #d9d9d9',
+                    background: selectedTags.includes(tag.value) ? '#fff1f0' : 'transparent',
+                    color: selectedTags.includes(tag.value) ? '#cf1322' : 'inherit',
+                    padding: '4px 12px'
+                  }}
+                >
+                  {tag.label}
+                </Tag.CheckableTag>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>积极因素 (助眠/习惯)</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {SLEEP_TAGS.filter(t => t.type === 'positive').map(tag => (
+                <Tag.CheckableTag
+                  key={tag.value}
+                  checked={selectedTags.includes(tag.value)}
+                  onChange={() => toggleTag(tag.value)}
+                  style={{ 
+                    border: selectedTags.includes(tag.value) ? '1px solid #b7eb8f' : '1px solid #d9d9d9',
+                    background: selectedTags.includes(tag.value) ? '#f6ffed' : 'transparent',
+                    color: selectedTags.includes(tag.value) ? '#389e0d' : 'inherit',
+                    padding: '4px 12px'
+                  }}
+                >
+                  {tag.label}
+                </Tag.CheckableTag>
+              ))}
+            </div>
           </div>
         </Form.Item>
 

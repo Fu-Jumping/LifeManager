@@ -4,6 +4,7 @@ import { Typography } from 'antd';
 import dayjs from 'dayjs';
 import { Droppable } from '@hello-pangea/dnd';
 import { DEFAULT_START_HOUR, DEFAULT_END_HOUR, HOUR_HEIGHT, TIME_COLUMN_WIDTH } from '../../utils';
+import CurrentTimeIndicator from './CurrentTimeIndicator';
 
 const { Text } = Typography;
 
@@ -146,6 +147,8 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                     )}
                 </Droppable>
             </div>
+            
+            <CurrentTimeIndicator startHour={startHour} endHour={endHour} />
         </div>
     );
 };

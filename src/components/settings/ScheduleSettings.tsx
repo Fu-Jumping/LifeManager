@@ -45,7 +45,7 @@ const ScheduleSettings: React.FC = () => {
             <Divider titlePlacement="left">每日总结逻辑</Divider>
             <Alert 
                 message="每日开始时间" 
-                description="设定每日总结的刷新时间点。如果您习惯熬夜，可以将其设置为凌晨（例如 4:00），这样在 4:00 之前打开每日总结，依然会显示“昨天”的内容。"
+                description="设定每日总结的默认视图切换时间点：在该时间点之前打开每日总结，默认显示“昨日”；到达时间点后默认显示“今日”。如果您习惯熬夜，可将其设置为凌晨（例如 4:00）。"
                 type="warning"
                 showIcon
                 style={{ marginBottom: 24 }}

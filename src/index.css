@@ -370,3 +370,46 @@ body {
 .user-options-tabs .ant-tabs-tabpane-active {
   display: flex;
 }
+
+/* Recharts Focus Outline Fix */
+/* Removes the default browser focus ring (orange/blue box) when clicking on charts */
+.recharts-wrapper {
+  outline: none !important;
+}
+
+.recharts-surface {
+  outline: none !important;
+}
+
+.recharts-wrapper:focus,
+.recharts-wrapper:focus-visible,
+.recharts-wrapper:focus-within,
+.recharts-surface:focus,
+.recharts-surface:focus-visible,
+.recharts-layer:focus,
+.recharts-layer:focus-visible,
+.recharts-wrapper [tabindex]:focus,
+.recharts-wrapper [tabindex]:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.recharts-wrapper *:focus,
+.recharts-wrapper *:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Catch-all for any Recharts element that becomes focusable */
+[class^='recharts-']:focus,
+[class^='recharts-']:focus-visible,
+[class*=' recharts-']:focus,
+[class*=' recharts-']:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+svg:focus,
+svg:focus-visible {
+  outline: none !important;
+}

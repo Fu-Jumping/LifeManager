@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useState } from 'react';
+import { useMemo, useCallback, useState, useEffect } from 'react';
 import aphorismsData from '../assets/data/aphorisms.json';
 
 // Define the shape of the data
@@ -14,6 +14,22 @@ export const useCoreSpirit = () => {
 };
 
 export const useDailyQuote = () => {
+  const [dateSeed, setDateSeed] = useState(() => {
+    const today = new Date();
+    return today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+  });
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+        const today = new Date();
+        const currentSeed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+        if (currentSeed !== dateSeed) {
+            setDateSeed(currentSeed);
+        }
+    }, 60000); // Check every minute
+    return () => clearInterval(timer);
+  }, [dateSeed]);
+
   const quote = useMemo(() => {
     // Categories suitable for daily quote
     const dailyCategories = ['action', 'time', 'short', 'wisdom', 'minimalism', 'learning'];
@@ -28,14 +44,13 @@ export const useDailyQuote = () => {
 
     if (allQuotes.length === 0) return data.core;
 
-    // Use date as seed
-    const today = new Date();
-    const seed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+    // Use dateSeed directly
+    const seed = dateSeed;
     
     // Simple PRNG based on date
     const index = seed % allQuotes.length;
     return allQuotes[index];
-  }, []);
+  }, [dateSeed]);
 
   return quote;
 };

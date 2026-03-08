@@ -4,6 +4,7 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { setupDB } from './db';
+import { UPDATES_ENABLED } from './features';
 import { getZoomAction, nextZoomFactor } from './zoom';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -13,9 +14,10 @@ import { Readable } from 'stream';
 const store = new Store();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// Configure autoUpdater
-autoUpdater.autoDownload = true;
-autoUpdater.autoInstallOnAppQuit = true;
+if (UPDATES_ENABLED) {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+}
 
 let windowIpcRegistered = false;
 
@@ -139,26 +141,27 @@ function createWindow () {
     win.webContents.send('lifemanager:zoom-changed', { factor: next, percent: Math.round(next * 100) });
   });
 
-  // Update events
-  autoUpdater.on('update-available', (info) => {
-    win.webContents.send('update-available', info);
-  });
+  if (UPDATES_ENABLED) {
+    autoUpdater.on('update-available', (info) => {
+      win.webContents.send('update-available', info);
+    });
 
-  autoUpdater.on('update-not-available', (info) => {
-    win.webContents.send('update-not-available', info);
-  });
+    autoUpdater.on('update-not-available', (info) => {
+      win.webContents.send('update-not-available', info);
+    });
 
-  autoUpdater.on('error', (err) => {
-    win.webContents.send('update-error', err.toString());
-  });
+    autoUpdater.on('error', (err) => {
+      win.webContents.send('update-error', err.toString());
+    });
 
-  autoUpdater.on('download-progress', (progressObj) => {
-    win.webContents.send('download-progress', progressObj);
-  });
+    autoUpdater.on('download-progress', (progressObj) => {
+      win.webContents.send('download-progress', progressObj);
+    });
 
-  autoUpdater.on('update-downloaded', (info) => {
-    win.webContents.send('update-downloaded', info);
-  });
+    autoUpdater.on('update-downloaded', (info) => {
+      win.webContents.send('update-downloaded', info);
+    });
+  }
 
   if (process.env.VITE_DEV_SERVER_URL) {
     void win.loadURL(process.env.VITE_DEV_SERVER_URL).catch((e) => {
@@ -349,11 +352,14 @@ app.whenReady().then(async () => {
 
   // Auto Update IPC
   ipcMain.handle('update:check', async () => {
+    if (!UPDATES_ENABLED) return { ok: false, disabled: true };
     return autoUpdater.checkForUpdates();
   });
 
   ipcMain.handle('update:quit-and-install', () => {
+    if (!UPDATES_ENABLED) return { ok: false, disabled: true };
     autoUpdater.quitAndInstall();
+    return { ok: true };
   });
 
   protocol.handle('lifemanager-file', (request) => {
@@ -559,7 +565,7 @@ app.whenReady().then(async () => {
   });
 
   // Check for updates on startup
-  if (app.isPackaged) {
+  if (app.isPackaged && UPDATES_ENABLED) {
     autoUpdater.checkForUpdatesAndNotify().catch((err) => {
       console.error('Failed to check for updates:', err);
     });

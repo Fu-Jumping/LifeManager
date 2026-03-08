@@ -12,6 +12,7 @@ import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from 
 import WeekView from './components/WeekView';
 import TaskEditModal from '../../components/TaskEditModal';
 import TaskInfoModal from '../../components/TaskInfoModal';
+import ProgressTaskInfoModal from '../../components/ProgressTaskInfoModal';
 import CourseEditModal from './components/CourseEditModal';
 import CourseDetailModal from './components/CourseDetailModal';
 import WeeklyReviewModal from './components/WeeklyReviewModal';
@@ -360,23 +361,43 @@ const CalendarPage: React.FC = () => {
             initialEndTime={taskEditInitialEndTime}
         />
 
-        <TaskInfoModal
-            open={!!viewingTask}
-            task={viewingTask}
-            todayDate={dayjs().format('YYYY-MM-DD')}
-            onClose={() => setViewingTask(null)}
-            onEdit={(t) => {
-                setViewingTask(null);
-                setEditingTask(t);
-                setTaskEditInitialDate(undefined);
-                setTaskEditInitialStartTime(undefined);
-                setTaskEditInitialEndTime(undefined);
-                setIsTaskEditModalVisible(true);
-            }}
-            onChanged={() => {
-                fetchData();
-            }}
-        />
+        {viewingTask?.dateMode === 'progress' ? (
+            <ProgressTaskInfoModal
+                open={!!viewingTask}
+                task={viewingTask}
+                todayDate={dayjs().format('YYYY-MM-DD')}
+                onClose={() => setViewingTask(null)}
+                onEdit={(t) => {
+                    setViewingTask(null);
+                    setEditingTask(t);
+                    setTaskEditInitialDate(undefined);
+                    setTaskEditInitialStartTime(undefined);
+                    setTaskEditInitialEndTime(undefined);
+                    setIsTaskEditModalVisible(true);
+                }}
+                onChanged={() => {
+                    fetchData();
+                }}
+            />
+        ) : (
+            <TaskInfoModal
+                open={!!viewingTask}
+                task={viewingTask}
+                todayDate={dayjs().format('YYYY-MM-DD')}
+                onClose={() => setViewingTask(null)}
+                onEdit={(t) => {
+                    setViewingTask(null);
+                    setEditingTask(t);
+                    setTaskEditInitialDate(undefined);
+                    setTaskEditInitialStartTime(undefined);
+                    setTaskEditInitialEndTime(undefined);
+                    setIsTaskEditModalVisible(true);
+                }}
+                onChanged={() => {
+                    fetchData();
+                }}
+            />
+        )}
 
         <CourseEditModal
             visible={isCourseEditModalVisible}

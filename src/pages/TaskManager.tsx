@@ -63,6 +63,7 @@ import TaskDatePicker, { type TaskDateValue } from '../components/TaskDatePicker
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
 import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
+import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import RecycleBinModal from '../components/RecycleBinModal';
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/timeUtils';
 
@@ -1200,18 +1201,33 @@ const TaskManager: React.FC = () => {
         }}
       />
 
-      <TaskInfoModal
-        open={!!viewingTask}
-        task={viewingTask}
-        onClose={() => setViewingTask(null)}
-        onEdit={(t) => {
-          setViewingTask(null);
-          handleEdit(t);
-        }}
-        onChanged={() => {
-          fetchTasks();
-        }}
-      />
+      {viewingTask?.dateMode === 'progress' ? (
+        <ProgressTaskInfoModal
+          open={!!viewingTask}
+          task={viewingTask}
+          onClose={() => setViewingTask(null)}
+          onEdit={(t) => {
+            setViewingTask(null);
+            handleEdit(t);
+          }}
+          onChanged={() => {
+            fetchTasks();
+          }}
+        />
+      ) : (
+        <TaskInfoModal
+          open={!!viewingTask}
+          task={viewingTask}
+          onClose={() => setViewingTask(null)}
+          onEdit={(t) => {
+            setViewingTask(null);
+            handleEdit(t);
+          }}
+          onChanged={() => {
+            fetchTasks();
+          }}
+        />
+      )}
 
       <RecycleBinModal
         visible={isRecycleBinVisible}

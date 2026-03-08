@@ -14,6 +14,7 @@ import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
 import TaskEditModal from '../../../components/TaskEditModal';
 import TaskInfoModal from '../../../components/TaskInfoModal';
+import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
 import { normalizeExportDir } from '../../../utils/exportPath';
 
 const { Title, Text } = Typography;
@@ -779,19 +780,35 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 initialDate={nextWeekStart.format('YYYY-MM-DD')}
             />
 
-                <TaskInfoModal
-                    open={!!viewingTask}
-                    task={viewingTask}
-                    onClose={() => setViewingTask(null)}
-                    onEdit={(t) => {
-                        setViewingTask(null);
-                        setEditingTask(t);
-                        setIsTaskModalVisible(true);
-                    }}
-                    onChanged={() => {
-                        loadData();
-                    }}
-                />
+                {viewingTask?.dateMode === 'progress' ? (
+                    <ProgressTaskInfoModal
+                        open={!!viewingTask}
+                        task={viewingTask}
+                        onClose={() => setViewingTask(null)}
+                        onEdit={(t) => {
+                            setViewingTask(null);
+                            setEditingTask(t);
+                            setIsTaskModalVisible(true);
+                        }}
+                        onChanged={() => {
+                            loadData();
+                        }}
+                    />
+                ) : (
+                    <TaskInfoModal
+                        open={!!viewingTask}
+                        task={viewingTask}
+                        onClose={() => setViewingTask(null)}
+                        onEdit={(t) => {
+                            setViewingTask(null);
+                            setEditingTask(t);
+                            setIsTaskModalVisible(true);
+                        }}
+                        onChanged={() => {
+                            loadData();
+                        }}
+                    />
+                )}
         </Modal>
     );
 };
