@@ -6,6 +6,7 @@ import 'dayjs/locale/zh-cn';
 import html2canvas from 'html2canvas';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import { getJournalLibraryAPI } from '../services/journalLibrary';
 import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
@@ -57,8 +58,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const exportRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef<DBData | null>(null);
   const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingJournalSaveRef = useRef<DailyJournal | null>(null);
   const isProcessingRef = useRef(false);
   const defaultViewModeInitializedRef = useRef(false);
+  const journalLibraryAPI = useMemo(() => getJournalLibraryAPI(), []);
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -107,6 +110,32 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     localStorage.setItem('editorToolbarCollapsed', String(newValue));
   };
 
+  const emitJournalsUpdated = React.useCallback((journals: DBData['journals']) => {
+    window.dispatchEvent(
+      new CustomEvent(DB_UPDATED_EVENT, {
+        detail: { key: 'journals', value: journals },
+      }),
+    );
+  }, []);
+
+  const persistJournalEntry = React.useCallback(async (journal: DailyJournal) => {
+    const result = await journalLibraryAPI.upsertEntry({
+      date: journal.date,
+      lifeLog: journal.lifeLog,
+      tomorrowPlan: journal.tomorrowPlan,
+    });
+
+    if (!result.success) {
+      throw new Error(result.error || 'Failed to save journal entry');
+    }
+
+    if (result.journals) {
+      emitJournalsUpdated(result.journals);
+    }
+
+    return result;
+  }, [emitJournalsUpdated, journalLibraryAPI]);
+
   const fetchData = React.useCallback(async () => {
     try {
       setLoading(true);
@@ -136,7 +165,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       }
 
       const updatedData = { ...dbData };
-      let needsUpdate = false;
 
       // 1. Initialize today's journal if not exists (using logicalDate)
       // Only initialize if viewMode is TODAY. We shouldn't auto-create yesterday's journal if viewing yesterday?
@@ -180,15 +208,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
           lifeLog: template,
           tomorrowPlan: '',
         };
-        updatedData.journals = { ...updatedData.journals, [targetDate]: newJournal };
-        needsUpdate = true;
-      }
-
-      // 2. Initialize today's habit log if not exists
-      // No need to initialize habitRecords as it is a flat list
-      
-      if (needsUpdate) {
-         if (!dbData.journals[targetDate]) await updateDB('journals', updatedData.journals);
+        const persistResult = await persistJournalEntry(newJournal);
+        updatedData.journals = persistResult.journals || { ...updatedData.journals, [targetDate]: newJournal };
       }
 
       setData(updatedData);
@@ -199,7 +220,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentDate, pastDate, viewMode]);
+  }, [currentDate, pastDate, persistJournalEntry, viewMode]);
 
   useEffect(() => {
     fetchData();
@@ -211,6 +232,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       if (!detail?.key) return;
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
+      }
+      if (detail.key === 'journals' && detail.value) {
+        const nextJournals = detail.value as DBData['journals'];
+        setData((prev) => (prev ? { ...prev, journals: nextJournals } : prev));
+        if (dataRef.current) {
+          dataRef.current = { ...dataRef.current, journals: nextJournals };
+        }
       }
       if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, focusLogs: detail.value as FocusLog[] } : prev));
@@ -264,15 +292,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       if (journalsUpdateTimer.current) {
         clearTimeout(journalsUpdateTimer.current);
         journalsUpdateTimer.current = null;
-        const latestData = dataRef.current;
-        if (latestData) {
-          void updateDB('journals', latestData.journals).catch((e) => {
-            console.error('Failed to persist journals on unmount', e);
-          });
-        }
       }
+      const pendingJournal = pendingJournalSaveRef.current;
+      if (!pendingJournal) return;
+      pendingJournalSaveRef.current = null;
+      void persistJournalEntry(pendingJournal).catch((e) => {
+        console.error('Failed to persist journals on unmount', e);
+      });
     };
-  }, []);
+  }, [persistJournalEntry]);
 
   useEffect(() => {
     const handleFocus = () => {
@@ -286,13 +314,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     };
   }, [fetchData]);
 
-  const scheduleJournalsUpdate = (nextJournals: DBData['journals']) => {
+  const scheduleJournalsUpdate = (journal: DailyJournal) => {
     if (journalsUpdateTimer.current) {
       clearTimeout(journalsUpdateTimer.current);
     }
+    pendingJournalSaveRef.current = journal;
     journalsUpdateTimer.current = setTimeout(async () => {
       try {
-        await updateDB('journals', nextJournals);
+        const pendingJournal = pendingJournalSaveRef.current;
+        pendingJournalSaveRef.current = null;
+        journalsUpdateTimer.current = null;
+        if (!pendingJournal) return;
+        await persistJournalEntry(pendingJournal);
       } catch (error) {
         console.error('Failed to update journals:', error);
         message.error('保存失败，请重试');
@@ -303,14 +336,23 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const handleLifeLogChange = (val: string) => {
     const currentData = dataRef.current;
     if (!currentData) return;
+    const currentJournal = currentData.journals[currentDate] || {
+      date: currentDate,
+      lifeLog: '',
+      tomorrowPlan: '',
+    };
+    const nextJournal: DailyJournal = {
+      ...currentJournal,
+      lifeLog: val,
+    };
     const updatedJournals = {
       ...currentData.journals,
-      [currentDate]: { ...currentData.journals[currentDate], lifeLog: val }
+      [currentDate]: nextJournal
     };
     const nextData = { ...currentData, journals: updatedJournals };
     dataRef.current = nextData;
     setData(nextData);
-    scheduleJournalsUpdate(updatedJournals);
+    scheduleJournalsUpdate(nextJournal);
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
@@ -786,6 +828,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <Space><SmileOutlined style={{ color: 'var(--color-primary)' }} /> 今日记录</Space>
                     </div>
                     <Space size={0}>
+                        <Button
+                            type="link"
+                            size="small"
+                            onClick={() => onNavigate?.('10')}
+                        >
+                            查看日记库
+                        </Button>
                         <Tooltip title="清空内容">
                             <Button
                                 type="text"

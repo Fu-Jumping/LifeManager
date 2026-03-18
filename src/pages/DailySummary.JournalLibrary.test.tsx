@@ -1,0 +1,225 @@
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import DailySummary from './DailySummary';
+import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+
+const upsertEntryMock = vi.fn();
+const RealDate = Date;
+
+vi.mock('../services/db', () => ({
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+  getDB: vi.fn(),
+  updateDB: vi.fn(),
+}));
+
+vi.mock('../services/journalLibrary', () => ({
+  getJournalLibraryAPI: () => ({
+    readDir: vi.fn(),
+    readFile: vi.fn(),
+    writeFile: vi.fn(),
+    search: vi.fn(),
+    getRoot: vi.fn(),
+    openRoot: vi.fn(),
+    openPath: vi.fn(),
+    reveal: vi.fn(),
+    upsertEntry: upsertEntryMock,
+  }),
+}));
+
+vi.mock('../hooks/useAphorism', () => ({
+  useDailyQuote: () => 'Test Quote',
+}));
+
+vi.mock('html2canvas', () => ({
+  default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
+}));
+
+vi.mock('../components/MarkdownEditor', () => ({
+  default: ({ value, onChange, placeholder }: { value: string; onChange: (value?: string) => void; placeholder?: string }) => (
+    <textarea
+      aria-label="今日记录编辑器"
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+vi.mock('../components/DailySummaryExport', () => ({
+  default: () => <div data-testid="daily-summary-export" />,
+}));
+
+vi.mock('../components/Diet/DailyDietOverview', () => ({
+  default: () => <div data-testid="daily-diet-overview" />,
+}));
+
+const buildDB = (overrides: Record<string, unknown> = {}) => ({
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {
+    '2026-03-18': {
+      date: '2026-03-18',
+      lifeLog: '已有内容',
+      tomorrowPlan: '保留明日计划',
+    },
+  },
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  settings: {
+    general: {},
+    schedule: {
+      dayStartHour: 0,
+    },
+    focus: {},
+    notifications: {},
+    interface: {},
+    diet: {},
+  },
+  ...overrides,
+});
+
+const getPrimaryEditor = async () => {
+  const editors = await screen.findAllByRole('textbox', { name: '今日记录编辑器' });
+  return editors[0];
+};
+
+describe('DailySummary journal library integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+
+    const fixed = new RealDate('2026-03-18T10:00:00.000Z');
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return fixed;
+        }
+        return new RealDate(...args);
+      }
+      static now() {
+        return fixed.getTime();
+      }
+    }
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(buildDB());
+    (updateDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(buildDB());
+    upsertEntryMock.mockResolvedValue({
+      success: true,
+      journal: {
+        date: '2026-03-18',
+        lifeLog: '已有内容',
+        tomorrowPlan: '保留明日计划',
+      },
+      journals: buildDB().journals,
+      filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+    });
+  });
+
+  afterEach(() => {
+    globalThis.Date = RealDate;
+  });
+
+  it('renders 查看日记库 and navigates to the journal library', async () => {
+    const onNavigate = vi.fn();
+
+    render(
+      <AntdApp>
+        <DailySummary onNavigate={onNavigate} />
+      </AntdApp>,
+    );
+
+    const button = await screen.findByRole('button', { name: '查看日记库' });
+    fireEvent.click(button);
+
+    expect(onNavigate).toHaveBeenCalledWith('10');
+  });
+
+  it('persists lifeLog through journalLibraryAPI.upsertEntry', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    fireEvent.change(editor, { target: { value: '新的今日记录' } });
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '新的今日记录',
+        tomorrowPlan: '保留明日计划',
+      });
+    });
+
+    expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
+  });
+
+  it('creates today journal through journalLibraryAPI.upsertEntry when missing', async () => {
+    localStorage.setItem('dailyJournalTemplate', '模板内容');
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({ journals: {} }),
+    );
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '模板内容',
+        tomorrowPlan: '',
+      });
+    });
+
+    expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
+  });
+
+  it('refreshes the editor when journals DB updates arrive from outside', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    expect(editor).toHaveValue('已有内容');
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'journals',
+            value: {
+              '2026-03-18': {
+                date: '2026-03-18',
+                lifeLog: '来自日记库的新内容',
+                tomorrowPlan: '保留明日计划',
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('来自日记库的新内容');
+    });
+  });
+});
