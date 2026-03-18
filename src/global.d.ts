@@ -1,5 +1,5 @@
 // src/global.d.ts
-import { DBData } from './types';
+import { DBData, DailyJournal } from './types';
 
 export {};
 
@@ -41,6 +41,31 @@ export interface NotesAPI {
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
 }
 
+export interface JournalUpsertPayload {
+  date: string;
+  lifeLog: string;
+  tomorrowPlan?: string;
+}
+
+export interface JournalLibraryAPI {
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
+  getRoot: () => Promise<string>;
+  openRoot: () => Promise<{ success: boolean; error?: string; code?: string }>;
+  openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  upsertEntry: (payload: JournalUpsertPayload) => Promise<{
+    success: boolean;
+    journal?: DailyJournal;
+    filePath?: string;
+    journals?: Record<string, DailyJournal>;
+    error?: string;
+    code?: string;
+  }>;
+}
+
 declare global {
   interface Window {
     electronAPI: {
@@ -68,6 +93,7 @@ declare global {
       onDownloadProgress?: (callback: (progress: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => void) => (() => void);
     };
     notesAPI: NotesAPI;
+    journalLibraryAPI?: JournalLibraryAPI;
     notesExportInternal?: {
       notifyReady: () => void;
     };

@@ -70,6 +70,19 @@ contextBridge.exposeInMainWorld('notesAPI', {
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
 });
 
+contextBridge.exposeInMainWorld('journalLibraryAPI', {
+  readDir: () => ipcRenderer.invoke('journal-library:read-dir'),
+  readFile: (path: string) => ipcRenderer.invoke('journal-library:read-file', path),
+  writeFile: (path: string, content: string) => ipcRenderer.invoke('journal-library:write-file', path, content),
+  search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('journal-library:search', query, options),
+  getRoot: () => ipcRenderer.invoke('journal-library:get-root'),
+  openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
+  openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
+  reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
+  upsertEntry: (payload: { date: string; lifeLog: string; tomorrowPlan?: string }) =>
+    ipcRenderer.invoke('journal-library:upsert-entry', payload),
+});
+
 if (new URLSearchParams(window.location.search).get('notes-export') === '1') {
   contextBridge.exposeInMainWorld('notesExportInternal', {
     notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
