@@ -1,0 +1,406 @@
+import { app, ipcMain, shell } from 'electron';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { getMainDB } from './db';
+
+export interface JournalFileNode {
+  key: string;
+  title: string;
+  isLeaf: boolean;
+  children?: JournalFileNode[];
+  type: 'file' | 'directory';
+}
+
+export interface JournalSearchResult {
+  path: string;
+  title: string;
+  relativePath: string;
+  matchType: 'title' | 'content';
+  excerpt: string;
+}
+
+type DailyJournal = {
+  date: string;
+  lifeLog: string;
+  tomorrowPlan: string;
+};
+
+type JournalMap = Record<string, DailyJournal>;
+
+type JournalLibraryErrorCode =
+  | 'INVALID_DATE'
+  | 'INVALID_PATH'
+  | 'ENTRY_NOT_FOUND'
+  | 'JOURNAL_LIBRARY_UNKNOWN_ERROR';
+
+type JournalLibraryError = Error & { code?: JournalLibraryErrorCode };
+
+const JOURNAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const createJournalLibraryError = (code: JournalLibraryErrorCode, message: string): JournalLibraryError => {
+  const error = new Error(message) as JournalLibraryError;
+  error.code = code;
+  return error;
+};
+
+const toErrorResult = (error: unknown, fallbackMessage: string) => {
+  const resolvedError = error as JournalLibraryError;
+  return {
+    success: false as const,
+    error: resolvedError?.message || fallbackMessage,
+    code: resolvedError?.code || 'JOURNAL_LIBRARY_UNKNOWN_ERROR',
+  };
+};
+
+const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.handle>[1]) => {
+  ipcMain.removeHandler?.(channel);
+  ipcMain.handle(channel, handler);
+};
+
+const normalizeDate = (date: string): string => {
+  const trimmed = date.trim();
+  if (!JOURNAL_DATE_RE.test(trimmed)) {
+    throw createJournalLibraryError('INVALID_DATE', 'Invalid journal date');
+  }
+  return trimmed;
+};
+
+const getYearMonthParts = (date: string) => {
+  const normalizedDate = normalizeDate(date);
+  return {
+    normalizedDate,
+    year: normalizedDate.slice(0, 4),
+    month: normalizedDate.slice(0, 7),
+    fileName: `${normalizedDate}.md`,
+  };
+};
+
+export const getJournalRoot = (): string => {
+  return path.join(app.getPath('documents'), 'LifeManager', 'Journals');
+};
+
+const ensureJournalRootExists = async () => {
+  const root = getJournalRoot();
+  await fs.mkdir(root, { recursive: true });
+  return root;
+};
+
+export const getJournalMirrorPath = (rootPath: string, date: string): string => {
+  const { normalizedDate, year, month, fileName } = getYearMonthParts(date);
+  void normalizedDate;
+  return path.join(rootPath, year, month, fileName);
+};
+
+const pruneEmptyParents = async (rootPath: string, date: string) => {
+  const { year, month } = getYearMonthParts(date);
+  const monthDir = path.join(rootPath, year, month);
+  const yearDir = path.join(rootPath, year);
+
+  try {
+    await fs.rmdir(monthDir);
+  } catch {
+    return;
+  }
+
+  try {
+    await fs.rmdir(yearDir);
+  } catch {
+    return;
+  }
+};
+
+export const syncJournalMirror = async (rootPath: string, date: string, lifeLog: string): Promise<string> => {
+  const filePath = getJournalMirrorPath(rootPath, date);
+  const trimmedContent = lifeLog.trim();
+
+  if (!trimmedContent) {
+    try {
+      await fs.unlink(filePath);
+    } catch {
+      return filePath;
+    }
+
+    await pruneEmptyParents(rootPath, date);
+    return filePath;
+  }
+
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, lifeLog, 'utf-8');
+  return filePath;
+};
+
+const getJournalEntries = (journals: JournalMap) => {
+  return Object.values(journals)
+    .filter((entry) => entry.lifeLog.trim())
+    .sort((left, right) => right.date.localeCompare(left.date));
+};
+
+export const buildJournalTree = (
+  journals: JournalMap,
+  rootPath = getJournalRoot(),
+): JournalFileNode[] => {
+  const yearMap = new Map<string, Map<string, JournalFileNode[]>>();
+
+  for (const entry of getJournalEntries(journals)) {
+    const { year, month, fileName } = getYearMonthParts(entry.date);
+    if (!yearMap.has(year)) {
+      yearMap.set(year, new Map<string, JournalFileNode[]>());
+    }
+    const monthMap = yearMap.get(year)!;
+    if (!monthMap.has(month)) {
+      monthMap.set(month, []);
+    }
+
+    monthMap.get(month)!.push({
+      key: getJournalMirrorPath(rootPath, entry.date),
+      title: fileName,
+      isLeaf: true,
+      type: 'file',
+    });
+  }
+
+  return [...yearMap.entries()]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .map(([year, monthMap]) => ({
+      key: path.join(rootPath, year),
+      title: year,
+      isLeaf: false,
+      type: 'directory' as const,
+      children: [...monthMap.entries()]
+        .sort(([left], [right]) => right.localeCompare(left))
+        .map(([month, files]) => ({
+          key: path.join(rootPath, year, month),
+          title: month,
+          isLeaf: false,
+          type: 'directory' as const,
+          children: files.sort((left, right) => right.title.localeCompare(left.title)),
+        })),
+    }));
+};
+
+const getSearchExcerpt = (content: string, queryIndex: number): string => {
+  const lineStart = content.lastIndexOf('\n', queryIndex);
+  const lineEnd = content.indexOf('\n', queryIndex);
+  const start = lineStart >= 0 ? lineStart + 1 : 0;
+  const end = lineEnd >= 0 ? lineEnd : content.length;
+  const rawLine = content.slice(start, end).trim();
+  const excerptSource = rawLine || content.trim();
+
+  if (excerptSource.length <= 120) {
+    return excerptSource;
+  }
+
+  const sliceStart = Math.max(0, queryIndex - 36);
+  const sliceEnd = Math.min(content.length, queryIndex + 84);
+  const snippet = content.slice(sliceStart, sliceEnd).replace(/\s+/g, ' ').trim();
+  return `${sliceStart > 0 ? '...' : ''}${snippet}${sliceEnd < content.length ? '...' : ''}`;
+};
+
+export const searchJournalEntries = (
+  journals: JournalMap,
+  query: string,
+  options?: { limit?: number },
+  rootPath = getJournalRoot(),
+): JournalSearchResult[] => {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) return [];
+
+  const limit = Math.max(1, Math.floor(options?.limit ?? 50));
+  const results = getJournalEntries(journals)
+    .map((entry) => {
+      const { year, month, fileName } = getYearMonthParts(entry.date);
+      const normalizedTitle = fileName.toLowerCase();
+      const normalizedContent = entry.lifeLog.toLowerCase();
+      const titleMatches = normalizedTitle.includes(normalizedQuery);
+      const contentMatchIndex = normalizedContent.indexOf(normalizedQuery);
+
+      if (!titleMatches && contentMatchIndex < 0) {
+        return null;
+      }
+
+      return {
+        path: getJournalMirrorPath(rootPath, entry.date),
+        title: fileName,
+        relativePath: path.join(year, month, fileName),
+        matchType: titleMatches ? 'title' as const : 'content' as const,
+        excerpt: getSearchExcerpt(entry.lifeLog, Math.max(contentMatchIndex, 0)),
+      };
+    })
+    .filter((entry): entry is JournalSearchResult => !!entry);
+
+  return results
+    .sort((left, right) => {
+      if (left.matchType !== right.matchType) {
+        return left.matchType === 'title' ? -1 : 1;
+      }
+      return right.title.localeCompare(left.title);
+    })
+    .slice(0, limit);
+};
+
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
+  const resolvedRoot = path.resolve(rootPath);
+  const resolvedTarget = path.resolve(targetPath);
+  const relativePath = path.relative(resolvedRoot, resolvedTarget);
+  return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
+};
+
+const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
+  const resolvedRoot = path.resolve(rootPath);
+  const candidate = path.isAbsolute(inputPath)
+    ? path.resolve(inputPath)
+    : path.resolve(resolvedRoot, inputPath);
+
+  if (!isPathWithinRoot(candidate, resolvedRoot)) {
+    throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+  }
+
+  return candidate;
+};
+
+const getJournalDateFromPath = (filePath: string, rootPath: string): string => {
+  const safePath = resolvePathInRoot(filePath, rootPath);
+  const fileName = path.basename(safePath);
+  const date = fileName.replace(/\.md$/i, '');
+  return normalizeDate(date);
+};
+
+const getJournalEntryByDate = (date: string): DailyJournal | undefined => {
+  const db = getMainDB();
+  return db.data.journals?.[date];
+};
+
+const ensureMirrorForEntry = async (rootPath: string, date: string, entry: DailyJournal | undefined) => {
+  if (!entry || !entry.lifeLog.trim()) {
+    throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
+  }
+  await syncJournalMirror(rootPath, date, entry.lifeLog);
+};
+
+export const setupJournalLibraryHandlers = () => {
+  registerHandle('journal-library:read-dir', async () => {
+    try {
+      const root = await ensureJournalRootExists();
+      const tree = buildJournalTree(getMainDB().data.journals || {}, root);
+      return { success: true, rootPath: root, data: tree };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to read journal library');
+    }
+  });
+
+  registerHandle('journal-library:read-file', async (_event, filePath: string) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const date = getJournalDateFromPath(filePath, root);
+      const entry = getJournalEntryByDate(date);
+      await ensureMirrorForEntry(root, date, entry);
+      return { success: true, content: entry!.lifeLog };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to read journal');
+    }
+  });
+
+  registerHandle('journal-library:write-file', async (_event, filePath: string, content: string) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const date = getJournalDateFromPath(filePath, root);
+      const db = getMainDB();
+      const previous = db.data.journals?.[date];
+      db.data.journals = {
+        ...db.data.journals,
+        [date]: {
+          date,
+          lifeLog: content,
+          tomorrowPlan: previous?.tomorrowPlan || '',
+        },
+      };
+      await db.write();
+      await syncJournalMirror(root, date, content);
+      return { success: true };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to write journal');
+    }
+  });
+
+  registerHandle('journal-library:upsert-entry', async (_event, payload: { date: string; lifeLog: string; tomorrowPlan?: string }) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const date = normalizeDate(payload.date);
+      const db = getMainDB();
+      const previous = db.data.journals?.[date];
+      db.data.journals = {
+        ...db.data.journals,
+        [date]: {
+          date,
+          lifeLog: payload.lifeLog,
+          tomorrowPlan: payload.tomorrowPlan ?? previous?.tomorrowPlan ?? '',
+        },
+      };
+      await db.write();
+      const filePath = await syncJournalMirror(root, date, payload.lifeLog);
+      return {
+        success: true,
+        journal: db.data.journals[date],
+        filePath,
+        journals: JSON.parse(JSON.stringify(db.data.journals)),
+      };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to save journal entry');
+    }
+  });
+
+  registerHandle('journal-library:search', async (_event, query: string, options?: { limit?: number }) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const results = searchJournalEntries(getMainDB().data.journals || {}, query, options, root);
+      return { success: true, results };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to search journals');
+    }
+  });
+
+  registerHandle('journal-library:get-root', async () => {
+    return ensureJournalRootExists();
+  });
+
+  registerHandle('journal-library:open-root', async () => {
+    try {
+      const root = await ensureJournalRootExists();
+      const result = await shell.openPath(root);
+      if (result) {
+        throw createJournalLibraryError('INVALID_PATH', result);
+      }
+      return { success: true };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to open journal root');
+    }
+  });
+
+  registerHandle('journal-library:open-path', async (_event, targetPath: string) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const safePath = resolvePathInRoot(targetPath, root);
+      const result = await shell.openPath(safePath);
+      if (result) {
+        throw createJournalLibraryError('INVALID_PATH', result);
+      }
+      return { success: true };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to open journal path');
+    }
+  });
+
+  registerHandle('journal-library:reveal', async (_event, filePath: string) => {
+    try {
+      const root = await ensureJournalRootExists();
+      const date = getJournalDateFromPath(filePath, root);
+      const entry = getJournalEntryByDate(date);
+      await ensureMirrorForEntry(root, date, entry);
+      const safePath = getJournalMirrorPath(root, date);
+      shell.showItemInFolder(safePath);
+      return { success: true };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to reveal journal');
+    }
+  });
+};

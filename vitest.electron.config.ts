@@ -4,6 +4,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    include: ['electron/notes.test.ts'],
+    include: ['electron/**/*.test.ts'],
   },
 });

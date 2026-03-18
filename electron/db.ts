@@ -283,6 +283,13 @@ const defaultData: DBData = {
 
 let db: Low<DBData>;
 
+export const getMainDB = (): Low<DBData> => {
+  if (!db) {
+    throw new Error('Database has not been initialized');
+  }
+  return db;
+};
+
 export const setupDB = async () => {
   const userDataPath = app.getPath('userData');
   const dbPath = path.join(userDataPath, 'db.json');
