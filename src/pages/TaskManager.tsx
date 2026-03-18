@@ -54,7 +54,15 @@ dayjs.updateLocale('zh-cn', {
   weekStart: 1, // Set Monday as start of week
 });
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../services/db';
-import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData, ProgressRecord } from '../types';
+import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData, ProgressRecord, ProjectKind, ProjectStatus } from '../types';
+import {
+  applyManualProjectStatus,
+  getProjectStatus,
+  isProjectTask,
+  PROJECT_KIND_META,
+  PROJECT_STATUS_META,
+  syncProjectTask,
+} from '../services/projectRules';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, getSceneLabel, getQuadrantLabel, getStatusLabel } from '../utils/constants';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 
@@ -66,6 +74,7 @@ import TaskInfoModal from '../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import RecycleBinModal from '../components/RecycleBinModal';
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/timeUtils';
+import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -230,7 +239,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                     {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
                                     <div style={{ fontWeight: 500, fontSize: 15, color: 'var(--color-text-main)', wordBreak: 'break-word', lineHeight: 1.4 }}>{task.title}</div>
                                 </div>
-                                {task.dateMode === 'progress' && task.progressConfig && (
+                                {isProjectTask(task) && task.progressConfig && (
                                     <div style={{ marginBottom: 12 }}>
                                         {(() => {
                                           const cfg = task.progressConfig!;
@@ -247,7 +256,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                                 percent={percent}
                                                 size="small"
                                                 showInfo={false}
-                                                strokeColor={task.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                                                strokeColor={getProjectStatus(task) === 'completed' ? '#52c41a' : 'var(--color-primary)'}
                                               />
                                               <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
                                                 <span>进度</span>
@@ -538,7 +547,7 @@ import ProgressTaskItem from '../components/ProgressTaskItem';
 const TaskProgressView: React.FC<{ tasks: Task[], progressRecords: ProgressRecord[], onTaskRefresh: () => void }> = ({ tasks, progressRecords, onTaskRefresh }) => {
     // Filtered by parent 'filteredTasks', so we just double check dateMode for safety
     const progressTasks = useMemo(() => {
-        return tasks.filter(t => t.dateMode === 'progress');
+        return tasks.filter((task) => isProjectTask(task));
     }, [tasks]);
 
     if (progressTasks.length === 0) {
@@ -598,7 +607,10 @@ const TaskManager: React.FC = () => {
   // Filter States
   const [sceneFilter, setSceneFilter] = useState<string | null>(null);
   const [quadrantFilter, setQuadrantFilter] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
+  const [regularStatusFilter, setRegularStatusFilter] = useState<TaskStatus | null>(null);
+  const [objectTypeFilter, setObjectTypeFilter] = useState<TaskManagerObjectFilter>('all');
+  const [projectKindFilter, setProjectKindFilter] = useState<ProjectKind | null>(null);
+  const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatus | null>(null);
   
   // Show Completed Toggle (Default false: hide completed)
   const [showCompleted, setShowCompleted] = useState(false);
@@ -684,28 +696,19 @@ const TaskManager: React.FC = () => {
 
   // Filter Logic
   const filteredTasks = useMemo(() => {
-        return tasks.filter(task => {
-            if (task.deletedAt) return false;
-
-            // 1. Show/Hide Completed Logic
-            // Table/Gantt: always respect. Kanban: only if grouped by scene.
-            const shouldCheckCompleted = activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene');
-
-            if (shouldCheckCompleted && !showCompleted && task.status === 'completed') {
-                return false;
-            }
-
-            // 2. Standard Filters
-            if (sceneFilter && task.scene !== sceneFilter) return false;
-            if (quadrantFilter && task.quadrant !== quadrantFilter) return false;
-            if (statusFilter && task.status !== statusFilter) return false;
-            
-            // 3. View specific filters
-            if (activeTab === 'progress' && task.dateMode !== 'progress') return false;
-
-            return true;
+        return filterTaskManagerTasks(tasks, {
+            activeTab: activeTab as any,
+            kanbanGroupBy,
+            showCompleted,
+            currentDate: dayjs().format('YYYY-MM-DD'),
+            objectTypeFilter,
+            projectKindFilter,
+            projectStatusFilter,
+            regularStatusFilter,
+            sceneFilter: sceneFilter as TaskScene | null,
+            quadrantFilter: quadrantFilter as TaskQuadrant | null,
         });
-    }, [tasks, sceneFilter, quadrantFilter, statusFilter, showCompleted, activeTab, kanbanGroupBy]);
+    }, [tasks, activeTab, kanbanGroupBy, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -722,7 +725,22 @@ const TaskManager: React.FC = () => {
   }, []);
 
   const handleTaskUpdate = useCallback(async (task: Task) => {
-    const updatedTasks = tasks.map(t => t.id === task.id ? task : t);
+    const originalTask = tasks.find((item) => item.id === task.id);
+    let nextTask = task;
+
+    if (originalTask && isProjectTask(originalTask)) {
+      if (task.status !== originalTask.status) {
+        nextTask = applyManualProjectStatus(
+          originalTask,
+          task.status === 'completed' ? 'completed' : 'in_progress',
+          dayjs().format('YYYY-MM-DD'),
+        );
+      } else {
+        nextTask = syncProjectTask(task, dayjs().format('YYYY-MM-DD')).task;
+      }
+    }
+
+    const updatedTasks = tasks.map(t => t.id === task.id ? nextTask : t);
     setTasks(updatedTasks);
     await updateDB('tasks', updatedTasks);
   }, [tasks]);
@@ -836,7 +854,7 @@ const TaskManager: React.FC = () => {
       key: 'progress',
       width: 150,
       render: (_: unknown, record: Task) => {
-          if (record.dateMode !== 'progress' || !record.progressConfig) return <Text type="secondary">-</Text>;
+          if (!isProjectTask(record) || !record.progressConfig) return <Text type="secondary">-</Text>;
           
           const cfg = record.progressConfig;
           const isTime = cfg.type === 'time';
@@ -846,10 +864,11 @@ const TaskManager: React.FC = () => {
           const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
           const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
           const totalDisplay = cfg.total;
+          const projectStatus = getProjectStatus(record);
           
           return (
               <div style={{ width: 120 }}>
-                  <Progress percent={percent} size="small" showInfo={false} strokeColor={record.status === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
+                  <Progress percent={percent} size="small" showInfo={false} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
                   <div style={{ fontSize: 10, color: 'var(--color-text-secondary)' }}>
                       {currentDisplay} / {totalDisplay} {cfg.unit}
                   </div>
@@ -884,8 +903,12 @@ const TaskManager: React.FC = () => {
       dataIndex: 'status',
       key: 'status',
       width: 100,
-      render: (status: TaskStatus) => {
-          const info = TASK_STATUSES[status] || TASK_STATUSES['todo'];
+      render: (_status: TaskStatus, record: Task) => {
+          if (isProjectTask(record)) {
+            const info = PROJECT_STATUS_META[getProjectStatus(record)];
+            return <Tag color={info.color}>{info.label}</Tag>;
+          }
+          const info = TASK_STATUSES[record.status] || TASK_STATUSES['todo'];
           return <Tag color={info.color}>{info.emoji} {info.label}</Tag>;
       }
     },
@@ -1000,8 +1023,8 @@ const TaskManager: React.FC = () => {
                 style={{ width: '100%' }} 
                 allowClear 
                 placeholder="全部"
-                value={statusFilter}
-                onChange={setStatusFilter}
+                value={regularStatusFilter}
+                onChange={setRegularStatusFilter}
               >
                   {Object.entries(TASK_STATUSES)
                     .filter(([key]) => {
@@ -1013,6 +1036,45 @@ const TaskManager: React.FC = () => {
                     })
                     .map(([key, info]) => (
                       <Option key={key} value={key}>{info.emoji} {info.label}</Option>
+                  ))}
+              </Select>
+          </div>
+          <div style={{ marginTop: 12 }}>
+              <div style={{ marginBottom: 4, fontWeight: 500 }}>对象类型</div>
+              <Select
+                style={{ width: '100%' }}
+                value={objectTypeFilter}
+                onChange={setObjectTypeFilter}
+              >
+                  <Option value="all">全部对象</Option>
+                  <Option value="task">普通任务</Option>
+                  <Option value="project">项目</Option>
+              </Select>
+          </div>
+          <div style={{ marginTop: 12 }}>
+              <div style={{ marginBottom: 4, fontWeight: 500 }}>项目类型</div>
+              <Select
+                style={{ width: '100%' }}
+                allowClear
+                placeholder="全部"
+                value={projectKindFilter}
+                onChange={setProjectKindFilter}
+              >
+                  <Option value="stage">{PROJECT_KIND_META.stage.label}</Option>
+                  <Option value="continuous">{PROJECT_KIND_META.continuous.label}</Option>
+              </Select>
+          </div>
+          <div style={{ marginTop: 12 }}>
+              <div style={{ marginBottom: 4, fontWeight: 500 }}>项目状态</div>
+              <Select
+                style={{ width: '100%' }}
+                allowClear
+                placeholder="全部"
+                value={projectStatusFilter}
+                onChange={setProjectStatusFilter}
+              >
+                  {Object.entries(PROJECT_STATUS_META).map(([key, info]) => (
+                    <Option key={key} value={key}>{info.label}</Option>
                   ))}
               </Select>
           </div>
@@ -1035,8 +1097,20 @@ const TaskManager: React.FC = () => {
 
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 24, alignItems: 'center' }}>
+      <div
+        className="task-manager-toolbar"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: 24,
+          borderBottomWidth: 1,
+          borderBottomStyle: 'solid',
+          borderBottomColor: 'var(--color-border-light)',
+        }}
+      >
         <Tabs
+            className="task-manager-tabs"
             activeKey={activeTab}
             onChange={setActiveTab}
             items={[
@@ -1047,7 +1121,7 @@ const TaskManager: React.FC = () => {
                 { key: 'gantt', label: <span><BarChartOutlined />甘特图</span> },
                 { key: 'progress', label: <span><BarChartOutlined />进度视图</span> },
             ]}
-            style={{ marginBottom: -16, flex: 1 }} 
+            style={{ flex: 1 }}
         />
         
         <Space className="task-manager-filters">
@@ -1065,6 +1139,7 @@ const TaskManager: React.FC = () => {
 
             {activeTab === 'kanban' && (
                 <Segmented
+                    shape="capsule"
                     value={kanbanGroupBy}
                     onChange={(val) => setKanbanGroupBy(val as 'status' | 'scene')}
                     options={[
@@ -1075,7 +1150,7 @@ const TaskManager: React.FC = () => {
             )}
             
             <Dropdown popupRender={() => filterMenu} trigger={['click']} placement="bottomRight">
-                <Button icon={<FilterOutlined />}>筛选 {(sceneFilter || quadrantFilter || statusFilter) && <Tag color="blue" style={{ marginLeft: 4 }}>!</Tag>}</Button>
+                <Button icon={<FilterOutlined />}>筛选{(sceneFilter || quadrantFilter || regularStatusFilter || objectTypeFilter !== 'all' || projectKindFilter || projectStatusFilter) && <Tag color="blue" style={{ marginLeft: 4 }}>!</Tag>}</Button>
             </Dropdown>
 
             <Button icon={<DeleteOutlined />} onClick={() => setIsRecycleBinVisible(true)}>回收站</Button>
@@ -1201,7 +1276,7 @@ const TaskManager: React.FC = () => {
         }}
       />
 
-      {viewingTask?.dateMode === 'progress' ? (
+      {isProjectTask(viewingTask) ? (
         <ProgressTaskInfoModal
           open={!!viewingTask}
           task={viewingTask}
