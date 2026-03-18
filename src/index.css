@@ -82,9 +82,11 @@ body {
   color: var(--color-text-main) !important;
   border-radius: 999px !important;
   transition: color 0.3s cubic-bezier(0.645, 0.045, 0.355, 1);
+  position: relative;
+  z-index: 2;
 }
 
-.task-manager-filters .ant-segmented-item:hover {
+.task-manager-filters .ant-segmented-item:not(.ant-segmented-item-selected):hover {
   background: var(--color-bg-item-hover) !important;
   color: var(--color-text-main) !important;
 }
@@ -95,9 +97,15 @@ body {
   border-radius: 999px !important;
 }
 
+.task-manager-filters .ant-segmented-item-selected:hover {
+  color: var(--color-text-inverse) !important;
+  background: transparent !important;
+}
+
 .task-manager-filters .ant-segmented-thumb {
   background: var(--color-primary) !important;
   border-radius: 999px !important;
+  z-index: 1;
   transition: transform 0.3s cubic-bezier(0.645, 0.045, 0.355, 1), width 0.3s cubic-bezier(0.645, 0.045, 0.355, 1) !important;
 }
 
