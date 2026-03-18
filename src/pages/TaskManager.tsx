@@ -1127,14 +1127,15 @@ const TaskManager: React.FC = () => {
         <Space className="task-manager-filters">
             {/* Toggle Show Completed (Table, Gantt, and Kanban by Scene) */}
             {(activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene')) && (
-                <Radio.Group 
-                    value={showCompleted} 
-                    onChange={e => setShowCompleted(e.target.value)}
-                    buttonStyle="solid"
-                >
-                    <Radio.Button value={false}>未完成</Radio.Button>
-                    <Radio.Button value={true}>全部</Radio.Button>
-                </Radio.Group>
+                <Segmented<boolean>
+                    shape="capsule"
+                    value={showCompleted}
+                    onChange={(val) => setShowCompleted(val)}
+                    options={[
+                        { label: '未完成', value: false },
+                        { label: '全部', value: true },
+                    ]}
+                />
             )}
 
             {activeTab === 'kanban' && (
