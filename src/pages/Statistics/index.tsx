@@ -6,12 +6,19 @@ import dayjs from 'dayjs';
 import html2canvas from 'html2canvas';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
 import type { DBData, DailyStat } from '../../types';
+import {
+    getDailyProjectCollections,
+    getProjectTasksForMonthExport,
+    getWeeklyProjectCollections,
+} from '../../services/projectCollections';
+import { isProjectTask } from '../../services/projectRules';
 import CustomLoading from '../../components/CustomLoading';
 import DailySummaryExport from '../../components/DailySummaryExport';
 import WeeklySummaryExport from '../../components/WeeklySummaryExport';
 import MonthlySummaryExport from '../../components/MonthlySummaryExport';
 import { useTheme } from '../../context/ThemeContext';
 import { normalizeExportDir } from '../../utils/exportPath';
+import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 
 // Import Sub-components
 import FocusStatistics from './components/Focus/FocusStatistics';
@@ -396,6 +403,7 @@ const HiddenExportArea: React.FC<{
 
         // Tasks
         const rangeTasks = data.tasks.filter(t => {
+            if (t.deletedAt || isProjectTask(t)) return false;
             const d = t.startDate || t.planDate;
             return d && d >= startStr && d <= endStr;
         });
@@ -454,8 +462,9 @@ const HiddenExportArea: React.FC<{
         }
 
         // Progress Trends
-        const progressTasks = data.tasks
-            .filter(t => t.dateMode === 'progress' && !t.archived)
+        const progressTasks = (rType === 'month'
+            ? getProjectTasksForMonthExport(data.tasks || [])
+            : getWeeklyProjectCollections(data.tasks || [], startStr, endStr))
             .map(task => {
                 const trend: number[] = [];
                 let curr = start.clone();
@@ -557,19 +566,17 @@ const HiddenExportArea: React.FC<{
              const focusStr = totalDuration >= 60 ? `${(totalDuration/60).toFixed(1)}h` : `${totalDuration}m`;
              
              // 2. Tasks (Today's Plan + Progress Tasks)
-             const todayTasks = data.tasks.filter(t => {
-                 const d = t.startDate || t.planDate;
-                 const isToday = d === todayStr;
-                 const isProgress = t.dateMode === 'progress';
-                 return (isToday || isProgress) && !t.archived;
-             });
-             const completedCount = todayTasks.filter(t => t.status === 'completed' && t.dateMode !== 'progress').length;
-             const totalTodayCount = todayTasks.filter(t => t.dateMode !== 'progress').length;
+             const regularTasks = data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, todayStr));
+             const projectTasks = getDailyProjectCollections(data.tasks || [], todayStr);
+             const todayTasks = [...regularTasks, ...projectTasks];
+             const completedCount = regularTasks.filter(t => t.status === 'completed').length;
+             const totalTodayCount = regularTasks.length;
              const completionStr = `${completedCount}/${totalTodayCount}`;
              
              // 3. Tomorrow Tasks
              const tomorrowStr = start.add(1, 'day').format('YYYY-MM-DD');
              const tomorrowTasks = data.tasks.filter(t => {
+                 if (t.deletedAt || isProjectTask(t)) return false;
                  const d = t.startDate || t.planDate;
                  return d === tomorrowStr && !t.archived;
              });

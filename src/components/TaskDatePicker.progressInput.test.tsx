@@ -1,6 +1,6 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { describe, expect, it, vi } from 'vitest';
 import TaskDatePicker from './TaskDatePicker';
 
 if (!(globalThis as any).ResizeObserver) {
@@ -11,10 +11,59 @@ if (!(globalThis as any).ResizeObserver) {
   };
 }
 
-describe('TaskDatePicker progress input', () => {
-  it('进度配置输入不应因 value 引用变化而回弹', async () => {
+const dbStub = {
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  settings: undefined,
+};
+
+function getLatestDialog(): HTMLElement {
+  return screen.getAllByRole('dialog').at(-1) as HTMLElement;
+}
+
+async function openConfigDialog() {
+  fireEvent.click(screen.getByRole('button', { name: /calendar/i }));
+  await waitFor(() => {
+    expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0);
+  });
+  return getLatestDialog();
+}
+
+async function clickProjectConfigSave() {
+  fireEvent.click(screen.getByRole('button', { name: 'task-date-config-save' }));
+}
+
+describe('TaskDatePicker project input', () => {
+  it('日期快捷按钮显示正常中文', async () => {
     (window as any).electronAPI = {
-      dbRead: async () => ({ tasks: [], habits: [], habitRecords: [], focusLogs: [], progressRecords: [], countdowns: [], journals: {}, dailyStats: [], courses: [], courseExceptions: [], semesters: [], weeklyReviews: [], sleepRecords: [], dietRecords: [], waterRecords: [], settings: undefined }),
+      dbRead: async () => dbStub,
+      dbUpdate: async () => ({}),
+    };
+
+    await act(async () => {
+      render(<TaskDatePicker onChange={() => undefined} />);
+    });
+
+    expect(screen.getByRole('button', { name: /今\s*天/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /明\s*天/ })).toBeInTheDocument();
+  });
+
+  it('项目配置输入不应因 value 引用变化而回退', async () => {
+    (window as any).electronAPI = {
+      dbRead: async () => dbStub,
       dbUpdate: async () => ({}),
     };
 
@@ -23,7 +72,9 @@ describe('TaskDatePicker progress input', () => {
         dateMode: 'progress' as const,
         startDate: '2026-03-07',
         progressConfig: { type: 'count' as const, total: 10, unit: '次', currentCount: 0 },
+        projectMeta: { kind: 'stage' as const, status: 'in_progress' as const },
       };
+
       return (
         <div>
           <button onClick={() => undefined}>rerender</button>
@@ -34,54 +85,109 @@ describe('TaskDatePicker progress input', () => {
 
     const { rerender } = render(<Wrapper />);
 
-    const triggers = screen.getAllByRole('button', { name: /进度/ });
-    fireEvent.click(triggers[0]);
+    await openConfigDialog();
 
-    const totalInputs = await screen.findAllByRole('spinbutton');
-    const totalInput = totalInputs[0] as HTMLInputElement;
-
+    const totalInput = (await screen.findAllByRole('spinbutton'))[0] as HTMLInputElement;
     fireEvent.change(totalInput, { target: { value: '12' } });
     fireEvent.blur(totalInput);
-    expect((totalInputs[0] as HTMLInputElement).value).toContain('12');
+    expect(totalInput.value).toContain('12');
 
     rerender(<Wrapper />);
 
-    const totalInputsAfter = await screen.findAllByRole('spinbutton');
-    expect((totalInputsAfter[0] as HTMLInputElement).value).toContain('12');
+    const totalInputAfter = (await screen.findAllByRole('spinbutton'))[0] as HTMLInputElement;
+    expect(totalInputAfter.value).toContain('12');
   });
 
-  it('切换为时长型时单位应强制为预设选项', async () => {
+  it('切换为时长型时，保存结果应强制回落到预设单位', async () => {
     (window as any).electronAPI = {
-      dbRead: async () => ({ tasks: [], habits: [], habitRecords: [], focusLogs: [], progressRecords: [], countdowns: [], journals: {}, dailyStats: [], courses: [], courseExceptions: [], semesters: [], weeklyReviews: [], sleepRecords: [], dietRecords: [], waterRecords: [], settings: undefined }),
+      dbRead: async () => dbStub,
       dbUpdate: async () => ({}),
     };
+    const onChange = vi.fn();
 
-    function Wrapper() {
-      const value = {
-        dateMode: 'progress' as const,
-        startDate: '2026-03-07',
-        progressConfig: { type: 'count' as const, total: 10, unit: '次', currentCount: 0 },
-      };
-      return <TaskDatePicker value={value} onChange={() => undefined} />;
-    }
+    render(
+      <TaskDatePicker
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-03-07',
+          endDate: '2026-03-20',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+          projectMeta: { kind: 'stage', status: 'in_progress' },
+        }}
+        onChange={onChange}
+      />,
+    );
 
-    render(<Wrapper />);
+    const dialog = await openConfigDialog();
+    fireEvent.click(
+      (within(dialog)
+        .getAllByRole('radio')
+        .find((radio) => (radio as HTMLInputElement).value === 'time')
+        ?.closest('label') || within(dialog).getAllByRole('radio').find((radio) => (radio as HTMLInputElement).value === 'time')) as HTMLElement,
+    );
 
-    const triggers = screen.getAllByRole('button', { name: /进度/ });
-    fireEvent.click(triggers[0]);
+    await clickProjectConfigSave();
 
-    const unitInput = (await screen.findByRole('textbox', { name: '单位' })) as HTMLInputElement;
-    fireEvent.change(unitInput, { target: { value: '页' } });
-    expect(unitInput.value).toContain('页');
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalled();
+    });
 
-    const typeSelect = await screen.findByRole('combobox', { name: '进度类型' });
-    fireEvent.mouseDown(typeSelect);
-    const timeOption = await screen.findByText('时长');
-    fireEvent.click(timeOption);
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      dateMode: 'progress',
+      progressConfig: {
+        type: 'time',
+        unit: '分钟',
+      },
+    });
+  });
 
-    const unitSelect = await screen.findByRole('combobox', { name: '单位' });
-    fireEvent.mouseDown(unitSelect);
-    const minuteOption = await screen.findByRole('option', { name: '分钟' });
-    expect(minuteOption.getAttribute('aria-selected')).toBe('true');
+  it('持续型项目保存时不带结束日期，阶段型项目保留结束日期', async () => {
+    (window as any).electronAPI = {
+      dbRead: async () => dbStub,
+      dbUpdate: async () => ({}),
+    };
+    const onChange = vi.fn();
+
+    render(
+      <TaskDatePicker
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-03-07',
+          endDate: '2026-03-20',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+          projectMeta: { kind: 'stage', status: 'in_progress' },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    await openConfigDialog();
+    await clickProjectConfigSave();
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      endDate: '2026-03-20',
+      projectMeta: { kind: 'stage' },
+    });
+
+    const secondDialog = await openConfigDialog();
+    fireEvent.click(
+      within(secondDialog)
+        .getAllByRole('radio')
+        .find((radio) => (radio as HTMLInputElement).value === 'continuous') as HTMLInputElement,
+    );
+    await clickProjectConfigSave();
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(2);
+    });
+
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      endDate: undefined,
+      projectMeta: { kind: 'continuous' },
+    });
   });
 });

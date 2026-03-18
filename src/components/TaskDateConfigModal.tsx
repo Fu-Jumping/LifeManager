@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
-import { Modal, Form, DatePicker, Radio, Select, InputNumber, Input } from 'antd';
+import { DatePicker, Form, Input, InputNumber, Modal, Radio, Select } from 'antd';
 import dayjs from 'dayjs';
-import type { DateMode, Task } from '../types';
+import type { DateMode, ProjectStatus, Task } from '../types';
+import { getProjectStatus } from '../services/projectRules';
 
 const { Option } = Select;
 
@@ -11,6 +12,8 @@ export interface TaskDateValue {
   endDate?: string;
   recurringRule?: Task['recurringRule'];
   progressConfig?: Task['progressConfig'];
+  projectMeta?: Task['projectMeta'];
+  projectStatusLocked?: boolean;
 }
 
 type FormValues = {
@@ -21,55 +24,112 @@ type FormValues = {
   recurringStart?: dayjs.Dayjs;
   recurringFrequency?: NonNullable<Task['recurringRule']>['frequency'];
   recurringInterval?: number;
+  projectKind?: 'stage' | 'continuous';
+  projectStatus?: ProjectStatus;
   progressType?: NonNullable<Task['progressConfig']>['type'];
   progressTotal?: number;
   progressUnit?: string;
   progressCurrent?: number;
   progressStart?: dayjs.Dayjs;
   progressEnd?: dayjs.Dayjs;
+  projectStatusLocked?: boolean;
 };
+
+const DAY_UNIT = '天';
+const HOUR_UNIT = '小时';
+const MINUTE_UNIT = '分钟';
+const DEFAULT_COUNT_UNIT = '次';
+
+function deriveAutoProjectStatus(value?: TaskDateValue): ProjectStatus {
+  if (value?.dateMode === 'progress' && value.progressConfig) {
+    return getProjectStatus(
+      {
+        id: '__project-preview__',
+        title: 'Project Preview',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: dayjs().toISOString(),
+        updatedAt: dayjs().toISOString(),
+        dateMode: 'progress',
+        startDate: value.startDate,
+        endDate: value.endDate,
+        progressConfig: value.progressConfig,
+        projectMeta: value.projectMeta,
+      },
+      dayjs().format('YYYY-MM-DD'),
+    );
+  }
+
+  if (value?.startDate && dayjs().isBefore(dayjs(value.startDate), 'day')) {
+    return 'not_started';
+  }
+
+  return 'in_progress';
+}
+
+function deriveProjectStatusFromForm(values: Partial<FormValues>): ProjectStatus {
+  const progressType = values.progressType || 'count';
+  const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+  const progressTotal = values.progressTotal || 0;
+  const progressCurrent =
+    progressType === 'time' && progressUnit !== DAY_UNIT
+      ? 0
+      : values.progressCurrent || 0;
+
+  if (progressTotal > 0 && progressCurrent >= progressTotal) {
+    return 'completed';
+  }
+
+  if (values.progressStart && dayjs().isBefore(values.progressStart, 'day')) {
+    return 'not_started';
+  }
+
+  return 'in_progress';
+}
 
 function toFormValues(value?: TaskDateValue): FormValues {
   const mode: DateMode = value?.dateMode || 'single';
   const today = dayjs();
-
-  const singleDate = value?.startDate ? dayjs(value.startDate) : undefined;
-  const rangeStart = value?.startDate ? dayjs(value.startDate) : undefined;
-  const rangeEnd = value?.endDate ? dayjs(value.endDate) : undefined;
-
-  const recurring = value?.recurringRule;
-  const recurringStart = value?.startDate ? dayjs(value.startDate) : undefined;
-
   const progress = value?.progressConfig;
-  const progressStart = value?.startDate ? dayjs(value.startDate) : undefined;
-  const progressEnd = value?.endDate ? dayjs(value.endDate) : undefined;
+  const projectKind = value?.projectMeta?.kind || (value?.endDate ? 'stage' : 'continuous');
+  const projectStatus = value?.projectMeta?.status || deriveAutoProjectStatus(value);
+  const projectStatusLocked =
+    value?.projectStatusLocked ?? Boolean(value?.projectMeta?.manualStatus);
   const progressType = progress?.type || 'count';
   const rawUnit = progress?.unit;
   const normalizedUnit =
     progressType === 'time'
-      ? (rawUnit === '分钟' || rawUnit === '小时' || rawUnit === '天' ? rawUnit : '分钟')
-      : (rawUnit && rawUnit !== '分钟' && rawUnit !== '小时' && rawUnit !== '天' ? rawUnit : '次');
+      ? rawUnit === MINUTE_UNIT || rawUnit === HOUR_UNIT || rawUnit === DAY_UNIT
+        ? rawUnit
+        : MINUTE_UNIT
+      : rawUnit && rawUnit !== MINUTE_UNIT && rawUnit !== HOUR_UNIT && rawUnit !== DAY_UNIT
+        ? rawUnit
+        : DEFAULT_COUNT_UNIT;
 
   return {
     dateMode: mode,
-    singleDate: singleDate || (mode === 'single' ? today : undefined),
-    rangeStart: rangeStart || (mode === 'range' ? today : undefined),
-    rangeEnd: rangeEnd,
-    recurringStart: recurringStart || (mode === 'recurring' ? today : undefined),
-    recurringFrequency: recurring?.frequency || 'daily',
-    recurringInterval: recurring?.interval || 1,
+    singleDate: value?.startDate ? dayjs(value.startDate) : mode === 'single' ? today : undefined,
+    rangeStart: value?.startDate ? dayjs(value.startDate) : mode === 'range' ? today : undefined,
+    rangeEnd: value?.endDate ? dayjs(value.endDate) : undefined,
+    recurringStart: value?.startDate ? dayjs(value.startDate) : mode === 'recurring' ? today : undefined,
+    recurringFrequency: value?.recurringRule?.frequency || 'daily',
+    recurringInterval: value?.recurringRule?.interval || 1,
+    projectKind,
+    projectStatus,
     progressType,
     progressTotal: typeof progress?.total === 'number' ? progress.total : 10,
     progressUnit: normalizedUnit,
     progressCurrent: typeof progress?.currentCount === 'number' ? progress.currentCount : 0,
-    progressStart: progressStart || (mode === 'progress' ? today : undefined),
-    progressEnd: progressEnd,
+    progressStart: value?.startDate ? dayjs(value.startDate) : mode === 'progress' ? today : undefined,
+    progressEnd: value?.endDate ? dayjs(value.endDate) : undefined,
+    projectStatusLocked,
   };
 }
 
 function fromFormValues(values: FormValues): TaskDateValue {
+  const dateStr = (date?: dayjs.Dayjs) => (date ? date.format('YYYY-MM-DD') : undefined);
   const mode = values.dateMode;
-  const dateStr = (d?: dayjs.Dayjs) => (d ? d.format('YYYY-MM-DD') : undefined);
 
   if (mode === 'single') {
     return {
@@ -97,19 +157,33 @@ function fromFormValues(values: FormValues): TaskDateValue {
     };
   }
 
+  const projectStatus = values.projectStatus || 'not_started';
+  const projectStatusLocked = !!values.projectStatusLocked;
+
   return {
     dateMode: 'progress',
     startDate: dateStr(values.progressStart),
-    endDate: dateStr(values.progressEnd),
+    endDate: values.projectKind === 'stage' ? dateStr(values.progressEnd) : undefined,
     progressConfig: {
       type: values.progressType || 'count',
       total: values.progressTotal || 0,
       unit:
         values.progressType === 'time'
-          ? (values.progressUnit === '分钟' || values.progressUnit === '小时' || values.progressUnit === '天' ? values.progressUnit : '分钟')
-          : (values.progressUnit || '次'),
-      currentCount: values.progressType === 'count' ? (values.progressCurrent || 0) : 0,
+          ? values.progressUnit === MINUTE_UNIT || values.progressUnit === HOUR_UNIT || values.progressUnit === DAY_UNIT
+            ? values.progressUnit
+            : MINUTE_UNIT
+          : values.progressUnit || DEFAULT_COUNT_UNIT,
+      currentCount: values.progressType === 'count' || values.progressUnit === DAY_UNIT ? values.progressCurrent || 0 : 0,
     },
+    projectMeta: {
+      kind: values.projectKind || 'stage',
+      status: projectStatus,
+      manualStatus:
+        projectStatusLocked && (projectStatus === 'not_started' || projectStatus === 'paused')
+          ? projectStatus
+          : null,
+    },
+    projectStatusLocked,
   };
 }
 
@@ -127,6 +201,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
     if (!open) return;
     form.setFieldsValue(toFormValues(value));
   }, [
+    form,
     open,
     value?.dateMode,
     value?.startDate,
@@ -137,33 +212,60 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
     value?.progressConfig?.total,
     value?.progressConfig?.unit,
     value?.progressConfig?.currentCount,
-    form,
+    value?.projectMeta?.kind,
+    value?.projectMeta?.status,
+    value?.projectMeta?.manualStatus,
   ]);
 
   return (
     <Modal
-      title="日期与进度设置"
+      title="日期与项目设置"
       open={open}
       onCancel={onCancel}
       onOk={async () => {
-        const values = await form.validateFields();
-        onChange(fromFormValues(values));
+        const nextValues = await form.validateFields();
+        onChange(fromFormValues(nextValues));
       }}
       okText="保存"
       cancelText="取消"
+      okButtonProps={{ 'aria-label': 'task-date-config-save' }}
+      cancelButtonProps={{ 'aria-label': 'task-date-config-cancel' }}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical">
+      <Form
+        form={form}
+        layout="vertical"
+        onValuesChange={(changedValues, allValues) => {
+          if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
+            return;
+          }
+
+          if (allValues.dateMode !== 'progress' || allValues.projectStatusLocked) {
+            return;
+          }
+
+          if (
+            changedValues.dateMode !== undefined ||
+            changedValues.progressStart !== undefined ||
+            changedValues.progressTotal !== undefined ||
+            changedValues.progressCurrent !== undefined ||
+            changedValues.progressType !== undefined ||
+            changedValues.progressUnit !== undefined
+          ) {
+            form.setFieldValue('projectStatus', deriveProjectStatusFromForm(allValues));
+          }
+        }}
+      >
         <Form.Item name="dateMode" label="类型" rules={[{ required: true }]}>
-          <Radio.Group buttonStyle="solid">
+          <Radio.Group buttonStyle="solid" name="task-date-mode">
             <Radio.Button value="single">单日</Radio.Button>
             <Radio.Button value="range">范围</Radio.Button>
             <Radio.Button value="recurring">重复</Radio.Button>
-            <Radio.Button value="progress">进度</Radio.Button>
+            <Radio.Button value="progress">项目</Radio.Button>
           </Radio.Group>
         </Form.Item>
 
-        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode}>
+        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType}>
           {({ getFieldValue, setFieldValue }) => {
             const mode = getFieldValue('dateMode') as DateMode;
 
@@ -186,8 +288,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       style={{ width: '100%' }}
                       disabledDate={(current) => {
                         const start = getFieldValue('rangeStart') as dayjs.Dayjs | undefined;
-                        if (!start) return false;
-                        return current.isBefore(start, 'day');
+                        return !!start && current.isBefore(start, 'day');
                       }}
                     />
                   </Form.Item>
@@ -218,70 +319,97 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
               );
             }
 
+            const projectKind = (getFieldValue('projectKind') as FormValues['projectKind']) || 'stage';
+            const progressType = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
+
             return (
               <>
-                <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
-                  <Select
-                    onChange={(t) => {
-                      if (t === 'time') {
-                        setFieldValue('progressUnit', '分钟');
-                      } else {
-                        setFieldValue('progressUnit', '次');
+                <Form.Item name="projectStatusLocked" hidden>
+                  <Input />
+                </Form.Item>
+
+                <Form.Item name="projectKind" label="项目类型" rules={[{ required: true }]}>
+                  <Radio.Group
+                    name="project-kind"
+                    onChange={(event) => {
+                      if (event.target.value === 'continuous') {
+                        setFieldValue('progressEnd', undefined);
                       }
                     }}
                   >
-                    <Option value="count">计数</Option>
-                    <Option value="time">时长</Option>
+                    <Radio value="stage">阶段型项目</Radio>
+                    <Radio value="continuous">持续型项目</Radio>
+                  </Radio.Group>
+                </Form.Item>
+
+                <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true }]}>
+                  <Select
+                    aria-label="project-status-select"
+                    onChange={() => {
+                      setFieldValue('projectStatusLocked', true);
+                    }}
+                  >
+                    <Option value="not_started">未开始</Option>
+                    <Option value="in_progress">进行中</Option>
+                    <Option value="paused">搁置</Option>
+                    <Option value="completed">完成</Option>
                   </Select>
+                </Form.Item>
+
+                <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
+                  <Radio.Group
+                    aria-label="project-progress-type-select"
+                    name="project-progress-type"
+                    optionType="button"
+                    buttonStyle="solid"
+                    onChange={(event) => {
+                      const nextType = event.target.value;
+                      if (nextType === 'time') {
+                        setFieldValue('progressUnit', MINUTE_UNIT);
+                      } else {
+                        setFieldValue('progressUnit', DEFAULT_COUNT_UNIT);
+                      }
+                    }}
+                  >
+                    <Radio.Button value="count">计数</Radio.Button>
+                    <Radio.Button value="time">时长</Radio.Button>
+                  </Radio.Group>
                 </Form.Item>
 
                 <div style={{ display: 'flex', gap: 12 }}>
                   <Form.Item name="progressTotal" label="总目标" rules={[{ required: true }]} style={{ flex: 1 }}>
                     <InputNumber min={1} style={{ width: '100%' }} />
                   </Form.Item>
-
-                  <Form.Item shouldUpdate={(p, c) => p.progressType !== c.progressType} noStyle>
-                    {() => {
-                      const type = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
-                      return (
-                        <Form.Item name="progressUnit" label="单位" rules={[{ required: true }]} style={{ width: 140 }}>
-                          {type === 'time' ? (
-                            <Select options={[{ label: '分钟', value: '分钟' }, { label: '小时', value: '小时' }, { label: '天', value: '天' }]} />
-                          ) : (
-                            <Input />
-                          )}
-                        </Form.Item>
-                      );
-                    }}
+                  <Form.Item name="progressUnit" label="单位" rules={[{ required: true }]} style={{ width: 160 }}>
+                    {progressType === 'time' ? (
+                      <Select options={[{ label: MINUTE_UNIT, value: MINUTE_UNIT }, { label: HOUR_UNIT, value: HOUR_UNIT }, { label: DAY_UNIT, value: DAY_UNIT }]} />
+                    ) : (
+                      <Input />
+                    )}
                   </Form.Item>
                 </div>
 
-                <Form.Item shouldUpdate={(p, c) => p.progressType !== c.progressType} noStyle>
-                  {() => {
-                    const type = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
-                    if (type !== 'count') return null;
-                    return (
-                      <Form.Item name="progressCurrent" label="当前进度" rules={[{ required: true }]} style={{ marginBottom: 12 }}>
-                        <InputNumber min={0} style={{ width: '100%' }} />
-                      </Form.Item>
-                    );
-                  }}
-                </Form.Item>
+                {(progressType === 'count' || getFieldValue('progressUnit') === DAY_UNIT) && (
+                  <Form.Item name="progressCurrent" label="当前进度" rules={[{ required: true }]} style={{ marginBottom: 12 }}>
+                    <InputNumber min={0} style={{ width: '100%' }} />
+                  </Form.Item>
+                )}
 
                 <div style={{ display: 'flex', gap: 12 }}>
                   <Form.Item name="progressStart" label="开始" rules={[{ required: true }]} style={{ flex: 1 }}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
-                  <Form.Item name="progressEnd" label="预估结束（可选）" style={{ flex: 1 }}>
-                    <DatePicker
-                      style={{ width: '100%' }}
-                      disabledDate={(current) => {
-                        const start = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
-                        if (!start) return false;
-                        return current.isBefore(start, 'day');
-                      }}
-                    />
-                  </Form.Item>
+                  {projectKind === 'stage' && (
+                    <Form.Item name="progressEnd" label="结束" rules={[{ required: true, message: '阶段型项目必须设置结束日期' }]} style={{ flex: 1 }}>
+                      <DatePicker
+                        style={{ width: '100%' }}
+                        disabledDate={(current) => {
+                          const start = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
+                          return !!start && current.isBefore(start, 'day');
+                        }}
+                      />
+                    </Form.Item>
+                  )}
                 </div>
               </>
             );

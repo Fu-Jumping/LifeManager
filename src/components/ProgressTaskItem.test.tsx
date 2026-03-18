@@ -1,6 +1,6 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import ProgressTaskItem from './ProgressTaskItem';
 
@@ -20,7 +20,7 @@ describe('ProgressTaskItem', () => {
     };
   });
 
-  it('时长型补录提供“修改累计/添加增量”两种模式', async () => {
+  it('时长型项目补录提供修改累计和添加增量两种模式', async () => {
     const task: any = {
       id: 'p1',
       title: 'Progress Time',
@@ -32,16 +32,20 @@ describe('ProgressTaskItem', () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
     };
 
     render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
 
-    fireEvent.click(screen.getByText('补录'));
-    expect(await screen.findByText('修改累计')).toBeInTheDocument();
-    expect(screen.getByText('添加增量')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
+    });
+    expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
+    expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'delta')).toBe(true);
   });
 
-  it('时长型任务未完成时进度环内显示百分比而非开始按钮', () => {
+  it('未完成项目卡片仍显示进度百分比', () => {
     const task: any = {
       id: 'p2',
       title: 'Progress Time 2',
@@ -53,9 +57,32 @@ describe('ProgressTaskItem', () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
     };
 
     render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
     expect(screen.getByText('50%')).toBeInTheDocument();
+  });
+
+  it('项目卡片展示项目类型与项目状态', () => {
+    const task: any = {
+      id: 'p3',
+      title: 'Stage Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      endDate: dayjs().add(7, 'day').format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+    };
+
+    render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    expect(screen.getByText('阶段型项目')).toBeInTheDocument();
+    expect(screen.getByText('搁置')).toBeInTheDocument();
   });
 });

@@ -1,0 +1,495 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
+import type { FileNode } from '../../../global';
+import { getNotesAPI } from '../../../services/notes';
+import {
+  isDescendantPath,
+  isSamePath,
+  rewritePathPrefix,
+} from '../utils/path';
+import type { NotesSaveState } from '../types';
+
+type NotesNavigationState = {
+  stack: string[];
+  index: number;
+};
+
+type PendingSave = {
+  path: string;
+  content: string;
+};
+
+const SAVE_DEBOUNCE_MS = 320;
+
+const EMPTY_NAVIGATION: NotesNavigationState = {
+  stack: [],
+  index: -1,
+};
+
+const isWithinPrefix = (pathValue: string, pathPrefix: string): boolean => {
+  return isSamePath(pathValue, pathPrefix) || isDescendantPath(pathValue, pathPrefix);
+};
+
+export const useFileSystem = () => {
+  const api = getNotesAPI();
+
+  const [rootPath, setRootPath] = useState('');
+  const [fileTree, setFileTree] = useState<FileNode[]>([]);
+  const [activeFile, setActiveFile] = useState<string | null>(null);
+  const [draftContent, setDraftContent] = useState('');
+  const [persistedContent, setPersistedContent] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [saveState, setSaveState] = useState<NotesSaveState>('idle');
+  const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
+
+  const activeFileRef = useRef<string | null>(null);
+  const draftContentRef = useRef('');
+  const persistedContentRef = useRef('');
+  const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
+  const openRequestIdRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<PendingSave | null>(null);
+  const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
+  const currentWritePathRef = useRef<string | null>(null);
+
+  const syncActiveFile = useCallback((nextActiveFile: string | null) => {
+    activeFileRef.current = nextActiveFile;
+    setActiveFile(nextActiveFile);
+  }, []);
+
+  const syncDraftContent = useCallback((content: string) => {
+    draftContentRef.current = content;
+    setDraftContent(content);
+  }, []);
+
+  const syncPersistedContent = useCallback((content: string) => {
+    persistedContentRef.current = content;
+    setPersistedContent(content);
+  }, []);
+
+  const updateNavigation = useCallback(
+    (updater: NotesNavigationState | ((prev: NotesNavigationState) => NotesNavigationState)) => {
+      setNav((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        navRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const clearSaveTimer = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  const loadTree = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await api.readDir();
+      if (res.success && res.data) {
+        setFileTree(res.data);
+        if (res.rootPath) {
+          setRootPath(res.rootPath);
+        }
+        return true;
+      }
+
+      message.error(res.error || 'Failed to load notes');
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [api]);
+
+  const scheduleSave = useCallback(
+    (path: string, content: string) => {
+      pendingSaveRef.current = { path, content };
+      clearSaveTimer();
+      saveTimerRef.current = window.setTimeout(() => {
+        void flushPendingSave('debounce');
+      }, SAVE_DEBOUNCE_MS);
+    },
+    [clearSaveTimer],
+  );
+
+  const flushPendingSave = useCallback(
+    async (_reason: string = 'manual') => {
+      clearSaveTimer();
+
+      while (currentWritePromiseRef.current) {
+        const writeSucceeded = await currentWritePromiseRef.current;
+        if (!writeSucceeded) {
+          return false;
+        }
+      }
+
+      while (pendingSaveRef.current) {
+        const nextSave = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        setSaveState('saving');
+
+        currentWritePathRef.current = nextSave.path;
+        const writePromise = api
+          .writeFile(nextSave.path, nextSave.content)
+          .then((res) => {
+            if (!res.success) {
+              pendingSaveRef.current = nextSave;
+              setSaveState('error');
+              message.error(res.error || 'Failed to save file');
+              return false;
+            }
+
+            if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
+              syncPersistedContent(nextSave.content);
+              setSaveState(draftContentRef.current === nextSave.content ? 'idle' : 'dirty');
+            } else if (!pendingSaveRef.current) {
+              setSaveState('idle');
+            }
+
+            return true;
+          })
+          .catch((error: unknown) => {
+            pendingSaveRef.current = nextSave;
+            setSaveState('error');
+            message.error((error as Error).message || 'Failed to save file');
+            return false;
+          })
+          .finally(() => {
+            currentWritePromiseRef.current = null;
+            currentWritePathRef.current = null;
+          });
+
+        currentWritePromiseRef.current = writePromise;
+        const writeSucceeded = await writePromise;
+        if (!writeSucceeded) {
+          return false;
+        }
+      }
+
+      if (draftContentRef.current === persistedContentRef.current) {
+        setSaveState('idle');
+      }
+
+      return true;
+    },
+    [api, clearSaveTimer, syncPersistedContent],
+  );
+
+  const cancelPendingSaveForPrefix = useCallback(
+    (pathPrefix: string) => {
+      if (pendingSaveRef.current && isWithinPrefix(pendingSaveRef.current.path, pathPrefix)) {
+        pendingSaveRef.current = null;
+        clearSaveTimer();
+      }
+    },
+    [clearSaveTimer],
+  );
+
+  const rewriteTrackedPaths = useCallback(
+    (oldPrefix: string, newPrefix: string) => {
+      const rewritePath = (pathValue: string | null): string | null => {
+        if (!pathValue) return pathValue;
+        if (!isWithinPrefix(pathValue, oldPrefix)) return pathValue;
+        return rewritePathPrefix(pathValue, oldPrefix, newPrefix);
+      };
+
+      syncActiveFile(rewritePath(activeFileRef.current));
+
+      if (pendingSaveRef.current && isWithinPrefix(pendingSaveRef.current.path, oldPrefix)) {
+        pendingSaveRef.current = {
+          ...pendingSaveRef.current,
+          path: rewritePathPrefix(pendingSaveRef.current.path, oldPrefix, newPrefix),
+        };
+      }
+
+      if (currentWritePathRef.current && isWithinPrefix(currentWritePathRef.current, oldPrefix)) {
+        currentWritePathRef.current = rewritePathPrefix(currentWritePathRef.current, oldPrefix, newPrefix);
+      }
+
+      updateNavigation((prev) => ({
+        stack: prev.stack.map((entry) => rewritePath(entry) || entry),
+        index: prev.index,
+      }));
+    },
+    [syncActiveFile, updateNavigation],
+  );
+
+  const clearSelectionForPrefix = useCallback(
+    (pathPrefix: string) => {
+      if (activeFileRef.current && isWithinPrefix(activeFileRef.current, pathPrefix)) {
+        syncActiveFile(null);
+        syncDraftContent('');
+        syncPersistedContent('');
+        setSaveState('idle');
+      }
+
+      updateNavigation((prev) => {
+        if (prev.stack.length === 0) return prev;
+
+        const currentEntry = prev.stack[prev.index] ?? null;
+        const stack = prev.stack.filter((entry) => !isWithinPrefix(entry, pathPrefix));
+        if (stack.length === 0) {
+          return EMPTY_NAVIGATION;
+        }
+
+        if (currentEntry) {
+          const nextIndex = stack.findIndex((entry) => isSamePath(entry, currentEntry));
+          if (nextIndex >= 0) {
+            return { stack, index: nextIndex };
+          }
+        }
+
+        return { stack, index: Math.min(prev.index, stack.length - 1) };
+      });
+    },
+    [syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
+  );
+
+  const openFile = useCallback(
+    async (path: string, pushHistory = true) => {
+      const switchingFiles = !activeFileRef.current || !isSamePath(activeFileRef.current, path);
+      if (switchingFiles) {
+        const flushed = await flushPendingSave('open-file');
+        if (!flushed) {
+          return;
+        }
+      }
+
+      const requestId = openRequestIdRef.current + 1;
+      openRequestIdRef.current = requestId;
+
+      const res = await api.readFile(path);
+      if (requestId !== openRequestIdRef.current) {
+        return;
+      }
+
+      if (res.success && typeof res.content === 'string') {
+        syncActiveFile(path);
+        syncDraftContent(res.content);
+        syncPersistedContent(res.content);
+        setSaveState('idle');
+      } else {
+        message.error(res.error || 'Failed to read file');
+        return;
+      }
+
+      if (pushHistory) {
+        updateNavigation((prev) => {
+          const prefix = prev.stack.slice(0, prev.index + 1);
+          const lastPath = prefix[prefix.length - 1];
+          if (lastPath && isSamePath(lastPath, path)) {
+            return prev;
+          }
+          const stack = [...prefix, path];
+          return { stack, index: stack.length - 1 };
+        });
+      }
+    },
+    [api, flushPendingSave, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
+  );
+
+  const saveFile = useCallback(
+    (path: string, content: string) => {
+      if (activeFileRef.current && isSamePath(activeFileRef.current, path)) {
+        syncDraftContent(content);
+      }
+
+      if (activeFileRef.current && isSamePath(activeFileRef.current, path) && content === persistedContentRef.current) {
+        pendingSaveRef.current = null;
+        clearSaveTimer();
+        setSaveState('idle');
+        return;
+      }
+
+      setSaveState('dirty');
+      scheduleSave(path, content);
+    },
+    [clearSaveTimer, scheduleSave, syncDraftContent],
+  );
+
+  const updateDraft = useCallback(
+    (path: string, content: string) => {
+      if (!activeFileRef.current || !isSamePath(activeFileRef.current, path)) {
+        return;
+      }
+
+      syncDraftContent(content);
+
+      if (content === persistedContentRef.current) {
+        pendingSaveRef.current = null;
+        clearSaveTimer();
+        setSaveState('idle');
+        return;
+      }
+
+      setSaveState('dirty');
+      scheduleSave(path, content);
+    },
+    [clearSaveTimer, scheduleSave, syncDraftContent],
+  );
+
+  const createFile = useCallback(
+    async (path: string, type: 'file' | 'directory') => {
+      const res = await api.create(path, type);
+      if (!res.success) {
+        message.error(res.error || 'Failed to create');
+        return false;
+      }
+
+      await loadTree();
+      if (type === 'file') {
+        await openFile(path);
+      }
+      return true;
+    },
+    [api, loadTree, openFile],
+  );
+
+  const renameNode = useCallback(
+    async (oldPath: string, newPath: string) => {
+      const flushed = await flushPendingSave('rename');
+      if (!flushed) return false;
+
+      const res = await api.rename(oldPath, newPath);
+      if (!res.success) {
+        message.error(res.error || 'Failed to rename');
+        return false;
+      }
+
+      rewriteTrackedPaths(oldPath, newPath);
+      await loadTree();
+      return true;
+    },
+    [api, flushPendingSave, loadTree, rewriteTrackedPaths],
+  );
+
+  const deleteNode = useCallback(
+    async (path: string) => {
+      const flushed = await flushPendingSave('delete');
+      if (!flushed) return false;
+
+      const res = await api.delete(path);
+      if (!res.success) {
+        message.error(res.error || 'Failed to delete');
+        return false;
+      }
+
+      cancelPendingSaveForPrefix(path);
+      clearSelectionForPrefix(path);
+      await loadTree();
+      return true;
+    },
+    [api, cancelPendingSaveForPrefix, clearSelectionForPrefix, flushPendingSave, loadTree],
+  );
+
+  const moveNode = useCallback(
+    async (sourcePath: string, targetPath: string) => {
+      const flushed = await flushPendingSave('move');
+      if (!flushed) return false;
+
+      const res = await api.move(sourcePath, targetPath);
+      if (!res.success) {
+        message.error(res.error || 'Failed to move');
+        return false;
+      }
+
+      rewriteTrackedPaths(sourcePath, targetPath);
+      await loadTree();
+      return true;
+    },
+    [api, flushPendingSave, loadTree, rewriteTrackedPaths],
+  );
+
+  const setRoot = useCallback(
+    async (nextRoot: string) => {
+      const flushed = await flushPendingSave('set-root');
+      if (!flushed) return false;
+
+      const res = await api.setRoot(nextRoot);
+      if (!res.success) {
+        message.error(res.error || 'Failed to set notes root');
+        return false;
+      }
+
+      pendingSaveRef.current = null;
+      clearSaveTimer();
+      setRootPath(res.rootPath || nextRoot);
+      syncActiveFile(null);
+      syncDraftContent('');
+      syncPersistedContent('');
+      setSaveState('idle');
+      updateNavigation(EMPTY_NAVIGATION);
+      await loadTree();
+      return true;
+    },
+    [api, clearSaveTimer, flushPendingSave, loadTree, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
+  );
+
+  const canBack = useMemo(() => nav.index > 0, [nav.index]);
+  const canForward = useMemo(() => nav.index >= 0 && nav.index < nav.stack.length - 1, [nav.index, nav.stack.length]);
+
+  const back = useCallback(async () => {
+    const currentNav = navRef.current;
+    if (currentNav.index <= 0) return;
+
+    const nextIndex = currentNav.index - 1;
+    const path = currentNav.stack[nextIndex];
+    if (!path) return;
+
+    updateNavigation({ stack: currentNav.stack, index: nextIndex });
+    await openFile(path, false);
+  }, [openFile, updateNavigation]);
+
+  const forward = useCallback(async () => {
+    const currentNav = navRef.current;
+    if (currentNav.index >= currentNav.stack.length - 1) return;
+
+    const nextIndex = currentNav.index + 1;
+    const path = currentNav.stack[nextIndex];
+    if (!path) return;
+
+    updateNavigation({ stack: currentNav.stack, index: nextIndex });
+    await openFile(path, false);
+  }, [openFile, updateNavigation]);
+
+  useEffect(() => {
+    void loadTree();
+  }, [loadTree]);
+
+  useEffect(() => {
+    return () => {
+      clearSaveTimer();
+      void flushPendingSave('unmount');
+    };
+  }, [clearSaveTimer, flushPendingSave]);
+
+  return {
+    rootPath,
+    fileTree,
+    activeFile,
+    draftContent,
+    persistedContent,
+    fileContent: draftContent,
+    isLoading,
+    isSaving: saveState === 'saving',
+    saveState,
+    loadTree,
+    openFile,
+    saveFile,
+    updateDraft,
+    flushPendingSave,
+    createFile,
+    renameNode,
+    deleteNode,
+    moveNode,
+    setRoot,
+    canBack,
+    canForward,
+    back,
+    forward,
+    setFileContent: syncDraftContent,
+  };
+};

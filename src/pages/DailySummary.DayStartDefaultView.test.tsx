@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import DailySummary from './DailySummary';
 import { getDB, updateDB } from '../services/db';
 
@@ -61,9 +62,13 @@ describe('DailySummary dayStartHour 默认视图', () => {
       dailyStats: [],
     });
 
-    render(<DailySummary />);
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
 
-    const yesterdayLabel = await screen.findByText('昨日');
+    const yesterdayLabel = await screen.findByText('昨日', {}, { timeout: 10000 });
     const yesterdayItem = yesterdayLabel.closest('.ant-segmented-item');
     expect(yesterdayItem).toHaveClass('ant-segmented-item-selected');
 

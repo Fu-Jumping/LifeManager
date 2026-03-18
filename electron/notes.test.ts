@@ -1,0 +1,320 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+
+const listeners = new Map<string, Set<(...args: any[]) => void>>();
+
+const ipcMainMock = Object.assign({
+  handle: vi.fn((channel: string, handler: (...args: any[]) => Promise<any>) => {
+    handlers.set(channel, handler);
+  }),
+  removeHandler: vi.fn((channel: string) => {
+    handlers.delete(channel);
+  }),
+  on: vi.fn((channel: string, listener: (...args: any[]) => void) => {
+    if (!listeners.has(channel)) {
+      listeners.set(channel, new Set());
+    }
+    listeners.get(channel)?.add(listener);
+  }),
+  removeListener: vi.fn((channel: string, listener: (...args: any[]) => void) => {
+    listeners.get(channel)?.delete(listener);
+  }),
+  emit: (channel: string, ...args: any[]) => {
+    listeners.get(channel)?.forEach((listener) => listener(...args));
+  },
+}, {});
+
+const fsMock = {
+  access: vi.fn(),
+  mkdir: vi.fn(),
+  readdir: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+  stat: vi.fn(),
+  rename: vi.fn(),
+  rm: vi.fn(),
+  unlink: vi.fn(),
+};
+
+const shellMock = {
+  trashItem: vi.fn(),
+  showItemInFolder: vi.fn(),
+  openPath: vi.fn(),
+};
+
+const dialogMock = {
+  showSaveDialog: vi.fn(),
+};
+
+const browserWindowInstances: any[] = [];
+
+class BrowserWindowMock {
+  static fromWebContents = vi.fn();
+
+  webContents = {
+    printToPDF: vi.fn(async () => Buffer.from('pdf-bytes')),
+  };
+
+  loadURL = vi.fn(async () => {});
+  loadFile = vi.fn(async () => {});
+  close = vi.fn();
+  destroy = vi.fn();
+
+  constructor(public options: any) {
+    browserWindowInstances.push(this);
+  }
+}
+
+vi.mock('node:fs/promises', () => ({
+  default: fsMock,
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: ipcMainMock,
+  app: {
+    getPath: vi.fn((name: string) => {
+      if (name === 'documents') return 'C:\\Documents';
+      return 'C:\\UserData';
+    }),
+  },
+  shell: shellMock,
+  BrowserWindow: BrowserWindowMock,
+  dialog: dialogMock,
+}));
+
+vi.mock('electron-store', () => ({
+  default: class {
+    get = vi.fn(() => undefined);
+    set = vi.fn();
+  },
+}));
+
+const makeDirent = (name: string, kind: 'file' | 'directory') => ({
+  name,
+  isFile: () => kind === 'file',
+  isDirectory: () => kind === 'directory',
+});
+
+describe('electron notes handlers', () => {
+  beforeEach(() => {
+    handlers.clear();
+    listeners.clear();
+    browserWindowInstances.length = 0;
+    ipcMainMock.handle.mockClear();
+    ipcMainMock.removeHandler.mockClear();
+    ipcMainMock.on.mockClear();
+    ipcMainMock.removeListener.mockClear();
+    fsMock.access.mockReset();
+    fsMock.mkdir.mockReset();
+    fsMock.readdir.mockReset();
+    fsMock.readFile.mockReset();
+    fsMock.writeFile.mockReset();
+    fsMock.stat.mockReset();
+    fsMock.rename.mockReset();
+    fsMock.rm.mockReset();
+    fsMock.unlink.mockReset();
+    shellMock.trashItem.mockReset();
+    shellMock.showItemInFolder.mockReset();
+    shellMock.openPath.mockReset();
+    dialogMock.showSaveDialog.mockReset();
+    BrowserWindowMock.fromWebContents.mockReset();
+    process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
+  });
+
+  it('buildFileTree keeps markdown files with uppercase extensions', async () => {
+    const mod = await import('./notes');
+    fsMock.readdir
+      .mockResolvedValueOnce([
+        makeDirent('A.MD', 'file'),
+        makeDirent('ignore.txt', 'file'),
+        makeDirent('folder', 'directory'),
+      ])
+      .mockResolvedValueOnce([]);
+
+    const tree = await mod.buildFileTree('C:\\Documents\\LifeManager\\Notes');
+
+    expect(tree.map((node) => node.title)).toContain('A.MD');
+    expect(tree.map((node) => node.title)).toContain('folder');
+    expect(tree.map((node) => node.title)).not.toContain('ignore.txt');
+  });
+
+  it('write-file rejects writing back to a missing target', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockRejectedValue(new Error('ENOENT'));
+
+    const writeHandler = handlers.get('notes:write-file');
+    const result = await writeHandler?.({}, 'C:\\Documents\\LifeManager\\Notes\\missing.md', 'draft');
+
+    expect(result).toMatchObject({
+      success: false,
+      code: 'NOTE_TARGET_MISSING',
+    });
+  });
+
+  it('move rejects dragging a directory into its own descendant', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockImplementation(async (targetPath: string) => {
+      if (targetPath.endsWith('folder')) {
+        return { isDirectory: () => true, isFile: () => false };
+      }
+      if (targetPath.endsWith('nested')) {
+        return { isDirectory: () => true, isFile: () => false };
+      }
+      throw new Error('ENOENT');
+    });
+
+    const moveHandler = handlers.get('notes:move');
+    const result = await moveHandler?.(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\folder',
+      'C:\\Documents\\LifeManager\\Notes\\folder\\nested\\folder',
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      code: 'INVALID_MOVE_TARGET',
+    });
+  });
+
+  it('search returns title matches before content matches with relative paths and excerpts', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.readdir.mockImplementation(async (dirPath: string) => {
+      if (dirPath === 'C:\\Documents\\LifeManager\\Notes') {
+        return [
+          makeDirent('.hidden', 'directory'),
+          makeDirent('ignore.txt', 'file'),
+          makeDirent('beta.md', 'file'),
+          makeDirent('folder', 'directory'),
+        ];
+      }
+
+      if (dirPath === 'C:\\Documents\\LifeManager\\Notes\\folder') {
+        return [
+          makeDirent('alpha-query.md', 'file'),
+          makeDirent('gamma.md', 'file'),
+        ];
+      }
+
+      if (dirPath === 'C:\\Documents\\LifeManager\\Notes\\.hidden') {
+        return [makeDirent('secret.md', 'file')];
+      }
+
+      return [];
+    });
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (filePath.endsWith('beta.md')) {
+        return '# Beta\nA note with Query in the body.';
+      }
+
+      if (filePath.endsWith('alpha-query.md')) {
+        return '# Alpha\nNo body match needed.';
+      }
+
+      if (filePath.endsWith('gamma.md')) {
+        return '# Gamma\nAnother query inside the content.';
+      }
+
+      if (filePath.endsWith('secret.md')) {
+        return '# Secret\nquery';
+      }
+
+      throw new Error(`Unexpected readFile for ${filePath}`);
+    });
+
+    const searchHandler = handlers.get('notes:search');
+    const result = await searchHandler?.({}, 'query', { limit: 50 });
+
+    expect(result).toMatchObject({
+      success: true,
+    });
+    expect(result?.results).toEqual([
+      expect.objectContaining({
+        title: 'alpha-query.md',
+        relativePath: 'folder\\alpha-query.md',
+        matchType: 'title',
+      }),
+      expect.objectContaining({
+        title: 'beta.md',
+        relativePath: 'beta.md',
+        matchType: 'content',
+      }),
+      expect.objectContaining({
+        title: 'gamma.md',
+        relativePath: 'folder\\gamma.md',
+        matchType: 'content',
+      }),
+    ]);
+    expect(result?.results[1]?.excerpt.toLowerCase()).toContain('query');
+    expect(fsMock.readFile).not.toHaveBeenCalledWith(expect.stringContaining('ignore.txt'));
+    expect(fsMock.readFile).not.toHaveBeenCalledWith(expect.stringContaining('secret.md'));
+  });
+
+  it('search respects the result limit after applying title-first sorting', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.readdir.mockResolvedValue([
+      makeDirent('b-query.md', 'file'),
+      makeDirent('a-query.md', 'file'),
+      makeDirent('c.md', 'file'),
+    ]);
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (filePath.endsWith('c.md')) {
+        return 'query appears only in the content';
+      }
+
+      return 'title already matches';
+    });
+
+    const searchHandler = handlers.get('notes:search');
+    const result = await searchHandler?.({}, 'query', { limit: 2 });
+
+    expect(result).toMatchObject({
+      success: true,
+      results: [
+        expect.objectContaining({ title: 'a-query.md', matchType: 'title' }),
+        expect.objectContaining({ title: 'b-query.md', matchType: 'title' }),
+      ],
+    });
+    expect(result?.results).toHaveLength(2);
+  });
+
+  it('export creates a dedicated hidden window and waits for the export-ready signal before printing', async () => {
+    const mod = await import('./notes');
+    const parentWindow = new BrowserWindowMock({ show: true });
+
+    const exportPromise = mod.exportNoteToPdf({
+      sourceWindow: parentWindow as any,
+      noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
+      outputPath: 'C:\\exports\\active.pdf',
+    });
+
+    const exportWindow = browserWindowInstances.at(-1);
+    expect(exportWindow).toBeTruthy();
+    expect(exportWindow.options.show).toBe(false);
+    expect(exportWindow.webContents.printToPDF).not.toHaveBeenCalled();
+
+    ipcMainMock.emit('notes:export-view-ready', { sender: exportWindow.webContents });
+
+    await exportPromise;
+
+    expect(exportWindow.loadURL).toHaveBeenCalledWith(
+      expect.stringContaining('notes-export=1'),
+    );
+    expect(exportWindow.webContents.printToPDF).toHaveBeenCalledTimes(1);
+    expect(fsMock.writeFile).toHaveBeenCalledWith('C:\\exports\\active.pdf', Buffer.from('pdf-bytes'));
+  });
+});

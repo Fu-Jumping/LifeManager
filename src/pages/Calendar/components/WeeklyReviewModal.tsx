@@ -7,6 +7,8 @@ import { v4 as uuidv4 } from 'uuid';
 import html2canvas from 'html2canvas';
 import { getDB, updateDB } from '../../../services/db';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
+import { getWeeklyProjectCollections } from '../../../services/projectCollections';
+import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import WeeklySummaryExport from '../../../components/WeeklySummaryExport';
@@ -48,6 +50,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     const startStr = currentViewStart.format('YYYY-MM-DD');
     const endStr = currentViewStart.add(6, 'day').format('YYYY-MM-DD');
     const isReadOnly = currentViewStart.isBefore(startDate, 'day'); // Read-only if viewing past week relative to "Current Week"
+    const weeklyProjects = useMemo(
+        () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr) : []),
+        [data, endStr, startStr],
+    );
 
     useEffect(() => {
         if (visible) {
@@ -135,6 +141,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         // A simplified approach: count tasks with planDate in this week that are completed
         // OR tasks completed this week (using updatedAt as proxy if status is completed)
         const weekTasks = data.tasks.filter(t => {
+            if (t.deletedAt || isProjectTask(t)) return false;
             const date = t.startDate || t.planDate;
             if (!date) return false;
             return date >= startStr && date <= endStr;
@@ -362,6 +369,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             
         // Tasks
         const tasks = data.tasks.filter(t => {
+            if (t.deletedAt || isProjectTask(t)) return false;
             const d = t.startDate || t.planDate;
             return d && d >= lastWeekStartStr && d <= lastWeekEndStr;
         });
@@ -405,7 +413,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
             sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
             reviewContent,
             nextWeekPlan: nextWeekPlanStr,
-            progressTasks: data.tasks.filter(t => t.dateMode === 'progress' && !t.archived)
+            progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr)
         };
     }, [data, currentViewStart, isReadOnly]);
 
@@ -718,6 +726,38 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                             </div>
                         )}
 
+                        {weeklyProjects.length > 0 && (
+                            <div style={{ marginBottom: 24 }}>
+                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
+                                    <span style={{ width: 4, height: 16, background: '#1677ff', borderRadius: 2, marginRight: 8 }}></span>
+                                    本周相关项目
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                    {weeklyProjects.map((task) => {
+                                        const projectStatus = getProjectStatus(task, endStr);
+                                        const statusMeta = PROJECT_STATUS_META[projectStatus];
+                                        const kindMeta = PROJECT_KIND_META[getProjectKind(task)];
+                                        return (
+                                            <div key={task.id} style={{ padding: 12, background: 'var(--color-bg-layout)', borderRadius: 10 }}>
+                                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-main)', marginBottom: 6 }}>
+                                                    {task.title}
+                                                </div>
+                                                <Space size={[6, 6]} wrap>
+                                                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{kindMeta.label}</span>
+                                                    <span style={{ fontSize: 12, color: 'var(--color-primary)' }}>{statusMeta.label}</span>
+                                                    {task.startDate && (
+                                                        <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+                                                            {task.startDate}{task.endDate ? ` ~ ${task.endDate}` : ''}
+                                                        </span>
+                                                    )}
+                                                </Space>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
                         <div style={{ textAlign: 'center', marginTop: 32 }}>
                             <Space align="center" size={8}>
                                 <img src={appIconUrl} alt="Logo" width={20} height={20} style={{ borderRadius: 4 }} />
@@ -745,7 +785,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                         sleepStats={stats.sleepStats}
                         reviewContent={content}
                         nextWeekPlan={nextWeekPlan}
-                        progressTasks={data?.tasks.filter(t => t.dateMode === 'progress' && !t.archived)}
+                        progressTasks={weeklyProjects}
                         theme={currentTheme}
                         username={data?.settings?.general?.username || 'User'}
                     />
@@ -780,7 +820,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 initialDate={nextWeekStart.format('YYYY-MM-DD')}
             />
 
-                {viewingTask?.dateMode === 'progress' ? (
+                {isProjectTask(viewingTask) ? (
                     <ProgressTaskInfoModal
                         open={!!viewingTask}
                         task={viewingTask}

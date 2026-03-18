@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import BlockEditor from './BlockEditor';
 import '@testing-library/jest-dom';
@@ -317,8 +317,68 @@ describe('BlockEditor Interaction', () => {
     });
     expect(screen.queryByText('Hello')).not.toBeInTheDocument();
     expect(screen.queryByText('World')).not.toBeInTheDocument();
-    
+
     window.getSelection = prevGetSelection;
+  });
+
+  it('survives selectionchange when queryCommandState throws and still emits changes', async () => {
+    const onChange = vi.fn();
+    const originalQueryCommandState = (document as any).queryCommandState;
+    const onWindowError = vi.fn((event: Event) => {
+      event.preventDefault();
+    });
+    (document as any).queryCommandState = vi.fn(() => {
+      throw new Error('queryCommandState unavailable');
+    });
+    window.addEventListener('error', onWindowError);
+
+    const { container } = render(<BlockEditor value="Original" onChange={onChange} />);
+    const editable = container.querySelector('[data-block-id]') as HTMLElement;
+    expect(editable).toBeTruthy();
+
+    act(() => {
+      editable.focus();
+    });
+    expect(document.activeElement).toBe(editable);
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(onWindowError).not.toHaveBeenCalled();
+
+    editable.innerHTML = 'Updated after selectionchange';
+    fireEvent.input(editable);
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith('Updated after selectionchange');
+    });
+
+    expect(container.querySelector('.block-editor-content')).toBeInTheDocument();
+    window.removeEventListener('error', onWindowError);
+    (document as any).queryCommandState = originalQueryCommandState;
+  });
+
+  it('survives bold toggle when execCommand throws', () => {
+    const originalExecCommand = document.execCommand;
+    const onWindowError = vi.fn((event: Event) => {
+      event.preventDefault();
+    });
+    document.execCommand = vi.fn(() => {
+      throw new Error('execCommand unavailable');
+    });
+    window.addEventListener('error', onWindowError);
+
+    render(<BlockEditor value="Bold target" onChange={() => undefined} />);
+
+    const text = screen.getByText('Bold target');
+    act(() => {
+      text.focus();
+    });
+    const boldBtn = screen.getByRole('button', { name: /bold/i });
+    fireEvent.click(boldBtn);
+
+    expect(onWindowError).not.toHaveBeenCalled();
+    window.removeEventListener('error', onWindowError);
+    document.execCommand = originalExecCommand;
   });
 
 });

@@ -19,6 +19,32 @@ interface BlockEditorProps {
   toolbarBackground?: string;
 }
 
+const getSafeCommandState = (command: string) => {
+  const doc = document as Document & {
+    queryCommandState?: (commandId: string) => boolean;
+  };
+  if (typeof doc.queryCommandState !== 'function') return false;
+
+  try {
+    return !!doc.queryCommandState(command);
+  } catch {
+    return false;
+  }
+};
+
+const runSafeCommand = (command: string) => {
+  const doc = document as Document & {
+    execCommand?: (commandId: string, showUI?: boolean, value?: string) => boolean;
+  };
+  if (typeof doc.execCommand !== 'function') return false;
+
+  try {
+    return !!doc.execCommand(command);
+  } catch {
+    return false;
+  }
+};
+
 const BlockEditor: React.FC<BlockEditorProps> = ({ 
   value, 
   onChange, 
@@ -162,8 +188,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         return;
       }
       const formats: string[] = [];
-      if (document.queryCommandState('bold')) formats.push('bold');
-      if (document.queryCommandState('italic')) formats.push('italic');
+      if (getSafeCommandState('bold')) formats.push('bold');
+      if (getSafeCommandState('italic')) formats.push('italic');
       setActiveFormats(formats);
     };
 
@@ -334,7 +360,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   const handleToggleBold = () => {
-    document.execCommand('bold');
+    runSafeCommand('bold');
     // Content update happens via onInput in BlockItem
   };
 

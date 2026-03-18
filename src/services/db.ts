@@ -2,6 +2,7 @@
 import type { DBData, AppSettings } from '../types';
 import { normalizeExportDir } from '../utils/exportPath';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
+import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 
 export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 
@@ -104,6 +105,25 @@ export const getDB = async (): Promise<DBData> => {
   if (!data.progressRecords) {
     data.progressRecords = [];
   }
+
+  const migratedProjects = migrateTasksToProjectModel(data.tasks || []);
+  if (migratedProjects.changed) {
+    data = { ...data, tasks: migratedProjects.tasks };
+    if (window.electronAPI) {
+      await window.electronAPI.dbUpdate('tasks', data.tasks);
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'tasks', value: data.tasks } }));
+    }
+  }
+
+  const syncedProjects = syncProjectTasks(data.tasks || []);
+  if (syncedProjects.changed) {
+    data = { ...data, tasks: syncedProjects.tasks };
+    if (window.electronAPI) {
+      await window.electronAPI.dbUpdate('tasks', data.tasks);
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'tasks', value: data.tasks } }));
+    }
+  }
+
   const migrated = migrateLegacyTaskLogsToRecords(data);
   if (migrated !== data) {
     data = migrated;

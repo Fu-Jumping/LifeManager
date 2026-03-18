@@ -3,11 +3,15 @@ import { app, ipcMain } from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
+import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 
 // Define types here locally to avoid importing from src which might cause issues in electron build
 type TaskStatus = 'todo' | 'blocked' | 'in_review' | 'completed';
 type TaskScene = 'study' | 'internship' | 'life' | 'club' | 'self_growth' | 'finance';
 type TaskQuadrant = 'q1' | 'q2' | 'q3' | 'q4' | 'someday';
+type ProjectKind = 'stage' | 'continuous';
+type ProjectStatus = 'not_started' | 'in_progress' | 'paused' | 'completed';
+type ProjectManualStatus = 'not_started' | 'paused';
 
 interface Task {
   id: string;
@@ -35,7 +39,7 @@ interface Task {
   endTime?: string;             // 计划结束时间 HH:mm
   
   // New Date Fields
-  dateMode?: 'single' | 'range' | 'recurring';
+  dateMode?: 'single' | 'range' | 'recurring' | 'progress';
   startDate?: string;
   endDate?: string;
   recurringRule?: {
@@ -43,6 +47,26 @@ interface Task {
     interval: number;
     byDay?: number[];
     until?: string;
+  };
+  progressConfig?: {
+    type: 'time' | 'count';
+    total: number;
+    unit: string;
+    currentCount?: number;
+    logs?: {
+      date: string;
+      value: number;
+      absoluteValue: number;
+      timestamp: number;
+    }[];
+  };
+  projectMeta?: {
+    kind: ProjectKind;
+    status: ProjectStatus;
+    manualStatus?: ProjectManualStatus | null;
+    completedAt?: string;
+    reopenedAt?: string;
+    completionSource?: 'auto' | 'manual';
   };
   parentTaskId?: string;
   
@@ -330,6 +354,20 @@ export const setupDB = async () => {
           db.data.tasks = migratedTasks;
           await db.write();
           console.log('[DB Migration] Migrated tasks to new date structure and attributes.');
+      }
+
+      const migratedProjects = migrateTasksToProjectModel(db.data.tasks as any);
+      if (migratedProjects.changed) {
+          db.data.tasks = migratedProjects.tasks as any;
+          await db.write();
+          console.log('[DB Migration] Migrated legacy progress tasks to project model.');
+      }
+
+      const syncedProjects = syncProjectTasks(db.data.tasks as any);
+      if (syncedProjects.changed) {
+          db.data.tasks = syncedProjects.tasks as any;
+          await db.write();
+          console.log('[DB Migration] Synced project task status.');
       }
   }
 

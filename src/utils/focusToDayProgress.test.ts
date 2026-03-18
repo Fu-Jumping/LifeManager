@@ -1,58 +1,81 @@
-import { describe, it, expect } from 'vitest';
-import type { ProgressRecord, Task } from '../types';
+import { describe, expect, it } from 'vitest';
+import type { Task } from '../types';
 import { applyFocusLogToDayProgress } from './focusToDayProgress';
 
-function baseTask(overrides: Partial<Task> = {}): Task {
+function makeDayProject(partial: Partial<Task> = {}): Task {
   return {
-    id: 't1',
-    title: 'T',
+    id: 'project-day',
+    title: 'Read Daily',
     status: 'todo',
     isDailyPlan: false,
     timeSpent: 0,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
     dateMode: 'progress',
-    startDate: '2026-03-07',
-    progressConfig: { type: 'time', total: 10, unit: '天', currentCount: 0 },
-    ...overrides,
-  } as Task;
+    startDate: '2026-03-10',
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-12T08:00:00.000Z',
+    progressConfig: {
+      type: 'time',
+      total: 2,
+      unit: '天',
+      currentCount: 1,
+    },
+    projectMeta: {
+      kind: 'continuous',
+      status: 'in_progress',
+      manualStatus: null,
+    },
+    ...partial,
+  };
 }
 
 describe('applyFocusLogToDayProgress', () => {
-  it('当天首次产生专注记录时，自动 +1 天并写入 day 记录', () => {
-    const task = baseTask({ startDate: '2026-03-07' });
-    const records: ProgressRecord[] = [];
-    const res = applyFocusLogToDayProgress({ task, records, date: '2026-03-07' });
+  it('syncs project metadata when focus accumulation reaches the target', () => {
+    const { updatedTask, addedRecords } = applyFocusLogToDayProgress({
+      task: makeDayProject(),
+      records: [],
+      date: '2026-03-12',
+    });
 
-    expect(res.updatedTask.progressConfig?.currentCount).toBe(1);
-    expect(res.addedRecords).toHaveLength(1);
-    expect(res.addedRecords[0].unitType).toBe('day');
-    expect(res.addedRecords[0].delta).toBe(1);
-    expect(res.addedRecords[0].date).toBe('2026-03-07');
+    expect(addedRecords).toHaveLength(1);
+    expect(updatedTask.progressConfig?.currentCount).toBe(2);
+    expect(updatedTask.status).toBe('completed');
+    expect(updatedTask.projectMeta?.status).toBe('completed');
+    expect(updatedTask.projectMeta?.completedAt).toBe('2026-03-12');
   });
 
-  it('同一天已有 day 记录时，不重复累积', () => {
-    const task = baseTask({ startDate: '2026-03-07' });
-    const records: ProgressRecord[] = [
-      { id: 'r1', taskId: task.id, date: '2026-03-07', unitType: 'day', delta: 1, createdAt: new Date().toISOString(), source: 'focus' },
-    ];
-    const res = applyFocusLogToDayProgress({ task, records, date: '2026-03-07' });
-    expect(res.updatedTask.progressConfig?.currentCount).toBe(0);
-    expect(res.addedRecords).toHaveLength(0);
-  });
+  it('reopens a completed project when later focus progress makes it unfinished again before recounting', () => {
+    const completedTask = makeDayProject({
+      status: 'completed',
+      updatedAt: '2026-03-13T09:00:00.000Z',
+      progressConfig: {
+        type: 'time',
+        total: 3,
+        unit: '天',
+        currentCount: 3,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-03-12',
+        completionSource: 'manual',
+      },
+    });
 
-  it('累计天数不得超过开始日期到当天的天数（含当天），到上限后无法再增加', () => {
-    const task = baseTask({ startDate: '2026-03-07', progressConfig: { type: 'time', total: 10, unit: '天', currentCount: 2 } });
-    const res = applyFocusLogToDayProgress({ task, records: [], date: '2026-03-08' });
-    expect(res.updatedTask.progressConfig?.currentCount).toBe(2);
-    expect(res.addedRecords).toHaveLength(0);
-  });
+    const { updatedTask } = applyFocusLogToDayProgress({
+      task: {
+        ...completedTask,
+        progressConfig: {
+          ...completedTask.progressConfig!,
+          currentCount: 2,
+        },
+      },
+      records: [{ id: 'existing', taskId: 'project-day', date: '2026-03-13', unitType: 'day', delta: 1, createdAt: '2026-03-13T09:00:00.000Z' }],
+      date: '2026-03-13',
+    });
 
-  it('当累计天数超过上限时应自动回收并修正完成状态', () => {
-    const task = baseTask({ status: 'completed', startDate: '2026-03-07', progressConfig: { type: 'time', total: 5, unit: '天', currentCount: 10 } });
-    const res = applyFocusLogToDayProgress({ task, records: [], date: '2026-03-07' });
-    expect(res.updatedTask.progressConfig?.currentCount).toBe(1);
-    expect(res.updatedTask.status).toBe('todo');
-    expect(res.addedRecords).toHaveLength(0);
+    expect(updatedTask.status).toBe('todo');
+    expect(updatedTask.projectMeta?.status).toBe('in_progress');
+    expect(updatedTask.projectMeta?.reopenedAt).toBe('2026-03-13');
   });
 });

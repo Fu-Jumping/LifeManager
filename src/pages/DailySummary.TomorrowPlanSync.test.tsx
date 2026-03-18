@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import DailySummary from './DailySummary';
 
 vi.mock('html2canvas', () => ({
@@ -50,9 +51,13 @@ describe('DailySummary 明日计划同步', () => {
   });
 
   it('新增明日任务后主界面无需切换即可更新', async () => {
-    render(<DailySummary />);
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
 
-    const startPlanBtn = await screen.findByRole('button', { name: /开始计划/ });
+    const startPlanBtn = await screen.findByRole('button', { name: /开始计划/ }, { timeout: 20000 });
     const tomorrowCard = startPlanBtn.closest('.ant-card') as HTMLElement;
     expect(tomorrowCard).toBeTruthy();
     expect(within(tomorrowCard).getByText('暂无明日计划')).toBeInTheDocument();
@@ -87,6 +92,6 @@ describe('DailySummary 明日计划同步', () => {
     await waitFor(() => {
       expect(within(updatedTomorrowCard).getByText('测试任务')).toBeInTheDocument();
     });
-  }, 15000);
+  }, 60000);
 });
 

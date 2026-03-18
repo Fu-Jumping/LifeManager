@@ -16,6 +16,7 @@ import {
 import { ClockCircleOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Task, FocusLog, Habit, HabitRecord } from '../../../../types';
+import { isProjectTask } from '../../../../services/projectRules';
 import LegendPieChart from '../../../../components/LegendPieChart';
 
 interface FocusStatisticsProps {
@@ -64,16 +65,14 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
     const [start, end] = dateRange;
     
     const relevantTasks = tasks.filter(t => {
+        if (isProjectTask(t)) return false;
         const targetDate = t.startDate || t.planDate || t.updatedAt.split('T')[0];
         const d = dayjs(targetDate);
         return (d.isSame(start, 'day') || d.isAfter(start)) && (d.isSame(end, 'day') || d.isBefore(end));
     });
 
     const completed = relevantTasks.filter(t => t.status === 'completed').length;
-    const validTotal = relevantTasks.filter(t => {
-        if (t.dateMode === 'progress' && t.status !== 'completed') return false;
-        return true;
-    }).length;
+    const validTotal = relevantTasks.length;
 
     return { completed, total: validTotal };
   }, [tasks, dateRange]);
@@ -130,6 +129,7 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
     if (rangeType !== 'today') return [];
     const todayStr = dateRange[0].format('YYYY-MM-DD');
     const relevantTasks = tasks.filter(t => {
+        if (isProjectTask(t)) return false;
         const d = t.startDate || t.planDate;
         return d === todayStr;
     });

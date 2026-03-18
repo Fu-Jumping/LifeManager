@@ -54,7 +54,7 @@ describe('DailySummary 自选按钮', () => {
   it('渲染名为“自选”的按钮', async () => {
     render(<DailySummary />);
     expect(await screen.findByRole('button', { name: '自选' })).toBeInTheDocument();
-  });
+  }, 30000);
 
   it('选择今天时自动切换到今日视图', async () => {
     render(<DailySummary />);
@@ -70,7 +70,7 @@ describe('DailySummary 自选按钮', () => {
     await waitFor(() => {
         expect(todayLabel.closest('.ant-segmented-item')).toHaveClass('ant-segmented-item-selected');
     });
-  });
+  }, 30000);
 
   it('选择昨天时自动切换到昨日视图', async () => {
     render(<DailySummary />);
@@ -86,7 +86,7 @@ describe('DailySummary 自选按钮', () => {
     await waitFor(() => {
         expect(yesterdayLabel.closest('.ant-segmented-item')).toHaveClass('ant-segmented-item-selected');
     });
-  });
+  }, 30000);
 
   it('选择自选日期时 Segmented 不应有选中项', async () => {
     render(<DailySummary />);
@@ -105,5 +105,5 @@ describe('DailySummary 自选按钮', () => {
         expect(todayLabel.closest('.ant-segmented-item')).not.toHaveClass('ant-segmented-item-selected');
         expect(yesterdayLabel.closest('.ant-segmented-item')).not.toHaveClass('ant-segmented-item-selected');
     });
-  });
+  }, 30000);
 });

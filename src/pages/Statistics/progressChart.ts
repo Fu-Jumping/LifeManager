@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import type { ProgressRecord, ProgressUnitType, Task } from '../../types';
+import { isProjectTask } from '../../services/projectRules';
 
 export function buildProjectProgressSeries(opts: {
   datesInView: string[];
@@ -7,7 +8,7 @@ export function buildProjectProgressSeries(opts: {
   records: ProgressRecord[];
   unitType: ProgressUnitType;
 }): { date: string; value: number }[] {
-  const progressTaskIds = new Set(opts.tasks.filter(t => t.dateMode === 'progress').map(t => t.id));
+  const progressTaskIds = new Set(opts.tasks.filter((task) => isProjectTask(task)).map((task) => task.id));
 
   const map: Record<string, number> = {};
   opts.records.forEach((r) => {
@@ -22,4 +23,3 @@ export function buildProjectProgressSeries(opts: {
     value: map[d] || 0,
   }));
 }
-

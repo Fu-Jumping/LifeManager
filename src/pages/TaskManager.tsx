@@ -353,6 +353,17 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
             .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
     }, [tasks]);
 
+    const viewEnd = useMemo(() => startDate.add(daysToShow, 'day'), [startDate, daysToShow]);
+
+    const visibleTasks = useMemo(() => {
+        return sortedTasks.filter(task => {
+            const taskStart = dayjs(task.startDate || task.endDate);
+            const taskEnd = dayjs(task.endDate || task.startDate);
+
+            return !taskEnd.isBefore(startDate) && !taskStart.isAfter(viewEnd);
+        });
+    }, [sortedTasks, startDate, viewEnd]);
+
     if (sortedTasks.length === 0) {
         return <Empty description="暂无带有日期的任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
     }
@@ -360,6 +371,8 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
     const cellWidth = 40;
     const headerHeight = 40;
     const rowHeight = 48;
+    const gridWidth = 200 + allDates.length * cellWidth;
+    const contentHeight = headerHeight + visibleTasks.length * rowHeight;
 
     return (
         <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -367,12 +380,24 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                 <Button onClick={handlePrevRange} icon={<LeftOutlined />}>前30天</Button>
                 <Button onClick={handleResetRange}>回到今天</Button>
                 <Button onClick={handleNextRange} icon={<RightOutlined />}>后30天</Button>
-                <Text type="secondary">{formatDateRange(startDate, startDate.add(daysToShow, 'day'), settings || undefined)}</Text>
+                <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
             </div>
             <div style={{ display: 'flex', overflowX: 'auto', flex: 1, position: 'relative' }}>
-                <div style={{ minWidth: '100%', minHeight: '100%', position: 'relative' }}>
+                <div
+                    data-testid="task-gantt-content"
+                    style={{
+                        minWidth: '100%',
+                        minHeight: '100%',
+                        width: gridWidth,
+                        height: contentHeight,
+                        position: 'relative',
+                        flexShrink: 0
+                    }}
+                >
                     {/* Grid Background */}
-                    <div style={{ 
+                    <div
+                        data-testid="task-gantt-grid-background"
+                        style={{
                         position: 'absolute', 
                         top: headerHeight, 
                         left: 0, 
@@ -381,7 +406,8 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                         display: 'flex', 
                         pointerEvents: 'none',
                         zIndex: 0 
-                    }}>
+                    }}
+                    >
                         <div style={{ 
                             width: 200, 
                             flexShrink: 0, 
@@ -436,18 +462,12 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                     
                     {/* Rows */}
                     <div>
-                        {sortedTasks.map(task => {
+                        {visibleTasks.map(task => {
                             // Calculate position and width
                             const taskStart = dayjs(task.startDate || task.endDate); // Fallback
                             const taskEnd = dayjs(task.endDate || task.startDate);
-                            
-                            // Check if task overlaps with current view range
+
                             const viewStart = startDate;
-                            const viewEnd = startDate.add(daysToShow, 'day');
-                            
-                            if (taskEnd.isBefore(viewStart) || taskStart.isAfter(viewEnd)) {
-                                return null;
-                            }
                             
                             // Calculate visible range
                             const visibleStart = taskStart.isBefore(viewStart) ? viewStart : taskStart;

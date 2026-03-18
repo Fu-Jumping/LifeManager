@@ -52,3 +52,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('update-not-available', listener);
   },
 });
+
+contextBridge.exposeInMainWorld('notesAPI', {
+  readDir: () => ipcRenderer.invoke('notes:read-dir'),
+  readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
+  writeFile: (path: string, content: string) => ipcRenderer.invoke('notes:write-file', path, content),
+  create: (path: string, type: 'file' | 'directory') => ipcRenderer.invoke('notes:create', path, type),
+  rename: (oldPath: string, newPath: string) => ipcRenderer.invoke('notes:rename', oldPath, newPath),
+  delete: (path: string) => ipcRenderer.invoke('notes:delete', path),
+  move: (sourcePath: string, targetPath: string) => ipcRenderer.invoke('notes:move', sourcePath, targetPath),
+  reveal: (path: string) => ipcRenderer.invoke('notes:reveal', path),
+  openPath: (path: string) => ipcRenderer.invoke('notes:open-path', path),
+  importMarkdown: (sourcePath: string, targetDir?: string) => ipcRenderer.invoke('notes:import', sourcePath, targetDir),
+  getRoot: () => ipcRenderer.invoke('notes:get-root'),
+  setRoot: (path: string) => ipcRenderer.invoke('notes:set-root', path),
+  exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
+  search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
+});
+
+if (new URLSearchParams(window.location.search).get('notes-export') === '1') {
+  contextBridge.exposeInMainWorld('notesExportInternal', {
+    notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
+  });
+}

@@ -16,6 +16,7 @@ import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, 
   LineChart, Line, XAxis, YAxis, CartesianGrid, BarChart, Bar, ReferenceLine
 } from 'recharts';
+import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { formatDuration } from '../utils/timeUtils';
 import { fromMinutes } from '../utils/progressTime';
 import LegendPieChart from './LegendPieChart';
@@ -450,7 +451,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                   : (cfg.currentCount || 0);
                 
                 const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
-                const isCompleted = task.status === 'completed' || percent >= 100;
+                const projectStatus = getProjectStatus(task, endDate);
+                const isCompleted = projectStatus === 'completed' || percent >= 100;
+                const kindMeta = { label: '' };
+                const statusMeta = { label: '' };
+                const dateSummary = getProjectDateSummary(task, endDate);
 
                 // Prepare sparkline data if available
                 const trendData = task.trend ? task.trend.map((val, idx) => ({ idx, val })) : [];
@@ -467,17 +472,22 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                     overflow: 'hidden'
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', position: 'relative', zIndex: 2 }}>
-                        <span style={{ 
-                            fontWeight: 600, 
-                            color: 'var(--color-text-main)',
-                            fontSize: '14px',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            maxWidth: '180px'
-                        }}>
-                            {task.title}
-                        </span>
+                        <div style={{ maxWidth: '180px' }}>
+                          <div style={{
+                              fontWeight: 600,
+                              color: 'var(--color-text-main)',
+                              fontSize: '14px',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis'
+                          }}>
+                              {task.title}
+                          </div>
+                          <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'none' }}>
+                              {kindMeta.label} · {statusMeta.label}
+                          </div>
+                          {dateSummary && <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
+                        </div>
                         <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
                             {percent}%
                         </span>

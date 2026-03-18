@@ -19,6 +19,9 @@ import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
+import { getDailyProjectCollections } from '../services/projectCollections';
+import { isProjectTask } from '../services/projectRules';
+import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { useDailyQuote } from '../hooks/useAphorism';
@@ -381,38 +384,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   };
 
   // Derived Data - must be before early return to maintain Hooks order
-  const displayTasks = useMemo(() => {
+  const displayRegularTasks = useMemo(() => {
     if (!data) return [];
-    return data.tasks.filter(t => {
-      if (t.deletedAt) return false;
-
-      // Logic for tasks showing up on today:
-      // 1. Single date: startDate === today
-      // 2. Range date: startDate <= today <= endDate
-      // 3. (Legacy) planDate === today
-      
-      const targetDate = currentDate;
-      
-      if (t.dateMode === 'range' && t.startDate && t.endDate) {
-          return dayjs(targetDate).isSame(t.startDate, 'day') || 
-                 dayjs(targetDate).isSame(t.endDate, 'day') || 
-                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
-      }
-
-      // Fallback for range tasks that might be missing dateMode but have dates
-      if (t.startDate && t.endDate && t.startDate !== t.endDate) {
-           return dayjs(targetDate).isSame(t.startDate, 'day') || 
-                 dayjs(targetDate).isSame(t.endDate, 'day') || 
-                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
-      }
-      
-      if (t.startDate) {
-          return t.startDate === targetDate;
-      }
-      
-      return t.planDate === targetDate;
-    });
+    return data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, currentDate));
   }, [data, currentDate]);
+
+  const displayProjects = useMemo(() => {
+    if (!data) return [];
+    return getDailyProjectCollections(data.tasks, currentDate);
+  }, [data, currentDate]);
+
+  const displayTasks = useMemo(
+    () => [...displayRegularTasks, ...displayProjects],
+    [displayProjects, displayRegularTasks],
+  );
 
   const tomorrowTasks = useMemo(() => {
     if (!data) return [];
@@ -449,16 +434,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     const words = data.journals[currentDate]?.lifeLog?.length || 0;
     
     // Completion
-    const todayTasks = displayTasks;
-    const completed = todayTasks.filter(t => t.status === 'completed').length;
-    const total = todayTasks.length;
+    const completed = displayRegularTasks.filter(t => t.status === 'completed').length;
+    const total = displayRegularTasks.length;
     const completion = `${completed}/${total}`;
     
     // Tomorrow
     const tomorrowCount = tomorrowTasks.length;
     
     return { focus, words, completion, tomorrow: tomorrowCount };
-  }, [data, currentDate, totalFocusTime, displayTasks, tomorrowTasks]);
+  }, [data, currentDate, totalFocusTime, displayRegularTasks, tomorrowTasks]);
 
   if (loading || !data) {
     return (
@@ -895,7 +879,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>待办清单</span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        {displayTasks.filter(t => t.dateMode !== 'progress').map(item => {
+                        {displayRegularTasks.map(item => {
                             return (
                             <div 
                                 key={item.id}
@@ -960,7 +944,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         );
                         })}
                     </div>
-                     {displayTasks.filter(t => t.dateMode !== 'progress').length === 0 && (
+                     {displayRegularTasks.length === 0 && (
                          <TaskEmptyState onAction={() => {
                              setEditingTask(null);
                              setIsTaskEditModalVisible(true);
@@ -975,9 +959,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         <RiseOutlined style={{ color: '#1890ff', marginRight: 8 }} />
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>项目进度</span>
                     </div>
-                    {displayTasks.filter(t => t.dateMode === 'progress').length > 0 ? (
+                    {displayProjects.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            {displayTasks.filter(t => t.dateMode === 'progress').map(item => (
+                            {displayProjects.map(item => (
                                 <ProgressTaskItem 
                                     key={item.id} 
                                     task={item} 
@@ -1226,7 +1210,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         initialDate={currentDate}
       />
 
-      {viewingTask?.dateMode === 'progress' ? (
+      {isProjectTask(viewingTask) ? (
         <ProgressTaskInfoModal
           open={!!viewingTask}
           task={viewingTask}

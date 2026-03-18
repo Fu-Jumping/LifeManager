@@ -8,6 +8,7 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
+import { isProjectTask } from '../../services/projectRules';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
 import TaskEditModal from '../../components/TaskEditModal';
@@ -361,7 +362,7 @@ const CalendarPage: React.FC = () => {
             initialEndTime={taskEditInitialEndTime}
         />
 
-        {viewingTask?.dateMode === 'progress' ? (
+        {isProjectTask(viewingTask) ? (
             <ProgressTaskInfoModal
                 open={!!viewingTask}
                 task={viewingTask}

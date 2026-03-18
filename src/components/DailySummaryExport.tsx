@@ -11,6 +11,8 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine, ResponsiveContainer } from 'recharts';
+import { getDailyProjectCollections } from '../services/projectCollections';
+import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { fromMinutes } from '../utils/progressTime';
 import { useDailyQuote } from '../hooks/useAphorism';
@@ -108,7 +110,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       .sort((a, b) => b.value - a.value);
   }, [focusLogs]);
 
-  const progressTasks = tasks.filter(t => t.dateMode === 'progress' && !t.archived);
+  const regularTasks = tasks.filter((task) => !isProjectTask(task));
+  const progressTasks = getDailyProjectCollections(tasks, date);
 
   // Styles using CSS variables
   const containerStyle: React.CSSProperties = {
@@ -521,8 +524,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               完成任务
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {tasks.filter(t => t.status === 'completed').length > 0 ? (
-                tasks.filter(t => t.status === 'completed').map(task => (
+              {regularTasks.filter(t => t.status === 'completed').length > 0 ? (
+                regularTasks.filter(t => t.status === 'completed').map(task => (
                   <div key={task.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
                     <CheckCircleOutlined style={{ color: '#10B981', marginTop: '4px' }} />
                     <span style={{ 
@@ -584,7 +587,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                       : (cfg.currentCount || 0);
                    
                    const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
-                   const isCompleted = task.status === 'completed' || percent >= 100;
+                   const projectStatus = getProjectStatus(task, date);
+                   const isCompleted = projectStatus === 'completed' || percent >= 100;
+                   const kindMeta = { label: '' };
+                   const statusMeta = { label: '' };
+                   const dateSummary = getProjectDateSummary(task, date);
                    
                    return (
                      <div key={task.id} style={{ 
@@ -594,15 +601,21 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                        border: '1px solid var(--color-border-light)'
                      }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                            <span style={{ 
-                                fontWeight: 500, 
-                                fontSize: '14px',
-                                color: isCompleted ? 'var(--color-text-secondary)' : 'var(--color-text-main)',
-                                textDecoration: isCompleted ? 'line-through' : 'none'
-                            }}>
-                                {task.title}
-                            </span>
-                            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                            <div style={{ minWidth: 0, marginRight: 12 }}>
+                              <div style={{
+                                  fontWeight: 500,
+                                  fontSize: '14px',
+                                  color: isCompleted ? 'var(--color-text-secondary)' : 'var(--color-text-main)',
+                                  textDecoration: isCompleted ? 'line-through' : 'none'
+                              }}>
+                                  {task.title}
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'none' }}>
+                                  {kindMeta.label} · {statusMeta.label}
+                              </div>
+                              {dateSummary && <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
+                            </div>
+                            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
                                 {current} / {total} {unit}
                             </span>
                         </div>

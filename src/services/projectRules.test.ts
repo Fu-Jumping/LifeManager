@@ -1,0 +1,232 @@
+import { describe, expect, it } from 'vitest';
+import type { Task } from '../types';
+import {
+  getProjectEffectiveRange,
+  getProjectKind,
+  getProjectStatus,
+  isProjectTask,
+  shouldShowProjectInDailySummary,
+  shouldShowProjectInMonthExport,
+  shouldShowProjectInStats,
+  shouldShowProjectInWeeklySummary,
+  syncProjectTask,
+} from './projectRules';
+
+function makeProjectTask(partial: Partial<Task> = {}): Task {
+  return {
+    id: 'project-1',
+    title: 'Project',
+    status: 'todo',
+    isDailyPlan: false,
+    timeSpent: 0,
+    dateMode: 'progress',
+    startDate: '2026-03-10',
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-01T00:00:00.000Z',
+    progressConfig: {
+      type: 'count',
+      total: 10,
+      unit: '次',
+      currentCount: 0,
+    },
+    ...partial,
+  };
+}
+
+describe('projectRules', () => {
+  it('识别项目任务并根据结束日期区分阶段型/持续型', () => {
+    const stageProject = makeProjectTask({ endDate: '2026-03-20' });
+    const continuousProject = makeProjectTask({ endDate: undefined });
+    const normalTask = {
+      ...makeProjectTask({ dateMode: 'single' }),
+      progressConfig: undefined,
+    };
+
+    expect(isProjectTask(stageProject)).toBe(true);
+    expect(getProjectKind(stageProject)).toBe('stage');
+    expect(getProjectKind(continuousProject)).toBe('continuous');
+    expect(isProjectTask(normalTask)).toBe(false);
+  });
+
+  it('在项目时间内会自动进入进行中，超期未完成的阶段型项目仍保持进行中', () => {
+    const task = makeProjectTask({
+      startDate: '2026-03-10',
+      endDate: '2026-03-15',
+    });
+
+    expect(getProjectStatus(task, '2026-03-09')).toBe('not_started');
+    expect(getProjectStatus(task, '2026-03-12')).toBe('in_progress');
+    expect(getProjectStatus(task, '2026-03-20')).toBe('in_progress');
+  });
+
+  it('手动设为未开始或搁置后，不会被自动改回进行中', () => {
+    const task = makeProjectTask({
+      projectMeta: {
+        kind: 'stage',
+        status: 'paused',
+        manualStatus: 'paused',
+      },
+      startDate: '2026-03-10',
+      endDate: '2026-03-15',
+    });
+
+    expect(getProjectStatus(task, '2026-03-12')).toBe('paused');
+
+    const notStartedTask = makeProjectTask({
+      projectMeta: {
+        kind: 'continuous',
+        status: 'not_started',
+        manualStatus: 'not_started',
+      },
+      startDate: '2026-03-10',
+    });
+
+    expect(getProjectStatus(notStartedTask, '2026-03-12')).toBe('not_started');
+  });
+
+  it('达到目标后自动完成，完成后再次未达标会自动重新打开为进行中', () => {
+    const completedTask = makeProjectTask({
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 10,
+      },
+    });
+
+    const completedResult = syncProjectTask(completedTask, '2026-03-12');
+    expect(completedResult.task.projectMeta?.status).toBe('completed');
+    expect(completedResult.task.status).toBe('completed');
+    expect(completedResult.task.projectMeta?.completedAt).toBe('2026-03-12');
+    expect(completedResult.autoCompleted).toBe(true);
+
+    const reopenedTask = {
+      ...completedResult.task,
+      progressConfig: {
+        ...completedResult.task.progressConfig!,
+        currentCount: 8,
+      },
+      updatedAt: '2026-03-14T09:00:00.000Z',
+    };
+
+    const reopenedResult = syncProjectTask(reopenedTask, '2026-03-14');
+    expect(reopenedResult.task.projectMeta?.status).toBe('in_progress');
+    expect(reopenedResult.task.status).toBe('todo');
+    expect(reopenedResult.task.projectMeta?.reopenedAt).toBe('2026-03-14');
+    expect(reopenedResult.reopened).toBe(true);
+  });
+
+  it('每日总结只显示进行中项目和完成当天的项目', () => {
+    const inProgressTask = syncProjectTask(makeProjectTask(), '2026-03-12').task;
+    const completedTask = syncProjectTask(
+      makeProjectTask({
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 10,
+        },
+      }),
+      '2026-03-12',
+    ).task;
+    const pausedTask = syncProjectTask(
+      makeProjectTask({
+        projectMeta: {
+          kind: 'continuous',
+          status: 'paused',
+          manualStatus: 'paused',
+        },
+      }),
+      '2026-03-12',
+    ).task;
+
+    expect(shouldShowProjectInDailySummary(inProgressTask, '2026-03-12')).toBe(true);
+    expect(shouldShowProjectInDailySummary(completedTask, '2026-03-12')).toBe(true);
+    expect(shouldShowProjectInDailySummary(completedTask, '2026-03-13')).toBe(false);
+    expect(shouldShowProjectInDailySummary(pausedTask, '2026-03-12')).toBe(false);
+  });
+
+  it('周总结按项目有效时间范围与当周重合来判断是否显示', () => {
+    const stageProject = syncProjectTask(
+      makeProjectTask({
+        startDate: '2026-03-01',
+        endDate: '2026-03-20',
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 10,
+        },
+      }),
+      '2026-03-08',
+    ).task;
+
+    const continuousCompletedProject = syncProjectTask(
+      makeProjectTask({
+        startDate: '2026-03-01',
+        endDate: undefined,
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 10,
+        },
+      }),
+      '2026-03-10',
+    ).task;
+
+    expect(shouldShowProjectInWeeklySummary(stageProject, '2026-03-16', '2026-03-22')).toBe(true);
+    expect(getProjectEffectiveRange(stageProject, '2026-03-16')).toEqual({
+      startDate: '2026-03-01',
+      endDate: '2026-03-20',
+    });
+
+    expect(getProjectEffectiveRange(continuousCompletedProject, '2026-03-16')).toEqual({
+      startDate: '2026-03-01',
+      endDate: '2026-03-10',
+    });
+    expect(shouldShowProjectInWeeklySummary(continuousCompletedProject, '2026-03-16', '2026-03-22')).toBe(false);
+  });
+
+  it('统计和月导出保留所有项目状态，只排除非项目或归档/删除项目', () => {
+    const pausedProject = syncProjectTask(
+      makeProjectTask({
+        archived: false,
+        deletedAt: undefined,
+        projectMeta: {
+          kind: 'continuous',
+          status: 'paused',
+          manualStatus: 'paused',
+        },
+      }),
+      '2026-03-12',
+    ).task;
+    const archivedProject = { ...pausedProject, archived: true };
+    const normalTask = makeProjectTask({ dateMode: 'single', progressConfig: undefined });
+
+    expect(shouldShowProjectInStats(pausedProject)).toBe(true);
+    expect(shouldShowProjectInMonthExport(pausedProject)).toBe(true);
+    expect(shouldShowProjectInStats(archivedProject)).toBe(false);
+    expect(shouldShowProjectInMonthExport(archivedProject)).toBe(false);
+    expect(shouldShowProjectInStats(normalTask)).toBe(false);
+  });
+
+  it('syncProjectTask is idempotent for an already-synced project', () => {
+    const firstSync = syncProjectTask(
+      makeProjectTask({
+        projectMeta: {
+          kind: 'continuous',
+          status: 'in_progress',
+          manualStatus: null,
+        },
+      }),
+      '2026-03-12',
+    );
+
+    const secondSync = syncProjectTask(firstSync.task, '2026-03-12');
+
+    expect(firstSync.changed).toBe(false);
+    expect(secondSync.changed).toBe(false);
+    expect(secondSync.task).toBe(firstSync.task);
+  });
+});

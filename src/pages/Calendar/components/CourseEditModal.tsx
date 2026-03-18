@@ -21,45 +21,52 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        if (visible) {
-            if (course) {
-                form.setFieldsValue({
-                    name: course.name,
-                    teacher: course.teacher,
-                    color: course.color,
-                    defaultLocation: course.defaultLocation,
-                    schedule: course.schedule.map(s => {
-                        const parts = (s.location || '').split(' ');
-                        // Simple heuristic: if 2 parts, assume building + room. If 1 part, assume room (or building if very long?)
-                        // Let's just put everything in room if 1 part.
-                        let locationBuilding = '';
-                        let locationRoom = s.location || '';
-                        if (parts.length >= 2) {
-                            locationBuilding = parts[0];
-                            locationRoom = parts.slice(1).join(' ');
-                        }
+        const initForm = async () => {
+            if (visible) {
+                if (course) {
+                    form.setFieldsValue({
+                        name: course.name,
+                        teacher: course.teacher,
+                        color: course.color,
+                        defaultLocation: course.defaultLocation,
+                        schedule: course.schedule.map(s => {
+                            const parts = (s.location || '').split(' ');
+                            let locationBuilding = '';
+                            let locationRoom = s.location || '';
+                            if (parts.length >= 2) {
+                                locationBuilding = parts[0];
+                                locationRoom = parts.slice(1).join(' ');
+                            }
 
-                        return {
-                            ...s,
-                            timeRange: [dayjs(s.startTime, 'HH:mm'), dayjs(s.endTime, 'HH:mm')],
-                            locationBuilding,
-                            locationRoom
-                        };
-                    })
-                });
-            } else {
-                form.resetFields();
-                form.setFieldsValue({
-                    color: '#10B981',
-                    schedule: [{
-                        dayOfWeek: 1,
-                        weekType: 'all',
-                        startWeek: 1,
-                        endWeek: 20
-                    }]
-                });
+                            return {
+                                ...s,
+                                timeRange: [dayjs(s.startTime, 'HH:mm'), dayjs(s.endTime, 'HH:mm')],
+                                locationBuilding,
+                                locationRoom
+                            };
+                        })
+                    });
+                } else {
+                    form.resetFields();
+                    
+                    // 获取当前学期设置
+                    const db = await getDB();
+                    const currentSemester = db.semesters.find(s => s.isCurrent);
+                    const defaultEndWeek = currentSemester?.totalWeeks || 20;
+
+                    form.setFieldsValue({
+                        color: '#10B981',
+                        schedule: [{
+                            dayOfWeek: 1,
+                            weekType: 'all',
+                            startWeek: 1,
+                            endWeek: defaultEndWeek
+                        }]
+                    });
+                }
             }
-        }
+        };
+        initForm();
     }, [visible, course, form]);
 
     const handleOk = async () => {
@@ -133,7 +140,18 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({ visible, onCancel, on
     };
 
     const PRESET_COLORS = [
-        '#10B981', '#059669', '#34D399', '#f5222d', '#fa8c16', '#fadb14', '#1677ff', '#722ed1', '#eb2f96'
+        '#10B981', // 翡翠绿 (保留一个绿色)
+        '#f5222d', // 红色
+        '#fa8c16', // 橙色
+        '#fadb14', // 黄色
+        '#1677ff', // 蓝色
+        '#722ed1', // 紫色
+        '#eb2f96', // 洋红
+        '#13c2c2', // 青色 (新增)
+        '#a0d911', // 青柠 (新增)
+        '#2f54eb', // 极客蓝 (新增)
+        '#faad14', // 金色 (新增)
+        '#d4380d'  // 火山红 (新增)
     ];
 
     return (

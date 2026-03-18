@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import type { Task } from '../types';
+import { migrateTasksToProjectModel } from './projectMigration';
+
+function makeTask(partial: Partial<Task>): Task {
+  return {
+    id: 'task-1',
+    title: 'Task',
+    status: 'todo',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-01T00:00:00.000Z',
+    ...partial,
+  };
+}
+
+describe('projectMigration', () => {
+  it('将有结束日期的旧进度任务迁移为阶段型项目', () => {
+    const legacyTask = makeTask({
+      id: 'stage-project',
+      dateMode: 'progress',
+      startDate: '2026-03-10',
+      endDate: '2026-03-20',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 2,
+      },
+    });
+
+    const { tasks, changed } = migrateTasksToProjectModel([legacyTask], '2026-03-12');
+
+    expect(changed).toBe(true);
+    expect(tasks[0].projectMeta?.kind).toBe('stage');
+    expect(tasks[0].projectMeta?.status).toBe('in_progress');
+  });
+
+  it('将无结束日期的旧进度任务迁移为持续型项目', () => {
+    const legacyTask = makeTask({
+      id: 'continuous-project',
+      dateMode: 'progress',
+      startDate: '2026-03-10',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 0,
+      },
+    });
+
+    const { tasks } = migrateTasksToProjectModel([legacyTask], '2026-03-12');
+
+    expect(tasks[0].projectMeta?.kind).toBe('continuous');
+    expect(tasks[0].projectMeta?.status).toBe('in_progress');
+  });
+
+  it('已有项目元数据的任务不会重复迁移或改坏手动状态', () => {
+    const existingProject = makeTask({
+      id: 'existing-project',
+      dateMode: 'progress',
+      startDate: '2026-03-10',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 1,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'paused',
+        manualStatus: 'paused',
+      },
+    });
+
+    const { tasks, changed } = migrateTasksToProjectModel([existingProject], '2026-03-12');
+
+    expect(changed).toBe(false);
+    expect(tasks[0].projectMeta).toEqual(existingProject.projectMeta);
+  });
+
+  it('普通任务不受迁移影响', () => {
+    const normalTask = makeTask({
+      id: 'normal-task',
+      dateMode: 'single',
+      startDate: '2026-03-12',
+    });
+
+    const { tasks, changed } = migrateTasksToProjectModel([normalTask], '2026-03-12');
+
+    expect(changed).toBe(false);
+    expect(tasks[0].projectMeta).toBeUndefined();
+  });
+});

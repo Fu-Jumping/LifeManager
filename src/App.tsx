@@ -12,6 +12,7 @@ import {
   ScheduleOutlined,
   HolderOutlined,
   CoffeeOutlined,
+  BookOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import DailySummary from './pages/DailySummary';
@@ -22,6 +23,7 @@ import HabitTracker from './pages/HabitTracker';
 import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
 import DietRecordPage from './pages/DietRecord';
+import NotesPage from './pages/Notes';
 import { useTheme } from './context/ThemeContext';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -58,6 +60,12 @@ const initialItems: MenuItem[] = [
     icon: <ScheduleOutlined />,
     label: '周历面板',
     component: <CalendarPage />,
+  },
+  {
+    key: '9',
+    icon: <BookOutlined />,
+    label: '笔记文档',
+    component: <NotesPage />,
   },
   {
     key: '8',
@@ -312,6 +320,7 @@ const AppInner: React.FC = () => {
   const renderContent = () => {
     if (currentKey === '1') return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
     if (currentKey === '5') return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
+    if (currentKey === '9') return <NotesPage />;
     const component = menuItems.find(i => i.key === currentKey)?.component;
     return component || <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
   };
@@ -603,7 +612,7 @@ const AppInner: React.FC = () => {
           }}>
             <div style={{
                 flex: 1,
-                overflowY: (isFocusFullscreen || currentKey === '7') ? 'hidden' : 'auto',
+                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9') ? 'hidden' : 'auto',
                 overflowX: 'hidden',
                 paddingRight: isFocusFullscreen ? 0 : 8,
                 paddingTop: isFocusFullscreen ? 0 : 16, // Add some top padding since header is smaller

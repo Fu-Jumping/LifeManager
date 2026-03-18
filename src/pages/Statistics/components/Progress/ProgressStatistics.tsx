@@ -8,6 +8,8 @@ import {
 } from 'recharts';
 import dayjs from 'dayjs';
 import type { Task, ProgressRecord, ProgressUnitType } from '../../../../types';
+import { getProjectTasksForStats } from '../../../../services/projectCollections';
+import { getProjectKind, getProjectStatus, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../../services/projectRules';
 import { buildProjectProgressSeries } from '../../progressChart';
 import { ClockCircleOutlined, CalendarOutlined, AppstoreOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import GitHubHeatmap from '../../../../components/Heatmap/GitHubHeatmap';
@@ -26,6 +28,8 @@ interface ProgressStatisticsProps {
 const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records, dateRange }) => {
   const [unitFilter, setUnitFilter] = useState<'all' | ProgressUnitType>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string>('all');
+  const [projectKindFilter, setProjectKindFilter] = useState<'all' | 'stage' | 'continuous'>('all');
+  const [projectStatusFilter, setProjectStatusFilter] = useState<'all' | 'not_started' | 'in_progress' | 'paused' | 'completed'>('all');
   const [detailTask, setDetailTask] = useState<Task | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
 
@@ -37,7 +41,10 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
 
   // Filter Tasks
   const filteredTasks = useMemo(() => {
-    return tasks.filter(t => {
+    return getProjectTasksForStats(tasks, {
+      projectKind: projectKindFilter === 'all' ? null : projectKindFilter,
+      projectStatus: projectStatusFilter === 'all' ? null : projectStatusFilter,
+    }).filter(t => {
       if (t.dateMode !== 'progress') return false;
       if (t.archived) return false;
       if (unitFilter !== 'all') {
@@ -47,7 +54,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
       }
       return true;
     });
-  }, [tasks, unitFilter]);
+  }, [projectKindFilter, projectStatusFilter, tasks, unitFilter]);
 
   // Selected Task Object
   const currentTask = useMemo(() => {
@@ -243,6 +250,33 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                 <Option key={t.id} value={t.id}>{t.title}</Option>
               ))}
            </Select>
+
+           <Select
+              value={projectKindFilter}
+              onChange={(value) => {
+                setProjectKindFilter(value);
+                setSelectedTaskId('all');
+              }}
+              style={{ width: 160 }}
+            >
+              <Option value="all">全部项目类型</Option>
+              <Option value="stage">{PROJECT_KIND_META.stage.label}</Option>
+              <Option value="continuous">{PROJECT_KIND_META.continuous.label}</Option>
+           </Select>
+
+           <Select
+              value={projectStatusFilter}
+              onChange={(value) => {
+                setProjectStatusFilter(value);
+                setSelectedTaskId('all');
+              }}
+              style={{ width: 160 }}
+            >
+              <Option value="all">全部项目状态</Option>
+              {Object.entries(PROJECT_STATUS_META).map(([key, info]) => (
+                <Option key={key} value={key}>{info.label}</Option>
+              ))}
+           </Select>
         </Space>
       </div>
 
@@ -378,6 +412,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                 .reduce((acc, cur) => acc + cur.delta, 0);
             
             const percent = total > 0 ? Math.min(100, Math.round((taskTotal / total) * 100)) : 0;
+            const currentProjectStatus = getProjectStatus(task, dateRange[1].format('YYYY-MM-DD'));
 
             return (
               <Col key={task.id} xs={24} sm={12} md={8} lg={6}>
@@ -387,32 +422,47 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                   onClick={() => setSelectedTaskId(task.id === selectedTaskId ? 'all' : task.id)}
                   styles={{ body: { padding: 16 } }}
                 >
-                  <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    {/* Clickable Title for Detail Modal */}
-                    <div 
-                        style={{ maxWidth: 100, cursor: 'pointer' }}
-                        onClick={(e) => {
+                  <div style={{ marginBottom: 12, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, alignItems: 'start' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
+                        <div
+                          style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                          onClick={(e) => {
                             e.stopPropagation();
                             setDetailTask(task);
                             setIsDetailModalOpen(true);
-                        }}
-                    >
-                        <Text strong ellipsis style={{ color: 'var(--color-primary)' }}>{task.title}</Text>
+                          }}
+                        >
+                          <Text strong ellipsis style={{ color: 'var(--color-primary)' }}>
+                            {task.title}
+                          </Text>
+                        </div>
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<InfoCircleOutlined />}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDetailTask(task);
+                            setIsDetailModalOpen(true);
+                          }}
+                        />
+                      </div>
+
+                      <Space size={[6, 6]} wrap style={{ marginTop: 8 }}>
+                        <Tag color="geekblue">{PROJECT_KIND_META[getProjectKind(task)].label}</Tag>
+                        <Tag color={PROJECT_STATUS_META[currentProjectStatus].color}>
+                          {PROJECT_STATUS_META[currentProjectStatus].label}
+                        </Tag>
+                      </Space>
                     </div>
 
-                    <Space>
-                        <Button 
-                            type="text" 
-                            size="small"
-                            icon={<InfoCircleOutlined />} 
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setDetailTask(task);
-                                setIsDetailModalOpen(true);
-                            }}
-                        />
-                        <Text type="secondary" style={{ fontSize: 12 }}>{taskTotal} {unit}</Text>
-                    </Space>
+                    <Text
+                      type="secondary"
+                      style={{ fontSize: 12, whiteSpace: 'nowrap', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
+                    >
+                      {taskTotal} {unit}
+                    </Text>
                   </div>
                   
                   {/* Progress Bar */}

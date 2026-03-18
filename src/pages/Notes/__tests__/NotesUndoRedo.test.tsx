@@ -1,0 +1,111 @@
+import '@testing-library/jest-dom';
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { notesEditorTranslation } from '../components/Editor/notesEditorTranslation';
+import { NotesUndoRedo } from '../components/Editor/NotesUndoRedo';
+
+const testState = vi.hoisted(() => ({
+  activeEditorSignal: Symbol('activeEditor'),
+  iconComponentForSignal: Symbol('iconComponentFor'),
+  CAN_UNDO_COMMAND: Symbol('CAN_UNDO_COMMAND'),
+  CAN_REDO_COMMAND: Symbol('CAN_REDO_COMMAND'),
+  UNDO_COMMAND: Symbol('UNDO_COMMAND'),
+  REDO_COMMAND: Symbol('REDO_COMMAND'),
+  handlers: new Map<symbol, (payload: boolean) => boolean>(),
+  iconComponentFor: vi.fn((name: string) =>
+    React.createElement('span', { 'data-testid': `icon-${name}` }, name),
+  ),
+  activeEditor: null as {
+    dispatchCommand: ReturnType<typeof vi.fn>;
+    registerCommand: ReturnType<typeof vi.fn>;
+  } | null,
+}));
+
+vi.mock('@mdxeditor/editor', () => ({
+  activeEditor$: testState.activeEditorSignal,
+  iconComponentFor$: testState.iconComponentForSignal,
+  useTranslation: () => notesEditorTranslation,
+}));
+
+vi.mock('@mdxeditor/gurx', () => ({
+  useCellValues: (...cells: unknown[]) =>
+    cells.map((cell) => (cell === testState.iconComponentForSignal ? testState.iconComponentFor : testState.activeEditor)),
+}));
+
+vi.mock('@lexical/utils', () => ({
+  mergeRegister: (...cleanupFns: Array<() => void>) => () => {
+    cleanupFns.forEach((cleanup) => cleanup());
+  },
+}));
+
+vi.mock('lexical', () => ({
+  CAN_UNDO_COMMAND: testState.CAN_UNDO_COMMAND,
+  CAN_REDO_COMMAND: testState.CAN_REDO_COMMAND,
+  COMMAND_PRIORITY_CRITICAL: 4,
+  UNDO_COMMAND: testState.UNDO_COMMAND,
+  REDO_COMMAND: testState.REDO_COMMAND,
+}));
+
+describe('NotesUndoRedo', () => {
+  beforeEach(() => {
+    testState.handlers.clear();
+    testState.iconComponentFor.mockClear();
+
+    testState.activeEditor = {
+      dispatchCommand: vi.fn(),
+      registerCommand: vi.fn((command: symbol, handler: (payload: boolean) => boolean) => {
+        testState.handlers.set(command, handler);
+        return () => {
+          testState.handlers.delete(command);
+        };
+      }),
+    };
+  });
+
+  it('disables undo and redo until the editor reports available history steps', () => {
+    render(<NotesUndoRedo />);
+
+    const undoButton = screen.getByRole('button', { name: /撤回/ });
+    const redoButton = screen.getByRole('button', { name: /重做/ });
+
+    expect(undoButton).toBeDisabled();
+    expect(redoButton).toBeDisabled();
+    expect(undoButton).not.toHaveAttribute('data-state');
+    expect(redoButton).not.toHaveAttribute('data-state');
+
+    act(() => {
+      testState.handlers.get(testState.CAN_UNDO_COMMAND)?.(true);
+      testState.handlers.get(testState.CAN_REDO_COMMAND)?.(false);
+    });
+
+    expect(undoButton).not.toBeDisabled();
+    expect(redoButton).toBeDisabled();
+
+    act(() => {
+      testState.handlers.get(testState.CAN_REDO_COMMAND)?.(true);
+    });
+
+    expect(redoButton).not.toBeDisabled();
+  });
+
+  it('dispatches undo and redo commands when the buttons are enabled', () => {
+    render(<NotesUndoRedo />);
+
+    const undoButton = screen.getByRole('button', { name: /撤回/ });
+    const redoButton = screen.getByRole('button', { name: /重做/ });
+
+    act(() => {
+      testState.handlers.get(testState.CAN_UNDO_COMMAND)?.(true);
+      testState.handlers.get(testState.CAN_REDO_COMMAND)?.(true);
+    });
+
+    fireEvent.click(undoButton);
+    fireEvent.click(redoButton);
+
+    expect(testState.activeEditor?.dispatchCommand).toHaveBeenCalledWith(testState.UNDO_COMMAND, undefined);
+    expect(testState.activeEditor?.dispatchCommand).toHaveBeenCalledWith(testState.REDO_COMMAND, undefined);
+    expect(undoButton).toHaveAttribute('aria-disabled', 'false');
+    expect(redoButton).toHaveAttribute('aria-disabled', 'false');
+  });
+});

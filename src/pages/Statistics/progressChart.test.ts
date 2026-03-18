@@ -5,7 +5,7 @@ describe('buildProjectProgressSeries', () => {
   it('按日期聚合项目进度 records 并补齐空日期', () => {
     const datesInView = ['2026-03-05', '2026-03-06', '2026-03-07'];
     const tasks: any[] = [
-      { id: 't1', title: 'A', dateMode: 'progress' },
+      { id: 't1', title: 'A', dateMode: 'progress', progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 } },
       { id: 't2', title: 'B', dateMode: 'single' },
     ];
     const records: any[] = [
@@ -22,4 +22,3 @@ describe('buildProjectProgressSeries', () => {
     ]);
   });
 });
-

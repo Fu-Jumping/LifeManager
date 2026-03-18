@@ -5,8 +5,20 @@ import type { TaskScene, TaskQuadrant, TaskStatus } from '../utils/constants';
 export type { TaskScene, TaskQuadrant, TaskStatus };
 export type TaskType = 'study' | 'life' | 'habit';
 export type DateMode = 'single' | 'range' | 'recurring' | 'progress';
+export type ProjectKind = 'stage' | 'continuous';
+export type ProjectStatus = 'not_started' | 'in_progress' | 'paused' | 'completed';
+export type ProjectManualStatus = Exclude<ProjectStatus, 'in_progress' | 'completed'>;
 
 export type ProgressUnitType = 'count' | 'minute' | 'day';
+
+export interface ProjectMeta {
+  kind: ProjectKind;
+  status: ProjectStatus;
+  manualStatus?: ProjectManualStatus | null;
+  completedAt?: string;
+  reopenedAt?: string;
+  completionSource?: 'auto' | 'manual';
+}
 
 export interface ProgressRecord {
   id: string;
@@ -37,10 +49,13 @@ export interface Task {
   // - 无值 -> 任务池
   planDate?: string;
   
+  planDate?: string;
+
   // New Date Fields
   dateMode?: DateMode; // Default 'single'
   startDate?: string; // YYYY-MM-DD (Replaces planDate concept)
   endDate?: string;   // YYYY-MM-DD (For range mode)
+  projectMeta?: ProjectMeta;
   
   recurringRule?: {
     frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';

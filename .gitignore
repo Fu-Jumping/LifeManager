@@ -23,8 +23,8 @@ lifemanager/
 
 # Editor directories and files
 .vscode/*
-!.vscode/extensions.json
 .idea
+.codex/
 .trae/
 .cursor/
 .cursor-plugin/
@@ -49,4 +49,3 @@ Thumbs.db
 !docs/aphorism.md
 !docs/WeeklyCalendarDesign.md
 !docs/WeeklyCalendar_Phase2.md
-

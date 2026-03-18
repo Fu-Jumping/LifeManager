@@ -8,6 +8,39 @@ declare module '*.ico' {
   export default src;
 }
 
+export interface FileNode {
+  key: string;
+  title: string;
+  isLeaf: boolean;
+  children?: FileNode[];
+  type: 'file' | 'directory';
+}
+
+export interface NoteSearchResult {
+  path: string;
+  title: string;
+  relativePath: string;
+  matchType: 'title' | 'content';
+  excerpt: string;
+}
+
+export interface NotesAPI {
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  create: (path: string, type: 'file' | 'directory') => Promise<{ success: boolean; error?: string; code?: string }>;
+  rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  delete: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  move: (sourcePath: string, targetPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  importMarkdown: (sourcePath: string, targetDir?: string) => Promise<{ success: boolean; importedPath?: string; error?: string; code?: string }>;
+  getRoot: () => Promise<string>;
+  setRoot: (path: string) => Promise<{ success: boolean; rootPath?: string; error?: string; code?: string }>;
+  exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
+  search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
+}
+
 declare global {
   interface Window {
     electronAPI: {
@@ -33,6 +66,10 @@ declare global {
       onUpdateDownloaded: (callback: (info: any) => void) => (() => void);
       onUpdateError: (callback: (err: string) => void) => (() => void);
       onDownloadProgress?: (callback: (progress: { percent: number; bytesPerSecond: number; total: number; transferred: number }) => void) => (() => void);
+    };
+    notesAPI: NotesAPI;
+    notesExportInternal?: {
+      notifyReady: () => void;
     };
   }
 }

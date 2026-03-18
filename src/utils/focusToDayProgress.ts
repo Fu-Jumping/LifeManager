@@ -1,4 +1,5 @@
 import type { ProgressRecord, Task } from '../types';
+import { syncProjectTask } from '../services/projectRules';
 import { clampDaysCount, maxDaysInclusive } from './dayCountProgress';
 
 export function applyFocusLogToDayProgress(opts: {
@@ -26,12 +27,12 @@ export function applyFocusLogToDayProgress(opts: {
     const didStatusChange = shouldSyncStatus && task.status !== nextStatus;
     if (!didClamp && !didStatusChange) return task;
     const now = new Date().toISOString();
-    return {
+    return syncProjectTask({
       ...task,
       status: didStatusChange ? nextStatus : task.status,
       progressConfig: didClamp ? { ...cfg, currentCount: current } : cfg,
       updatedAt: now,
-    };
+    }, date).task;
   })();
 
   if (alreadyCounted) return { updatedTask: clampedTask, addedRecords: [] };
@@ -55,7 +56,15 @@ export function applyFocusLogToDayProgress(opts: {
   const status = next >= total ? 'completed' : 'todo';
 
   return {
-    updatedTask: { ...clampedTask, status, progressConfig: { ...cfg, currentCount: next }, updatedAt: now },
+    updatedTask: syncProjectTask(
+      {
+        ...clampedTask,
+        status,
+        progressConfig: { ...cfg, currentCount: next },
+        updatedAt: now,
+      },
+      date,
+    ).task,
     addedRecords: [record],
   };
 }

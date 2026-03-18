@@ -15,11 +15,14 @@ import FocusQuote from '../components/FocusQuote';
 import TaskEditModal from '../components/TaskEditModal';
 import TaskInfoModal from '../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
+import { getDailyProjectCollections } from '../services/projectCollections';
+import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import { filePathToLifeManagerFileUrl, resolveAppAssetUrl } from '../utils/urlUtils';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 import { applyFocusLogToDayProgress } from '../utils/focusToDayProgress';
+import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 
 import MarkdownEditor from '../components/MarkdownEditor';
 
@@ -734,30 +737,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const todayTasks = useMemo(() => {
-    return tasks.filter(t => {
-      if (t.deletedAt) return false;
-      // Same logic as DailySummary
-      const targetDate = today;
-      
-      if (t.dateMode === 'range' && t.startDate && t.endDate) {
-          return dayjs(targetDate).isSame(t.startDate, 'day') || 
-                 dayjs(targetDate).isSame(t.endDate, 'day') || 
-                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
-      }
-
-      // Fallback for range tasks that might be missing dateMode but have dates
-      if (t.startDate && t.endDate && t.startDate !== t.endDate) {
-           return dayjs(targetDate).isSame(t.startDate, 'day') || 
-                 dayjs(targetDate).isSame(t.endDate, 'day') || 
-                 (dayjs(targetDate).isAfter(t.startDate) && dayjs(targetDate).isBefore(t.endDate));
-      }
-      
-      if (t.startDate) {
-          return t.startDate === targetDate;
-      }
-      
-      return t.planDate === targetDate;
-    });
+    const regularTasks = tasks.filter((task) => isRegularTaskVisibleOnDate(task, today));
+    const projects = getDailyProjectCollections(tasks, today);
+    return [...regularTasks, ...projects];
   }, [tasks, today]);
 
   const handleTaskComplete = async (task: Task, e: React.MouseEvent) => {
@@ -770,8 +752,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         return;
       }
 
-      const newStatus: TaskStatus = latestTask.status === 'completed' ? 'todo' : 'completed';
-      const updatedTasks = latestTasks.map(t => t.id === task.id ? { ...t, status: newStatus } : t);
+      const updatedTask = isProjectTask(latestTask)
+        ? applyManualProjectStatus(
+            latestTask,
+            getProjectStatus(latestTask, today) === 'completed' ? 'in_progress' : 'completed',
+            today,
+          )
+        : { ...latestTask, status: (latestTask.status === 'completed' ? 'todo' : 'completed') as TaskStatus };
+      const updatedTasks = latestTasks.map((t) => (t.id === task.id ? updatedTask : t));
       setTasks(updatedTasks);
       await updateDB('tasks', updatedTasks);
   };
@@ -1881,7 +1869,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 type="text" 
                                 icon={<MenuFoldOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
                                 onClick={toggleSidebar} 
-                                style={{ color: '#fff' }}
+                                style={{ color: 'var(--color-text-main)' }}
                             />
                         </Tooltip>
                     }
@@ -1923,7 +1911,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                 style={{
                                                     fontWeight: 500,
                                                     cursor: 'pointer',
-                                                    color: item.status === 'completed' ? 'var(--color-text-tertiary)' : '#fff',
+                                                    color: item.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                                     textDecoration: item.status === 'completed' ? 'line-through' : 'none',
                                                     overflow: 'hidden',
                                                     textOverflow: 'ellipsis',
@@ -1939,7 +1927,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                     {item.startTime && <Tag style={{ margin: 0 }}>{item.startTime}-{item.endTime}</Tag>}
                                                     {item.timeSpent > 0 && <Tag color="blue" style={{ margin: 0 }}>已投入 {Math.round(item.timeSpent)} min</Tag>}
                                                 </Space>
-                                                {item.dateMode === 'progress' && item.progressConfig && (
+                                                {isProjectTask(item) && item.progressConfig && (
                                                     <div style={{ marginTop: 4 }}>
                                                         {(() => {
                                                           const cfg = item.progressConfig!;
@@ -1993,7 +1981,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <Empty 
                                     image={Empty.PRESENTED_IMAGE_SIMPLE} 
-                                    description={<span style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无计划任务</span>} 
+                                                    description={<span style={{ color: 'var(--color-text-secondary)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无计划任务</span>} 
                                 />
                             </div>
                         )}
@@ -2048,7 +2036,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     style={{
                                                                         fontWeight: 500,
                                                                         textDecoration: isCompleted ? 'line-through' : 'none',
-                                                                        color: isCompleted ? 'var(--color-text-tertiary)' : '#fff',
+                                                                        color: isCompleted ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
                                                                         flex: 1,
                                                                         cursor: item.type === 'boolean' ? 'pointer' : 'default',
                                                                         textShadow: isCompleted ? 'none' : '0 1px 3px rgba(0,0,0,0.8)'
@@ -2121,7 +2109,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                             <div style={{ padding: 24 }}>
                                                 <Empty 
                                                     image={Empty.PRESENTED_IMAGE_SIMPLE} 
-                                                    description={<span style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无习惯</span>} 
+                                                    description={<span style={{ color: 'var(--color-text-secondary)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>今日暂无习惯</span>} 
                                                 />
                                             </div>
                                         )}
@@ -2169,7 +2157,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                     icon={<FullscreenOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />}
                                     onClick={toggleFullScreen}
                                     style={{ 
-                                        color: '#fff',
+                                        color: 'var(--color-text-main)',
                                         textShadow: '0 1px 2px rgba(0,0,0,0.5)',
                                         borderRadius: 20,
                                     }}
@@ -2187,7 +2175,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         type="text" 
                                         icon={<MenuUnfoldOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
                                         onClick={toggleSidebar} 
-                                        style={{ color: '#fff' }}
+                                        style={{ color: 'var(--color-text-main)' }}
                                     />
                                 </Tooltip>
                              )}
@@ -2198,7 +2186,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       <Button 
                                           type="text" 
                                           icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                       />
                                   </Tooltip>
                               </Popover>
@@ -2207,7 +2195,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       <Button 
                                           type="text" 
                                           icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                       />
                                   </Tooltip>
                               </Popover>
@@ -2216,7 +2204,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       <Button 
                                           type="text" 
                                           icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
                                       />
                                   </Tooltip>
                               </Popover>
@@ -2270,11 +2258,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
                     {!isFullScreen && (
                         <div style={{ marginBottom: 20 }}>
-                            <Title level={3} style={{ marginBottom: 0, color: '#fff', textShadow: '0 2px 4px rgba(0,0,0,0.5)' }}>
-                                <ClockCircleOutlined style={{ marginRight: 10, color: '#fff', filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))' }} />
+                            <Title level={3} style={{ marginBottom: 0, color: 'var(--color-text-main)', textShadow: '0 2px 4px rgba(0,0,0,0.5)' }}>
+                                <ClockCircleOutlined style={{ marginRight: 10, color: 'var(--color-text-main)', filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))' }} />
                                 专注时刻
                             </Title>
-                            <Text style={{ textShadow: '0 1px 2px rgba(0,0,0,0.5)', color: '#fff', opacity: 0.9 }}>保持专注，成就更好的自己</Text>
+                            <Text style={{ textShadow: '0 1px 2px rgba(0,0,0,0.5)', color: 'var(--color-text-secondary)', opacity: 0.9 }}>保持专注，成就更好的自己</Text>
                         </div>
                     )}
 
@@ -2520,7 +2508,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                         {/* Fullscreen button moved to top */}
                     </Space>
                     
-                    <FocusQuote visible={hasStarted} color={isFullScreen ? 'rgba(255,255,255,0.7)' : '#fff'} shadow={true} />
+                    <FocusQuote visible={hasStarted} color={isFullScreen ? 'rgba(255,255,255,0.7)' : 'var(--color-text-secondary)'} shadow={true} />
                 </Card>
           </div>
       </div>
@@ -2538,7 +2526,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         }}
       />
 
-      {selectedTaskForDetail?.dateMode === 'progress' ? (
+      {isProjectTask(selectedTaskForDetail) ? (
         <ProgressTaskInfoModal
           open={!!selectedTaskForDetail}
           task={selectedTaskForDetail}

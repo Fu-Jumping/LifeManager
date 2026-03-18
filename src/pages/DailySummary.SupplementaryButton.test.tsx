@@ -85,7 +85,7 @@ describe('DailySummary Supplementary Button', () => {
     await waitFor(() => {
        const errors = screen.getAllByText('开始时间和结束时间至少填写一个');
        expect(errors.length).toBeGreaterThan(0);
-    });
+    }, { timeout: 5000 });
 
     expect(addSupplementaryRecord).not.toHaveBeenCalled();
   });

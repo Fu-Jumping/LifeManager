@@ -4,6 +4,7 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { setupDB } from './db';
+import { setupNotesHandlers } from './notes';
 import { UPDATES_ENABLED } from './features';
 import { getZoomAction, nextZoomFactor } from './zoom';
 import fs from 'fs';
@@ -178,6 +179,7 @@ function createWindow () {
 
 app.whenReady().then(async () => {
   await setupDB();
+  setupNotesHandlers();
   const thumbnailCache = new Map<string, { mtimeMs: number; png: Uint8Array }>();
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
   // Removed importRoot logic as we use direct paths now
