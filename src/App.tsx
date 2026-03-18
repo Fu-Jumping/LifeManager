@@ -13,6 +13,7 @@ import {
   HolderOutlined,
   CoffeeOutlined,
   BookOutlined,
+  ProfileOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import DailySummary from './pages/DailySummary';
@@ -24,6 +25,7 @@ import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
 import DietRecordPage from './pages/DietRecord';
 import NotesPage from './pages/Notes';
+import JournalLibraryPage from './pages/JournalLibrary';
 import { useTheme } from './context/ThemeContext';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -48,6 +50,7 @@ type MenuItem = {
   component: React.ReactNode;
 };
 
+/*
 const initialItems: MenuItem[] = [
   {
     key: '1',
@@ -66,6 +69,76 @@ const initialItems: MenuItem[] = [
     icon: <BookOutlined />,
     label: '笔记文档',
     component: <NotesPage />,
+  },
+  {
+    key: '10',
+    icon: <ProfileOutlined />,
+    label: '日记库',
+    component: <JournalLibraryPage />,
+  },
+  {
+    key: '8',
+    icon: <CoffeeOutlined />,
+    label: '饮食记录',
+    component: <DietRecordPage />,
+  },
+  {
+    key: '2',
+    icon: <CheckSquareOutlined />,
+    label: '任务管理',
+    component: <TaskManager />,
+  },
+  {
+    key: '5',
+    icon: <ThunderboltOutlined />,
+    label: '习惯打卡',
+    component: <HabitTracker />,
+  },
+  {
+    key: '6',
+    icon: <HourglassOutlined />,
+    label: '未来倒计时',
+    component: <CountdownTimer />,
+  },
+  {
+    key: '3',
+    icon: <ClockCircleOutlined />,
+    label: '专注时钟',
+    component: <FocusTimer />,
+  },
+  {
+    key: '4',
+    icon: <BarChartOutlined />,
+    label: '数据统计',
+    component: <Statistics />,
+  },
+];
+*/
+
+const initialItems: MenuItem[] = [
+  {
+    key: '1',
+    icon: <CalendarOutlined />,
+    label: '每日总结',
+    component: <DailySummary />,
+  },
+  {
+    key: '7',
+    icon: <ScheduleOutlined />,
+    label: '周历面板',
+    component: <CalendarPage />,
+  },
+  {
+    key: '9',
+    icon: <BookOutlined />,
+    label: '笔记文档',
+    component: <NotesPage />,
+  },
+  {
+    key: '10',
+    icon: <ProfileOutlined />,
+    label: '日记库',
+    component: <JournalLibraryPage />,
   },
   {
     key: '8',
@@ -320,7 +393,8 @@ const AppInner: React.FC = () => {
   const renderContent = () => {
     if (currentKey === '1') return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
     if (currentKey === '5') return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
-    if (currentKey === '9') return <NotesPage />;
+    if (currentKey === '9') return <NotesPage onNavigate={(key) => setCurrentKey(key)} />;
+    if (currentKey === '10') return <JournalLibraryPage />;
     const component = menuItems.find(i => i.key === currentKey)?.component;
     return component || <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
   };
@@ -612,7 +686,7 @@ const AppInner: React.FC = () => {
           }}>
             <div style={{
                 flex: 1,
-                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9') ? 'hidden' : 'auto',
+                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9' || currentKey === '10') ? 'hidden' : 'auto',
                 overflowX: 'hidden',
                 paddingRight: isFocusFullscreen ? 0 : 8,
                 paddingTop: isFocusFullscreen ? 0 : 16, // Add some top padding since header is smaller

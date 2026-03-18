@@ -48,6 +48,7 @@ interface Props {
   onRename?: (newName: string) => boolean | void | Promise<boolean | void>;
   isSaving?: boolean;
   saveState?: NotesSaveState;
+  titleEditable?: boolean;
 }
 
 type NotesEditorDisplayMode = 'narrow' | 'wide';
@@ -76,6 +77,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   onRename,
   isSaving = false,
   saveState,
+  titleEditable = true,
 }) => {
   const editorRef = useRef<MDXEditorMethods>(null);
   const { isDarkMode } = useTheme();
@@ -191,7 +193,8 @@ const MdxEditorWrapper: React.FC<Props> = ({
             <div className="notes-title-icon">
               <FileText size={18} strokeWidth={1.6} />
             </div>
-            <Input
+            {titleEditable ? (
+              <Input
               value={title}
               onChange={handleTitleChange}
               onBlur={() => {
@@ -201,6 +204,9 @@ const MdxEditorWrapper: React.FC<Props> = ({
               variant="borderless"
               className="notes-title-input"
             />
+            ) : (
+              <div className="notes-title-static">{title || '无标题笔记'}</div>
+            )}
           </div>
           {relativePath ? (
             <div className="notes-title-path" title={relativePath}>

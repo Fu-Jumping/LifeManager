@@ -39,6 +39,10 @@ const SIDEBAR_DEFAULT_WIDTH = 280;
 const SIDEBAR_KEYBOARD_STEP = 20;
 const SEARCH_DEBOUNCE_MS = 200;
 
+interface NotesPageProps {
+  onNavigate?: (key: string) => void;
+}
+
 type RenameTarget = {
   path: string;
   name: string;
@@ -90,7 +94,7 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
   return normalizedFullPath.slice(normalizedRoot.length + 1);
 };
 
-const NotesPage: React.FC = () => {
+const NotesPage: React.FC<NotesPageProps> = ({ onNavigate }) => {
   const notesAPI = useMemo(() => getNotesAPI(), []);
   const {
     fileTree,
@@ -638,6 +642,14 @@ const NotesPage: React.FC = () => {
         shareDisabled={!activeFile}
         moreMenuItems={moreMenuItems}
         onMoreMenuClick={handleMoreMenuClick}
+        extraActions={
+          <Button
+            className="notes-topbar-action"
+            onClick={() => onNavigate?.('10')}
+          >
+            打开日记库
+          </Button>
+        }
       />
 
       <div className="notes-shell">

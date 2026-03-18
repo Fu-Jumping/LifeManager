@@ -24,6 +24,7 @@ interface FileTreeProps {
   expandedKeys?: React.Key[];
   onExpandedKeysChange?: (keys: React.Key[]) => void;
   onInvalidMove?: (reason: string) => void;
+  readOnly?: boolean;
 }
 
 const convertToAntData = (nodes: FileNode[], dragOverFolderKey: string | null): DataNode[] => {
@@ -47,6 +48,7 @@ const FileTree: React.FC<FileTreeProps> = ({
   expandedKeys,
   onExpandedKeysChange,
   onInvalidMove,
+  readOnly = false,
 }) => {
   const [dragOverFolderKey, setDragOverFolderKey] = useState<string | null>(null);
   const antData = useMemo(() => convertToAntData(treeData, dragOverFolderKey), [treeData, dragOverFolderKey]);
@@ -172,15 +174,15 @@ const FileTree: React.FC<FileTreeProps> = ({
               : [...mergedExpandedKeys, key],
           );
         }}
-        draggable={{ icon: false }}
+        draggable={readOnly ? false : { icon: false }}
         blockNode
-        onDrop={onDrop}
-        onDragEnter={(info) => {
+        onDrop={readOnly ? undefined : onDrop}
+        onDragEnter={readOnly ? undefined : ((info) => {
           const key = info.node.key as string;
           setDragOverFolderKey(info.node.isLeaf ? null : key);
-        }}
-        onDragLeave={() => setDragOverFolderKey(null)}
-        onDragEnd={() => setDragOverFolderKey(null)}
+        })}
+        onDragLeave={readOnly ? undefined : (() => setDragOverFolderKey(null))}
+        onDragEnd={readOnly ? undefined : (() => setDragOverFolderKey(null))}
         showLine={false}
         switcherIcon={({ expanded }) => (
           <span className="notes-tree-switcher-shell">
@@ -198,6 +200,21 @@ const FileTree: React.FC<FileTreeProps> = ({
         titleRender={(node) => {
           const nodeKey = node.key as string;
           const isDirectory = !node.isLeaf;
+
+          if (readOnly) {
+            return (
+              <div className="notes-tree-node-row">
+                <span className="notes-tree-node-icon" aria-hidden="true">
+                  {isDirectory ? (
+                    <Folder size={16} strokeWidth={1.6} color="currentColor" />
+                  ) : (
+                    <FileText size={16} strokeWidth={1.6} color="currentColor" />
+                  )}
+                </span>
+                <span className="notes-tree-node-label">{node.title as React.ReactNode}</span>
+              </div>
+            );
+          }
 
           return (
             <Dropdown menu={getContextMenu(nodeKey, isDirectory)} trigger={['contextMenu']}>

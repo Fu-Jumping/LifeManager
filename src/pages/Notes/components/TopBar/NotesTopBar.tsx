@@ -28,6 +28,7 @@ type Props = {
   shareDisabled?: boolean;
   moreMenuItems?: MenuProps['items'];
   onMoreMenuClick?: MenuProps['onClick'];
+  extraActions?: React.ReactNode;
 };
 
 const NotesTopBar: React.FC<Props> = ({
@@ -46,6 +47,7 @@ const NotesTopBar: React.FC<Props> = ({
   shareDisabled,
   moreMenuItems,
   onMoreMenuClick,
+  extraActions,
 }) => {
   const moreMenu: MenuProps | undefined = moreMenuItems
     ? { items: moreMenuItems, onClick: onMoreMenuClick }
@@ -103,6 +105,7 @@ const NotesTopBar: React.FC<Props> = ({
       </div>
 
       <div className="notes-topbar-right">
+        {extraActions}
         <Button
           className="notes-topbar-action notes-topbar-action--primary"
           icon={<FilePlus2 size={16} strokeWidth={1.7} />}

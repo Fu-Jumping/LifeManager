@@ -159,4 +159,20 @@ describe('MdxEditorWrapper theme and state binding', () => {
       expect(screen.getByDisplayValue('a')).toBeInTheDocument();
     });
   });
+
+  it('renders a fixed title when title editing is disabled', () => {
+    isDarkMode = true;
+    render(
+      <MdxEditorWrapper
+        markdown="x"
+        fileName="C:\\journals\\2026-03-18.md"
+        onChange={() => {}}
+        isSaving={false}
+        titleEditable={false}
+      />,
+    );
+
+    expect(screen.getByText('2026-03-18')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('2026-03-18')).not.toBeInTheDocument();
+  });
 });

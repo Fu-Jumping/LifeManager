@@ -272,4 +272,14 @@ describe('NotesPage UI', () => {
     expect(sidebarHeader).toBeTruthy();
     expect(within(sidebarHeader as HTMLElement).queryByRole('button', { name: '点击或拖曳至此导入markdown' })).not.toBeInTheDocument();
   });
+  it('renders 打开日记库 in the notes top bar', () => {
+    const onNavigate = vi.fn();
+
+    render(<NotesPage onNavigate={onNavigate} />);
+
+    const button = screen.getByRole('button', { name: '打开日记库' });
+    fireEvent.click(button);
+
+    expect(onNavigate).toHaveBeenCalledWith('10');
+  });
 });
