@@ -20,8 +20,8 @@ type Props = {
   onRefresh: () => void;
   searchValue: string;
   onSearchChange: (value: string) => void;
-  onCreateNote: () => void;
-  onImportMarkdown: () => void;
+  onCreateNote?: () => void;
+  onImportMarkdown?: () => void;
   searchInputRef?: React.Ref<InputRef>;
   shareMenuItems?: MenuProps['items'];
   onShareMenuClick?: MenuProps['onClick'];
@@ -29,6 +29,10 @@ type Props = {
   moreMenuItems?: MenuProps['items'];
   onMoreMenuClick?: MenuProps['onClick'];
   extraActions?: React.ReactNode;
+  showCreateAction?: boolean;
+  showImportAction?: boolean;
+  showShareAction?: boolean;
+  showMoreAction?: boolean;
 };
 
 const NotesTopBar: React.FC<Props> = ({
@@ -48,6 +52,10 @@ const NotesTopBar: React.FC<Props> = ({
   moreMenuItems,
   onMoreMenuClick,
   extraActions,
+  showCreateAction = true,
+  showImportAction = true,
+  showShareAction = true,
+  showMoreAction = true,
 }) => {
   const moreMenu: MenuProps | undefined = moreMenuItems
     ? { items: moreMenuItems, onClick: onMoreMenuClick }
@@ -106,23 +114,41 @@ const NotesTopBar: React.FC<Props> = ({
 
       <div className="notes-topbar-right">
         {extraActions}
-        <Button
-          className="notes-topbar-action notes-topbar-action--primary"
-          icon={<FilePlus2 size={16} strokeWidth={1.7} />}
-          onClick={onCreateNote}
-        >
-          新建笔记
-        </Button>
-        <Button
-          className="notes-topbar-action"
-          icon={<FileUp size={16} strokeWidth={1.7} />}
-          onClick={onImportMarkdown}
-        >
-          导入 Markdown
-        </Button>
 
-        {shareMenu ? (
-          <Dropdown menu={shareMenu} trigger={['click']}>
+        {showCreateAction ? (
+          <Button
+            className="notes-topbar-action notes-topbar-action--primary"
+            icon={<FilePlus2 size={16} strokeWidth={1.7} />}
+            onClick={onCreateNote}
+          >
+            新建笔记
+          </Button>
+        ) : null}
+
+        {showImportAction ? (
+          <Button
+            className="notes-topbar-action"
+            icon={<FileUp size={16} strokeWidth={1.7} />}
+            onClick={onImportMarkdown}
+          >
+            导入 Markdown
+          </Button>
+        ) : null}
+
+        {showShareAction ? (
+          shareMenu ? (
+            <Dropdown menu={shareMenu} trigger={['click']}>
+              <Tooltip title="分享">
+                <Button
+                  className="notes-topbar-btn"
+                  type="text"
+                  aria-label="分享"
+                  disabled={shareDisabled}
+                  icon={<Share size={16} strokeWidth={1.6} />}
+                />
+              </Tooltip>
+            </Dropdown>
+          ) : (
             <Tooltip title="分享">
               <Button
                 className="notes-topbar-btn"
@@ -132,21 +158,22 @@ const NotesTopBar: React.FC<Props> = ({
                 icon={<Share size={16} strokeWidth={1.6} />}
               />
             </Tooltip>
-          </Dropdown>
-        ) : (
-          <Tooltip title="分享">
-            <Button
-              className="notes-topbar-btn"
-              type="text"
-              aria-label="分享"
-              disabled={shareDisabled}
-              icon={<Share size={16} strokeWidth={1.6} />}
-            />
-          </Tooltip>
-        )}
+          )
+        ) : null}
 
-        {moreMenu ? (
-          <Dropdown menu={moreMenu} trigger={['click']}>
+        {showMoreAction ? (
+          moreMenu ? (
+            <Dropdown menu={moreMenu} trigger={['click']}>
+              <Tooltip title="更多">
+                <Button
+                  className="notes-topbar-btn"
+                  type="text"
+                  aria-label="更多"
+                  icon={<MoreHorizontal size={16} strokeWidth={1.6} />}
+                />
+              </Tooltip>
+            </Dropdown>
+          ) : (
             <Tooltip title="更多">
               <Button
                 className="notes-topbar-btn"
@@ -155,17 +182,8 @@ const NotesTopBar: React.FC<Props> = ({
                 icon={<MoreHorizontal size={16} strokeWidth={1.6} />}
               />
             </Tooltip>
-          </Dropdown>
-        ) : (
-          <Tooltip title="更多">
-            <Button
-              className="notes-topbar-btn"
-              type="text"
-              aria-label="更多"
-              icon={<MoreHorizontal size={16} strokeWidth={1.6} />}
-            />
-          </Tooltip>
-        )}
+          )
+        ) : null}
       </div>
     </div>
   );
