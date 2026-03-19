@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { addSupplementaryRecord } from '../services/focusService';
 import { getDB } from '../services/db';
-import type { FocusLog, Task } from '../types';
+import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 
 interface SupplementaryFocusModalProps {
@@ -20,28 +20,39 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
   const [existingLogs, setExistingLogs] = useState<FocusLog[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [habits, setHabits] = useState<Habit[]>([]);
   const [tagDirty, setTagDirty] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
 
-    const fetchLogs = async () => {
+    const fetchOptions = async () => {
       const dbData = await getDB();
-      setExistingLogs(dbData.focusLogs);
+      setExistingLogs(dbData.focusLogs || []);
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
+      setHabits((dbData.habits || []).filter((habit) => !habit.archived));
     };
 
-    void fetchLogs();
+    void fetchOptions();
     setTagDirty(false);
   }, [visible]);
 
   const onValuesChange = (changedValues: any, allValues: any) => {
     const { startTime, endTime, duration } = allValues;
 
-    if ('tag' in changedValues) setTagDirty(true);
-    if ('taskId' in changedValues && changedValues.taskId && !tagDirty) {
-      const task = tasks.find((item) => item.id === changedValues.taskId);
-      if (task) manualForm.setFieldsValue({ tag: task.title });
+    if ('tag' in changedValues) {
+      setTagDirty(true);
+    }
+
+    if (!tagDirty) {
+      if ('taskId' in changedValues && changedValues.taskId) {
+        const task = tasks.find((item) => item.id === changedValues.taskId);
+        if (task) manualForm.setFieldsValue({ tag: task.title });
+      }
+      if ('habitId' in changedValues && changedValues.habitId) {
+        const habit = habits.find((item) => item.id === changedValues.habitId);
+        if (habit) manualForm.setFieldsValue({ tag: habit.title });
+      }
     }
 
     if ('duration' in changedValues) {
@@ -85,6 +96,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         tag: values.tag,
         content: manualContent,
         taskId: values.taskId || undefined,
+        habitId: values.habitId || undefined,
         isConcurrent: values.isConcurrent,
       });
 
@@ -109,6 +121,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       onSuccess();
       manualForm.resetFields();
       setManualContent('');
+      setTagDirty(false);
     } catch (error: any) {
       if (error?.errorFields) {
         message.error('请填写完整信息');
@@ -178,31 +191,51 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               <TimePicker format="HH:mm" allowClear />
             </Form.Item>
           </div>
-          <div style={{ display: 'flex', gap: 16 }}>
+
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <Form.Item
               name="duration"
               label="时长(分钟)"
               rules={[{ required: true }]}
               help={lastDurationType === 'auto' ? '根据时间自动计算' : '用户手动修改'}
+              style={{ width: 140 }}
             >
-              <InputNumber min={1} />
+              <InputNumber min={1} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="taskId" label="关联任务" style={{ width: 260 }}>
-              <Select
-                allowClear
-                showSearch
-                placeholder="不关联"
-                optionFilterProp="label"
-                options={tasks.map((task) => ({ label: task.title, value: task.id }))}
-              />
-            </Form.Item>
-            <Form.Item name="tag" label="标签" rules={[{ required: true }]} style={{ flex: 1 }}>
+
+            <div data-testid="supplementary-task-select" style={{ width: 220 }}>
+              <Form.Item name="taskId" label="关联任务">
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder="不关联"
+                  optionFilterProp="label"
+                  options={tasks.map((task) => ({ label: task.title, value: task.id }))}
+                />
+              </Form.Item>
+            </div>
+
+            <div data-testid="supplementary-habit-select" style={{ width: 220 }}>
+              <Form.Item name="habitId" label="关联习惯">
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder="不关联"
+                  optionFilterProp="label"
+                  options={habits.map((habit) => ({ label: habit.title, value: habit.id }))}
+                />
+              </Form.Item>
+            </div>
+
+            <Form.Item name="tag" label="标签" rules={[{ required: true }]} style={{ flex: 1, minWidth: 180 }}>
               <Input />
             </Form.Item>
           </div>
+
           <Form.Item name="isConcurrent" valuePropName="checked">
             <Checkbox>允许时间重叠</Checkbox>
           </Form.Item>
+
           <Form.Item label="记录内容/笔记 (Markdown)">
             <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={300} />
           </Form.Item>

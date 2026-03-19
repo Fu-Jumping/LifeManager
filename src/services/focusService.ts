@@ -195,6 +195,13 @@ function materializeLogs(input: Omit<FocusLog, 'id'>, opts?: { preserveFirstId?:
   }));
 }
 
+function removeFocusSession(logs: FocusLog[], target: FocusLog | undefined, recordId: string) {
+  if (target?.sessionId) {
+    return logs.filter((item) => item.sessionId !== target.sessionId);
+  }
+  return logs.filter((item) => item.id !== recordId);
+}
+
 export const addSupplementaryRecord = async (log: Omit<FocusLog, 'id'>): Promise<void> => {
   const dbData = await getDB();
   const logsToInsert = materializeLogs(log);
@@ -212,12 +219,14 @@ export const replaceFocusRecord = async (recordId: string, log: Omit<FocusLog, '
     },
     { preserveFirstId: recordId },
   );
-  const updatedLogs = [...dbData.focusLogs.filter((item) => item.id !== recordId), ...logsToInsert];
+  const remainingLogs = removeFocusSession(dbData.focusLogs, existingRecord, recordId);
+  const updatedLogs = [...remainingLogs, ...logsToInsert];
   await persistFocusLogs(updatedLogs, dbData.focusLogs);
 };
 
 export const deleteFocusRecord = async (recordId: string): Promise<void> => {
   const dbData = await getDB();
-  const updatedLogs = dbData.focusLogs.filter((item) => item.id !== recordId);
+  const existingRecord = dbData.focusLogs.find((item) => item.id === recordId);
+  const updatedLogs = removeFocusSession(dbData.focusLogs, existingRecord, recordId);
   await persistFocusLogs(updatedLogs, dbData.focusLogs);
 };

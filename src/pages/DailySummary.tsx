@@ -39,6 +39,31 @@ interface DailySummaryProps {
     onNavigate?: (key: string) => void;
 }
 
+type FocusDisplayEntry = {
+  item: FocusLog;
+  sessionRecord: FocusLog;
+  displayLog: FocusLog;
+};
+
+function sortFocusLogsBySessionTime(a: FocusLog, b: FocusLog) {
+  if (a.date !== b.date) {
+    return a.date.localeCompare(b.date);
+  }
+  return a.startTime.localeCompare(b.startTime);
+}
+
+function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
+  const sorted = [...logs].sort(sortFocusLogsBySessionTime);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+
+  return {
+    ...first,
+    endTime: last.endTime,
+    duration: sorted.reduce((sum, log) => sum + log.duration, 0),
+  };
+}
+
 const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
@@ -457,6 +482,45 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       .filter(l => l.date === currentDate)
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
   }, [data, currentDate]);
+
+  const focusSessionRecordMap = useMemo(() => {
+    if (!data) return new Map<string, FocusLog>();
+
+    const grouped = new Map<string, FocusLog[]>();
+    data.focusLogs.forEach((log) => {
+      const key = log.sessionId || log.id;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.push(log);
+      } else {
+        grouped.set(key, [log]);
+      }
+    });
+
+    return new Map(
+      [...grouped.entries()].map(([key, logs]) => [key, mergeFocusSessionLogs(logs)]),
+    );
+  }, [data]);
+
+  const todayFocusDisplayEntries = useMemo<FocusDisplayEntry[]>(() => {
+    return todayFocusLogs.map((item) => {
+      const sessionRecord = focusSessionRecordMap.get(item.sessionId || item.id) || item;
+      return {
+        item,
+        sessionRecord,
+        displayLog: {
+          ...item,
+          startTime: sessionRecord.startTime,
+          endTime: sessionRecord.endTime,
+        },
+      };
+    });
+  }, [focusSessionRecordMap, todayFocusLogs]);
+
+  const todayFocusDisplayLogs = useMemo(
+    () => todayFocusDisplayEntries.map((entry) => entry.displayLog),
+    [todayFocusDisplayEntries],
+  );
 
   const totalFocusTime = useMemo(() => {
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
@@ -889,7 +953,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
              </div>
              
              <div style={{ display: 'flex', flexDirection: 'column', overflowY: 'auto', flex: 1, paddingRight: 4 }}>
-                {todayFocusLogs.map(item => (
+                {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
                     <div 
                         key={item.id} 
                         style={{ 
@@ -901,7 +965,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             cursor: 'pointer'
                         }}
                         onClick={() => {
-                            setSelectedFocusLog(item);
+                            setSelectedFocusLog(sessionRecord);
                             setIsFocusDetailVisible(true);
                         }}
                     >
@@ -909,7 +973,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                     <Tag color="blue">
-                                        {formatTimeRange(item.startTime, item.endTime, data?.settings)}
+                                        {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
                                     </Tag>
                                 </div>
                                 <span style={{ fontWeight: 500, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>{item.tag}</span>
@@ -921,7 +985,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     </div>
                 ))}
              </div>
-             {todayFocusLogs.length === 0 && (
+             {todayFocusDisplayEntries.length === 0 && (
                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无专注记录，开始学习吧！" />
              )}
           </Card>
@@ -1480,7 +1544,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <DailySummaryExport
                     date={currentDate}
                     stats={todayStats}
-                    focusLogs={todayFocusLogs}
+                    focusLogs={todayFocusDisplayLogs}
                     tasks={displayTasks}
                     habits={data.habits}
                     habitRecords={data.habitRecords}

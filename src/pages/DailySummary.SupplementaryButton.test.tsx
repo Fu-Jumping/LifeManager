@@ -4,9 +4,7 @@ import '@testing-library/jest-dom';
 import DailySummary from './DailySummary';
 import { addSupplementaryRecord } from '../services/focusService';
 import { getDB } from '../services/db';
-import dayjs from 'dayjs';
 
-// Mock dependencies
 vi.mock('../services/focusService', () => ({
   addSupplementaryRecord: vi.fn(),
 }));
@@ -21,15 +19,14 @@ vi.mock('html2canvas', () => ({
   default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
 }));
 
-// Setup matchMedia mock
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
-  value: vi.fn().mockImplementation(query => ({
+  value: vi.fn().mockImplementation((query) => ({
     matches: false,
     media: query,
     onchange: null,
-    addListener: vi.fn(), // deprecated
-    removeListener: vi.fn(), // deprecated
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(),
@@ -64,28 +61,32 @@ describe('DailySummary Supplementary Button', () => {
     expect(modalTitle).toBeInTheDocument();
   });
 
-  // Since interactions with Ant Design components (TimePicker, Form) are complex in JSDOM,
-  // we focus on integration tests: verifying that the button opens the modal and 
-  // checking if critical elements (like the new validation message) appear when submitting empty.
+  it('shows both task and habit association selectors in the supplementary modal', async () => {
+    render(<DailySummary />);
+    fireEvent.click(await screen.findByText('补录'));
+
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByTestId('supplementary-task-select')).toBeInTheDocument();
+    expect(within(modal).getByTestId('supplementary-habit-select')).toBeInTheDocument();
+  });
 
   it('validates that at least one time field is required', async () => {
     render(<DailySummary />);
-    
-    // Open modal
+
     fireEvent.click(await screen.findByText('补录'));
-    
-    // Find form inputs
+
     const modal = await screen.findByRole('dialog');
-    const submitButton = within(modal).getByRole('button', { name: /确 定|OK/i });
-    
-    // Try to submit without filling time
+    const submitButton = within(modal).getByRole('button', { name: /确定|ok/i });
+
     fireEvent.click(submitButton);
 
-    // Expect validation error
-    await waitFor(() => {
-       const errors = screen.getAllByText('开始时间和结束时间至少填写一个');
-       expect(errors.length).toBeGreaterThan(0);
-    }, { timeout: 5000 });
+    await waitFor(
+      () => {
+        const errors = screen.getAllByText('开始时间和结束时间至少填写一个');
+        expect(errors.length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
 
     expect(addSupplementaryRecord).not.toHaveBeenCalled();
   });

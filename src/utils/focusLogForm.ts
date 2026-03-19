@@ -82,11 +82,13 @@ function expandFocusLog(log: FocusLog): FocusLog[] {
 export function findFocusLogConflicts(
   draft: Omit<FocusLog, 'id'>,
   existingLogs: FocusLog[],
-  opts?: { excludeIds?: string[] },
+  opts?: { excludeIds?: string[]; excludeSessionIds?: string[] },
 ): FocusLog[] {
   const excludeIds = new Set(opts?.excludeIds || []);
+  const excludeSessionIds = new Set(opts?.excludeSessionIds || []);
   const expandedExistingLogs = existingLogs
     .filter((log) => !excludeIds.has(log.id))
+    .filter((log) => !log.sessionId || !excludeSessionIds.has(log.sessionId))
     .flatMap((log) => expandFocusLog(log));
 
   const conflicts: FocusLog[] = [];

@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Button, Popconfirm } from 'antd';
+import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Button, Popconfirm, Select } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusRecord, replaceFocusRecord } from '../services/focusService';
 import { getDB } from '../services/db';
-import type { FocusLog } from '../types';
+import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 
 interface FocusRecordDetailModalProps {
@@ -20,9 +20,19 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const [form] = Form.useForm();
   const [content, setContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [habits, setHabits] = useState<Habit[]>([]);
 
   useEffect(() => {
     if (!visible) return;
+
+    const fetchOptions = async () => {
+      const dbData = await getDB();
+      setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
+      setHabits((dbData.habits || []).filter((habit) => !habit.archived));
+    };
+
+    void fetchOptions();
 
     if (record) {
       setContent(record.content || '');
@@ -31,6 +41,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         startTime: record.startTime ? dayjs(record.startTime, 'HH:mm') : null,
         endTime: record.endTime ? dayjs(record.endTime, 'HH:mm') : null,
         duration: record.duration,
+        taskId: record.taskId,
+        habitId: record.habitId,
         tag: record.tag,
         isConcurrent: record.isConcurrent,
       });
@@ -85,8 +97,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         duration: values.duration,
         tag: values.tag,
         content,
-        taskId: record.taskId,
-        habitId: record.habitId,
+        taskId: values.taskId || undefined,
+        habitId: values.habitId || undefined,
         sessionId: record.sessionId,
         isConcurrent: values.isConcurrent,
       });
@@ -99,7 +111,10 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
       if (!values.isConcurrent) {
         const dbData = await getDB();
-        const conflicts = findFocusLogConflicts(updatedDraft, dbData.focusLogs, { excludeIds: [record.id] });
+        const conflicts = findFocusLogConflicts(updatedDraft, dbData.focusLogs, {
+          excludeIds: [record.id],
+          excludeSessionIds: record.sessionId ? [record.sessionId] : [],
+        });
         if (conflicts.length > 0) {
           message.error(`与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
           setConfirmLoading(false);
@@ -206,22 +221,51 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               <TimePicker format="HH:mm" allowClear />
             </Form.Item>
           </div>
-          <div style={{ display: 'flex', gap: 16 }}>
+
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <Form.Item
               name="duration"
               label="时长(分钟)"
               rules={[{ required: true }]}
               help={lastDurationType === 'auto' ? '根据时间自动计算' : '用户手动修改'}
+              style={{ width: 140 }}
             >
-              <InputNumber min={1} />
+              <InputNumber min={1} style={{ width: '100%' }} />
             </Form.Item>
-            <Form.Item name="tag" label="标签" rules={[{ required: true }]} style={{ flex: 1 }}>
-              <Input />
-            </Form.Item>
+
+            <div data-testid="focus-detail-task-select" style={{ width: 220 }}>
+              <Form.Item name="taskId" label="关联任务">
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder="不关联"
+                  optionFilterProp="label"
+                  options={tasks.map((task) => ({ label: task.title, value: task.id }))}
+                />
+              </Form.Item>
+            </div>
+
+            <div data-testid="focus-detail-habit-select" style={{ width: 220 }}>
+              <Form.Item name="habitId" label="关联习惯">
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder="不关联"
+                  optionFilterProp="label"
+                  options={habits.map((habit) => ({ label: habit.title, value: habit.id }))}
+                />
+              </Form.Item>
+            </div>
           </div>
+
+          <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+
           <Form.Item name="isConcurrent" valuePropName="checked">
             <Checkbox>允许与其他任务时间重叠</Checkbox>
           </Form.Item>
+
           <Form.Item label="内容/笔记">
             <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={300} />
           </Form.Item>
