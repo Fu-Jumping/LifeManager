@@ -113,6 +113,8 @@ export interface HabitRecord {
 export interface FocusLog {
   id: string;
   taskId?: string;
+  habitId?: string;
+  sessionId?: string;
   date: string;
   startTime: string;
   endTime: string;

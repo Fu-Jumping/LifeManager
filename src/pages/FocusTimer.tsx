@@ -17,6 +17,7 @@ import TaskInfoModal from '../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../services/projectRules';
+import { addSupplementaryRecord } from '../services/focusService';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import {
@@ -26,7 +27,6 @@ import {
   toLifeManagerThumbnailUrl,
 } from '../utils/urlUtils';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
-import { applyFocusLogToDayProgress } from '../utils/focusToDayProgress';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import LocalMediaThumbnail from '../components/media/LocalMediaThumbnail';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
@@ -407,6 +407,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const bgDecodeSeqRef = useRef(0);
   const bgActiveLayerRef = useRef<'a' | 'b'>('a');
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startDateRef = useRef<string | null>(null);
   const startTimeRef = useRef<string | null>(null);
   const runningSinceMsRef = useRef<number | null>(null);
   const elapsedMsRef = useRef(0);
@@ -621,7 +622,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [habits, setHabits] = useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = useState<HabitRecord[]>([]);
   const [dbLoaded, setDbLoaded] = useState(false);
-  const [today] = useState(dayjs().format('YYYY-MM-DD'));
+  const currentDate = currentTime.format('YYYY-MM-DD');
 
   const fetchTasks = async () => {
     const dbData = await getDB();
@@ -809,10 +810,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const todayTasks = useMemo(() => {
-    const regularTasks = tasks.filter((task) => isRegularTaskVisibleOnDate(task, today));
-    const projects = getDailyProjectCollections(tasks, today);
+    const regularTasks = tasks.filter((task) => isRegularTaskVisibleOnDate(task, currentDate));
+    const projects = getDailyProjectCollections(tasks, currentDate);
     return [...regularTasks, ...projects];
-  }, [tasks, today]);
+  }, [currentDate, tasks]);
 
   const handleTaskComplete = async (task: Task, e: React.MouseEvent) => {
       e.stopPropagation();
@@ -827,8 +828,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       const updatedTask = isProjectTask(latestTask)
         ? applyManualProjectStatus(
             latestTask,
-            getProjectStatus(latestTask, today) === 'completed' ? 'in_progress' : 'completed',
-            today,
+            getProjectStatus(latestTask, currentDate) === 'completed' ? 'in_progress' : 'completed',
+            currentDate,
           )
         : { ...latestTask, status: (latestTask.status === 'completed' ? 'todo' : 'completed') as TaskStatus };
       const updatedTasks = latestTasks.map((t) => (t.id === task.id ? updatedTask : t));
@@ -839,7 +840,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const isHabitDueToday = React.useCallback((habit: Habit) => {
       if (habit.archived) return false;
       const { type, days, interval } = habit.frequency;
-      const date = dayjs(today);
+      const date = dayjs(currentDate);
       if (type === 'daily') return true;
       if (type === 'weekly') return !days || days.length === 0 ? true : days.includes(date.day());
       if (type === 'monthly') return !days || days.length === 0 ? true : days.includes(date.date());
@@ -850,7 +851,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           return diff % interval === 0;
       }
       return true;
-  }, [today]);
+  }, [currentDate]);
 
   const todayHabits = useMemo(() => {
       return habits.filter(h => isHabitDueToday(h));
@@ -858,10 +859,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const upsertHabitRecord = async (habit: Habit, value: number) => {
       const completed = value >= habit.goal;
-      const existing = habitRecords.find(r => r.habitId === habit.id && r.date === today);
+      const existing = habitRecords.find(r => r.habitId === habit.id && r.date === currentDate);
       const nextRecords = existing
           ? habitRecords.map(r => r.id === existing.id ? { ...r, value, completed } : r)
-          : [...habitRecords, { id: uuidv4(), habitId: habit.id, date: today, value, completed }];
+          : [...habitRecords, { id: uuidv4(), habitId: habit.id, date: currentDate, value, completed }];
       setHabitRecords(nextRecords);
       await updateDB('habitRecords', nextRecords);
   };
@@ -886,6 +887,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           elapsedMsRef.current = 0;
           runningSinceMsRef.current = Date.now();
           didCompleteRef.current = false;
+          startDateRef.current = dayjs().format('YYYY-MM-DD');
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
@@ -913,6 +915,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           elapsedMsRef.current = 0;
           runningSinceMsRef.current = Date.now();
           didCompleteRef.current = false;
+          startDateRef.current = dayjs().format('YYYY-MM-DD');
           startTimeRef.current = dayjs().format('HH:mm');
           setHasStarted(true);
           setIsActive(true);
@@ -1015,6 +1018,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const resetTimer = React.useCallback(() => {
     setIsActive(false);
     setHasStarted(false);
+    startDateRef.current = null;
     startTimeRef.current = null;
     runningSinceMsRef.current = null;
     elapsedMsRef.current = 0;
@@ -1040,6 +1044,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const updateTimer = () => {
         setIsActive(false);
         setHasStarted(false);
+        startDateRef.current = null;
         startTimeRef.current = null;
         runningSinceMsRef.current = null;
         elapsedMsRef.current = 0;
@@ -1066,7 +1071,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [mode, customMinutes]);
 
   const saveRecord = async (completed = false) => {
-    if (!startTimeRef.current) return;
+    if (!startDateRef.current || !startTimeRef.current) return;
 
     const nowMs = Date.now();
     const extraMs = runningSinceMsRef.current !== null ? nowMs - runningSinceMsRef.current : 0;
@@ -1087,97 +1092,19 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         return;
     }
 
-    const endTime = dayjs().format('HH:mm');
-    const logDate = dayjs().format('YYYY-MM-DD');
-
-    const newLog: FocusLog = {
-      id: uuidv4(),
-      date: logDate,
+    const endAt = dayjs();
+    const newLog: Omit<FocusLog, 'id'> = {
+      date: startDateRef.current,
       startTime: startTimeRef.current,
-      endTime: endTime,
+      endTime: endAt.format('HH:mm'),
       duration: Math.max(1, duration), // At least 1 min
       tag: tag || '专注', // Fallback tag
-      taskId: selectedTaskId
+      taskId: selectedTaskId,
+      habitId: selectedHabitId,
     };
 
     try {
-      const dbData = await getDB();
-      const updatedLogs = [...dbData.focusLogs, newLog];
-      
-      // Also update task timeSpent if associated
-      let updatedTasks = dbData.tasks;
-      let updatedProgressRecords = dbData.progressRecords || [];
-      if (selectedTaskId) {
-          updatedTasks = dbData.tasks.map(t => {
-              if (t.id === selectedTaskId) {
-                  return {
-                      ...t,
-                      timeSpent: (t.timeSpent || 0) + Math.max(1, duration),
-                      updatedAt: new Date().toISOString()
-                  };
-              }
-              return t;
-          });
-
-          const task = updatedTasks.find(t => t.id === selectedTaskId);
-          if (task) {
-            const { updatedTask, addedRecords } = applyFocusLogToDayProgress({ task, records: updatedProgressRecords, date: logDate });
-            if (addedRecords.length > 0) {
-              updatedProgressRecords = [...updatedProgressRecords, ...addedRecords];
-            }
-            if (updatedTask !== task) {
-              updatedTasks = updatedTasks.map(t => (t.id === updatedTask.id ? updatedTask : t));
-            }
-          }
-      }
-      
-      // Update habit record if associated
-      let updatedHabitRecords = dbData.habitRecords;
-      if (selectedHabitId) {
-          const habit = habits.find(h => h.id === selectedHabitId);
-          if (habit) {
-              const todayRecord = dbData.habitRecords.find(r => r.habitId === selectedHabitId && r.date === logDate);
-              const currentVal = todayRecord?.value || 0;
-              const newValue = currentVal + Math.max(1, duration);
-              const isCompleted = newValue >= habit.goal;
-              
-              if (todayRecord) {
-                  updatedHabitRecords = dbData.habitRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed: isCompleted } : r);
-              } else {
-                  updatedHabitRecords = [...dbData.habitRecords, {
-                      id: uuidv4(),
-                      habitId: selectedHabitId,
-                      date: logDate,
-                      value: newValue,
-                      completed: isCompleted
-                  }];
-              }
-          }
-      }
-
-      const dailyStats = dbData.dailyStats || [];
-      const todayStat = dailyStats.find(s => s.date === logDate);
-      let updatedDailyStats;
-      const durationToAdd = Math.max(1, duration);
-      
-      if (todayStat) {
-          updatedDailyStats = dailyStats.map(s => s.date === logDate ? { ...s, focusDuration: (s.focusDuration || 0) + durationToAdd } : s);
-      } else {
-          updatedDailyStats = [...dailyStats, { date: logDate, focusDuration: durationToAdd }];
-      }
-
-      await updateDB('focusLogs', updatedLogs);
-      await updateDB('dailyStats', updatedDailyStats);
-      if (selectedTaskId) {
-          await updateDB('tasks', updatedTasks);
-          await updateDB('progressRecords', updatedProgressRecords);
-          setTasks(updatedTasks); // Update local state
-      }
-      if (selectedHabitId) {
-          await updateDB('habitRecords', updatedHabitRecords);
-          setHabitRecords(updatedHabitRecords);
-      }
-      
+      await addSupplementaryRecord(newLog);
       messageApi.success('Focus log saved');
     } catch (err) {
       console.error(err);
@@ -1277,6 +1204,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
 
     if (!startTimeRef.current) {
+        startDateRef.current = dayjs().format('YYYY-MM-DD');
         startTimeRef.current = dayjs().format('HH:mm');
         setHasStarted(true);
         elapsedMsRef.current = 0;
@@ -1298,7 +1226,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const handleStop = () => {
-    modalApi.confirm({
+    const confirm = typeof modalApi.confirm === 'function' ? modalApi.confirm : Modal.confirm;
+    confirm({
       title: 'End Focus?',
       content: 'Are you sure you want to stop the current focus session?',
       okText: '确定结束',
@@ -2088,7 +2017,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         {todayHabits.length > 0 ? (
                                             <div>
                                                 {todayHabits.map((item) => {
-                                                    const todayRecord = habitRecords.find(r => r.habitId === item.id && r.date === today);
+                                                    const todayRecord = habitRecords.find(r => r.habitId === item.id && r.date === currentDate);
                                                     const current = todayRecord?.value || 0;
                                                     const isCompleted = todayRecord?.completed || false;
                                                     const percent = Math.min(100, Math.round((current / item.goal) * 100));
