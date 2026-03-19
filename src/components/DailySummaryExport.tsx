@@ -281,6 +281,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                     height={260}
                     legendCols={2}
                     minChartHeight={190}
+                    isAnimationActive={false}
                 />
               </div>
             ) : (
@@ -339,6 +340,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                       strokeWidth={2} 
                       dot={false}
                       activeDot={{ r: 4 }}
+                      isAnimationActive={false}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -630,8 +632,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                                 height: '100%', 
                                 width: `${percent}%`, 
                                 backgroundColor: isCompleted ? '#10B981' : 'var(--color-primary)', // Green if done, primary if active
-                                borderRadius: '3px',
-                                transition: 'width 0.3s ease'
+                                borderRadius: '3px'
                             }} />
                         </div>
                      </div>

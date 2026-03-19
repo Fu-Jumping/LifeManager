@@ -277,6 +277,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                     outerRadius={80}
                     paddingAngle={2}
                     dataKey="value"
+                    isAnimationActive={false}
                     stroke="none"
                   >
                     {tagDistribution.map((entry, index) => (
@@ -520,7 +521,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                          <div style={{ width: '60px', height: '20px' }}>
                             <ResponsiveContainer width="100%" height="100%">
                               <LineChart data={trendData}>
-                                <Line type="monotone" dataKey="val" stroke={task.color || 'var(--color-primary)'} strokeWidth={2} dot={false} />
+                                <Line type="monotone" dataKey="val" stroke={task.color || 'var(--color-primary)'} strokeWidth={2} dot={false} isAnimationActive={false} />
                               </LineChart>
                             </ResponsiveContainer>
                          </div>

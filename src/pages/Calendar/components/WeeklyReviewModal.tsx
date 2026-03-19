@@ -4,7 +4,6 @@ import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divi
 import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import html2canvas from 'html2canvas';
 import { getDB, updateDB } from '../../../services/db';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
@@ -17,6 +16,7 @@ import appIconUrl from '../../../assets/logo.ico';
 import TaskEditModal from '../../../components/TaskEditModal';
 import TaskInfoModal from '../../../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
+import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
 import { normalizeExportDir } from '../../../utils/exportPath';
 
 const { Title, Text } = Typography;
@@ -443,12 +443,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         if (!targetRef.current) return;
         
         try {
-            const canvas = await html2canvas(targetRef.current, {
-                useCORS: true,
-                scale: 2,
-                backgroundColor: null
+            const url = await captureElementToPngDataUrl(targetRef.current, {
+                html2canvas: {
+                    useCORS: true,
+                    scale: 2,
+                    backgroundColor: null
+                }
             });
-            const url = canvas.toDataURL('image/png');
             
             if (window.electronAPI?.saveImage) {
                 const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);

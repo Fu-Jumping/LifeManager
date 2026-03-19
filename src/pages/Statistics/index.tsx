@@ -3,7 +3,6 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Card, Radio, DatePicker, Space, Button, App, Affix, Segmented } from 'antd';
 import { DownloadOutlined, AppstoreOutlined, ClockCircleOutlined, BarChartOutlined, CoffeeOutlined, MoonOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import html2canvas from 'html2canvas';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
 import type { DBData, DailyStat } from '../../types';
 import {
@@ -17,6 +16,7 @@ import DailySummaryExport from '../../components/DailySummaryExport';
 import WeeklySummaryExport from '../../components/WeeklySummaryExport';
 import MonthlySummaryExport from '../../components/MonthlySummaryExport';
 import { useTheme } from '../../context/ThemeContext';
+import { captureElementToPngDataUrl } from '../../utils/exportCapture';
 import { normalizeExportDir } from '../../utils/exportPath';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 
@@ -151,12 +151,13 @@ const Statistics: React.FC = () => {
       if (!exportRefToUse.current) return;
 
       try {
-          const canvas = await html2canvas(exportRefToUse.current, {
-              useCORS: true,
-              scale: 2,
-              backgroundColor: null
+          const url = await captureElementToPngDataUrl(exportRefToUse.current, {
+              html2canvas: {
+                  useCORS: true,
+                  scale: 2,
+                  backgroundColor: null
+              }
           });
-          const url = canvas.toDataURL('image/png');
           
           if (window.electronAPI?.saveImage) {
               const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);

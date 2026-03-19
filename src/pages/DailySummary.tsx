@@ -3,7 +3,6 @@ import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Modal, Popo
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
-import html2canvas from 'html2canvas';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
 import { getJournalLibraryAPI } from '../services/journalLibrary';
@@ -28,6 +27,7 @@ import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
+import { captureElementToPngDataUrl } from '../utils/exportCapture';
 
 dayjs.locale('zh-cn');
 
@@ -377,14 +377,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const handleExport = async () => {
     if (!exportRef.current) return;
     try {
-      const canvas = await html2canvas(exportRef.current, {
-        useCORS: true,
-        scale: 2,
-        height: exportRef.current.scrollHeight,
-        windowHeight: exportRef.current.scrollHeight,
-        backgroundColor: null
+      const url = await captureElementToPngDataUrl(exportRef.current, {
+        html2canvas: {
+          useCORS: true,
+          scale: 2,
+          height: exportRef.current.scrollHeight,
+          windowHeight: exportRef.current.scrollHeight,
+          backgroundColor: null,
+        },
       });
-      const url = canvas.toDataURL('image/png');
       const fileName = `LifeManager_DailySummary_${currentDate}.png`;
       
       if (window.electronAPI?.saveImage && window.electronAPI?.selectMedia) {
