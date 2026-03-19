@@ -56,7 +56,7 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 10px;
+  border-radius: 999px;
   color: var(--color-text-secondary);
 }
 
@@ -73,7 +73,7 @@
 .notes-topbar-action.ant-btn {
   height: 34px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: 999px;
   border: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-bg-container), transparent 4%);
   color: var(--color-text-main);
@@ -142,7 +142,7 @@
 .notes-rail-btn.ant-btn {
   width: 42px;
   height: 42px;
-  border-radius: 14px;
+  border-radius: 999px;
   color: var(--color-text-secondary);
   cursor: pointer;
 }
@@ -208,7 +208,7 @@
 .notes-sidebar-toggle.ant-btn {
   width: 34px;
   height: 34px;
-  border-radius: 12px;
+  border-radius: 999px;
   color: var(--color-text-secondary);
 }
 
@@ -254,7 +254,7 @@
 
 .notes-workspace-panel-actions .ant-btn {
   justify-content: center;
-  border-radius: 10px;
+  border-radius: 999px;
 }
 
 .notes-sidebar-content {
@@ -275,7 +275,7 @@
   width: 100%;
   min-height: 44px;
   border: 1px dashed color-mix(in srgb, var(--color-primary), transparent 55%);
-  border-radius: 14px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--color-primary), transparent 94%);
   color: var(--color-text-secondary);
   font-size: 13px;
@@ -386,7 +386,7 @@
   padding: 12px;
   margin-bottom: 10px;
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--color-bg-container), transparent 2%);
   text-align: left;
   color: var(--color-text-main);
@@ -625,7 +625,7 @@
 .notes-statusbtn.ant-btn {
   padding: 0 10px;
   height: 30px;
-  border-radius: 10px;
+  border-radius: 999px;
   color: var(--color-text-secondary);
 }
 
@@ -713,7 +713,7 @@
   width: var(--notes-toolbar-control-size);
   height: var(--notes-toolbar-control-size);
   border: none;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
   color: var(--color-text-secondary);
   display: inline-flex;
@@ -988,7 +988,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 
 .notes-mdxeditor .mdxeditor-toolbar button,
 .notes-mdxeditor [class*='toolbarRoot'] button {
-  border-radius: 8px;
+  border-radius: 999px;
   width: var(--notes-toolbar-control-size);
   height: var(--notes-toolbar-control-size);
   line-height: 1;
@@ -1002,7 +1002,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 .notes-mdxeditor .mdxeditor-toolbar [role="button"],
 .notes-mdxeditor [class*='toolbarRoot'] [role="button"] {
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 999px;
   color: var(--notes-editor-fg);
 }
 
@@ -1063,7 +1063,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   height: var(--notes-toolbar-control-size);
   padding: 0 10px;
   border: 1px solid var(--color-border-light);
-  border-radius: 8px;
+  border-radius: 999px;
   background: var(--basePageBg);
   color: var(--notes-editor-fg);
   transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
@@ -1267,7 +1267,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   cursor: pointer;
   background: transparent;
   border: none;

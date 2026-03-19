@@ -309,4 +309,22 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(/\.notes-tree-action-btn:focus-visible\s*\{[\s\S]*box-shadow:\s*0 0 0 2px/);
     expect(notesCss).toMatch(/@media\s*\(hover:\s*none\)\s*\{[\s\S]*\.notes-tree-action-btn\s*\{[\s\S]*opacity:\s*1\s*;/);
   });
+
+  it('uses pill radii for the primary Notes chrome buttons', () => {
+    expect(notesCss).toMatch(/\.notes-topbar-btn\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-topbar-action\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-rail-btn\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-sidebar-info-btn\.ant-btn,\s*[\s\S]*\.notes-sidebar-toggle\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-workspace-panel-actions\s+\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-sidebar-import-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-statusbtn\.ant-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-tree-action-btn\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+  });
+
+  it('uses pill radii for the Notes search and toolbar buttons', () => {
+    expect(notesCss).toMatch(/\.notes-search-result\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-toolbar-blocktype-button\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-toolbar-select\s+\[data-toolbar-item\]\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+    expect(notesCss).toMatch(/\.notes-mdxeditor\s+\[class\*='toolbarRoot'\]\s+button\s*\{[\s\S]*border-radius:\s*999px\s*;/);
+  });
 });

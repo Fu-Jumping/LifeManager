@@ -71,7 +71,8 @@ const TaskEmptyState: React.FC<TaskEmptyStateProps> = ({ onAction }) => {
         icon={<PlusCircleOutlined />} 
         onClick={onAction}
         size="large"
-        style={{ borderRadius: 20, paddingLeft: 32, paddingRight: 32 }}
+        shape="round"
+        style={{ paddingLeft: 32, paddingRight: 32 }}
       >
         新建任务
       </Button>

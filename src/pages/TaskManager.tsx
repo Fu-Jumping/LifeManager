@@ -1147,10 +1147,11 @@ const TaskManager: React.FC = () => {
         <Space className="task-manager-filters">
             {/* Toggle Show Completed (Table, Gantt, and Kanban by Scene) */}
             {(activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene')) && (
-                <Segmented<boolean>
-                    shape="capsule"
+                <Radio.Group
+                    optionType="button"
+                    buttonStyle="solid"
                     value={showCompleted}
-                    onChange={(val) => setShowCompleted(val)}
+                    onChange={(event) => setShowCompleted(event.target.value)}
                     options={[
                         { label: '未完成', value: false },
                         { label: '全部', value: true },
@@ -1160,7 +1161,7 @@ const TaskManager: React.FC = () => {
 
             {activeTab === 'kanban' && (
                 <Segmented
-                    shape="capsule"
+                    shape="round"
                     value={kanbanGroupBy}
                     onChange={(val) => setKanbanGroupBy(val as 'status' | 'scene')}
                     options={[
@@ -1180,7 +1181,7 @@ const TaskManager: React.FC = () => {
                 type="primary" 
                 icon={<PlusOutlined />} 
                 onClick={handleAdd}
-                style={{ borderRadius: 8, height: 40, padding: '0 20px' }}
+                style={{ borderRadius: 999, height: 40, padding: '0 20px' }}
             >
             新建任务
             </Button>

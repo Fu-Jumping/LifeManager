@@ -282,7 +282,7 @@ const CountdownTimer: React.FC = () => {
                 </Button>
             ))}
         </Space>
-        <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} size="large">
+        <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd} size="large" shape="round">
           新建倒计时
         </Button>
       </div>

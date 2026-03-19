@@ -153,6 +153,21 @@ describe('TaskManager Color and Recycle Bin', () => {
 
     expect(document.querySelector('.task-manager-filters .ant-radio-group')).toBeInTheDocument();
   });
+
+  it('renders the create-task button as a pill button', async () => {
+    render(<TaskManager />);
+
+    await waitFor(() => {
+      expect(document.querySelector('.task-manager-toolbar .ant-btn-primary')).toBeInTheDocument();
+    });
+
+    const button = document.querySelector('.task-manager-toolbar .ant-btn-primary') as HTMLButtonElement | null;
+    expect(button).toBeTruthy();
+    const inlineStyle = button.getAttribute('style') || '';
+
+    expect(inlineStyle).toContain('border-radius: 999px');
+    expect(inlineStyle).toContain('height: 40px');
+  });
 });
 
 describe('DailySummary Integration', () => {
