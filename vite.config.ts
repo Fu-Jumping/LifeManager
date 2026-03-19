@@ -18,7 +18,6 @@ export default defineConfig({
     }),
     renderer(),
   ],
-  // @ts-expect-error test config is not typed in vite
   test: {
     environment: 'jsdom',
     globals: true,

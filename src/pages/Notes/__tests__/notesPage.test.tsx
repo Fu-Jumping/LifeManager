@@ -40,6 +40,17 @@ vi.mock('../components/Editor/MdxEditorWrapper', () => ({
   default: () => <div data-testid="mdx-editor" />,
 }));
 
+vi.mock('../../JournalLibrary/JournalLibraryWorkspace', () => ({
+  default: ({ onNavigate }: { onNavigate?: (key: string) => void }) => (
+    <div data-testid="journal-workspace">
+      <button type="button" onClick={() => onNavigate?.('9')}>
+        打开笔记
+      </button>
+      <button type="button">回到今天</button>
+    </div>
+  ),
+}));
+
 vi.mock('../hooks/useFileSystem', () => ({
   useFileSystem: () => hookState,
 }));
@@ -281,5 +292,40 @@ describe('NotesPage UI', () => {
     fireEvent.click(button);
 
     expect(onNavigate).toHaveBeenCalledWith('10');
+  });
+  it('switches to the journal workspace from the unified notes page and remembers the mode', () => {
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '打开日记库' }));
+
+    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
+    expect(localStorage.getItem('notesLibraryMode')).toBe('journals');
+  });
+
+  it('restores the last opened library mode from storage', () => {
+    localStorage.setItem('notesLibraryMode', 'journals');
+
+    render(<NotesPage />);
+
+    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
+  });
+
+  it('lets the unified page switch back to notes from the journal workspace', () => {
+    localStorage.setItem('notesLibraryMode', 'journals');
+
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '打开笔记' }));
+
+    expect(screen.queryByTestId('journal-workspace')).not.toBeInTheDocument();
+    expect(localStorage.getItem('notesLibraryMode')).toBe('notes');
+  });
+
+  it('allows external navigation to force the unified page into journal mode', () => {
+    localStorage.setItem('notesLibraryMode', 'notes');
+
+    render(<NotesPage requestedLibraryMode="journals" />);
+
+    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
   });
 });

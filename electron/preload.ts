@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
   openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
   reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
-  upsertEntry: (payload: { date: string; lifeLog: string; tomorrowPlan?: string }) =>
+  upsertEntry: (payload: { date: string; lifeLog: string; tomorrowPlan?: string; showInLibrary?: boolean }) =>
     ipcRenderer.invoke('journal-library:upsert-entry', payload),
 });
 

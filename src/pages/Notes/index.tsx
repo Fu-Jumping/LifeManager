@@ -15,6 +15,7 @@ import {
   Search,
 } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
+import JournalLibraryWorkspace from '../JournalLibrary/JournalLibraryWorkspace';
 import { getNotesAPI } from '../../services/notes';
 import MdxEditorWrapper from './components/Editor/MdxEditorWrapper';
 import FileTree from './components/FileSidebar/FileTree';
@@ -38,9 +39,15 @@ const SIDEBAR_MAX_WIDTH = 380;
 const SIDEBAR_DEFAULT_WIDTH = 280;
 const SIDEBAR_KEYBOARD_STEP = 20;
 const SEARCH_DEBOUNCE_MS = 200;
+const LIBRARY_MODE_STORAGE_KEY = 'notesLibraryMode';
+
+type LibraryMode = 'notes' | 'journals';
 
 interface NotesPageProps {
   onNavigate?: (key: string) => void;
+  libraryMode?: LibraryMode;
+  requestedLibraryMode?: LibraryMode;
+  enableInternalLibrarySwitch?: boolean;
 }
 
 type RenameTarget = {
@@ -78,6 +85,10 @@ const readStoredSidebarCollapsed = (): boolean => {
   return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
 };
 
+const readStoredLibraryMode = (): LibraryMode => {
+  return localStorage.getItem(LIBRARY_MODE_STORAGE_KEY) === 'journals' ? 'journals' : 'notes';
+};
+
 const getRelativePath = (fullPath: string | null, rootPath: string): string | null => {
   if (!fullPath || !rootPath) return null;
   if (isSamePath(fullPath, rootPath)) {
@@ -94,7 +105,7 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
   return normalizedFullPath.slice(normalizedRoot.length + 1);
 };
 
-const NotesPage: React.FC<NotesPageProps> = ({ onNavigate }) => {
+const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNavigate }) => {
   const notesAPI = useMemo(() => getNotesAPI(), []);
   const {
     fileTree,
@@ -897,6 +908,48 @@ const NotesPage: React.FC<NotesPageProps> = ({ onNavigate }) => {
       </Modal>
     </div>
   );
+};
+
+const NotesPage: React.FC<NotesPageProps> = ({
+  onNavigate,
+  libraryMode,
+  requestedLibraryMode,
+  enableInternalLibrarySwitch = true,
+}) => {
+  const [currentLibraryMode, setCurrentLibraryMode] = useState<LibraryMode>(() => (
+    requestedLibraryMode || libraryMode || readStoredLibraryMode()
+  ));
+
+  useEffect(() => {
+    const nextLibraryMode = requestedLibraryMode || libraryMode;
+    if (!nextLibraryMode) {
+      return;
+    }
+
+    setCurrentLibraryMode(nextLibraryMode);
+    localStorage.setItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
+  }, [libraryMode, requestedLibraryMode]);
+
+  const updateLibraryMode = (nextLibraryMode: LibraryMode) => {
+    setCurrentLibraryMode(nextLibraryMode);
+    localStorage.setItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
+  };
+
+  const handleLibraryNavigate = (key: string) => {
+    if (enableInternalLibrarySwitch && key === '10') {
+      updateLibraryMode('journals');
+    } else if (enableInternalLibrarySwitch && key === '9') {
+      updateLibraryMode('notes');
+    }
+
+    onNavigate?.(key);
+  };
+
+  if (currentLibraryMode === 'journals') {
+    return <JournalLibraryWorkspace onNavigate={handleLibraryNavigate} />;
+  }
+
+  return <NotesWorkspace onNavigate={handleLibraryNavigate} />;
 };
 
 export default NotesPage;

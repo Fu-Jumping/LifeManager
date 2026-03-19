@@ -15,6 +15,11 @@ type PendingSave = {
   content: string;
 };
 
+type OpenTodayResult =
+  | { status: 'opened' }
+  | { status: 'missing_today' }
+  | { status: 'error' };
+
 const SAVE_DEBOUNCE_MS = 320;
 
 const EMPTY_NAVIGATION: NotesNavigationState = {
@@ -39,6 +44,10 @@ const getTodayFileName = (date = new Date()): string => {
   return `${year}-${month}-${day}.md`;
 };
 
+const getTodayDate = (date = new Date()): string => {
+  return getTodayFileName(date).replace(/\.md$/i, '');
+};
+
 const getDefaultJournalPath = (tree: FileNode[]): string | null => {
   const filePaths = listFilePaths(tree);
   if (filePaths.length === 0) {
@@ -47,6 +56,15 @@ const getDefaultJournalPath = (tree: FileNode[]): string | null => {
 
   const todayFileName = getTodayFileName();
   return filePaths.find((path) => getBasename(path) === todayFileName) ?? filePaths[0];
+};
+
+const getTodayJournalPath = (tree: FileNode[]): string | null => {
+  const todayFileName = getTodayFileName();
+  return listFilePaths(tree).find((path) => getBasename(path) === todayFileName) ?? null;
+};
+
+const hasPathInTree = (tree: FileNode[], targetPath: string): boolean => {
+  return listFilePaths(tree).some((path) => isSamePath(path, targetPath));
 };
 
 export const useJournalLibrary = () => {
@@ -69,6 +87,7 @@ export const useJournalLibrary = () => {
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSave | null>(null);
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
+  const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
     activeFileRef.current = nextActiveFile;
@@ -84,6 +103,13 @@ export const useJournalLibrary = () => {
     persistedContentRef.current = content;
     setPersistedContent(content);
   }, []);
+
+  const clearActiveSelection = useCallback(() => {
+    syncActiveFile(null);
+    syncDraftContent('');
+    syncPersistedContent('');
+    setSaveState('idle');
+  }, [syncActiveFile, syncDraftContent, syncPersistedContent]);
 
   const updateNavigation = useCallback(
     (updater: NotesNavigationState | ((prev: NotesNavigationState) => NotesNavigationState)) => {
@@ -102,6 +128,19 @@ export const useJournalLibrary = () => {
       saveTimerRef.current = null;
     }
   }, []);
+
+  const syncTreeState = useCallback(async () => {
+    const result = await api.readDir();
+    if (!result.success) {
+      message.error(result.error || '加载日记库失败');
+      return null;
+    }
+
+    const nextTree = result.data || [];
+    setFileTree(nextTree);
+    setRootPath(result.rootPath || '');
+    return nextTree;
+  }, [api]);
 
   const flushPendingSave = useCallback(
     async (_reason: string = 'manual') => {
@@ -153,6 +192,20 @@ export const useJournalLibrary = () => {
         if (!writeSucceeded) {
           return false;
         }
+
+        const nextTree = await syncTreeState();
+        if (!nextTree) {
+          return false;
+        }
+
+        const currentPath = activeFileRef.current;
+        if (currentPath && !hasPathInTree(nextTree, currentPath)) {
+          clearActiveSelection();
+          const fallbackPath = getDefaultJournalPath(nextTree);
+          if (fallbackPath) {
+            await openFileRef.current(fallbackPath);
+          }
+        }
       }
 
       if (draftContentRef.current === persistedContentRef.current) {
@@ -161,7 +214,7 @@ export const useJournalLibrary = () => {
 
       return true;
     },
-    [api, clearSaveTimer, syncPersistedContent],
+    [api, clearActiveSelection, clearSaveTimer, syncPersistedContent, syncTreeState],
   );
 
   const openFile = useCallback(
@@ -210,32 +263,41 @@ export const useJournalLibrary = () => {
     [api, flushPendingSave, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
   );
 
+  openFileRef.current = openFile;
+
   const loadTree = useCallback(async () => {
     setIsLoading(true);
 
     try {
-      const result = await api.readDir();
-      if (!result.success) {
-        message.error(result.error || '加载日记库失败');
+      const nextTree = await syncTreeState();
+      if (!nextTree) {
         return false;
       }
 
-      const nextTree = result.data || [];
-      setFileTree(nextTree);
-      setRootPath(result.rootPath || '');
+      const currentPath = activeFileRef.current;
+      if (currentPath && hasPathInTree(nextTree, currentPath)) {
+        return true;
+      }
 
-      if (!activeFileRef.current) {
+      if (!currentPath) {
         const defaultPath = getDefaultJournalPath(nextTree);
         if (defaultPath) {
-          await openFile(defaultPath);
+          await openFileRef.current(defaultPath);
         }
+        return true;
+      }
+
+      clearActiveSelection();
+      const fallbackPath = getDefaultJournalPath(nextTree);
+      if (fallbackPath) {
+        await openFileRef.current(fallbackPath);
       }
 
       return true;
     } finally {
       setIsLoading(false);
     }
-  }, [api, openFile]);
+  }, [clearActiveSelection, syncTreeState]);
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
@@ -282,13 +344,48 @@ export const useJournalLibrary = () => {
   );
 
   const openToday = useCallback(async () => {
-    const target = getDefaultJournalPath(fileTree);
-    if (!target) {
-      return false;
+    const latestTree = await syncTreeState();
+    if (!latestTree) {
+      return { status: 'error' } as OpenTodayResult;
     }
 
-    return openFile(target);
-  }, [fileTree, openFile]);
+    const target = getTodayJournalPath(latestTree);
+    if (!target) {
+      return { status: 'missing_today' } as OpenTodayResult;
+    }
+
+    const opened = await openFileRef.current(target);
+    return opened ? ({ status: 'opened' } as OpenTodayResult) : ({ status: 'error' } as OpenTodayResult);
+  }, [syncTreeState]);
+
+  const createTodayJournal = useCallback(
+    async (seedContent: string) => {
+      const result = await api.upsertEntry({
+        date: getTodayDate(),
+        lifeLog: seedContent,
+        showInLibrary: true,
+      });
+
+      if (!result.success) {
+        message.error(result.error || '创建今日日记失败');
+        return false;
+      }
+
+      const latestTree = await syncTreeState();
+      if (!latestTree) {
+        return false;
+      }
+
+      const targetPath = result.filePath || getTodayJournalPath(latestTree);
+      if (!targetPath) {
+        message.error('未找到今日日记文件');
+        return false;
+      }
+
+      return openFileRef.current(targetPath);
+    },
+    [api, syncTreeState],
+  );
 
   const canBack = nav.index > 0;
   const canForward = nav.index >= 0 && nav.index < nav.stack.length - 1;
@@ -306,8 +403,8 @@ export const useJournalLibrary = () => {
     }
 
     updateNavigation({ stack: currentNav.stack, index: nextIndex });
-    await openFile(path, false);
-  }, [openFile, updateNavigation]);
+    await openFileRef.current(path, false);
+  }, [updateNavigation]);
 
   const forward = useCallback(async () => {
     const currentNav = navRef.current;
@@ -322,8 +419,8 @@ export const useJournalLibrary = () => {
     }
 
     updateNavigation({ stack: currentNav.stack, index: nextIndex });
-    await openFile(path, false);
-  }, [openFile, updateNavigation]);
+    await openFileRef.current(path, false);
+  }, [updateNavigation]);
 
   useEffect(() => {
     void loadTree();
@@ -350,6 +447,7 @@ export const useJournalLibrary = () => {
     flushPendingSave,
     search,
     openToday,
+    createTodayJournal,
     canBack,
     canForward,
     back,

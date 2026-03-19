@@ -127,6 +127,7 @@ interface DailyJournal {
   date: string;
   lifeLog: string;
   tomorrowPlan: string;
+  showInLibrary?: boolean;
 }
 
 // Course Related Types

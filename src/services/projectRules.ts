@@ -5,6 +5,7 @@ import type {
   ProjectKind,
   ProjectManualStatus,
   ProjectMeta,
+  ProjectTask,
   ProjectStatus,
   Task,
 } from '../types';
@@ -90,7 +91,7 @@ function getProjectTargetSnapshot(task: Task, date: string) {
   };
 }
 
-export function isProjectTask(task?: Task | null): task is Task {
+export function isProjectTask(task?: Task | null): task is ProjectTask {
   return !!task && task.dateMode === 'progress' && !!task.progressConfig;
 }
 

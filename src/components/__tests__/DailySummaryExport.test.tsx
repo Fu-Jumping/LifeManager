@@ -1,19 +1,30 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import DailySummaryExport from '../DailySummaryExport';
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+
+const captured = {
+  pieProps: [] as Record<string, any>[],
+  lineProps: [] as Record<string, any>[],
+};
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
-  PieChart: () => <div>PieChart</div>,
-  Pie: () => <div>Pie</div>,
+  PieChart: ({ children }: any) => <div>{children}</div>,
+  Pie: (props: any) => {
+    captured.pieProps.push(props);
+    return <div>Pie</div>;
+  },
   Cell: () => <div>Cell</div>,
   Tooltip: () => <div>Tooltip</div>,
   Legend: () => <div>Legend</div>,
   BarChart: () => <div>BarChart</div>,
   Bar: () => <div>Bar</div>,
-  LineChart: () => <div>LineChart</div>,
-  Line: () => <div>Line</div>,
+  LineChart: ({ children }: any) => <div>{children}</div>,
+  Line: (props: any) => {
+    captured.lineProps.push(props);
+    return <div>Line</div>;
+  },
   XAxis: () => <div>XAxis</div>,
   YAxis: () => <div>YAxis</div>,
   CartesianGrid: () => <div>CartesianGrid</div>,
@@ -25,6 +36,11 @@ vi.mock('../../hooks/useAphorism', () => ({
 }));
 
 describe('DailySummaryExport', () => {
+  beforeEach(() => {
+    captured.pieProps = [];
+    captured.lineProps = [];
+  });
+
   const mockProps = {
     date: '2023-10-25',
     stats: {
@@ -91,5 +107,28 @@ describe('DailySummaryExport', () => {
     render(<DailySummaryExport {...propsWithSleep} />);
     expect(screen.getByText(/咖啡因/)).toBeInTheDocument();
     expect(screen.getByText(/阅读/)).toBeInTheDocument();
+  });
+  it('does not render the journal-library entry button inside export output', () => {
+    render(<DailySummaryExport {...mockProps} />);
+
+    expect(screen.queryByRole('button', { name: '鏌ョ湅鏃ヨ搴?' })).not.toBeInTheDocument();
+    expect(screen.queryByText('鏌ョ湅鏃ヨ搴?')).not.toBeInTheDocument();
+  });
+
+  it('disables chart animation in export mode', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        focusLogs={[
+          { id: 'f1', date: '2023-10-25', startTime: '09:00', endTime: '09:30', duration: 30, tag: '深度工作' },
+          { id: 'f2', date: '2023-10-25', startTime: '10:00', endTime: '10:20', duration: 20, tag: '复习' },
+        ]}
+      />
+    );
+
+    expect(captured.pieProps).not.toHaveLength(0);
+    expect(captured.lineProps).not.toHaveLength(0);
+    expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
+    expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
   });
 });

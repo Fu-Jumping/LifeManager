@@ -513,6 +513,101 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     padding: '16px 24px',
   } satisfies React.CSSProperties;
 
+  const topBarLayoutStyle = {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 24,
+    flexWrap: 'wrap',
+    color: 'white',
+  } satisfies React.CSSProperties;
+
+  const topBarMainContentStyle = {
+    flex: '1 1 360px',
+    minWidth: 0,
+  } satisfies React.CSSProperties;
+
+  const topBarMetaRowStyle = {
+    marginTop: 8,
+    opacity: 0.9,
+    fontSize: 16,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 16,
+    flexWrap: 'wrap',
+  } satisfies React.CSSProperties;
+
+  const topBarControlsColumnStyle = {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: 12,
+    marginLeft: 'auto',
+    maxWidth: '100%',
+  } satisfies React.CSSProperties;
+
+  const topBarPrimaryControlsStyle = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 12,
+    flexWrap: 'wrap',
+    maxWidth: '100%',
+  } satisfies React.CSSProperties;
+
+  const topBarJournalLibraryEntryButtonStyle = {
+    height: 40,
+    paddingInline: 16,
+    borderRadius: 999,
+    border: '1px solid rgba(255,255,255,0.45)',
+    background: 'rgba(255,255,255,0.16)',
+    color: '#ffffff',
+    fontWeight: 600,
+    boxShadow: '0 8px 20px -12px rgba(0,0,0,0.45)',
+    backdropFilter: 'blur(4px)',
+  } satisfies React.CSSProperties;
+
+  const journalLibraryEntryButtonStyle = {
+    display: 'none',
+  } satisfies React.CSSProperties;
+
+  const responsiveCardHeaderRowStyle = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    rowGap: 10,
+    flexWrap: 'wrap',
+    width: '100%',
+    minWidth: 0,
+  } satisfies React.CSSProperties;
+
+  const responsiveCardHeaderTitleStyle = {
+    display: 'flex',
+    alignItems: 'center',
+    minWidth: 0,
+    flex: '1 1 0',
+  } satisfies React.CSSProperties;
+
+  const responsiveCardHeaderActionsStyle = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    rowGap: 6,
+    flexWrap: 'wrap',
+    minWidth: 0,
+    marginLeft: 'auto',
+  } satisfies React.CSSProperties;
+
+  const responsiveCardTitleWrapperStyle = {
+    display: 'block',
+    flex: 1,
+    minWidth: 0,
+    overflow: 'visible',
+    whiteSpace: 'normal',
+  } satisfies React.CSSProperties;
+
   const getGreeting = () => {
     const settings = data?.settings;
     const { greeting, icon } = getGreetingMessage(settings?.general.username, settings);
@@ -548,15 +643,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         }}
         styles={{ body: { padding: '24px 32px' } }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'white' }}>
-            <div>
+        <div style={topBarLayoutStyle}>
+            <div style={topBarMainContentStyle}>
                 <Title level={2} style={{ margin: 0, color: 'white', fontWeight: 700, fontSize: 28 }}>
                     {getGreeting()}
                 </Title>
                 <div style={{ margin: '8px 0 16px', color: 'rgba(255,255,255,0.9)', fontSize: 16, fontStyle: 'italic', fontFamily: '"Georgia", "Times New Roman", serif' }}>
                     “{quote}”
                 </div>
-                <div style={{ marginTop: 8, opacity: 0.9, fontSize: 16, display: 'flex', alignItems: 'center', gap: 16 }}>
+                <div style={topBarMetaRowStyle}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <CalendarOutlined />
                         <span>{formatDate(dayjs(currentDate), data?.settings)} {formatWeekday(dayjs(currentDate))}</span>
@@ -570,8 +665,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     </Space>
                 </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 12 }}>
-                <div style={{ 
+            <div style={topBarControlsColumnStyle}>
+                <div
+                    data-testid="daily-summary-topbar-primary-controls"
+                    style={topBarPrimaryControlsStyle}
+                >
+                    <div
+                        data-testid="daily-summary-date-controls"
+                        style={{ 
                     background: 'rgba(255,255,255,0.15)', 
                     borderRadius: 999, 
                     padding: 4, 
@@ -579,7 +680,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     display: 'flex',
                     alignItems: 'center',
                     backdropFilter: 'blur(10px)'
-                }}>
+                        }}
+                    >
                     <Segmented
                         value={viewMode === 'past' ? null : viewMode}
                         onChange={(val) => {
@@ -683,6 +785,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         }
                     `}
                     </style>
+                    </div>
+                    <Button
+                        data-testid="daily-summary-topbar-journal-button"
+                        type="default"
+                        size="large"
+                        shape="round"
+                        style={topBarJournalLibraryEntryButtonStyle}
+                        onClick={() => onNavigate?.('10')}
+                    >
+                        查看日记库
+                    </Button>
                 </div>
                 <Button 
                     ghost 
@@ -824,14 +937,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
           />
           <Card 
             title={
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                    <div style={{ display: 'flex', alignItems: 'center' }}>
-                        <Space><SmileOutlined style={{ color: 'var(--color-primary)' }} /> 今日记录</Space>
+                <div
+                    data-testid="daily-summary-journal-header"
+                    style={responsiveCardHeaderRowStyle}
+                >
+                    <div style={responsiveCardHeaderTitleStyle}>
+                        <Space size={8} style={{ minWidth: 0 }}>
+                            <SmileOutlined style={{ color: 'var(--color-primary)' }} />
+                            <span style={{ minWidth: 0 }}>今日记录</span>
+                        </Space>
                     </div>
-                    <Space size={0}>
+                    <div
+                        data-testid="daily-summary-journal-actions"
+                        style={responsiveCardHeaderActionsStyle}
+                    >
                         <Button
-                            type="link"
+                            type="default"
                             size="small"
+                            style={journalLibraryEntryButtonStyle}
                             onClick={() => onNavigate?.('10')}
                         >
                             查看日记库
@@ -860,11 +983,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                 onClick={toggleEditorToolbar}
                             />
                         </Tooltip>
-                    </Space>
+                    </div>
                 </div>
             } 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
+            styles={{
+              header: headerStyle,
+              title: responsiveCardTitleWrapperStyle,
+              body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
+            }}
           >
             <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                 <style>
@@ -1169,20 +1296,39 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         {/* Column 4: 明日计划 */}
         <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
-            title={<Space><CalendarOutlined style={{ color: 'var(--color-primary)' }} /> 明日计划</Space>} 
-            extra={
-                <Button 
-                    type="primary" 
-                    size="small"
-                    shape="round"
-                    icon={<PlusCircleOutlined />}
-                    onClick={() => setIsPlanningModalVisible(true)}
+            title={
+                <div
+                    data-testid="daily-summary-tomorrow-header"
+                    style={responsiveCardHeaderRowStyle}
                 >
-                    开始计划
-                </Button>
-            }
+                    <div style={responsiveCardHeaderTitleStyle}>
+                        <Space size={8} style={{ minWidth: 0 }}>
+                            <CalendarOutlined style={{ color: 'var(--color-primary)' }} />
+                            <span style={{ minWidth: 0 }}>明日计划</span>
+                        </Space>
+                    </div>
+                    <div
+                        data-testid="daily-summary-tomorrow-actions"
+                        style={responsiveCardHeaderActionsStyle}
+                    >
+                        <Button 
+                            type="primary" 
+                            size="small"
+                            shape="round"
+                            icon={<PlusCircleOutlined />}
+                            onClick={() => setIsPlanningModalVisible(true)}
+                        >
+                            开始计划
+                        </Button>
+                    </div>
+                </div>
+            } 
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
+            styles={{
+              header: headerStyle,
+              title: responsiveCardTitleWrapperStyle,
+              body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
+            }}
           >
              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ flex: 1 }}>

@@ -23,9 +23,13 @@ type DailyJournal = {
   date: string;
   lifeLog: string;
   tomorrowPlan: string;
+  showInLibrary?: boolean;
 };
 
 type JournalMap = Record<string, DailyJournal>;
+type JournalMirrorOptions = {
+  showInLibrary?: boolean;
+};
 
 type JournalLibraryErrorCode =
   | 'INVALID_DATE'
@@ -91,6 +95,14 @@ export const getJournalMirrorPath = (rootPath: string, date: string): string => 
   return path.join(rootPath, year, month, fileName);
 };
 
+const isJournalVisibleInLibrary = (entry: DailyJournal | undefined): entry is DailyJournal => {
+  if (!entry) {
+    return false;
+  }
+
+  return entry.lifeLog.trim().length > 0 || entry.showInLibrary === true;
+};
+
 const pruneEmptyParents = async (rootPath: string, date: string) => {
   const { year, month } = getYearMonthParts(date);
   const monthDir = path.join(rootPath, year, month);
@@ -109,11 +121,17 @@ const pruneEmptyParents = async (rootPath: string, date: string) => {
   }
 };
 
-export const syncJournalMirror = async (rootPath: string, date: string, lifeLog: string): Promise<string> => {
+export const syncJournalMirror = async (
+  rootPath: string,
+  date: string,
+  lifeLog: string,
+  options: JournalMirrorOptions = {},
+): Promise<string> => {
   const filePath = getJournalMirrorPath(rootPath, date);
   const trimmedContent = lifeLog.trim();
+  const keepVisibleWhenEmpty = options.showInLibrary === true;
 
-  if (!trimmedContent) {
+  if (!trimmedContent && !keepVisibleWhenEmpty) {
     try {
       await fs.unlink(filePath);
     } catch {
@@ -125,13 +143,13 @@ export const syncJournalMirror = async (rootPath: string, date: string, lifeLog:
   }
 
   await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, lifeLog, 'utf-8');
+  await fs.writeFile(filePath, trimmedContent ? lifeLog : '', 'utf-8');
   return filePath;
 };
 
 const getJournalEntries = (journals: JournalMap) => {
   return Object.values(journals)
-    .filter((entry) => entry.lifeLog.trim())
+    .filter((entry) => isJournalVisibleInLibrary(entry))
     .sort((left, right) => right.date.localeCompare(left.date));
 };
 
@@ -271,10 +289,10 @@ const getJournalEntryByDate = (date: string): DailyJournal | undefined => {
 };
 
 const ensureMirrorForEntry = async (rootPath: string, date: string, entry: DailyJournal | undefined) => {
-  if (!entry || !entry.lifeLog.trim()) {
+  if (!isJournalVisibleInLibrary(entry)) {
     throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
   }
-  await syncJournalMirror(rootPath, date, entry.lifeLog);
+  await syncJournalMirror(rootPath, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
 };
 
 export const setupJournalLibraryHandlers = () => {
@@ -312,32 +330,40 @@ export const setupJournalLibraryHandlers = () => {
           date,
           lifeLog: content,
           tomorrowPlan: previous?.tomorrowPlan || '',
+          showInLibrary: previous?.showInLibrary,
         },
       };
       await db.write();
-      await syncJournalMirror(root, date, content);
+      await syncJournalMirror(root, date, content, { showInLibrary: previous?.showInLibrary });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');
     }
   });
 
-  registerHandle('journal-library:upsert-entry', async (_event, payload: { date: string; lifeLog: string; tomorrowPlan?: string }) => {
+  registerHandle(
+    'journal-library:upsert-entry',
+    async (
+      _event,
+      payload: { date: string; lifeLog: string; tomorrowPlan?: string; showInLibrary?: boolean },
+    ) => {
     try {
       const root = await ensureJournalRootExists();
       const date = normalizeDate(payload.date);
       const db = getMainDB();
       const previous = db.data.journals?.[date];
+      const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
       db.data.journals = {
         ...db.data.journals,
         [date]: {
           date,
           lifeLog: payload.lifeLog,
           tomorrowPlan: payload.tomorrowPlan ?? previous?.tomorrowPlan ?? '',
+          showInLibrary,
         },
       };
       await db.write();
-      const filePath = await syncJournalMirror(root, date, payload.lifeLog);
+      const filePath = await syncJournalMirror(root, date, payload.lifeLog, { showInLibrary });
       return {
         success: true,
         journal: db.data.journals[date],
@@ -347,7 +373,8 @@ export const setupJournalLibraryHandlers = () => {
     } catch (error) {
       return toErrorResult(error, 'Failed to save journal entry');
     }
-  });
+    },
+  );
 
   registerHandle('journal-library:search', async (_event, query: string, options?: { limit?: number }) => {
     try {

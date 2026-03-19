@@ -45,6 +45,7 @@ export interface JournalUpsertPayload {
   date: string;
   lifeLog: string;
   tomorrowPlan?: string;
+  showInLibrary?: boolean;
 }
 
 export interface JournalLibraryAPI {

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DailySummary from './DailySummary';
@@ -37,7 +37,15 @@ vi.mock('html2canvas', () => ({
 }));
 
 vi.mock('../components/MarkdownEditor', () => ({
-  default: ({ value, onChange, placeholder }: { value: string; onChange: (value?: string) => void; placeholder?: string }) => (
+  default: ({
+    value,
+    onChange,
+    placeholder,
+  }: {
+    value: string;
+    onChange: (value?: string) => void;
+    placeholder?: string;
+  }) => (
     <textarea
       aria-label="今日记录编辑器"
       value={value}
@@ -100,7 +108,7 @@ describe('DailySummary journal library integration', () => {
     vi.clearAllMocks();
     localStorage.clear();
 
-    const fixed = new RealDate('2026-03-18T10:00:00.000Z');
+    const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
       constructor(...args: ConstructorParameters<typeof Date>) {
         if (args.length === 0) {
@@ -108,10 +116,12 @@ describe('DailySummary journal library integration', () => {
         }
         return new RealDate(...args);
       }
+
       static now() {
         return fixed.getTime();
       }
     }
+
     globalThis.Date = MockDate as unknown as DateConstructor;
 
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(buildDB());
@@ -132,6 +142,24 @@ describe('DailySummary journal library integration', () => {
     globalThis.Date = RealDate;
   });
 
+  it('renders the journal-library entry beside the date controls in the daily summary top bar', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const topBarActions = await screen.findByTestId('daily-summary-topbar-primary-controls');
+    const dateControls = await screen.findByTestId('daily-summary-date-controls');
+    const journalActions = await screen.findByTestId('daily-summary-journal-actions');
+    const button = await screen.findByTestId('daily-summary-topbar-journal-button');
+
+    expect(topBarActions).toContainElement(dateControls);
+    expect(topBarActions).toContainElement(button);
+    expect(journalActions).not.toContainElement(button);
+    expect(button).toHaveTextContent('查看日记库');
+  });
+
   it('renders 查看日记库 and navigates to the journal library', async () => {
     const onNavigate = vi.fn();
 
@@ -141,10 +169,54 @@ describe('DailySummary journal library integration', () => {
       </AntdApp>,
     );
 
-    const button = await screen.findByRole('button', { name: '查看日记库' });
+    const button = await screen.findByTestId('daily-summary-topbar-journal-button');
     fireEvent.click(button);
 
     expect(onNavigate).toHaveBeenCalledWith('10');
+  });
+
+  it('renders the 查看日记库 entry as a filled outline pill button', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const button = await screen.findByTestId('daily-summary-topbar-journal-button');
+    const inlineStyle = button.getAttribute('style') || '';
+
+    expect(inlineStyle).toContain('border-radius: 999px');
+    expect(inlineStyle).toContain('height: 40px');
+    expect(inlineStyle).toContain('border: 1px solid rgba(255, 255, 255, 0.45)');
+    expect(inlineStyle).toContain('background: rgba(255, 255, 255, 0.16)');
+    expect(inlineStyle).toContain('padding-inline: 16px');
+  });
+
+  it('uses responsive header layouts for 今日记录 and 明日计划 controls', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const journalHeader = await screen.findByTestId('daily-summary-journal-header');
+    const journalActions = screen.getByTestId('daily-summary-journal-actions');
+    const tomorrowHeader = screen.getByTestId('daily-summary-tomorrow-header');
+    const tomorrowActions = screen.getByTestId('daily-summary-tomorrow-actions');
+    const startPlanningButton = screen.getByRole('button', { name: /开始计划/ });
+    const journalTitleWrapper = journalHeader.closest('.ant-card-head-title');
+    const tomorrowTitleWrapper = tomorrowHeader.closest('.ant-card-head-title');
+
+    expect(journalHeader.getAttribute('style') || '').toContain('flex-wrap: wrap');
+    expect(journalActions.getAttribute('style') || '').toContain('justify-content: flex-end');
+    expect(journalActions.getAttribute('style') || '').toContain('flex-wrap: wrap');
+    expect(journalTitleWrapper?.getAttribute('style') || '').toContain('white-space: normal');
+    expect(journalTitleWrapper?.getAttribute('style') || '').toContain('overflow: visible');
+
+    expect(tomorrowHeader.getAttribute('style') || '').toContain('flex-wrap: wrap');
+    expect(tomorrowActions).toContainElement(startPlanningButton);
+    expect(tomorrowTitleWrapper?.getAttribute('style') || '').toContain('white-space: normal');
+    expect(tomorrowTitleWrapper?.getAttribute('style') || '').toContain('overflow: visible');
   });
 
   it('persists lifeLog through journalLibraryAPI.upsertEntry', async () => {

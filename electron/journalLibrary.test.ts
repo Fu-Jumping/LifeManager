@@ -19,6 +19,7 @@ const fsMock = {
   readFile: vi.fn(),
   writeFile: vi.fn(),
   unlink: vi.fn(),
+  rmdir: vi.fn(),
   rm: vi.fn(),
   stat: vi.fn(),
 };
@@ -30,7 +31,7 @@ const shellMock = {
 
 const journalsState = {
   data: {
-    journals: {} as Record<string, { date: string; lifeLog: string; tomorrowPlan: string }>,
+    journals: {} as Record<string, { date: string; lifeLog: string; tomorrowPlan: string; showInLibrary?: boolean }>,
   },
   write: vi.fn(async () => {}),
 };
@@ -64,6 +65,7 @@ describe('journal library backend', () => {
     fsMock.readFile.mockReset();
     fsMock.writeFile.mockReset();
     fsMock.unlink.mockReset();
+    fsMock.rmdir.mockReset();
     fsMock.rm.mockReset();
     fsMock.stat.mockReset();
     shellMock.openPath.mockReset();
@@ -109,7 +111,22 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).not.toHaveBeenCalled();
   });
 
-  it('builds a newest-first year-month-day tree using non-empty journals only', async () => {
+  it('keeps an empty mirror file when the journal is explicitly visible in the library', async () => {
+    const mod = await import('./journalLibrary');
+    const root = 'C:\\Documents\\LifeManager\\Journals';
+
+    await mod.syncJournalMirror(root, '2026-03-18', '', { showInLibrary: true });
+
+    expect(fsMock.mkdir).toHaveBeenCalledWith(path.join(root, '2026', '2026-03'), { recursive: true });
+    expect(fsMock.writeFile).toHaveBeenCalledWith(
+      path.join(root, '2026', '2026-03', '2026-03-18.md'),
+      '',
+      'utf-8',
+    );
+    expect(fsMock.unlink).not.toHaveBeenCalled();
+  });
+
+  it('builds a newest-first year-month-day tree using non-empty or explicitly visible journals', async () => {
     const mod = await import('./journalLibrary');
 
     const tree = mod.buildJournalTree({
@@ -117,12 +134,17 @@ describe('journal library backend', () => {
       '2025-01-01': { date: '2025-01-01', lifeLog: 'old', tomorrowPlan: '' },
       '2026-02-01': { date: '2026-02-01', lifeLog: 'month', tomorrowPlan: '' },
       '2026-03-17': { date: '2026-03-17', lifeLog: 'yesterday', tomorrowPlan: '' },
+      '2026-03-21': { date: '2026-03-21', lifeLog: '', tomorrowPlan: '', showInLibrary: true },
       '2026-03-19': { date: '2026-03-19', lifeLog: '   ', tomorrowPlan: '' },
     });
 
     expect(tree.map((node) => node.title)).toEqual(['2026', '2025']);
     expect(tree[0]?.children?.map((node) => node.title)).toEqual(['2026-03', '2026-02']);
-    expect(tree[0]?.children?.[0]?.children?.map((node) => node.title)).toEqual(['2026-03-18.md', '2026-03-17.md']);
+    expect(tree[0]?.children?.[0]?.children?.map((node) => node.title)).toEqual([
+      '2026-03-21.md',
+      '2026-03-18.md',
+      '2026-03-17.md',
+    ]);
   });
 
   it('searches date titles before content excerpts and ignores empty journals', async () => {
@@ -155,5 +177,29 @@ describe('journal library backend', () => {
     expect(contentResults).toEqual([
       expect.objectContaining({ title: '2026-03-11.md', matchType: 'content' }),
     ]);
+  });
+
+  it('reads an explicitly visible empty journal file through the IPC handler', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    journalsState.data.journals = {
+      '2026-03-18': { date: '2026-03-18', lifeLog: '', tomorrowPlan: '', showInLibrary: true },
+    };
+
+    const handler = handlers.get('journal-library:read-file');
+    expect(handler).toBeTruthy();
+
+    const result = await handler!(
+      {},
+      path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
+    );
+
+    expect(result).toEqual({ success: true, content: '' });
+    expect(fsMock.writeFile).toHaveBeenCalledWith(
+      path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
+      '',
+      'utf-8',
+    );
   });
 });

@@ -1,6 +1,6 @@
 // src/App.tsx
 import React, { useEffect, useRef, useState } from 'react';
-import { Layout, Menu, ConfigProvider, Avatar, Typography, Space, App as AntdApp, Tooltip } from 'antd';
+import { Layout, Avatar, Typography, Space, App as AntdApp, Tooltip } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -25,7 +25,6 @@ import CountdownTimer from './pages/CountdownTimer';
 import CalendarPage from './pages/Calendar';
 import DietRecordPage from './pages/DietRecord';
 import NotesPage from './pages/Notes';
-import JournalLibraryPage from './pages/JournalLibrary';
 import { useTheme } from './context/ThemeContext';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -74,7 +73,7 @@ const initialItems: MenuItem[] = [
     key: '10',
     icon: <ProfileOutlined />,
     label: '日记库',
-    component: <JournalLibraryPage />,
+    component: <NotesPage libraryMode="journals" />,
   },
   {
     key: '8',
@@ -138,7 +137,7 @@ const initialItems: MenuItem[] = [
     key: '10',
     icon: <ProfileOutlined />,
     label: '日记库',
-    component: <JournalLibraryPage />,
+    component: <NotesPage libraryMode="journals" />,
   },
   {
     key: '8',
@@ -178,6 +177,10 @@ const initialItems: MenuItem[] = [
   },
 ];
 
+const sidebarItems: MenuItem[] = initialItems
+  .filter((item) => item.key !== '10')
+  .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
+
 const AppInner: React.FC = () => {
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(() => {
@@ -186,16 +189,17 @@ const AppInner: React.FC = () => {
   });
 
   const [currentKey, setCurrentKey] = useState('1');
+  const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(undefined);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
     if (savedOrder) {
       const orderKeys = JSON.parse(savedOrder) as string[];
-      const orderedItems = orderKeys.map(k => initialItems.find(i => i.key === k)).filter(Boolean) as MenuItem[];
+      const orderedItems = orderKeys.map(k => sidebarItems.find(i => i.key === k)).filter(Boolean) as MenuItem[];
       // Add any new items that weren't in saved order
-      const newItems = initialItems.filter(i => !orderKeys.includes(i.key));
+      const newItems = sidebarItems.filter(i => !orderKeys.includes(i.key));
       return [...orderedItems, ...newItems];
     }
-    return initialItems;
+    return sidebarItems;
   });
 
   const [isFocusFullscreen, setIsFocusFullscreen] = useState(false);
@@ -390,13 +394,28 @@ const AppInner: React.FC = () => {
     localStorage.setItem('sidebarOrder', JSON.stringify(items.map(i => i.key)));
   };
 
+  const handleNavigate = (key: string) => {
+    if (key === '10') {
+      setNotesEntryMode('journals');
+      setCurrentKey('9');
+      return;
+    }
+
+    if (key === '9') {
+      setNotesEntryMode(undefined);
+    }
+
+    setCurrentKey(key);
+  };
+
   const renderContent = () => {
-    if (currentKey === '1') return <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
-    if (currentKey === '5') return <HabitTracker onNavigate={(key) => setCurrentKey(key)} />;
-    if (currentKey === '9') return <NotesPage onNavigate={(key) => setCurrentKey(key)} />;
-    if (currentKey === '10') return <JournalLibraryPage />;
+    if (currentKey === '1') return <DailySummary onNavigate={handleNavigate} />;
+    if (currentKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
+    if (currentKey === '9') {
+      return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;
+    }
     const component = menuItems.find(i => i.key === currentKey)?.component;
-    return component || <DailySummary onNavigate={(key) => setCurrentKey(key)} />;
+    return component || <DailySummary onNavigate={handleNavigate} />;
   };
 
   const currentItem = menuItems.find(i => i.key === currentKey);
@@ -502,7 +521,7 @@ const AppInner: React.FC = () => {
                                   ref={provided.innerRef}
                                   {...provided.draggableProps}
                                   {...provided.dragHandleProps}
-                                  onClick={() => setCurrentKey(item.key)}
+                                  onClick={() => handleNavigate(item.key)}
                                   className={`sidebar-item ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
                                   style={{
                                     ...provided.draggableProps.style,
@@ -665,7 +684,7 @@ const AppInner: React.FC = () => {
                     
                     <button 
                       onClick={handleClose}
-                      style={{...controlButtonStyle, color: '#047857'}}
+                      style={controlButtonStyle}
                       className="window-control-close"
                       title="关闭"
                     >
@@ -686,7 +705,7 @@ const AppInner: React.FC = () => {
           }}>
             <div style={{
                 flex: 1,
-                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9' || currentKey === '10') ? 'hidden' : 'auto',
+                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9') ? 'hidden' : 'auto',
                 overflowX: 'hidden',
                 paddingRight: isFocusFullscreen ? 0 : 8,
                 paddingTop: isFocusFullscreen ? 0 : 16, // Add some top padding since header is smaller
