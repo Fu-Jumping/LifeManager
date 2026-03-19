@@ -3,7 +3,7 @@ import { Button, Upload, Space, Divider, Typography, Modal, message, Select, Inp
 import { DownloadOutlined, UploadOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
-import { clearAllData, getDB, updateDB } from '../../services/db';
+import { clearAllData, getDB, replaceAllData } from '../../services/db';
 import type { DBData } from '../../types';
 
 const { Title, Paragraph } = Typography;
@@ -49,18 +49,7 @@ const DataSettings: React.FC = () => {
                     cancelText: '取消',
                     okType: 'danger',
                     onOk: async () => {
-                        const keys: (keyof DBData)[] = [
-                            'tasks', 'habits', 'habitRecords', 'focusLogs', 
-                            'countdowns', 'journals', 'dailyStats', 
-                            'courses', 'courseExceptions', 'semesters', 
-                            'weeklyReviews', 'settings'
-                        ];
-
-                        for (const key of keys) {
-                            if (data[key]) {
-                                await updateDB(key, data[key]);
-                            }
-                        }
+                        await replaceAllData(data);
                         
                         message.success('数据导入成功，页面将刷新');
                         setTimeout(() => window.location.reload(), 1500);

@@ -14,7 +14,7 @@ import {
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { TimePicker, Slider, Radio, InputNumber } from 'antd';
-import { clearAllData, getDB, updateDB } from '../services/db';
+import { clearAllData, getDB, replaceAllData, updateDB } from '../services/db';
 import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
@@ -255,18 +255,7 @@ const UserOptionsModal: React.FC<UserOptionsModalProps> = ({ visible, onClose, i
                         // For Electron file-based, it writes to specific files.
                         
                         // We iterate over known keys
-                        const keys: (keyof DBData)[] = [
-                            'tasks', 'habits', 'habitRecords', 'focusLogs', 
-                            'countdowns', 'journals', 'dailyStats', 
-                            'courses', 'courseExceptions', 'semesters', 
-                            'weeklyReviews', 'sleepRecords', 'settings'
-                        ];
-
-                        for (const key of keys) {
-                            if (data[key]) {
-                                await updateDB(key, data[key]);
-                            }
-                        }
+                        await replaceAllData(data);
                         
                         message.success('数据导入成功，页面将刷新');
                         setTimeout(() => window.location.reload(), 1500);

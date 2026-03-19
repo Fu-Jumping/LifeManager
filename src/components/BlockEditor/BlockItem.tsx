@@ -1,4 +1,5 @@
 import React, { useRef, useLayoutEffect } from 'react';
+import { useAuthorizedLocalMediaUrl } from '../../services/mediaAuthorization';
 import type { Block, BlockType } from '../../utils/markdownUtils';
 
 interface BlockItemProps {
@@ -29,6 +30,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   focusNext,
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
+  const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.src);
 
   // Set initial content and update if block.id changes (recycling component)
   useLayoutEffect(() => {
@@ -281,7 +283,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       >
         {block.src ? (
           <img 
-              src={block.src} 
+              src={authorizedImageSrc} 
               alt={block.alt || ''}
               style={{ maxWidth: '100%', borderRadius: 8, cursor: 'pointer' }}
               className={isFocused ? 'focused-image' : ''}

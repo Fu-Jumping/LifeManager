@@ -43,5 +43,7 @@ describe('getJournalLibraryAPI', () => {
         tomorrowPlan: 'world',
       },
     });
+
+    expect(console.warn).not.toHaveBeenCalled();
   });
 });

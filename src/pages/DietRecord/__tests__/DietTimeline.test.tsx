@@ -13,8 +13,14 @@ vi.mock('../../../services/db', () => ({
 
 describe('DietTimeline', () => {
   const date = '2026-03-01';
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    (window as any).electronAPI = {
+      authorizeMediaPaths: vi.fn(async () => []),
+    };
+
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       dietRecords: [
         {
@@ -22,7 +28,7 @@ describe('DietTimeline', () => {
           date,
           time: '12:30',
           type: 'lunch',
-          name: '食堂二楼黄焖鸡',
+          name: 'Test Lunch',
           image: 'lifemanager-file:///C:/fake.jpg',
           tags: ['canteen', 'spicy'],
           feeling: 'perfect',
@@ -36,15 +42,25 @@ describe('DietTimeline', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    consoleErrorSpy.mockRestore();
+    delete (window as any).electronAPI;
   });
 
-  it('renders image record with tags without crashing', async () => {
+  it('renders image records and authorizes local media paths before display', async () => {
     render(<DietTimeline date={date} />);
 
     await waitFor(() => {
-      expect(screen.getByText('食堂二楼黄焖鸡')).toBeInTheDocument();
-      expect(screen.getByText('食堂')).toBeInTheDocument();
-      expect(screen.getByText('辛辣')).toBeInTheDocument();
+      expect(screen.getByText('Test Lunch')).toBeInTheDocument();
+      expect(screen.getByText('12:30')).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Test Lunch' })).toBeInTheDocument();
     });
+
+    await waitFor(() => {
+      expect((window as any).electronAPI.authorizeMediaPaths).toHaveBeenCalledWith(['C:/fake.jpg']);
+    });
+
+    expect(consoleErrorSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('`wrapperStyle` is deprecated'),
+    );
   });
 });

@@ -31,10 +31,17 @@ describe('runExportWithDefaultPath', () => {
     });
 
     expect(confirm).toHaveBeenCalledTimes(1);
+    expect((confirm as any).cfg).toMatchObject({
+      title: '设置默认导出路径',
+      content: '您尚未设置默认图片导出路径。设置后，后续导出将自动保存到该文件夹，不再弹出选择框。是否立即设置？',
+      okText: '设置路径',
+      cancelText: '本次仅导出',
+    });
     await (confirm as any).cfg.onOk();
     expect(persist).toHaveBeenCalledWith('C:\\Users\\sky\\Desktop');
     expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Desktop');
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith('success', '设置成功并已导出！');
   });
 
   it('when stored path is file: normalize to directory, persist correction, then export', async () => {
@@ -58,6 +65,7 @@ describe('runExportWithDefaultPath', () => {
     expect(persist).toHaveBeenCalledWith('C:\\Users\\sky\\Desktop');
     expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Desktop');
     expect(confirm).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('success', '已导出到默认路径');
   });
 });
 

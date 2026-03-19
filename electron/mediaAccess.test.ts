@@ -1,0 +1,176 @@
+// @vitest-environment node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  addAuthorizedMediaRoots,
+  clampThumbnailSize,
+  collectAuthorizedMediaRoots,
+  createMediaThumbnailCacheKey,
+  getFixedMediaRoots,
+  isSupportedMediaFilePath,
+  isPathAllowedByRoots,
+  isTrustedMediaSender,
+  listMediaFilesRecursive,
+  readAuthorizedMediaRoots,
+  resolveLifemanagerRequestPath,
+} from './mediaAccess';
+
+describe('media access helpers', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir && fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('authorizes the selected folder or parent directories of selected files', () => {
+    expect(
+      collectAuthorizedMediaRoots({
+        filePaths: ['C:\\Users\\sky\\Pictures\\bg.png'],
+        baseDir: 'C:\\Users\\sky\\Pictures',
+      }),
+    ).toEqual(['C:\\Users\\sky\\Pictures']);
+
+    expect(
+      collectAuthorizedMediaRoots({
+        filePaths: [
+          'C:\\Users\\sky\\Pictures\\bg.png',
+          'C:\\Users\\sky\\Music\\rain.mp3',
+          'C:\\Users\\sky\\Music\\wind.mp3',
+        ],
+        baseDir: null,
+      }),
+    ).toEqual(['C:\\Users\\sky\\Pictures', 'C:\\Users\\sky\\Music']);
+  });
+
+  it('persists authorized roots and reloads them on the next read', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-roots-'));
+    tempDirs.push(tempDir);
+    const rootsPath = path.join(tempDir, 'media-roots.json');
+
+    addAuthorizedMediaRoots(rootsPath, ['C:\\Users\\sky\\Pictures']);
+    addAuthorizedMediaRoots(rootsPath, ['C:\\Users\\sky\\Music', 'C:\\Users\\sky\\Pictures']);
+
+    expect(readAuthorizedMediaRoots(rootsPath)).toEqual([
+      path.resolve('C:\\Users\\sky\\Pictures'),
+      path.resolve('C:\\Users\\sky\\Music'),
+    ]);
+  });
+
+  it('allows only paths that stay within authorized roots', () => {
+    const roots = ['C:\\Users\\sky\\Pictures'];
+
+    expect(
+      isPathAllowedByRoots('C:\\Users\\sky\\Pictures\\Focus\\bg.png', roots, 'win32'),
+    ).toBe(true);
+    expect(
+      isPathAllowedByRoots('C:\\Users\\sky\\Desktop\\todo.txt', roots, 'win32'),
+    ).toBe(false);
+  });
+
+  it('resolves canonical and legacy lifemanager-file request urls', () => {
+    expect(resolveLifemanagerRequestPath('lifemanager-file://C/Users/sky/Pictures/bg.png', 'win32')).toBe(
+      'C:\\Users\\sky\\Pictures\\bg.png',
+    );
+    expect(resolveLifemanagerRequestPath('lifemanager-file:///C:/Users/sky/Music/rain.mp3', 'win32')).toBe(
+      'C:\\Users\\sky\\Music\\rain.mp3',
+    );
+  });
+
+  it('keeps fixed media roots scoped to userData only', () => {
+    expect(typeof getFixedMediaRoots).toBe('function');
+    if (typeof getFixedMediaRoots !== 'function') return;
+
+    expect(
+      getFixedMediaRoots({
+        userData: 'C:\\Users\\sky\\AppData\\Roaming\\LifeManager',
+      }),
+    ).toEqual([
+      path.resolve('C:\\Users\\sky\\AppData\\Roaming\\LifeManager'),
+    ]);
+  });
+
+  it('trusts media IPC requests only from the main window sender', () => {
+    expect(typeof isTrustedMediaSender).toBe('function');
+    if (typeof isTrustedMediaSender !== 'function') return;
+
+    expect(isTrustedMediaSender(3, 3)).toBe(true);
+    expect(isTrustedMediaSender(4, 3)).toBe(false);
+    expect(isTrustedMediaSender(null, 3)).toBe(false);
+  });
+
+  it('clamps thumbnail sizes and changes cache keys when file metadata changes', () => {
+    expect(typeof clampThumbnailSize).toBe('function');
+    expect(typeof createMediaThumbnailCacheKey).toBe('function');
+    if (typeof clampThumbnailSize !== 'function' || typeof createMediaThumbnailCacheKey !== 'function') return;
+
+    expect(clampThumbnailSize(0)).toBe(64);
+    expect(clampThumbnailSize(9999)).toBe(512);
+
+    const baseKey = createMediaThumbnailCacheKey({
+      filePath: 'D:\\Focus\\bg.png',
+      size: 128,
+      mtimeMs: 100,
+      fileSize: 2048,
+    });
+
+    expect(
+      createMediaThumbnailCacheKey({
+        filePath: 'D:\\Focus\\bg.png',
+        size: 256,
+        mtimeMs: 100,
+        fileSize: 2048,
+      }),
+    ).not.toBe(baseKey);
+
+    expect(
+      createMediaThumbnailCacheKey({
+        filePath: 'D:\\Focus\\bg.png',
+        size: 128,
+        mtimeMs: 100,
+        fileSize: 4096,
+      }),
+    ).not.toBe(baseKey);
+  });
+
+  it('recognizes supported image and audio file paths by media kind', () => {
+    expect(isSupportedMediaFilePath('C:\\Media\\bg.png', 'background')).toBe(true);
+    expect(isSupportedMediaFilePath('C:\\Media\\bg.txt', 'background')).toBe(false);
+    expect(isSupportedMediaFilePath('C:\\Media\\rain.mp3', 'audio')).toBe(true);
+    expect(isSupportedMediaFilePath('C:\\Media\\rain.png', 'audio')).toBe(false);
+  });
+
+  it('collects only supported media files from nested folders', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-files-'));
+    tempDirs.push(tempDir);
+
+    const imageDir = path.join(tempDir, 'images');
+    const nestedDir = path.join(imageDir, 'nested');
+    const audioDir = path.join(tempDir, 'audio');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    fs.mkdirSync(audioDir, { recursive: true });
+
+    fs.writeFileSync(path.join(imageDir, 'bg.png'), 'png');
+    fs.writeFileSync(path.join(nestedDir, 'cover.webp'), 'webp');
+    fs.writeFileSync(path.join(imageDir, 'ignore.txt'), 'txt');
+    fs.writeFileSync(path.join(audioDir, 'rain.mp3'), 'mp3');
+    fs.writeFileSync(path.join(audioDir, 'wind.flac'), 'flac');
+
+    await expect(listMediaFilesRecursive(tempDir, 'background')).resolves.toEqual([
+      path.join(imageDir, 'bg.png'),
+      path.join(nestedDir, 'cover.webp'),
+    ]);
+
+    await expect(listMediaFilesRecursive(tempDir, 'audio')).resolves.toEqual([
+      path.join(audioDir, 'rain.mp3'),
+      path.join(audioDir, 'wind.flac'),
+    ]);
+  });
+});

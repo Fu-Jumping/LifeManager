@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "migrate": "node scripts/migrate-db.cjs",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "npm run test:renderer && npm run test:electron",
+    "test:renderer": "vitest run",
     "test:electron": "vitest run --config vitest.electron.config.ts"
   },
   "dependencies": {

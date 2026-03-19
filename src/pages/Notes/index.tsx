@@ -154,7 +154,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchMode = trimmedSearchQuery.length > 0;
   const activeRelativePath = useMemo(() => getRelativePath(activeFile, rootPath), [activeFile, rootPath]);
-  const workspaceName = useMemo(() => (rootPath ? getBasename(rootPath) : '鏈缃伐浣滃尯'), [rootPath]);
+  const workspaceName = useMemo(() => (rootPath ? getBasename(rootPath) : '未设置工作区'), [rootPath]);
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
@@ -223,7 +223,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (!result.success) {
         setSearchState('error');
         setSearchResults([]);
-        message.error(result.error || '鎼滅储澶辫触');
+        message.error(result.error || '搜索失败');
         return;
       }
 

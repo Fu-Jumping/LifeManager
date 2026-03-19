@@ -53,6 +53,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
+const dispatchDBUpdated = (key: keyof DBData, value: any) => {
+  window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
+};
+
+const dispatchAllDBUpdated = (data: Partial<DBData>) => {
+  (Object.keys(data) as (keyof DBData)[]).forEach((key) => {
+    dispatchDBUpdated(key, (data as any)[key]);
+  });
+};
+
 export const getDB = async (): Promise<DBData> => {
   let data: DBData;
   if (window.electronAPI) {
@@ -105,13 +115,19 @@ export const getDB = async (): Promise<DBData> => {
   if (!data.progressRecords) {
     data.progressRecords = [];
   }
+  if (!data.dailyStats) {
+    data.dailyStats = [];
+  }
+  if (!data.sleepRecords) {
+    data.sleepRecords = [];
+  }
 
   const migratedProjects = migrateTasksToProjectModel(data.tasks || []);
   if (migratedProjects.changed) {
     data = { ...data, tasks: migratedProjects.tasks };
     if (window.electronAPI) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'tasks', value: data.tasks } }));
+      dispatchDBUpdated('tasks', data.tasks);
     }
   }
 
@@ -120,7 +136,7 @@ export const getDB = async (): Promise<DBData> => {
     data = { ...data, tasks: syncedProjects.tasks };
     if (window.electronAPI) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'tasks', value: data.tasks } }));
+      dispatchDBUpdated('tasks', data.tasks);
     }
   }
 
@@ -129,7 +145,7 @@ export const getDB = async (): Promise<DBData> => {
     data = migrated;
     if (window.electronAPI) {
       await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'progressRecords', value: data.progressRecords } }));
+      dispatchDBUpdated('progressRecords', data.progressRecords);
     }
   }
 
@@ -139,7 +155,7 @@ export const getDB = async (): Promise<DBData> => {
       data.settings.general.exportPath = normalizedExportPath;
       if (window.electronAPI) {
         await window.electronAPI.dbUpdate('settings', data.settings);
-        window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings', value: data.settings } }));
+        dispatchDBUpdated('settings', data.settings);
       }
     }
   }
@@ -150,15 +166,16 @@ export const getDB = async (): Promise<DBData> => {
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
   if (window.electronAPI) {
     const result = await window.electronAPI.dbUpdate(key, value);
-    window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
+    dispatchDBUpdated(key, value);
     return result;
   }
-  window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
+  dispatchDBUpdated(key, value);
   return {
     tasks: [],
     habits: [],
     habitRecords: [],
     focusLogs: [],
+    progressRecords: [],
     countdowns: [],
     journals: {},
     dailyStats: [],
@@ -173,14 +190,22 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
   };
 };
 
+export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData> => {
+  if (!window.electronAPI?.dbReplaceAll) {
+    throw new Error('dbReplaceAll is unavailable');
+  }
+
+  const result = await window.electronAPI.dbReplaceAll(snapshot);
+  dispatchAllDBUpdated(result);
+  return result;
+};
+
 export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<DBData> => {
   const keepSettings = opts?.keepSettings !== false;
 
   if (window.electronAPI?.dbClearAll) {
     const result = await window.electronAPI.dbClearAll({ keepSettings });
-    (Object.keys(result) as (keyof DBData)[]).forEach((key) => {
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value: (result as any)[key] } }));
-    });
+    dispatchAllDBUpdated(result);
     return result;
   }
 
@@ -202,9 +227,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
   };
 
-  (Object.keys(empty) as (keyof DBData)[]).forEach((key) => {
-    window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value: (empty as any)[key] } }));
-  });
+  dispatchAllDBUpdated(empty);
 
   return empty;
 };

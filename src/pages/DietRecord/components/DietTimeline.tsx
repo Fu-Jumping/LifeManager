@@ -2,6 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme, Image } from 'antd';
 import { DeleteOutlined, EditOutlined, PayCircleOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
+import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
 import DietEntryModal from './DietEntryModal';
 import { ICON_MAP } from '../../../utils/icons';
@@ -36,6 +37,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
   const { token } = theme.useToken();
   const ENTRY_GAP = 24;
   const CARD_HEIGHT = 200;
+  const authorizedImageUrls = useAuthorizedLocalMediaUrls(records.map((record) => record.image));
 
   const iconStyle = useMemo(() => ({
     background: token.colorBgContainer,
@@ -137,10 +139,10 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
                     styles={{ body: { padding: 0, height: '100%' } }}
                   >
                     <Image
-                      src={record.image}
+                      src={authorizedImageUrls[index] || undefined}
                       alt={record.name}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                      wrapperStyle={{ width: '100%', height: '100%' }}
+                      styles={{ root: { width: '100%', height: '100%' } }}
                     />
                   </Card>
                 ) : (

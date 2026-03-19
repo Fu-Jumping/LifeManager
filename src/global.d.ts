@@ -73,9 +73,11 @@ declare global {
       dbRead: () => Promise<DBData>;
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
+      dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
       getAppVersion?: () => Promise<string>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
+      authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;
       saveImage?: (data: string, fileName: string, defaultPath?: string) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;
       getPathForFile: (file: File) => string;
       // Window controls

@@ -22,7 +22,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['src/test/setup.ts'],
-    exclude: [...configDefaults.exclude, 'electron/notes.test.ts'],
+    exclude: [...configDefaults.exclude, 'electron/**/*.test.ts'],
     testTimeout: 30000,
     hookTimeout: 30000,
   },

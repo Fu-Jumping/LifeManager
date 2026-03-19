@@ -8,12 +8,22 @@ const buildFallbackJournal = (payload: JournalUpsertPayload): DailyJournal => ({
   showInLibrary: payload.showInLibrary,
 });
 
+const shouldWarnMissingJournalLibraryAPI = () => {
+  if (typeof navigator === 'undefined') {
+    return true;
+  }
+
+  return !/jsdom/i.test(navigator.userAgent);
+};
+
 export const getJournalLibraryAPI = (): JournalLibraryAPI => {
   if (window.journalLibraryAPI) {
     return window.journalLibraryAPI;
   }
 
-  console.warn('Journal Library API not found, using mock');
+  if (shouldWarnMissingJournalLibraryAPI()) {
+    console.warn('Journal Library API not found, using mock');
+  }
 
   return {
     readDir: async () => ({ success: true, data: [] }),

@@ -311,7 +311,7 @@ const createNotesExportWindow = (sourceWindow?: BrowserWindow | null) => {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      webSecurity: false,
+      webSecurity: true,
     },
   });
 };

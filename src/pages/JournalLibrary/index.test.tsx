@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryPage from './index';
 
@@ -104,6 +104,12 @@ const treeWithoutToday = [
     ],
   },
 ];
+
+const openMissingTodayPrompt = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
+  await screen.findByText('今天还没有日记', {}, { timeout: 3000 });
+  return screen.getByRole('dialog');
+};
 
 describe('JournalLibraryPage', () => {
   beforeEach(() => {
@@ -348,8 +354,8 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage onNavigate={onNavigate} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
-    fireEvent.click(await screen.findByRole('button', { name: '跳到每日总结' }));
+    const modal = await openMissingTodayPrompt();
+    fireEvent.click(within(modal).getByRole('button', { name: '跳到每日总结' }));
 
     expect(onNavigate).toHaveBeenCalledWith('1');
   });
@@ -394,8 +400,8 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
-    fireEvent.click(await screen.findByRole('button', { name: '直接创建' }));
+    const modal = await openMissingTodayPrompt();
+    fireEvent.click(within(modal).getByRole('button', { name: '直接创建' }));
 
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
@@ -449,8 +455,8 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
-    fireEvent.click(await screen.findByRole('button', { name: '直接创建' }));
+    const modal = await openMissingTodayPrompt();
+    fireEvent.click(within(modal).getByRole('button', { name: '直接创建' }));
 
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledWith({

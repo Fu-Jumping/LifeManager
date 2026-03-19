@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
@@ -214,6 +215,15 @@ describe('NotesPage UI', () => {
     expect(emptyStateQueries.getByRole('button', { name: '导入 Markdown' })).toBeInTheDocument();
   });
 
+  it('shows a readable workspace placeholder when no root directory is configured', () => {
+    hookState.rootPath = '';
+
+    render(<NotesPage />);
+
+    expect(screen.getByText('未设置工作区')).toBeInTheDocument();
+    expect(screen.queryByText('鏈缃伐浣滃尯')).not.toBeInTheDocument();
+  });
+
   it('supports keyboard resizing for the sidebar separator', () => {
     render(<NotesPage />);
 
@@ -261,6 +271,28 @@ describe('NotesPage UI', () => {
 
     expect((window as any).electronAPI.selectMedia).toHaveBeenCalled();
     expect(hookState.setRoot).toHaveBeenCalledWith('D:\\vault\\next-root');
+  });
+
+  it('uses readable Chinese copy when note search fails', async () => {
+    vi.useFakeTimers();
+    searchMock.mockResolvedValue({ success: false, error: '' });
+    const messageErrorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as any);
+
+    render(<NotesPage />);
+
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索笔记' }), {
+      target: { value: 'query' },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(220);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('搜索失败')).toBeInTheDocument();
+    expect(messageErrorSpy).toHaveBeenCalledWith('搜索失败');
   });
 
   it('keeps search accessible when the sidebar starts collapsed', () => {

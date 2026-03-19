@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../types';
 import { getDB, updateDB } from '../../../services/db';
+import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import DietIconPicker from './DietIconPicker';
 import { ICON_MAP } from '../../../utils/icons';
 import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
@@ -46,6 +47,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
   const [loading, setLoading] = useState(false);
   const [isIconPickerVisible, setIsIconPickerVisible] = useState(false);
   const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
+  const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
 
   useEffect(() => {
     if (visible) {
@@ -257,7 +259,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         <Form.Item label="照片">
           {imagePath ? (
             <div style={{ position: 'relative', width: '100%', height: 200, borderRadius: 8, overflow: 'hidden', border: `1px solid ${token.colorBorder}` }}>
-              <img src={imagePath} alt="food" style={{ width: '100%', height: '100%', objectFit: 'contain', background: token.colorBgLayout }} />
+              <img src={authorizedImageUrl} alt="food" style={{ width: '100%', height: '100%', objectFit: 'contain', background: token.colorBgLayout }} />
               <div 
                 style={{ 
                   position: 'absolute', 

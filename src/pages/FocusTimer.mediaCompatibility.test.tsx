@@ -1,0 +1,208 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@testing-library/jest-dom';
+
+import FocusTimer from './FocusTimer';
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+const renderFocusTimer = () => render(
+  <AntdApp>
+    <FocusTimer />
+  </AntdApp>,
+);
+
+describe('FocusTimer local media compatibility', () => {
+  beforeEach(() => {
+    localStorage.clear();
+
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => void 0);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => void 0);
+
+    (window as any).__test_db__ = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => (window as any).__test_db__),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        (window as any).__test_db__[key] = value;
+        return (window as any).__test_db__;
+      }),
+      authorizeMediaPaths: vi.fn(async () => []),
+      selectMedia: vi.fn(async () => ({
+        canceled: true,
+        filePaths: [],
+        baseDir: null,
+      })),
+    };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('authorizes legacy stored custom background and noise paths before reuse', async () => {
+    localStorage.setItem(
+      'customBackgrounds',
+      JSON.stringify([
+        { id: 'bg-legacy', name: 'Legacy BG', path: 'file:///D:/Focus/bg.png', isCustom: true },
+      ]),
+    );
+    localStorage.setItem(
+      'customNoises',
+      JSON.stringify([
+        { id: 'noise-legacy', name: 'Legacy Noise', path: 'lifemanager-file:///E:/Audio/rain.mp3', isCustom: true },
+      ]),
+    );
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        lastBgId: 'bg-legacy',
+        lastAudioId: 'noise-legacy',
+      }),
+    );
+
+    renderFocusTimer();
+
+    await waitFor(() => {
+      expect((window as any).electronAPI.authorizeMediaPaths).toHaveBeenCalledWith([
+        'D:/Focus/bg.png',
+        'E:/Audio/rain.mp3',
+      ]);
+    });
+  });
+
+  it('imports a new background, shows its thumbnail, and applies the canonical full background url when selected', async () => {
+    const selectMedia = (window as any).electronAPI.selectMedia as ReturnType<typeof vi.fn>;
+    selectMedia.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['D:\\Focus\\bg.png'],
+      baseDir: null,
+    });
+
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByText('导入文件'));
+    });
+
+    await waitFor(() => {
+      expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
+    });
+
+    const thumbnail = await screen.findByRole('img', { name: 'bg.png' });
+    expect(thumbnail).toHaveAttribute('src', 'lifemanager-file://D/Focus/bg.png?thumb=1&size=128');
+
+    act(() => {
+      fireEvent.click(screen.getByTitle('bg.png'));
+    });
+
+    await waitFor(() => {
+      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
+        (element as HTMLDivElement).style.backgroundImage.includes('lifemanager-file://D/Focus/bg.png'),
+      );
+      expect(backgroundLayers.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('shows a readable duplicate reason when re-importing an existing custom background', async () => {
+    localStorage.setItem(
+      'customBackgrounds',
+      JSON.stringify([
+        { id: 'bg-existing', name: 'bg.png', path: 'file:///D:/Focus/bg.png', isCustom: true },
+      ]),
+    );
+
+    const selectMedia = (window as any).electronAPI.selectMedia as ReturnType<typeof vi.fn>;
+    selectMedia.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['D:\\Focus\\bg.png'],
+      baseDir: null,
+    });
+
+    renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+    });
+
+    await screen.findByRole('img', { name: 'bg.png' });
+
+    act(() => {
+      fireEvent.click(screen.getByText('导入文件'));
+    });
+
+    await waitFor(() => {
+      expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
+    });
+
+    expect(await screen.findByText('已在素材库中')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('customBackgrounds') ?? '[]')).toHaveLength(1);
+  });
+
+  it('imports a new background audio item and feeds the canonical url into the audio playback element', async () => {
+    const selectMedia = (window as any).electronAPI.selectMedia as ReturnType<typeof vi.fn>;
+    selectMedia.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['E:\\Audio\\rain.mp3'],
+      baseDir: null,
+    });
+
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /sound/i }));
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByText('导入文件'));
+    });
+
+    await waitFor(() => {
+      expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio', mode: 'files' }));
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByText('rain.mp3'));
+    });
+
+    await waitFor(() => {
+      expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    });
+
+    const audio = container.querySelector('audio') as HTMLAudioElement | null;
+    expect(audio).toBeTruthy();
+    expect(audio?.src).toContain('lifemanager-file://E/Audio/rain.mp3');
+  });
+});
