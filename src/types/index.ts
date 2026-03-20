@@ -295,6 +295,14 @@ export interface AppSettings {
       evening?: string;
     };
   };
+  companion: {
+    useCustomName: boolean;
+    customName?: string;
+    tone: 'gentle' | 'calm' | 'light';
+    nameUsage: 'balanced' | 'always' | 'minimal';
+    lateNightCare: boolean;
+    focusCare: boolean;
+  };
   schedule: {
     startHour: number;
     endHour: number;

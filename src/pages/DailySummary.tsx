@@ -674,7 +674,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
 
   const getGreeting = () => {
     const settings = data?.settings;
-    const { greeting, icon } = getGreetingMessage(settings?.general.username, settings);
+    const { greeting, icon } = getGreetingMessage(settings?.general.username, settings, {
+      plannedCount: displayRegularTasks.length,
+      focusMinutes: totalFocusTime,
+    });
     return (
         <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ fontSize: 32 }}>{icon}</span>

@@ -10,11 +10,14 @@ const DEFAULT_SETTINGS: AppSettings = {
     username: 'User',
     theme: 'auto',
     signature: 'To be a better self',
-    greetings: {
-      morning: '早上好，开启元气满满的一天',
-      afternoon: '下午好，继续加油',
-      evening: '晚上好，享受静谧时光',
-    },
+  },
+  companion: {
+    useCustomName: false,
+    customName: '',
+    tone: 'gentle',
+    nameUsage: 'balanced',
+    lateNightCare: true,
+    focusCare: true,
   },
   schedule: {
     startHour: 7,
@@ -60,10 +63,10 @@ const mergeSettings = (settings?: Partial<AppSettings>): AppSettings => ({
   general: {
     ...DEFAULT_SETTINGS.general,
     ...settings?.general,
-    greetings: {
-      ...DEFAULT_SETTINGS.general.greetings,
-      ...settings?.general?.greetings,
-    },
+  },
+  companion: {
+    ...DEFAULT_SETTINGS.companion,
+    ...settings?.companion,
   },
   schedule: {
     ...DEFAULT_SETTINGS.schedule,

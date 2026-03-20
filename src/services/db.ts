@@ -11,11 +11,14 @@ const DEFAULT_SETTINGS: AppSettings = {
     username: 'User',
     theme: 'auto',
     signature: 'To be a better self',
-    greetings: {
-      morning: '早上好，开启元气满满的一天',
-      afternoon: '下午好，继续加油',
-      evening: '晚上好，享受静谧时光',
-    },
+  },
+  companion: {
+    useCustomName: false,
+    customName: '',
+    tone: 'gentle',
+    nameUsage: 'balanced',
+    lateNightCare: true,
+    focusCare: true,
   },
   schedule: {
     startHour: 7,
@@ -98,6 +101,7 @@ export const getDB = async (): Promise<DBData> => {
         ...DEFAULT_SETTINGS,
         ...data.settings,
         general: { ...DEFAULT_SETTINGS.general, ...data.settings.general },
+        companion: { ...DEFAULT_SETTINGS.companion, ...data.settings.companion },
         schedule: { ...DEFAULT_SETTINGS.schedule, ...data.settings.schedule },
         focus: { ...DEFAULT_SETTINGS.focus, ...data.settings.focus },
         notifications: { ...DEFAULT_SETTINGS.notifications, ...data.settings.notifications },

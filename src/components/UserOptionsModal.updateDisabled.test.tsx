@@ -6,6 +6,14 @@ import UserOptionsModal from './UserOptionsModal';
 vi.mock('../services/db', () => {
   const settings = {
     general: { username: 'User', theme: 'light', signature: 'sig', greetings: {} },
+    companion: {
+      useCustomName: false,
+      customName: '',
+      tone: 'gentle',
+      nameUsage: 'balanced',
+      lateNightCare: true,
+      focusCare: true,
+    },
     schedule: {
       startHour: 7,
       endHour: 23,
@@ -40,5 +48,16 @@ describe('UserOptionsModal 更新模块隐藏', () => {
     await screen.findByText('LifeManager');
     expect(screen.queryByText('软件更新')).toBeNull();
   });
-});
 
+  it('shows the companion tab and hides direct custom greeting inputs', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="companion" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByRole('tab', { name: /陪伴与欢迎/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText('自定义问候语')).toBeNull();
+    expect(screen.queryByPlaceholderText(/开启元气满满的一天/)).toBeNull();
+  });
+});
