@@ -446,7 +446,7 @@ const AppInner: React.FC = () => {
   return (
       <>
         {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
-        <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden', opacity: showSplash ? 0 : 1, transition: 'opacity 0.5s' }}>
+        <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden' }}>
         <UpdateNotification />
           <Sider
             collapsible
