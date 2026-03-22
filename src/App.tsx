@@ -366,6 +366,26 @@ const AppInner: React.FC = () => {
     }
   }, [messageApi]);
 
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    if (!api?.onOpenPage) return;
+
+    const cleanup = api.onOpenPage((page) => {
+      if (page === 'daily-summary') {
+        setCurrentKey('1');
+        return;
+      }
+
+      if (page === 'focus-timer') {
+        setCurrentKey('3');
+      }
+    });
+
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, []);
+
   const handleCollapse = (value: boolean) => {
       setCollapsed(value);
       localStorage.setItem('sidebarCollapsed', String(value));

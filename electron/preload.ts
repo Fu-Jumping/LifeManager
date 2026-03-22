@@ -15,6 +15,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),
   close: () => ipcRenderer.send('window-control:close'),
+  syncFocusReminderState: (payload: {
+    enabled: boolean;
+    intervalMinutes: number;
+    isRunning: boolean;
+    startedAtMs: number | null;
+    elapsedMs: number;
+    pageVisible: boolean;
+  }) => ipcRenderer.send('lifemanager:focus-reminder-sync', payload),
   onMaximizedChange: (callback: (isMaximized: boolean) => void) => {
     const listener = (_event: unknown, isMaximized: boolean) => callback(isMaximized);
     ipcRenderer.on('window-maximized-state', listener);
@@ -24,6 +32,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event: unknown, payload: { factor: number; percent: number }) => callback(payload);
     ipcRenderer.on('lifemanager:zoom-changed', listener);
     return () => ipcRenderer.removeListener('lifemanager:zoom-changed', listener);
+  },
+  onOpenPage: (callback: (page: 'daily-summary' | 'focus-timer') => void) => {
+    const listener = (_event: unknown, page: 'daily-summary' | 'focus-timer') => callback(page);
+    ipcRenderer.on('lifemanager:open-page', listener);
+    return () => ipcRenderer.removeListener('lifemanager:open-page', listener);
   },
   // Auto Updater
   checkForUpdates: () => ipcRenderer.invoke('update:check'),

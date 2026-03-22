@@ -84,8 +84,17 @@ declare global {
       minimize: () => void;
       toggleMaximize: () => void;
       close: () => void;
+      syncFocusReminderState?: (payload: {
+        enabled: boolean;
+        intervalMinutes: number;
+        isRunning: boolean;
+        startedAtMs: number | null;
+        elapsedMs: number;
+        pageVisible: boolean;
+      }) => void;
       onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
       onZoomChanged?: (callback: (payload: { factor: number; percent: number }) => void) => (() => void) | void;
+      onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
       // Auto Update
       checkForUpdates: () => Promise<any>;
       quitAndInstall: () => Promise<void>;

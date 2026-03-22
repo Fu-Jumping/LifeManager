@@ -1245,24 +1245,38 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     });
   };
 
-  const lastBreakReminderAtSecondsRef = useRef<number | null>(null);
+  const syncFocusReminderState = React.useCallback(() => {
+    window.electronAPI?.syncFocusReminderState?.({
+      enabled: appSettings?.notifications?.focusReminder?.enabled ?? true,
+      intervalMinutes: appSettings?.notifications?.focusReminder?.interval ?? 120,
+      isRunning: hasStarted && isActive,
+      startedAtMs: hasStarted && isActive ? runningSinceMsRef.current : null,
+      elapsedMs: elapsedMsRef.current,
+      pageVisible: !document.hidden,
+    });
+  }, [
+    appSettings?.notifications?.focusReminder?.enabled,
+    appSettings?.notifications?.focusReminder?.interval,
+    hasStarted,
+    isActive,
+  ]);
+
   useEffect(() => {
-    const enabled = appSettings?.notifications?.focusReminder?.enabled ?? true;
-    const intervalMin = appSettings?.notifications?.focusReminder?.interval ?? 120;
-    if (!hasStarted || !isActive || !enabled) return;
-    if (!intervalMin || intervalMin <= 0) return;
+    syncFocusReminderState();
+  }, [syncFocusReminderState]);
 
-    const elapsedSeconds = mode === 'stopwatch' ? time : Math.max(0, initialTime - time);
-    if (elapsedSeconds <= 0) return;
-
-    const threshold = intervalMin * 60;
-    if (elapsedSeconds % threshold !== 0) return;
-
-    if (lastBreakReminderAtSecondsRef.current === elapsedSeconds) return;
-    lastBreakReminderAtSecondsRef.current = elapsedSeconds;
-    playSfx('break');
-    messageApi.info('专注一段时间了，休息一下吧');
-  }, [appSettings?.notifications?.focusReminder?.enabled, appSettings?.notifications?.focusReminder?.interval, hasStarted, initialTime, isActive, messageApi, mode, time, volume]);
+  useEffect(() => {
+    return () => {
+      window.electronAPI?.syncFocusReminderState?.({
+        enabled: appSettings?.notifications?.focusReminder?.enabled ?? true,
+        intervalMinutes: appSettings?.notifications?.focusReminder?.interval ?? 120,
+        isRunning: false,
+        startedAtMs: null,
+        elapsedMs: 0,
+        pageVisible: !document.hidden,
+      });
+    };
+  }, [appSettings?.notifications?.focusReminder?.enabled, appSettings?.notifications?.focusReminder?.interval]);
 
   useEffect(() => {
     const handler = () => {

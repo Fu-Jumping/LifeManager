@@ -333,6 +333,7 @@ export interface AppSettings {
   interface: {
     showSplashScreen: boolean;
     buttonSfxEnabled?: boolean;
+    closeAction: 'ask' | 'quit' | 'tray';
   };
   diet: {
     dailyWaterGoal: number;

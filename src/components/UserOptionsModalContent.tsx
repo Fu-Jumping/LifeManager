@@ -97,6 +97,7 @@ const FALLBACK_SETTINGS: AppSettings = {
     interface: {
         showSplashScreen: true,
         buttonSfxEnabled: true,
+        closeAction: 'ask',
     },
     diet: {
         dailyWaterGoal: 2000,
@@ -219,6 +220,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     notifyFocusReminderInterval: currentSettings.notifications.focusReminder.interval,
                     showSplashScreen: currentSettings.interface.showSplashScreen,
                     buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
+                    closeAction: currentSettings.interface.closeAction ?? 'ask',
                 });
             }
         } catch (error) {
@@ -287,6 +289,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 ...base.interface,
                 showSplashScreen: values.showSplashScreen ?? base.interface.showSplashScreen,
                 buttonSfxEnabled: values.buttonSfxEnabled ?? base.interface.buttonSfxEnabled ?? true,
+                closeAction: values.closeAction ?? base.interface.closeAction ?? 'ask',
             },
             diet: {
                 ...base.diet,
@@ -632,6 +635,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         <Form.Item name="showSplashScreen" label="显示开屏动画" valuePropName="checked">
                             <Switch checkedChildren="开启" unCheckedChildren="关闭" />
                         </Form.Item>
+                        <Form.Item name="closeAction" label="关闭窗口时">
+                            <Select>
+                                <Option value="ask">每次询问</Option>
+                                <Option value="quit">直接退出</Option>
+                                <Option value="tray">隐藏到系统托盘</Option>
+                            </Select>
+                        </Form.Item>
                     </Form>
                 </div>
             ),
@@ -970,7 +980,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 activeKey={activeTab}
                 onChange={setActiveTab}
                 items={items}
-                tabPlacement="left"
+                tabPlacement="start"
                 className="user-options-tabs"
                 style={{ height: '100%', flex: 1, minWidth: 0 }}
                 tabBarStyle={{ margin: 0, padding: '18px 0', minWidth: 180 }}

@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   interface: {
     showSplashScreen: true,
     buttonSfxEnabled: true,
+    closeAction: 'ask',
   },
   diet: {
     dailyWaterGoal: 2000,

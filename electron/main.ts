@@ -3,7 +3,7 @@ import { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } from 'elec
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { setupDB } from './db';
+import { getMainDB, setupDB } from './db';
 import { setupJournalLibraryHandlers } from './journalLibrary';
 import { setupNotesHandlers } from './notes';
 import { UPDATES_ENABLED } from './features';
@@ -25,6 +25,8 @@ import {
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
 import { saveImageToDefaultPath, writeBase64ImageFile } from './saveImage';
+import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
+import { createTrayManager, type CloseAction } from './trayManager';
 
 const store = new Store();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -36,7 +38,15 @@ if (UPDATES_ENABLED) {
 
 let windowIpcRegistered = false;
 let mainWindow: BrowserWindow | null = null;
+let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
+let trayManager: ReturnType<typeof createTrayManager> | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
+
+const getAppIconPath = () => (
+  app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.ico')
+    : path.join(__dirname, '..', 'build', 'icon.ico')
+);
 
 const createJpegThumbnailBuffer = async (filePath: string, thumbSize: number) => {
   if ((process.platform === 'win32' || process.platform === 'darwin') && typeof nativeImage.createThumbnailFromPath === 'function') {
@@ -107,9 +117,7 @@ function registerWindowIpc () {
 }
 
 function createWindow () {
-  const icon = app.isPackaged
-    ? path.join(process.resourcesPath, 'icon.ico')
-    : path.join(__dirname, '..', 'build', 'icon.ico');
+  const icon = getAppIconPath();
 
   // Disable security warnings in development (optional, to reduce noise)
   if (process.env.NODE_ENV === 'development') {
@@ -228,12 +236,80 @@ function createWindow () {
     }
   });
 
+  trayManager?.attachWindow(win);
+  win.on('close', (event) => {
+    void trayManager?.handleWindowClose(event, win);
+  });
+
   mainWindow = win;
   return win;
 }
 
 app.whenReady().then(async () => {
   await setupDB();
+  app.setAppUserModelId('com.lifemanager.app');
+
+  const restoreMainWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    if (!mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+    mainWindow.focus();
+  };
+
+  notificationManager = createNotificationManager({
+    getSettings: () => getMainDB().data.settings,
+    restoreMainWindow,
+    openPage: (page) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.webContents.send('lifemanager:open-page', page);
+    },
+  });
+  notificationManager.startDailySummaryScheduler();
+
+  trayManager = createTrayManager({
+    getCloseAction: () => getMainDB().data.settings.interface.closeAction ?? 'ask',
+    saveCloseAction: async (action: Exclude<CloseAction, 'ask'>) => {
+      const db = getMainDB();
+      db.data.settings = {
+        ...db.data.settings,
+        interface: {
+          ...db.data.settings.interface,
+          closeAction: action,
+        },
+      };
+      await db.write();
+    },
+    confirmCloseAction: async () => {
+      const result = await dialog.showMessageBox(mainWindow ?? undefined, {
+        type: 'question',
+        buttons: ['退出程序', '隐藏到系统托盘并继续提醒'],
+        defaultId: 1,
+        cancelId: 1,
+        title: '关闭 LifeManager',
+        message: '关闭窗口后，你希望 LifeManager 如何处理？',
+        detail: '选择“隐藏到系统托盘并继续提醒”后，应用会继续在后台运行，并保留系统提醒。',
+        checkboxLabel: '记住我的选择，可在用户选项中修改',
+        noLink: true,
+      });
+
+      if (result.response !== 0 && result.response !== 1) {
+        return null;
+      }
+
+      return {
+        action: result.response === 0 ? 'quit' : 'tray',
+        remember: result.checkboxChecked,
+      };
+    },
+    quitApp: () => app.quit(),
+    restoreMainWindow,
+    iconPath: getAppIconPath(),
+  });
+
   setupJournalLibraryHandlers();
   setupNotesHandlers();
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
@@ -355,6 +431,10 @@ app.whenReady().then(async () => {
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
     autoUpdater.quitAndInstall();
     return { ok: true };
+  });
+
+  ipcMain.on('lifemanager:focus-reminder-sync', (_event, payload: FocusReminderStatePayload) => {
+    notificationManager?.syncFocusReminderState(payload);
   });
 
   protocol.handle('lifemanager-file', async (request) => {
@@ -546,4 +626,12 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('before-quit', () => {
+  trayManager?.markQuitting();
+  notificationManager?.dispose();
+  notificationManager = null;
+  trayManager?.dispose();
+  trayManager = null;
 });
