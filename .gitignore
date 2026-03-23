@@ -45,7 +45,4 @@ Thumbs.db
 
 # Markdown files
 *.md
-!README.md
-!docs/aphorism.md
-!docs/WeeklyCalendarDesign.md
-!docs/WeeklyCalendar_Phase2.md
+!/README.md
