@@ -22,6 +22,7 @@ import type { ThemeMode } from '../context/ThemeContext';
 import MarkdownEditor from './MarkdownEditor';
 import appIconUrl from '../assets/logo.ico';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 
 const { Title, Text } = Typography;
 
@@ -70,11 +71,17 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme); // Simplistic check, ideally pass isDarkMode
   const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
   const quote = useDailyQuote();
+  const activeFocusLogs = React.useMemo(() => focusLogs.filter(isActiveFocusLog), [focusLogs]);
+  const activeHabits = React.useMemo(() => habits.filter(isActiveHabit), [habits]);
+  const activeHabitRecords = React.useMemo(
+    () => habitRecords.filter((record) => !record.deletedAt),
+    [habitRecords],
+  );
 
   // Process Focus Data for Timeline Chart
   const timelineData = React.useMemo(() => {
       const data = Array(24).fill(0).map((_, i) => ({ hour: i, value: 0 }));
-      focusLogs.forEach(log => {
+      activeFocusLogs.forEach(log => {
           const [sh, sm] = log.startTime.split(':').map(Number);
           const [eh, em] = log.endTime.split(':').map(Number);
           const start = sh * 60 + sm;
@@ -96,19 +103,19 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           }
       });
       return data;
-  }, [focusLogs]);
+  }, [activeFocusLogs]);
 
   // Process Focus Data for Pie Chart
   const pieData = React.useMemo(() => {
     const map = new Map<string, number>();
-    focusLogs.forEach(log => {
+    activeFocusLogs.forEach(log => {
       const tag = log.tag || '无标签';
       map.set(tag, (map.get(tag) || 0) + log.duration);
     });
     return Array.from(map.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
-  }, [focusLogs]);
+  }, [activeFocusLogs]);
 
   const regularTasks = tasks.filter((task) => !isProjectTask(task));
   const progressTasks = getDailyProjectCollections(tasks, date);
@@ -354,8 +361,8 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               专注记录
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {focusLogs.length > 0 ? (
-                focusLogs.slice(0, 8).map((item, index) => (
+              {activeFocusLogs.length > 0 ? (
+                activeFocusLogs.slice(0, 8).map((item, index) => (
                   <div key={index} style={{ 
                     display: 'flex', 
                     justifyContent: 'space-between', 
@@ -383,9 +390,9 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               ) : (
                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无记录</Text>
               )}
-              {focusLogs.length > 8 && (
+              {activeFocusLogs.length > 8 && (
                 <div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
-                  ... 还有 {focusLogs.length - 8} 条记录
+                  ... 还有 {activeFocusLogs.length - 8} 条记录
                 </div>
               )}
             </div>
@@ -398,13 +405,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               习惯打卡
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {habits.map(habit => {
-                 const record = habitRecords.find(r => r.habitId === habit.id && r.date === date);
+              {activeHabits.map(habit => {
+                 const record = findActiveHabitRecord(activeHabitRecords, habit.id, date);
                  const current = record?.value || 0;
                  const isCompleted = record?.completed || false;
-                 
-                 if (habit.archived) return null;
-                 
+
                  // Check if due (Simplified logic same as original)
                  const isDue = (() => {
                       const { type, days, interval } = habit.frequency;

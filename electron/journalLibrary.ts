@@ -24,6 +24,7 @@ type DailyJournal = {
   lifeLog: string;
   tomorrowPlan: string;
   showInLibrary?: boolean;
+  updatedAt?: string;
 };
 
 type JournalMap = Record<string, DailyJournal>;
@@ -324,6 +325,7 @@ export const setupJournalLibraryHandlers = () => {
       const date = getJournalDateFromPath(filePath, root);
       const db = getMainDB();
       const previous = db.data.journals?.[date];
+      const nowIso = new Date().toISOString();
       db.data.journals = {
         ...db.data.journals,
         [date]: {
@@ -331,6 +333,7 @@ export const setupJournalLibraryHandlers = () => {
           lifeLog: content,
           tomorrowPlan: previous?.tomorrowPlan || '',
           showInLibrary: previous?.showInLibrary,
+          updatedAt: nowIso,
         },
       };
       await db.write();
@@ -353,6 +356,7 @@ export const setupJournalLibraryHandlers = () => {
       const db = getMainDB();
       const previous = db.data.journals?.[date];
       const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
+      const nowIso = new Date().toISOString();
       db.data.journals = {
         ...db.data.journals,
         [date]: {
@@ -360,6 +364,7 @@ export const setupJournalLibraryHandlers = () => {
           lifeLog: payload.lifeLog,
           tomorrowPlan: payload.tomorrowPlan ?? previous?.tomorrowPlan ?? '',
           showInLibrary,
+          updatedAt: nowIso,
         },
       };
       await db.write();

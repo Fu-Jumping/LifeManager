@@ -3,8 +3,10 @@ import { Layout, Tabs, Button, List, Card, Progress, Tag, Space, Typography, Too
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined, EditOutlined, DeleteOutlined, BarChartOutlined, FireOutlined, CalendarOutlined, ThunderboltOutlined, ReloadOutlined, UnorderedListOutlined, PlayCircleFilled } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { archiveHabit, saveHabit, upsertHabitRecord } from '../commands/habits';
 import type { DBData, Habit, HabitRecord } from '../types';
+import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import CustomLoading from '../components/CustomLoading';
 
@@ -29,6 +31,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     // Stats Drawer
     const [statsVisible, setStatsVisible] = useState(false);
     const [selectedStatsHabit, setSelectedStatsHabit] = useState<Habit | null>(null);
+    const visibleHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
 
     // Fetch data
     const fetchData = async () => {
@@ -69,7 +72,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     // Helpers
     const isHabitDue = (habit: Habit, date: Dayjs) => {
         if (!habit || !habit.frequency) return false;
-        if (habit.archived) return false;
+        if (!isActiveHabit(habit)) return false;
         
         const { type, days, interval } = habit.frequency;
         
@@ -101,7 +104,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
 
     const getRecord = (habitId: string, date: Dayjs) => {
         const dateStr = date.format('YYYY-MM-DD');
-        return records.find(r => r.habitId === habitId && r.date === dateStr);
+        return findActiveHabitRecord(records, habitId, dateStr);
     };
 
     const calculateStreak = (habitId: string) => {
@@ -118,7 +121,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
         }
         
         while (true) {
-            const habit = habits.find(h => h.id === habitId);
+            const habit = visibleHabits.find(h => h.id === habitId);
             if (!habit) break;
             
             if (isHabitDue(habit, current)) {
@@ -148,59 +151,48 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     const handleCheckIn = async (habit: Habit, value?: number) => {
         const dateStr = selectedDate.format('YYYY-MM-DD');
         const existingRecord = getRecord(habit.id, selectedDate);
-        
-        let newRecord: HabitRecord;
-        
-        if (existingRecord) {
-            // Update
-            const newValue = value !== undefined ? value : (existingRecord.completed ? 0 : habit.goal);
-            const completed = newValue >= habit.goal;
-            
-            newRecord = {
-                ...existingRecord,
-                value: newValue,
-                completed
-            };
-            
-            const newRecords = records.map(r => r.id === existingRecord.id ? newRecord : r);
-            setRecords(newRecords);
-            await updateDB('habitRecords', newRecords);
-        } else {
-            // Create
-            const newValue = value !== undefined ? value : habit.goal;
-            const completed = newValue >= habit.goal;
-            
-            newRecord = {
-                id: uuidv4(),
-                habitId: habit.id,
-                date: dateStr,
-                value: newValue,
-                completed
-            };
-            
-            const newRecords = [...records, newRecord];
-            setRecords(newRecords);
-            await updateDB('habitRecords', newRecords);
-        }
+        const newValue = value !== undefined ? value : (existingRecord?.completed ? 0 : habit.goal);
+        const result = await upsertHabitRecord({
+            id: existingRecord?.id,
+            habitId: habit.id,
+            date: dateStr,
+            value: newValue,
+        });
+        setRecords(result.records);
     };
     
     const handleDeleteHabit = async (id: string) => {
-        const newHabits = habits.filter(h => h.id !== id);
-        setHabits(newHabits);
-        await updateDB('habits', newHabits);
-        // Also clean up records? Maybe keep them for history.
+        const result = await archiveHabit(id);
+        if (result.habits) {
+            setHabits(result.habits);
+        }
         message.success('习惯已删除');
     };
     
     const handleSaveHabit = async (habitData: any) => {
-        let newHabits;
-        if (habitData.id) {
-            newHabits = habits.map(h => h.id === habitData.id ? { ...h, ...habitData } : h);
-        } else {
-            newHabits = [...habits, { ...habitData, id: uuidv4(), createdAt: new Date().toISOString(), archived: false }];
-        }
-        setHabits(newHabits);
-        await updateDB('habits', newHabits);
+        const nowIso = new Date().toISOString();
+        const existingHabit = habitData.id
+            ? habits.find((habit) => habit.id === habitData.id)
+            : undefined;
+
+        const nextHabit: Habit = existingHabit
+            ? {
+                ...existingHabit,
+                ...habitData,
+                updatedAt: nowIso,
+                deletedAt: existingHabit.deletedAt ?? null,
+            }
+            : {
+                ...habitData,
+                id: uuidv4(),
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                deletedAt: null,
+                archived: false,
+            };
+
+        const result = await saveHabit(nextHabit, nowIso);
+        setHabits(result.habits);
         setIsFormVisible(false);
         setEditingHabit(null);
         message.success('保存成功');
@@ -208,7 +200,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
 
     // Render Components
     const renderDashboard = () => {
-        const todaysHabits = habits.filter(h => isHabitDue(h, selectedDate));
+        const todaysHabits = visibleHabits.filter(h => isHabitDue(h, selectedDate));
         
         // Group by time of day
         const grouped = {
@@ -338,7 +330,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
         return (
             <div style={{ maxWidth: 800, margin: '0 auto' }}>
                 <List
-                    dataSource={habits}
+                    dataSource={visibleHabits}
                     renderItem={habit => (
                         <List.Item
                             actions={[
@@ -369,7 +361,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     const renderStatsDrawer = () => {
         if (!selectedStatsHabit) return null;
         
-        const habitRecords = records.filter(r => r.habitId === selectedStatsHabit.id);
+        const habitRecords = records.filter(
+            (record) => record.habitId === selectedStatsHabit.id && isActiveHabitRecord(record),
+        );
         
         return (
             <Drawer

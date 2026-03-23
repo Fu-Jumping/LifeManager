@@ -2,105 +2,52 @@ import { app, ipcMain } from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
-import type { AppSettings, DBData, Task } from '../src/types';
+import type { DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
+import {
+  DEFAULT_SETTINGS,
+  applyUserSettingsPathMetadata,
+  mergeSettings,
+} from '../src/shared/settings';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
-
-const DEFAULT_SETTINGS: AppSettings = {
-  general: {
-    username: 'User',
-    theme: 'auto',
-    signature: 'To be a better self',
-  },
-  companion: {
-    useCustomName: false,
-    customName: '',
-    tone: 'gentle',
-    nameUsage: 'balanced',
-    lateNightCare: true,
-    focusCare: true,
-  },
-  schedule: {
-    startHour: 7,
-    endHour: 23,
-    startOfWeek: 1,
-    dayStartHour: 0,
-    timeFormat: '24h',
-    dateFormat: 'YYYY-MM-DD',
-    dateSeparator: '-',
-  },
-  focus: {
-    defaultDuration: 25,
-    allowManualEntry: true,
-    sounds: {
-      enabled: true,
-      volume: 50,
-    },
-  },
-  notifications: {
-    dailySummary: {
-      enabled: true,
-      time: '21:00',
-    },
-    focusReminder: {
-      enabled: true,
-      interval: 120,
-    },
-  },
-  interface: {
-    showSplashScreen: true,
-    buttonSfxEnabled: true,
-    closeAction: 'ask',
-  },
-  diet: {
-    dailyWaterGoal: 2000,
-  },
-};
 
 const cloneDBData = (data: DBData): DBData => JSON.parse(JSON.stringify(data));
 
-const mergeSettings = (settings?: Partial<AppSettings>): AppSettings => ({
-  ...DEFAULT_SETTINGS,
-  ...settings,
-  general: {
-    ...DEFAULT_SETTINGS.general,
-    ...settings?.general,
-  },
-  companion: {
-    ...DEFAULT_SETTINGS.companion,
-    ...settings?.companion,
-  },
-  schedule: {
-    ...DEFAULT_SETTINGS.schedule,
-    ...settings?.schedule,
-  },
-  focus: {
-    ...DEFAULT_SETTINGS.focus,
-    ...settings?.focus,
-    sounds: {
-      ...DEFAULT_SETTINGS.focus.sounds,
-      ...settings?.focus?.sounds,
-    },
-  },
-  notifications: {
-    ...DEFAULT_SETTINGS.notifications,
-    ...settings?.notifications,
-    dailySummary: {
-      ...DEFAULT_SETTINGS.notifications.dailySummary,
-      ...settings?.notifications?.dailySummary,
-    },
-    focusReminder: {
-      ...DEFAULT_SETTINGS.notifications.focusReminder,
-      ...settings?.notifications?.focusReminder,
-    },
-  },
-  interface: {
-    ...DEFAULT_SETTINGS.interface,
-    ...settings?.interface,
-  },
-  diet: {
-    ...DEFAULT_SETTINGS.diet,
-    ...settings?.diet,
-  },
+const withDeletedAt = <T extends { deletedAt?: string | null }>(value: T): T & { deletedAt: string | null } => ({
+  ...value,
+  deletedAt: value.deletedAt ?? null,
+});
+
+const normalizeHabit = (habit: Habit, fallbackIso: string): Habit => {
+  const createdAt = habit.createdAt || fallbackIso;
+  return withDeletedAt({
+    ...habit,
+    archived: habit.archived ?? false,
+    createdAt,
+    updatedAt: habit.updatedAt || createdAt,
+  });
+};
+
+const normalizeHabitRecord = (record: HabitRecord, fallbackIso: string): HabitRecord => {
+  const createdAt = record.createdAt || record.updatedAt || fallbackIso;
+  return withDeletedAt({
+    ...record,
+    createdAt,
+    updatedAt: record.updatedAt || createdAt,
+  });
+};
+
+const normalizeFocusLog = (log: FocusLog, fallbackIso: string): FocusLog => {
+  const createdAt = log.createdAt || log.updatedAt || fallbackIso;
+  return withDeletedAt({
+    ...log,
+    createdAt,
+    updatedAt: log.updatedAt || createdAt,
+  });
+};
+
+const normalizeJournal = (journal: DailyJournal, fallbackIso: string): DailyJournal => ({
+  ...journal,
+  updatedAt: journal.updatedAt || fallbackIso,
 });
 
 const createStarterHabits = (createdAt = new Date().toISOString()): DBData['habits'] => [
@@ -116,6 +63,8 @@ const createStarterHabits = (createdAt = new Date().toISOString()): DBData['habi
     color: '#f59e0b',
     archived: false,
     createdAt,
+    updatedAt: createdAt,
+    deletedAt: null,
   },
   {
     id: '2',
@@ -129,6 +78,8 @@ const createStarterHabits = (createdAt = new Date().toISOString()): DBData['habi
     color: '#10b981',
     archived: false,
     createdAt,
+    updatedAt: createdAt,
+    deletedAt: null,
   },
   {
     id: '3',
@@ -142,6 +93,8 @@ const createStarterHabits = (createdAt = new Date().toISOString()): DBData['habi
     color: '#3b82f6',
     archived: false,
     createdAt,
+    updatedAt: createdAt,
+    deletedAt: null,
   },
 ];
 
@@ -218,16 +171,28 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
 
   const migratedTasks = applyTaskMigrations(Array.isArray(snapshot.tasks) ? (snapshot.tasks as Task[]) : []);
 
+  const metadataFallbackIso = new Date().toISOString();
+
   return {
     ...createEmptyData(),
     ...snapshot,
     tasks: migratedTasks.tasks as DBData['tasks'],
-    habits: Array.isArray(snapshot.habits) ? snapshot.habits : [],
-    habitRecords: Array.isArray(snapshot.habitRecords) ? snapshot.habitRecords : [],
-    focusLogs: Array.isArray(snapshot.focusLogs) ? snapshot.focusLogs : [],
+    habits: Array.isArray(snapshot.habits)
+      ? snapshot.habits.map((habit) => normalizeHabit(habit as Habit, metadataFallbackIso))
+      : [],
+    habitRecords: Array.isArray(snapshot.habitRecords)
+      ? snapshot.habitRecords.map((record) => normalizeHabitRecord(record as HabitRecord, metadataFallbackIso))
+      : [],
+    focusLogs: Array.isArray(snapshot.focusLogs)
+      ? snapshot.focusLogs.map((log) => normalizeFocusLog(log as FocusLog, metadataFallbackIso))
+      : [],
     progressRecords: Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
     countdowns: Array.isArray(snapshot.countdowns) ? snapshot.countdowns : [],
-    journals: isJournalMap(snapshot.journals) ? snapshot.journals : {},
+    journals: isJournalMap(snapshot.journals)
+      ? Object.fromEntries(
+          Object.entries(snapshot.journals).map(([date, journal]) => [date, normalizeJournal(journal as DailyJournal, metadataFallbackIso)]),
+        )
+      : {},
     dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
     courses: Array.isArray(snapshot.courses) ? snapshot.courses : [],
     courseExceptions: Array.isArray(snapshot.courseExceptions) ? snapshot.courseExceptions : [],
@@ -288,14 +253,20 @@ export const setupDB = async () => {
   ipcMain.handle('db:read', () => cloneDBData(db.data));
 
   ipcMain.handle('db:write', async (_, data: Partial<DBData>) => {
-    db.data = { ...db.data, ...data };
+    db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
     await db.write();
     return cloneDBData(db.data);
   });
 
   ipcMain.handle('db:update', async (_, key: keyof DBData, value: any) => {
     console.log(`[DB Update] Key: ${key}, Incoming value length: ${Array.isArray(value) ? value.length : 'N/A'}`);
-    (db.data as any)[key] = value;
+    db.data = normalizeStoredDBSnapshot({
+      ...db.data,
+      [key]:
+        key === 'settings'
+          ? applyUserSettingsPathMetadata(db.data.settings, value)
+          : value,
+    });
     await db.write();
     return cloneDBData(db.data);
   });

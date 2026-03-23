@@ -53,7 +53,8 @@ dayjs.locale('zh-cn');
 dayjs.updateLocale('zh-cn', {
   weekStart: 1, // Set Monday as start of week
 });
-import { getDB, updateDB, DB_UPDATED_EVENT } from '../services/db';
+import { getDB, DB_UPDATED_EVENT } from '../services/db';
+import { saveTask, softDeleteTask } from '../commands/tasks';
 import type { Task, TaskStatus, TaskScene, TaskQuadrant, AppSettings, DBData, ProgressRecord, ProjectKind, ProjectStatus } from '../types';
 import {
   applyManualProjectStatus,
@@ -203,7 +204,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                             if (onTaskUpdate) {
                                                 onTaskUpdate({ ...task, status: newStatus });
                                             } else {
-                                                await updateDB('tasks', tasks.map(t => t.id === task.id ? { ...t, status: newStatus } : t));
+                                                await saveTask({ ...task, status: newStatus });
                                                 window.location.reload();
                                             }
                                         }}
@@ -519,7 +520,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                                                     if (onTaskUpdate) {
                                                         onTaskUpdate({ ...task, status: newStatus });
                                                     } else {
-                                                        await updateDB('tasks', tasks.map(t => t.id === task.id ? { ...t, status: newStatus } : t));
+                                                        await saveTask({ ...task, status: newStatus });
                                                     }
                                                 }}
                                                 style={{ color: 'var(--color-text-secondary)' }}
@@ -760,17 +761,17 @@ const TaskManager: React.FC = () => {
       }
     }
 
-    const updatedTasks = tasks.map(t => t.id === task.id ? nextTask : t);
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const result = await saveTask(nextTask);
+    setTasks(result.tasks);
   }, [tasks]);
 
   const handleDelete = useCallback(async (task: Task) => {
-    const newTasks = tasks.map(t => t.id === task.id ? { ...t, deletedAt: new Date().toISOString() } : t);
-    setTasks(newTasks);
-    await updateDB('tasks', newTasks);
+    const result = await softDeleteTask(task.id);
+    if (result.tasks) {
+      setTasks(result.tasks);
+    }
     message?.success?.('任务已移至回收站');
-  }, [tasks]);
+  }, []);
 
   // --- Kanban Logic ---
   const onDragEnd = useCallback(async (result: DropResult) => {
@@ -783,12 +784,14 @@ const TaskManager: React.FC = () => {
     }
 
     const newStatus = destination.droppableId as TaskStatus;
-    const updatedTasks = tasks.map(t =>
-      t.id === draggableId ? { ...t, status: newStatus } : t
-    );
+    const targetTask = tasks.find((task) => task.id === draggableId);
+    if (!targetTask) return;
 
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const saveResult = await saveTask({
+      ...targetTask,
+      status: newStatus,
+    });
+    setTasks(saveResult.tasks);
   }, [tasks]);
 
   // --- Quadrant Logic ---
@@ -802,12 +805,14 @@ const TaskManager: React.FC = () => {
     }
 
     const newQuadrant = destination.droppableId as TaskQuadrant;
-    const updatedTasks = tasks.map(t =>
-      t.id === draggableId ? { ...t, quadrant: newQuadrant } : t
-    );
+    const targetTask = tasks.find((task) => task.id === draggableId);
+    if (!targetTask) return;
 
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const saveResult = await saveTask({
+      ...targetTask,
+      quadrant: newQuadrant,
+    });
+    setTasks(saveResult.tasks);
   }, [tasks]);
 
   // --- Table Logic ---
@@ -947,7 +952,7 @@ const TaskManager: React.FC = () => {
                         handleTaskUpdate({ ...record, status: newStatus });
                     } else {
                         // Fallback: update DB and reload
-                        await updateDB('tasks', tasks.map(t => t.id === record.id ? { ...t, status: newStatus } : t));
+                        await saveTask({ ...record, status: newStatus });
                         window.location.reload();
                     }
                 }}

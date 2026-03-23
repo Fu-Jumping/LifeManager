@@ -21,11 +21,12 @@ describe('replaceAllData', () => {
         dietRecords: [{ id: 'diet-1' }],
         waterRecords: [{ date: '2026-03-19' }],
         settings: {
-          general: { username: 'Sky', theme: 'auto', signature: 'To be a better self', greetings: {} },
+          general: { username: 'Sky', theme: 'auto', signature: 'To be a better self', greetings: {}, exportPath: 'C:\\Exports' },
+          companion: { useCustomName: false, customName: '', tone: 'gentle', nameUsage: 'balanced', lateNightCare: true, focusCare: true },
           schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 0, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
           focus: { defaultDuration: 25, allowManualEntry: true, sounds: { enabled: true, volume: 50 } },
           notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
-          interface: { showSplashScreen: true, buttonSfxEnabled: true },
+          interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
           diet: { dailyWaterGoal: 2000 },
         },
       })),
@@ -63,7 +64,13 @@ describe('replaceAllData', () => {
         { key: 'sleepRecords', value: [{ id: 'sleep-1' }] },
         { key: 'dietRecords', value: [{ id: 'diet-1' }] },
         { key: 'waterRecords', value: [{ date: '2026-03-19' }] },
-        expect.objectContaining({ key: 'settings' }),
+        expect.objectContaining({
+          key: 'settings',
+          value: expect.objectContaining({
+            general: expect.objectContaining({ exportPath: 'C:\\Exports' }),
+            interface: expect.objectContaining({ closeAction: 'ask' }),
+          }),
+        }),
       ]),
     );
   });

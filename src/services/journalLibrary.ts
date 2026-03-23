@@ -6,6 +6,7 @@ const buildFallbackJournal = (payload: JournalUpsertPayload): DailyJournal => ({
   lifeLog: payload.lifeLog,
   tomorrowPlan: payload.tomorrowPlan ?? '',
   showInLibrary: payload.showInLibrary,
+  updatedAt: new Date().toISOString(),
 });
 
 const shouldWarnMissingJournalLibraryAPI = () => {

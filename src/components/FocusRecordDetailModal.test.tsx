@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FocusRecordDetailModal from './FocusRecordDetailModal';
 import { getDB } from '../services/db';
-import { replaceFocusRecord } from '../services/focusService';
+import { replaceFocusSession } from '../commands/focus';
 
 vi.mock('./MarkdownEditor', () => ({
   default: ({ value, onChange }: { value: string; onChange: (value?: string) => void }) => (
@@ -16,9 +16,9 @@ vi.mock('../services/db', () => ({
   getDB: vi.fn(),
 }));
 
-vi.mock('../services/focusService', () => ({
-  replaceFocusRecord: vi.fn(),
-  deleteFocusRecord: vi.fn(),
+vi.mock('../commands/focus', () => ({
+  replaceFocusSession: vi.fn(),
+  deleteFocusSession: vi.fn(),
 }));
 
 vi.mock('../utils/focusLogForm', () => ({
@@ -55,7 +55,7 @@ Object.defineProperty(window, 'matchMedia', {
 describe('FocusRecordDetailModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (replaceFocusRecord as any).mockResolvedValue(undefined);
+    (replaceFocusSession as any).mockResolvedValue(undefined);
     (getDB as any).mockResolvedValue({
       tasks: [
         { id: 'task-1', title: 'Task One', deletedAt: undefined },
@@ -110,7 +110,7 @@ describe('FocusRecordDetailModal', () => {
     fireEvent.click(within(modal).getByRole('button', { name: /更\s*新/ }));
 
     await waitFor(() => {
-      expect(replaceFocusRecord).toHaveBeenCalledWith(
+      expect(replaceFocusSession).toHaveBeenCalledWith(
         'focus-1',
         expect.objectContaining({
           taskId: 'task-2',

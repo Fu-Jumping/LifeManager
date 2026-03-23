@@ -18,6 +18,7 @@ import TaskInfoModal from '../../../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
 import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
 import { normalizeExportDir } from '../../../utils/exportPath';
+import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord } from '../../../utils/syncFilters';
 
 const { Title, Text } = Typography;
 
@@ -106,7 +107,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         };
 
         // 1. Focus Time
-        const weekLogs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr);
+        const weekLogs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l));
         const focusTime = weekLogs.reduce((acc, cur) => acc + cur.duration, 0);
         const avgFocus = Math.round(focusTime / 7);
 
@@ -151,7 +152,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
         // 3. Habits
-        const weekHabitRecords = data.habitRecords.filter(r => r.date >= startStr && r.date <= endStr && r.completed);
+        const weekHabitRecords = data.habitRecords.filter(
+            r => r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r),
+        );
         const habitCount = weekHabitRecords.length;
 
         // 4. Sleep Stats
@@ -166,13 +169,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
         // Detailed Habit Stats
         const habits = data.habits
-            .filter(h => !h.archived)
+            .filter(isActiveHabit)
             .map(h => {
                 const completedDays = data.habitRecords.filter(r => 
                     r.habitId === h.id && 
                     r.date >= startStr && 
                     r.date <= endStr && 
-                    r.completed
+                    r.completed &&
+                    isActiveHabitRecord(r)
                 ).length;
                 return {
                     id: h.id,
@@ -342,7 +346,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         const lastWeekEndStr = lastWeekEnd.format('YYYY-MM-DD');
         
         // 1. Focus Stats
-        const logs = data.focusLogs.filter(l => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr);
+        const logs = data.focusLogs.filter(l => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr && isActiveFocusLog(l));
         const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
         const avgFocus = Math.round(focusTime / 7);
         
@@ -377,12 +381,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         const completionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
         
         // Habits
-        const habits = data.habits.filter(h => !h.archived).map(h => {
+        const habits = data.habits.filter(isActiveHabit).map(h => {
             const completedDays = data.habitRecords.filter(r => 
                 r.habitId === h.id && 
                 r.date >= lastWeekStartStr && 
                 r.date <= lastWeekEndStr && 
-                r.completed
+                r.completed &&
+                isActiveHabitRecord(r)
             ).length;
             return {
                 id: h.id, title: h.title, completedDays, goal: h.goal, unit: h.unit, color: h.color

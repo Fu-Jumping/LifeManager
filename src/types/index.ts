@@ -99,6 +99,8 @@ export interface Habit {
   color?: string;
   archived: boolean;
   createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string | null;
 }
 
 export interface HabitRecord {
@@ -108,6 +110,9 @@ export interface HabitRecord {
   value: number;
   completed: boolean;
   note?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  deletedAt?: string | null;
 }
 
 export interface FocusLog {
@@ -122,6 +127,9 @@ export interface FocusLog {
   tag: string;
   content?: string;
   isConcurrent?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  deletedAt?: string | null;
 }
 
 export interface Countdown {
@@ -138,6 +146,7 @@ export interface DailyJournal {
   lifeLog: string;
   tomorrowPlan: string;
   showInLibrary?: boolean;
+  updatedAt?: string;
 }
 
 export interface DailyStat {
@@ -338,4 +347,74 @@ export interface AppSettings {
   diet: {
     dailyWaterGoal: number;
   };
+  syncMetadata?: {
+    userSettingsPathUpdatedAt?: Partial<Record<UserSettingsPath, string | null>>;
+  };
+}
+
+export type UserSettingsPath =
+  | 'general.username'
+  | 'general.avatar'
+  | 'general.theme'
+  | 'general.signature'
+  | 'general.greetings'
+  | 'companion.useCustomName'
+  | 'companion.customName'
+  | 'companion.tone'
+  | 'companion.nameUsage'
+  | 'companion.lateNightCare'
+  | 'companion.focusCare'
+  | 'schedule.startHour'
+  | 'schedule.endHour'
+  | 'schedule.startOfWeek'
+  | 'schedule.dayStartHour'
+  | 'schedule.timeFormat'
+  | 'schedule.dateFormat'
+  | 'schedule.dateSeparator'
+  | 'focus.defaultDuration'
+  | 'focus.allowManualEntry'
+  | 'focus.sounds.enabled'
+  | 'notifications.dailySummary.enabled'
+  | 'notifications.dailySummary.time'
+  | 'notifications.focusReminder.enabled'
+  | 'notifications.focusReminder.interval'
+  | 'diet.dailyWaterGoal';
+
+export type UserSettingsPathUpdatedAt = Record<UserSettingsPath, string | null>;
+
+export interface UserSettingsSyncMetadata {
+  userSettingsPathUpdatedAt: UserSettingsPathUpdatedAt;
+}
+
+export type UserSettings = {
+  general: Pick<AppSettings['general'], 'username' | 'avatar' | 'theme' | 'signature' | 'greetings'>;
+  companion: AppSettings['companion'];
+  schedule: AppSettings['schedule'];
+  focus: {
+    defaultDuration: AppSettings['focus']['defaultDuration'];
+    allowManualEntry: AppSettings['focus']['allowManualEntry'];
+    sounds: Pick<AppSettings['focus']['sounds'], 'enabled'>;
+  };
+  notifications: AppSettings['notifications'];
+  diet: AppSettings['diet'];
+};
+
+export type DeviceSettings = {
+  general: Pick<AppSettings['general'], 'exportPath'>;
+  focus: {
+    sounds: Pick<AppSettings['focus']['sounds'], 'volume'>;
+  };
+  interface: AppSettings['interface'];
+};
+
+export interface UserSettingsEnvelope {
+  values: UserSettings;
+  metadata: UserSettingsSyncMetadata;
+}
+
+export interface NormalizedSettings {
+  settings: AppSettings;
+  userSettings: UserSettings;
+  deviceSettings: DeviceSettings;
+  userSettingsEnvelope: UserSettingsEnvelope;
 }

@@ -3,28 +3,19 @@ import { v4 as uuidv4 } from 'uuid';
 import { getDB, updateDB } from './db';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
+import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from './progressRecords';
 import { syncProjectTask } from './projectRules';
+import { buildDailyStatsFromFocusLogs } from '../commands/focusDerived';
 import type { DailyStat, FocusLog, HabitRecord, ProgressRecord, Task } from '../types';
 
 function isFocusDayProgressTask(task: Task) {
   return task.dateMode === 'progress' && task.progressConfig?.type === 'time' && task.progressConfig.unit === '天';
 }
 
-function buildDailyStats(logs: FocusLog[]): DailyStat[] {
-  const byDate = new Map<string, number>();
-  logs.forEach((log) => {
-    byDate.set(log.date, (byDate.get(log.date) || 0) + log.duration);
-  });
-
-  return [...byDate.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, focusDuration]) => ({ date, focusDuration }));
-}
-
 function buildTaskDurationMap(logs: FocusLog[]) {
   const byTask = new Map<string, number>();
-  logs.forEach((log) => {
+  logs.filter(isActiveFocusLog).forEach((log) => {
     if (!log.taskId) return;
     byTask.set(log.taskId, (byTask.get(log.taskId) || 0) + log.duration);
   });
@@ -33,7 +24,7 @@ function buildTaskDurationMap(logs: FocusLog[]) {
 
 function buildHabitDurationMap(logs: FocusLog[]) {
   const byHabitDate = new Map<string, number>();
-  logs.forEach((log) => {
+  logs.filter(isActiveFocusLog).forEach((log) => {
     if (!log.habitId) return;
     const key = `${log.habitId}::${log.date}`;
     byHabitDate.set(key, (byHabitDate.get(key) || 0) + log.duration);
@@ -50,7 +41,7 @@ function buildFocusDayRecords(logs: FocusLog[], existingRecords: ProgressRecord[
   );
 
   const byTaskDate = new Map<string, { taskId: string; date: string }>();
-  logs.forEach((log) => {
+  logs.filter(isActiveFocusLog).forEach((log) => {
     if (!log.taskId) return;
     const task = taskMap.get(log.taskId);
     if (!task || !isFocusDayProgressTask(task)) return;
@@ -71,6 +62,8 @@ function buildFocusDayRecords(logs: FocusLog[], existingRecords: ProgressRecord[
         note: '专注计时',
         source: 'focus',
         createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        deletedAt: existing?.deletedAt ?? null,
       };
     });
 }
@@ -80,7 +73,7 @@ async function persistFocusLogs(nextFocusLogs: FocusLog[], previousLogs: FocusLo
   const today = dayjs().format('YYYY-MM-DD');
   const nowIso = new Date().toISOString();
 
-  const updatedDailyStats = buildDailyStats(nextFocusLogs);
+  const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
   const oldFocusByTask = buildTaskDurationMap(previousLogs);
   const newFocusByTask = buildTaskDurationMap(nextFocusLogs);
   const oldHabitByDate = buildHabitDurationMap(previousLogs);
@@ -153,13 +146,24 @@ async function persistFocusLogs(nextFocusLogs: FocusLog[], previousLogs: FocusLo
   affectedHabitKeys.forEach((key) => {
     const [habitId, date] = key.split('::');
     const habit = dbData.habits.find((item) => item.id === habitId);
-    const currentRecord = updatedHabitRecords.find((record) => record.habitId === habitId && record.date === date);
+    const currentRecord = findActiveHabitRecord(updatedHabitRecords, habitId, date);
+    const deletedRecord = [...updatedHabitRecords]
+      .reverse()
+      .find((record) => record.habitId === habitId && record.date === date && record.deletedAt);
     const baseValue = Math.max(0, (currentRecord?.value || 0) - (oldHabitByDate.get(key) || 0));
     const nextValue = baseValue + (newHabitByDate.get(key) || 0);
 
     if (nextValue <= 0) {
       if (currentRecord) {
-        updatedHabitRecords = updatedHabitRecords.filter((record) => record.id !== currentRecord.id);
+        updatedHabitRecords = updatedHabitRecords.map((record) =>
+          record.id === currentRecord.id
+            ? {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              }
+            : record,
+        );
       }
       return;
     }
@@ -167,12 +171,41 @@ async function persistFocusLogs(nextFocusLogs: FocusLog[], previousLogs: FocusLo
     const completed = habit ? nextValue >= habit.goal : currentRecord?.completed || false;
     if (currentRecord) {
       updatedHabitRecords = updatedHabitRecords.map((record) =>
-        record.id === currentRecord.id ? { ...record, value: nextValue, completed } : record,
+        record.id === currentRecord.id ? {
+          ...record,
+          value: nextValue,
+          completed,
+          createdAt: record.createdAt || nowIso,
+          updatedAt: nowIso,
+          deletedAt: record.deletedAt ?? null,
+        } : record,
+      );
+    } else if (deletedRecord) {
+      updatedHabitRecords = updatedHabitRecords.map((record) =>
+        record.id === deletedRecord.id
+          ? {
+              ...record,
+              value: nextValue,
+              completed,
+              createdAt: record.createdAt || nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            }
+          : record,
       );
     } else {
       updatedHabitRecords = [
         ...updatedHabitRecords,
-        { id: uuidv4(), habitId, date, value: nextValue, completed },
+        {
+          id: uuidv4(),
+          habitId,
+          date,
+          value: nextValue,
+          completed,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        },
       ];
     }
   });
@@ -188,18 +221,70 @@ async function persistFocusLogs(nextFocusLogs: FocusLog[], previousLogs: FocusLo
   }
 }
 
-function materializeLogs(input: Omit<FocusLog, 'id'>, opts?: { preserveFirstId?: string }): FocusLog[] {
+function materializeLogs(
+  input: Omit<FocusLog, 'id'>,
+  opts?: { preserveFirstId?: string; preserveCreatedAt?: string },
+): FocusLog[] {
+  const nowIso = new Date().toISOString();
   return splitFocusSpanAcrossMidnight(input).map((item, index) => ({
     ...item,
     id: index === 0 && opts?.preserveFirstId ? opts.preserveFirstId : uuidv4(),
+    createdAt: index === 0 && opts?.preserveCreatedAt ? opts.preserveCreatedAt : nowIso,
+    updatedAt: nowIso,
+    deletedAt: null,
   }));
 }
 
 function removeFocusSession(logs: FocusLog[], target: FocusLog | undefined, recordId: string) {
-  if (target?.sessionId) {
-    return logs.filter((item) => item.sessionId !== target.sessionId);
-  }
-  return logs.filter((item) => item.id !== recordId);
+  const nowIso = new Date().toISOString();
+  return logs.map((item) => {
+    const shouldDelete = target?.sessionId ? item.sessionId === target.sessionId : item.id === recordId;
+    if (!shouldDelete || item.deletedAt) {
+      return item;
+    }
+
+    return {
+      ...item,
+      updatedAt: nowIso,
+      deletedAt: nowIso,
+    };
+  });
+}
+
+function replaceFocusSession(
+  logs: FocusLog[],
+  target: FocusLog | undefined,
+  recordId: string,
+  replacements: FocusLog[],
+) {
+  const replacementById = new Map(replacements.map((item) => [item.id, item]));
+  const relatedLogs = target?.sessionId
+    ? logs.filter((item) => item.sessionId === target.sessionId)
+    : logs.filter((item) => item.id === recordId);
+  const relatedIds = new Set(relatedLogs.map((item) => item.id));
+  const fallbackUpdatedAt = replacements[0]?.updatedAt || new Date().toISOString();
+
+  const nextLogs = logs.map((item) => {
+    if (!relatedIds.has(item.id)) {
+      return item;
+    }
+
+    const replacement = replacementById.get(item.id);
+    if (replacement) {
+      replacementById.delete(item.id);
+      return replacement;
+    }
+
+    return item.deletedAt
+      ? item
+      : {
+          ...item,
+          updatedAt: fallbackUpdatedAt,
+          deletedAt: fallbackUpdatedAt,
+        };
+  });
+
+  return [...nextLogs, ...replacementById.values()];
 }
 
 export const addSupplementaryRecord = async (log: Omit<FocusLog, 'id'>): Promise<void> => {
@@ -211,22 +296,21 @@ export const addSupplementaryRecord = async (log: Omit<FocusLog, 'id'>): Promise
 
 export const replaceFocusRecord = async (recordId: string, log: Omit<FocusLog, 'id'>): Promise<void> => {
   const dbData = await getDB();
-  const existingRecord = dbData.focusLogs.find((item) => item.id === recordId);
+  const existingRecord = dbData.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
   const logsToInsert = materializeLogs(
     {
       ...log,
       sessionId: log.sessionId || existingRecord?.sessionId,
     },
-    { preserveFirstId: recordId },
+    { preserveFirstId: recordId, preserveCreatedAt: existingRecord?.createdAt },
   );
-  const remainingLogs = removeFocusSession(dbData.focusLogs, existingRecord, recordId);
-  const updatedLogs = [...remainingLogs, ...logsToInsert];
+  const updatedLogs = replaceFocusSession(dbData.focusLogs, existingRecord, recordId, logsToInsert);
   await persistFocusLogs(updatedLogs, dbData.focusLogs);
 };
 
 export const deleteFocusRecord = async (recordId: string): Promise<void> => {
   const dbData = await getDB();
-  const existingRecord = dbData.focusLogs.find((item) => item.id === recordId);
+  const existingRecord = dbData.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
   const updatedLogs = removeFocusSession(dbData.focusLogs, existingRecord, recordId);
   await persistFocusLogs(updatedLogs, dbData.focusLogs);
 };

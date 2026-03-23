@@ -143,7 +143,7 @@ describe('focusService mutations', () => {
     ]);
   });
 
-  it('deletes a focus record and removes its derived data', async () => {
+  it('deletes a focus record and tombstones syncable source data while removing derived data', async () => {
     const task: Task = {
       id: 'task-1',
       title: 'Focus Task',
@@ -227,7 +227,12 @@ describe('focusService mutations', () => {
     const progressRecordsCall = calls.find(([key]) => key === 'progressRecords');
     const habitRecordsCall = calls.find(([key]) => key === 'habitRecords');
 
-    expect(focusLogsCall?.[1]).toEqual([]);
+    expect(focusLogsCall?.[1]).toEqual([
+      expect.objectContaining({
+        id: 'focus-1',
+        deletedAt: expect.any(String),
+      }),
+    ]);
     expect(dailyStatsCall?.[1]).toEqual([]);
 
     const savedTask = (tasksCall?.[1] as Task[]).find((item) => item.id === 'task-1');
@@ -235,7 +240,12 @@ describe('focusService mutations', () => {
     expect(savedTask?.progressConfig?.currentCount).toBe(0);
 
     expect(progressRecordsCall?.[1]).toEqual([]);
-    expect(habitRecordsCall?.[1]).toEqual([]);
+    expect(habitRecordsCall?.[1]).toEqual([
+      expect.objectContaining({
+        id: 'habit-record-1',
+        deletedAt: expect.any(String),
+      }),
+    ]);
   });
 
   it('replaces a cross-midnight focus session as a whole instead of leaving sibling slices behind', async () => {
@@ -360,6 +370,12 @@ describe('focusService mutations', () => {
         endTime: '23:55',
         duration: 15,
         tag: 'Edited Night Focus',
+        deletedAt: null,
+      }),
+      expect.objectContaining({
+        id: 'focus-2',
+        sessionId: 'session-1',
+        deletedAt: expect.any(String),
       }),
     ]);
 
@@ -385,11 +401,17 @@ describe('focusService mutations', () => {
         date: '2026-03-19',
         value: 15,
         completed: false,
+        deletedAt: null,
+      }),
+      expect.objectContaining({
+        id: 'habit-record-2',
+        date: '2026-03-20',
+        deletedAt: expect.any(String),
       }),
     ]);
   });
 
-  it('deletes all slices of a cross-midnight focus session when removing one slice', async () => {
+  it('deletes all slices of a cross-midnight focus session by tombstoning them', async () => {
     const task: Task = {
       id: 'task-1',
       title: 'Night Task',
@@ -493,7 +515,16 @@ describe('focusService mutations', () => {
     const progressRecordsCall = calls.find(([key]) => key === 'progressRecords');
     const habitRecordsCall = calls.find(([key]) => key === 'habitRecords');
 
-    expect(focusLogsCall?.[1]).toEqual([]);
+    expect(focusLogsCall?.[1]).toEqual([
+      expect.objectContaining({
+        id: 'focus-1',
+        deletedAt: expect.any(String),
+      }),
+      expect.objectContaining({
+        id: 'focus-2',
+        deletedAt: expect.any(String),
+      }),
+    ]);
     expect(dailyStatsCall?.[1]).toEqual([]);
 
     const savedTask = (tasksCall?.[1] as Task[]).find((item) => item.id === 'task-1');
@@ -501,6 +532,15 @@ describe('focusService mutations', () => {
     expect(savedTask?.progressConfig?.currentCount).toBe(0);
 
     expect(progressRecordsCall?.[1]).toEqual([]);
-    expect(habitRecordsCall?.[1]).toEqual([]);
+    expect(habitRecordsCall?.[1]).toEqual([
+      expect.objectContaining({
+        id: 'habit-record-1',
+        deletedAt: expect.any(String),
+      }),
+      expect.objectContaining({
+        id: 'habit-record-2',
+        deletedAt: expect.any(String),
+      }),
+    ]);
   });
 });

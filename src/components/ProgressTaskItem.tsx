@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { Task } from '../types';
 import { getDB, updateDB } from '../services/db';
+import { saveTask } from '../commands/tasks';
 import {
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
@@ -80,12 +81,11 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
 
   const persistProjectTask = async (nextTask: Task, record?: Record<string, unknown>) => {
     const db = await getDB();
-    const tasks = db.tasks;
     const records = db.progressRecords || [];
     const synced = syncProjectTask(nextTask, today);
-    const updatedTasks = tasks.map((item) => (item.id === nextTask.id ? { ...synced.task, updatedAt: new Date().toISOString() } : item));
+    const persistedTask = { ...synced.task, updatedAt: new Date().toISOString() };
 
-    await updateDB('tasks', updatedTasks);
+    await saveTask(persistedTask);
     if (record) {
       await updateDB('progressRecords', [...records, record as any]);
     }

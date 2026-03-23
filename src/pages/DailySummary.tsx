@@ -5,8 +5,10 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
-import { getJournalLibraryAPI } from '../services/journalLibrary';
-import type { DBData, DailyJournal, Habit, Task, TaskStatus, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
+import { upsertJournalEntry } from '../commands/journals';
+import { upsertHabitRecord } from '../commands/habits';
+import { saveTask, saveTasks } from '../commands/tasks';
+import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
 import DailySummaryExport from '../components/DailySummaryExport';
@@ -24,6 +26,7 @@ import { isProjectTask } from '../services/projectRules';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
@@ -86,7 +89,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const pendingJournalSaveRef = useRef<DailyJournal | null>(null);
   const isProcessingRef = useRef(false);
   const defaultViewModeInitializedRef = useRef(false);
-  const journalLibraryAPI = useMemo(() => getJournalLibraryAPI(), []);
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -144,7 +146,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   }, []);
 
   const persistJournalEntry = React.useCallback(async (journal: DailyJournal) => {
-    const result = await journalLibraryAPI.upsertEntry({
+    const result = await upsertJournalEntry({
       date: journal.date,
       lifeLog: journal.lifeLog,
       tomorrowPlan: journal.tomorrowPlan,
@@ -159,7 +161,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     }
 
     return result;
-  }, [emitJournalsUpdated, journalLibraryAPI]);
+  }, [emitJournalsUpdated]);
+
+  const applyHabitRecords = React.useCallback((nextRecords: DBData['habitRecords']) => {
+    setData((prev) => (prev ? { ...prev, habitRecords: nextRecords } : prev));
+    if (dataRef.current) {
+      dataRef.current = { ...dataRef.current, habitRecords: nextRecords };
+    }
+  }, []);
+
+  const persistHabitValue = React.useCallback(async (
+    habit: Habit,
+    value: number,
+    existingRecordId?: string,
+  ) => {
+    const result = await upsertHabitRecord({
+      id: existingRecordId,
+      habitId: habit.id,
+      date: currentDate,
+      value,
+    });
+
+    applyHabitRecords(result.records);
+    return result;
+  }, [applyHabitRecords, currentDate]);
 
   const fetchData = React.useCallback(async () => {
     try {
@@ -222,8 +247,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 updatedAt: new Date().toISOString()
             }));
 
-            updatedData.tasks = [...updatedData.tasks, ...newTasks];
-            await updateDB('tasks', updatedData.tasks);
+            const saveResult = await saveTasks(newTasks);
+            updatedData.tasks = saveResult.tasks;
             message.info(`已将昨日计划的 ${newTasks.length} 项内容转为今日待办任务`);
         }
 
@@ -232,6 +257,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
           date: targetDate,
           lifeLog: template,
           tomorrowPlan: '',
+          updatedAt: new Date().toISOString(),
         };
         const persistResult = await persistJournalEntry(newJournal);
         updatedData.journals = persistResult.journals || { ...updatedData.journals, [targetDate]: newJournal };
@@ -365,10 +391,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       date: currentDate,
       lifeLog: '',
       tomorrowPlan: '',
+      updatedAt: new Date().toISOString(),
     };
     const nextJournal: DailyJournal = {
       ...currentJournal,
       lifeLog: val,
+      updatedAt: new Date().toISOString(),
     };
     const updatedJournals = {
       ...currentData.journals,
@@ -391,12 +419,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       return;
     }
 
-    const updatedTasks = latestTasks.map(t =>
-      t.id === taskId ? { ...t, status: (checked ? 'completed' : 'todo') as TaskStatus } : t
-    );
-    setData((prev) => (prev ? { ...prev, tasks: updatedTasks } : prev));
-    if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: updatedTasks };
-    await updateDB('tasks', updatedTasks);
+    const saveResult = await saveTask({
+      ...latestTask,
+      status: checked ? 'completed' : 'todo',
+    });
+    setData((prev) => (prev ? { ...prev, tasks: saveResult.tasks } : prev));
+    if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: saveResult.tasks };
   };
 
   const handleExport = async () => {
@@ -479,7 +507,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   const todayFocusLogs = useMemo(() => {
     if (!data) return [];
     return data.focusLogs
-      .filter(l => l.date === currentDate)
+      .filter((log) => log.date === currentDate && isActiveFocusLog(log))
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
   }, [data, currentDate]);
 
@@ -487,7 +515,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     if (!data) return new Map<string, FocusLog>();
 
     const grouped = new Map<string, FocusLog[]>();
-    data.focusLogs.forEach((log) => {
+    data.focusLogs.filter(isActiveFocusLog).forEach((log) => {
       const key = log.sessionId || log.id;
       const existing = grouped.get(key);
       if (existing) {
@@ -1239,14 +1267,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     </div>
                     {data.habits.map((item: Habit) => {
                         // Find today's record (using logical currentDate)
-                        const todayRecord = data.habitRecords.find(r => r.habitId === item.id && r.date === currentDate);
+                        const todayRecord = findActiveHabitRecord(data.habitRecords, item.id, currentDate);
                         const current = todayRecord?.value || 0;
                         const isCompleted = todayRecord?.completed || false;
                         const percent = Math.min(100, Math.round((current / item.goal) * 100));
                         
                         // Check if habit is due today
                         const isDue = (() => {
-                            if (item.archived) return false;
+                            if (!isActiveHabit(item)) return false;
                             const { type, days, interval } = item.frequency;
                             const date = dayjs(currentDate);
                             if (type === 'daily') return true;
@@ -1275,15 +1303,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                     }} onClick={async () => {
                                         if (item.type === 'boolean') {
                                             const newValue = isCompleted ? 0 : item.goal;
-                                            const completed = newValue >= item.goal;
-                                            let newRecords = [...data.habitRecords];
-                                            if (todayRecord) {
-                                                newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
-                                            } else {
-                                                newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
-                                            }
-                                            await updateDB('habitRecords', newRecords);
-                                            fetchData();
+                                            await persistHabitValue(item, newValue, todayRecord?.id);
                                         }
                                     }}>{item.title}</span>
                                     
@@ -1298,15 +1318,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                 onClick={async (e) => {
                                                     e.stopPropagation();
                                                     const newValue = isCompleted ? 0 : item.goal;
-                                                    const completed = newValue >= item.goal;
-                                                    let newRecords = [...data.habitRecords];
-                                                    if (todayRecord) {
-                                                        newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
-                                                    } else {
-                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
-                                                    }
-                                                    await updateDB('habitRecords', newRecords);
-                                                    fetchData();
+                                                    await persistHabitValue(item, newValue, todayRecord?.id);
                                                 }}
                                             />
                                         )}
@@ -1319,15 +1331,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                                 onClick={async (e) => {
                                                     e.stopPropagation();
                                                     const newValue = current + 1;
-                                                    const completed = newValue >= item.goal;
-                                                    let newRecords = [...data.habitRecords];
-                                                    if (todayRecord) {
-                                                        newRecords = newRecords.map(r => r.id === todayRecord.id ? { ...r, value: newValue, completed } : r);
-                                                    } else {
-                                                        newRecords.push({ id: uuidv4(), habitId: item.id, date: currentDate, value: newValue, completed });
-                                                    }
-                                                    await updateDB('habitRecords', newRecords);
-                                                    fetchData();
+                                                    await persistHabitValue(item, newValue, todayRecord?.id);
                                                 }}
                                             />
                                         )}

@@ -4,7 +4,7 @@ import { Card, Radio, DatePicker, Space, Button, App, Affix, Segmented } from 'a
 import { DownloadOutlined, AppstoreOutlined, ClockCircleOutlined, BarChartOutlined, CoffeeOutlined, MoonOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
-import type { DBData, DailyStat } from '../../types';
+import type { DBData } from '../../types';
 import {
     getDailyProjectCollections,
     getProjectTasksForMonthExport,
@@ -19,6 +19,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { captureElementToPngDataUrl } from '../../utils/exportCapture';
 import { normalizeExportDir } from '../../utils/exportPath';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
+import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord } from '../../utils/syncFilters';
+import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 
 // Import Sub-components
 import FocusStatistics from './components/Focus/FocusStatistics';
@@ -52,22 +54,10 @@ const Statistics: React.FC = () => {
     void (async () => {
       try {
         const dbData = await getDB();
-        // Legacy data migration logic
-        if ((!dbData.dailyStats || dbData.dailyStats.length === 0) && dbData.focusLogs && dbData.focusLogs.length > 0) {
-          const statsMap: { [date: string]: number } = {};
-          dbData.focusLogs.forEach((log) => {
-            statsMap[log.date] = (statsMap[log.date] || 0) + log.duration;
-          });
-          const newStats: DailyStat[] = Object.entries(statsMap).map(([date, duration]) => ({
-            date,
-            focusDuration: duration,
-          }));
-          const newData = { ...dbData, dailyStats: newStats };
-          setData(newData);
-          await updateDB('dailyStats', newStats);
-        } else {
-          setData(dbData);
-        }
+        setData({
+          ...dbData,
+          dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
+        });
       } catch (e) {
         console.error('Failed to load statistics db', e);
         message.error('读取统计数据失败');
@@ -78,7 +68,10 @@ const Statistics: React.FC = () => {
 
     const handleDbUpdate = async (e: Event) => {
         const dbData = await getDB();
-        setData(dbData);
+        setData({
+            ...dbData,
+            dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
+        });
     };
     
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
@@ -397,7 +390,7 @@ const HiddenExportArea: React.FC<{
         // Note: For brevity in this response, I assume we want to KEEP existing export functionality working.
         // I need to copy the calculation logic back here.
         
-        const logs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr);
+        const logs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l));
         const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
         const daysDiff = end.diff(start, 'day') + 1;
         const avgFocus = Math.round(focusTime / daysDiff);
@@ -413,10 +406,10 @@ const HiddenExportArea: React.FC<{
 
         // Habits
         const habitStats = data.habits
-            .filter(h => !h.archived)
+            .filter(isActiveHabit)
             .map(h => {
                 const completedDays = data.habitRecords.filter(r => 
-                    r.habitId === h.id && r.date >= startStr && r.date <= endStr && r.completed
+                    r.habitId === h.id && r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r)
                 ).length;
                 return {
                     id: h.id, title: h.title, completedDays, goal: h.goal, unit: h.unit, color: h.color
@@ -562,7 +555,7 @@ const HiddenExportArea: React.FC<{
              const todayStr = start.format('YYYY-MM-DD');
              
              // 1. Focus Stats
-             const todayLogs = data.focusLogs.filter(l => l.date === todayStr);
+             const todayLogs = data.focusLogs.filter(l => l.date === todayStr && isActiveFocusLog(l));
              const totalDuration = todayLogs.reduce((acc, cur) => acc + cur.duration, 0);
              const focusStr = totalDuration >= 60 ? `${(totalDuration/60).toFixed(1)}h` : `${totalDuration}m`;
              
@@ -588,8 +581,8 @@ const HiddenExportArea: React.FC<{
              const journalContent = journal ? journal.lifeLog : '';
              
              // 5. Habits & Records
-             const activeHabits = data.habits.filter(h => !h.archived);
-             const todayHabitRecords = data.habitRecords.filter(r => r.date === todayStr);
+             const activeHabits = data.habits.filter(isActiveHabit);
+             const todayHabitRecords = data.habitRecords.filter(r => r.date === todayStr && isActiveHabitRecord(r));
 
              // 6. Sleep & Diet
              const sleep = data.sleepRecords?.find(r => r.date === todayStr);
