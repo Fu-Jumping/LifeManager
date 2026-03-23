@@ -17,6 +17,15 @@ import { fromMinutes, toMinutes } from '../utils/progressTime';
 
 const { Text } = Typography;
 const DAY_UNIT = '\u5929';
+const TEXT = {
+  overdue: '\u5ef6\u671f\u8fdb\u884c\u4e2d',
+  start: '\u5f00\u59cb',
+  editAbsolute: '\u4fee\u6539\u7d2f\u8ba1',
+  editDelta: '\u6dfb\u52a0\u589e\u91cf',
+  confirm: '\u786e\u8ba4',
+  supplement: '\u8865\u5f55',
+  editProgress: '\u4fee\u6539\u8fdb\u5ea6',
+};
 
 interface ProgressTaskItemProps {
   task: Task;
@@ -161,7 +170,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
           <Space size={[6, 6]} wrap style={{ marginBottom: 6 }}>
             <Tag color="geekblue">{PROJECT_KIND_META[projectKind].label}</Tag>
             <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
-            {isOverdue && <Tag color="warning">\u5ef6\u671f\u8fdb\u884c\u4e2d</Tag>}
+            {isOverdue && <Tag color="warning">{TEXT.overdue}</Tag>}
           </Space>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -183,14 +192,14 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
         {isTime ? (
           <Space>
             <Button size="small" icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} onClick={() => onStartFocus(task)} disabled={isCompleted}>
-              \u5f00\u59cb
+              {TEXT.start}
             </Button>
             <Popover
               content={
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 220 }}>
                   <Radio.Group value={editMode} onChange={(event) => setEditMode(event.target.value)}>
-                    <Radio value="absolute">\u4fee\u6539\u7d2f\u8ba1</Radio>
-                    <Radio value="delta">\u6dfb\u52a0\u589e\u91cf</Radio>
+                    <Radio value="absolute">{TEXT.editAbsolute}</Radio>
+                    <Radio value="delta">{TEXT.editDelta}</Radio>
                   </Radio.Group>
                   <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
                   <Button
@@ -200,11 +209,11 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
                       setIsEditOpen(false);
                     }}
                   >
-                    \u786e\u8ba4
+                    {TEXT.confirm}
                   </Button>
                 </div>
               }
-              title="\u8865\u5f55"
+              title={TEXT.supplement}
               trigger="click"
               open={isEditOpen}
               onOpenChange={(nextOpen) => {
@@ -213,7 +222,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
               }}
             >
               <Button size="small" icon={<ClockCircleOutlined />} aria-label="project-supplement-trigger" onClick={openEditor}>
-                \u8865\u5f55
+                {TEXT.supplement}
               </Button>
             </Popover>
           </Space>
@@ -231,11 +240,11 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
                       setIsEditOpen(false);
                     }}
                   >
-                    \u786e\u8ba4
+                    {TEXT.confirm}
                   </Button>
                 </div>
               }
-              title="\u4fee\u6539\u8fdb\u5ea6"
+              title={TEXT.editProgress}
               trigger="click"
               open={isEditOpen}
               onOpenChange={(nextOpen) => {

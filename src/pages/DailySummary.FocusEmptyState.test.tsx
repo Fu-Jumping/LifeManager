@@ -1,0 +1,135 @@
+import { render, screen } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import DailySummary from './DailySummary';
+import { getDB, updateDB } from '../services/db';
+
+vi.mock('../services/db', () => ({
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+  getDB: vi.fn(),
+  updateDB: vi.fn(),
+}));
+
+vi.mock('../hooks/useAphorism', () => ({ useDailyQuote: () => 'Test Quote' }));
+
+vi.mock('html2canvas', () => ({
+  default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
+}));
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+describe('DailySummary 今日专注空状态', () => {
+  const RealDate = Date;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    const fixed = new RealDate('2026-03-22T10:00:00');
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) return fixed;
+        return new RealDate(...args);
+      }
+      static now() {
+        return fixed.getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        general: { username: 'Tester', theme: 'light' },
+        companion: {
+          useCustomName: false,
+          customName: '',
+          tone: 'gentle',
+          nameUsage: 'balanced',
+          lateNightCare: true,
+          focusCare: true,
+        },
+        schedule: {
+          startHour: 8,
+          endHour: 22,
+          startOfWeek: 1,
+          dayStartHour: 0,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+        focus: {
+          defaultDuration: 25,
+          allowManualEntry: true,
+          sounds: { enabled: true, volume: 50 },
+        },
+        notifications: {
+          dailySummary: { enabled: false, time: '21:00' },
+          focusReminder: { enabled: false, interval: 120 },
+        },
+        interface: { showSplashScreen: false, buttonSfxEnabled: true },
+        diet: { dailyWaterGoal: 2000 },
+      },
+    });
+
+    (updateDB as any).mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    globalThis.Date = RealDate;
+  });
+
+  it('renders the empty state directly after the focus summary instead of after an empty flex list', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const focusCardTitle = await screen.findByText('今日专注');
+    const emptyDescription = await screen.findByText('暂无专注记录，开始学习吧！');
+    const emptyRoot = emptyDescription.closest('.ant-empty');
+    const focusCard = focusCardTitle.closest('.ant-card');
+    const cardBody = focusCard?.querySelector('.ant-card-body');
+
+    expect(emptyRoot).toBeInTheDocument();
+    expect(cardBody?.children).toHaveLength(2);
+    expect(cardBody?.lastElementChild).toContainElement(emptyRoot);
+  });
+});

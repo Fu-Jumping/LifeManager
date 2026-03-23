@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,7 +49,7 @@ describe('ProgressTaskInfoModal', () => {
     };
   });
 
-  it('详情弹窗显示正常中文文案，并把项目状态展示为纯文字', () => {
+  it('详情弹窗显示正常中文文案，并把项目状态展示为可点击的描边按钮', () => {
     const task = (window as any).__test_db__.tasks[0];
 
     render(
@@ -70,9 +70,47 @@ describe('ProgressTaskInfoModal', () => {
     expect(screen.getByText('项目状态')).toBeInTheDocument();
     expect(screen.getByText('时间范围')).toBeInTheDocument();
     expect(screen.getAllByText('当前进度').length).toBeGreaterThan(0);
-    expect(screen.getByLabelText('project-detail-status-text')).toHaveTextContent('进行中');
+    const statusTrigger = screen.getByRole('button', { name: 'project-detail-status-trigger' });
+    expect(statusTrigger).toHaveTextContent('进行中');
+    expect(statusTrigger.className).toContain('ant-btn-round');
+    expect(document.querySelector('.project-detail-status-label')).toBeInTheDocument();
+    expect(document.querySelector('.project-detail-status-cell')).toBeInTheDocument();
+    expect(document.querySelector('.project-detail-status-item-label')).toHaveStyle({ verticalAlign: 'middle' });
+    expect(document.querySelector('.project-detail-status-item-content')).toHaveStyle({ verticalAlign: 'middle' });
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByText(/\\u[0-9a-f]{4}/i)).not.toBeInTheDocument();
+  });
+
+  it('允许在详情弹窗内直接修改项目状态，而不跳转到编辑页', async () => {
+    const task = (window as any).__test_db__.tasks[0];
+    const onEdit = vi.fn();
+    const onChanged = vi.fn();
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={task}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={onEdit}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'project-detail-status-trigger' }));
+
+    expect(screen.getByRole('button', { name: 'project-detail-status-trigger' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('搁置'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'project-detail-status-trigger' })).toHaveTextContent('搁置');
+    });
+
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect((window as any).__test_db__.tasks[0].projectMeta.manualStatus).toBe('paused');
   });
 
   it('给弹窗内容区留出安全间距，避免右上角关闭按钮压到内层容器', () => {

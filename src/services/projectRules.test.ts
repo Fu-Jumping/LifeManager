@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '../types';
 import {
+  applyManualProjectStatus,
   getProjectEffectiveRange,
   getProjectKind,
   getProjectStatus,
@@ -114,6 +115,32 @@ describe('projectRules', () => {
     expect(reopenedResult.task.status).toBe('todo');
     expect(reopenedResult.task.projectMeta?.reopenedAt).toBe('2026-03-14');
     expect(reopenedResult.reopened).toBe(true);
+  });
+
+  it('keeps a manually completed project completed when syncing on the same day', () => {
+    const manuallyCompletedTask = {
+      ...applyManualProjectStatus(
+      makeProjectTask({
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 3,
+        },
+        updatedAt: '2026-03-12T09:00:00.000Z',
+      }),
+      'completed',
+      '2026-03-12',
+      ),
+      updatedAt: '2026-03-12T09:00:00.000Z',
+    };
+
+    const syncedResult = syncProjectTask(manuallyCompletedTask, '2026-03-12');
+
+    expect(syncedResult.task.projectMeta?.status).toBe('completed');
+    expect(syncedResult.task.status).toBe('completed');
+    expect(syncedResult.task.projectMeta?.completedAt).toBe('2026-03-12');
+    expect(syncedResult.reopened).toBe(false);
   });
 
   it('每日总结只显示进行中项目和完成当天的项目', () => {

@@ -85,4 +85,45 @@ describe('ProgressTaskItem', () => {
     expect(screen.getByText('阶段型项目')).toBeInTheDocument();
     expect(screen.getByText('搁置')).toBeInTheDocument();
   });
+
+  it('延期中的阶段型项目会显示正确的延期文案', () => {
+    const task: any = {
+      id: 'p4',
+      title: 'Overdue Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().subtract(10, 'day').format('YYYY-MM-DD'),
+      endDate: dayjs().subtract(1, 'day').format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'stage', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    expect(screen.getAllByText('延期进行中').length).toBeGreaterThan(0);
+  });
+
+  it('计时型项目卡片保留正常的开始按钮文案', () => {
+    const task: any = {
+      id: 'p5',
+      title: 'Timer Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 20,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'time', total: 60, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
+  });
 });

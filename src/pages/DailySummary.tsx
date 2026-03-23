@@ -955,41 +955,44 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 <Text type="secondary">今日总专注时长</Text>
              </div>
              
-             <div style={{ display: 'flex', flexDirection: 'column', overflowY: 'auto', flex: 1, paddingRight: 4 }}>
-                {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
-                    <div 
-                        key={item.id} 
-                        style={{ 
-                            padding: '12px 0', 
-                            borderBottom: '1px solid var(--color-border-light)',
-                            background: 'transparent',
-                            borderLeft: 'none',
-                            paddingLeft: 0,
-                            cursor: 'pointer'
-                        }}
-                        onClick={() => {
-                            setSelectedFocusLog(sessionRecord);
-                            setIsFocusDetailVisible(true);
-                        }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <Tag color="blue">
-                                        {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
-                                    </Tag>
-                                </div>
-                                <span style={{ fontWeight: 500, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>{item.tag}</span>
-                            </div>
-                            <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap', marginLeft: 8 }}>
-                                {formatDurationText(item.duration)}
-                            </span>
-                        </div>
-                    </div>
-                ))}
-             </div>
-             {todayFocusDisplayEntries.length === 0 && (
+             {todayFocusDisplayEntries.length > 0 ? (
+               <div style={{ display: 'flex', flexDirection: 'column', overflowY: 'auto', flex: 1, paddingRight: 4 }}>
+                  {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
+                      <div
+                          key={item.id}
+                          style={{
+                              padding: '12px 0',
+                              borderBottom: '1px solid var(--color-border-light)',
+                              background: 'transparent',
+                              borderLeft: 'none',
+                              paddingLeft: 0,
+                              cursor: 'pointer'
+                          }}
+                          onClick={() => {
+                              setSelectedFocusLog(sessionRecord);
+                              setIsFocusDetailVisible(true);
+                          }}
+                      >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                      <Tag color="blue">
+                                          {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
+                                      </Tag>
+                                  </div>
+                                  <span style={{ fontWeight: 500, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>{item.tag}</span>
+                              </div>
+                              <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap', marginLeft: 8 }}>
+                                  {formatDurationText(item.duration)}
+                              </span>
+                          </div>
+                      </div>
+                  ))}
+               </div>
+             ) : (
+               <div style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无专注记录，开始学习吧！" />
+               </div>
              )}
           </Card>
         </Col>

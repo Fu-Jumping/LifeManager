@@ -41,7 +41,7 @@ function normalizeManualStatus(status?: ProjectManualStatus | null): ProjectManu
 
 function hasUpdatedSince(task: Task, pivot?: string): boolean {
   if (!pivot || !task.updatedAt) return false;
-  return dayjs(task.updatedAt).isAfter(dayjs(pivot));
+  return dayjs(task.updatedAt).isAfter(dayjs(pivot), 'day');
 }
 
 function getProjectStartDate(task: Task): string | undefined {
