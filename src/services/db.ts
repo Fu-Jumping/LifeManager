@@ -1,60 +1,23 @@
 // src/services/db.ts
-import type { DBData, AppSettings } from '../types';
+import type { DBData } from '../types';
+import {
+  DEFAULT_DEVICE_SETTINGS,
+  DEFAULT_SETTINGS,
+  DEFAULT_USER_SETTINGS,
+  mergeSettings,
+  normalizeSettings,
+} from '../shared/settings';
 import { normalizeExportDir } from '../utils/exportPath';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 
 export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
-
-const DEFAULT_SETTINGS: AppSettings = {
-  general: {
-    username: 'User',
-    theme: 'auto',
-    signature: 'To be a better self',
-  },
-  companion: {
-    useCustomName: false,
-    customName: '',
-    tone: 'gentle',
-    nameUsage: 'balanced',
-    lateNightCare: true,
-    focusCare: true,
-  },
-  schedule: {
-    startHour: 7,
-    endHour: 23,
-    startOfWeek: 1,
-    dayStartHour: 0,
-    timeFormat: '24h',
-    dateFormat: 'YYYY-MM-DD',
-    dateSeparator: '-',
-  },
-  focus: {
-    defaultDuration: 25,
-    allowManualEntry: true,
-    sounds: {
-      enabled: true,
-      volume: 50,
-    },
-  },
-  notifications: {
-    dailySummary: {
-      enabled: true,
-      time: '21:00',
-    },
-    focusReminder: {
-      enabled: true,
-      interval: 120,
-    },
-  },
-  interface: {
-    showSplashScreen: true,
-    buttonSfxEnabled: true,
-    closeAction: 'ask',
-  },
-  diet: {
-    dailyWaterGoal: 2000,
-  },
+export {
+  DEFAULT_DEVICE_SETTINGS,
+  DEFAULT_SETTINGS,
+  DEFAULT_USER_SETTINGS,
+  mergeSettings,
+  normalizeSettings,
 };
 
 const dispatchDBUpdated = (key: keyof DBData, value: any) => {
@@ -94,22 +57,7 @@ export const getDB = async (): Promise<DBData> => {
   }
 
   // Ensure settings exist with defaults
-  if (!data.settings) {
-    data.settings = DEFAULT_SETTINGS;
-  } else {
-    // Merge deeply to ensure new fields in future are covered
-    data.settings = {
-        ...DEFAULT_SETTINGS,
-        ...data.settings,
-        general: { ...DEFAULT_SETTINGS.general, ...data.settings.general },
-        companion: { ...DEFAULT_SETTINGS.companion, ...data.settings.companion },
-        schedule: { ...DEFAULT_SETTINGS.schedule, ...data.settings.schedule },
-        focus: { ...DEFAULT_SETTINGS.focus, ...data.settings.focus },
-        notifications: { ...DEFAULT_SETTINGS.notifications, ...data.settings.notifications },
-        interface: { ...DEFAULT_SETTINGS.interface, ...data.settings.interface },
-        diet: { ...DEFAULT_SETTINGS.diet, ...data.settings.diet },
-    };
-  }
+  data.settings = normalizeSettings(data.settings).settings;
 
   if (!data.dietRecords) {
     data.dietRecords = [];

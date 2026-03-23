@@ -20,11 +20,12 @@ describe('clearAllData', () => {
         dietRecords: [],
         waterRecords: [],
         settings: {
-          general: { username: 'User', theme: 'light', signature: 'To be a better self', greetings: {} },
+          general: { username: 'User', theme: 'light', signature: 'To be a better self', greetings: {}, exportPath: 'C:\\Exports' },
+          companion: { useCustomName: false, customName: '', tone: 'gentle', nameUsage: 'balanced', lateNightCare: true, focusCare: true },
           schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 0, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
           focus: { defaultDuration: 25, allowManualEntry: true, sounds: { enabled: true, volume: 50 } },
           notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
-          interface: { showSplashScreen: true, buttonSfxEnabled: true },
+          interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'tray' },
           diet: { dailyWaterGoal: 2000 },
         },
       })),
@@ -43,12 +44,18 @@ describe('clearAllData', () => {
     }
 
     expect((window as any).electronAPI.dbClearAll).toHaveBeenCalledWith({ keepSettings: true });
-    expect(received).toEqual(
+      expect(received).toEqual(
       expect.arrayContaining([
         { key: 'focusLogs', value: [] },
         { key: 'dailyStats', value: [] },
+        {
+          key: 'settings',
+          value: expect.objectContaining({
+            general: expect.objectContaining({ exportPath: 'C:\\Exports' }),
+            interface: expect.objectContaining({ closeAction: 'tray' }),
+          }),
+        },
       ]),
     );
   });
 });
-

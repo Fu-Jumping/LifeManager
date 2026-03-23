@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import UserOptionsModal from './UserOptionsModal';
 
-vi.mock('../services/db', () => {
+vi.mock('../services/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/db')>();
   const settings = {
     general: { username: 'User', theme: 'light', signature: 'sig', greetings: {} },
     companion: {
@@ -30,6 +31,7 @@ vi.mock('../services/db', () => {
   };
 
   return {
+    ...actual,
     getDB: vi.fn(async () => ({ settings })),
     updateDB: vi.fn(async () => ({})),
     clearAllData: vi.fn(async () => ({})),

@@ -1,5 +1,6 @@
 // src/global.d.ts
 import { DBData, DailyJournal } from './types';
+import type { SyncStatePatch, SyncStateSnapshot } from './types/sync';
 
 export {};
 
@@ -75,6 +76,8 @@ declare global {
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
+      syncStateRead?: () => Promise<SyncStateSnapshot>;
+      syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
       authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;

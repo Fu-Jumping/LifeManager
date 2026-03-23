@@ -3,6 +3,7 @@ import { Button, Descriptions, Divider, Modal, Popconfirm, Space, Tag, Typograph
 import { DeleteOutlined, EditOutlined, RightOutlined, MinusOutlined, PlusOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { getDB, updateDB } from '../services/db';
+import { saveTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
@@ -74,9 +75,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
     if (!task) return;
     try {
       setIsActing(true);
-      const dbData = await getDB();
-      const newTasks = dbData.tasks.map(t => (t.id === task.id ? { ...t, deletedAt: new Date().toISOString() } : t));
-      await updateDB('tasks', newTasks);
+      await softDeleteTask(task.id);
       message?.success?.('任务已移至回收站');
       onClose();
       onChanged?.();
@@ -92,18 +91,12 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
     try {
       setIsActing(true);
       const tomorrow = dayjs(effectiveToday).add(1, 'day').format('YYYY-MM-DD');
-      const dbData = await getDB();
-      const newTasks = dbData.tasks.map(t => {
-        if (t.id !== task.id) return t;
-        return {
-          ...t,
-          dateMode: 'single',
-          startDate: tomorrow,
-          planDate: tomorrow,
-          updatedAt: new Date().toISOString()
-        };
+      await saveTask({
+        ...task,
+        dateMode: 'single',
+        startDate: tomorrow,
+        planDate: tomorrow,
       });
-      await updateDB('tasks', newTasks);
       message?.success?.('已推迟到明天');
       onClose();
       onChanged?.();
@@ -149,10 +142,9 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
 
           const newStatus = newVal >= total ? 'completed' : 'todo';
           const finalTask: Task = { ...updatedTask, status: newStatus, updatedAt: new Date().toISOString() };
-          const newTasks = tasks.map(t => (t.id === target.id ? finalTask : t));
           const newRecords = [...(db.progressRecords || []), record];
 
-          await updateDB('tasks', newTasks);
+          await saveTask(finalTask);
           await updateDB('progressRecords', newRecords);
           message?.success?.('进度已更新');
           onChanged?.();
@@ -199,8 +191,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
         if (isDayTime && currentBase !== (target.progressConfig.currentCount || 0)) {
           const correctedStatus = currentBase >= total ? 'completed' : 'todo';
           const correctedTask: Task = { ...target, status: correctedStatus, progressConfig: { ...target.progressConfig, currentCount: currentBase }, updatedAt: new Date().toISOString() };
-          const newTasks = tasks.map(t => (t.id === correctedTask.id ? correctedTask : t));
-          await updateDB('tasks', newTasks);
+          await saveTask(correctedTask);
           onChanged?.();
         }
         setIsSupplementOpen(false);
@@ -242,10 +233,9 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
       const newStatus = (isDayTime ? finalNextBase : nextBase) >= totalBase ? 'completed' : 'todo';
       const finalTask: Task = { ...updatedTask, status: newStatus, updatedAt: new Date().toISOString() };
 
-      const newTasks = tasks.map(t => (t.id === target.id ? finalTask : t));
       const newRecords = [...(db.progressRecords || []), record];
 
-      await updateDB('tasks', newTasks);
+      await saveTask(finalTask);
       await updateDB('progressRecords', newRecords);
 
       setIsSupplementOpen(false);

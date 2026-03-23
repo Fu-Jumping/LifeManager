@@ -3,10 +3,11 @@ import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Check
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
-import { deleteFocusRecord, replaceFocusRecord } from '../services/focusService';
+import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
+import { isActiveHabit } from '../utils/syncFilters';
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -29,7 +30,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     const fetchOptions = async () => {
       const dbData = await getDB();
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
-      setHabits((dbData.habits || []).filter((habit) => !habit.archived));
+      setHabits((dbData.habits || []).filter(isActiveHabit));
     };
 
     void fetchOptions();
@@ -122,7 +123,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         }
       }
 
-      await replaceFocusRecord(record.id, updatedDraft);
+      await replaceFocusSession(record.id, updatedDraft);
 
       message.success('记录已更新');
       onSuccess();
@@ -139,7 +140,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
     try {
       setConfirmLoading(true);
-      await deleteFocusRecord(record.id);
+      await deleteFocusSession(record.id);
       message.success('记录已删除');
       onSuccess();
     } catch (error) {

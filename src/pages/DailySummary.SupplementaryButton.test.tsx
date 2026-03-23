@@ -2,11 +2,11 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import DailySummary from './DailySummary';
-import { addSupplementaryRecord } from '../services/focusService';
+import { addFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 
-vi.mock('../services/focusService', () => ({
-  addSupplementaryRecord: vi.fn(),
+vi.mock('../commands/focus', () => ({
+  addFocusSession: vi.fn(),
 }));
 
 vi.mock('../services/db', () => ({
@@ -88,6 +88,6 @@ describe('DailySummary Supplementary Button', () => {
       { timeout: 5000 },
     );
 
-    expect(addSupplementaryRecord).not.toHaveBeenCalled();
+    expect(addFocusSession).not.toHaveBeenCalled();
   });
 });

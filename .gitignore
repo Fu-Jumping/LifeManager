@@ -43,6 +43,9 @@ Thumbs.db
 
 .vercel/
 
+# Permanently ignore all internal planning/docs content in this repo.
+docs/
+
 # Markdown files
 *.md
 !/README.md

@@ -1,0 +1,362 @@
+import type {
+  AppSettings,
+  DeviceSettings,
+  NormalizedSettings,
+  UserSettings,
+  UserSettingsEnvelope,
+  UserSettingsPath,
+  UserSettingsPathUpdatedAt,
+  UserSettingsSyncMetadata,
+} from '../types';
+
+export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
+  'general.username',
+  'general.avatar',
+  'general.theme',
+  'general.signature',
+  'general.greetings',
+  'companion.useCustomName',
+  'companion.customName',
+  'companion.tone',
+  'companion.nameUsage',
+  'companion.lateNightCare',
+  'companion.focusCare',
+  'schedule.startHour',
+  'schedule.endHour',
+  'schedule.startOfWeek',
+  'schedule.dayStartHour',
+  'schedule.timeFormat',
+  'schedule.dateFormat',
+  'schedule.dateSeparator',
+  'focus.defaultDuration',
+  'focus.allowManualEntry',
+  'focus.sounds.enabled',
+  'notifications.dailySummary.enabled',
+  'notifications.dailySummary.time',
+  'notifications.focusReminder.enabled',
+  'notifications.focusReminder.interval',
+  'diet.dailyWaterGoal',
+];
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  general: {
+    username: 'User',
+    avatar: undefined,
+    theme: 'auto',
+    signature: 'To be a better self',
+    greetings: {},
+  },
+  companion: {
+    useCustomName: false,
+    customName: '',
+    tone: 'gentle',
+    nameUsage: 'balanced',
+    lateNightCare: true,
+    focusCare: true,
+  },
+  schedule: {
+    startHour: 7,
+    endHour: 23,
+    startOfWeek: 1,
+    dayStartHour: 0,
+    timeFormat: '24h',
+    dateFormat: 'YYYY-MM-DD',
+    dateSeparator: '-',
+  },
+  focus: {
+    defaultDuration: 25,
+    allowManualEntry: true,
+    sounds: {
+      enabled: true,
+    },
+  },
+  notifications: {
+    dailySummary: {
+      enabled: true,
+      time: '21:00',
+    },
+    focusReminder: {
+      enabled: true,
+      interval: 120,
+    },
+  },
+  diet: {
+    dailyWaterGoal: 2000,
+  },
+};
+
+export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
+  general: {
+    exportPath: undefined,
+  },
+  focus: {
+    sounds: {
+      volume: 50,
+    },
+  },
+  interface: {
+    showSplashScreen: true,
+    buttonSfxEnabled: true,
+    closeAction: 'ask',
+  },
+};
+
+export const createDefaultUserSettingsPathUpdatedAt = (): UserSettingsPathUpdatedAt =>
+  Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathUpdatedAt;
+
+export const normalizeUserSettingsSyncMetadata = (
+  metadata?: Partial<UserSettingsSyncMetadata>,
+): UserSettingsSyncMetadata => ({
+  userSettingsPathUpdatedAt: {
+    ...createDefaultUserSettingsPathUpdatedAt(),
+    ...metadata?.userSettingsPathUpdatedAt,
+  },
+});
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  general: {
+    ...DEFAULT_USER_SETTINGS.general,
+    ...DEFAULT_DEVICE_SETTINGS.general,
+  },
+  companion: {
+    ...DEFAULT_USER_SETTINGS.companion,
+  },
+  schedule: {
+    ...DEFAULT_USER_SETTINGS.schedule,
+  },
+  focus: {
+    ...DEFAULT_USER_SETTINGS.focus,
+    sounds: {
+      ...DEFAULT_USER_SETTINGS.focus.sounds,
+      ...DEFAULT_DEVICE_SETTINGS.focus.sounds,
+    },
+  },
+  notifications: {
+    ...DEFAULT_USER_SETTINGS.notifications,
+  },
+  interface: {
+    ...DEFAULT_DEVICE_SETTINGS.interface,
+  },
+  diet: {
+    ...DEFAULT_USER_SETTINGS.diet,
+  },
+  syncMetadata: normalizeUserSettingsSyncMetadata(),
+};
+
+const mergeSettingsWithBase = (base: AppSettings, settings?: Partial<AppSettings>): AppSettings => ({
+  ...base,
+  ...settings,
+  general: {
+    ...base.general,
+    ...settings?.general,
+  },
+  companion: {
+    ...base.companion,
+    ...settings?.companion,
+  },
+  schedule: {
+    ...base.schedule,
+    ...settings?.schedule,
+  },
+  focus: {
+    ...base.focus,
+    ...settings?.focus,
+    sounds: {
+      ...base.focus.sounds,
+      ...settings?.focus?.sounds,
+    },
+  },
+  notifications: {
+    ...base.notifications,
+    ...settings?.notifications,
+    dailySummary: {
+      ...base.notifications.dailySummary,
+      ...settings?.notifications?.dailySummary,
+    },
+    focusReminder: {
+      ...base.notifications.focusReminder,
+      ...settings?.notifications?.focusReminder,
+    },
+  },
+  interface: {
+    ...base.interface,
+    ...settings?.interface,
+  },
+  diet: {
+    ...base.diet,
+    ...settings?.diet,
+  },
+  syncMetadata: normalizeUserSettingsSyncMetadata({
+    userSettingsPathUpdatedAt: {
+      ...base.syncMetadata?.userSettingsPathUpdatedAt,
+      ...settings?.syncMetadata?.userSettingsPathUpdatedAt,
+    },
+  }),
+});
+
+export const mergeSettings = (settings?: Partial<AppSettings>): AppSettings =>
+  mergeSettingsWithBase(DEFAULT_SETTINGS, settings);
+
+const buildUserSettings = (settings: AppSettings): UserSettings => ({
+  general: {
+    username: settings.general.username,
+    avatar: settings.general.avatar,
+    theme: settings.general.theme,
+    signature: settings.general.signature,
+    greetings: settings.general.greetings,
+  },
+  companion: { ...settings.companion },
+  schedule: { ...settings.schedule },
+  focus: {
+    defaultDuration: settings.focus.defaultDuration,
+    allowManualEntry: settings.focus.allowManualEntry,
+    sounds: {
+      enabled: settings.focus.sounds.enabled,
+    },
+  },
+  notifications: {
+    dailySummary: { ...settings.notifications.dailySummary },
+    focusReminder: { ...settings.notifications.focusReminder },
+  },
+  diet: {
+    dailyWaterGoal: settings.diet.dailyWaterGoal,
+  },
+});
+
+const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
+  general: {
+    exportPath: settings.general.exportPath,
+  },
+  focus: {
+    sounds: {
+      volume: settings.focus.sounds.volume,
+    },
+  },
+  interface: {
+    showSplashScreen: settings.interface.showSplashScreen,
+    buttonSfxEnabled: settings.interface.buttonSfxEnabled,
+    closeAction: settings.interface.closeAction,
+  },
+});
+
+const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath): unknown => {
+  switch (path) {
+    case 'general.username':
+      return settings.general.username;
+    case 'general.avatar':
+      return settings.general.avatar;
+    case 'general.theme':
+      return settings.general.theme;
+    case 'general.signature':
+      return settings.general.signature;
+    case 'general.greetings':
+      return settings.general.greetings;
+    case 'companion.useCustomName':
+      return settings.companion.useCustomName;
+    case 'companion.customName':
+      return settings.companion.customName;
+    case 'companion.tone':
+      return settings.companion.tone;
+    case 'companion.nameUsage':
+      return settings.companion.nameUsage;
+    case 'companion.lateNightCare':
+      return settings.companion.lateNightCare;
+    case 'companion.focusCare':
+      return settings.companion.focusCare;
+    case 'schedule.startHour':
+      return settings.schedule.startHour;
+    case 'schedule.endHour':
+      return settings.schedule.endHour;
+    case 'schedule.startOfWeek':
+      return settings.schedule.startOfWeek;
+    case 'schedule.dayStartHour':
+      return settings.schedule.dayStartHour;
+    case 'schedule.timeFormat':
+      return settings.schedule.timeFormat;
+    case 'schedule.dateFormat':
+      return settings.schedule.dateFormat;
+    case 'schedule.dateSeparator':
+      return settings.schedule.dateSeparator;
+    case 'focus.defaultDuration':
+      return settings.focus.defaultDuration;
+    case 'focus.allowManualEntry':
+      return settings.focus.allowManualEntry;
+    case 'focus.sounds.enabled':
+      return settings.focus.sounds.enabled;
+    case 'notifications.dailySummary.enabled':
+      return settings.notifications.dailySummary.enabled;
+    case 'notifications.dailySummary.time':
+      return settings.notifications.dailySummary.time;
+    case 'notifications.focusReminder.enabled':
+      return settings.notifications.focusReminder.enabled;
+    case 'notifications.focusReminder.interval':
+      return settings.notifications.focusReminder.interval;
+    case 'diet.dailyWaterGoal':
+      return settings.diet.dailyWaterGoal;
+    default:
+      return null;
+  }
+};
+
+const isSamePathValue = (left: unknown, right: unknown): boolean => {
+  if (left === right) {
+    return true;
+  }
+
+  if (
+    left !== null &&
+    right !== null &&
+    typeof left === 'object' &&
+    typeof right === 'object'
+  ) {
+    return JSON.stringify(left) === JSON.stringify(right);
+  }
+
+  return false;
+};
+
+export const applyUserSettingsPathMetadata = (
+  previousSettings?: Partial<AppSettings>,
+  nextSettings?: Partial<AppSettings>,
+  nowIso = new Date().toISOString(),
+): AppSettings => {
+  const previousMerged = mergeSettings(previousSettings);
+  const nextMerged = mergeSettingsWithBase(previousMerged, nextSettings);
+  const previousUserSettings = buildUserSettings(previousMerged);
+  const nextUserSettings = buildUserSettings(nextMerged);
+  const nextPathUpdatedAt = {
+    ...previousMerged.syncMetadata?.userSettingsPathUpdatedAt,
+  } as UserSettingsPathUpdatedAt;
+
+  USER_SETTINGS_PATHS.forEach((path) => {
+    nextPathUpdatedAt[path] = isSamePathValue(
+      getUserSettingsPathValue(previousUserSettings, path),
+      getUserSettingsPathValue(nextUserSettings, path),
+    )
+      ? previousMerged.syncMetadata?.userSettingsPathUpdatedAt?.[path] ?? null
+      : nowIso;
+  });
+
+  return mergeSettingsWithBase(nextMerged, {
+    syncMetadata: {
+      userSettingsPathUpdatedAt: nextPathUpdatedAt,
+    },
+  });
+};
+
+export const normalizeSettings = (settings?: Partial<AppSettings>): NormalizedSettings => {
+  const merged = mergeSettings(settings);
+  const userSettings = buildUserSettings(merged);
+  const deviceSettings = buildDeviceSettings(merged);
+  const userSettingsEnvelope: UserSettingsEnvelope = {
+    values: userSettings,
+    metadata: normalizeUserSettingsSyncMetadata(merged.syncMetadata),
+  };
+
+  return {
+    settings: merged,
+    userSettings,
+    deviceSettings,
+    userSettingsEnvelope,
+  };
+};

@@ -1,0 +1,166 @@
+import { v4 as uuidv4 } from 'uuid';
+import type { Habit, HabitRecord } from '../types';
+import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
+import { findActiveHabitRecord } from '../utils/syncFilters';
+
+export interface UpsertHabitRecordInput {
+  id?: string;
+  habitId: string;
+  date: string;
+  value: number;
+  note?: string;
+}
+
+export interface UpsertHabitRecordResult {
+  record: HabitRecord;
+  records: HabitRecord[];
+}
+
+export interface SaveHabitResult {
+  habit: Habit;
+  habits: Habit[];
+  created: boolean;
+}
+
+export interface ArchiveHabitResult {
+  changed: boolean;
+  habit?: Habit;
+  habits?: Habit[];
+}
+
+export interface HabitCommands {
+  upsertHabitRecord: (input: UpsertHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
+  saveHabit: (habit: Habit, nowIso?: string) => Promise<SaveHabitResult>;
+  archiveHabit: (habitId: string, nowIso?: string) => Promise<ArchiveHabitResult>;
+}
+
+export const createHabitCommands = (
+  deps: { habitRepository?: HabitRepository } = {},
+): HabitCommands => {
+  const repository = deps.habitRepository ?? habitRepository;
+
+  const normalizeHabitForSave = (
+    habit: Habit,
+    nowIso: string,
+    existingHabit?: Habit,
+  ): Habit => ({
+    ...(existingHabit ?? {}),
+    ...habit,
+    archived: habit.archived ?? existingHabit?.archived ?? false,
+    createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    deletedAt: habit.deletedAt ?? existingHabit?.deletedAt ?? null,
+  });
+
+  return {
+    upsertHabitRecord: async (input, nowIso = new Date().toISOString()) => {
+      const [habits, records] = await Promise.all([
+        repository.readHabits(),
+        repository.readHabitRecords(),
+      ]);
+      const habit = habits.find((item) => item.id === input.habitId);
+
+      const existing = input.id
+        ? records.find((record) => record.id === input.id)
+        : findActiveHabitRecord(records, input.habitId, input.date)
+          ?? [...records]
+            .reverse()
+            .find(
+              (record) => record.habitId === input.habitId && record.date === input.date,
+            );
+
+      const completed = habit ? input.value >= habit.goal : existing?.completed ?? false;
+      const record: HabitRecord = existing
+        ? {
+            ...existing,
+            habitId: input.habitId,
+            date: input.date,
+            value: input.value,
+            completed,
+            note: input.note,
+            createdAt: existing.createdAt ?? nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          }
+        : {
+            id: input.id ?? uuidv4(),
+            habitId: input.habitId,
+            date: input.date,
+            value: input.value,
+            completed,
+            note: input.note,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
+
+      const nextRecords = existing
+        ? records.map((item) => (item.id === existing.id ? record : item))
+        : [...records, record];
+
+      await repository.writeHabitRecords(nextRecords);
+
+      return {
+        record,
+        records: nextRecords,
+      };
+    },
+    saveHabit: async (habit, nowIso = new Date().toISOString()) => {
+      const habits = await repository.readHabits();
+      const existingHabit = habits.find((item) => item.id === habit.id);
+      const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
+      const created = !existingHabit;
+      const nextHabits = existingHabit
+        ? habits.map((item) => (item.id === normalizedHabit.id ? normalizedHabit : item))
+        : [...habits, normalizedHabit];
+
+      await repository.writeHabits(nextHabits);
+
+      return {
+        habit: normalizedHabit,
+        habits: nextHabits,
+        created,
+      };
+    },
+    archiveHabit: async (habitId, nowIso = new Date().toISOString()) => {
+      const habits = await repository.readHabits();
+      let changed = false;
+      let archivedHabit: Habit | undefined;
+
+      const nextHabits = habits.map((habit) => {
+        if (habit.id !== habitId) {
+          return habit;
+        }
+
+        archivedHabit =
+          habit.archived && habit.deletedAt
+            ? habit
+            : {
+                ...habit,
+                archived: true,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+
+        changed = !(habit.archived && habit.deletedAt);
+        return archivedHabit;
+      });
+
+      if (changed) {
+        await repository.writeHabits(nextHabits);
+      }
+
+      return {
+        changed,
+        habit: archivedHabit,
+        habits: changed ? nextHabits : habits,
+      };
+    },
+  };
+};
+
+const defaultHabitCommands = createHabitCommands();
+
+export const upsertHabitRecord = defaultHabitCommands.upsertHabitRecord;
+export const saveHabit = defaultHabitCommands.saveHabit;
+export const archiveHabit = defaultHabitCommands.archiveHabit;

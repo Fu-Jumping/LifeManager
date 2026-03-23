@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Select } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
-import { addSupplementaryRecord } from '../services/focusService';
+import { addFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
+import { isActiveHabit } from '../utils/syncFilters';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -30,7 +31,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       const dbData = await getDB();
       setExistingLogs(dbData.focusLogs || []);
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
-      setHabits((dbData.habits || []).filter((habit) => !habit.archived));
+      setHabits((dbData.habits || []).filter(isActiveHabit));
     };
 
     void fetchOptions();
@@ -115,7 +116,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         }
       }
 
-      await addSupplementaryRecord(draft);
+      await addFocusSession(draft);
 
       message.success('记录补录成功');
       onSuccess();

@@ -18,6 +18,7 @@ import dayjs from 'dayjs';
 import type { Task, FocusLog, Habit, HabitRecord } from '../../../../types';
 import { isProjectTask } from '../../../../services/projectRules';
 import LegendPieChart from '../../../../components/LegendPieChart';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../../../../utils/syncFilters';
 
 interface FocusStatisticsProps {
   tasks: Task[];
@@ -37,6 +38,12 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
   rangeType 
 }) => {
   const COLORS = ['#10B981', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6'];
+  const activeFocusLogs = useMemo(() => focusLogs.filter(isActiveFocusLog), [focusLogs]);
+  const activeHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
+  const activeHabitRecords = useMemo(
+    () => habitRecords.filter((record) => !record.deletedAt),
+    [habitRecords],
+  );
 
   const datesInView = useMemo(() => {
     const [start, end] = dateRange;
@@ -53,13 +60,13 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
 
   const totalFocusTimeInRange = useMemo(() => {
     const [start, end] = dateRange;
-    return focusLogs
+    return activeFocusLogs
         .filter(l => {
             const d = dayjs(l.date);
             return (d.isSame(start, 'day') || d.isAfter(start)) && (d.isSame(end, 'day') || d.isBefore(end));
         })
         .reduce((acc, cur) => acc + cur.duration, 0);
-  }, [focusLogs, dateRange]);
+  }, [activeFocusLogs, dateRange]);
 
   const taskStats = useMemo(() => {
     const [start, end] = dateRange;
@@ -82,9 +89,8 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
       let totalPercent = 0;
       let habitCount = 0;
 
-      habits.forEach(h => {
-        if (h.archived) return;
-        const record = habitRecords.find(r => r.habitId === h.id && r.date === date);
+      activeHabits.forEach(h => {
+        const record = findActiveHabitRecord(activeHabitRecords, h.id, date);
         const val = record?.value || 0;
         const p = Math.min(100, (val / h.goal) * 100);
         totalPercent += p;
@@ -96,24 +102,24 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
         rate: habitCount > 0 ? Math.round(totalPercent / habitCount) : 0
       };
     });
-  }, [datesInView, habits, habitRecords]);
+  }, [datesInView, activeHabits, activeHabitRecords]);
 
   const focusData = useMemo(() => {
     return datesInView.map(date => {
-      const logs = focusLogs.filter(l => l.date === date);
+      const logs = activeFocusLogs.filter(l => l.date === date);
       const totalMinutes = logs.reduce((acc, cur) => acc + cur.duration, 0);
       return {
         date: dayjs(date).format('MM-DD'),
         minutes: totalMinutes
       };
     });
-  }, [datesInView, focusLogs]);
+  }, [datesInView, activeFocusLogs]);
 
   // Today specific: Focus distribution by tag
   const todayFocusDistribution = useMemo(() => {
     if (rangeType !== 'today') return [];
     const todayStr = dateRange[0].format('YYYY-MM-DD');
-    const logs = focusLogs.filter(l => l.date === todayStr);
+    const logs = activeFocusLogs.filter(l => l.date === todayStr);
     
     const dist: {[key: string]: number} = {};
     logs.forEach(l => {
@@ -122,7 +128,7 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
     });
     
     return Object.entries(dist).map(([name, value]) => ({ name, value }));
-  }, [focusLogs, rangeType, dateRange]);
+  }, [activeFocusLogs, rangeType, dateRange]);
 
   // Today specific: Task Status
   const todayTaskDistribution = useMemo(() => {

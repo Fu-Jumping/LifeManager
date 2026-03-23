@@ -4,6 +4,7 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getMainDB, setupDB } from './db';
+import { setupSyncState } from './syncState';
 import { setupJournalLibraryHandlers } from './journalLibrary';
 import { setupNotesHandlers } from './notes';
 import { UPDATES_ENABLED } from './features';
@@ -247,6 +248,7 @@ function createWindow () {
 
 app.whenReady().then(async () => {
   await setupDB();
+  await setupSyncState();
   app.setAppUserModelId('com.lifemanager.app');
 
   const restoreMainWindow = () => {

@@ -36,7 +36,7 @@ import {
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
-import { clearAllData, getDB, replaceAllData, updateDB } from '../services/db';
+import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData, updateDB } from '../services/db';
 import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
@@ -52,57 +52,6 @@ interface UserOptionsModalProps {
     onClose: () => void;
     initialTab?: string;
 }
-
-const FALLBACK_SETTINGS: AppSettings = {
-    general: {
-        username: 'User',
-        theme: 'auto',
-        signature: 'To be a better self',
-    },
-    companion: {
-        useCustomName: false,
-        customName: '',
-        tone: 'gentle',
-        nameUsage: 'balanced',
-        lateNightCare: true,
-        focusCare: true,
-    },
-    schedule: {
-        startHour: 7,
-        endHour: 23,
-        startOfWeek: 1,
-        dayStartHour: 0,
-        timeFormat: '24h',
-        dateFormat: 'YYYY-MM-DD',
-        dateSeparator: '-',
-    },
-    focus: {
-        defaultDuration: 25,
-        allowManualEntry: true,
-        sounds: {
-            enabled: true,
-            volume: 50,
-        },
-    },
-    notifications: {
-        dailySummary: {
-            enabled: true,
-            time: '21:00',
-        },
-        focusReminder: {
-            enabled: true,
-            interval: 120,
-        },
-    },
-    interface: {
-        showSplashScreen: true,
-        buttonSfxEnabled: true,
-        closeAction: 'ask',
-    },
-    diet: {
-        dailyWaterGoal: 2000,
-    },
-};
 
 const tabContentStyle: React.CSSProperties = {
     padding: '0 20px 8px',
@@ -162,32 +111,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setLoading(true);
             const dbData = await getDB();
             if (dbData.settings) {
-                const currentSettings = {
-                    ...FALLBACK_SETTINGS,
-                    ...dbData.settings,
-                    general: { ...FALLBACK_SETTINGS.general, ...dbData.settings.general },
-                    companion: { ...FALLBACK_SETTINGS.companion, ...dbData.settings.companion },
-                    schedule: { ...FALLBACK_SETTINGS.schedule, ...dbData.settings.schedule },
-                    focus: {
-                        ...FALLBACK_SETTINGS.focus,
-                        ...dbData.settings.focus,
-                        sounds: { ...FALLBACK_SETTINGS.focus.sounds, ...dbData.settings.focus?.sounds },
-                    },
-                    notifications: {
-                        ...FALLBACK_SETTINGS.notifications,
-                        ...dbData.settings.notifications,
-                        dailySummary: {
-                            ...FALLBACK_SETTINGS.notifications.dailySummary,
-                            ...dbData.settings.notifications?.dailySummary,
-                        },
-                        focusReminder: {
-                            ...FALLBACK_SETTINGS.notifications.focusReminder,
-                            ...dbData.settings.notifications?.focusReminder,
-                        },
-                    },
-                    interface: { ...FALLBACK_SETTINGS.interface, ...dbData.settings.interface },
-                    diet: { ...FALLBACK_SETTINGS.diet, ...dbData.settings.diet },
-                } satisfies AppSettings;
+                const currentSettings = normalizeSettings(dbData.settings).settings satisfies AppSettings;
 
                 setSettings(currentSettings);
                 setAvatarUrl(currentSettings.general.avatar);
@@ -232,7 +156,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const buildSettingsFromValues = (values: Record<string, any>): AppSettings => {
-        const base = settings ?? FALLBACK_SETTINGS;
+        const base = settings ?? DEFAULT_SETTINGS;
         return {
             general: {
                 ...base.general,

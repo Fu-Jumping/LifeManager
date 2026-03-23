@@ -3,7 +3,8 @@ import { Modal, Form, Input, Select, DatePicker, message, Button, Popconfirm, Sp
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import { getDB, updateDB } from '../services/db';
+import { getDB } from '../services/db';
+import { saveTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import TaskDatePicker from './TaskDatePicker';
@@ -159,24 +160,18 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         ...dateProps,
       };
 
-      const dbData = await getDB();
-      let newTasks = [...dbData.tasks];
-
       if (task) {
-        newTasks = newTasks.map((item) => {
-          if (item.id === task.id) {
-            return finalizeTaskForSave(
-              {
-                ...item,
-                ...taskData,
-                updatedAt: new Date().toISOString(),
-              },
-              dateConfig,
-            );
-          }
-
-          return item;
-        });
+        const dbData = await getDB();
+        const currentTask = dbData.tasks.find((item) => item.id === task.id) ?? task;
+        const nextTask = finalizeTaskForSave(
+          {
+            ...currentTask,
+            ...taskData,
+            updatedAt: new Date().toISOString(),
+          },
+          dateConfig,
+        );
+        await saveTask(nextTask);
       } else {
         const newTask = finalizeTaskForSave(
           {
@@ -190,10 +185,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           },
           dateConfig,
         );
-        newTasks.push(newTask);
+        await saveTask(newTask);
       }
-
-      await updateDB('tasks', newTasks);
       message.success(task ? '任务更新成功' : '任务创建成功');
       onSuccess();
     } catch (error: any) {
@@ -211,13 +204,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
     try {
       setIsSaving(true);
-      const dbData = await getDB();
-      const newTasks = dbData.tasks.map((item) =>
-        item.id === task.id
-          ? { ...item, deletedAt: new Date().toISOString() }
-          : item,
-      );
-      await updateDB('tasks', newTasks);
+      await softDeleteTask(task.id);
       message.success('任务已移至回收站');
       onSuccess();
     } catch (error) {

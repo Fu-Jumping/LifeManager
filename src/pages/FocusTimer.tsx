@@ -8,7 +8,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
@@ -17,7 +17,9 @@ import TaskInfoModal from '../components/TaskInfoModal';
 import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../services/projectRules';
-import { addSupplementaryRecord } from '../services/focusService';
+import { addFocusSession } from '../commands/focus';
+import { upsertHabitRecord } from '../commands/habits';
+import { saveTask } from '../commands/tasks';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import {
@@ -28,6 +30,7 @@ import {
 } from '../utils/urlUtils';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
+import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
 import LocalMediaThumbnail from '../components/media/LocalMediaThumbnail';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
 
@@ -668,7 +671,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   useEffect(() => {
     if (!dbLoaded) return;
-    if (selectedHabitId && !habits.some(h => h.id === selectedHabitId && !h.archived)) {
+    if (selectedHabitId && !habits.some(h => h.id === selectedHabitId && isActiveHabit(h))) {
       setSelectedHabitId(undefined);
       if (focusType === 'habit') setFocusType(undefined);
     }
@@ -832,13 +835,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
             currentDate,
           )
         : { ...latestTask, status: (latestTask.status === 'completed' ? 'todo' : 'completed') as TaskStatus };
-      const updatedTasks = latestTasks.map((t) => (t.id === task.id ? updatedTask : t));
-      setTasks(updatedTasks);
-      await updateDB('tasks', updatedTasks);
+      const saveResult = await saveTask(updatedTask);
+      setTasks(saveResult.tasks);
   };
 
   const isHabitDueToday = React.useCallback((habit: Habit) => {
-      if (habit.archived) return false;
+      if (!isActiveHabit(habit)) return false;
       const { type, days, interval } = habit.frequency;
       const date = dayjs(currentDate);
       if (type === 'daily') return true;
@@ -857,14 +859,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       return habits.filter(h => isHabitDueToday(h));
   }, [habits, isHabitDueToday]);
 
-  const upsertHabitRecord = async (habit: Habit, value: number) => {
-      const completed = value >= habit.goal;
-      const existing = habitRecords.find(r => r.habitId === habit.id && r.date === currentDate);
-      const nextRecords = existing
-          ? habitRecords.map(r => r.id === existing.id ? { ...r, value, completed } : r)
-          : [...habitRecords, { id: uuidv4(), habitId: habit.id, date: currentDate, value, completed }];
-      setHabitRecords(nextRecords);
-      await updateDB('habitRecords', nextRecords);
+  const persistHabitValue = async (habit: Habit, value: number) => {
+      const existing = findActiveHabitRecord(habitRecords, habit.id, currentDate);
+      const result = await upsertHabitRecord({
+          id: existing?.id,
+          habitId: habit.id,
+          date: currentDate,
+          value,
+      });
+      setHabitRecords(result.records);
   };
 
   function handleQuickStart(task: Task) {
@@ -1003,7 +1006,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     
     const pendingHabitId = localStorage.getItem('pendingFocusHabitId');
     if (pendingHabitId && habits.length > 0) {
-        const habit = habits.find(h => h.id === pendingHabitId);
+        const habit = habits.find(h => h.id === pendingHabitId && isActiveHabit(h));
         if (habit) {
             if (hasStarted && isActive) {
                 messageApi.info('请先结束当前专注');
@@ -1104,7 +1107,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
 
     try {
-      await addSupplementaryRecord(newLog);
+      await addFocusSession(newLog);
       messageApi.success('Focus log saved');
     } catch (err) {
       console.error(err);
@@ -1335,7 +1338,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const handleHabitSelect = (value: string) => {
-      const habit = habits.find(h => h.id === value);
+      const habit = habits.find(h => h.id === value && isActiveHabit(h));
       if (habit) {
           setSelectedHabitId(habit.id);
           setTag(habit.title);
@@ -2031,7 +2034,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         {todayHabits.length > 0 ? (
                                             <div>
                                                 {todayHabits.map((item) => {
-                                                    const todayRecord = habitRecords.find(r => r.habitId === item.id && r.date === currentDate);
+                                                    const todayRecord = findActiveHabitRecord(habitRecords, item.id, currentDate);
                                                     const current = todayRecord?.value || 0;
                                                     const isCompleted = todayRecord?.completed || false;
                                                     const percent = Math.min(100, Math.round((current / item.goal) * 100));
@@ -2062,7 +2065,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     onClick={async () => {
                                                                         if (item.type !== 'boolean') return;
                                                                         const nextValue = isCompleted ? 0 : item.goal;
-                                                                        await upsertHabitRecord(item, nextValue);
+                                                                        await persistHabitValue(item, nextValue);
                                                                     }}
                                                                 >
                                                                     {item.title}
@@ -2083,7 +2086,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                                 onClick={async (e) => {
                                                                                     e.stopPropagation();
                                                                                     const nextValue = isCompleted ? 0 : item.goal;
-                                                                                    await upsertHabitRecord(item, nextValue);
+                                                                                    await persistHabitValue(item, nextValue);
                                                                                 }}
                                                                             />
                                                                         </Tooltip>
@@ -2098,7 +2101,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                                 icon={<PlusCircleOutlined />}
                                                                                 onClick={async (e) => {
                                                                                     e.stopPropagation();
-                                                                                    await upsertHabitRecord(item, current + 1);
+                                                                                    await persistHabitValue(item, current + 1);
                                                                                 }}
                                                                             />
                                                                         </Tooltip>

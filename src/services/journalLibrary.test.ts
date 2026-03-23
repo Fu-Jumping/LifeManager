@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createJournalCommands } from '../commands/journals';
 import { getJournalLibraryAPI } from './journalLibrary';
 
 describe('getJournalLibraryAPI', () => {
@@ -45,5 +46,34 @@ describe('getJournalLibraryAPI', () => {
     });
 
     expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('exposes a command boundary that delegates journal upsert to repository', async () => {
+    const repositoryResult = {
+      success: true as const,
+      journal: {
+        date: '2026-03-19',
+        lifeLog: 'Life log',
+        tomorrowPlan: 'Tomorrow',
+      },
+      journals: {},
+      filePath: '/journals/2026-03/2026-03-19.md',
+    };
+    const upsertEntry = vi.fn(async () => repositoryResult);
+    const commands = createJournalCommands({
+      journalRepository: {
+        readAll: async () => ({}),
+        upsertEntry,
+      },
+    });
+
+    const payload = {
+      date: '2026-03-19',
+      lifeLog: 'Life log',
+      tomorrowPlan: 'Tomorrow',
+    };
+
+    await expect(commands.upsertJournalEntry(payload)).resolves.toEqual(repositoryResult);
+    expect(upsertEntry).toHaveBeenCalledWith(payload);
   });
 });

@@ -132,6 +132,42 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     expect(await screen.findByText('跑步')).toBeInTheDocument();
   });
 
+  it('今日习惯列表不显示已 tombstone 的习惯', async () => {
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h1',
+        title: 'Active Habit',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'h2',
+        title: 'Deleted Habit',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: new Date().toISOString(),
+        deletedAt: new Date().toISOString(),
+      },
+    ];
+
+    render(<FocusTimer />);
+
+    const habitTab = await screen.findByRole('tab', { name: /习惯打卡/ });
+    act(() => {
+      fireEvent.click(habitTab);
+    });
+
+    expect(await screen.findByText('Active Habit')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted Habit')).not.toBeInTheDocument();
+  });
+
   it('勾选完成基于最新 DB，避免已删任务被写回', async () => {
     render(<FocusTimer />);
 

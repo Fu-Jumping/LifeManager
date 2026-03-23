@@ -132,4 +132,86 @@ describe('DailySummary 今日专注空状态', () => {
     expect(cardBody?.children).toHaveLength(2);
     expect(cardBody?.lastElementChild).toContainElement(emptyRoot);
   });
+
+  it('does not render tombstoned habits in the daily habit area', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [],
+      habits: [
+        {
+          id: 'habit-1',
+          title: 'Active Habit',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: '2026-03-21T00:00:00.000Z',
+        },
+        {
+          id: 'habit-2',
+          title: 'Deleted Habit',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: '2026-03-21T00:00:00.000Z',
+          deletedAt: '2026-03-22T08:00:00.000Z',
+        },
+      ],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        general: { username: 'Tester', theme: 'light' },
+        companion: {
+          useCustomName: false,
+          customName: '',
+          tone: 'gentle',
+          nameUsage: 'balanced',
+          lateNightCare: true,
+          focusCare: true,
+        },
+        schedule: {
+          startHour: 8,
+          endHour: 22,
+          startOfWeek: 1,
+          dayStartHour: 0,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+        focus: {
+          defaultDuration: 25,
+          allowManualEntry: true,
+          sounds: { enabled: true, volume: 50 },
+        },
+        notifications: {
+          dailySummary: { enabled: false, time: '21:00' },
+          focusReminder: { enabled: false, interval: 120 },
+        },
+        interface: { showSplashScreen: false, buttonSfxEnabled: true },
+        diet: { dailyWaterGoal: 2000 },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    expect((await screen.findAllByText('Active Habit')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Deleted Habit')).not.toBeInTheDocument();
+  });
 });

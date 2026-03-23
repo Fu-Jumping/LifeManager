@@ -1,5 +1,6 @@
 // electron/preload.ts
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { SyncStatePatch } from '../src/types/sync';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   dbRead: () => ipcRenderer.invoke('db:read'),
@@ -7,6 +8,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
+  syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
+  syncStateUpdate: (patch: SyncStatePatch) =>
+    ipcRenderer.invoke('sync-state:update', patch),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),

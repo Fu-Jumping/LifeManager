@@ -20,6 +20,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { MenuProps } from 'antd';
 import type { ProjectStatus, Task } from '../types';
 import { getDB, updateDB } from '../services/db';
+import { saveTask, softDeleteTask } from '../commands/tasks';
 import {
   applyManualProjectStatus,
   PROJECT_KIND_META,
@@ -169,9 +170,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
     const db = await getDB();
     const syncResult = options?.skipSync ? { task: nextTask, reopened: false } : syncProjectTask(nextTask, effectiveToday);
     const persistedTask = { ...syncResult.task, updatedAt: new Date().toISOString() };
-    const updatedTasks = db.tasks.map((item) => (item.id === persistedTask.id ? persistedTask : item));
 
-    await updateDB('tasks', updatedTasks);
+    await saveTask(persistedTask);
     if (options?.record) {
       await updateDB('progressRecords', [...(db.progressRecords || []), options.record as any]);
     }
@@ -192,11 +192,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
     if (!currentTask) return;
     try {
       setIsActing(true);
-      const db = await getDB();
-      const updatedTasks = db.tasks.map((item) =>
-        item.id === currentTask.id ? { ...item, deletedAt: new Date().toISOString() } : item,
-      );
-      await updateDB('tasks', updatedTasks);
+      await softDeleteTask(currentTask.id);
       message.success(TEXT.movedToTrash);
       onClose();
       onChanged?.();
