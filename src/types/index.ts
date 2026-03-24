@@ -347,9 +347,10 @@ export interface AppSettings {
   diet: {
     dailyWaterGoal: number;
   };
-  syncMetadata?: {
-    userSettingsPathUpdatedAt?: Partial<Record<UserSettingsPath, string | null>>;
+  sync: {
+    serverBaseUrl?: string;
   };
+  syncMetadata?: UserSettingsSyncMetadata;
 }
 
 export type UserSettingsPath =
@@ -386,6 +387,27 @@ export interface UserSettingsSyncMetadata {
   userSettingsPathUpdatedAt: UserSettingsPathUpdatedAt;
 }
 
+export interface UserSettingsSyncMetadataPatch {
+  userSettingsPathUpdatedAt?: Partial<UserSettingsPathUpdatedAt>;
+}
+
+export type AppSettingsPatch = {
+  general?: Partial<AppSettings['general']>;
+  companion?: Partial<AppSettings['companion']>;
+  schedule?: Partial<AppSettings['schedule']>;
+  focus?: Partial<Omit<AppSettings['focus'], 'sounds'>> & {
+    sounds?: Partial<AppSettings['focus']['sounds']>;
+  };
+  notifications?: Partial<Omit<AppSettings['notifications'], 'dailySummary' | 'focusReminder'>> & {
+    dailySummary?: Partial<AppSettings['notifications']['dailySummary']>;
+    focusReminder?: Partial<AppSettings['notifications']['focusReminder']>;
+  };
+  interface?: Partial<AppSettings['interface']>;
+  diet?: Partial<AppSettings['diet']>;
+  sync?: Partial<AppSettings['sync']>;
+  syncMetadata?: UserSettingsSyncMetadataPatch;
+};
+
 export type UserSettings = {
   general: Pick<AppSettings['general'], 'username' | 'avatar' | 'theme' | 'signature' | 'greetings'>;
   companion: AppSettings['companion'];
@@ -405,6 +427,7 @@ export type DeviceSettings = {
     sounds: Pick<AppSettings['focus']['sounds'], 'volume'>;
   };
   interface: AppSettings['interface'];
+  sync: AppSettings['sync'];
 };
 
 export interface UserSettingsEnvelope {

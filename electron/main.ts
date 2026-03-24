@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } from 'elec
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { setupAuthSession } from './authSession';
 import { getMainDB, setupDB } from './db';
 import { setupSyncState } from './syncState';
 import { setupJournalLibraryHandlers } from './journalLibrary';
@@ -248,6 +249,7 @@ function createWindow () {
 
 app.whenReady().then(async () => {
   await setupDB();
+  await setupAuthSession();
   await setupSyncState();
   app.setAppUserModelId('com.lifemanager.app');
 

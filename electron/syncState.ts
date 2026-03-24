@@ -3,7 +3,12 @@ import { randomUUID } from 'crypto';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
-import type { SyncStatePatch, SyncStateSnapshot } from '../src/types/sync';
+import {
+  normalizeSyncCursor,
+  normalizeSyncPullEchoState,
+  type SyncStatePatch,
+  type SyncStateSnapshot,
+} from '../src/types/sync';
 
 type SyncStateStore = Pick<Low<SyncStateSnapshot>, 'data' | 'write'>;
 
@@ -11,6 +16,13 @@ const cloneSyncStateSnapshot = (
   snapshot: SyncStateSnapshot,
 ): SyncStateSnapshot => ({
   ...snapshot,
+  pushCursor: snapshot.pushCursor ? { ...snapshot.pushCursor } : null,
+  pullCursor: snapshot.pullCursor ? { ...snapshot.pullCursor } : null,
+  ...(snapshot.pullEchoes
+    ? {
+        pullEchoes: structuredClone(snapshot.pullEchoes),
+      }
+    : {}),
 });
 
 const normalizeTimestamp = (value: unknown): string | null =>
@@ -49,6 +61,9 @@ export const createDefaultSyncState = (
   lastPullAt: null,
   lastPushAt: null,
   lastSuccessfulSyncAt: null,
+  deviceRegisteredAt: null,
+  pushCursor: null,
+  pullCursor: null,
   pendingOutboxCount: 0,
   syncEnabled: false,
 });
@@ -56,14 +71,22 @@ export const createDefaultSyncState = (
 export const normalizeSyncStateSnapshot = (
   snapshot?: Partial<SyncStateSnapshot> | null,
   fallbackDeviceId?: string,
-): SyncStateSnapshot => ({
-  deviceId: normalizeDeviceId(snapshot?.deviceId, fallbackDeviceId),
-  lastPullAt: normalizeTimestamp(snapshot?.lastPullAt),
-  lastPushAt: normalizeTimestamp(snapshot?.lastPushAt),
-  lastSuccessfulSyncAt: normalizeTimestamp(snapshot?.lastSuccessfulSyncAt),
-  pendingOutboxCount: normalizePendingOutboxCount(snapshot?.pendingOutboxCount),
-  syncEnabled: snapshot?.syncEnabled === true,
-});
+): SyncStateSnapshot => {
+  const pullEchoes = normalizeSyncPullEchoState(snapshot?.pullEchoes);
+
+  return {
+    deviceId: normalizeDeviceId(snapshot?.deviceId, fallbackDeviceId),
+    lastPullAt: normalizeTimestamp(snapshot?.lastPullAt),
+    lastPushAt: normalizeTimestamp(snapshot?.lastPushAt),
+    lastSuccessfulSyncAt: normalizeTimestamp(snapshot?.lastSuccessfulSyncAt),
+    deviceRegisteredAt: normalizeTimestamp(snapshot?.deviceRegisteredAt),
+    pushCursor: normalizeSyncCursor(snapshot?.pushCursor),
+    pullCursor: normalizeSyncCursor(snapshot?.pullCursor),
+    ...(pullEchoes ? { pullEchoes } : {}),
+    pendingOutboxCount: normalizePendingOutboxCount(snapshot?.pendingOutboxCount),
+    syncEnabled: snapshot?.syncEnabled === true,
+  };
+};
 
 let syncStateStore: Low<SyncStateSnapshot>;
 

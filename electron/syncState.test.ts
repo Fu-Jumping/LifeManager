@@ -10,8 +10,27 @@ describe('electron sync state helpers', () => {
         pendingOutboxCount: 3,
         syncEnabled: true,
         lastPullAt: '2026-03-23T10:00:00.000Z',
+        pushCursor: {
+          updatedAfter: '2026-03-23T09:00:00.000Z',
+          lastSeenId: 'task-1',
+          lastSeenIdempotencyKey:
+            'device-1:tasks:task-1:2026-03-23T09:00:00.000Z:upsert',
+        },
+        pullCursor: {
+          updatedAfter: '2026-03-23T10:00:00.000Z',
+          lastSeenId: 'task-2',
+          lastSeenIdempotencyKey:
+            'device-remote:tasks:task-2:2026-03-23T10:00:00.000Z:upsert',
+        },
+        pullEchoes: {
+          'tasks:task-2': {
+            updatedAt: '2026-03-23T10:00:00.000Z',
+            operation: 'upsert',
+            deletedAt: null,
+          },
+        },
       },
-      'device-fixed',
+      'device-fixed' as any,
     );
 
     expect(normalized).toEqual({
@@ -19,6 +38,26 @@ describe('electron sync state helpers', () => {
       lastPullAt: '2026-03-23T10:00:00.000Z',
       lastPushAt: null,
       lastSuccessfulSyncAt: null,
+      deviceRegisteredAt: null,
+      pushCursor: {
+        updatedAfter: '2026-03-23T09:00:00.000Z',
+        lastSeenId: 'task-1',
+        lastSeenIdempotencyKey:
+          'device-1:tasks:task-1:2026-03-23T09:00:00.000Z:upsert',
+      },
+      pullCursor: {
+        updatedAfter: '2026-03-23T10:00:00.000Z',
+        lastSeenId: 'task-2',
+        lastSeenIdempotencyKey:
+          'device-remote:tasks:task-2:2026-03-23T10:00:00.000Z:upsert',
+      },
+      pullEchoes: {
+        'tasks:task-2': {
+          updatedAt: '2026-03-23T10:00:00.000Z',
+          operation: 'upsert',
+          deletedAt: null,
+        },
+      },
       pendingOutboxCount: 3,
       syncEnabled: true,
     });

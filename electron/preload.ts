@@ -1,5 +1,6 @@
 // electron/preload.ts
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { AuthSessionInput } from '../src/types/auth';
 import type { SyncStatePatch } from '../src/types/sync';
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -8,6 +9,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
+  authSessionRead: () => ipcRenderer.invoke('auth-session:read'),
+  authSessionSave: (session: AuthSessionInput) =>
+    ipcRenderer.invoke('auth-session:save', session),
+  authSessionClear: () => ipcRenderer.invoke('auth-session:clear'),
   syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
   syncStateUpdate: (patch: SyncStatePatch) =>
     ipcRenderer.invoke('sync-state:update', patch),

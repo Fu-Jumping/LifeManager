@@ -5,6 +5,18 @@ import WaterTracker from '../components/WaterTracker';
 import { getDB, updateDB } from '../../../services/db';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
+const { updateUserSettingsMock } = vi.hoisted(() => ({
+  updateUserSettingsMock: vi.fn(async () => ({
+    settings: {
+      diet: { dailyWaterGoal: 2500 },
+    },
+  })),
+}));
+
+vi.mock('../../../commands/settings', () => ({
+  updateUserSettings: updateUserSettingsMock,
+}));
+
 // Mock DB
 vi.mock('../../../services/db', () => ({
   getDB: vi.fn(),
@@ -73,6 +85,27 @@ describe('WaterTracker', () => {
           amount: 1500
         })
       ]));
+    });
+  });
+
+  it('persists daily water goal through settings command', async () => {
+    render(<WaterTracker date={mockDate} />);
+
+    await waitFor(() => screen.getByText('1000 / 2000 ml'));
+
+    fireEvent.click(screen.getByTestId('water-goal-settings'));
+
+    const goalInput = await screen.findByRole('spinbutton');
+    fireEvent.change(goalInput, { target: { value: '2500' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(updateUserSettingsMock).toHaveBeenCalledWith({
+        diet: {
+          dailyWaterGoal: 2500,
+        },
+      });
     });
   });
 });

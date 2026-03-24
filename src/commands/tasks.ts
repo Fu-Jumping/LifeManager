@@ -21,6 +21,16 @@ export interface SoftDeleteTaskResult extends SetTaskCompletedResult {
   tasks?: Task[];
 }
 
+export interface UpdateTaskResult extends SetTaskCompletedResult {
+  tasks?: Task[];
+}
+
+export interface DeleteTasksResult {
+  changed: boolean;
+  tasks: Task[];
+  removedCount?: number;
+}
+
 export interface TaskCommands {
   setTaskCompleted: (taskId: string, completed: boolean, nowIso?: string) => Promise<SetTaskCompletedResult>;
   completeTask: (taskId: string, nowIso?: string) => Promise<SetTaskCompletedResult>;
@@ -28,6 +38,10 @@ export interface TaskCommands {
   saveTask: (task: Task, nowIso?: string) => Promise<SaveTaskResult>;
   saveTasks: (tasks: Task[], nowIso?: string) => Promise<SaveTasksResult>;
   softDeleteTask: (taskId: string, nowIso?: string) => Promise<SoftDeleteTaskResult>;
+  setTaskPlanDate: (taskId: string, planDate?: string, nowIso?: string) => Promise<UpdateTaskResult>;
+  restoreDeletedTask: (taskId: string, nowIso?: string) => Promise<UpdateTaskResult>;
+  permanentlyDeleteTask: (taskId: string) => Promise<DeleteTasksResult>;
+  clearDeletedTasks: () => Promise<DeleteTasksResult>;
 }
 
 export const createTaskCommands = (
@@ -183,6 +197,119 @@ export const createTaskCommands = (
     };
   };
 
+  const setTaskPlanDate = async (
+    taskId: string,
+    planDate?: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => {
+    const tasks = await taskRepo.readAll();
+    let changed = false;
+    let updatedTask: Task | undefined;
+
+    const nextTasks = tasks.map((task) => {
+      if (task.id !== taskId || task.deletedAt) {
+        return task;
+      }
+
+      const needsUpdate = task.planDate !== planDate;
+      if (!needsUpdate) {
+        updatedTask = task;
+        return task;
+      }
+
+      changed = true;
+      updatedTask = {
+        ...task,
+        planDate,
+        updatedAt: nowIso,
+      };
+      return updatedTask;
+    });
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      task: updatedTask,
+      tasks: changed ? nextTasks : tasks,
+    };
+  };
+
+  const restoreDeletedTask = async (
+    taskId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => {
+    const tasks = await taskRepo.readAll();
+    let changed = false;
+    let updatedTask: Task | undefined;
+
+    const nextTasks = tasks.map((task) => {
+      if (task.id !== taskId) {
+        return task;
+      }
+
+      if (!task.deletedAt) {
+        updatedTask = task;
+        return task;
+      }
+
+      changed = true;
+      updatedTask = {
+        ...task,
+        deletedAt: undefined,
+        updatedAt: nowIso,
+      };
+      return updatedTask;
+    });
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      task: updatedTask,
+      tasks: changed ? nextTasks : tasks,
+    };
+  };
+
+  const permanentlyDeleteTask = async (
+    taskId: string,
+  ): Promise<DeleteTasksResult> => {
+    const tasks = await taskRepo.readAll();
+    const nextTasks = tasks.filter((task) => task.id !== taskId);
+    const changed = nextTasks.length !== tasks.length;
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      tasks: changed ? nextTasks : tasks,
+      removedCount: changed ? tasks.length - nextTasks.length : 0,
+    };
+  };
+
+  const clearDeletedTasks = async (): Promise<DeleteTasksResult> => {
+    const tasks = await taskRepo.readAll();
+    const nextTasks = tasks.filter((task) => !task.deletedAt);
+    const removedCount = tasks.length - nextTasks.length;
+    const changed = removedCount > 0;
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      tasks: changed ? nextTasks : tasks,
+      removedCount,
+    };
+  };
+
   return {
     setTaskCompleted,
     completeTask: (taskId, nowIso) => setTaskCompleted(taskId, true, nowIso),
@@ -190,6 +317,10 @@ export const createTaskCommands = (
     saveTask,
     saveTasks,
     softDeleteTask,
+    setTaskPlanDate,
+    restoreDeletedTask,
+    permanentlyDeleteTask,
+    clearDeletedTasks,
   };
 };
 
@@ -201,3 +332,7 @@ export const uncompleteTask = defaultTaskCommands.uncompleteTask;
 export const saveTask = defaultTaskCommands.saveTask;
 export const saveTasks = defaultTaskCommands.saveTasks;
 export const softDeleteTask = defaultTaskCommands.softDeleteTask;
+export const setTaskPlanDate = defaultTaskCommands.setTaskPlanDate;
+export const restoreDeletedTask = defaultTaskCommands.restoreDeletedTask;
+export const permanentlyDeleteTask = defaultTaskCommands.permanentlyDeleteTask;
+export const clearDeletedTasks = defaultTaskCommands.clearDeletedTasks;

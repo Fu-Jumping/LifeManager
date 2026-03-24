@@ -6,7 +6,8 @@ import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
 import type { Task, TaskStatus, TaskScene, TaskQuadrant } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
-import { getDB, updateDB } from '../services/db';
+import { getDB } from '../services/db';
+import { saveTask, setTaskPlanDate } from '../commands/tasks';
 import TaskDatePicker from './TaskDatePicker';
 
 import { useTheme } from '../context/ThemeContext';
@@ -88,22 +89,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
     const task = tasks.find(t => t.id === draggableId);
     if (!task) return;
 
-    let updatedTasks = [...tasks];
-    
-    if (destination.droppableId === 'tomorrow') {
-        // Moved to Tomorrow
-        updatedTasks = updatedTasks.map(t => 
-            t.id === draggableId ? { ...t, planDate: tomorrow } : t
-        );
-    } else if (destination.droppableId === 'pool') {
-        // Moved to Pool (Remove planDate)
-        updatedTasks = updatedTasks.map(t => 
-            t.id === draggableId ? { ...t, planDate: undefined } : t
-        );
-    }
-
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const nextPlanDate = destination.droppableId === 'tomorrow' ? tomorrow : undefined;
+    const commandResult = await setTaskPlanDate(draggableId, nextPlanDate);
+    setTasks(commandResult.tasks ?? tasks);
   };
 
   const handleAddTask = async () => {
@@ -159,9 +147,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             ...dateProps
         };
 
-        const updatedTasks = [...tasks, newTask];
-        setTasks(updatedTasks);
-        await updateDB('tasks', updatedTasks);
+        const saveResult = await saveTask(newTask);
+        setTasks(saveResult.tasks);
         
         setIsAddTaskModalVisible(false);
         addTaskForm.resetFields();
@@ -172,19 +159,13 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   };
 
   const handleRemoveFromPlan = async (taskId: string) => {
-    const updatedTasks = tasks.map(t => 
-        t.id === taskId ? { ...t, planDate: undefined } : t
-    );
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const commandResult = await setTaskPlanDate(taskId, undefined);
+    setTasks(commandResult.tasks ?? tasks);
   };
 
   const handleAddToPlan = async (taskId: string) => {
-    const updatedTasks = tasks.map(t => 
-        t.id === taskId ? { ...t, planDate: tomorrow } : t
-    );
-    setTasks(updatedTasks);
-    await updateDB('tasks', updatedTasks);
+    const commandResult = await setTaskPlanDate(taskId, tomorrow);
+    setTasks(commandResult.tasks ?? tasks);
   };
 
     const PRESET_COLORS = [
@@ -259,6 +240,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                                                 type="text" 
                                                                 size="small" 
                                                                 icon={<PlusOutlined />} 
+                                                                data-testid={`tomorrow-plan-add-${task.id}`}
                                                                 onClick={() => handleAddToPlan(task.id)}
                                                             />
                                                         </div>
@@ -337,6 +319,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                                                             size="small" 
                                                             danger
                                                             icon={<DeleteOutlined />} 
+                                                            data-testid={`tomorrow-plan-remove-${task.id}`}
                                                             onClick={() => handleRemoveFromPlan(task.id)}
                                                         />
                                                     </div>

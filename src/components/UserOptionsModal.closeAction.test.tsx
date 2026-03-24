@@ -3,8 +3,34 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
-const { updateDBMock } = vi.hoisted(() => ({
-  updateDBMock: vi.fn(async () => ({})),
+const { saveSettingsMock } = vi.hoisted(() => ({
+  saveSettingsMock: vi.fn(async (settings) => ({
+    settings,
+  })),
+}));
+
+vi.mock('../commands/settings', () => ({
+  saveSettings: saveSettingsMock,
+}));
+
+vi.mock('../services/syncManager', () => ({
+  syncManager: {
+    getShellState: vi.fn(async () => ({
+      deviceId: 'device-1',
+      syncEnabled: false,
+      pendingOutboxCount: 0,
+      lastPullAt: null,
+      lastPushAt: null,
+      lastSuccessfulSyncAt: null,
+      deviceRegisteredAt: null,
+      serverConfigured: false,
+      authPhase: 'empty',
+      devicePhase: 'anonymous',
+      canSync: false,
+    })),
+    setSyncEnabled: vi.fn(),
+    syncNow: vi.fn(),
+  },
 }));
 
 vi.mock('../services/db', () => {
@@ -31,6 +57,7 @@ vi.mock('../services/db', () => {
     notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
     interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
     diet: { dailyWaterGoal: 2000 },
+    sync: { serverBaseUrl: undefined },
   };
 
   return {
@@ -53,8 +80,9 @@ vi.mock('../services/db', () => {
     waterRecords: [],
     settings,
   })),
-  updateDB: updateDBMock,
+  updateDB: vi.fn(async () => ({})),
   clearAllData: vi.fn(async () => ({})),
+  replaceAllData: vi.fn(async () => ({})),
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 };
 });
@@ -77,8 +105,7 @@ describe('UserOptionsModal closeAction setting', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {
-      expect(updateDBMock).toHaveBeenCalledWith(
-        'settings',
+      expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           general: expect.objectContaining({
             exportPath: 'C:\\Exports',

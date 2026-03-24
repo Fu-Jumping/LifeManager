@@ -12,6 +12,9 @@
     "lint": "eslint .",
     "migrate": "node scripts/migrate-db.cjs",
     "preview": "vite preview",
+    "server:build": "npm --prefix apps/server run build",
+    "server:dev": "npm --prefix apps/server run start:dev",
+    "server:test": "npm --prefix apps/server run test",
     "test": "npm run test:renderer && npm run test:electron",
     "test:renderer": "vitest run",
     "test:electron": "vitest run --config vitest.electron.config.ts"

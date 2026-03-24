@@ -9,6 +9,7 @@ import {
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { updateDeviceSettings } from '../commands/settings';
 import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
 import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
@@ -1688,30 +1689,20 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
           <div style={{ marginBottom: 16 }}>
               <Slider 
+                  data-testid="focus-volume-slider"
                   min={0} 
                   max={100} 
                   value={volume} 
                   onChange={setVolume}
                   onAfterChange={async (val) => {
-                      // Persist volume to global settings
                       try {
-                          const db = await getDB();
-                          const settings = db.settings || {} as AppSettings;
-                          const focus = settings.focus || {} as AppSettings['focus'];
-                          const sounds = focus.sounds || {} as AppSettings['focus']['sounds'];
-                          
-                          const newSettings: AppSettings = {
-                              ...settings,
+                          await updateDeviceSettings({
                               focus: {
-                                  ...focus,
                                   sounds: {
-                                      ...sounds,
-                                      volume: val
-                                  }
-                              }
-                          } as AppSettings;
-                          
-                          await updateDB('settings', newSettings);
+                                      volume: val,
+                                  },
+                              },
+                          });
                       } catch (e) {
                           console.error('Failed to save volume setting', e);
                       }

@@ -1,4 +1,8 @@
 // src/global.d.ts
+import type {
+  AuthSessionInput,
+  AuthSessionSnapshot,
+} from './types/auth';
 import { DBData, DailyJournal } from './types';
 import type { SyncStatePatch, SyncStateSnapshot } from './types/sync';
 
@@ -76,6 +80,11 @@ declare global {
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
+      authSessionRead?: () => Promise<AuthSessionSnapshot>;
+      authSessionSave?: (
+        session: AuthSessionInput,
+      ) => Promise<AuthSessionSnapshot>;
+      authSessionClear?: () => Promise<AuthSessionSnapshot>;
       syncStateRead?: () => Promise<SyncStateSnapshot>;
       syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;

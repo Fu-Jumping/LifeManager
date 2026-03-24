@@ -7,7 +7,8 @@ import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
-import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
+import { getDB, DB_UPDATED_EVENT } from '../../services/db';
+import { saveTask, setTaskCompleted } from '../../commands/tasks';
 import { isProjectTask } from '../../services/projectRules';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
@@ -108,7 +109,7 @@ const CalendarPage: React.FC = () => {
         );
         // Optimistic update
         setData({ ...data, tasks: newTasks });
-        await updateDB('tasks', newTasks);
+        await setTaskCompleted(taskId, checked);
     };
 
     const handleStartFocus = (task: Task) => {
@@ -130,11 +131,19 @@ const CalendarPage: React.FC = () => {
 
     const handleTaskResize = async (taskId: string, newStartTime: string, newEndTime: string) => {
         if (!data) return;
+        const updatedTask = data.tasks.find((t) => t.id === taskId);
+        if (!updatedTask) return;
+        const nextTask = {
+            ...updatedTask,
+            startTime: newStartTime,
+            endTime: newEndTime,
+            updatedAt: new Date().toISOString(),
+        };
         const newTasks = data.tasks.map(t => 
-            t.id === taskId ? { ...t, startTime: newStartTime, endTime: newEndTime, updatedAt: new Date().toISOString() } : t
+            t.id === taskId ? nextTask : t
         );
         setData({ ...data, tasks: newTasks });
-        await updateDB('tasks', newTasks);
+        await saveTask(nextTask);
         message.success('任务时间已更新');
     };
 
@@ -311,7 +320,7 @@ const CalendarPage: React.FC = () => {
                     
                     const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
                     setData({ ...data, tasks: newTasks });
-                    await updateDB('tasks', newTasks);
+                    await saveTask(updatedTask);
                     message.success('任务已更新');
                 }}
                 onTaskMove={async (taskId, date, startTime, endTime) => {
@@ -331,7 +340,7 @@ const CalendarPage: React.FC = () => {
 
                     const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
                     setData({ ...data, tasks: newTasks });
-                    await updateDB('tasks', newTasks);
+                    await saveTask(updatedTask);
                     message.success('任务已移动');
                 }}
                 onStartFocus={handleStartFocus}

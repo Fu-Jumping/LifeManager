@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AppSettingsPatch,
   DeviceSettings,
   NormalizedSettings,
   UserSettings,
@@ -7,6 +8,7 @@ import type {
   UserSettingsPath,
   UserSettingsPathUpdatedAt,
   UserSettingsSyncMetadata,
+  UserSettingsSyncMetadataPatch,
 } from '../types';
 
 export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
@@ -99,18 +101,34 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     buttonSfxEnabled: true,
     closeAction: 'ask',
   },
+  sync: {
+    serverBaseUrl: undefined,
+  },
 };
 
 export const createDefaultUserSettingsPathUpdatedAt = (): UserSettingsPathUpdatedAt =>
   Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathUpdatedAt;
 
+const normalizeUserSettingsPathUpdatedAt = (
+  value?: Partial<UserSettingsPathUpdatedAt>,
+): UserSettingsPathUpdatedAt => {
+  const normalized = createDefaultUserSettingsPathUpdatedAt();
+
+  USER_SETTINGS_PATHS.forEach((path) => {
+    const nextValue = value?.[path];
+    normalized[path] =
+      nextValue === null || typeof nextValue === 'string' ? nextValue : normalized[path];
+  });
+
+  return normalized;
+};
+
 export const normalizeUserSettingsSyncMetadata = (
-  metadata?: Partial<UserSettingsSyncMetadata>,
+  metadata?: UserSettingsSyncMetadataPatch,
 ): UserSettingsSyncMetadata => ({
-  userSettingsPathUpdatedAt: {
-    ...createDefaultUserSettingsPathUpdatedAt(),
-    ...metadata?.userSettingsPathUpdatedAt,
-  },
+  userSettingsPathUpdatedAt: normalizeUserSettingsPathUpdatedAt(
+    metadata?.userSettingsPathUpdatedAt,
+  ),
 });
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -140,10 +158,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   diet: {
     ...DEFAULT_USER_SETTINGS.diet,
   },
+  sync: {
+    ...DEFAULT_DEVICE_SETTINGS.sync,
+  },
   syncMetadata: normalizeUserSettingsSyncMetadata(),
 };
 
-const mergeSettingsWithBase = (base: AppSettings, settings?: Partial<AppSettings>): AppSettings => ({
+const normalizeSyncServerBaseUrl = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = value.trim().replace(/\/+$/, '');
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsPatch): AppSettings => ({
   ...base,
   ...settings,
   general: {
@@ -186,6 +216,13 @@ const mergeSettingsWithBase = (base: AppSettings, settings?: Partial<AppSettings
     ...base.diet,
     ...settings?.diet,
   },
+  sync: {
+    ...base.sync,
+    ...settings?.sync,
+    serverBaseUrl: normalizeSyncServerBaseUrl(
+      settings?.sync?.serverBaseUrl ?? base.sync?.serverBaseUrl,
+    ),
+  },
   syncMetadata: normalizeUserSettingsSyncMetadata({
     userSettingsPathUpdatedAt: {
       ...base.syncMetadata?.userSettingsPathUpdatedAt,
@@ -194,8 +231,13 @@ const mergeSettingsWithBase = (base: AppSettings, settings?: Partial<AppSettings
   }),
 });
 
-export const mergeSettings = (settings?: Partial<AppSettings>): AppSettings =>
+export const mergeSettings = (settings?: AppSettingsPatch): AppSettings =>
   mergeSettingsWithBase(DEFAULT_SETTINGS, settings);
+
+export const mergeSettingsPatch = (
+  base: AppSettingsPatch | AppSettings,
+  settings?: AppSettingsPatch,
+): AppSettings => mergeSettingsWithBase(mergeSettings(base), settings);
 
 const buildUserSettings = (settings: AppSettings): UserSettings => ({
   general: {
@@ -236,6 +278,9 @@ const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
     showSplashScreen: settings.interface.showSplashScreen,
     buttonSfxEnabled: settings.interface.buttonSfxEnabled,
     closeAction: settings.interface.closeAction,
+  },
+  sync: {
+    serverBaseUrl: settings.sync.serverBaseUrl,
   },
 });
 
@@ -316,8 +361,8 @@ const isSamePathValue = (left: unknown, right: unknown): boolean => {
 };
 
 export const applyUserSettingsPathMetadata = (
-  previousSettings?: Partial<AppSettings>,
-  nextSettings?: Partial<AppSettings>,
+  previousSettings?: AppSettingsPatch,
+  nextSettings?: AppSettingsPatch,
   nowIso = new Date().toISOString(),
 ): AppSettings => {
   const previousMerged = mergeSettings(previousSettings);
@@ -344,7 +389,7 @@ export const applyUserSettingsPathMetadata = (
   });
 };
 
-export const normalizeSettings = (settings?: Partial<AppSettings>): NormalizedSettings => {
+export const normalizeSettings = (settings?: AppSettingsPatch): NormalizedSettings => {
   const merged = mergeSettings(settings);
   const userSettings = buildUserSettings(merged);
   const deviceSettings = buildDeviceSettings(merged);

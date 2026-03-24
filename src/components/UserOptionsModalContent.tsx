@@ -33,13 +33,16 @@ import {
     HeartOutlined,
     BgColorsOutlined,
     FolderOpenOutlined,
+    CloudSyncOutlined,
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
-import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData, updateDB } from '../services/db';
+import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
+import { saveSettings } from '../commands/settings';
 import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
+import { syncManager } from '../services/syncManager';
 import { DEFAULT_AVATAR } from '../utils/constants';
 import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
 import { getGreetingMessage } from '../utils/timeUtils';
@@ -77,6 +80,9 @@ const sectionTitleStyle: React.CSSProperties = {
     marginBottom: 16,
 };
 
+const formatSyncTime = (value?: string | null): string =>
+    value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '从未';
+
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
     const [activeTab, setActiveTab] = useState(initialTab);
@@ -86,11 +92,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const [appVersion, setAppVersion] = useState<string>('2.2.0');
+    const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
+    const [syncing, setSyncing] = useState(false);
 
     useEffect(() => {
         if (visible) {
             setActiveTab(initialTab);
             void fetchSettings();
+            void fetchSyncShellState();
             void (async () => {
                 try {
                     const v = await window.electronAPI?.getAppVersion?.();
@@ -103,6 +112,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             form.resetFields();
             setAvatarUrl(undefined);
             setSettings(null);
+            setSyncShellState(null);
         }
     }, [visible, initialTab, form]);
 
@@ -145,6 +155,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     showSplashScreen: currentSettings.interface.showSplashScreen,
                     buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
                     closeAction: currentSettings.interface.closeAction ?? 'ask',
+                    syncServerBaseUrl: currentSettings.sync.serverBaseUrl,
                 });
             }
         } catch (error) {
@@ -152,6 +163,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.error('设置加载失败');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const fetchSyncShellState = async () => {
+        try {
+            const nextState = await syncManager.getShellState();
+            setSyncShellState(nextState);
+        } catch (error) {
+            console.error('Failed to load sync shell state', error);
+            setSyncShellState(null);
         }
     };
 
@@ -218,6 +239,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             diet: {
                 ...base.diet,
             },
+            sync: {
+                ...base.sync,
+                serverBaseUrl: values.syncServerBaseUrl ?? base.sync.serverBaseUrl,
+            },
         };
     };
 
@@ -230,8 +255,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             }
 
             const newSettings = buildSettingsFromValues(values);
-            await updateDB('settings', newSettings);
-            setSettings(newSettings);
+            const result = await saveSettings(newSettings);
+            setSettings(result.settings);
+            form.setFieldValue('syncServerBaseUrl', result.settings.sync.serverBaseUrl);
+            await fetchSyncShellState();
             message.success('设置已保存');
             onClose();
             return true;
@@ -360,6 +387,43 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             },
         });
         confirmModal.update({ okButtonProps: { disabled: true } });
+    };
+
+    const handleToggleSyncEnabled = async (checked: boolean) => {
+        try {
+            await syncManager.setSyncEnabled(checked);
+            await fetchSyncShellState();
+            message.success(checked ? '已开启同步开关' : '已关闭同步开关');
+        } catch (error) {
+            console.error('Failed to update sync switch', error);
+            message.error('同步开关更新失败');
+        }
+    };
+
+    const handleManualSync = () => {
+        if (syncing) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setSyncing(true);
+                const result = await syncManager.syncNow();
+                await fetchSyncShellState();
+                message.success(
+                    `同步完成：推送 ${result.pushedCount} 条，拉取 ${result.pulledCount} 条，应用 ${result.appliedCount} 条`,
+                );
+            } catch (error) {
+                console.error('Manual sync failed', error);
+                const errorMessage =
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : '手动同步失败';
+                message.error(errorMessage);
+            } finally {
+                setSyncing(false);
+            }
+        })();
     };
 
     const renderPreviewCards = () => (
@@ -737,6 +801,114 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             ) : null}
                         </Form.Item>
                     </Form>
+                </div>
+            ),
+        },
+        {
+            key: 'sync',
+            label: (
+                <span>
+                    <CloudSyncOutlined />
+                    同步与账号
+                </span>
+            ),
+            children: (
+                <div style={tabContentStyle}>
+                    <Space orientation="vertical" size="large" style={{ width: '100%' }}>
+                        <Alert
+                            type="info"
+                            showIcon
+                            title="这里已经接入设备注册、push、pull 与本地 apply 的第一条同步闭环。"
+                            description="同步服务地址属于当前设备本地配置。首次手动同步时，如果设备尚未注册，会在同一次同步流程里自动完成注册。"
+                        />
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                            <div style={previewCardStyle}>
+                                <Text type="secondary" style={{ fontSize: 12 }}>账号状态</Text>
+                                <Text strong>{syncShellState?.authPhase === 'empty' ? '未登录' : '已登录'}</Text>
+                                <Text type="secondary">当前认证阶段：{syncShellState?.authPhase ?? 'unknown'}</Text>
+                            </div>
+                            <div style={previewCardStyle}>
+                                <Text type="secondary" style={{ fontSize: 12 }}>设备状态</Text>
+                                <Text strong>
+                                    {syncShellState?.devicePhase === 'registered'
+                                        ? '已注册'
+                                        : syncShellState?.devicePhase === 'needs-registration'
+                                            ? '待注册'
+                                            : '未登录'}
+                                </Text>
+                                <Text type="secondary">{syncShellState?.deviceId ?? '设备 ID 加载中'}</Text>
+                            </div>
+                            <div style={previewCardStyle}>
+                                <Text type="secondary" style={{ fontSize: 12 }}>最近同步</Text>
+                                <Text strong>{formatSyncTime(syncShellState?.lastSuccessfulSyncAt)}</Text>
+                                <Text type="secondary">待推记录估计：{syncShellState?.pendingOutboxCount ?? 0}</Text>
+                            </div>
+                        </div>
+
+                        <Form form={form} layout="vertical">
+                            <Form.Item
+                                name="syncServerBaseUrl"
+                                label="同步服务地址"
+                                extra="例如 http://127.0.0.1:3100/api，当前仅保存在本机，不参与跨设备同步。"
+                            >
+                                <Input placeholder="输入同步服务地址" />
+                            </Form.Item>
+                            <Form.Item label="开启云同步">
+                                <Switch
+                                    checked={syncShellState?.syncEnabled ?? false}
+                                    checkedChildren="开启"
+                                    unCheckedChildren="关闭"
+                                    onChange={(checked) => {
+                                        void handleToggleSyncEnabled(checked);
+                                    }}
+                                />
+                            </Form.Item>
+                        </Form>
+
+                        <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 12, border: '1px solid var(--color-border-light)' }}>
+                            <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
+                                <div>
+                                    <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>手动同步</div>
+                                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                                        最近拉取：{formatSyncTime(syncShellState?.lastPullAt)}，最近推送：{formatSyncTime(syncShellState?.lastPushAt)}
+                                    </div>
+                                </div>
+                                <Button
+                                    type="primary"
+                                    onClick={handleManualSync}
+                                    disabled={!syncShellState?.canSync || syncing}
+                                    loading={syncing}
+                                >
+                                    手动同步
+                                </Button>
+                            </Space>
+                        </div>
+
+                        {!syncShellState?.canSync ? (
+                            <Alert
+                                type="warning"
+                                showIcon
+                                title="暂不可同步"
+                                description={
+                                    syncShellState?.authPhase === 'empty'
+                                        ? '需要先建立登录态。'
+                                        : !syncShellState?.serverConfigured
+                                            ? '请先保存同步服务地址。'
+                                            : '请先开启同步开关。'
+                                }
+                            />
+                        ) : null}
+
+                        {syncShellState?.devicePhase === 'needs-registration' && syncShellState.canSync ? (
+                            <Alert
+                                type="success"
+                                showIcon
+                                title="首次同步会自动注册当前设备"
+                                description="不需要单独执行设备注册；点击“手动同步”后会在同一链路里完成注册与首轮 push/pull。"
+                            />
+                        ) : null}
+                    </Space>
                 </div>
             ),
         },

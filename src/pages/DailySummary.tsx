@@ -4,7 +4,8 @@ import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { v4 as uuidv4 } from 'uuid';
-import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
 import { saveTask, saveTasks } from '../commands/tasks';
@@ -443,13 +444,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       
       if (window.electronAPI?.saveImage && window.electronAPI?.selectMedia) {
         const persistExportPath = async (dir: string) => {
-          const currentSettings = (data?.settings || { general: {}, schedule: {}, focus: {}, notifications: {}, interface: {}, diet: {} }) as any;
-          const newSettings = {
-            ...currentSettings,
-            general: { ...currentSettings.general, exportPath: dir },
-          };
-          await updateDB('settings', newSettings);
-          setData(prev => (prev ? { ...prev, settings: newSettings } : prev));
+          const result = await updateDeviceSettings({
+            general: { exportPath: dir },
+          });
+          setData((prev) => (prev ? { ...prev, settings: result.settings } : prev));
+          if (dataRef.current) {
+            dataRef.current = { ...dataRef.current, settings: result.settings };
+          }
         };
 
         await runExportWithDefaultPath({
@@ -893,6 +894,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     </Button>
                 </div>
                 <Button 
+                    data-testid="daily-summary-export-button"
                     ghost 
                     icon={<ExportOutlined />} 
                     onClick={handleExport}

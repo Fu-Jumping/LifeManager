@@ -1,0 +1,100 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+
+describe('sync contract shared types', () => {
+  it('freezes the beta v1 sync domains and record-id rules', async () => {
+    const sync = await import('./sync');
+
+    expect(sync.SYNC_DOMAINS).toEqual([
+      'tasks',
+      'journals',
+      'habits',
+      'habitRecords',
+      'focusLogs',
+      'userSettings',
+    ]);
+
+    expect(sync.SYNC_RECORD_OPERATIONS).toEqual(['upsert', 'delete']);
+
+    expect(sync.SYNC_RECORD_ID_RULES).toEqual({
+      tasks: 'entity-id',
+      journals: 'journal-date',
+      habits: 'entity-id',
+      habitRecords: 'entity-id',
+      focusLogs: 'entity-id',
+      userSettings: 'settings-path',
+    });
+  });
+
+  it('declares stable conflict rules per sync domain', async () => {
+    const sync = await import('./sync');
+
+    expect(sync.SYNC_CONFLICT_RULES).toEqual({
+      tasks: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      journals: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      habits: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      habitRecords: {
+        scope: 'record',
+        resolution: 'append-idempotent-upsert',
+        deleteWinsWhenNewer: true,
+      },
+      focusLogs: {
+        scope: 'record',
+        resolution: 'append-idempotent-upsert',
+        deleteWinsWhenNewer: true,
+      },
+      userSettings: {
+        scope: 'path',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+    });
+  });
+
+  it('builds the documented fallback idempotency key format', async () => {
+    const sync = await import('./sync');
+
+    expect(typeof sync.buildSyncIdempotencyKey).toBe('function');
+    if (typeof sync.buildSyncIdempotencyKey !== 'function') {
+      return;
+    }
+
+    expect(
+      sync.buildSyncIdempotencyKey({
+        deviceId: 'desktop-device-1',
+        domain: 'tasks',
+        recordId: 'task-1',
+        updatedAt: '2026-03-23T10:00:00.000Z',
+        operation: 'upsert',
+      }),
+    ).toBe('desktop-device-1:tasks:task-1:2026-03-23T10:00:00.000Z:upsert');
+  });
+
+  it('builds a stable pull-echo key for snapshot-driven outbox suppression', async () => {
+    const sync = await import('./sync');
+
+    expect(typeof sync.buildSyncPullEchoKey).toBe('function');
+    if (typeof sync.buildSyncPullEchoKey !== 'function') {
+      return;
+    }
+
+    expect(
+      sync.buildSyncPullEchoKey({
+        domain: 'tasks',
+        recordId: 'task-1',
+      }),
+    ).toBe('tasks:task-1');
+  });
+});

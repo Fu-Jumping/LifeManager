@@ -3,7 +3,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Card, Radio, DatePicker, Space, Button, App, Affix, Segmented } from 'antd';
 import { DownloadOutlined, AppstoreOutlined, ClockCircleOutlined, BarChartOutlined, CoffeeOutlined, MoonOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { getDB, updateDB, DB_UPDATED_EVENT } from '../../services/db';
+import { getDB, DB_UPDATED_EVENT } from '../../services/db';
+import { updateDeviceSettings } from '../../commands/settings';
 import type { DBData } from '../../types';
 import {
     getDailyProjectCollections,
@@ -156,12 +157,10 @@ const Statistics: React.FC = () => {
               const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);
               const result = await window.electronAPI.saveImage(url, `LifeManager_Statistics_${rangeType}_${filenameDate}.png`, exportPath);
               if ((result as any).normalizedDir && exportPath && (result as any).normalizedDir !== exportPath && data?.settings) {
-                  const newSettings = {
-                      ...data.settings,
-                      general: { ...data.settings.general, exportPath: (result as any).normalizedDir }
-                  };
-                  await updateDB('settings', newSettings);
-                  setData(prev => prev ? { ...prev, settings: newSettings } : prev);
+                  const settingsResult = await updateDeviceSettings({
+                      general: { exportPath: (result as any).normalizedDir }
+                  });
+                  setData(prev => prev ? { ...prev, settings: settingsResult.settings } : prev);
               }
               if ((result as any).error) {
                   message.error((result as any).error);
@@ -258,6 +257,7 @@ const Statistics: React.FC = () => {
 
               <Space>
                   <Button 
+                      data-testid="statistics-export-button"
                       icon={<DownloadOutlined />} 
                       onClick={handleExport}
                   >

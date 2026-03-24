@@ -12,6 +12,9 @@ describe('shared settings sync metadata', () => {
         theme: 'light',
         exportPath: 'C:\\Exports',
       },
+      sync: {
+        serverBaseUrl: ' https://sync.example.com/api/ ',
+      },
       focus: {
         defaultDuration: 45,
         allowManualEntry: false,
@@ -30,6 +33,9 @@ describe('shared settings sync metadata', () => {
     expect(normalized.userSettings.general.username).toBe('Sky');
     expect(normalized.userSettings.focus.defaultDuration).toBe(45);
     expect(normalized.deviceSettings.general.exportPath).toBe('C:\\Exports');
+    expect(normalized.deviceSettings.sync.serverBaseUrl).toBe(
+      'https://sync.example.com/api',
+    );
     expect(normalized.deviceSettings.focus.sounds.volume).toBe(30);
     expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBe(
       '2026-03-23T09:00:00.000Z',
@@ -68,6 +74,9 @@ describe('shared settings sync metadata', () => {
         general: {
           exportPath: 'D:\\Exports',
         },
+        sync: {
+          serverBaseUrl: 'https://sync-2.example.com/api/',
+        },
         interface: {
           closeAction: 'tray',
         },
@@ -76,6 +85,9 @@ describe('shared settings sync metadata', () => {
     );
 
     expect(afterDeviceChange.general.exportPath).toBe('D:\\Exports');
+    expect(afterDeviceChange.sync?.serverBaseUrl).toBe(
+      'https://sync-2.example.com/api',
+    );
     expect(afterDeviceChange.interface.closeAction).toBe('tray');
     expect(afterDeviceChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
       '2026-03-23T10:00:00.000Z',

@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB, updateDB } from './db';
+import { saveTasks } from '../commands/tasks';
 import type { Task } from '../types';
 
 export const checkRecurringTasks = async () => {
@@ -52,7 +53,7 @@ export const checkRecurringTasks = async () => {
         }
 
         if (newTasks.length > 0) {
-            await updateDB('tasks', [...tasks, ...newTasks]);
+            await saveTasks(newTasks);
         }
     } catch (e) {
         console.error('checkRecurringTasks failed', e);

@@ -5,6 +5,8 @@ import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, Cloc
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB, updateDB } from '../../../services/db';
+import { updateDeviceSettings } from '../../../commands/settings';
+import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
@@ -243,15 +245,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
 
     const handleTaskDelete = async (taskId: string) => {
         if (!data) return;
-        const newTasks = data.tasks.map(t => t.id === taskId ? { ...t, deletedAt: new Date().toISOString() } : t);
-        await updateDB('tasks', newTasks);
+        await softDeleteTask(taskId);
         loadData(); // Refresh
     };
 
     const handleTaskStatusChange = async (taskId: string, checked: boolean) => {
         if (!data) return;
-        const newTasks = data.tasks.map(t => t.id === taskId ? { ...t, status: checked ? 'completed' : 'todo' } : t);
-        await updateDB('tasks', newTasks);
+        await setTaskCompleted(taskId, checked);
         loadData();
     };
 
@@ -460,12 +460,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);
                 const result = await window.electronAPI.saveImage(url, `LifeManager_WeeklyReview_${filenameDate}.png`, exportPath);
                 if ((result as any).normalizedDir && exportPath && (result as any).normalizedDir !== exportPath && data?.settings) {
-                    const newSettings = {
-                        ...data.settings,
-                        general: { ...data.settings.general, exportPath: (result as any).normalizedDir }
-                    };
-                    await updateDB('settings', newSettings);
-                    setData(prev => prev ? { ...prev, settings: newSettings } : prev);
+                    const settingsResult = await updateDeviceSettings({
+                        general: { exportPath: (result as any).normalizedDir }
+                    });
+                    setData(prev => prev ? { ...prev, settings: settingsResult.settings } : prev);
                 }
                 if ((result as any).error) {
                     message.error((result as any).error);
@@ -546,7 +544,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                             {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
                             <Tooltip title={exportButtonText}>
                                 <span>
-                                    <Button icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
+                                    <Button data-testid="weekly-review-export-button" icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
                                 </span>
                             </Tooltip>
                         </Space>
@@ -610,13 +608,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                                                                 }}
                                                             />,
                                                             <Popconfirm title="确定删除吗？" onConfirm={() => handleTaskDelete(item.id)}>
-                                                                <Button type="text" danger icon={<DeleteOutlined />} />
+                                                                <Button
+                                                                    type="text"
+                                                                    danger
+                                                                    icon={<DeleteOutlined />}
+                                                                    data-testid={`weekly-review-plan-delete-${item.id}`}
+                                                                />
                                                             </Popconfirm>
                                                         ] : []}
                                                     >
                                                         <div style={{ display: 'flex', alignItems: 'center', width: '100%' }}>
                                                             <Checkbox 
                                                                 checked={item.status === 'completed'} 
+                                                                data-testid={`weekly-review-plan-toggle-${item.id}`}
                                                                 onChange={e => handleTaskStatusChange(item.id, e.target.checked)}
                                                                 style={{ marginRight: 8 }}
                                                                 disabled={isReadOnly}

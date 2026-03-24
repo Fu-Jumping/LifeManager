@@ -7,7 +7,13 @@ import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from './progressRecords';
 import { syncProjectTask } from './projectRules';
 import { buildDailyStatsFromFocusLogs } from '../commands/focusDerived';
+import { createAppRepository } from '../repositories/appRepository';
+import { createTaskRepository } from '../repositories/taskRepository';
 import type { DailyStat, FocusLog, HabitRecord, ProgressRecord, Task } from '../types';
+
+const focusTaskRepository = createTaskRepository({
+  appRepo: createAppRepository({ readDB: getDB, updateDBValue: updateDB }),
+});
 
 function isFocusDayProgressTask(task: Task) {
   return task.dateMode === 'progress' && task.progressConfig?.type === 'time' && task.progressConfig.unit === '天';
@@ -63,7 +69,7 @@ function buildFocusDayRecords(logs: FocusLog[], existingRecords: ProgressRecord[
         source: 'focus',
         createdAt: existing?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-        deletedAt: existing?.deletedAt ?? null,
+        ...(existing?.deletedAt ? { deletedAt: existing.deletedAt } : {}),
       };
     });
 }
@@ -213,7 +219,7 @@ async function persistFocusLogs(nextFocusLogs: FocusLog[], previousLogs: FocusLo
   await updateDB('focusLogs', nextFocusLogs);
   await updateDB('dailyStats', updatedDailyStats);
   if (affectedTaskIds.size > 0) {
-    await updateDB('tasks', updatedTasks);
+    await focusTaskRepository.writeAll(updatedTasks);
     await updateDB('progressRecords', updatedProgressRecords);
   }
   if (affectedHabitKeys.size > 0) {

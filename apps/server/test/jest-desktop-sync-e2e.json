@@ -1,0 +1,14 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "../../..",
+  "testEnvironment": "node",
+  "testMatch": ["<rootDir>/apps/server/test/desktop-sync-roundtrip.sync-spec.ts"],
+  "transform": {
+    "^.+\\.(t|j)s$": [
+      "<rootDir>/apps/server/node_modules/ts-jest",
+      {
+        "tsconfig": "<rootDir>/apps/server/tsconfig.desktop-sync.json"
+      }
+    ]
+  }
+}

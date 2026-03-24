@@ -1,0 +1,202 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
+import {
+  SyncDomain as PrismaSyncDomain,
+  SyncRecordOperation as PrismaSyncRecordOperation,
+} from '@prisma/client';
+import { PrismaService } from '../database/prisma.service';
+import type { AuthContext } from '../auth/auth.types';
+import type { SyncPullRequestDto } from './dto/sync-record-envelope.dto';
+
+const DEFAULT_PULL_LIMIT = 100;
+const MAX_PULL_LIMIT = 500;
+
+const toContractDomain = (value: PrismaSyncDomain | string) => {
+  switch (value) {
+    case PrismaSyncDomain.TASKS:
+    case 'tasks':
+      return 'tasks';
+    case PrismaSyncDomain.JOURNALS:
+    case 'journals':
+      return 'journals';
+    case PrismaSyncDomain.HABITS:
+    case 'habits':
+      return 'habits';
+    case PrismaSyncDomain.HABIT_RECORDS:
+    case 'habitRecords':
+      return 'habitRecords';
+    case PrismaSyncDomain.FOCUS_LOGS:
+    case 'focusLogs':
+      return 'focusLogs';
+    case PrismaSyncDomain.USER_SETTINGS:
+    case 'userSettings':
+      return 'userSettings';
+    default:
+      throw new BadRequestException(`Unsupported sync domain: ${value}`);
+  }
+};
+
+const toContractOperation = (value: PrismaSyncRecordOperation | string) => {
+  switch (value) {
+    case PrismaSyncRecordOperation.UPSERT:
+    case 'upsert':
+      return 'upsert';
+    case PrismaSyncRecordOperation.DELETE:
+    case 'delete':
+      return 'delete';
+    default:
+      throw new BadRequestException(`Unsupported sync operation: ${value}`);
+  }
+};
+
+@Injectable()
+export class SyncPullService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async pull(
+    authContext: AuthContext,
+    deviceId: string | undefined,
+    input: SyncPullRequestDto,
+  ) {
+    const normalizedDeviceId = deviceId?.trim();
+    if (!normalizedDeviceId) {
+      throw new BadRequestException('x-device-id header is required');
+    }
+
+    const limit =
+      typeof input.limit === 'number'
+        ? Math.min(input.limit, MAX_PULL_LIMIT)
+        : DEFAULT_PULL_LIMIT;
+    const serverTime = new Date();
+
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: {
+          authIssuer_authSubject: {
+            authIssuer: authContext.issuer,
+            authSubject: authContext.subject,
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (!user) {
+        throw new ConflictException(
+          'User must register a device before pulling sync records',
+        );
+      }
+
+      const device = await tx.device.findUnique({
+        where: {
+          userId_id: {
+            userId: user.id,
+            id: normalizedDeviceId,
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (!device) {
+        throw new ConflictException(
+          'Device is not registered for the authenticated user',
+        );
+      }
+
+      const records = await tx.syncRecord.findMany({
+        where: {
+          userId: user.id,
+          ...(input.cursor?.updatedAfter
+            ? {
+                OR: [
+                  {
+                    updatedAt: {
+                      gt: new Date(input.cursor.updatedAfter),
+                    },
+                  },
+                  {
+                    updatedAt: new Date(input.cursor.updatedAfter),
+                    ...(input.cursor.lastSeenId
+                      ? {
+                          recordId: {
+                            gt: input.cursor.lastSeenId,
+                          },
+                        }
+                      : {}),
+                  },
+                  {
+                    updatedAt: new Date(input.cursor.updatedAfter),
+                    ...(input.cursor.lastSeenId
+                      ? {
+                          recordId: input.cursor.lastSeenId,
+                        }
+                      : {}),
+                    ...(input.cursor.lastSeenIdempotencyKey
+                      ? {
+                          idempotencyKey: {
+                            gt: input.cursor.lastSeenIdempotencyKey,
+                          },
+                        }
+                      : {}),
+                  },
+                ],
+              }
+            : {}),
+        },
+        orderBy: [
+          {
+            updatedAt: 'asc',
+          },
+          {
+            recordId: 'asc',
+          },
+          {
+            idempotencyKey: 'asc',
+          },
+        ],
+        take: limit,
+        select: {
+          domain: true,
+          recordId: true,
+          operation: true,
+          payload: true,
+          updatedAt: true,
+          deletedAt: true,
+          deviceId: true,
+          idempotencyKey: true,
+        },
+      });
+
+      const envelopes = records.map((record) => ({
+        domain: toContractDomain(record.domain),
+        recordId: record.recordId,
+        operation: toContractOperation(record.operation),
+        payload: record.payload,
+        updatedAt: record.updatedAt.toISOString(),
+        deletedAt: record.deletedAt?.toISOString() ?? null,
+        deviceId: record.deviceId,
+        idempotencyKey: record.idempotencyKey,
+      }));
+
+      const lastRecord = envelopes.at(-1);
+
+      return {
+        records: envelopes,
+        nextCursor: lastRecord
+          ? {
+              updatedAfter: lastRecord.updatedAt,
+              lastSeenId: lastRecord.recordId,
+              lastSeenIdempotencyKey: lastRecord.idempotencyKey,
+            }
+          : null,
+        serverTime: serverTime.toISOString(),
+      };
+    });
+  }
+}

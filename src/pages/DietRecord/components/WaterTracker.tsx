@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Progress, Button, Typography, Space, Tooltip, message, Modal, InputNumber, Slider, Row, Col, theme } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
+import { updateUserSettings } from '../../../commands/settings';
 import type { DailyWater } from '../../../types';
 import dayjs from 'dayjs';
 
@@ -85,18 +86,11 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const saveGoal = async () => {
     try {
       const db = await getDB();
-      // Update settings
-      const newSettings = {
-        ...db.settings,
+      await updateUserSettings({
         diet: {
-          ...db.settings?.diet,
-          dailyWaterGoal: targetGoal
-        }
-      };
-      
-      if (db.settings) {
-          await updateDB('settings', newSettings);
-      }
+          dailyWaterGoal: targetGoal,
+        },
+      });
       
       // Update current record if exists
       if (waterRecord) {
@@ -154,6 +148,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 <Text strong style={{ fontSize: 16, color: token.colorText }}>饮水追踪</Text>
                 <Tooltip title="设置每日目标">
                     <Button 
+                        data-testid="water-goal-settings"
                         type="text" 
                         size="small" 
                         icon={<SettingOutlined />} 

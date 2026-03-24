@@ -1,0 +1,168 @@
+import { App as AntdApp } from 'antd';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FocusTimer from './FocusTimer';
+
+const { updateDeviceSettingsMock } = vi.hoisted(() => ({
+  updateDeviceSettingsMock: vi.fn(async () => ({
+    settings: {
+      focus: { sounds: { volume: 35 } },
+    },
+  })),
+}));
+
+vi.mock('../commands/settings', () => ({
+  updateDeviceSettings: updateDeviceSettingsMock,
+}));
+
+vi.mock('antd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd')>();
+  return {
+    ...actual,
+    Popover: ({ children, content }: { children: React.ReactNode; content: React.ReactNode }) => (
+      <div>
+        {children}
+        {content}
+      </div>
+    ),
+    Slider: ({
+      value,
+      onChange,
+      onAfterChange,
+      ...props
+    }: {
+      value: number;
+      onChange?: (value: number) => void;
+      onAfterChange?: (value: number) => void;
+      [key: string]: unknown;
+    }) => (
+      <input
+        {...props}
+        type="range"
+        role="slider"
+        value={value}
+        onChange={(event) => onChange?.(Number((event.target as HTMLInputElement).value))}
+        onMouseUp={(event) => onAfterChange?.(Number((event.target as HTMLInputElement).value))}
+      />
+    ),
+  };
+});
+
+vi.mock('../components/SupplementaryFocusModal', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/FocusQuote', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/TaskEditModal', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/TaskInfoModal', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/ProgressTaskInfoModal', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/media/LocalMediaThumbnail', () => ({
+  default: () => null,
+}));
+
+vi.mock('../components/MarkdownEditor', () => ({
+  default: () => null,
+}));
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+describe('FocusTimer volume settings persistence', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => void 0);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => void 0);
+
+    const db: any = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      settings: {
+        focus: {
+          defaultDuration: 25,
+          allowManualEntry: true,
+          sounds: { enabled: true, volume: 50 },
+        },
+        notifications: {
+          dailySummary: { enabled: true, time: '21:00' },
+          focusReminder: { enabled: true, interval: 120 },
+        },
+        interface: {
+          showSplashScreen: false,
+          buttonSfxEnabled: true,
+          closeAction: 'ask',
+        },
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+    };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('persists volume changes through settings command', async () => {
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    const slider = await screen.findByTestId('focus-volume-slider');
+    fireEvent.change(slider, { target: { value: '35' } });
+    fireEvent.mouseUp(slider, { target: { value: '35' } });
+
+    await waitFor(() => {
+      expect(updateDeviceSettingsMock).toHaveBeenCalledWith({
+        focus: {
+          sounds: {
+            volume: 35,
+          },
+        },
+      });
+    });
+  });
+});

@@ -5,6 +5,7 @@ import { EditOutlined, PlusOutlined, EnvironmentOutlined, ClockCircleOutlined, U
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { updateDB, getDB } from '../../../services/db';
+import { setTaskCompleted } from '../../../commands/tasks';
 import type { Course, CourseSchedule, CourseException, Task } from '../../../types';
 
 const { Text, Title, Paragraph } = Typography;
@@ -105,11 +106,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
 
     const handleTaskCheck = async (taskId: string, checked: boolean) => {
         try {
-            const db = await getDB();
-            const newTasks = db.tasks.map(t => 
-                t.id === taskId ? { ...t, status: (checked ? 'completed' : 'todo') as any, updatedAt: new Date().toISOString() } : t
-            );
-            await updateDB('tasks', newTasks);
+            await setTaskCompleted(taskId, checked);
             onRefresh();
         } catch (error) {
             message.error('更新任务状态失败');
@@ -246,6 +243,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                                 }}>
                                     <Checkbox 
                                         checked={task.status === 'completed'}
+                                        data-testid={`course-detail-task-toggle-${task.id}`}
                                         onChange={(e) => handleTaskCheck(task.id, e.target.checked)}
                                     />
                                     <div style={{ marginLeft: 8, flex: 1 }}>

@@ -3,6 +3,7 @@ import { addSupplementaryRecord } from './focusService';
 
 vi.mock('./db', () => ({
   getDB: vi.fn(),
+  replaceAllData: vi.fn(),
   updateDB: vi.fn(),
 }));
 

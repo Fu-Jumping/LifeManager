@@ -4,6 +4,7 @@ import { addSupplementaryRecord } from './focusService';
 
 vi.mock('./db', () => ({
   getDB: vi.fn(),
+  replaceAllData: vi.fn(),
   updateDB: vi.fn(),
 }));
 
@@ -75,4 +76,3 @@ describe('focusService day-progress task', () => {
     expect(savedRecords[0].delta).toBe(1);
   });
 });
-
