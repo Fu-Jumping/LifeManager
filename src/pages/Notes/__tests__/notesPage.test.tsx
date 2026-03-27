@@ -325,39 +325,39 @@ describe('NotesPage UI', () => {
 
     expect(onNavigate).toHaveBeenCalledWith('10');
   });
-  it('switches to the journal workspace from the unified notes page and remembers the mode', () => {
+  it('switches to the journal workspace from the unified notes page and remembers the mode', async () => {
     render(<NotesPage />);
 
     fireEvent.click(screen.getByRole('button', { name: '打开日记库' }));
 
-    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
+    expect(await screen.findByTestId('journal-workspace')).toBeInTheDocument();
     expect(localStorage.getItem('notesLibraryMode')).toBe('journals');
   });
 
-  it('restores the last opened library mode from storage', () => {
+  it('restores the last opened library mode from storage', async () => {
     localStorage.setItem('notesLibraryMode', 'journals');
 
     render(<NotesPage />);
 
-    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
+    expect(await screen.findByTestId('journal-workspace')).toBeInTheDocument();
   });
 
-  it('lets the unified page switch back to notes from the journal workspace', () => {
+  it('lets the unified page switch back to notes from the journal workspace', async () => {
     localStorage.setItem('notesLibraryMode', 'journals');
 
     render(<NotesPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '打开笔记' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开笔记' }));
 
     expect(screen.queryByTestId('journal-workspace')).not.toBeInTheDocument();
     expect(localStorage.getItem('notesLibraryMode')).toBe('notes');
   });
 
-  it('allows external navigation to force the unified page into journal mode', () => {
+  it('allows external navigation to force the unified page into journal mode', async () => {
     localStorage.setItem('notesLibraryMode', 'notes');
 
     render(<NotesPage requestedLibraryMode="journals" />);
 
-    expect(screen.getByTestId('journal-workspace')).toBeInTheDocument();
+    expect(await screen.findByTestId('journal-workspace')).toBeInTheDocument();
   });
 });

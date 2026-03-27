@@ -17,7 +17,12 @@ export class DatabaseContractService {
       database: 'postgres' as const,
       coreTables: [...CORE_DATABASE_TABLES],
       syncRecordIdempotencyKey: ['userId', 'idempotencyKey'],
-      syncRecordPullOrder: ['userId', 'updatedAt', 'recordId', 'idempotencyKey'],
+      syncRecordPullOrder: [
+        'userId',
+        'updatedAt',
+        'recordId',
+        'idempotencyKey',
+      ],
       syncCursorScopeKey: ['userId', 'deviceId', 'scope'],
       syncCursorPosition: [
         'updatedAfter',

@@ -115,6 +115,66 @@ export const createSyncCursor = (
   lastSeenIdempotencyKey: lastSeenIdempotencyKey ?? null,
 });
 
+type ComparableSyncCursor = {
+  updatedAfter: string;
+  lastSeenId: string | null;
+  lastSeenIdempotencyKey: string | null;
+};
+
+const compareNullableSyncCursorPart = (
+  left: string | null | undefined,
+  right: string | null | undefined,
+): number => {
+  const normalizedLeft = left ?? null;
+  const normalizedRight = right ?? null;
+
+  if (normalizedLeft === normalizedRight) {
+    return 0;
+  }
+
+  if (normalizedLeft === null) {
+    return -1;
+  }
+
+  if (normalizedRight === null) {
+    return 1;
+  }
+
+  return normalizedLeft.localeCompare(normalizedRight);
+};
+
+export const compareSyncCursorPosition = (
+  left: Pick<SyncCursor, 'updatedAfter' | 'lastSeenId' | 'lastSeenIdempotencyKey'> | null | undefined,
+  right: Pick<SyncCursor, 'updatedAfter' | 'lastSeenId' | 'lastSeenIdempotencyKey'> | null | undefined,
+): number => {
+  const normalizedLeft = normalizeSyncCursor(left) as ComparableSyncCursor | null;
+  const normalizedRight = normalizeSyncCursor(right) as ComparableSyncCursor | null;
+
+  if (!normalizedLeft && !normalizedRight) {
+    return 0;
+  }
+
+  if (!normalizedLeft) {
+    return -1;
+  }
+
+  if (!normalizedRight) {
+    return 1;
+  }
+
+  return (
+    normalizedLeft.updatedAfter.localeCompare(normalizedRight.updatedAfter)
+    || compareNullableSyncCursorPart(
+      normalizedLeft.lastSeenId,
+      normalizedRight.lastSeenId,
+    )
+    || compareNullableSyncCursorPart(
+      normalizedLeft.lastSeenIdempotencyKey,
+      normalizedRight.lastSeenIdempotencyKey,
+    )
+  );
+};
+
 export const getLastSyncCursor = <
   T extends Pick<SyncRecordEnvelope, 'updatedAt' | 'recordId' | 'idempotencyKey'>,
 >(

@@ -1,4 +1,7 @@
-import { Menu, Tray } from 'electron';
+import * as electron from 'electron';
+import type { Tray as ElectronTray } from 'electron';
+
+const { Menu, Tray } = electron;
 
 export type CloseAction = 'ask' | 'quit' | 'tray';
 
@@ -26,7 +29,7 @@ type TrayManagerOptions = {
 };
 
 export const createTrayManager = (options: TrayManagerOptions) => {
-  let tray: Tray | null = null;
+  let tray: ElectronTray | null = null;
   let attachedWindow: BrowserWindowLike | null = null;
   let isQuitting = false;
 
@@ -35,7 +38,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     options.quitApp();
   };
 
-  const ensureTray = (): Tray | null => {
+  const ensureTray = (): ElectronTray | null => {
     if (tray) return tray;
 
     try {

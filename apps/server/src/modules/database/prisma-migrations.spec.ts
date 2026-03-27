@@ -24,4 +24,18 @@ describe('prisma migrations', () => {
       'ON "sync_records"("user_id", "updated_at", "record_id", "idempotency_key");',
     );
   });
+
+  it('drops the sync_records to devices foreign key so device deletion keeps history', () => {
+    const migration = readFileSync(
+      path.resolve(
+        __dirname,
+        '../../../prisma/migrations/0003_sync_records_device_metadata_only/migration.sql',
+      ),
+      'utf8',
+    );
+
+    expect(migration).toContain(
+      'ALTER TABLE "sync_records"\nDROP CONSTRAINT "sync_records_user_id_device_id_fkey";',
+    );
+  });
 });

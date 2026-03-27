@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron';
+import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
@@ -9,6 +9,8 @@ import {
   mergeSettings,
 } from '../src/shared/settings';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
+
+const { app, ipcMain } = electron;
 
 const cloneDBData = (data: DBData): DBData => JSON.parse(JSON.stringify(data));
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Tabs,
   Table,
@@ -64,22 +64,22 @@ import {
   PROJECT_STATUS_META,
   syncProjectTask,
 } from '../services/projectRules';
-import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, getSceneLabel, getQuadrantLabel, getStatusLabel } from '../utils/constants';
+import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 
-import MarkdownEditor from '../components/MarkdownEditor';
-import TaskDatePicker, { type TaskDateValue } from '../components/TaskDatePicker';
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
-import TaskEditModal from '../components/TaskEditModal';
-import TaskInfoModal from '../components/TaskInfoModal';
-import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
-import RecycleBinModal from '../components/RecycleBinModal';
-import { formatDateRange, formatMonthDay, formatTime } from '../utils/timeUtils';
+import { formatDateRange, formatMonthDay, formatTime } from '../utils/dateFormatting';
 import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
+
+const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
+const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
+const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
+const RecycleBinModal = lazy(() => import('../components/RecycleBinModal'));
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 const { RangePicker } = DatePicker;
+const dialogFallback = null;
 
 type TaskKanbanProps = {
   tasks: Task[];
@@ -1289,55 +1289,69 @@ const TaskManager: React.FC = () => {
         )}
       </div>
 
-      <TaskEditModal
-        visible={isTaskEditModalVisible}
-        task={editingTask}
-        onCancel={() => {
-            setIsTaskEditModalVisible(false);
-            setEditingTask(null);
-        }}
-        onSuccess={() => {
-            setIsTaskEditModalVisible(false);
-            setEditingTask(null);
-            fetchTasks();
-        }}
-      />
+      {isTaskEditModalVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <TaskEditModal
+            visible={isTaskEditModalVisible}
+            task={editingTask}
+            onCancel={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+            }}
+            onSuccess={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+                fetchTasks();
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      {isProjectTask(viewingTask) ? (
-        <ProgressTaskInfoModal
-          open={!!viewingTask}
-          task={viewingTask}
-          onClose={() => setViewingTask(null)}
-          onEdit={(t) => {
-            setViewingTask(null);
-            handleEdit(t);
-          }}
-          onChanged={() => {
-            fetchTasks();
-          }}
-        />
-      ) : (
-        <TaskInfoModal
-          open={!!viewingTask}
-          task={viewingTask}
-          onClose={() => setViewingTask(null)}
-          onEdit={(t) => {
-            setViewingTask(null);
-            handleEdit(t);
-          }}
-          onChanged={() => {
-            fetchTasks();
-          }}
-        />
-      )}
+      {viewingTask ? (
+        isProjectTask(viewingTask) ? (
+          <Suspense fallback={dialogFallback}>
+            <ProgressTaskInfoModal
+              open={!!viewingTask}
+              task={viewingTask}
+              onClose={() => setViewingTask(null)}
+              onEdit={(t) => {
+                setViewingTask(null);
+                handleEdit(t);
+              }}
+              onChanged={() => {
+                fetchTasks();
+              }}
+            />
+          </Suspense>
+        ) : (
+          <Suspense fallback={dialogFallback}>
+            <TaskInfoModal
+              open={!!viewingTask}
+              task={viewingTask}
+              onClose={() => setViewingTask(null)}
+              onEdit={(t) => {
+                setViewingTask(null);
+                handleEdit(t);
+              }}
+              onChanged={() => {
+                fetchTasks();
+              }}
+            />
+          </Suspense>
+        )
+      ) : null}
 
-      <RecycleBinModal
-        visible={isRecycleBinVisible}
-        onCancel={() => setIsRecycleBinVisible(false)}
-        onSuccess={() => {
-            fetchTasks();
-        }}
-      />
+      {isRecycleBinVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <RecycleBinModal
+            visible={isRecycleBinVisible}
+            onCancel={() => setIsRecycleBinVisible(false)}
+            onSuccess={() => {
+                fetchTasks();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 };

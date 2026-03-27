@@ -1,4 +1,6 @@
-import { Notification } from 'electron';
+import * as electron from 'electron';
+
+const { Notification } = electron;
 
 type ReminderPage = 'daily-summary' | 'focus-timer';
 

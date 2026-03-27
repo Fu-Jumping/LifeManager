@@ -280,10 +280,6 @@ export const useJournalLibrary = () => {
       }
 
       if (!currentPath) {
-        const defaultPath = getDefaultJournalPath(nextTree);
-        if (defaultPath) {
-          await openFileRef.current(defaultPath);
-        }
         return true;
       }
 

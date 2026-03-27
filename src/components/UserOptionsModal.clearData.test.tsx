@@ -77,10 +77,13 @@ describe('UserOptionsModal 清除所有数据确认', () => {
       </AntdApp>,
     );
 
-    const dataTab = await screen.findByRole('tab', { name: /数据/ });
-    fireEvent.click(dataTab);
-
-    fireEvent.click(await screen.findByRole('button', { name: /清除所有数据/ }));
+    fireEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: /清除所有数据/ },
+        { timeout: 5000 },
+      ),
+    );
 
     await waitFor(() => {
       expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1);

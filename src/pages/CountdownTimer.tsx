@@ -13,7 +13,7 @@ import duration from 'dayjs/plugin/duration';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
 import type { AppSettings, Countdown, DBData } from '../types';
-import { formatDate, formatTime } from '../utils/timeUtils';
+import { formatDate, formatTime } from '../utils/dateFormatting';
 
 dayjs.extend(duration);
 
@@ -391,7 +391,7 @@ const CountdownTimer: React.FC = () => {
         open={isModalVisible}
         onOk={handleSave}
         onCancel={() => setIsModalVisible(false)}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>

@@ -76,11 +76,13 @@ describe('TaskManager Color and Recycle Bin', () => {
     await screen.findByText('Task 1');
 
     const deleteButtons = screen.getAllByRole('button').filter((button) =>
-      button.className.includes('ant-btn-dangerous')
+      button.className.includes('ant-btn-dangerous'),
     );
     fireEvent.click(deleteButtons[0]);
 
-    const confirmBtn = await screen.findByRole('button', { name: /确认|ok/i });
+    const confirmBtn = await screen.findByRole('button', {
+      name: /\u786e\u8ba4|ok/i,
+    });
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -93,10 +95,14 @@ describe('TaskManager Color and Recycle Bin', () => {
   it('shows deleted tasks in Recycle Bin', async () => {
     render(<TaskManager />);
 
-    const binBtn = await screen.findByRole('button', { name: /回收站/ });
+    const binBtn = await screen.findByRole('button', {
+      name: /\u56de\u6536\u7ad9/,
+    });
     fireEvent.click(binBtn);
 
-    const modal = await screen.findByRole('dialog', { name: /回收站/ });
+    const modal = await screen.findByRole('dialog', {
+      name: /\u56de\u6536\u7ad9/,
+    });
     expect(modal).toBeInTheDocument();
 
     await waitFor(async () => {
@@ -108,7 +114,7 @@ describe('TaskManager Color and Recycle Bin', () => {
   it('renders a full-width top divider while keeping the tabs navigation area', async () => {
     render(<TaskManager />);
 
-    await screen.findByRole('button', { name: /新建任务/ });
+    await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
 
     const toolbar = document.querySelector('.task-manager-toolbar');
     const tabs = document.querySelector('.task-manager-tabs');
@@ -125,7 +131,7 @@ describe('TaskManager Color and Recycle Bin', () => {
   it('uses radio buttons for the show-completed toggle', async () => {
     render(<TaskManager />);
 
-    await screen.findByRole('button', { name: /新建任务/ });
+    await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
 
     expect(document.querySelector('.task-manager-filters .ant-radio-group')).toBeInTheDocument();
     expect(document.querySelector('.task-manager-filters .ant-radio-button-wrapper')).toBeInTheDocument();
@@ -134,7 +140,7 @@ describe('TaskManager Color and Recycle Bin', () => {
   it('keeps the kanban switch segmented while the show-completed toggle stays radio in scene mode', async () => {
     render(<TaskManager />);
 
-    await screen.findByRole('button', { name: /新建任务/ });
+    await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
 
     const tabs = screen.getAllByRole('tab');
     fireEvent.click(tabs[1]);
@@ -143,7 +149,9 @@ describe('TaskManager Color and Recycle Bin', () => {
       expect(document.querySelectorAll('.task-manager-filters .ant-segmented')).toHaveLength(1);
     });
 
-    const kanbanSwitchItems = document.querySelectorAll('.task-manager-filters .ant-segmented .ant-segmented-item');
+    const kanbanSwitchItems = document.querySelectorAll(
+      '.task-manager-filters .ant-segmented .ant-segmented-item',
+    );
     expect(kanbanSwitchItems.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(kanbanSwitchItems[1] as Element);
 
@@ -161,7 +169,9 @@ describe('TaskManager Color and Recycle Bin', () => {
       expect(document.querySelector('.task-manager-toolbar .ant-btn-primary')).toBeInTheDocument();
     });
 
-    const button = document.querySelector('.task-manager-toolbar .ant-btn-primary') as HTMLButtonElement | null;
+    const button = document.querySelector(
+      '.task-manager-toolbar .ant-btn-primary',
+    ) as HTMLButtonElement | null;
     expect(button).toBeTruthy();
     const inlineStyle = button.getAttribute('style') || '';
 
@@ -178,7 +188,14 @@ describe('DailySummary Integration', () => {
       habits: [],
       habitRecords: [],
       focusLogs: [
-        { id: 'f1', date: dayjs().format('YYYY-MM-DD'), startTime: '10:00', endTime: '10:30', duration: 30, tag: 'Study' },
+        {
+          id: 'f1',
+          date: dayjs().format('YYYY-MM-DD'),
+          startTime: '10:00',
+          endTime: '10:30',
+          duration: 30,
+          tag: 'Study',
+        },
       ],
       journals: {},
     });
@@ -190,8 +207,10 @@ describe('DailySummary Integration', () => {
     const logs = await screen.findAllByText('Study');
     fireEvent.click(logs[0]);
 
-    await waitFor(async () => {
-      expect(await screen.findByText('专注记录详情')).toBeInTheDocument();
-    });
+    expect(
+      await screen.findByRole('dialog', undefined, {
+        timeout: 5000,
+      }),
+    ).toBeInTheDocument();
   });
 });

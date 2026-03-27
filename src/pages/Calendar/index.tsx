@@ -1,5 +1,5 @@
 // src/pages/Calendar/index.tsx
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { Layout, Spin, App, Typography, Button, Space, Modal, List, Tag } from 'antd';
 import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -12,16 +12,9 @@ import { saveTask, setTaskCompleted } from '../../commands/tasks';
 import { isProjectTask } from '../../services/projectRules';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
-import TaskEditModal from '../../components/TaskEditModal';
-import TaskInfoModal from '../../components/TaskInfoModal';
-import ProgressTaskInfoModal from '../../components/ProgressTaskInfoModal';
-import CourseEditModal from './components/CourseEditModal';
-import CourseDetailModal from './components/CourseDetailModal';
-import WeeklyReviewModal from './components/WeeklyReviewModal';
-import SemesterConfigModal from './components/SemesterConfigModal';
 import { getSemesterWeek } from './utils';
 import CustomLoading from '../../components/CustomLoading';
-import { formatMonthDay, formatMonthTitle } from '../../utils/timeUtils';
+import { formatMonthDay, formatMonthTitle } from '../../utils/dateFormatting';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -29,6 +22,14 @@ dayjs.extend(advancedFormat);
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
+
+const TaskEditModal = lazy(() => import('../../components/TaskEditModal'));
+const TaskInfoModal = lazy(() => import('../../components/TaskInfoModal'));
+const ProgressTaskInfoModal = lazy(() => import('../../components/ProgressTaskInfoModal'));
+const CourseEditModal = lazy(() => import('./components/CourseEditModal'));
+const CourseDetailModal = lazy(() => import('./components/CourseDetailModal'));
+const WeeklyReviewModal = lazy(() => import('./components/WeeklyReviewModal'));
+const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'));
 
 const CalendarPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -191,7 +192,7 @@ const CalendarPage: React.FC = () => {
                     <Button icon={<RightOutlined />} onClick={goNextWeek} />
                 </Space>
             </div>
-            
+
             <Space>
                 <Text type="secondary">
                     {formatMonthDay(startOfWeek, data.settings)} - {formatMonthDay(endOfWeek, data.settings)}
@@ -348,126 +349,140 @@ const CalendarPage: React.FC = () => {
             />
         </div>
 
-        <TaskEditModal
-            visible={isTaskEditModalVisible}
-            task={editingTask}
-            onCancel={() => {
-                setIsTaskEditModalVisible(false);
-                setEditingTask(null);
-                setTaskEditInitialDate(undefined);
-                setTaskEditInitialStartTime(undefined);
-                setTaskEditInitialEndTime(undefined);
-            }}
-            onSuccess={() => {
-                setIsTaskEditModalVisible(false);
-                setEditingTask(null);
-                setTaskEditInitialDate(undefined);
-                setTaskEditInitialStartTime(undefined);
-                setTaskEditInitialEndTime(undefined);
-                fetchData();
-            }}
-            initialDate={taskEditInitialDate || currentDate.format('YYYY-MM-DD')}
-            initialStartTime={taskEditInitialStartTime}
-            initialEndTime={taskEditInitialEndTime}
-        />
+        <Suspense fallback={null}>
+            {isTaskEditModalVisible ? (
+                <TaskEditModal
+                    visible={isTaskEditModalVisible}
+                    task={editingTask}
+                    onCancel={() => {
+                        setIsTaskEditModalVisible(false);
+                        setEditingTask(null);
+                        setTaskEditInitialDate(undefined);
+                        setTaskEditInitialStartTime(undefined);
+                        setTaskEditInitialEndTime(undefined);
+                    }}
+                    onSuccess={() => {
+                        setIsTaskEditModalVisible(false);
+                        setEditingTask(null);
+                        setTaskEditInitialDate(undefined);
+                        setTaskEditInitialStartTime(undefined);
+                        setTaskEditInitialEndTime(undefined);
+                        fetchData();
+                    }}
+                    initialDate={taskEditInitialDate || currentDate.format('YYYY-MM-DD')}
+                    initialStartTime={taskEditInitialStartTime}
+                    initialEndTime={taskEditInitialEndTime}
+                />
+            ) : null}
 
-        {isProjectTask(viewingTask) ? (
-            <ProgressTaskInfoModal
-                open={!!viewingTask}
-                task={viewingTask}
-                todayDate={dayjs().format('YYYY-MM-DD')}
-                onClose={() => setViewingTask(null)}
-                onEdit={(t) => {
-                    setViewingTask(null);
-                    setEditingTask(t);
-                    setTaskEditInitialDate(undefined);
-                    setTaskEditInitialStartTime(undefined);
-                    setTaskEditInitialEndTime(undefined);
-                    setIsTaskEditModalVisible(true);
-                }}
-                onChanged={() => {
-                    fetchData();
-                }}
-            />
-        ) : (
-            <TaskInfoModal
-                open={!!viewingTask}
-                task={viewingTask}
-                todayDate={dayjs().format('YYYY-MM-DD')}
-                onClose={() => setViewingTask(null)}
-                onEdit={(t) => {
-                    setViewingTask(null);
-                    setEditingTask(t);
-                    setTaskEditInitialDate(undefined);
-                    setTaskEditInitialStartTime(undefined);
-                    setTaskEditInitialEndTime(undefined);
-                    setIsTaskEditModalVisible(true);
-                }}
-                onChanged={() => {
-                    fetchData();
-                }}
-            />
-        )}
+            {viewingTask ? (
+                isProjectTask(viewingTask) ? (
+                    <ProgressTaskInfoModal
+                        open={!!viewingTask}
+                        task={viewingTask}
+                        todayDate={dayjs().format('YYYY-MM-DD')}
+                        onClose={() => setViewingTask(null)}
+                        onEdit={(t) => {
+                            setViewingTask(null);
+                            setEditingTask(t);
+                            setTaskEditInitialDate(undefined);
+                            setTaskEditInitialStartTime(undefined);
+                            setTaskEditInitialEndTime(undefined);
+                            setIsTaskEditModalVisible(true);
+                        }}
+                        onChanged={() => {
+                            fetchData();
+                        }}
+                    />
+                ) : (
+                    <TaskInfoModal
+                        open={!!viewingTask}
+                        task={viewingTask}
+                        todayDate={dayjs().format('YYYY-MM-DD')}
+                        onClose={() => setViewingTask(null)}
+                        onEdit={(t) => {
+                            setViewingTask(null);
+                            setEditingTask(t);
+                            setTaskEditInitialDate(undefined);
+                            setTaskEditInitialStartTime(undefined);
+                            setTaskEditInitialEndTime(undefined);
+                            setIsTaskEditModalVisible(true);
+                        }}
+                        onChanged={() => {
+                            fetchData();
+                        }}
+                    />
+                )
+            ) : null}
 
-        <CourseEditModal
-            visible={isCourseEditModalVisible}
-            course={editingCourse}
-            onCancel={() => {
-                setIsCourseEditModalVisible(false);
-                setEditingCourse(null);
-            }}
-            onSuccess={() => {
-                setIsCourseEditModalVisible(false);
-                setEditingCourse(null);
-                fetchData();
-            }}
-        />
-        
-        <CourseDetailModal
-            visible={isCourseDetailModalVisible}
-            onCancel={() => {
-                setIsCourseDetailModalVisible(false);
-                setDetailCourse(null);
-                setDetailSchedule(null);
-                setDetailDate(null);
-            }}
-            course={detailCourse}
-            schedule={detailSchedule}
-            date={detailDate}
-            exceptions={data?.courseExceptions || []}
-            tasks={data?.tasks || []}
-            onEditCourse={(c) => {
-                setIsCourseDetailModalVisible(false);
-                setEditingCourse(c);
-                setIsCourseEditModalVisible(true);
-            }}
-            onAddTask={(date, startTime, endTime) => {
-                setIsCourseDetailModalVisible(false);
-                setTaskEditInitialDate(date);
-                setTaskEditInitialStartTime(startTime);
-                setTaskEditInitialEndTime(endTime);
-                setEditingTask(null);
-                setIsTaskEditModalVisible(true);
-            }}
-            onRefresh={fetchData}
-        />
-        
-        <SemesterConfigModal
-            visible={isSemesterConfigModalVisible}
-            currentSemester={currentSemester}
-            onCancel={() => setIsSemesterConfigModalVisible(false)}
-            onSuccess={() => {
-                setIsSemesterConfigModalVisible(false);
-                fetchData();
-            }}
-        />
+            {isCourseEditModalVisible ? (
+                <CourseEditModal
+                    visible={isCourseEditModalVisible}
+                    course={editingCourse}
+                    onCancel={() => {
+                        setIsCourseEditModalVisible(false);
+                        setEditingCourse(null);
+                    }}
+                    onSuccess={() => {
+                        setIsCourseEditModalVisible(false);
+                        setEditingCourse(null);
+                        fetchData();
+                    }}
+                />
+            ) : null}
 
-        <WeeklyReviewModal
-            visible={isWeeklyReviewModalVisible}
-            onCancel={() => setIsWeeklyReviewModalVisible(false)}
-            startDate={weeklyReviewDate.startOf('week')}
-            endDate={weeklyReviewDate.endOf('week')}
-        />
+            {isCourseDetailModalVisible ? (
+                <CourseDetailModal
+                    visible={isCourseDetailModalVisible}
+                    onCancel={() => {
+                        setIsCourseDetailModalVisible(false);
+                        setDetailCourse(null);
+                        setDetailSchedule(null);
+                        setDetailDate(null);
+                    }}
+                    course={detailCourse}
+                    schedule={detailSchedule}
+                    date={detailDate}
+                    exceptions={data?.courseExceptions || []}
+                    tasks={data?.tasks || []}
+                    onEditCourse={(c) => {
+                        setIsCourseDetailModalVisible(false);
+                        setEditingCourse(c);
+                        setIsCourseEditModalVisible(true);
+                    }}
+                    onAddTask={(date, startTime, endTime) => {
+                        setIsCourseDetailModalVisible(false);
+                        setTaskEditInitialDate(date);
+                        setTaskEditInitialStartTime(startTime);
+                        setTaskEditInitialEndTime(endTime);
+                        setEditingTask(null);
+                        setIsTaskEditModalVisible(true);
+                    }}
+                    onRefresh={fetchData}
+                />
+            ) : null}
+
+            {isSemesterConfigModalVisible ? (
+                <SemesterConfigModal
+                    visible={isSemesterConfigModalVisible}
+                    currentSemester={currentSemester}
+                    onCancel={() => setIsSemesterConfigModalVisible(false)}
+                    onSuccess={() => {
+                        setIsSemesterConfigModalVisible(false);
+                        fetchData();
+                    }}
+                />
+            ) : null}
+
+            {isWeeklyReviewModalVisible ? (
+                <WeeklyReviewModal
+                    visible={isWeeklyReviewModalVisible}
+                    onCancel={() => setIsWeeklyReviewModalVisible(false)}
+                    startDate={weeklyReviewDate.startOf('week')}
+                    endDate={weeklyReviewDate.endOf('week')}
+                />
+            ) : null}
+        </Suspense>
 
         <Modal
             title="课程列表"

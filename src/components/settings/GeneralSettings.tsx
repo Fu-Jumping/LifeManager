@@ -3,7 +3,7 @@ import { Form, Input, Select, Upload, Avatar, Divider, message, Button } from 'a
 import { UserOutlined, SettingOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import type { AppSettings } from '../../types';
-import { DEFAULT_AVATAR } from '../../utils/constants';
+import { DEFAULT_AVATAR } from '../../constants/assets';
 import { getSelectedDirFromMediaSelect } from '../../utils/exportPath';
 
 interface GeneralSettingsProps {

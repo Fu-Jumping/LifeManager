@@ -1,3 +1,4 @@
+import React from 'react';
 import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -20,12 +21,26 @@ vi.mock('antd', async (importOriginal) => {
   const actual = await importOriginal<typeof import('antd')>();
   return {
     ...actual,
-    Popover: ({ children, content }: { children: React.ReactNode; content: React.ReactNode }) => (
-      <div>
-        {children}
-        {content}
-      </div>
-    ),
+    Popover: ({
+      children,
+      content,
+      onOpenChange,
+    }: {
+      children: React.ReactNode;
+      content: React.ReactNode;
+      onOpenChange?: (open: boolean) => void;
+    }) => {
+      React.useEffect(() => {
+        onOpenChange?.(true);
+      }, [onOpenChange]);
+
+      return (
+        <div>
+          {children}
+          {content}
+        </div>
+      );
+    },
     Slider: ({
       value,
       onChange,

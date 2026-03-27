@@ -5,23 +5,30 @@ const notificationShow = vi.fn();
 const notificationOn = vi.fn();
 const notificationClickHandlers: Array<() => void> = [];
 
-vi.mock('electron', () => ({
-  Notification: class MockNotification {
-    constructor (_options: unknown) {}
+vi.mock('electron', () => {
+  const electronMock = {
+    Notification: class MockNotification {
+      constructor (_options: unknown) {}
 
-    on (eventName: unknown, callback: unknown) {
-      notificationOn(eventName, callback);
-      if (eventName === 'click' && typeof callback === 'function') {
-        notificationClickHandlers.push(callback as () => void);
+      on (eventName: unknown, callback: unknown) {
+        notificationOn(eventName, callback);
+        if (eventName === 'click' && typeof callback === 'function') {
+          notificationClickHandlers.push(callback as () => void);
+        }
+        return this;
       }
-      return this;
-    }
 
-    show () {
-      return notificationShow();
-    }
-  },
-}));
+      show () {
+        return notificationShow();
+      }
+    },
+  };
+
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
 
 describe('notification manager', () => {
   beforeEach(() => {

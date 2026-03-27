@@ -1,5 +1,4 @@
-
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Card, Col, Row, Radio, Select, Typography, Space, Button, Statistic, Descriptions, Tag } from 'antd';
 import { 
   AreaChart, 
@@ -13,11 +12,13 @@ import { getProjectKind, getProjectStatus, PROJECT_KIND_META, PROJECT_STATUS_MET
 import { buildProjectProgressSeries } from '../../progressChart';
 import { ClockCircleOutlined, CalendarOutlined, AppstoreOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import GitHubHeatmap from '../../../../components/Heatmap/GitHubHeatmap';
-import ProgressTaskInfoModal from '../../../../components/ProgressTaskInfoModal';
-import TaskEditModal from '../../../../components/TaskEditModal';
+
+const ProgressTaskInfoModal = lazy(() => import('../../../../components/ProgressTaskInfoModal'));
+const TaskEditModal = lazy(() => import('../../../../components/TaskEditModal'));
 
 const { Title, Text } = Typography;
 const { Option } = Select;
+const dialogFallback = null;
 
 interface ProgressStatisticsProps {
   tasks: Task[];
@@ -497,26 +498,37 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
         </Row>
       </div>
 
-      <ProgressTaskInfoModal
-        open={isDetailModalOpen}
-        task={detailTask}
-        onClose={() => setIsDetailModalOpen(false)}
-        onEdit={handleEditTask}
-        onChanged={() => undefined}
-      />
+      {detailTask && isDetailModalOpen ? (
+        <Suspense fallback={dialogFallback}>
+          <ProgressTaskInfoModal
+            open={isDetailModalOpen}
+            task={detailTask}
+            onClose={() => {
+              setIsDetailModalOpen(false);
+              setDetailTask(null);
+            }}
+            onEdit={handleEditTask}
+            onChanged={() => undefined}
+          />
+        </Suspense>
+      ) : null}
 
-      <TaskEditModal
-        visible={isEditModalVisible}
-        task={editingTask}
-        onCancel={() => {
-            setIsEditModalVisible(false);
-            setEditingTask(null);
-        }}
-        onSuccess={() => {
-            setIsEditModalVisible(false);
-            setEditingTask(null);
-        }}
-      />
+      {isEditModalVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <TaskEditModal
+            visible={isEditModalVisible}
+            task={editingTask}
+            onCancel={() => {
+              setIsEditModalVisible(false);
+              setEditingTask(null);
+            }}
+            onSuccess={() => {
+              setIsEditModalVisible(false);
+              setEditingTask(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
 import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -6,12 +6,13 @@ import { v4 as uuidv4 } from 'uuid';
 import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../types';
 import { getDB, updateDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
-import DietIconPicker from './DietIconPicker';
 import { ICON_MAP } from '../../../utils/icons';
-import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
+import { MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 
+const DietIconPicker = lazy(() => import('./DietIconPicker'));
 const { Text } = Typography;
+const dialogFallback = null;
 
 interface DietEntryModalProps {
   visible: boolean;
@@ -346,12 +347,16 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         </Form.Item>
       </Form>
       
-      <DietIconPicker 
-        visible={isIconPickerVisible} 
-        onClose={() => setIsIconPickerVisible(false)} 
-        value={selectedIcons}
-        onChange={setSelectedIcons} 
-      />
+      {isIconPickerVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <DietIconPicker
+            visible={isIconPickerVisible}
+            onClose={() => setIsIconPickerVisible(false)}
+            value={selectedIcons}
+            onChange={setSelectedIcons}
+          />
+        </Suspense>
+      ) : null}
     </Modal>
     </>
   );

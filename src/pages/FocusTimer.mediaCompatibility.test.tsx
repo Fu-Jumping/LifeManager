@@ -1,9 +1,43 @@
+import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 
 import FocusTimer from './FocusTimer';
+
+vi.mock('antd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd')>();
+  return {
+    ...actual,
+    Popover: ({
+      children,
+      content,
+      onOpenChange,
+    }: {
+      children: React.ReactNode;
+      content: React.ReactNode;
+      onOpenChange?: (open: boolean) => void;
+    }) => {
+      const [open, setOpen] = React.useState(false);
+
+      return (
+        <div>
+          <div
+            onClick={() => {
+              const next = !open;
+              setOpen(next);
+              onOpenChange?.(next);
+            }}
+          >
+            {children}
+          </div>
+          {open ? content : null}
+        </div>
+      );
+    },
+  };
+});
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -113,9 +147,7 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /picture/i }));
     });
 
-    act(() => {
-      fireEvent.click(screen.getByText('导入文件'));
-    });
+    fireEvent.click(await screen.findByText('导入文件'));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
@@ -159,9 +191,7 @@ describe('FocusTimer local media compatibility', () => {
 
     await screen.findByRole('img', { name: 'bg.png' });
 
-    act(() => {
-      fireEvent.click(screen.getByText('导入文件'));
-    });
+    fireEvent.click(await screen.findByText('导入文件'));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
@@ -185,9 +215,7 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /sound/i }));
     });
 
-    act(() => {
-      fireEvent.click(screen.getByText('导入文件'));
-    });
+    fireEvent.click(await screen.findByText('导入文件'));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio', mode: 'files' }));

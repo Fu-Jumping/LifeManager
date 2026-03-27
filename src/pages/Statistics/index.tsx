@@ -1,7 +1,8 @@
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Card, Radio, DatePicker, Space, Button, App, Affix, Segmented } from 'antd';
 import { DownloadOutlined, AppstoreOutlined, ClockCircleOutlined, BarChartOutlined, CoffeeOutlined, MoonOutlined } from '@ant-design/icons';
+import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import { updateDeviceSettings } from '../../commands/settings';
@@ -13,26 +14,74 @@ import {
 } from '../../services/projectCollections';
 import { isProjectTask } from '../../services/projectRules';
 import CustomLoading from '../../components/CustomLoading';
-import DailySummaryExport from '../../components/DailySummaryExport';
-import WeeklySummaryExport from '../../components/WeeklySummaryExport';
-import MonthlySummaryExport from '../../components/MonthlySummaryExport';
 import { useTheme } from '../../context/ThemeContext';
 import { captureElementToPngDataUrl } from '../../utils/exportCapture';
 import { normalizeExportDir } from '../../utils/exportPath';
+import { waitForExportContainerReady } from '../../utils/exportRender';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord } from '../../utils/syncFilters';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 
-// Import Sub-components
 import FocusStatistics from './components/Focus/FocusStatistics';
-import ProgressStatistics from './components/Progress/ProgressStatistics';
-import SleepStatistics from './components/Sleep/SleepStatistics';
-import DietStatistics from './components/Diet/DietStatistics';
+const ProgressStatistics = lazy(() => import('./components/Progress/ProgressStatistics'));
+const SleepStatistics = lazy(() => import('./components/Sleep/SleepStatistics'));
+const DietStatistics = lazy(() => import('./components/Diet/DietStatistics'));
 import { SLEEP_FACTORS } from './components/Sleep/constants';
 
 const { RangePicker } = DatePicker;
 
 type ViewMode = 'all' | 'focus' | 'progress' | 'sleep' | 'diet';
+type DeferredSectionKey = Exclude<ViewMode, 'all' | 'focus'>;
+type StatisticsRangeType = 'today' | 'week' | 'month' | 'custom';
+type DailySummaryExportComponentType = (typeof import('../../components/DailySummaryExport'))['default'];
+type WeeklySummaryExportComponentType = (typeof import('../../components/WeeklySummaryExport'))['default'];
+type MonthlySummaryExportComponentType = (typeof import('../../components/MonthlySummaryExport'))['default'];
+type ExportRenderRequest = {
+  isLastPeriod: boolean;
+  rangeType: StatisticsRangeType;
+};
+
+const deferredSectionObserverOptions: IntersectionObserverInit = {
+  rootMargin: '240px 0px',
+};
+
+const DeferredStatisticsSection: React.FC<{
+  ready: boolean;
+  onReveal: () => void;
+  placeholder: React.ReactNode;
+  children: React.ReactNode;
+}> = ({ ready, onReveal, placeholder, children }) => {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (ready || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+
+    const target = sentinelRef.current;
+    if (!target) {
+      return;
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        onReveal();
+      }
+    }, deferredSectionObserverOptions);
+
+    observer.observe(target);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [onReveal, ready]);
+
+  if (ready) {
+    return <>{children}</>;
+  }
+
+  return <div ref={sentinelRef}>{placeholder}</div>;
+};
 
 const Statistics: React.FC = () => {
   const { currentTheme } = useTheme();
@@ -40,16 +89,46 @@ const Statistics: React.FC = () => {
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [rangeType, setRangeType] = useState<'today' | 'week' | 'month' | 'custom'>('week');
+  const [rangeType, setRangeType] = useState<StatisticsRangeType>('week');
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([
       dayjs().startOf('week'), 
       dayjs().endOf('week')
   ]);
   
   const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [revealedSections, setRevealedSections] = useState<Record<DeferredSectionKey, boolean>>({
+      progress: false,
+      sleep: false,
+      diet: false,
+  });
   
   const exportRef = useRef<HTMLDivElement>(null);
-  const [lastPeriodExportRef] = useState(() => React.createRef<HTMLDivElement>());
+  const dailySummaryExportComponentRef = useRef<DailySummaryExportComponentType | null>(null);
+  const weeklySummaryExportComponentRef = useRef<WeeklySummaryExportComponentType | null>(null);
+  const monthlySummaryExportComponentRef = useRef<MonthlySummaryExportComponentType | null>(null);
+  const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
+
+  const revealSection = React.useCallback((section: DeferredSectionKey) => {
+      setRevealedSections((prev) => {
+          if (prev[section]) {
+              return prev;
+          }
+
+          return {
+              ...prev,
+              [section]: true,
+          };
+      });
+  }, []);
+
+  const handleViewModeChange = React.useCallback((value: string | number) => {
+      const nextViewMode = value as ViewMode;
+      setViewMode(nextViewMode);
+
+      if (nextViewMode === 'progress' || nextViewMode === 'sleep' || nextViewMode === 'diet') {
+          revealSection(nextViewMode);
+      }
+  }, [revealSection]);
 
   useEffect(() => {
     void (async () => {
@@ -92,13 +171,35 @@ const Statistics: React.FC = () => {
       }
   }, [rangeType]);
 
+  const ensureExportTargetReady = React.useCallback(async (request: ExportRenderRequest) => {
+      if (request.rangeType === 'today') {
+          if (!dailySummaryExportComponentRef.current) {
+              const module = await import('../../components/DailySummaryExport');
+              dailySummaryExportComponentRef.current = module.default;
+          }
+      } else if (request.rangeType === 'month') {
+          if (!monthlySummaryExportComponentRef.current) {
+              const module = await import('../../components/MonthlySummaryExport');
+              monthlySummaryExportComponentRef.current = module.default;
+          }
+      } else if (!weeklySummaryExportComponentRef.current) {
+          const module = await import('../../components/WeeklySummaryExport');
+          weeklySummaryExportComponentRef.current = module.default;
+      }
+
+      flushSync(() => {
+          setActiveExportRequest(request);
+      });
+
+      return waitForExportContainerReady(exportRef);
+  }, []);
+
   const handleExport = async () => {
       // Logic to determine if we should export Last Period instead
       const [start, end] = dateRange;
       const startOfWeek = data?.settings?.schedule?.startOfWeek ?? 1;
       
       let useLastPeriod = false;
-      let exportRefToUse = exportRef;
       let filenameDate = dayjs().format('YYYYMMDD');
 
       // Weekly Export Constraint & "Last Week" Logic
@@ -108,7 +209,6 @@ const Statistics: React.FC = () => {
           
           if (isFirstDayOfWeek && isViewingCurrentWeek) {
               useLastPeriod = true;
-              exportRefToUse = lastPeriodExportRef;
               filenameDate = end.subtract(1, 'week').format('YYYYMMDD');
           } else if (!dayjs().isSame(end, 'day')) {
                if (dayjs().isBefore(end, 'day')) {
@@ -126,7 +226,6 @@ const Statistics: React.FC = () => {
           
           if (isFirstDayOfMonth && isViewingCurrentMonth) {
               useLastPeriod = true;
-              exportRefToUse = lastPeriodExportRef;
               filenameDate = end.subtract(1, 'month').format('YYYYMMDD');
           } else {
               const daysInMonth = end.date();
@@ -142,10 +241,12 @@ const Statistics: React.FC = () => {
           }
       }
 
-      if (!exportRefToUse.current) return;
-
       try {
-          const url = await captureElementToPngDataUrl(exportRefToUse.current, {
+          const exportElement = await ensureExportTargetReady({
+              isLastPeriod: useLastPeriod,
+              rangeType,
+          });
+          const url = await captureElementToPngDataUrl(exportElement, {
               html2canvas: {
                   useCORS: true,
                   scale: 2,
@@ -179,6 +280,10 @@ const Statistics: React.FC = () => {
       } catch (error) {
           console.error(error);
           message.error('导出失败');
+      } finally {
+          flushSync(() => {
+              setActiveExportRequest(null);
+          });
       }
   };
 
@@ -201,6 +306,15 @@ const Statistics: React.FC = () => {
     border: 'none',
     background: 'var(--color-bg-container)'
   };
+
+  const renderSectionFallback = (label: string) => (
+      <div
+          aria-label={`${label}加载中`}
+          style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}
+      >
+          <CustomLoading size={32} />
+      </div>
+  );
 
   return (
     <div style={{ 
@@ -279,7 +393,7 @@ const Statistics: React.FC = () => {
             <div style={{ marginBottom: 16, textAlign: 'center', padding: '8px 0', background: 'transparent' }}>
                <Segmented
                   value={viewMode}
-                  onChange={(val) => setViewMode(val as ViewMode)}
+                  onChange={handleViewModeChange}
                   options={[
                     { label: '全部总览', value: 'all', icon: <AppstoreOutlined /> },
                     { label: '专注与习惯', value: 'focus', icon: <ClockCircleOutlined /> },
@@ -313,11 +427,19 @@ const Statistics: React.FC = () => {
               {(viewMode === 'all' || viewMode === 'progress') && (
                   <div id="progress-section">
                       {viewMode === 'all' && <h3 style={{ marginBottom: 16, color: 'var(--color-text-secondary)' }}>进度追踪</h3>}
-                      <ProgressStatistics 
-                          {...commonProps}
-                          tasks={data.tasks}
-                          records={data.progressRecords || []}
-                      />
+                      <DeferredStatisticsSection
+                          ready={viewMode === 'progress' || revealedSections.progress}
+                          onReveal={() => revealSection('progress')}
+                          placeholder={renderSectionFallback('进度追踪')}
+                      >
+                          <Suspense fallback={renderSectionFallback('进度追踪')}>
+                              <ProgressStatistics
+                                  {...commonProps}
+                                  tasks={data.tasks}
+                                  records={data.progressRecords || []}
+                              />
+                          </Suspense>
+                      </DeferredStatisticsSection>
                   </div>
               )}
 
@@ -325,10 +447,18 @@ const Statistics: React.FC = () => {
               {(viewMode === 'all' || viewMode === 'sleep') && (
                   <div id="sleep-section">
                       {viewMode === 'all' && <h3 style={{ marginBottom: 16, color: 'var(--color-text-secondary)' }}>睡眠分析</h3>}
-                      <SleepStatistics 
-                          {...commonProps}
-                          records={data.sleepRecords || []}
-                      />
+                      <DeferredStatisticsSection
+                          ready={viewMode === 'sleep' || revealedSections.sleep}
+                          onReveal={() => revealSection('sleep')}
+                          placeholder={renderSectionFallback('睡眠分析')}
+                      >
+                          <Suspense fallback={renderSectionFallback('睡眠分析')}>
+                              <SleepStatistics
+                                  {...commonProps}
+                                  records={data.sleepRecords || []}
+                              />
+                          </Suspense>
+                      </DeferredStatisticsSection>
                   </div>
               )}
 
@@ -336,182 +466,206 @@ const Statistics: React.FC = () => {
               {(viewMode === 'all' || viewMode === 'diet') && (
                   <div id="diet-section">
                       {viewMode === 'all' && <h3 style={{ marginBottom: 16, color: 'var(--color-text-secondary)' }}>饮食健康</h3>}
-                      <DietStatistics 
-                          {...commonProps}
-                          dietRecords={data.dietRecords || []}
-                          waterRecords={data.waterRecords || []}
-                      />
+                      <DeferredStatisticsSection
+                          ready={viewMode === 'diet' || revealedSections.diet}
+                          onReveal={() => revealSection('diet')}
+                          placeholder={renderSectionFallback('饮食健康')}
+                      >
+                          <Suspense fallback={renderSectionFallback('饮食健康')}>
+                              <DietStatistics
+                                  {...commonProps}
+                                  dietRecords={data.dietRecords || []}
+                                  waterRecords={data.waterRecords || []}
+                              />
+                          </Suspense>
+                      </DeferredStatisticsSection>
                   </div>
               )}
 
           </div>
       </div>
 
-      {/* Hidden Export Components (Using logic from previous implementation) */}
-      {/* We need to reconstruct the export logic props here, or keep using the same memoized approach if we want to support export */}
-      {/* Since we refactored the UI, we should update how export works. 
-          Export still relies on rendering a specific component into a hidden div.
-          I will keep the logic for rendering <DailySummaryExport> etc. inside a hidden container.
-          
-          However, to support the NEW features in export, I need to update WeeklySummaryExport/MonthlySummaryExport first.
-      */}
       <HiddenExportArea 
+          activeExportRequest={activeExportRequest}
           data={data} 
           dateRange={dateRange} 
-          rangeType={rangeType} 
           exportRef={exportRef}
-          lastPeriodExportRef={lastPeriodExportRef}
+          dailySummaryExportComponent={dailySummaryExportComponentRef.current}
+          weeklySummaryExportComponent={weeklySummaryExportComponentRef.current}
+          monthlySummaryExportComponent={monthlySummaryExportComponentRef.current}
           theme={currentTheme}
       />
     </div>
   );
 };
 
-// Extracted Export Area to keep main component clean
 const HiddenExportArea: React.FC<{
+    activeExportRequest: ExportRenderRequest | null;
     data: DBData;
     dateRange: [dayjs.Dayjs, dayjs.Dayjs];
-    rangeType: 'today' | 'week' | 'month' | 'custom';
     exportRef: React.RefObject<HTMLDivElement | null>;
-    lastPeriodExportRef: React.RefObject<HTMLDivElement | null>;
+    dailySummaryExportComponent: DailySummaryExportComponentType | null;
+    weeklySummaryExportComponent: WeeklySummaryExportComponentType | null;
+    monthlySummaryExportComponent: MonthlySummaryExportComponentType | null;
     theme: any;
-}> = ({ data, dateRange, rangeType, exportRef, lastPeriodExportRef, theme }) => {
-    // ... Copy paste exportData logic from original file, but adapted ...
-    // To save time and space, I will implement a simplified version or reuse logic if possible.
-    // Ideally this logic should be in a hook or helper.
-    
-    // For now, I will inline the essential parts to ensure it works.
-    
-    const getExportProps = (start: dayjs.Dayjs, end: dayjs.Dayjs, rType: string) => {
-        const startStr = start.format('YYYY-MM-DD');
-        const endStr = end.format('YYYY-MM-DD');
-        
-        // ... (Calculations similar to original Statistics.tsx) ...
-        // Note: For brevity in this response, I assume we want to KEEP existing export functionality working.
-        // I need to copy the calculation logic back here.
-        
-        const logs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l));
+}> = ({
+    activeExportRequest,
+    data,
+    dateRange,
+    exportRef,
+    dailySummaryExportComponent,
+    weeklySummaryExportComponent,
+    monthlySummaryExportComponent,
+    theme,
+}) => {
+    if (!activeExportRequest) {
+        return null;
+    }
+
+    let start = dateRange[0];
+    let end = dateRange[1];
+    const targetRangeType = activeExportRequest.rangeType;
+
+    if (activeExportRequest.isLastPeriod) {
+        if (targetRangeType === 'week') {
+            end = dateRange[1].subtract(1, 'week');
+            start = end.startOf('week');
+        } else if (targetRangeType === 'month') {
+            end = dateRange[1].subtract(1, 'month').endOf('month');
+            start = end.startOf('month');
+        }
+    }
+
+    const getExportProps = (rangeStart: dayjs.Dayjs, rangeEnd: dayjs.Dayjs, rType: StatisticsRangeType) => {
+        const startStr = rangeStart.format('YYYY-MM-DD');
+        const endStr = rangeEnd.format('YYYY-MM-DD');
+
+        const logs = data.focusLogs.filter((log) => log.date >= startStr && log.date <= endStr && isActiveFocusLog(log));
         const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
-        const daysDiff = end.diff(start, 'day') + 1;
+        const daysDiff = rangeEnd.diff(rangeStart, 'day') + 1;
         const avgFocus = Math.round(focusTime / daysDiff);
 
-        // Tasks
-        const rangeTasks = data.tasks.filter(t => {
-            if (t.deletedAt || isProjectTask(t)) return false;
-            const d = t.startDate || t.planDate;
-            return d && d >= startStr && d <= endStr;
+        const rangeTasks = data.tasks.filter((task) => {
+            if (task.deletedAt || isProjectTask(task)) return false;
+            const taskDate = task.startDate || task.planDate;
+            return taskDate && taskDate >= startStr && taskDate <= endStr;
         });
-        const completedTasks = rangeTasks.filter(t => t.status === 'completed').length;
+        const completedTasks = rangeTasks.filter((task) => task.status === 'completed').length;
         const completionRate = rangeTasks.length > 0 ? Math.round((completedTasks / rangeTasks.length) * 100) : 0;
 
-        // Habits
         const habitStats = data.habits
             .filter(isActiveHabit)
-            .map(h => {
-                const completedDays = data.habitRecords.filter(r => 
-                    r.habitId === h.id && r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r)
+            .map((habit) => {
+                const completedDays = data.habitRecords.filter((record) =>
+                    record.habitId === habit.id &&
+                    record.date >= startStr &&
+                    record.date <= endStr &&
+                    record.completed &&
+                    isActiveHabitRecord(record),
                 ).length;
-                return {
-                    id: h.id, title: h.title, completedDays, goal: h.goal, unit: h.unit, color: h.color
-                };
-            }).sort((a, b) => b.completedDays - a.completedDays);
 
-        // Sleep
-        const sleepRecords = data.sleepRecords?.filter(r => r.date >= startStr && r.date <= endStr) || [];
-        const avgSleepDuration = sleepRecords.length > 0 
-            ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length) 
+                return {
+                    id: habit.id,
+                    title: habit.title,
+                    completedDays,
+                    goal: habit.goal,
+                    unit: habit.unit,
+                    color: habit.color,
+                };
+            })
+            .sort((a, b) => b.completedDays - a.completedDays);
+
+        const sleepRecords = data.sleepRecords?.filter((record) => record.date >= startStr && record.date <= endStr) || [];
+        const avgSleepDuration = sleepRecords.length > 0
+            ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length)
             : 0;
         const avgSleepQuality = sleepRecords.length > 0
             ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
             : 0;
 
-        // Sleep Influence
         let sleepInfluence = undefined;
         if (sleepRecords.length >= 5) {
-             const factorStats: Record<string, { totalQuality: number; count: number }> = {};
-             sleepRecords.forEach(r => {
-                 (r.tags || []).forEach(tag => {
-                     if (!factorStats[tag]) factorStats[tag] = { totalQuality: 0, count: 0 };
-                     factorStats[tag].totalQuality += r.quality;
-                     factorStats[tag].count += 1;
-                 });
-             });
+            const factorStats: Record<string, { totalQuality: number; count: number }> = {};
+            sleepRecords.forEach((record) => {
+                (record.tags || []).forEach((tag) => {
+                    if (!factorStats[tag]) factorStats[tag] = { totalQuality: 0, count: 0 };
+                    factorStats[tag].totalQuality += record.quality;
+                    factorStats[tag].count += 1;
+                });
+            });
 
-             const factors = SLEEP_FACTORS.map(factor => {
-                 const stat = factorStats[factor.id];
-                 if (!stat || stat.count < 2) return null;
-                 const avg = stat.totalQuality / stat.count;
-                 // Calculate percentage impact relative to average quality
-                 const impact = avgSleepQuality > 0 ? ((avg - avgSleepQuality) / avgSleepQuality) * 100 : 0;
-                 return {
-                     name: factor.label,
-                     impact: Number(impact)
-                 };
-             }).filter((f): f is { name: string; impact: number } => f !== null).sort((a, b) => a.impact - b.impact);
+            const factors = SLEEP_FACTORS.map((factor) => {
+                const stat = factorStats[factor.id];
+                if (!stat || stat.count < 2) return null;
+                const avg = stat.totalQuality / stat.count;
+                const impact = avgSleepQuality > 0 ? ((avg - avgSleepQuality) / avgSleepQuality) * 100 : 0;
+                return {
+                    name: factor.label,
+                    impact: Number(impact),
+                };
+            }).filter((factor): factor is { name: string; impact: number } => factor !== null).sort((a, b) => a.impact - b.impact);
 
-             sleepInfluence = {
-                 positive: factors.filter(f => f.impact > 0).sort((a, b) => b.impact - a.impact).slice(0, 3),
-                 negative: factors.filter(f => f.impact < 0).sort((a, b) => a.impact - b.impact).slice(0, 3)
-             };
+            sleepInfluence = {
+                positive: factors.filter((factor) => factor.impact > 0).sort((a, b) => b.impact - a.impact).slice(0, 3),
+                negative: factors.filter((factor) => factor.impact < 0).sort((a, b) => a.impact - b.impact).slice(0, 3),
+            };
         }
 
-        // Progress Trends
         const progressTasks = (rType === 'month'
             ? getProjectTasksForMonthExport(data.tasks || [])
             : getWeeklyProjectCollections(data.tasks || [], startStr, endStr))
-            .map(task => {
+            .map((task) => {
                 const trend: number[] = [];
-                let curr = start.clone();
-                // Limit trend points to avoid too much data, e.g., max 30 points if range is long? 
-                // Export usually is Week or Month, so 7 or 30 points is fine.
-                while (curr.isBefore(end) || curr.isSame(end, 'day')) {
-                    const dStr = curr.format('YYYY-MM-DD');
-                    let val = 0;
+                let current = rangeStart.clone();
+
+                while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
+                    const currentDateStr = current.format('YYYY-MM-DD');
+                    let value = 0;
+
                     if (task.progressConfig?.type === 'time') {
-                         val = logs
-                            .filter(l => l.date === dStr && l.taskId === task.id)
+                        value = logs
+                            .filter((log) => log.date === currentDateStr && log.taskId === task.id)
                             .reduce((acc, cur) => acc + cur.duration, 0);
                     } else {
-                         val = (data.progressRecords || [])
-                            .filter(r => r.date === dStr && r.taskId === task.id)
+                        value = (data.progressRecords || [])
+                            .filter((record) => record.date === currentDateStr && record.taskId === task.id)
                             .reduce((acc, cur) => acc + cur.delta, 0);
                     }
-                    trend.push(val);
-                    curr = curr.add(1, 'day');
+
+                    trend.push(value);
+                    current = current.add(1, 'day');
                 }
+
                 return { ...task, trend };
             });
 
-        // Daily Focus
         const dailyFocus = [];
-        let curr = start.clone();
-        while (curr.isBefore(end) || curr.isSame(end, 'day')) {
-            const dStr = curr.format('YYYY-MM-DD');
-            const dLogs = logs.filter(l => l.date === dStr);
-            dailyFocus.push({ 
-                date: dStr, 
-                value: dLogs.reduce((acc, cur) => acc + cur.duration, 0), 
-                label: rType === 'week' ? curr.format('dddd') : dStr 
+        let current = rangeStart.clone();
+        while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
+            const currentDateStr = current.format('YYYY-MM-DD');
+            const currentDayLogs = logs.filter((log) => log.date === currentDateStr);
+            dailyFocus.push({
+                date: currentDateStr,
+                value: currentDayLogs.reduce((acc, cur) => acc + cur.duration, 0),
+                label: rType === 'week' ? current.format('dddd') : currentDateStr,
             });
-            curr = curr.add(1, 'day');
+            current = current.add(1, 'day');
         }
 
-        // Tag Distribution
-        const tagMap: {[k: string]: number} = {};
-        logs.forEach(l => {
-            const tag = l.tag || '无标签';
-            tagMap[tag] = (tagMap[tag] || 0) + l.duration;
+        const tagMap: Record<string, number> = {};
+        logs.forEach((log) => {
+            const tag = log.tag || '无标签';
+            tagMap[tag] = (tagMap[tag] || 0) + log.duration;
         });
         const tagDist = Object.entries(tagMap).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
 
-        // Diet
-        const relevantMeals = (data.dietRecords || []).filter(r => r.date >= startStr && r.date <= endStr);
-        const relevantWater = (data.waterRecords || []).filter(r => r.date >= startStr && r.date <= endStr);
+        const relevantMeals = (data.dietRecords || []).filter((record) => record.date >= startStr && record.date <= endStr);
+        const relevantWater = (data.waterRecords || []).filter((record) => record.date >= startStr && record.date <= endStr);
         const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
         const avgWater = daysDiff > 0 ? Math.round(totalWater / daysDiff) : 0;
         const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
-        const validBaseMeals = relevantMeals.filter(r => r.tags && r.tags.some(tag => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)));
-        const takeoutCount = validBaseMeals.filter(r => r.tags.includes('takeout')).length;
+        const validBaseMeals = relevantMeals.filter((record) => record.tags && record.tags.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)));
+        const takeoutCount = validBaseMeals.filter((record) => record.tags.includes('takeout')).length;
         const takeoutRate = validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0;
 
         return {
@@ -521,122 +675,103 @@ const HiddenExportArea: React.FC<{
             dailyFocus,
             tagDistribution: tagDist,
             habits: habitStats,
-            sleepStats: { 
-                avgDuration: avgSleepDuration, 
-                avgQuality: avgSleepQuality, 
+            sleepStats: {
+                avgDuration: avgSleepDuration,
+                avgQuality: avgSleepQuality,
                 totalRecords: sleepRecords.length,
-                influence: sleepInfluence
+                influence: sleepInfluence,
             },
             dietStats: { totalWater, avgWater, totalMeals: relevantMeals.length, totalCost, takeoutRate },
             reviewContent: '',
             nextWeekPlan: '',
-            progressTasks: progressTasks,
+            progressTasks,
             theme,
-            username: data.settings?.general?.username || 'User'
+            username: data.settings?.general?.username || 'User',
         };
     };
 
-    const renderExportContent = (ref: React.RefObject<HTMLDivElement | null>, isLastPeriod: boolean) => {
-        let start = dateRange[0];
-        let end = dateRange[1];
-        const targetRangeType = rangeType;
-
-        if (isLastPeriod) {
-            if (rangeType === 'week') {
-                end = dateRange[1].subtract(1, 'week');
-                start = end.startOf('week');
-            } else if (rangeType === 'month') {
-                end = dateRange[1].subtract(1, 'month').endOf('month');
-                start = end.startOf('month');
+    const renderExportContent = () => {
+        if (targetRangeType === 'today') {
+            if (!dailySummaryExportComponent) {
+                return null;
             }
+
+            const DailySummaryExportComponent = dailySummaryExportComponent;
+            const todayStr = start.format('YYYY-MM-DD');
+            const todayLogs = data.focusLogs.filter((log) => log.date === todayStr && isActiveFocusLog(log));
+            const totalDuration = todayLogs.reduce((acc, cur) => acc + cur.duration, 0);
+            const focusStr = totalDuration >= 60 ? `${(totalDuration / 60).toFixed(1)}h` : `${totalDuration}m`;
+
+            const regularTasks = data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, todayStr));
+            const projectTasks = getDailyProjectCollections(data.tasks || [], todayStr);
+            const todayTasks = [...regularTasks, ...projectTasks];
+            const completedCount = regularTasks.filter((task) => task.status === 'completed').length;
+            const completionStr = `${completedCount}/${regularTasks.length}`;
+
+            const tomorrowStr = start.add(1, 'day').format('YYYY-MM-DD');
+            const tomorrowTasks = data.tasks.filter((task) => {
+                if (task.deletedAt || isProjectTask(task)) return false;
+                const taskDate = task.startDate || task.planDate;
+                return taskDate === tomorrowStr && !task.archived;
+            });
+
+            const journal = data.journals[todayStr];
+            const words = journal ? (journal.lifeLog?.replace(/<[^>]*>/g, '').length || 0) : 0;
+            const activeHabits = data.habits.filter(isActiveHabit);
+            const todayHabitRecords = data.habitRecords.filter((record) => record.date === todayStr && isActiveHabitRecord(record));
+            const sleep = data.sleepRecords?.find((record) => record.date === todayStr);
+            const dietRecords = data.dietRecords?.filter((record) => record.date === todayStr);
+            const waterRecord = data.waterRecords?.find((record) => record.date === todayStr);
+
+            return (
+                <DailySummaryExportComponent
+                    date={todayStr}
+                    stats={{
+                        focus: focusStr,
+                        words,
+                        completion: completionStr,
+                        tomorrow: tomorrowTasks.length,
+                    }}
+                    focusLogs={todayLogs}
+                    tasks={todayTasks}
+                    habits={activeHabits}
+                    habitRecords={todayHabitRecords}
+                    journal={journal?.lifeLog || ''}
+                    tomorrowTasks={tomorrowTasks}
+                    sleep={sleep}
+                    dietRecords={dietRecords}
+                    waterRecord={waterRecord}
+                    theme={theme}
+                    username={data.settings?.general?.username || 'User'}
+                />
+            );
         }
 
-        if (rangeType === 'today' && !isLastPeriod) {
-             const todayStr = start.format('YYYY-MM-DD');
-             
-             // 1. Focus Stats
-             const todayLogs = data.focusLogs.filter(l => l.date === todayStr && isActiveFocusLog(l));
-             const totalDuration = todayLogs.reduce((acc, cur) => acc + cur.duration, 0);
-             const focusStr = totalDuration >= 60 ? `${(totalDuration/60).toFixed(1)}h` : `${totalDuration}m`;
-             
-             // 2. Tasks (Today's Plan + Progress Tasks)
-             const regularTasks = data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, todayStr));
-             const projectTasks = getDailyProjectCollections(data.tasks || [], todayStr);
-             const todayTasks = [...regularTasks, ...projectTasks];
-             const completedCount = regularTasks.filter(t => t.status === 'completed').length;
-             const totalTodayCount = regularTasks.length;
-             const completionStr = `${completedCount}/${totalTodayCount}`;
-             
-             // 3. Tomorrow Tasks
-             const tomorrowStr = start.add(1, 'day').format('YYYY-MM-DD');
-             const tomorrowTasks = data.tasks.filter(t => {
-                 if (t.deletedAt || isProjectTask(t)) return false;
-                 const d = t.startDate || t.planDate;
-                 return d === tomorrowStr && !t.archived;
-             });
+        const exportProps = getExportProps(start, end, targetRangeType);
 
-             // 4. Journal (Words)
-             const journal = data.journals[todayStr];
-             const words = journal ? (journal.lifeLog?.replace(/<[^>]*>/g, '').length || 0) : 0;
-             const journalContent = journal ? journal.lifeLog : '';
-             
-             // 5. Habits & Records
-             const activeHabits = data.habits.filter(isActiveHabit);
-             const todayHabitRecords = data.habitRecords.filter(r => r.date === todayStr && isActiveHabitRecord(r));
+        if (targetRangeType === 'month') {
+            if (!monthlySummaryExportComponent) {
+                return null;
+            }
 
-             // 6. Sleep & Diet
-             const sleep = data.sleepRecords?.find(r => r.date === todayStr);
-             const dietRecords = data.dietRecords?.filter(r => r.date === todayStr);
-             const waterRecord = data.waterRecords?.find(r => r.date === todayStr);
-
-             return (
-                 <div ref={ref}>
-                    <DailySummaryExport 
-                        date={todayStr}
-                        stats={{ 
-                            focus: focusStr, 
-                            words: words, 
-                            completion: completionStr, 
-                            tomorrow: tomorrowTasks.length 
-                        }}
-                        focusLogs={todayLogs}
-                        tasks={todayTasks}
-                        habits={activeHabits}
-                        habitRecords={todayHabitRecords}
-                        journal={journalContent}
-                        tomorrowTasks={tomorrowTasks}
-                        sleep={sleep}
-                        dietRecords={dietRecords}
-                        waterRecord={waterRecord}
-                        theme={theme}
-                        username={data.settings?.general?.username || 'User'}
-                    />
-                 </div>
-             )
+            const MonthlySummaryExportComponent = monthlySummaryExportComponent;
+            return <MonthlySummaryExportComponent {...exportProps} />;
         }
-        
-        const props = getExportProps(start, end, targetRangeType);
-        
-        return (
-            <div ref={ref}>
-                {targetRangeType === 'month' ? (
-                    <MonthlySummaryExport {...props} />
-                ) : (
-                    <WeeklySummaryExport {...props} />
-                )}
-            </div>
-        );
+
+        if (!weeklySummaryExportComponent) {
+            return null;
+        }
+
+        const WeeklySummaryExportComponent = weeklySummaryExportComponent;
+        return <WeeklySummaryExportComponent {...exportProps} />;
     };
 
     return (
-        <>
-            <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: rangeType === 'today' ? 800 : 900 }}>
-                {renderExportContent(exportRef, false)}
+        <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 800 : 900 }}>
+            <div ref={exportRef}>
+                {renderExportContent()}
             </div>
-            <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 900 }}>
-                {renderExportContent(lastPeriodExportRef, true)}
-            </div>
-        </>
+        </div>
     );
 };
 

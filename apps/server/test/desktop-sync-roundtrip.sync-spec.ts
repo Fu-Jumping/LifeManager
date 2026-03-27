@@ -1,8 +1,10 @@
+import type { AddressInfo } from 'node:net';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
-import { mergeSettings } from '../../../src/shared/settings';
+import type { AppRepository } from '../../../src/repositories/appRepository';
+import type { AuthSessionStore } from '../../../src/services/authSessionStore';
 import { createSyncClient } from '../../../src/services/syncClient';
-import { createSyncHttpTransport } from '../../../src/services/syncHttpTransport';
+import { DEFAULT_SETTINGS } from '../../../src/shared/settings';
 import {
   createSyncManager,
   DEFAULT_SYNC_PULL_BATCH_SIZE,
@@ -16,11 +18,26 @@ import type {
   HabitRecord,
   Task,
 } from '../../../src/types';
-import type { SyncStateSnapshot } from '../../../src/types/sync';
+import type {
+  AuthSessionLifecycleState,
+  AuthSessionSnapshot,
+} from '../../../src/types/auth';
+import type {
+  SyncDeviceRegistrationRequest,
+  SyncDeviceRegistrationResponse,
+  SyncPullRequest,
+  SyncPullResponse,
+  SyncPushRequest,
+  SyncPushResponse,
+  SyncStateSnapshot,
+} from '../../../src/types/sync';
 import { configureApp } from '../src/bootstrap';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/modules/database/prisma.service';
-import { createJwksTestServer, type JwksTestServer } from './support/jwks-test-server';
+import {
+  createJwksTestServer,
+  type JwksTestServer,
+} from './support/jwks-test-server';
 
 type MemoryUser = {
   id: string;
@@ -50,6 +67,192 @@ type MemorySyncRecord = {
   createdAt: Date;
 };
 
+type UserAuthWhere = {
+  authIssuer_authSubject: {
+    authIssuer: string;
+    authSubject: string;
+  };
+};
+
+type UserSelect = {
+  id?: boolean;
+};
+
+type UserUpsertArgs = {
+  where: UserAuthWhere;
+  create: {
+    authIssuer: string;
+    authSubject: string;
+  };
+  update?: Record<string, never>;
+  select?: UserSelect;
+};
+
+type UserFindUniqueArgs = {
+  where: UserAuthWhere;
+  select?: UserSelect;
+};
+
+type DeviceSelect = {
+  id?: boolean;
+  userId?: boolean;
+  platform?: boolean;
+  appVersion?: boolean;
+  registeredAt?: boolean;
+  lastSeenAt?: boolean;
+};
+
+type DeviceFindUniqueArgs = {
+  where:
+    | {
+        id: string;
+      }
+    | {
+        userId_id: {
+          userId: string;
+          id: string;
+        };
+      };
+  select?: DeviceSelect;
+};
+
+type DeviceUpsertArgs = {
+  where: {
+    id: string;
+  };
+  create: {
+    id: string;
+    userId: string;
+    platform?: string | null;
+    appVersion?: string | null;
+    registeredAt: Date;
+    lastSeenAt?: Date | null;
+  };
+  update: {
+    userId?: string;
+    platform?: string | null;
+    appVersion?: string | null;
+    lastSeenAt?: Date | null;
+  };
+  select?: DeviceSelect;
+};
+
+type DeviceUpdateArgs = {
+  where: {
+    id: string;
+  };
+  data: {
+    lastSeenAt?: Date | null;
+  };
+};
+
+type DeviceDeleteManyArgs = {
+  where: {
+    userId: string;
+    id: string;
+  };
+};
+
+type SyncCursorCondition = {
+  updatedAt?: Date | { gt: Date };
+  recordId?: string | { gt: string };
+  idempotencyKey?: { gt: string };
+};
+
+type SyncRecordFindWhere = {
+  userId: string;
+  OR?: SyncCursorCondition[];
+};
+
+type SyncRecordCreateManyInput = {
+  userId: string;
+  deviceId: string;
+  domain: string;
+  recordId: string;
+  operation: string;
+  payload: unknown;
+  updatedAt: Date;
+  deletedAt: Date | null;
+  idempotencyKey: string;
+  createdAt: Date;
+};
+
+type SyncRecordCreateManyArgs = {
+  data: SyncRecordCreateManyInput[];
+  skipDuplicates?: boolean;
+};
+
+type SyncRecordSelection = Pick<
+  MemorySyncRecord,
+  | 'domain'
+  | 'recordId'
+  | 'operation'
+  | 'payload'
+  | 'updatedAt'
+  | 'deletedAt'
+  | 'deviceId'
+  | 'idempotencyKey'
+>;
+
+type SyncRecordFindManyArgs = {
+  where: SyncRecordFindWhere;
+  take?: number;
+};
+
+type SyncCursorUpsertArgs = {
+  where: {
+    userId_deviceId_scope: {
+      userId: string;
+      deviceId: string;
+      scope: string;
+    };
+  };
+  create: {
+    userId: string;
+    deviceId: string;
+    scope: string;
+    updatedAfter: Date;
+    lastSeenId: string | null;
+    lastSeenIdempotencyKey: string | null;
+  };
+  update: {
+    updatedAfter: Date;
+    lastSeenId: string | null;
+    lastSeenIdempotencyKey: string | null;
+  };
+};
+
+type PrismaTransactionMock = {
+  user: {
+    upsert: (args: UserUpsertArgs) => Promise<{ id: string }>;
+    findUnique: (args: UserFindUniqueArgs) => Promise<{ id: string } | null>;
+  };
+  device: {
+    findUnique: (
+      args: DeviceFindUniqueArgs,
+    ) => Promise<Partial<MemoryDevice> | MemoryDevice | null>;
+    upsert: (
+      args: DeviceUpsertArgs,
+    ) => Promise<Partial<MemoryDevice> | MemoryDevice>;
+    update: (args: DeviceUpdateArgs) => Promise<{ id: string }>;
+    deleteMany: (args: DeviceDeleteManyArgs) => Promise<{ count: number }>;
+  };
+  syncRecord: {
+    createMany: (args: SyncRecordCreateManyArgs) => Promise<{ count: number }>;
+    findMany: (args: SyncRecordFindManyArgs) => Promise<SyncRecordSelection[]>;
+  };
+  syncCursor: {
+    upsert: (_args: SyncCursorUpsertArgs) => Promise<{ id: string }>;
+  };
+};
+
+type PrismaMock = {
+  $transaction: <T>(
+    callback: (tx: PrismaTransactionMock) => Promise<T>,
+  ) => Promise<T>;
+  $disconnect: () => void;
+};
+
 const createTask = (overrides: Partial<Task> = {}): Task => ({
   id: 'task-1',
   title: 'Local task',
@@ -60,6 +263,11 @@ const createTask = (overrides: Partial<Task> = {}): Task => ({
   updatedAt: '2026-03-23T10:00:00.000Z',
   ...overrides,
 });
+
+const cloneDefaultSettings = (): NonNullable<DBData['settings']> =>
+  structuredClone(
+    DEFAULT_SETTINGS as unknown as NonNullable<DBData['settings']>,
+  );
 
 const createBlankSnapshot = (): DBData => ({
   tasks: [],
@@ -77,7 +285,7 @@ const createBlankSnapshot = (): DBData => ({
   sleepRecords: [],
   dietRecords: [],
   waterRecords: [],
-  settings: mergeSettings({}),
+  settings: cloneDefaultSettings(),
 });
 
 const createSnapshot = (): DBData => ({
@@ -124,9 +332,7 @@ const createHabitRecord = (
   ...overrides,
 });
 
-const createFocusLog = (
-  overrides: Partial<FocusLog> = {},
-): FocusLog => ({
+const createFocusLog = (overrides: Partial<FocusLog> = {}): FocusLog => ({
   id: 'focus-1',
   habitId: 'habit-1',
   date: '2026-03-23',
@@ -155,6 +361,49 @@ const selectFields = <T extends object>(
   ) as Partial<T>;
 };
 
+const readUpdatedAfter = (
+  cursor: SyncCursorCondition[] | undefined,
+): Date | null => {
+  const updatedAt = cursor?.[0]?.updatedAt;
+  if (
+    typeof updatedAt === 'object' &&
+    updatedAt !== null &&
+    !('getTime' in updatedAt) &&
+    'gt' in updatedAt
+  ) {
+    return updatedAt.gt;
+  }
+
+  return null;
+};
+
+const readLastSeenId = (
+  cursor: SyncCursorCondition[] | undefined,
+): string | null => {
+  const secondRecordId = cursor?.[1]?.recordId;
+  if (
+    typeof secondRecordId === 'object' &&
+    secondRecordId !== null &&
+    'gt' in secondRecordId
+  ) {
+    return secondRecordId.gt;
+  }
+
+  const thirdRecordId = cursor?.[2]?.recordId;
+  return typeof thirdRecordId === 'string' ? thirdRecordId : null;
+};
+
+const readLastSeenIdempotencyKey = (
+  cursor: SyncCursorCondition[] | undefined,
+): string | null => {
+  const idempotencyKey = cursor?.[2]?.idempotencyKey;
+  return typeof idempotencyKey === 'object' &&
+    idempotencyKey !== null &&
+    'gt' in idempotencyKey
+    ? idempotencyKey.gt
+    : null;
+};
+
 const compareSyncRecordPosition = (
   left: Pick<MemorySyncRecord, 'updatedAt' | 'recordId' | 'idempotencyKey'>,
   right: Pick<MemorySyncRecord, 'updatedAt' | 'recordId' | 'idempotencyKey'>,
@@ -165,15 +414,13 @@ const compareSyncRecordPosition = (
 
 const isAfterSyncCursor = (
   record: MemorySyncRecord,
-  cursor: any[] | undefined,
+  cursor: SyncCursorCondition[] | undefined,
 ) => {
   if (!cursor) {
     return true;
   }
 
-  const updatedAfter = cursor[0]?.updatedAt?.gt
-    ? new Date(cursor[0].updatedAt.gt)
-    : null;
+  const updatedAfter = readUpdatedAfter(cursor);
   if (!updatedAfter) {
     return true;
   }
@@ -186,7 +433,7 @@ const isAfterSyncCursor = (
     return false;
   }
 
-  const lastSeenId = cursor[1]?.recordId?.gt ?? cursor[2]?.recordId ?? null;
+  const lastSeenId = readLastSeenId(cursor);
   if (!lastSeenId) {
     return true;
   }
@@ -199,7 +446,7 @@ const isAfterSyncCursor = (
     return false;
   }
 
-  const lastSeenIdempotencyKey = cursor[2]?.idempotencyKey?.gt ?? null;
+  const lastSeenIdempotencyKey = readLastSeenIdempotencyKey(cursor);
   if (!lastSeenIdempotencyKey) {
     return true;
   }
@@ -209,7 +456,7 @@ const isAfterSyncCursor = (
 
 const findSyncRecords = (
   syncRecords: MemorySyncRecord[],
-  where: any,
+  where: SyncRecordFindWhere,
   take: number | undefined,
 ) => {
   const filtered = syncRecords
@@ -229,6 +476,364 @@ const findSyncRecords = (
       idempotencyKey: record.idempotencyKey,
     }),
   );
+};
+
+const createServerEnv = (
+  originalEnv: NodeJS.ProcessEnv,
+  jwksServer: JwksTestServer,
+): NodeJS.ProcessEnv => ({
+  ...originalEnv,
+  HOST: '127.0.0.1',
+  PORT: '3100',
+  DATABASE_URL: 'postgresql://lifemanager:secret@127.0.0.1:5432/lifemanager',
+  AUTH_ISSUER: jwksServer.issuer,
+  AUTH_AUDIENCE: jwksServer.audience,
+  AUTH_JWKS_URL: jwksServer.jwksUrl,
+});
+
+const createMemoryPrismaMock = (
+  users: MemoryUser[],
+  devices: MemoryDevice[],
+  syncRecords: MemorySyncRecord[],
+): PrismaMock => ({
+  $transaction: <T>(callback: (tx: PrismaTransactionMock) => Promise<T>) =>
+    callback({
+      user: {
+        upsert: ({ where, create }: UserUpsertArgs) => {
+          const authKey = where.authIssuer_authSubject;
+          let user =
+            users.find(
+              (item) =>
+                item.authIssuer === authKey.authIssuer &&
+                item.authSubject === authKey.authSubject,
+            ) ?? null;
+
+          if (!user) {
+            user = {
+              id: `server-user-${users.length + 1}`,
+              authIssuer: create.authIssuer,
+              authSubject: create.authSubject,
+            };
+            users.push(user);
+          }
+
+          return Promise.resolve({ id: user.id });
+        },
+        findUnique: ({ where }: UserFindUniqueArgs) => {
+          const authKey = where.authIssuer_authSubject;
+          const user =
+            users.find(
+              (item) =>
+                item.authIssuer === authKey.authIssuer &&
+                item.authSubject === authKey.authSubject,
+            ) ?? null;
+
+          return Promise.resolve(user ? { id: user.id } : null);
+        },
+      },
+      device: {
+        findUnique: ({ where, select }: DeviceFindUniqueArgs) => {
+          const device =
+            'userId_id' in where
+              ? (devices.find(
+                  (item) =>
+                    item.userId === where.userId_id.userId &&
+                    item.id === where.userId_id.id,
+                ) ?? null)
+              : (devices.find((item) => item.id === where.id) ?? null);
+
+          return Promise.resolve(selectFields(device, select));
+        },
+        upsert: ({ where, create, update, select }: DeviceUpsertArgs) => {
+          let device = devices.find((item) => item.id === where.id) ?? null;
+
+          if (!device) {
+            device = {
+              id: create.id,
+              userId: create.userId,
+              platform: create.platform ?? null,
+              appVersion: create.appVersion ?? null,
+              registeredAt: create.registeredAt,
+              lastSeenAt: create.lastSeenAt ?? null,
+            };
+            devices.push(device);
+          } else {
+            device.userId = update.userId ?? device.userId;
+            device.platform = update.platform ?? device.platform;
+            device.appVersion = update.appVersion ?? device.appVersion;
+            device.lastSeenAt = update.lastSeenAt ?? device.lastSeenAt;
+          }
+
+          return Promise.resolve(selectFields(device, select) ?? device);
+        },
+        update: ({ where, data }: DeviceUpdateArgs) => {
+          const device = devices.find((item) => item.id === where.id);
+          if (!device) {
+            throw new Error(`Unknown device ${where.id}`);
+          }
+
+          device.lastSeenAt = data.lastSeenAt ?? device.lastSeenAt;
+          return Promise.resolve({ id: device.id });
+        },
+        deleteMany: ({ where }: DeviceDeleteManyArgs) => {
+          const remainingDevices = devices.filter(
+            (item) => !(item.userId === where.userId && item.id === where.id),
+          );
+          const count = devices.length - remainingDevices.length;
+          devices.splice(0, devices.length, ...remainingDevices);
+          return Promise.resolve({ count });
+        },
+      },
+      syncRecord: {
+        createMany: ({ data, skipDuplicates }: SyncRecordCreateManyArgs) => {
+          let count = 0;
+
+          for (const record of data) {
+            const duplicated =
+              skipDuplicates &&
+              syncRecords.some(
+                (item) =>
+                  item.userId === record.userId &&
+                  item.idempotencyKey === record.idempotencyKey,
+              );
+
+            if (duplicated) {
+              continue;
+            }
+
+            syncRecords.push({
+              userId: record.userId,
+              deviceId: record.deviceId,
+              domain: record.domain,
+              recordId: record.recordId,
+              operation: record.operation,
+              payload: record.payload,
+              updatedAt: new Date(record.updatedAt),
+              deletedAt: record.deletedAt ? new Date(record.deletedAt) : null,
+              idempotencyKey: record.idempotencyKey,
+              createdAt: new Date(record.createdAt),
+            });
+            count += 1;
+          }
+
+          return Promise.resolve({ count });
+        },
+        findMany: ({ where, take }: SyncRecordFindManyArgs) =>
+          Promise.resolve(findSyncRecords(syncRecords, where, take)),
+      },
+      syncCursor: {
+        upsert: () => Promise.resolve({ id: 'cursor-1' }),
+      },
+    }),
+  $disconnect: () => undefined,
+});
+
+const resolveBaseUrl = (app: INestApplication): string => {
+  const httpServer = app.getHttpServer() as unknown;
+  if (
+    typeof httpServer !== 'object' ||
+    httpServer === null ||
+    !('address' in httpServer) ||
+    typeof httpServer.address !== 'function'
+  ) {
+    throw new Error('Expected HTTP server to expose address()');
+  }
+
+  const address = (
+    httpServer as { address: () => AddressInfo | string | null }
+  ).address();
+  if (typeof address !== 'object' || address === null) {
+    throw new Error('Expected HTTP server to listen on an address object');
+  }
+
+  return `http://127.0.0.1:${address.port}/api`;
+};
+
+const createSyncState = (deviceId: string): SyncStateSnapshot => ({
+  deviceId,
+  lastPullAt: null,
+  lastPushAt: null,
+  lastSuccessfulSyncAt: null,
+  deviceRegisteredAt: null,
+  pushCursor: null,
+  pullCursor: null,
+  pendingOutboxCount: 0,
+  syncEnabled: true,
+});
+
+const createMemoryAppRepository = (snapshotRef: {
+  current: DBData;
+}): AppRepository => ({
+  readSnapshot: () => Promise.resolve(structuredClone(snapshotRef.current)),
+  readCollection: <K extends keyof DBData>(key: K) =>
+    Promise.resolve(structuredClone(snapshotRef.current[key])),
+  writeCollection: <K extends keyof DBData>(key: K, value: DBData[K]) => {
+    const nextSnapshot = structuredClone(snapshotRef.current);
+    nextSnapshot[key] = structuredClone(value);
+    snapshotRef.current = nextSnapshot;
+    return Promise.resolve(structuredClone(snapshotRef.current));
+  },
+  replaceSnapshot: (snapshot: Partial<DBData>) => {
+    const nextSnapshot = structuredClone(snapshotRef.current);
+    Object.assign(nextSnapshot, structuredClone(snapshot));
+    snapshotRef.current = nextSnapshot;
+    return Promise.resolve(structuredClone(snapshotRef.current));
+  },
+  updateCollection: <K extends keyof DBData>(
+    key: K,
+    updater: (current: DBData[K], snapshot: DBData) => DBData[K],
+  ) => {
+    const nextSnapshot = structuredClone(snapshotRef.current);
+    nextSnapshot[key] = structuredClone(
+      updater(nextSnapshot[key], nextSnapshot),
+    );
+    snapshotRef.current = nextSnapshot;
+    return Promise.resolve(structuredClone(snapshotRef.current));
+  },
+});
+
+const createAuthSnapshot = (token: string): AuthSessionSnapshot => ({
+  session: {
+    userId: 'managed-user-1',
+    accessToken: token,
+    refreshToken: null,
+    expiresAt: '2026-03-23T12:00:00.000Z',
+    tokenType: 'Bearer',
+    scope: ['sync'],
+  },
+  updatedAt: '2026-03-23T09:00:00.000Z',
+});
+
+const createAuthStatus = (): AuthSessionLifecycleState => ({
+  phase: 'active',
+  hasSession: true,
+  canRefresh: false,
+  expiresAt: '2026-03-23T12:00:00.000Z',
+  isExpired: false,
+  shouldRefresh: false,
+});
+
+const createMemoryAuthStore = (
+  token: string,
+): Pick<AuthSessionStore, 'read' | 'getStatus'> => ({
+  read: () => Promise.resolve(createAuthSnapshot(token)),
+  getStatus: () => Promise.resolve(createAuthStatus()),
+});
+
+const extractErrorMessage = async (response: Response): Promise<string> => {
+  try {
+    const payload = (await response.json()) as {
+      message?: string | string[];
+    } | null;
+    const message = payload?.message;
+
+    if (Array.isArray(message)) {
+      return message.join('; ');
+    }
+
+    if (typeof message === 'string' && message.trim().length > 0) {
+      return message;
+    }
+  } catch {
+    // Ignore JSON parsing failures and fall back to the status line.
+  }
+
+  return `Sync request failed with status ${response.status}`;
+};
+
+const requestSyncJson = async <T>(
+  baseUrl: string,
+  path: string,
+  init: RequestInit,
+): Promise<T> => {
+  const response = await globalThis.fetch(`${baseUrl}${path}`, init);
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response));
+  }
+
+  return (await response.json()) as T;
+};
+
+const createTestTransport = (baseUrl: string) => ({
+  registerDevice: (
+    input: SyncDeviceRegistrationRequest & { accessToken: string },
+  ) =>
+    requestSyncJson<SyncDeviceRegistrationResponse>(
+      baseUrl,
+      '/devices/register',
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${input.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          deviceId: input.deviceId,
+          ...(input.platform ? { platform: input.platform } : {}),
+          ...(input.appVersion ? { appVersion: input.appVersion } : {}),
+        }),
+      },
+    ),
+  push: (input: SyncPushRequest & { accessToken: string }) =>
+    requestSyncJson<SyncPushResponse>(baseUrl, '/sync/push', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${input.accessToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        records: input.records,
+      }),
+    }),
+  pull: (input: SyncPullRequest & { accessToken: string; deviceId: string }) =>
+    requestSyncJson<SyncPullResponse>(baseUrl, '/sync/pull', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${input.accessToken}`,
+        'content-type': 'application/json',
+        'x-device-id': input.deviceId,
+      },
+      body: JSON.stringify({
+        cursor: input.cursor,
+        limit: input.limit,
+      }),
+    }),
+});
+
+const createTestSyncManager = (deps: {
+  snapshotRef: { current: DBData };
+  stateRef: { current: SyncStateSnapshot };
+  baseUrl: string;
+  token: string;
+}) =>
+  createSyncManager({
+    syncClient: createSyncClient({
+      syncRepository: createSyncRepository({
+        appRepo: createMemoryAppRepository(deps.snapshotRef),
+      }),
+      transport: createTestTransport(deps.baseUrl),
+    }),
+    readState: () => Promise.resolve(deps.stateRef.current),
+    updateState: (patch: Partial<SyncStateSnapshot>) => {
+      const nextState: SyncStateSnapshot = {
+        ...deps.stateRef.current,
+        ...patch,
+      };
+      deps.stateRef.current = nextState;
+      return Promise.resolve(nextState);
+    },
+    authStore: createMemoryAuthStore(deps.token),
+    getAppVersion: () => Promise.resolve('2.2.0'),
+  });
+
+const expectIsoString = (value: string | null, label: string): string => {
+  expect(value).not.toBeNull();
+  if (value === null) {
+    throw new Error(`Expected ${label} to be a non-null ISO string`);
+  }
+
+  expect(new Date(value).toISOString()).toBe(value);
+  return value;
 };
 
 describe('desktop sync roundtrip (e2e)', () => {
@@ -287,135 +892,8 @@ describe('desktop sync roundtrip (e2e)', () => {
       },
     ];
 
-    process.env = {
-      ...originalEnv,
-      HOST: '127.0.0.1',
-      PORT: '3100',
-      DATABASE_URL: 'postgresql://lifemanager:secret@127.0.0.1:5432/lifemanager',
-      AUTH_ISSUER: jwksServer.issuer,
-      AUTH_AUDIENCE: jwksServer.audience,
-      AUTH_JWKS_URL: jwksServer.jwksUrl,
-    };
-
-    const prismaMock = {
-      $transaction: async <T>(callback: (tx: any) => Promise<T>) =>
-        callback({
-          user: {
-            upsert: async ({ where, create }: any) => {
-              const authKey = where.authIssuer_authSubject;
-              let user = users.find(
-                (item) =>
-                  item.authIssuer === authKey.authIssuer &&
-                  item.authSubject === authKey.authSubject,
-              );
-
-              if (!user) {
-                user = {
-                  id: `server-user-${users.length + 1}`,
-                  authIssuer: create.authIssuer,
-                  authSubject: create.authSubject,
-                };
-                users.push(user);
-              }
-
-              return { id: user.id };
-            },
-            findUnique: async ({ where, select }: any) => {
-              const user =
-                users.find(
-                  (item) =>
-                    item.authIssuer === where.authIssuer_authSubject.authIssuer &&
-                    item.authSubject === where.authIssuer_authSubject.authSubject,
-                ) ?? null;
-
-              return selectFields(user ? { id: user.id } : null, select);
-            },
-          },
-          device: {
-            findUnique: async ({ where, select }: any) => {
-              const device =
-                'userId_id' in where
-                  ? devices.find(
-                      (item) =>
-                        item.userId === where.userId_id.userId &&
-                        item.id === where.userId_id.id,
-                    ) ?? null
-                  : devices.find((item) => item.id === where.id) ?? null;
-
-              return selectFields(device, select);
-            },
-            upsert: async ({ where, create, update, select }: any) => {
-              let device = devices.find((item) => item.id === where.id) ?? null;
-
-              if (!device) {
-                device = {
-                  id: create.id,
-                  userId: create.userId,
-                  platform: create.platform ?? null,
-                  appVersion: create.appVersion ?? null,
-                  registeredAt: create.registeredAt,
-                  lastSeenAt: create.lastSeenAt ?? null,
-                };
-                devices.push(device);
-              } else {
-                device.userId = update.userId ?? device.userId;
-                device.platform = update.platform ?? device.platform;
-                device.appVersion = update.appVersion ?? device.appVersion;
-                device.lastSeenAt = update.lastSeenAt ?? device.lastSeenAt;
-              }
-
-              return selectFields(device, select);
-            },
-            update: async ({ where, data }: any) => {
-              const device = devices.find((item) => item.id === where.id);
-              if (!device) {
-                throw new Error(`Unknown device ${where.id}`);
-              }
-
-              device.lastSeenAt = data.lastSeenAt ?? device.lastSeenAt;
-              return { id: device.id };
-            },
-          },
-          syncRecord: {
-            createMany: async ({ data, skipDuplicates }: any) => {
-              let count = 0;
-
-              for (const record of data) {
-                const duplicated =
-                  skipDuplicates &&
-                  syncRecords.some(
-                    (item) =>
-                      item.userId === record.userId &&
-                      item.idempotencyKey === record.idempotencyKey,
-                  );
-
-                if (duplicated) {
-                  continue;
-                }
-
-                syncRecords.push({
-                  userId: record.userId,
-                  deviceId: record.deviceId,
-                  domain: record.domain,
-                  recordId: record.recordId,
-                  operation: record.operation,
-                  payload: record.payload,
-                  updatedAt: new Date(record.updatedAt),
-                  deletedAt: record.deletedAt ? new Date(record.deletedAt) : null,
-                  idempotencyKey: record.idempotencyKey,
-                  createdAt: new Date(record.createdAt),
-                });
-                count += 1;
-              }
-
-              return { count };
-            },
-            findMany: async ({ where, take }: any) =>
-              findSyncRecords(syncRecords, where, take),
-          },
-        }),
-      $disconnect: async () => undefined,
-    };
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -428,75 +906,22 @@ describe('desktop sync roundtrip (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
 
-    const address = app.getHttpServer().address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const baseUrl = `http://127.0.0.1:${port}/api`;
+    const baseUrl = resolveBaseUrl(app);
     const token = await jwksServer.createAccessToken({
       subject: 'managed-user-1',
     });
 
-    let localSnapshot = createSnapshot();
-    let syncState: SyncStateSnapshot = {
-      deviceId: 'device-1',
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      pushCursor: null,
-      pullCursor: null,
-      pendingOutboxCount: 0,
-      syncEnabled: true,
+    const localSnapshot = {
+      current: createSnapshot(),
     };
-
-    const repository = createSyncRepository({
-      appRepo: {
-        readSnapshot: async () => structuredClone(localSnapshot),
-        replaceSnapshot: async (nextSnapshot) => {
-          localSnapshot = structuredClone(nextSnapshot as DBData);
-          return structuredClone(localSnapshot);
-        },
-      } as any,
-    });
-    const client = createSyncClient({
-      syncRepository: repository,
-      transport: createSyncHttpTransport({
-        baseUrl,
-        fetchImpl: fetch,
-      }),
-    });
-    const manager = createSyncManager({
-      syncClient: client,
-      readState: async () => syncState,
-      updateState: async (patch) => {
-        syncState = {
-          ...syncState,
-          ...patch,
-        };
-
-        return syncState;
-      },
-      authStore: {
-        read: async () => ({
-          session: {
-            userId: 'managed-user-1',
-            accessToken: token,
-            refreshToken: null,
-            expiresAt: '2026-03-23T12:00:00.000Z',
-            tokenType: 'Bearer',
-            scope: ['sync'],
-          },
-          updatedAt: '2026-03-23T09:00:00.000Z',
-        }),
-        getStatus: async () => ({
-          phase: 'active',
-          hasSession: true,
-          canRefresh: false,
-          expiresAt: '2026-03-23T12:00:00.000Z',
-          isExpired: false,
-          shouldRefresh: false,
-        }),
-      } as any,
-      getAppVersion: async () => '2.2.0',
+    const syncState = {
+      current: createSyncState('device-1'),
+    };
+    const manager = createTestSyncManager({
+      snapshotRef: localSnapshot,
+      stateRef: syncState,
+      baseUrl,
+      token,
     });
 
     const result = await manager.syncNow();
@@ -505,16 +930,25 @@ describe('desktop sync roundtrip (e2e)', () => {
       'task-2',
       'task-1',
     ]);
-    expect(localSnapshot.tasks.map((task) => task.id)).toEqual(['task-1', 'task-2']);
-    expect(localSnapshot.tasks.find((task) => task.id === 'task-2')?.title).toBe(
-      'Remote task',
+    expect(localSnapshot.current.tasks.map((task) => task.id)).toEqual([
+      'task-1',
+      'task-2',
+    ]);
+    expect(
+      localSnapshot.current.tasks.find((task) => task.id === 'task-2')?.title,
+    ).toBe('Remote task');
+    expectIsoString(syncState.current.lastPullAt, 'syncState.lastPullAt');
+    expectIsoString(syncState.current.lastPushAt, 'syncState.lastPushAt');
+    expectIsoString(
+      syncState.current.lastSuccessfulSyncAt,
+      'syncState.lastSuccessfulSyncAt',
     );
-    expect(syncState).toEqual({
+    expectIsoString(
+      syncState.current.deviceRegisteredAt,
+      'syncState.deviceRegisteredAt',
+    );
+    expect(syncState.current).toMatchObject({
       deviceId: 'device-1',
-      lastPullAt: expect.any(String),
-      lastPushAt: expect.any(String),
-      lastSuccessfulSyncAt: expect.any(String),
-      deviceRegisteredAt: expect.any(String),
       pushCursor: {
         updatedAfter: '2026-03-23T10:00:00.000Z',
         lastSeenId: 'task-1',
@@ -546,7 +980,7 @@ describe('desktop sync roundtrip (e2e)', () => {
       pushedCount: 1,
       pulledCount: 2,
       appliedCount: 1,
-      state: syncState,
+      state: syncState.current,
     });
     expect(result.pulledCount).toBeLessThan(DEFAULT_SYNC_PULL_BATCH_SIZE);
   });
@@ -562,135 +996,8 @@ describe('desktop sync roundtrip (e2e)', () => {
     const devices: MemoryDevice[] = [];
     const syncRecords: MemorySyncRecord[] = [];
 
-    process.env = {
-      ...originalEnv,
-      HOST: '127.0.0.1',
-      PORT: '3100',
-      DATABASE_URL: 'postgresql://lifemanager:secret@127.0.0.1:5432/lifemanager',
-      AUTH_ISSUER: jwksServer.issuer,
-      AUTH_AUDIENCE: jwksServer.audience,
-      AUTH_JWKS_URL: jwksServer.jwksUrl,
-    };
-
-    const prismaMock = {
-      $transaction: async <T>(callback: (tx: any) => Promise<T>) =>
-        callback({
-          user: {
-            upsert: async ({ where, create }: any) => {
-              const authKey = where.authIssuer_authSubject;
-              let user = users.find(
-                (item) =>
-                  item.authIssuer === authKey.authIssuer &&
-                  item.authSubject === authKey.authSubject,
-              );
-
-              if (!user) {
-                user = {
-                  id: `server-user-${users.length + 1}`,
-                  authIssuer: create.authIssuer,
-                  authSubject: create.authSubject,
-                };
-                users.push(user);
-              }
-
-              return { id: user.id };
-            },
-            findUnique: async ({ where, select }: any) => {
-              const user =
-                users.find(
-                  (item) =>
-                    item.authIssuer === where.authIssuer_authSubject.authIssuer &&
-                    item.authSubject === where.authIssuer_authSubject.authSubject,
-                ) ?? null;
-
-              return selectFields(user ? { id: user.id } : null, select);
-            },
-          },
-          device: {
-            findUnique: async ({ where, select }: any) => {
-              const device =
-                'userId_id' in where
-                  ? devices.find(
-                      (item) =>
-                        item.userId === where.userId_id.userId &&
-                        item.id === where.userId_id.id,
-                    ) ?? null
-                  : devices.find((item) => item.id === where.id) ?? null;
-
-              return selectFields(device, select);
-            },
-            upsert: async ({ where, create, update, select }: any) => {
-              let device = devices.find((item) => item.id === where.id) ?? null;
-
-              if (!device) {
-                device = {
-                  id: create.id,
-                  userId: create.userId,
-                  platform: create.platform ?? null,
-                  appVersion: create.appVersion ?? null,
-                  registeredAt: create.registeredAt,
-                  lastSeenAt: create.lastSeenAt ?? null,
-                };
-                devices.push(device);
-              } else {
-                device.userId = update.userId ?? device.userId;
-                device.platform = update.platform ?? device.platform;
-                device.appVersion = update.appVersion ?? device.appVersion;
-                device.lastSeenAt = update.lastSeenAt ?? device.lastSeenAt;
-              }
-
-              return selectFields(device, select);
-            },
-            update: async ({ where, data }: any) => {
-              const device = devices.find((item) => item.id === where.id);
-              if (!device) {
-                throw new Error(`Unknown device ${where.id}`);
-              }
-
-              device.lastSeenAt = data.lastSeenAt ?? device.lastSeenAt;
-              return { id: device.id };
-            },
-          },
-          syncRecord: {
-            createMany: async ({ data, skipDuplicates }: any) => {
-              let count = 0;
-
-              for (const record of data) {
-                const duplicated =
-                  skipDuplicates &&
-                  syncRecords.some(
-                    (item) =>
-                      item.userId === record.userId &&
-                      item.idempotencyKey === record.idempotencyKey,
-                  );
-
-                if (duplicated) {
-                  continue;
-                }
-
-                syncRecords.push({
-                  userId: record.userId,
-                  deviceId: record.deviceId,
-                  domain: record.domain,
-                  recordId: record.recordId,
-                  operation: record.operation,
-                  payload: record.payload,
-                  updatedAt: new Date(record.updatedAt),
-                  deletedAt: record.deletedAt ? new Date(record.deletedAt) : null,
-                  idempotencyKey: record.idempotencyKey,
-                  createdAt: new Date(record.createdAt),
-                });
-                count += 1;
-              }
-
-              return { count };
-            },
-            findMany: async ({ where, take }: any) =>
-              findSyncRecords(syncRecords, where, take),
-          },
-        }),
-      $disconnect: async () => undefined,
-    };
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -703,9 +1010,7 @@ describe('desktop sync roundtrip (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
 
-    const address = app.getHttpServer().address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const baseUrl = `http://127.0.0.1:${port}/api`;
+    const baseUrl = resolveBaseUrl(app);
     const token = await jwksServer.createAccessToken({
       subject: 'managed-user-1',
     });
@@ -721,16 +1026,16 @@ describe('desktop sync roundtrip (e2e)', () => {
     deviceALocalSnapshot.current.journals = {
       '2026-03-23': createJournal(),
     };
-    deviceALocalSnapshot.current.settings = mergeSettings({
-      general: {
-        username: 'Synced User',
+    deviceALocalSnapshot.current.settings = cloneDefaultSettings();
+    deviceALocalSnapshot.current.settings.general.username = 'Synced User';
+    deviceALocalSnapshot.current.settings.syncMetadata = {
+      userSettingsPathUpdatedAt: {
+        'general.username': '2026-03-23T10:07:00.000Z',
       },
-      syncMetadata: {
-        userSettingsPathUpdatedAt: {
-          'general.username': '2026-03-23T10:07:00.000Z',
-        },
+      userSettingsPathOperations: {
+        'general.username': 'upsert',
       },
-    });
+    };
 
     const deviceBLocalSnapshot = { current: createBlankSnapshot() };
     deviceBLocalSnapshot.current.tasks = [
@@ -742,97 +1047,24 @@ describe('desktop sync roundtrip (e2e)', () => {
     ];
 
     const deviceAState = {
-      current: {
-        deviceId: 'device-a',
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        pushCursor: null,
-        pullCursor: null,
-        pendingOutboxCount: 0,
-        syncEnabled: true,
-      } satisfies SyncStateSnapshot,
+      current: createSyncState('device-a'),
     };
     const deviceBState = {
-      current: {
-        deviceId: 'device-b',
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        pushCursor: null,
-        pullCursor: null,
-        pendingOutboxCount: 0,
-        syncEnabled: true,
-      } satisfies SyncStateSnapshot,
+      current: createSyncState('device-b'),
     };
 
-    const createDesktopManagerFor = (
-      snapshotRef: { current: DBData },
-      stateRef: { current: SyncStateSnapshot },
-    ) => {
-      const repository = createSyncRepository({
-        appRepo: {
-          readSnapshot: async () => structuredClone(snapshotRef.current),
-          replaceSnapshot: async (nextSnapshot) => {
-            snapshotRef.current = structuredClone(nextSnapshot as DBData);
-            return structuredClone(snapshotRef.current);
-          },
-        } as any,
-      });
-      const client = createSyncClient({
-        syncRepository: repository,
-        transport: createSyncHttpTransport({
-          baseUrl,
-          fetchImpl: fetch,
-        }),
-      });
-
-      return createSyncManager({
-        syncClient: client,
-        readState: async () => stateRef.current,
-        updateState: async (patch) => {
-          stateRef.current = {
-            ...stateRef.current,
-            ...patch,
-          };
-
-          return stateRef.current;
-        },
-        authStore: {
-          read: async () => ({
-            session: {
-              userId: 'managed-user-1',
-              accessToken: token,
-              refreshToken: null,
-              expiresAt: '2026-03-23T12:00:00.000Z',
-              tokenType: 'Bearer',
-              scope: ['sync'],
-            },
-            updatedAt: '2026-03-23T09:00:00.000Z',
-          }),
-          getStatus: async () => ({
-            phase: 'active',
-            hasSession: true,
-            canRefresh: false,
-            expiresAt: '2026-03-23T12:00:00.000Z',
-            isExpired: false,
-            shouldRefresh: false,
-          }),
-        } as any,
-        getAppVersion: async () => '2.2.0',
-      });
-    };
-
-    const deviceAManager = createDesktopManagerFor(
-      deviceALocalSnapshot,
-      deviceAState,
-    );
-    const deviceBManager = createDesktopManagerFor(
-      deviceBLocalSnapshot,
-      deviceBState,
-    );
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
 
     const firstDeviceBResult = await deviceBManager.syncNow();
     const deviceAResult = await deviceAManager.syncNow();
@@ -854,7 +1086,11 @@ describe('desktop sync roundtrip (e2e)', () => {
       appliedCount: 3,
     });
 
-    expect(syncRecords.map((record) => `${record.deviceId}:${record.domain}:${record.recordId}`)).toEqual([
+    expect(
+      syncRecords.map(
+        (record) => `${record.deviceId}:${record.domain}:${record.recordId}`,
+      ),
+    ).toEqual([
       'device-b:TASKS:task-2',
       'device-a:TASKS:task-1',
       'device-a:JOURNALS:2026-03-23',
@@ -865,9 +1101,10 @@ describe('desktop sync roundtrip (e2e)', () => {
       'task-1',
       'task-2',
     ]);
-    expect(deviceALocalSnapshot.current.tasks.find((task) => task.id === 'task-2')?.title).toBe(
-      'Device B task',
-    );
+    expect(
+      deviceALocalSnapshot.current.tasks.find((task) => task.id === 'task-2')
+        ?.title,
+    ).toBe('Device B task');
 
     expect(deviceBLocalSnapshot.current.tasks.map((task) => task.id)).toEqual([
       'task-2',
@@ -881,10 +1118,303 @@ describe('desktop sync roundtrip (e2e)', () => {
       'Synced User',
     );
     expect(
-      deviceBLocalSnapshot.current.settings.syncMetadata?.userSettingsPathUpdatedAt?.[
-        'general.username'
-      ],
+      deviceBLocalSnapshot.current.settings.syncMetadata
+        ?.userSettingsPathUpdatedAt?.['general.username'],
     ).toBe('2026-03-23T10:07:00.000Z');
+  });
+
+  it('does not echo back alternating task and userSettings deletes after another device pulls them', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+    const defaultUsername = cloneDefaultSettings().general.username;
+
+    const deleteUpdatedAt = '2026-03-23T10:20:00.000Z';
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.tasks = [
+      createTask({
+        id: 'task-1',
+        title: 'Shared task',
+        updatedAt: '2026-03-23T10:05:00.000Z',
+      }),
+    ];
+    deviceALocalSnapshot.current.settings = cloneDefaultSettings();
+    deviceALocalSnapshot.current.settings.general.username = 'Synced User';
+    deviceALocalSnapshot.current.settings.syncMetadata = {
+      userSettingsPathUpdatedAt: {
+        'general.username': '2026-03-23T10:07:00.000Z',
+      },
+      userSettingsPathOperations: {
+        'general.username': 'upsert',
+      },
+    };
+
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceAResult = await deviceAManager.syncNow();
+    const firstDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceAResult).toMatchObject({
+      pushedCount: 2,
+      appliedCount: 0,
+    });
+    expect(firstDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 2,
+      appliedCount: 2,
+    });
+
+    deviceBLocalSnapshot.current.tasks = deviceBLocalSnapshot.current.tasks.map(
+      (task) =>
+        task.id === 'task-1'
+          ? {
+              ...task,
+              archived: true,
+              deletedAt: deleteUpdatedAt,
+              updatedAt: deleteUpdatedAt,
+            }
+          : task,
+    );
+    deviceBLocalSnapshot.current.settings.general.username = defaultUsername;
+    deviceBLocalSnapshot.current.settings.syncMetadata = {
+      userSettingsPathUpdatedAt: {
+        ...deviceBLocalSnapshot.current.settings.syncMetadata
+          ?.userSettingsPathUpdatedAt,
+        'general.username': deleteUpdatedAt,
+      },
+      userSettingsPathOperations: {
+        ...deviceBLocalSnapshot.current.settings.syncMetadata
+          ?.userSettingsPathOperations,
+        'general.username': 'delete',
+      },
+    };
+
+    const secondDeviceBResult = await deviceBManager.syncNow();
+    const secondDeviceAResult = await deviceAManager.syncNow();
+    const thirdDeviceAResult = await deviceAManager.syncNow();
+
+    expect(secondDeviceBResult).toMatchObject({
+      pushedCount: 2,
+      pulledCount: 2,
+      appliedCount: 0,
+    });
+    expect(secondDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 2,
+      appliedCount: 2,
+    });
+    expect(thirdDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+
+    expect(
+      syncRecords.map(
+        (record) =>
+          `${record.deviceId}:${record.domain}:${record.recordId}:${record.operation}`,
+      ),
+    ).toEqual([
+      'device-a:TASKS:task-1:UPSERT',
+      'device-a:USER_SETTINGS:general.username:UPSERT',
+      'device-b:USER_SETTINGS:general.username:DELETE',
+      'device-b:TASKS:task-1:DELETE',
+    ]);
+
+    expect(
+      deviceALocalSnapshot.current.tasks.find((task) => task.id === 'task-1'),
+    ).toMatchObject({
+      deletedAt: deleteUpdatedAt,
+      updatedAt: deleteUpdatedAt,
+    });
+    expect(deviceALocalSnapshot.current.settings.general.username).toBe(
+      defaultUsername,
+    );
+    expect(
+      deviceALocalSnapshot.current.settings.syncMetadata
+        ?.userSettingsPathOperations?.['general.username'],
+    ).toBe('delete');
+    expect(
+      deviceALocalSnapshot.current.settings.syncMetadata
+        ?.userSettingsPathUpdatedAt?.['general.username'],
+    ).toBe(deleteUpdatedAt);
+    expect(deviceAState.current.pendingOutboxCount).toBe(0);
+  });
+
+  it('re-registers a removed device through the real delete endpoint and continues syncing local changes', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceAResult = await deviceAManager.syncNow();
+    const firstDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceAResult).toMatchObject({
+      registeredDevice: true,
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+    expect(firstDeviceBResult).toMatchObject({
+      registeredDevice: true,
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+    expect(devices.map((device) => device.id).sort()).toEqual([
+      'device-a',
+      'device-b',
+    ]);
+
+    const removeResponse = await globalThis.fetch(
+      `${baseUrl}/devices/device-a`,
+      {
+        method: 'DELETE',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-device-id': 'device-b',
+        },
+      },
+    );
+
+    expect(removeResponse.status).toBe(204);
+    expect(devices.map((device) => device.id)).toEqual(['device-b']);
+
+    deviceALocalSnapshot.current.tasks = [
+      createTask({
+        id: 'task-recovered',
+        title: 'Recovered after remote removal',
+        updatedAt: '2026-03-23T10:20:00.000Z',
+      }),
+    ];
+
+    const recoveredDeviceAResult = await deviceAManager.syncNow();
+    const secondDeviceBResult = await deviceBManager.syncNow();
+
+    expect(recoveredDeviceAResult).toMatchObject({
+      registeredDevice: true,
+      pushedCount: 1,
+      pulledCount: 1,
+      appliedCount: 0,
+    });
+    expect(devices.map((device) => device.id).sort()).toEqual([
+      'device-a',
+      'device-b',
+    ]);
+    expect(
+      syncRecords.map(
+        (record) =>
+          `${record.deviceId}:${record.domain}:${record.recordId}:${record.operation}`,
+      ),
+    ).toEqual(['device-a:TASKS:task-recovered:UPSERT']);
+    expect(deviceAState.current.deviceRegisteredAt).not.toBeNull();
+    expect(deviceAState.current.pendingOutboxCount).toBe(0);
+
+    expect(secondDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 1,
+      appliedCount: 1,
+    });
+    expect(
+      deviceBLocalSnapshot.current.tasks.find(
+        (task) => task.id === 'task-recovered',
+      ),
+    ).toMatchObject({
+      title: 'Recovered after remote removal',
+      updatedAt: '2026-03-23T10:20:00.000Z',
+    });
   });
 
   it('propagates habits, habit records, focus logs, and habit tombstones between two desktop devices', async () => {
@@ -898,135 +1428,8 @@ describe('desktop sync roundtrip (e2e)', () => {
     const devices: MemoryDevice[] = [];
     const syncRecords: MemorySyncRecord[] = [];
 
-    process.env = {
-      ...originalEnv,
-      HOST: '127.0.0.1',
-      PORT: '3100',
-      DATABASE_URL: 'postgresql://lifemanager:secret@127.0.0.1:5432/lifemanager',
-      AUTH_ISSUER: jwksServer.issuer,
-      AUTH_AUDIENCE: jwksServer.audience,
-      AUTH_JWKS_URL: jwksServer.jwksUrl,
-    };
-
-    const prismaMock = {
-      $transaction: async <T>(callback: (tx: any) => Promise<T>) =>
-        callback({
-          user: {
-            upsert: async ({ where, create }: any) => {
-              const authKey = where.authIssuer_authSubject;
-              let user = users.find(
-                (item) =>
-                  item.authIssuer === authKey.authIssuer &&
-                  item.authSubject === authKey.authSubject,
-              );
-
-              if (!user) {
-                user = {
-                  id: `server-user-${users.length + 1}`,
-                  authIssuer: create.authIssuer,
-                  authSubject: create.authSubject,
-                };
-                users.push(user);
-              }
-
-              return { id: user.id };
-            },
-            findUnique: async ({ where, select }: any) => {
-              const user =
-                users.find(
-                  (item) =>
-                    item.authIssuer === where.authIssuer_authSubject.authIssuer &&
-                    item.authSubject === where.authIssuer_authSubject.authSubject,
-                ) ?? null;
-
-              return selectFields(user ? { id: user.id } : null, select);
-            },
-          },
-          device: {
-            findUnique: async ({ where, select }: any) => {
-              const device =
-                'userId_id' in where
-                  ? devices.find(
-                      (item) =>
-                        item.userId === where.userId_id.userId &&
-                        item.id === where.userId_id.id,
-                    ) ?? null
-                  : devices.find((item) => item.id === where.id) ?? null;
-
-              return selectFields(device, select);
-            },
-            upsert: async ({ where, create, update, select }: any) => {
-              let device = devices.find((item) => item.id === where.id) ?? null;
-
-              if (!device) {
-                device = {
-                  id: create.id,
-                  userId: create.userId,
-                  platform: create.platform ?? null,
-                  appVersion: create.appVersion ?? null,
-                  registeredAt: create.registeredAt,
-                  lastSeenAt: create.lastSeenAt ?? null,
-                };
-                devices.push(device);
-              } else {
-                device.userId = update.userId ?? device.userId;
-                device.platform = update.platform ?? device.platform;
-                device.appVersion = update.appVersion ?? device.appVersion;
-                device.lastSeenAt = update.lastSeenAt ?? device.lastSeenAt;
-              }
-
-              return selectFields(device, select);
-            },
-            update: async ({ where, data }: any) => {
-              const device = devices.find((item) => item.id === where.id);
-              if (!device) {
-                throw new Error(`Unknown device ${where.id}`);
-              }
-
-              device.lastSeenAt = data.lastSeenAt ?? device.lastSeenAt;
-              return { id: device.id };
-            },
-          },
-          syncRecord: {
-            createMany: async ({ data, skipDuplicates }: any) => {
-              let count = 0;
-
-              for (const record of data) {
-                const duplicated =
-                  skipDuplicates &&
-                  syncRecords.some(
-                    (item) =>
-                      item.userId === record.userId &&
-                      item.idempotencyKey === record.idempotencyKey,
-                  );
-
-                if (duplicated) {
-                  continue;
-                }
-
-                syncRecords.push({
-                  userId: record.userId,
-                  deviceId: record.deviceId,
-                  domain: record.domain,
-                  recordId: record.recordId,
-                  operation: record.operation,
-                  payload: record.payload,
-                  updatedAt: new Date(record.updatedAt),
-                  deletedAt: record.deletedAt ? new Date(record.deletedAt) : null,
-                  idempotencyKey: record.idempotencyKey,
-                  createdAt: new Date(record.createdAt),
-                });
-                count += 1;
-              }
-
-              return { count };
-            },
-            findMany: async ({ where, take }: any) =>
-              findSyncRecords(syncRecords, where, take),
-          },
-        }),
-      $disconnect: async () => undefined,
-    };
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -1039,9 +1442,7 @@ describe('desktop sync roundtrip (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
 
-    const address = app.getHttpServer().address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const baseUrl = `http://127.0.0.1:${port}/api`;
+    const baseUrl = resolveBaseUrl(app);
     const token = await jwksServer.createAccessToken({
       subject: 'managed-user-1',
     });
@@ -1085,97 +1486,24 @@ describe('desktop sync roundtrip (e2e)', () => {
     ];
 
     const deviceAState = {
-      current: {
-        deviceId: 'device-a',
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        pushCursor: null,
-        pullCursor: null,
-        pendingOutboxCount: 0,
-        syncEnabled: true,
-      } satisfies SyncStateSnapshot,
+      current: createSyncState('device-a'),
     };
     const deviceBState = {
-      current: {
-        deviceId: 'device-b',
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        pushCursor: null,
-        pullCursor: null,
-        pendingOutboxCount: 0,
-        syncEnabled: true,
-      } satisfies SyncStateSnapshot,
+      current: createSyncState('device-b'),
     };
 
-    const createDesktopManagerFor = (
-      snapshotRef: { current: DBData },
-      stateRef: { current: SyncStateSnapshot },
-    ) => {
-      const repository = createSyncRepository({
-        appRepo: {
-          readSnapshot: async () => structuredClone(snapshotRef.current),
-          replaceSnapshot: async (nextSnapshot) => {
-            snapshotRef.current = structuredClone(nextSnapshot as DBData);
-            return structuredClone(snapshotRef.current);
-          },
-        } as any,
-      });
-      const client = createSyncClient({
-        syncRepository: repository,
-        transport: createSyncHttpTransport({
-          baseUrl,
-          fetchImpl: fetch,
-        }),
-      });
-
-      return createSyncManager({
-        syncClient: client,
-        readState: async () => stateRef.current,
-        updateState: async (patch) => {
-          stateRef.current = {
-            ...stateRef.current,
-            ...patch,
-          };
-
-          return stateRef.current;
-        },
-        authStore: {
-          read: async () => ({
-            session: {
-              userId: 'managed-user-1',
-              accessToken: token,
-              refreshToken: null,
-              expiresAt: '2026-03-23T12:00:00.000Z',
-              tokenType: 'Bearer',
-              scope: ['sync'],
-            },
-            updatedAt: '2026-03-23T09:00:00.000Z',
-          }),
-          getStatus: async () => ({
-            phase: 'active',
-            hasSession: true,
-            canRefresh: false,
-            expiresAt: '2026-03-23T12:00:00.000Z',
-            isExpired: false,
-            shouldRefresh: false,
-          }),
-        } as any,
-        getAppVersion: async () => '2.2.0',
-      });
-    };
-
-    const deviceAManager = createDesktopManagerFor(
-      deviceALocalSnapshot,
-      deviceAState,
-    );
-    const deviceBManager = createDesktopManagerFor(
-      deviceBLocalSnapshot,
-      deviceBState,
-    );
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
 
     const firstDeviceBResult = await deviceBManager.syncNow();
     const deviceAResult = await deviceAManager.syncNow();
@@ -1197,7 +1525,11 @@ describe('desktop sync roundtrip (e2e)', () => {
       appliedCount: 4,
     });
 
-    expect(syncRecords.map((record) => `${record.deviceId}:${record.domain}:${record.recordId}`)).toEqual([
+    expect(
+      syncRecords.map(
+        (record) => `${record.deviceId}:${record.domain}:${record.recordId}`,
+      ),
+    ).toEqual([
       'device-b:HABITS:habit-2',
       'device-a:HABITS:habit-1',
       'device-a:HABIT_RECORDS:habit-record-1',
@@ -1205,16 +1537,28 @@ describe('desktop sync roundtrip (e2e)', () => {
       'device-a:HABITS:habit-2',
     ]);
 
-    expect(deviceALocalSnapshot.current.habits.find((habit) => habit.id === 'habit-2')).toMatchObject({
+    expect(
+      deviceALocalSnapshot.current.habits.find(
+        (habit) => habit.id === 'habit-2',
+      ),
+    ).toMatchObject({
       archived: true,
       deletedAt: '2026-03-23T10:06:00.000Z',
       updatedAt: '2026-03-23T10:06:00.000Z',
     });
-    expect(deviceBLocalSnapshot.current.habits.find((habit) => habit.id === 'habit-1')).toMatchObject({
+    expect(
+      deviceBLocalSnapshot.current.habits.find(
+        (habit) => habit.id === 'habit-1',
+      ),
+    ).toMatchObject({
       title: 'Read 30 min',
       archived: false,
     });
-    expect(deviceBLocalSnapshot.current.habits.find((habit) => habit.id === 'habit-2')).toMatchObject({
+    expect(
+      deviceBLocalSnapshot.current.habits.find(
+        (habit) => habit.id === 'habit-2',
+      ),
+    ).toMatchObject({
       archived: true,
       deletedAt: '2026-03-23T10:06:00.000Z',
       updatedAt: '2026-03-23T10:06:00.000Z',
@@ -1233,6 +1577,160 @@ describe('desktop sync roundtrip (e2e)', () => {
         duration: 30,
       }),
     ]);
+  });
+
+  it('does not echo back habitRecord and focusLog deletes after another device pulls them', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.habitRecords = [
+      createHabitRecord({
+        id: 'habit-record-1',
+        habitId: 'habit-1',
+        updatedAt: '2026-03-23T10:05:00.000Z',
+      }),
+    ];
+    deviceALocalSnapshot.current.focusLogs = [
+      createFocusLog({
+        id: 'focus-1',
+        habitId: 'habit-1',
+        updatedAt: '2026-03-23T10:06:00.000Z',
+      }),
+    ];
+
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceAResult = await deviceAManager.syncNow();
+    const firstDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceAResult).toMatchObject({
+      pushedCount: 2,
+      appliedCount: 0,
+    });
+    expect(firstDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 2,
+      appliedCount: 2,
+    });
+
+    const habitRecordDeleteAt = '2026-03-23T10:20:00.000Z';
+    const focusLogDeleteAt = '2026-03-23T10:21:00.000Z';
+    deviceBLocalSnapshot.current.habitRecords =
+      deviceBLocalSnapshot.current.habitRecords.map((record) =>
+        record.id === 'habit-record-1'
+          ? {
+              ...record,
+              deletedAt: habitRecordDeleteAt,
+              updatedAt: habitRecordDeleteAt,
+            }
+          : record,
+      );
+    deviceBLocalSnapshot.current.focusLogs =
+      deviceBLocalSnapshot.current.focusLogs.map((log) =>
+        log.id === 'focus-1'
+          ? {
+              ...log,
+              deletedAt: focusLogDeleteAt,
+              updatedAt: focusLogDeleteAt,
+            }
+          : log,
+      );
+
+    const secondDeviceBResult = await deviceBManager.syncNow();
+    const secondDeviceAResult = await deviceAManager.syncNow();
+    const thirdDeviceAResult = await deviceAManager.syncNow();
+
+    expect(secondDeviceBResult).toMatchObject({
+      pushedCount: 2,
+      pulledCount: 2,
+      appliedCount: 0,
+    });
+    expect(secondDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 2,
+      appliedCount: 2,
+    });
+    expect(thirdDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+
+    expect(
+      syncRecords.map(
+        (record) =>
+          `${record.deviceId}:${record.domain}:${record.recordId}:${record.operation}`,
+      ),
+    ).toEqual([
+      'device-a:HABIT_RECORDS:habit-record-1:UPSERT',
+      'device-a:FOCUS_LOGS:focus-1:UPSERT',
+      'device-b:HABIT_RECORDS:habit-record-1:DELETE',
+      'device-b:FOCUS_LOGS:focus-1:DELETE',
+    ]);
+
+    expect(
+      deviceALocalSnapshot.current.habitRecords.find(
+        (record) => record.id === 'habit-record-1',
+      ),
+    ).toMatchObject({
+      deletedAt: habitRecordDeleteAt,
+      updatedAt: habitRecordDeleteAt,
+    });
+    expect(
+      deviceALocalSnapshot.current.focusLogs.find(
+        (log) => log.id === 'focus-1',
+      ),
+    ).toMatchObject({
+      deletedAt: focusLogDeleteAt,
+      updatedAt: focusLogDeleteAt,
+    });
+    expect(deviceAState.current.pendingOutboxCount).toBe(0);
   });
 
   it('does not drop records when a pull page boundary cuts through the same updatedAt and recordId across domains', async () => {
@@ -1278,8 +1776,7 @@ describe('desktop sync roundtrip (e2e)', () => {
         }),
         updatedAt: new Date(sharedUpdatedAt),
         deletedAt: null,
-        idempotencyKey:
-          `device-remote:tasks:zzz-shared:${sharedUpdatedAt}:upsert`,
+        idempotencyKey: `device-remote:tasks:zzz-shared:${sharedUpdatedAt}:upsert`,
         createdAt: new Date(sharedUpdatedAt),
       },
       {
@@ -1295,141 +1792,13 @@ describe('desktop sync roundtrip (e2e)', () => {
         }),
         updatedAt: new Date(sharedUpdatedAt),
         deletedAt: null,
-        idempotencyKey:
-          `device-remote:habits:zzz-shared:${sharedUpdatedAt}:upsert`,
+        idempotencyKey: `device-remote:habits:zzz-shared:${sharedUpdatedAt}:upsert`,
         createdAt: new Date(sharedUpdatedAt),
       },
     ];
 
-    process.env = {
-      ...originalEnv,
-      HOST: '127.0.0.1',
-      PORT: '3100',
-      DATABASE_URL: 'postgresql://lifemanager:secret@127.0.0.1:5432/lifemanager',
-      AUTH_ISSUER: jwksServer.issuer,
-      AUTH_AUDIENCE: jwksServer.audience,
-      AUTH_JWKS_URL: jwksServer.jwksUrl,
-    };
-
-    const prismaMock = {
-      $transaction: async <T>(callback: (tx: any) => Promise<T>) =>
-        callback({
-          user: {
-            upsert: async ({ where, create }: any) => {
-              const authKey = where.authIssuer_authSubject;
-              let user = users.find(
-                (item) =>
-                  item.authIssuer === authKey.authIssuer &&
-                  item.authSubject === authKey.authSubject,
-              );
-
-              if (!user) {
-                user = {
-                  id: `server-user-${users.length + 1}`,
-                  authIssuer: create.authIssuer,
-                  authSubject: create.authSubject,
-                };
-                users.push(user);
-              }
-
-              return { id: user.id };
-            },
-            findUnique: async ({ where, select }: any) => {
-              const user =
-                users.find(
-                  (item) =>
-                    item.authIssuer === where.authIssuer_authSubject.authIssuer &&
-                    item.authSubject === where.authIssuer_authSubject.authSubject,
-                ) ?? null;
-
-              return selectFields(user ? { id: user.id } : null, select);
-            },
-          },
-          device: {
-            findUnique: async ({ where, select }: any) => {
-              const device =
-                'userId_id' in where
-                  ? devices.find(
-                      (item) =>
-                        item.userId === where.userId_id.userId &&
-                        item.id === where.userId_id.id,
-                    ) ?? null
-                  : devices.find((item) => item.id === where.id) ?? null;
-
-              return selectFields(device, select);
-            },
-            upsert: async ({ where, create, update, select }: any) => {
-              let device = devices.find((item) => item.id === where.id) ?? null;
-
-              if (!device) {
-                device = {
-                  id: create.id,
-                  userId: create.userId,
-                  platform: create.platform ?? null,
-                  appVersion: create.appVersion ?? null,
-                  registeredAt: create.registeredAt,
-                  lastSeenAt: create.lastSeenAt ?? null,
-                };
-                devices.push(device);
-              } else {
-                device.userId = update.userId ?? device.userId;
-                device.platform = update.platform ?? device.platform;
-                device.appVersion = update.appVersion ?? device.appVersion;
-                device.lastSeenAt = update.lastSeenAt ?? device.lastSeenAt;
-              }
-
-              return selectFields(device, select);
-            },
-            update: async ({ where, data }: any) => {
-              const device = devices.find((item) => item.id === where.id);
-              if (!device) {
-                throw new Error(`Unknown device ${where.id}`);
-              }
-
-              device.lastSeenAt = data.lastSeenAt ?? device.lastSeenAt;
-              return { id: device.id };
-            },
-          },
-          syncRecord: {
-            createMany: async ({ data, skipDuplicates }: any) => {
-              let count = 0;
-
-              for (const record of data) {
-                const duplicated =
-                  skipDuplicates &&
-                  syncRecords.some(
-                    (item) =>
-                      item.userId === record.userId &&
-                      item.idempotencyKey === record.idempotencyKey,
-                  );
-
-                if (duplicated) {
-                  continue;
-                }
-
-                syncRecords.push({
-                  userId: record.userId,
-                  deviceId: record.deviceId,
-                  domain: record.domain,
-                  recordId: record.recordId,
-                  operation: record.operation,
-                  payload: record.payload,
-                  updatedAt: new Date(record.updatedAt),
-                  deletedAt: record.deletedAt ? new Date(record.deletedAt) : null,
-                  idempotencyKey: record.idempotencyKey,
-                  createdAt: new Date(record.createdAt),
-                });
-                count += 1;
-              }
-
-              return { count };
-            },
-            findMany: async ({ where, take }: any) =>
-              findSyncRecords(syncRecords, where, take),
-          },
-        }),
-      $disconnect: async () => undefined,
-    };
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -1442,75 +1811,22 @@ describe('desktop sync roundtrip (e2e)', () => {
     configureApp(app);
     await app.listen(0, '127.0.0.1');
 
-    const address = app.getHttpServer().address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const baseUrl = `http://127.0.0.1:${port}/api`;
+    const baseUrl = resolveBaseUrl(app);
     const token = await jwksServer.createAccessToken({
       subject: 'managed-user-1',
     });
 
-    let localSnapshot = createBlankSnapshot();
-    let syncState: SyncStateSnapshot = {
-      deviceId: 'device-1',
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      pushCursor: null,
-      pullCursor: null,
-      pendingOutboxCount: 0,
-      syncEnabled: true,
+    const localSnapshot = {
+      current: createBlankSnapshot(),
     };
-
-    const repository = createSyncRepository({
-      appRepo: {
-        readSnapshot: async () => structuredClone(localSnapshot),
-        replaceSnapshot: async (nextSnapshot) => {
-          localSnapshot = structuredClone(nextSnapshot as DBData);
-          return structuredClone(localSnapshot);
-        },
-      } as any,
-    });
-    const client = createSyncClient({
-      syncRepository: repository,
-      transport: createSyncHttpTransport({
-        baseUrl,
-        fetchImpl: fetch,
-      }),
-    });
-    const manager = createSyncManager({
-      syncClient: client,
-      readState: async () => syncState,
-      updateState: async (patch) => {
-        syncState = {
-          ...syncState,
-          ...patch,
-        };
-
-        return syncState;
-      },
-      authStore: {
-        read: async () => ({
-          session: {
-            userId: 'managed-user-1',
-            accessToken: token,
-            refreshToken: null,
-            expiresAt: '2026-03-23T12:00:00.000Z',
-            tokenType: 'Bearer',
-            scope: ['sync'],
-          },
-          updatedAt: '2026-03-23T09:00:00.000Z',
-        }),
-        getStatus: async () => ({
-          phase: 'active',
-          hasSession: true,
-          canRefresh: false,
-          expiresAt: '2026-03-23T12:00:00.000Z',
-          isExpired: false,
-          shouldRefresh: false,
-        }),
-      } as any,
-      getAppVersion: async () => '2.2.0',
+    const syncState = {
+      current: createSyncState('device-1'),
+    };
+    const manager = createTestSyncManager({
+      snapshotRef: localSnapshot,
+      stateRef: syncState,
+      baseUrl,
+      token,
     });
 
     const result = await manager.syncNow();
@@ -1520,8 +1836,8 @@ describe('desktop sync roundtrip (e2e)', () => {
       pulledCount: 101,
       appliedCount: 101,
     });
-    expect(localSnapshot.tasks).toHaveLength(100);
-    expect(localSnapshot.habits).toEqual([
+    expect(localSnapshot.current.tasks).toHaveLength(100);
+    expect(localSnapshot.current.habits).toEqual([
       expect.objectContaining({
         id: 'zzz-shared',
         title: 'Shared habit',

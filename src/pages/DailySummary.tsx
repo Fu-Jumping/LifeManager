@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
 import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
+import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,14 +11,7 @@ import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
 import { saveTask, saveTasks } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
-import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
-import TomorrowPlanningModal from '../components/TomorrowPlanningModal';
-import DailySummaryExport from '../components/DailySummaryExport';
 import CustomLoading from '../components/CustomLoading';
-import TaskEditModal from '../components/TaskEditModal';
-import TaskInfoModal from '../components/TaskInfoModal';
-import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
-import FocusRecordDetailModal from '../components/FocusRecordDetailModal';
 import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
@@ -25,13 +19,13 @@ import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
-import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatTime, formatWeekday } from '../utils/timeUtils';
-import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { captureElementToPngDataUrl } from '../utils/exportCapture';
+import { waitForExportContainerReady } from '../utils/exportRender';
 
 dayjs.locale('zh-cn');
 
@@ -39,9 +33,18 @@ import MarkdownEditor from '../components/MarkdownEditor';
 
 const { Title, Text } = Typography;
 
+const SupplementaryFocusModal = lazy(() => import('../components/SupplementaryFocusModal'));
+const TomorrowPlanningModal = lazy(() => import('../components/TomorrowPlanningModal'));
+const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
+const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
+const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
+const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetailModal'));
+
 interface DailySummaryProps {
     onNavigate?: (key: string) => void;
 }
+
+type DailySummaryExportComponentType = (typeof import('../components/DailySummaryExport'))['default'];
 
 type FocusDisplayEntry = {
   item: FocusLog;
@@ -85,6 +88,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
+  const dailySummaryExportComponentRef = useRef<DailySummaryExportComponentType | null>(null);
   const dataRef = useRef<DBData | null>(null);
   const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingJournalSaveRef = useRef<DailyJournal | null>(null);
@@ -106,6 +110,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
   // Template States
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
   const [templateContent, setTemplateContent] = useState('');
+  const [showExportContent, setShowExportContent] = useState(false);
   
   const [editorToolbarCollapsed, setEditorToolbarCollapsed] = useState(() => {
     const saved = localStorage.getItem('editorToolbarCollapsed');
@@ -428,15 +433,28 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: saveResult.tasks };
   };
 
+  const ensureExportTargetReady = React.useCallback(async () => {
+    if (!dailySummaryExportComponentRef.current) {
+      const module = await import('../components/DailySummaryExport');
+      dailySummaryExportComponentRef.current = module.default;
+    }
+
+    flushSync(() => {
+      setShowExportContent(true);
+    });
+
+    return waitForExportContainerReady(exportRef);
+  }, []);
+
   const handleExport = async () => {
-    if (!exportRef.current) return;
     try {
-      const url = await captureElementToPngDataUrl(exportRef.current, {
+      const exportElement = await ensureExportTargetReady();
+      const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: {
           useCORS: true,
           scale: 2,
-          height: exportRef.current.scrollHeight,
-          windowHeight: exportRef.current.scrollHeight,
+          height: exportElement.scrollHeight,
+          windowHeight: exportElement.scrollHeight,
           backgroundColor: null,
         },
       });
@@ -477,6 +495,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     } catch (err) {
       console.error(err);
       message.error('导出失败');
+    } finally {
+      flushSync(() => {
+        setShowExportContent(false);
+      });
     }
   };
 
@@ -504,6 +526,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       return t.planDate === tomorrow;
     });
   }, [data, currentDate]);
+
+  const DailySummaryExportComponent = dailySummaryExportComponentRef.current;
 
   const todayFocusLogs = useMemo(() => {
     if (!data) return [];
@@ -1446,87 +1470,99 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </Col>
       </Row>
       
-      <SupplementaryFocusModal
-        visible={isManualModalVisible}
-        onCancel={() => setIsManualModalVisible(false)}
-        onSuccess={() => {
-            setIsManualModalVisible(false);
-            fetchData();
-        }}
-      />
-      
-      <TomorrowPlanningModal
-        visible={isPlanningModalVisible}
-        onCancel={() => {
-            setIsPlanningModalVisible(false);
-            fetchData();
-        }}
-        onSuccess={() => {
-            setIsPlanningModalVisible(false);
-            fetchData();
-        }}
-      />
+      <Suspense fallback={null}>
+        {isManualModalVisible ? (
+          <SupplementaryFocusModal
+            visible={isManualModalVisible}
+            onCancel={() => setIsManualModalVisible(false)}
+            onSuccess={() => {
+                setIsManualModalVisible(false);
+                fetchData();
+            }}
+          />
+        ) : null}
 
-      <TaskEditModal
-        visible={isTaskEditModalVisible}
-        task={editingTask}
-        onCancel={() => {
-            setIsTaskEditModalVisible(false);
-            setEditingTask(null);
-        }}
-        onSuccess={() => {
-            setIsTaskEditModalVisible(false);
-            setEditingTask(null);
-            fetchData();
-        }}
-        initialDate={currentDate}
-      />
+        {isPlanningModalVisible ? (
+          <TomorrowPlanningModal
+            visible={isPlanningModalVisible}
+            onCancel={() => {
+                setIsPlanningModalVisible(false);
+                fetchData();
+            }}
+            onSuccess={() => {
+                setIsPlanningModalVisible(false);
+                fetchData();
+            }}
+          />
+        ) : null}
 
-      {isProjectTask(viewingTask) ? (
-        <ProgressTaskInfoModal
-          open={!!viewingTask}
-          task={viewingTask}
-          todayDate={currentDate}
-          onClose={() => setViewingTask(null)}
-          onEdit={(t) => {
-            setViewingTask(null);
-            setEditingTask(t);
-            setIsTaskEditModalVisible(true);
-          }}
-          onChanged={() => {
-            fetchData();
-          }}
-        />
-      ) : (
-        <TaskInfoModal
-          open={!!viewingTask}
-          task={viewingTask}
-          todayDate={currentDate}
-          onClose={() => setViewingTask(null)}
-          onEdit={(t) => {
-            setViewingTask(null);
-            setEditingTask(t);
-            setIsTaskEditModalVisible(true);
-          }}
-          onChanged={() => {
-            fetchData();
-          }}
-        />
-      )}
+        {isTaskEditModalVisible ? (
+          <TaskEditModal
+            visible={isTaskEditModalVisible}
+            task={editingTask}
+            onCancel={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+            }}
+            onSuccess={() => {
+                setIsTaskEditModalVisible(false);
+                setEditingTask(null);
+                fetchData();
+            }}
+            initialDate={currentDate}
+          />
+        ) : null}
 
-      <FocusRecordDetailModal
-        visible={isFocusDetailVisible}
-        record={selectedFocusLog}
-        onCancel={() => {
-            setIsFocusDetailVisible(false);
-            setSelectedFocusLog(null);
-        }}
-        onSuccess={() => {
-            setIsFocusDetailVisible(false);
-            setSelectedFocusLog(null);
-            fetchData();
-        }}
-      />
+        {viewingTask ? (
+          isProjectTask(viewingTask) ? (
+            <ProgressTaskInfoModal
+              open={!!viewingTask}
+              task={viewingTask}
+              todayDate={currentDate}
+              onClose={() => setViewingTask(null)}
+              onEdit={(t) => {
+                setViewingTask(null);
+                setEditingTask(t);
+                setIsTaskEditModalVisible(true);
+              }}
+              onChanged={() => {
+                fetchData();
+              }}
+            />
+          ) : (
+            <TaskInfoModal
+              open={!!viewingTask}
+              task={viewingTask}
+              todayDate={currentDate}
+              onClose={() => setViewingTask(null)}
+              onEdit={(t) => {
+                setViewingTask(null);
+                setEditingTask(t);
+                setIsTaskEditModalVisible(true);
+              }}
+              onChanged={() => {
+                fetchData();
+              }}
+            />
+          )
+        ) : null}
+
+        {isFocusDetailVisible ? (
+          <FocusRecordDetailModal
+            visible={isFocusDetailVisible}
+            record={selectedFocusLog}
+            onCancel={() => {
+                setIsFocusDetailVisible(false);
+                setSelectedFocusLog(null);
+            }}
+            onSuccess={() => {
+                setIsFocusDetailVisible(false);
+                setSelectedFocusLog(null);
+                fetchData();
+            }}
+          />
+        ) : null}
+      </Suspense>
 
       <Modal
         title="今日记录模板设置"
@@ -1550,27 +1586,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       </Modal>
 
       {/* Hidden Export Component */}
-      <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}>
-        <div ref={exportRef} style={{ width: '100%' }}>
-            {data && (
-                <DailySummaryExport
-                    date={currentDate}
-                    stats={todayStats}
-                    focusLogs={todayFocusDisplayLogs}
-                    tasks={displayTasks}
-                    habits={data.habits}
-                    habitRecords={data.habitRecords}
-                    journal={data.journals[currentDate]?.lifeLog || ''}
-                    tomorrowTasks={tomorrowTasks}
-                    theme={currentTheme}
-                    username={data.settings?.general?.username || 'User'}
-                    sleep={data.sleepRecords?.find(r => r.date === currentDate)}
-                    dietRecords={data.dietRecords || []}
-                    waterRecord={data.waterRecords?.find(r => r.date === currentDate)}
-                />
-            )}
+      {showExportContent && data && DailySummaryExportComponent && (
+        <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}>
+          <div ref={exportRef} style={{ width: '100%' }}>
+              <DailySummaryExportComponent
+                  date={currentDate}
+                  stats={todayStats}
+                  focusLogs={todayFocusDisplayLogs}
+                  tasks={displayTasks}
+                  habits={data.habits}
+                  habitRecords={data.habitRecords}
+                  journal={data.journals[currentDate]?.lifeLog || ''}
+                  tomorrowTasks={tomorrowTasks}
+                  theme={currentTheme}
+                  username={data.settings?.general?.username || 'User'}
+                  sleep={data.sleepRecords?.find(r => r.date === currentDate)}
+                  dietRecords={data.dietRecords || []}
+                  waterRecord={data.waterRecords?.find(r => r.date === currentDate)}
+              />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

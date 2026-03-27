@@ -1,16 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Button, Space, Tag, Typography } from 'antd';
 import { CalendarOutlined, CloseCircleOutlined, RiseOutlined, SwapRightOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import type { AppSettings, DBData } from '../types';
-import { formatMonthDay } from '../utils/timeUtils';
-import TaskDateConfigModal from './TaskDateConfigModal';
+import { formatMonthDay } from '../utils/dateFormatting';
 import type { TaskDateValue } from './TaskDateConfigModal';
+const TaskDateConfigModal = lazy(() => import('./TaskDateConfigModal'));
 
 export type { TaskDateValue } from './TaskDateConfigModal';
 
 const { Text } = Typography;
+const dialogFallback = null;
 
 interface TaskDatePickerProps {
   value?: TaskDateValue;
@@ -114,15 +115,19 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
         {renderSummary()}
       </Button>
 
-      <TaskDateConfigModal
-        open={open}
-        value={value}
-        onCancel={() => setOpen(false)}
-        onChange={(nextValue) => {
-          onChange?.(nextValue);
-          setOpen(false);
-        }}
-      />
+      {open ? (
+        <Suspense fallback={dialogFallback}>
+          <TaskDateConfigModal
+            open={open}
+            value={value}
+            onCancel={() => setOpen(false)}
+            onChange={(nextValue) => {
+              onChange?.(nextValue);
+              setOpen(false);
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 };

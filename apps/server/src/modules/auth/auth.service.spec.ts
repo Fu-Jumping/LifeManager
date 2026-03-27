@@ -1,6 +1,12 @@
-import { UnauthorizedException } from '@nestjs/common';
+import {
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ManagedAuthService } from './auth.service';
-import { createJwksTestServer, type JwksTestServer } from '../../../test/support/jwks-test-server';
+import {
+  createJwksTestServer,
+  type JwksTestServer,
+} from '../../../test/support/jwks-test-server';
 
 describe('ManagedAuthService', () => {
   let jwksServer: JwksTestServer;
@@ -71,6 +77,30 @@ describe('ManagedAuthService', () => {
 
     await expect(service.validateAccessToken(token)).rejects.toBeInstanceOf(
       UnauthorizedException,
+    );
+  });
+
+  it('rejects validation when managed auth is not fully configured', async () => {
+    const service = new ManagedAuthService({
+      nodeEnv: 'test',
+      http: {
+        host: '127.0.0.1',
+        port: 3001,
+        prefix: 'api',
+      },
+      database: {
+        kind: 'postgres',
+        url: null,
+      },
+      auth: {
+        issuer: null,
+        audience: null,
+        jwksUrl: null,
+      },
+    });
+
+    await expect(service.validateAccessToken('token-1')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
     );
   });
 });

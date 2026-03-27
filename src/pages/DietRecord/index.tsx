@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Layout, DatePicker, FloatButton, Typography, Space, Divider, Button, theme } from 'antd';
 import { PlusOutlined, CalendarOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import WaterTracker from './components/WaterTracker';
 import DietTimeline from './components/DietTimeline';
-import DietEntryModal from './components/DietEntryModal';
 import 'dayjs/locale/zh-cn';
+
+const DietEntryModal = lazy(() => import('./components/DietEntryModal'));
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
+const dialogFallback = null;
 
 const DietRecordPage: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState(dayjs());
@@ -74,11 +76,15 @@ const DietRecordPage: React.FC = () => {
         style={{ right: 48, bottom: 48 }}
       />
 
-      <DietEntryModal
-        visible={isModalVisible}
-        onClose={() => setIsModalVisible(false)}
-        defaultDate={selectedDate.format('YYYY-MM-DD')}
-      />
+      {isModalVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <DietEntryModal
+            visible={isModalVisible}
+            onClose={() => setIsModalVisible(false)}
+            defaultDate={selectedDate.format('YYYY-MM-DD')}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 };

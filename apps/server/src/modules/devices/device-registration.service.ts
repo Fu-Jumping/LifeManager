@@ -1,8 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-} from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import type { AuthContext } from '../auth/auth.types';
 import type { RegisterDeviceDto } from './dto/register-device.dto';

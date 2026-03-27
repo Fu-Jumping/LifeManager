@@ -121,6 +121,10 @@ const createSnapshot = (): DBData => ({
         'general.username': '2026-03-23T09:50:00.000Z',
         'notifications.dailySummary.time': '2026-03-23T09:55:00.000Z',
       },
+      userSettingsPathOperations: {
+        'general.username': 'upsert',
+        'notifications.dailySummary.time': 'upsert',
+      },
     },
   }),
 });
@@ -341,6 +345,11 @@ describe('syncRepository', () => {
         'notifications.dailySummary.time'
       ],
     ).toBe('2026-03-23T11:10:00.000Z');
+    expect(
+      nextSnapshot.settings.syncMetadata?.userSettingsPathOperations?.[
+        'notifications.dailySummary.time'
+      ],
+    ).toBe('upsert');
   });
 
   it('treats an identical delete tombstone as an idempotent no-op', async () => {
@@ -386,5 +395,166 @@ describe('syncRepository', () => {
     expect(result.appliedCount).toBe(0);
     expect(replaceSnapshot).not.toHaveBeenCalled();
     expect(result.snapshot.habits).toEqual(snapshot.habits);
+  });
+
+  it('treats an identical userSettings delete tombstone as an idempotent no-op', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    snapshot.settings = mergeSettings({
+      syncMetadata: {
+        userSettingsPathUpdatedAt: {
+          'general.username': '2026-03-23T11:10:00.000Z',
+        },
+        userSettingsPathOperations: {
+          'general.username': 'delete',
+        },
+      },
+    });
+
+    const replaceSnapshot = vi.fn(async (nextSnapshot: DBData) => nextSnapshot);
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        readSnapshot: vi.fn(async () => snapshot),
+        replaceSnapshot,
+      } as any,
+    });
+
+    const result = await repository.applyPullRecords([
+      {
+        domain: 'userSettings',
+        recordId: 'general.username',
+        operation: 'delete',
+        payload: null,
+        updatedAt: '2026-03-23T11:10:00.000Z',
+        deletedAt: '2026-03-23T11:10:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:userSettings:general.username:2026-03-23T11:10:00.000Z:delete',
+      },
+    ]);
+
+    expect(result.appliedCount).toBe(0);
+    expect(replaceSnapshot).not.toHaveBeenCalled();
+    expect(result.snapshot.settings).toEqual(snapshot.settings);
+  });
+
+  it('does not re-emit a pulled userSettings delete as a local default-value upsert', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    snapshot.settings = mergeSettings({
+      general: {
+        username: 'Sky',
+      },
+      syncMetadata: {
+        userSettingsPathUpdatedAt: {
+          'general.username': '2026-03-23T09:50:00.000Z',
+        },
+        userSettingsPathOperations: {
+          'general.username': 'upsert',
+        },
+      },
+    });
+
+    let persistedSnapshot = snapshot;
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        readSnapshot: vi.fn(async () => persistedSnapshot),
+        replaceSnapshot: vi.fn(async (nextSnapshot: DBData) => {
+          persistedSnapshot = nextSnapshot;
+          return nextSnapshot;
+        }),
+      } as any,
+    });
+
+    const pullResult = await repository.applyPullRecords([
+      {
+        domain: 'userSettings',
+        recordId: 'general.username',
+        operation: 'delete',
+        payload: null,
+        updatedAt: '2026-03-23T11:10:00.000Z',
+        deletedAt: '2026-03-23T11:10:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey: 'device-remote:userSettings:general.username:2026-03-23T11:10:00.000Z:delete',
+      },
+    ]);
+
+    expect(pullResult.appliedCount).toBe(1);
+    expect(pullResult.snapshot.settings.general.username).toBe('User');
+    expect(
+      pullResult.snapshot.settings.syncMetadata?.userSettingsPathOperations?.[
+        'general.username'
+      ],
+    ).toBe('delete');
+
+    const outboxItems = await repository.prepareOutboxItems({
+      deviceId: 'device-1',
+      cursor: null,
+      pullEchoes: {
+        'userSettings:general.username': {
+          updatedAt: '2026-03-23T11:10:00.000Z',
+          operation: 'delete',
+          deletedAt: '2026-03-23T11:10:00.000Z',
+        },
+      },
+    } as any);
+
+    expect(
+      outboxItems.find((item: any) => item.envelope.recordId === 'general.username'),
+    ).toBeUndefined();
+  });
+
+  it('serializes legacy default-valued userSettings metadata without operation markers as delete tombstones', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    snapshot.settings = mergeSettings({
+      syncMetadata: {
+        userSettingsPathUpdatedAt: {
+          'general.username': '2026-03-23T11:10:00.000Z',
+        },
+      },
+    });
+
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        readSnapshot: vi.fn(async () => snapshot),
+      } as any,
+    });
+
+    const outboxItems = await repository.prepareOutboxItems({
+      deviceId: 'device-1',
+      cursor: null,
+    });
+
+    expect(
+      outboxItems.find((item: any) => item.envelope.recordId === 'general.username'),
+    ).toMatchObject({
+      envelope: {
+        domain: 'userSettings',
+        recordId: 'general.username',
+        operation: 'delete',
+        payload: null,
+        updatedAt: '2026-03-23T11:10:00.000Z',
+        deletedAt: '2026-03-23T11:10:00.000Z',
+      },
+    });
   });
 });

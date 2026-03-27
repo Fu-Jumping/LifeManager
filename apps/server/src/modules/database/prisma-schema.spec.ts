@@ -19,9 +19,22 @@ describe('prisma schema', () => {
     expect(schema).toContain('@@map("sync_cursors")');
     expect(schema).toContain('@@unique([userId, id]');
     expect(schema).toContain('@@unique([userId, idempotencyKey]');
-    expect(schema).toContain('@@index([userId, updatedAt, recordId, idempotencyKey]');
+    expect(schema).toContain(
+      '@@index([userId, updatedAt, recordId, idempotencyKey]',
+    );
     expect(schema).toContain('lastSeenIdempotencyKey');
     expect(schema).toContain('@map("last_seen_idempotency_key")');
     expect(schema).toContain('@@unique([userId, deviceId, scope]');
+  });
+
+  it('keeps sync record producer metadata decoupled from device lifecycle', () => {
+    const schema = readFileSync(
+      path.resolve(__dirname, '../../../prisma/schema.prisma'),
+      'utf8',
+    );
+
+    expect(schema).toContain('deviceId       String');
+    expect(schema).not.toContain('@relation("DeviceSyncRecords"');
+    expect(schema).not.toContain('syncRecords  SyncRecord[]');
   });
 });

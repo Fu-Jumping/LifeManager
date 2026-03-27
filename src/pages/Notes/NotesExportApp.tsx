@@ -1,61 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  AdmonitionDirectiveDescriptor,
-  codeBlockPlugin,
-  codeMirrorPlugin,
-  directivesPlugin,
-  frontmatterPlugin,
-  headingsPlugin,
-  imagePlugin,
-  linkDialogPlugin,
-  linkPlugin,
-  listsPlugin,
-  MDXEditor,
-  quotePlugin,
-  tablePlugin,
-  thematicBreakPlugin,
-} from '@mdxeditor/editor';
-import '@mdxeditor/editor/style.css';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { getNotesAPI } from '../../services/notes';
 import { getBasename } from './utils/path';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
 
-const codeBlockLanguages: Record<string, string> = {
-  txt: 'Plain text',
-  ts: 'TypeScript',
-  tsx: 'TSX',
-  js: 'JavaScript',
-  jsx: 'JSX',
-  json: 'JSON',
-  md: 'Markdown',
-  css: 'CSS',
-  html: 'HTML',
-  bash: 'Bash',
-  sql: 'SQL',
-  yaml: 'YAML',
-  py: 'Python',
-  java: 'Java',
-  cpp: 'C++',
-  c: 'C',
-  cs: 'C#',
-  go: 'Go',
-  rs: 'Rust',
-  php: 'PHP',
-  rb: 'Ruby',
-  swift: 'Swift',
-  kt: 'Kotlin',
-  xml: 'XML',
-  dockerfile: 'Dockerfile',
-  sh: 'Shell',
-  zsh: 'Zsh',
-};
+const NotesExportRenderer = React.lazy(() => import('./NotesExportRenderer'));
+const exportRendererLoadingFallback = <div style={{ color: '#6b7280' }}>Preparing export…</div>;
 
 const NotesExportApp: React.FC = () => {
   const filePath = useMemo(() => new URLSearchParams(window.location.search).get('filePath') || '', []);
   const [status, setStatus] = useState<ExportStatus>('loading');
   const [markdown, setMarkdown] = useState('');
   const [error, setError] = useState('');
+  const [isRendererReady, setIsRendererReady] = useState(false);
 
   useEffect(() => {
     let disposed = false;
@@ -89,7 +46,17 @@ const NotesExportApp: React.FC = () => {
   }, [filePath]);
 
   useEffect(() => {
-    if (status === 'loading') return;
+    if (status !== 'ready') {
+      setIsRendererReady(false);
+      return;
+    }
+
+    setIsRendererReady(false);
+  }, [markdown, status]);
+
+  useEffect(() => {
+    const shouldNotifyReady = status === 'error' || (status === 'ready' && isRendererReady);
+    if (!shouldNotifyReady) return;
 
     let frameA = 0;
     let frameB = 0;
@@ -103,7 +70,7 @@ const NotesExportApp: React.FC = () => {
       if (frameA) window.cancelAnimationFrame(frameA);
       if (frameB) window.cancelAnimationFrame(frameB);
     };
-  }, [status, markdown, error]);
+  }, [error, isRendererReady, markdown, status]);
 
   const title = filePath ? getBasename(filePath).replace(/\.md$/i, '') : 'Note export';
 
@@ -142,28 +109,9 @@ const NotesExportApp: React.FC = () => {
         )}
 
         {status === 'ready' && (
-          <MDXEditor
-            markdown={markdown}
-            readOnly
-            className="notes-export-mdx"
-            plugins={[
-              headingsPlugin(),
-              listsPlugin(),
-              quotePlugin(),
-              thematicBreakPlugin(),
-              linkPlugin(),
-              linkDialogPlugin(),
-              imagePlugin(),
-              tablePlugin(),
-              frontmatterPlugin(),
-              codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),
-              codeMirrorPlugin({
-                codeBlockLanguages,
-                autoLoadLanguageSupport: true,
-              }),
-              directivesPlugin({ directiveDescriptors: [AdmonitionDirectiveDescriptor] }),
-            ]}
-          />
+          <Suspense fallback={exportRendererLoadingFallback}>
+            <NotesExportRenderer markdown={markdown} onRendered={() => setIsRendererReady(true)} />
+          </Suspense>
         )}
       </div>
     </div>

@@ -103,7 +103,7 @@ describe('captureElementToPngDataUrl', () => {
     secondFrame?.(32);
     await flushMicrotasks();
 
-    expect(html2canvasMock).toHaveBeenCalledWith(element, { backgroundColor: null });
     await expect(capturePromise).resolves.toBe('data:image/png;base64,captured');
+    expect(html2canvasMock).toHaveBeenCalledWith(element, { backgroundColor: null });
   });
 });

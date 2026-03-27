@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron';
+import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
@@ -7,6 +7,8 @@ import type {
   AuthSessionInput,
   AuthSessionSnapshot,
 } from '../src/types/auth';
+
+const { app, ipcMain } = electron;
 
 type AuthSessionStore = Pick<Low<AuthSessionSnapshot>, 'data' | 'write'>;
 

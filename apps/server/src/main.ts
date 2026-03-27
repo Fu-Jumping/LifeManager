@@ -1,7 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { configureApp } from './bootstrap';
-import { AppEnvironment, APP_ENVIRONMENT } from './common/environment/environment';
+import {
+  AppEnvironment,
+  APP_ENVIRONMENT,
+} from './common/environment/environment';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);

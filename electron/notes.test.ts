@@ -71,18 +71,25 @@ vi.mock('node:fs/promises', () => ({
   default: fsMock,
 }));
 
-vi.mock('electron', () => ({
-  ipcMain: ipcMainMock,
-  app: {
-    getPath: vi.fn((name: string) => {
-      if (name === 'documents') return 'C:\\Documents';
-      return 'C:\\UserData';
-    }),
-  },
-  shell: shellMock,
-  BrowserWindow: BrowserWindowMock,
-  dialog: dialogMock,
-}));
+vi.mock('electron', () => {
+  const electronMock = {
+    ipcMain: ipcMainMock,
+    app: {
+      getPath: vi.fn((name: string) => {
+        if (name === 'documents') return 'C:\\Documents';
+        return 'C:\\UserData';
+      }),
+    },
+    shell: shellMock,
+    BrowserWindow: BrowserWindowMock,
+    dialog: dialogMock,
+  };
+
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
 
 vi.mock('electron-store', () => ({
   default: class {

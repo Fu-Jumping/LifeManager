@@ -1,14 +1,16 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme, Image } from 'antd';
 import { DeleteOutlined, EditOutlined, PayCircleOutlined } from '@ant-design/icons';
 import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
-import DietEntryModal from './DietEntryModal';
 import { ICON_MAP } from '../../../utils/icons';
 import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
 
+const DietEntryModal = lazy(() => import('./DietEntryModal'));
+
 const { Text } = Typography;
+const dialogFallback = null;
 
 interface DietTimelineProps {
   date: string; // YYYY-MM-DD
@@ -306,7 +308,13 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
                     }}
                   >
                     <Tooltip title="编辑">
-                      <Button size="small" type="text" icon={<EditOutlined />} onClick={() => setEditingRecord(record)} />
+                      <Button
+                        data-testid={`diet-timeline-edit-${record.id}`}
+                        size="small"
+                        type="text"
+                        icon={<EditOutlined />}
+                        onClick={() => setEditingRecord(record)}
+                      />
                     </Tooltip>
                     <Tooltip title="删除">
                       <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => handleDelete(record.id)} />
@@ -319,14 +327,16 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
         })}
       </div>
       
-      {editingRecord && (
-        <DietEntryModal
-          visible={!!editingRecord}
-          initialValues={editingRecord}
-          onClose={() => setEditingRecord(null)}
-          defaultDate={date}
-        />
-      )}
+      {editingRecord ? (
+        <Suspense fallback={dialogFallback}>
+          <DietEntryModal
+            visible={!!editingRecord}
+            initialValues={editingRecord}
+            onClose={() => setEditingRecord(null)}
+            defaultDate={date}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 };

@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import { getDB, updateDB } from './db';
+import { getDB } from './db';
 import { saveTasks } from '../commands/tasks';
 import type { Task } from '../types';
 

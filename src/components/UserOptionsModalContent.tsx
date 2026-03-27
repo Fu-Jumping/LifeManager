@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
     Modal,
     Tabs,
@@ -14,25 +14,17 @@ import {
     Divider,
     Alert,
     App,
-    TimePicker,
-    Slider,
-    Radio,
-    InputNumber,
 } from 'antd';
 import {
     UserOutlined,
     CalendarOutlined,
     DatabaseOutlined,
     InfoCircleOutlined,
-    UploadOutlined,
-    DownloadOutlined,
-    DeleteOutlined,
     SettingOutlined,
     ClockCircleOutlined,
     BellOutlined,
     HeartOutlined,
     BgColorsOutlined,
-    FolderOpenOutlined,
     CloudSyncOutlined,
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
@@ -43,12 +35,23 @@ import type { DBData, AppSettings } from '../types';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import { syncManager } from '../services/syncManager';
-import { DEFAULT_AVATAR } from '../utils/constants';
+import { compareSyncCursorPosition } from '../types/sync';
+import { DEFAULT_AVATAR } from '../constants/assets';
 import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
-import { getGreetingMessage } from '../utils/timeUtils';
+import {
+    deviceDiagnosticsService,
+    type RegisteredDeviceDiagnostics,
+} from '../services/deviceDiagnostics';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
+
+const UserOptionsSyncTab = lazy(() => import('./settings/UserOptionsSyncTab'));
+const UserOptionsDataTab = lazy(() => import('./settings/UserOptionsDataTab'));
+const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'));
+const UserOptionsCompanionTab = lazy(() => import('./settings/UserOptionsCompanionTab'));
+const UserOptionsFocusTab = lazy(() => import('./settings/UserOptionsFocusTab'));
+const UserOptionsNotificationsTab = lazy(() => import('./settings/UserOptionsNotificationsTab'));
 
 interface UserOptionsModalProps {
     visible: boolean;
@@ -63,17 +66,6 @@ const tabContentStyle: React.CSSProperties = {
     overflowY: 'auto',
 };
 
-const previewCardStyle: React.CSSProperties = {
-    background: 'var(--color-bg-subtle)',
-    borderRadius: 14,
-    border: '1px solid var(--color-border-light)',
-    padding: 16,
-    minHeight: 148,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 8,
-};
-
 const sectionTitleStyle: React.CSSProperties = {
     color: 'var(--color-text-main)',
     marginTop: 0,
@@ -82,6 +74,119 @@ const sectionTitleStyle: React.CSSProperties = {
 
 const formatSyncTime = (value?: string | null): string =>
     value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '从未';
+
+const formatAuthPhaseLabel = (
+    syncShellState: Awaited<ReturnType<typeof syncManager.getShellState>> | null,
+): string => {
+    switch (syncShellState?.authPhase) {
+        case 'active':
+            return '已登录';
+        case 'refresh-needed':
+            return '待刷新';
+        case 'expired':
+            return '已过期';
+        case 'empty':
+        default:
+            return '未登录';
+    }
+};
+
+const formatDeviceCursorSummary = (
+    device: RegisteredDeviceDiagnostics,
+): string =>
+    device.syncCursor
+        ? `${formatSyncTime(device.syncCursor.updatedAfter)} · ${device.syncCursor.lastSeenId ?? '无记录 ID'}`
+        : '尚未记录游标';
+
+const formatDeviceNames = (
+    devices: RegisteredDeviceDiagnostics[],
+): string => devices.map((device) => device.deviceId).join('、');
+
+const canLoadDeviceDiagnostics = (
+    syncShellState: Awaited<ReturnType<typeof syncManager.getShellState>> | null,
+): boolean =>
+    Boolean(
+        syncShellState?.serverConfigured
+        && syncShellState.authPhase !== 'empty'
+        && syncShellState.authPhase !== 'expired',
+    );
+
+const getCurrentRegisteredDevice = (
+    registeredDevices: RegisteredDeviceDiagnostics[],
+    deviceId: string | undefined,
+): RegisteredDeviceDiagnostics | null =>
+    deviceId
+        ? registeredDevices.find((device) => device.deviceId === deviceId) ?? null
+        : null;
+
+const getRemoteDeviceAheadOfCurrent = (
+    registeredDevices: RegisteredDeviceDiagnostics[],
+    currentDeviceId: string | undefined,
+): RegisteredDeviceDiagnostics | null => {
+    const currentDevice = getCurrentRegisteredDevice(registeredDevices, currentDeviceId);
+
+    return registeredDevices.reduce<RegisteredDeviceDiagnostics | null>((bestMatch, device) => {
+        if (device.deviceId === currentDeviceId || !device.syncCursor) {
+            return bestMatch;
+        }
+
+        if (compareSyncCursorPosition(device.syncCursor, currentDevice?.syncCursor) <= 0) {
+            return bestMatch;
+        }
+
+        if (!bestMatch || compareSyncCursorPosition(device.syncCursor, bestMatch.syncCursor) > 0) {
+            return device;
+        }
+
+        return bestMatch;
+    }, null);
+};
+
+const getCurrentDeviceWithoutCursor = (
+    registeredDevices: RegisteredDeviceDiagnostics[],
+    currentDeviceId: string | undefined,
+): RegisteredDeviceDiagnostics | null => {
+    const currentDevice = getCurrentRegisteredDevice(registeredDevices, currentDeviceId);
+
+    return currentDevice && !currentDevice.syncCursor
+        ? currentDevice
+        : null;
+};
+
+const getRemoteDevicesWithoutCursor = (
+    registeredDevices: RegisteredDeviceDiagnostics[],
+    currentDeviceId: string | undefined,
+): RegisteredDeviceDiagnostics[] =>
+    registeredDevices.filter((device) =>
+        device.deviceId !== currentDeviceId
+        && !device.syncCursor);
+
+const getDevicesWithStaleHeartbeat = (
+    registeredDevices: RegisteredDeviceDiagnostics[],
+    currentDeviceId: string | undefined,
+): RegisteredDeviceDiagnostics[] => {
+    const latestHeartbeat = registeredDevices.reduce<number | null>((latest, device) => {
+        if (!device.lastSeenAt) {
+            return latest;
+        }
+
+        const currentValue = dayjs(device.lastSeenAt).valueOf();
+        return latest === null || currentValue > latest
+            ? currentValue
+            : latest;
+    }, null);
+
+    if (latestHeartbeat === null) {
+        return [];
+    }
+
+    const staleThresholdMs = 7 * 24 * 60 * 60 * 1000;
+
+    return registeredDevices.filter((device) =>
+        device.deviceId !== currentDeviceId
+        && Boolean(device.lastSeenAt)
+        && latestHeartbeat - dayjs(device.lastSeenAt as string).valueOf() >= staleThresholdMs);
+};
 
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
@@ -93,6 +198,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const [appVersion, setAppVersion] = useState<string>('2.2.0');
     const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
+    const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
+    const [deviceDiagnosticsLoading, setDeviceDiagnosticsLoading] = useState(false);
+    const [deviceDiagnosticsError, setDeviceDiagnosticsError] = useState<string | null>(null);
+    const [deviceDiagnosticsReloadToken, setDeviceDiagnosticsReloadToken] = useState(0);
+    const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
     const [syncing, setSyncing] = useState(false);
 
     useEffect(() => {
@@ -113,8 +223,67 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAvatarUrl(undefined);
             setSettings(null);
             setSyncShellState(null);
+            setRegisteredDevices([]);
+            setDeviceDiagnosticsError(null);
+            setDeviceDiagnosticsLoading(false);
+            setDeviceDiagnosticsReloadToken(0);
+            setRemovingDeviceId(null);
         }
     }, [visible, initialTab, form]);
+
+    useEffect(() => {
+        if (!visible) {
+            return;
+        }
+
+        if (!canLoadDeviceDiagnostics(syncShellState)) {
+            setRegisteredDevices([]);
+            setDeviceDiagnosticsError(null);
+            setDeviceDiagnosticsLoading(false);
+            return;
+        }
+
+        let cancelled = false;
+        setDeviceDiagnosticsLoading(true);
+        setDeviceDiagnosticsError(null);
+
+        void (async () => {
+            try {
+                const devices = await deviceDiagnosticsService.listDevices();
+                if (cancelled) {
+                    return;
+                }
+
+                setRegisteredDevices(devices);
+            } catch (error) {
+                if (cancelled) {
+                    return;
+                }
+
+                console.error('Failed to load device diagnostics', error);
+                setRegisteredDevices([]);
+                setDeviceDiagnosticsError(
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : '设备诊断加载失败',
+                );
+            } finally {
+                if (!cancelled) {
+                    setDeviceDiagnosticsLoading(false);
+                }
+            }
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        visible,
+        syncShellState?.authPhase,
+        syncShellState?.serverConfigured,
+        syncShellState?.lastSuccessfulSyncAt,
+        deviceDiagnosticsReloadToken,
+    ]);
 
     const fetchSettings = async () => {
         try {
@@ -175,6 +344,94 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setSyncShellState(null);
         }
     };
+
+    const handleRefreshDeviceDiagnostics = () => {
+        if (deviceDiagnosticsLoading) {
+            return;
+        }
+
+        setDeviceDiagnosticsReloadToken((current) => current + 1);
+    };
+
+    const handleRemoveDevice = (deviceId: string) => {
+        modal.confirm({
+            title: '确认移除这台设备？',
+            content: `移除后，这台设备需要重新登记后才能继续同步。`,
+            okText: '确认移除',
+            cancelText: '取消',
+            okType: 'danger',
+            onOk: async () => {
+                try {
+                    setRemovingDeviceId(deviceId);
+                    await deviceDiagnosticsService.removeDevice(
+                        deviceId,
+                        syncShellState?.deviceId,
+                    );
+                    message.success(`已移除设备 ${deviceId}`);
+                    setDeviceDiagnosticsReloadToken((current) => current + 1);
+                } catch (error) {
+                    console.error('Failed to remove device', error);
+                    message.error(
+                        error instanceof Error && error.message.trim()
+                            ? error.message
+                            : '设备移除失败',
+                    );
+                    throw error;
+                } finally {
+                    setRemovingDeviceId(null);
+                }
+
+                return undefined;
+            },
+        });
+    };
+
+    const handleResetCurrentDeviceRegistration = (deviceId: string) => {
+        modal.confirm({
+            title: '确认重置当前设备登记？',
+            content: `重置后，本机下次手动同步会重新登记设备 ${deviceId}。`,
+            okText: '确认重置',
+            cancelText: '取消',
+            onOk: async () => {
+                try {
+                    await syncManager.resetDeviceRegistration();
+                    await fetchSyncShellState();
+                    message.success('已重置当前设备登记，下次手动同步会自动重新注册');
+                } catch (error) {
+                    console.error('Failed to reset current device registration', error);
+                    message.error(
+                        error instanceof Error && error.message.trim()
+                            ? error.message
+                            : '当前设备登记重置失败',
+                    );
+                    throw error;
+                }
+
+                return undefined;
+            },
+        });
+    };
+
+    const currentDeviceWithoutCursor = getCurrentDeviceWithoutCursor(
+        registeredDevices,
+        syncShellState?.deviceId,
+    );
+    const currentDeviceMissingFromRegisteredList = Boolean(
+        syncShellState?.devicePhase === 'registered'
+        && !getCurrentRegisteredDevice(registeredDevices, syncShellState?.deviceId),
+    );
+    const remoteDeviceAheadOfCurrent = getRemoteDeviceAheadOfCurrent(
+        registeredDevices,
+        syncShellState?.deviceId,
+    );
+    const remoteDevicesWithoutCursor = getRemoteDevicesWithoutCursor(
+        registeredDevices,
+        syncShellState?.deviceId,
+    );
+    const devicesWithStaleHeartbeat = getDevicesWithStaleHeartbeat(
+        registeredDevices,
+        syncShellState?.deviceId,
+    );
 
     const buildSettingsFromValues = (values: Record<string, any>): AppSettings => {
         const base = settings ?? DEFAULT_SETTINGS;
@@ -389,6 +646,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         confirmModal.update({ okButtonProps: { disabled: true } });
     };
 
+    const handleSelectExportPath = async () => {
+        if (!window.electronAPI?.selectMedia) {
+            message.warning('此功能仅在桌面端可用');
+            return;
+        }
+
+        try {
+            const res = await window.electronAPI.selectMedia({ mode: 'folder' });
+            const dir = getSelectedDirFromMediaSelect(res);
+            if (dir) {
+                form.setFieldsValue({ exportPath: dir });
+            }
+        } catch (error) {
+            console.error('Failed to select export directory', error);
+            message.error('导出路径选择失败');
+        }
+    };
+
     const handleToggleSyncEnabled = async (checked: boolean) => {
         try {
             await syncManager.setSyncEnabled(checked);
@@ -425,49 +700,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             }
         })();
     };
-
-    const renderPreviewCards = () => (
-        <Form.Item shouldUpdate noStyle>
-            {({ getFieldsValue }) => {
-                const draftSettings = buildSettingsFromValues(getFieldsValue(true));
-                const previewItems = [
-                    {
-                        title: '清晨打开',
-                        context: { now: new Date('2026-03-20T08:30:00'), plannedCount: 2, focusMinutes: 0 },
-                    },
-                    {
-                        title: '晚上收尾',
-                        context: { now: new Date('2026-03-20T19:30:00'), plannedCount: 3, focusMinutes: 60 },
-                    },
-                    {
-                        title: '深夜使用',
-                        context: { now: new Date('2026-03-20T23:20:00'), plannedCount: 5, focusMinutes: 90 },
-                    },
-                ] as const;
-
-                return (
-                    <div style={{ marginTop: 24 }}>
-                        <Title level={5} style={{ marginTop: 0, marginBottom: 12 }}>效果预览</Title>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                            {previewItems.map((item) => {
-                                const greeting = getGreetingMessage(draftSettings.general.username, draftSettings, item.context);
-                                return (
-                                    <div key={item.title} style={previewCardStyle}>
-                                        <Text type="secondary" style={{ fontSize: 12 }}>{item.title}</Text>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                            <span style={{ fontSize: 26 }}>{greeting.icon}</span>
-                                            <Text strong style={{ color: 'var(--color-text-main)' }}>{greeting.greeting}</Text>
-                                        </div>
-                                        <Text type="secondary" style={{ lineHeight: 1.7 }}>{greeting.supportingText}</Text>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                );
-            }}
-        </Form.Item>
-    );
 
     const items = [
         {
@@ -534,57 +766,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     陪伴与欢迎
                 </span>
             ),
-            children: (
+            children: activeTab === 'companion' ? (
                 <div style={tabContentStyle}>
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>陪伴与欢迎</Title>
-                        <Alert
-                            title="系统会根据时间、当天安排和专注状态自动生成欢迎语"
-                            description="这里不需要自己写早安午安晚安。你只需要告诉我，你更喜欢被怎样称呼，以及整体彩度和温度。"
-                            type="info"
-                            showIcon
-                            style={{ marginBottom: 20 }}
+                    <Suspense fallback={null}>
+                        <UserOptionsCompanionTab
+                            form={form}
+                            buildSettingsFromValues={buildSettingsFromValues}
+                            sectionTitleStyle={sectionTitleStyle}
                         />
-
-                        <Form.Item name="companionUseCustomName" label="使用自定义称呼" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.companionUseCustomName !== curr.companionUseCustomName} noStyle>
-                            {({ getFieldValue }) => getFieldValue('companionUseCustomName') ? (
-                                <Form.Item name="companionCustomName" label="自定义称呼">
-                                    <Input placeholder="比如：阿满、小满同学、小朋友" maxLength={20} />
-                                </Form.Item>
-                            ) : null}
-                        </Form.Item>
-
-                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                            <Form.Item name="companionTone" label="陪伴风格" style={{ flex: '1 1 260px' }}>
-                                <Select>
-                                    <Option value="gentle">温柔陪伴</Option>
-                                    <Option value="calm">安静克制</Option>
-                                    <Option value="light">轻松明亮</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="companionNameUsage" label="名字出现方式" style={{ flex: '1 1 260px' }}>
-                                <Select>
-                                    <Option value="balanced">自然出现（推荐）</Option>
-                                    <Option value="always">每次都带上称呼</Option>
-                                    <Option value="minimal">尽量少直接点名</Option>
-                                </Select>
-                            </Form.Item>
-                        </div>
-
-                        <Form.Item name="companionLateNightCare" label="深夜时更温柔地提醒我" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item name="companionFocusCare" label="当天已有专注时，优先给我一点肯定和松弛感" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-
-                        {renderPreviewCards()}
-                    </Form>
+                    </Suspense>
                 </div>
-            ),
+            ) : null,
         },
         {
             key: 'appearance',
@@ -725,37 +917,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     专注与声音
                 </span>
             ),
-            children: (
+            children: activeTab === 'focus' ? (
                 <div style={tabContentStyle}>
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>专注与声音</Title>
-                        <Form.Item name="defaultFocusDuration" label="默认专注时长（分钟）">
-                            <Radio.Group buttonStyle="solid">
-                                <Radio.Button value={25}>25</Radio.Button>
-                                <Radio.Button value={45}>45</Radio.Button>
-                                <Radio.Button value={60}>60</Radio.Button>
-                                <Radio.Button value={90}>90</Radio.Button>
-                            </Radio.Group>
-                        </Form.Item>
-
-                        <Form.Item name="allowManualFocusEntry" label="允许手动补录专注记录" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-
-                        <Divider style={{ margin: '12px 0 16px' }} />
-                        <Title level={5} style={{ marginTop: 0 }}>声音反馈</Title>
-                        <Form.Item name="soundVolume" label="提示音音量">
-                            <Slider min={0} max={100} />
-                        </Form.Item>
-                        <Form.Item name="focusSfxEnabled" label="专注计时提示音" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                    </Form>
+                    <Suspense fallback={null}>
+                        <UserOptionsFocusTab
+                            form={form}
+                            sectionTitleStyle={sectionTitleStyle}
+                        />
+                    </Suspense>
                 </div>
-            ),
+            ) : null,
         },
         {
             key: 'notifications',
@@ -765,44 +936,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     提醒与通知
                 </span>
             ),
-            children: (
+            children: activeTab === 'notifications' ? (
                 <div style={tabContentStyle}>
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>提醒与通知</Title>
-                        <Alert
-                            description="这些提醒仍然以轻量为主，避免打断感太强。"
-                            type="info"
-                            showIcon
-                            style={{ marginBottom: 20 }}
+                    <Suspense fallback={null}>
+                        <UserOptionsNotificationsTab
+                            form={form}
+                            sectionTitleStyle={sectionTitleStyle}
                         />
-
-                        <Title level={5} style={{ marginTop: 0, marginBottom: 12 }}>每日总结提醒</Title>
-                        <Form.Item name="notifyDailySummary" label="开启每日总结提醒" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.notifyDailySummary !== curr.notifyDailySummary} noStyle>
-                            {({ getFieldValue }) => getFieldValue('notifyDailySummary') ? (
-                                <Form.Item name="notifyDailySummaryTime" label="提醒时间">
-                                    <TimePicker format="HH:mm" style={{ width: '100%' }} />
-                                </Form.Item>
-                            ) : null}
-                        </Form.Item>
-
-                        <Divider style={{ margin: '12px 0 16px' }} />
-                        <Title level={5} style={{ marginTop: 0, marginBottom: 12 }}>长时间专注提醒</Title>
-                        <Form.Item name="notifyFocusReminder" label="专注太久时提醒我休息" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.notifyFocusReminder !== curr.notifyFocusReminder} noStyle>
-                            {({ getFieldValue }) => getFieldValue('notifyFocusReminder') ? (
-                                <Form.Item name="notifyFocusReminderInterval" label="提醒间隔（分钟）">
-                                    <InputNumber min={60} step={30} style={{ width: '100%' }} />
-                                </Form.Item>
-                            ) : null}
-                        </Form.Item>
-                    </Form>
+                    </Suspense>
                 </div>
-            ),
+            ) : null,
         },
         {
             key: 'sync',
@@ -812,105 +955,36 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     同步与账号
                 </span>
             ),
-            children: (
-                <div style={tabContentStyle}>
-                    <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-                        <Alert
-                            type="info"
-                            showIcon
-                            title="这里已经接入设备注册、push、pull 与本地 apply 的第一条同步闭环。"
-                            description="同步服务地址属于当前设备本地配置。首次手动同步时，如果设备尚未注册，会在同一次同步流程里自动完成注册。"
-                        />
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                            <div style={previewCardStyle}>
-                                <Text type="secondary" style={{ fontSize: 12 }}>账号状态</Text>
-                                <Text strong>{syncShellState?.authPhase === 'empty' ? '未登录' : '已登录'}</Text>
-                                <Text type="secondary">当前认证阶段：{syncShellState?.authPhase ?? 'unknown'}</Text>
-                            </div>
-                            <div style={previewCardStyle}>
-                                <Text type="secondary" style={{ fontSize: 12 }}>设备状态</Text>
-                                <Text strong>
-                                    {syncShellState?.devicePhase === 'registered'
-                                        ? '已注册'
-                                        : syncShellState?.devicePhase === 'needs-registration'
-                                            ? '待注册'
-                                            : '未登录'}
-                                </Text>
-                                <Text type="secondary">{syncShellState?.deviceId ?? '设备 ID 加载中'}</Text>
-                            </div>
-                            <div style={previewCardStyle}>
-                                <Text type="secondary" style={{ fontSize: 12 }}>最近同步</Text>
-                                <Text strong>{formatSyncTime(syncShellState?.lastSuccessfulSyncAt)}</Text>
-                                <Text type="secondary">待推记录估计：{syncShellState?.pendingOutboxCount ?? 0}</Text>
-                            </div>
-                        </div>
-
-                        <Form form={form} layout="vertical">
-                            <Form.Item
-                                name="syncServerBaseUrl"
-                                label="同步服务地址"
-                                extra="例如 http://127.0.0.1:3100/api，当前仅保存在本机，不参与跨设备同步。"
-                            >
-                                <Input placeholder="输入同步服务地址" />
-                            </Form.Item>
-                            <Form.Item label="开启云同步">
-                                <Switch
-                                    checked={syncShellState?.syncEnabled ?? false}
-                                    checkedChildren="开启"
-                                    unCheckedChildren="关闭"
-                                    onChange={(checked) => {
-                                        void handleToggleSyncEnabled(checked);
-                                    }}
-                                />
-                            </Form.Item>
-                        </Form>
-
-                        <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 12, border: '1px solid var(--color-border-light)' }}>
-                            <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-                                <div>
-                                    <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>手动同步</div>
-                                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                                        最近拉取：{formatSyncTime(syncShellState?.lastPullAt)}，最近推送：{formatSyncTime(syncShellState?.lastPushAt)}
-                                    </div>
-                                </div>
-                                <Button
-                                    type="primary"
-                                    onClick={handleManualSync}
-                                    disabled={!syncShellState?.canSync || syncing}
-                                    loading={syncing}
-                                >
-                                    手动同步
-                                </Button>
-                            </Space>
-                        </div>
-
-                        {!syncShellState?.canSync ? (
-                            <Alert
-                                type="warning"
-                                showIcon
-                                title="暂不可同步"
-                                description={
-                                    syncShellState?.authPhase === 'empty'
-                                        ? '需要先建立登录态。'
-                                        : !syncShellState?.serverConfigured
-                                            ? '请先保存同步服务地址。'
-                                            : '请先开启同步开关。'
-                                }
-                            />
-                        ) : null}
-
-                        {syncShellState?.devicePhase === 'needs-registration' && syncShellState.canSync ? (
-                            <Alert
-                                type="success"
-                                showIcon
-                                title="首次同步会自动注册当前设备"
-                                description="不需要单独执行设备注册；点击“手动同步”后会在同一链路里完成注册与首轮 push/pull。"
-                            />
-                        ) : null}
-                    </Space>
-                </div>
-            ),
+            children: activeTab === 'sync' ? (
+                <Suspense fallback={null}>
+                    <UserOptionsSyncTab
+                        form={form}
+                        syncShellState={syncShellState}
+                        syncing={syncing}
+                        deviceDiagnosticsLoading={deviceDiagnosticsLoading}
+                        deviceDiagnosticsError={deviceDiagnosticsError}
+                        registeredDevices={registeredDevices}
+                        removingDeviceId={removingDeviceId}
+                        canLoadDeviceDiagnostics={canLoadDeviceDiagnostics(syncShellState)}
+                        currentDeviceMissingFromRegisteredList={currentDeviceMissingFromRegisteredList}
+                        currentDeviceWithoutCursor={currentDeviceWithoutCursor}
+                        remoteDeviceAheadOfCurrent={remoteDeviceAheadOfCurrent}
+                        remoteDevicesWithoutCursor={remoteDevicesWithoutCursor}
+                        devicesWithStaleHeartbeat={devicesWithStaleHeartbeat}
+                        formatAuthPhaseLabel={formatAuthPhaseLabel}
+                        formatSyncTime={formatSyncTime}
+                        formatDeviceCursorSummary={formatDeviceCursorSummary}
+                        formatDeviceNames={formatDeviceNames}
+                        onToggleSyncEnabled={(checked) => {
+                            void handleToggleSyncEnabled(checked);
+                        }}
+                        onManualSync={handleManualSync}
+                        onRefreshDeviceDiagnostics={handleRefreshDeviceDiagnostics}
+                        onResetCurrentDeviceRegistration={handleResetCurrentDeviceRegistration}
+                        onRemoveDevice={handleRemoveDevice}
+                    />
+                </Suspense>
+            ) : null,
         },
         {
             key: 'data',
@@ -920,83 +994,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     数据与备份
                 </span>
             ),
-            children: (
-                <div style={tabContentStyle}>
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>导出与备份</Title>
-                        <Form.Item label="默认图片导出路径">
-                            <Space.Compact style={{ width: '100%' }}>
-                                <Form.Item shouldUpdate={(prev, curr) => prev.exportPath !== curr.exportPath} noStyle>
-                                    {({ getFieldValue }) => (
-                                        <Input
-                                            readOnly
-                                            placeholder="未设置（导出时再选择）"
-                                            value={getFieldValue('exportPath') || undefined}
-                                        />
-                                    )}
-                                </Form.Item>
-                                <Button
-                                    icon={<FolderOpenOutlined />}
-                                    onClick={async () => {
-                                        if (window.electronAPI?.selectMedia) {
-                                            const res = await window.electronAPI.selectMedia({ mode: 'folder' });
-                                            const dir = getSelectedDirFromMediaSelect(res);
-                                            if (dir) form.setFieldsValue({ exportPath: dir });
-                                        }
-                                    }}
-                                >
-                                    选择
-                                </Button>
-                                <Button
-                                    danger
-                                    onClick={() => form.setFieldsValue({ exportPath: undefined })}
-                                >
-                                    清除
-                                </Button>
-                            </Space.Compact>
-                            <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 6 }}>
-                                设置后，每日总结导出会默认保存到这个文件夹，不再反复弹窗。
-                            </div>
-                        </Form.Item>
-                    </Form>
-
-                    <Space orientation="vertical" style={{ width: '100%' }} size="large">
-                        <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 12, border: '1px solid var(--color-border-light)' }}>
-                            <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-                                <div>
-                                    <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导出备份</div>
-                                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>把当前全部数据保存成 JSON 备份文件。</div>
-                                </div>
-                                <Button icon={<DownloadOutlined />} onClick={handleExport}>立即导出</Button>
-                            </Space>
-                        </div>
-
-                        <div style={{ background: 'var(--color-bg-subtle)', padding: 16, borderRadius: 12, border: '1px solid var(--color-border-light)' }}>
-                            <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-                                <div>
-                                    <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导入备份</div>
-                                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>从备份文件恢复数据，会覆盖当前内容。</div>
-                                </div>
-                                <Upload beforeUpload={handleImport} showUploadList={false} accept=".json">
-                                    <Button icon={<UploadOutlined />}>选择文件</Button>
-                                </Upload>
-                            </Space>
-                        </div>
-
-                        <Divider style={{ margin: 0 }} />
-
-                        <div style={{ background: 'var(--color-bg-danger-subtle)', padding: 16, borderRadius: 12, border: '1px solid var(--color-border-danger)' }}>
-                            <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-                                <div>
-                                    <div style={{ fontWeight: 600, color: '#DC2626' }}>危险区域</div>
-                                    <div style={{ fontSize: 12, color: '#EF4444' }}>清除所有本地数据，但保留设置项。</div>
-                                </div>
-                                <Button danger icon={<DeleteOutlined />} onClick={handleClearData}>清除所有数据</Button>
-                            </Space>
-                        </div>
-                    </Space>
-                </div>
-            ),
+            children: activeTab === 'data' ? (
+                <Suspense fallback={null}>
+                    <UserOptionsDataTab
+                        form={form}
+                        onSelectExportPath={handleSelectExportPath}
+                        onExport={handleExport}
+                        onImport={handleImport}
+                        onClearData={handleClearData}
+                    />
+                </Suspense>
+            ) : null,
         },
         {
             key: 'about',
@@ -1006,46 +1014,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     关于与版本
                 </span>
             ),
-            children: (
-                <div style={tabContentStyle}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '24px 0' }}>
-                        <img
-                            src={appIconUrl}
-                            alt="Logo"
-                            style={{ width: 84, height: 84, borderRadius: 20, marginBottom: 16, boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
-                        />
-                        <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>LifeManager</Title>
-                        <Text type="secondary" style={{ marginBottom: 24 }}>v{appVersion}</Text>
-
-                        <div style={{
-                            background: 'var(--color-bg-layout)',
-                            padding: '24px',
-                            borderRadius: 16,
-                            width: '100%',
-                            maxWidth: 460,
-                            textAlign: 'center',
-                            marginBottom: 24,
-                            border: '1px solid var(--color-border)',
-                        }}>
-                            <Paragraph style={{
-                                margin: 0,
-                                color: 'var(--color-primary)',
-                                fontFamily: '"Noto Serif SC", serif',
-                                fontWeight: 600,
-                                fontSize: 18,
-                                fontStyle: 'italic',
-                            }}>
-                                “{coreSpirit}”
-                            </Paragraph>
-                        </div>
-
-                        <Space orientation="vertical" align="center" size={4}>
-                            <Text type="secondary" style={{ fontSize: 12 }}>Designed for Personal Growth</Text>
-                            <Text type="secondary" style={{ fontSize: 12 }}>© 2026 付jumping</Text>
-                        </Space>
-                    </div>
-                </div>
-            ),
+            children: activeTab === 'about' ? (
+                <Suspense fallback={null}>
+                    <UserOptionsAboutTab
+                        appIconUrl={appIconUrl}
+                        appVersion={appVersion}
+                        coreSpirit={coreSpirit}
+                    />
+                </Suspense>
+            ) : null,
         },
     ];
 
@@ -1076,6 +1053,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 activeKey={activeTab}
                 onChange={setActiveTab}
                 items={items}
+                destroyOnHidden
                 tabPlacement="start"
                 className="user-options-tabs"
                 style={{ height: '100%', flex: 1, minWidth: 0 }}

@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron';
+import * as electron from 'electron';
 import { randomUUID } from 'crypto';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
@@ -9,6 +9,8 @@ import {
   type SyncStatePatch,
   type SyncStateSnapshot,
 } from '../src/types/sync';
+
+const { app, ipcMain } = electron;
 
 type SyncStateStore = Pick<Low<SyncStateSnapshot>, 'data' | 'write'>;
 

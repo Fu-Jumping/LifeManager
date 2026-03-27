@@ -1,6 +1,9 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { APP_ENVIRONMENT, type AppEnvironment } from '../../common/environment/environment';
+import {
+  APP_ENVIRONMENT,
+  type AppEnvironment,
+} from '../../common/environment/environment';
 
 // Keep Nest bootable before DATABASE_URL is wired, but fail fast if somebody
 // accidentally executes real queries without configuring PostgreSQL.

@@ -1,6 +1,5 @@
-import html2canvas from 'html2canvas';
-
-type Html2CanvasOptions = NonNullable<Parameters<typeof html2canvas>[1]>;
+type Html2CanvasFunction = typeof import('html2canvas')['default'];
+type Html2CanvasOptions = NonNullable<Parameters<Html2CanvasFunction>[1]>;
 
 type ExportCaptureOptions = {
   frameCount?: number;
@@ -68,6 +67,7 @@ export const captureElementToPngDataUrl = async (
 
   await waitForExportCaptureReady(element, frameCount);
 
+  const { default: html2canvas } = await import('html2canvas');
   const canvas = await html2canvas(element, html2canvasOptions);
   return canvas.toDataURL('image/png');
 };

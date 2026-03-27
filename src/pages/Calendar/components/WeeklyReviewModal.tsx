@@ -1,7 +1,8 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react';
 import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divider, Tooltip, List, Checkbox, Popconfirm, App } from 'antd';
 import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB, updateDB } from '../../../services/db';
@@ -12,17 +13,18 @@ import { getWeeklyProjectCollections } from '../../../services/projectCollection
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
-import WeeklySummaryExport from '../../../components/WeeklySummaryExport';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
-import TaskEditModal from '../../../components/TaskEditModal';
-import TaskInfoModal from '../../../components/TaskInfoModal';
-import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
 import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
 import { normalizeExportDir } from '../../../utils/exportPath';
+import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord } from '../../../utils/syncFilters';
 
+const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
+const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
+const ProgressTaskInfoModal = lazy(() => import('../../../components/ProgressTaskInfoModal'));
 const { Title, Text } = Typography;
+const dialogFallback = null;
 
 interface WeeklyReviewModalProps {
     visible: boolean;
@@ -30,6 +32,8 @@ interface WeeklyReviewModalProps {
     startDate: dayjs.Dayjs; // Start of the week (Monday)
     endDate: dayjs.Dayjs;   // End of the week (Sunday)
 }
+
+type WeeklySummaryExportComponentType = (typeof import('../../../components/WeeklySummaryExport'))['default'];
 
 const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel, startDate, endDate }) => {
     const { currentTheme } = useTheme();
@@ -40,7 +44,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
     const [reviewId, setReviewId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const exportRef = useRef<HTMLDivElement>(null);
-    const lastWeekExportRef = useRef<HTMLDivElement>(null); // Ref for "Export Last Week" feature
+    const weeklySummaryExportComponentRef = useRef<WeeklySummaryExportComponentType | null>(null);
+    const [activeExportMode, setActiveExportMode] = useState<'current' | 'last-week' | null>(null);
     
     // View State
     const [currentViewStart, setCurrentViewStart] = useState(startDate);
@@ -422,6 +427,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         };
     }, [data, currentViewStart, isReadOnly]);
 
+    const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
+        if (!weeklySummaryExportComponentRef.current) {
+            const module = await import('../../../components/WeeklySummaryExport');
+            weeklySummaryExportComponentRef.current = module.default;
+        }
+
+        flushSync(() => {
+            setActiveExportMode(mode);
+        });
+
+        return waitForExportContainerReady(exportRef);
+    }, []);
+
     const handleExport = async () => {
         // Decide what to export
         const isEndOfWeek = dayjs().isSame(endStr, 'day'); // Today matches view end date
@@ -432,23 +450,22 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         //    a. If End of Week: Export Current View.
         //    b. If Not End of Week: Export Last Week (using hidden component).
         
-        let targetRef = exportRef;
         let filenameDate = `${startStr}_${endStr}`;
+        let targetMode: 'current' | 'last-week' = 'current';
         
         if (!isReadOnly && !isEndOfWeek) {
             // "Export Last Week" mode
-            if (!lastWeekExportRef.current || !lastWeekExportData) {
+            if (!lastWeekExportData) {
                 message.warning('无法导出上周数据');
                 return;
             }
-            targetRef = lastWeekExportRef;
+            targetMode = 'last-week';
             filenameDate = `${lastWeekExportData.startDate}_${lastWeekExportData.endDate}`;
         }
-        
-        if (!targetRef.current) return;
-        
+
         try {
-            const url = await captureElementToPngDataUrl(targetRef.current, {
+            const exportElement = await ensureExportTargetReady(targetMode);
+            const url = await captureElementToPngDataUrl(exportElement, {
                 html2canvas: {
                     useCORS: true,
                     scale: 2,
@@ -482,6 +499,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         } catch (error) {
             console.error(error);
             message.error('导出失败');
+        } finally {
+            flushSync(() => {
+                setActiveExportMode(null);
+            });
         }
     };
 
@@ -503,6 +524,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
         if (isEndOfWeek) return '导出图片';
         return '导出上周总结';
     }, [isReadOnly, isEndOfWeek]);
+
+    const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
 
     return (
         <Modal
@@ -778,87 +801,93 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({ visible, onCancel
                 </div>
             </div>
 
-            {/* Hidden Export Component */}
-            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}>
-                <div ref={exportRef}>
-                    <WeeklySummaryExport
-                        startDate={startStr}
-                        endDate={endStr}
-                        stats={{
-                            totalFocus: stats.focusTime,
-                            avgFocus: stats.avgFocus,
-                            completionRate: `${stats.completionRate}%`
-                        }}
-                        dailyFocus={stats.dailyFocus}
-                        tagDistribution={stats.tagDistribution}
-                        habits={stats.habits}
-                        sleepStats={stats.sleepStats}
-                        reviewContent={content}
-                        nextWeekPlan={nextWeekPlan}
-                        progressTasks={weeklyProjects}
-                        theme={currentTheme}
-                        username={data?.settings?.general?.username || 'User'}
-                    />
+            {activeExportMode && WeeklySummaryExportComponent && (
+                <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}>
+                    <div ref={exportRef}>
+                        {activeExportMode === 'last-week' && lastWeekExportData ? (
+                            <WeeklySummaryExportComponent
+                                {...lastWeekExportData}
+                                theme={currentTheme}
+                                username={data?.settings?.general?.username || 'User'}
+                            />
+                        ) : (
+                            <WeeklySummaryExportComponent
+                                startDate={startStr}
+                                endDate={endStr}
+                                stats={{
+                                    totalFocus: stats.focusTime,
+                                    avgFocus: stats.avgFocus,
+                                    completionRate: `${stats.completionRate}%`
+                                }}
+                                dailyFocus={stats.dailyFocus}
+                                tagDistribution={stats.tagDistribution}
+                                habits={stats.habits}
+                                sleepStats={stats.sleepStats}
+                                reviewContent={content}
+                                nextWeekPlan={nextWeekPlan}
+                                progressTasks={weeklyProjects}
+                                theme={currentTheme}
+                                username={data?.settings?.general?.username || 'User'}
+                            />
+                        )}
+                    </div>
                 </div>
-            </div>
-
-            {/* Hidden Last Week Export Component */}
-            <div style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}>
-                <div ref={lastWeekExportRef}>
-                    {lastWeekExportData && (
-                        <WeeklySummaryExport
-                            {...lastWeekExportData}
-                            theme={currentTheme}
-                            username={data?.settings?.general?.username || 'User'}
-                        />
-                    )}
-                </div>
-            </div>
+            )}
             
-            <TaskEditModal
-                visible={isTaskModalVisible}
-                task={editingTask}
-                onCancel={() => {
-                    setIsTaskModalVisible(false);
-                    setEditingTask(null);
-                }}
-                onSuccess={() => {
-                    setIsTaskModalVisible(false);
-                    setEditingTask(null);
-                    loadData(); // Refresh tasks
-                }}
-                initialDate={nextWeekStart.format('YYYY-MM-DD')}
-            />
+            {isTaskModalVisible ? (
+                <Suspense fallback={dialogFallback}>
+                    <TaskEditModal
+                        visible={isTaskModalVisible}
+                        task={editingTask}
+                        onCancel={() => {
+                            setIsTaskModalVisible(false);
+                            setEditingTask(null);
+                        }}
+                        onSuccess={() => {
+                            setIsTaskModalVisible(false);
+                            setEditingTask(null);
+                            loadData(); // Refresh tasks
+                        }}
+                        initialDate={nextWeekStart.format('YYYY-MM-DD')}
+                    />
+                </Suspense>
+            ) : null}
 
-                {isProjectTask(viewingTask) ? (
-                    <ProgressTaskInfoModal
-                        open={!!viewingTask}
-                        task={viewingTask}
-                        onClose={() => setViewingTask(null)}
-                        onEdit={(t) => {
-                            setViewingTask(null);
-                            setEditingTask(t);
-                            setIsTaskModalVisible(true);
-                        }}
-                        onChanged={() => {
-                            loadData();
-                        }}
-                    />
+            {viewingTask ? (
+                isProjectTask(viewingTask) ? (
+                    <Suspense fallback={dialogFallback}>
+                        <ProgressTaskInfoModal
+                            open={!!viewingTask}
+                            task={viewingTask}
+                            onClose={() => setViewingTask(null)}
+                            onEdit={(t) => {
+                                setViewingTask(null);
+                                setEditingTask(t);
+                                setIsTaskModalVisible(true);
+                            }}
+                            onChanged={() => {
+                                loadData();
+                            }}
+                        />
+                    </Suspense>
                 ) : (
-                    <TaskInfoModal
-                        open={!!viewingTask}
-                        task={viewingTask}
-                        onClose={() => setViewingTask(null)}
-                        onEdit={(t) => {
-                            setViewingTask(null);
-                            setEditingTask(t);
-                            setIsTaskModalVisible(true);
-                        }}
-                        onChanged={() => {
-                            loadData();
-                        }}
-                    />
-                )}
+                    <Suspense fallback={dialogFallback}>
+                        <TaskInfoModal
+                            open={!!viewingTask}
+                            task={viewingTask}
+                            onClose={() => setViewingTask(null)}
+                            onEdit={(t) => {
+                                setViewingTask(null);
+                                setEditingTask(t);
+                                setIsTaskModalVisible(true);
+                            }}
+                            onChanged={() => {
+                                loadData();
+                            }}
+                        />
+                    </Suspense>
+                )
+            ) : null}
         </Modal>
     );
 };

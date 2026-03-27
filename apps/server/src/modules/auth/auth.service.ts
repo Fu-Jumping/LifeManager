@@ -4,9 +4,12 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import jwt, { type JwtHeader, type JwtPayload } from 'jsonwebtoken';
+import jwt, { type JwtPayload } from 'jsonwebtoken';
 import jwksClient, { type JwksClient } from 'jwks-rsa';
-import { APP_ENVIRONMENT, type AppEnvironment } from '../../common/environment/environment';
+import {
+  APP_ENVIRONMENT,
+  type AppEnvironment,
+} from '../../common/environment/environment';
 import type { AuthContext } from './auth.types';
 
 const normalizeScopes = (value: unknown): string[] => {
@@ -56,9 +59,10 @@ export class ManagedAuthService {
       const keyId =
         decoded &&
         typeof decoded === 'object' &&
-        'header' in decoded &&
-        (decoded.header as JwtHeader).kid
-          ? (decoded.header as JwtHeader).kid
+        decoded.header &&
+        typeof decoded.header === 'object' &&
+        decoded.header.kid
+          ? decoded.header.kid
           : null;
 
       if (!keyId) {

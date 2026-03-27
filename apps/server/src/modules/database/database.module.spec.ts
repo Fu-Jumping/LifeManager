@@ -14,13 +14,18 @@ describe('DatabaseModule', () => {
     const contract = moduleRef.get(DatabaseContractService);
 
     expect(prisma).toBeDefined();
-    expect(prisma.$disconnect).toEqual(expect.any(Function));
+    await expect(prisma.$disconnect()).resolves.toBeUndefined();
     expect(contract.getDefinition()).toEqual({
       provider: 'prisma',
       database: 'postgres',
       coreTables: ['users', 'devices', 'sync_records', 'sync_cursors'],
       syncRecordIdempotencyKey: ['userId', 'idempotencyKey'],
-      syncRecordPullOrder: ['userId', 'updatedAt', 'recordId', 'idempotencyKey'],
+      syncRecordPullOrder: [
+        'userId',
+        'updatedAt',
+        'recordId',
+        'idempotencyKey',
+      ],
       syncCursorScopeKey: ['userId', 'deviceId', 'scope'],
       syncCursorPosition: [
         'updatedAfter',
@@ -29,5 +34,6 @@ describe('DatabaseModule', () => {
       ],
       defaultCursorScope: 'default',
     });
+    await expect(moduleRef.close()).resolves.toBeUndefined();
   });
 });

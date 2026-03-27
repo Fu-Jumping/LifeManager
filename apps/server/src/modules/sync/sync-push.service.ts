@@ -122,7 +122,7 @@ export class SyncPushService {
     const payload =
       record.operation === 'delete'
         ? Prisma.DbNull
-        : (record.payload ?? Prisma.DbNull) as Prisma.InputJsonValue;
+        : ((record.payload ?? Prisma.DbNull) as Prisma.InputJsonValue);
 
     return {
       userId,

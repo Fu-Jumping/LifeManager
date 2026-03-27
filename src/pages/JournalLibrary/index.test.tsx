@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryPage from './index';
 
@@ -106,9 +106,16 @@ const treeWithoutToday = [
 ];
 
 const openMissingTodayPrompt = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
+  await clickOpenToday();
   await screen.findByText('今天还没有日记', {}, { timeout: 3000 });
   return screen.getByRole('dialog');
+};
+
+const clickOpenToday = async () => {
+  const openTodayButtons = await screen.findAllByRole('button', { name: '回到今天' });
+  await act(async () => {
+    fireEvent.click(openTodayButtons[0]);
+  });
 };
 
 describe('JournalLibraryPage', () => {
@@ -158,13 +165,16 @@ describe('JournalLibraryPage', () => {
     globalThis.Date = RealDate;
   });
 
-  it('opens today when a non-empty journal exists', async () => {
+  it('opens today when 回到今天 is clicked after the initial list render', async () => {
     readFileMock.mockResolvedValue({
       success: true,
       content: 'today body',
     });
 
     render(<JournalLibraryPage />);
+
+    expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
+    await clickOpenToday();
 
     await waitFor(() => {
       expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
@@ -173,15 +183,10 @@ describe('JournalLibraryPage', () => {
   });
 
   it('opens a search result in the editor', async () => {
-    readFileMock
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'today body',
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'searched body',
-      });
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: 'searched body',
+    });
 
     searchMock.mockResolvedValue({
       success: true,
@@ -211,7 +216,7 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
     });
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('searched body');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('searched body');
   });
 
   it('saves edited markdown through journalLibraryAPI.writeFile', async () => {
@@ -222,6 +227,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
+    await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' });
     fireEvent.change(editor, { target: { value: 'today body updated' } });
 
@@ -235,10 +241,6 @@ describe('JournalLibraryPage', () => {
 
   it('shows journal-only actions and hides note-only actions', async () => {
     readFileMock
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'today body',
-      })
       .mockResolvedValueOnce({
         success: true,
         content: 'searched body',
@@ -263,7 +265,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    expect(await screen.findByRole('button', { name: '回到今天' })).toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: '回到今天' })).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '打开日记库根目录' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新建笔记' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '导入 Markdown' })).not.toBeInTheDocument();
@@ -282,7 +284,7 @@ describe('JournalLibraryPage', () => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '回到今天' }));
+    await clickOpenToday();
 
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
@@ -295,29 +297,23 @@ describe('JournalLibraryPage', () => {
     });
   });
 
-  it('does not fall back to older entries when 回到今天 has no journal for today', async () => {
+  it('keeps the editor unopened when 回到今天 has no journal for today', async () => {
     readDirMock.mockResolvedValue({
       success: true,
       rootPath: 'C:\\Journals',
       data: treeWithoutToday,
     });
-    readFileMock.mockResolvedValue({
-      success: true,
-      content: 'yesterday body',
-    });
 
     render(<JournalLibraryPage />);
 
-    await waitFor(() => {
-      expect(readFileMock).toHaveBeenCalledTimes(1);
-    });
+    expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
+    await clickOpenToday();
 
     await waitFor(() => {
-      expect(readFileMock).toHaveBeenCalledTimes(1);
+      expect(readFileMock).not.toHaveBeenCalled();
     });
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('yesterday body');
+    expect(screen.queryByRole('textbox', { name: 'journal-editor' })).not.toBeInTheDocument();
   });
 
   it('shows an explicit prompt when today journal is missing', async () => {
@@ -326,17 +322,13 @@ describe('JournalLibraryPage', () => {
       rootPath: 'C:\\Journals',
       data: treeWithoutToday,
     });
-    readFileMock.mockResolvedValue({
-      success: true,
-      content: 'yesterday body',
-    });
 
     render(<JournalLibraryPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '回到今天' }));
+    await clickOpenToday();
 
     expect(await screen.findByText('今天还没有日记')).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('yesterday body');
+    expect(screen.queryByRole('textbox', { name: 'journal-editor' })).not.toBeInTheDocument();
   });
 
   it('navigates to DailySummary from the missing-today prompt', async () => {
@@ -344,10 +336,6 @@ describe('JournalLibraryPage', () => {
       success: true,
       rootPath: 'C:\\Journals',
       data: treeWithoutToday,
-    });
-    readFileMock.mockResolvedValue({
-      success: true,
-      content: 'yesterday body',
     });
 
     const onNavigate = vi.fn();
@@ -378,15 +366,10 @@ describe('JournalLibraryPage', () => {
         rootPath: 'C:\\Journals',
         data: treeData,
       });
-    readFileMock
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'yesterday body',
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        content: '# Today\n\nTemplate body',
-      });
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '# Today\n\nTemplate body',
+    });
     upsertEntryMock.mockResolvedValue({
       success: true,
       filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
@@ -413,7 +396,7 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('# Today\n\nTemplate body');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('# Today\n\nTemplate body');
   });
 
   it('creates a visible empty today journal when no template exists', async () => {
@@ -433,15 +416,10 @@ describe('JournalLibraryPage', () => {
         rootPath: 'C:\\Journals',
         data: treeData,
       });
-    readFileMock
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'yesterday body',
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        content: '',
-      });
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: '',
+    });
     upsertEntryMock.mockResolvedValue({
       success: true,
       filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
@@ -471,11 +449,16 @@ describe('JournalLibraryPage', () => {
     expect(screen.getByTestId('active-journal-path')).toHaveTextContent(
       'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
     );
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('');
   });
 
   it('refreshes the tree after clearing the active journal so removed files disappear from view', async () => {
     readDirMock
+      .mockResolvedValueOnce({
+        success: true,
+        rootPath: 'C:\\Journals',
+        data: treeData,
+      })
       .mockResolvedValueOnce({
         success: true,
         rootPath: 'C:\\Journals',
@@ -499,6 +482,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
+    await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' });
     fireEvent.change(editor, { target: { value: '' } });
 
@@ -512,15 +496,10 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
     });
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('yesterday body');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('yesterday body');
   });
 
   it('renders an entry back to notes and navigates there', async () => {
-    readFileMock.mockResolvedValue({
-      success: true,
-      content: 'today body',
-    });
-
     const onNavigate = vi.fn();
 
     render(<JournalLibraryPage onNavigate={onNavigate} />);
@@ -543,28 +522,18 @@ describe('JournalLibraryPage', () => {
         rootPath: 'C:\\Journals',
         data: treeData,
       });
-
-    readFileMock
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'yesterday body',
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'today body',
-      });
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: 'today body',
+    });
 
     render(<JournalLibraryPage />);
 
-    await waitFor(() => {
-      expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
-    });
-
-    fireEvent.click(await screen.findByRole('button', { name: /回到今天/ }));
+    await clickOpenToday();
 
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('today body');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('today body');
   });
 });

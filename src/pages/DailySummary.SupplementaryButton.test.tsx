@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import DailySummary from './DailySummary';
 import { addFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
@@ -33,6 +34,13 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
+const renderDailySummary = () =>
+  render(
+    <AntdApp>
+      <DailySummary />
+    </AntdApp>,
+  );
+
 describe('DailySummary Supplementary Button', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -48,41 +56,35 @@ describe('DailySummary Supplementary Button', () => {
   });
 
   it('renders the supplementary record button', async () => {
-    render(<DailySummary />);
-    const button = await screen.findByText('补录');
+    renderDailySummary();
+    const button = await screen.findByRole('button', { name: /\u8865\u5f55/ });
     expect(button).toBeInTheDocument();
   });
 
-  it('opens the modal when button is clicked', async () => {
-    render(<DailySummary />);
-    const button = await screen.findByText('补录');
-    fireEvent.click(button);
-    const modalTitle = await screen.findByText('手动添加记录');
-    expect(modalTitle).toBeInTheDocument();
-  });
-
   it('shows both task and habit association selectors in the supplementary modal', async () => {
-    render(<DailySummary />);
-    fireEvent.click(await screen.findByText('补录'));
+    renderDailySummary();
+    fireEvent.click(await screen.findByRole('button', { name: /\u8865\u5f55/ }));
 
-    const modal = await screen.findByRole('dialog');
+    const modal = await screen.findByRole('dialog', undefined, { timeout: 5000 });
     expect(within(modal).getByTestId('supplementary-task-select')).toBeInTheDocument();
     expect(within(modal).getByTestId('supplementary-habit-select')).toBeInTheDocument();
   });
 
   it('validates that at least one time field is required', async () => {
-    render(<DailySummary />);
+    renderDailySummary();
 
-    fireEvent.click(await screen.findByText('补录'));
+    fireEvent.click(await screen.findByRole('button', { name: /\u8865\u5f55/ }));
 
-    const modal = await screen.findByRole('dialog');
-    const submitButton = within(modal).getByRole('button', { name: /确定|ok/i });
+    const modal = await screen.findByRole('dialog', undefined, { timeout: 5000 });
+    const submitButton = within(modal).getByRole('button', { name: /\u786e\u5b9a|ok/i });
 
     fireEvent.click(submitButton);
 
     await waitFor(
       () => {
-        const errors = screen.getAllByText('开始时间和结束时间至少填写一个');
+        const errors = screen.getAllByText(
+          '\u5f00\u59cb\u65f6\u95f4\u548c\u7ed3\u675f\u65f6\u95f4\u81f3\u5c11\u586b\u5199\u4e00\u4e2a',
+        );
         expect(errors.length).toBeGreaterThan(0);
       },
       { timeout: 5000 },

@@ -51,7 +51,6 @@ model Device {
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  syncRecords  SyncRecord[] @relation("DeviceSyncRecords")
   syncCursors  SyncCursor[] @relation("DeviceSyncCursors")
 
   @@index([userId, registeredAt], map: "devices_user_id_registered_at_idx")
@@ -72,7 +71,6 @@ model SyncRecord {
   idempotencyKey String              @map("idempotency_key")
   createdAt      DateTime            @default(now()) @map("created_at")
   user           User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  device         Device              @relation("DeviceSyncRecords", fields: [userId, deviceId], references: [userId, id], onDelete: Cascade)
 
   @@unique([userId, idempotencyKey], map: "sync_records_user_id_idempotency_key_key")
   @@index([userId, updatedAt, recordId, idempotencyKey], map: "sync_records_user_id_updated_at_record_id_idempotency_key_idx")

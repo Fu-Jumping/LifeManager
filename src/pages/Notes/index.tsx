@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense } from 'react';
 import { Button, Dropdown, Form, Input, Modal, Spin, Tooltip, message } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
 import {
@@ -15,9 +16,7 @@ import {
   Search,
 } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
-import JournalLibraryWorkspace from '../JournalLibrary/JournalLibraryWorkspace';
 import { getNotesAPI } from '../../services/notes';
-import MdxEditorWrapper from './components/Editor/MdxEditorWrapper';
 import FileTree from './components/FileSidebar/FileTree';
 import NotesTopBar from './components/TopBar/NotesTopBar';
 import { useFileSystem } from './hooks/useFileSystem';
@@ -31,6 +30,9 @@ import {
   normalizeNoteFileName,
 } from './utils/path';
 import './notes.css';
+
+const JournalLibraryWorkspace = React.lazy(() => import('../JournalLibrary/JournalLibraryWorkspace'));
+const MdxEditorWrapper = React.lazy(() => import('./components/Editor/MdxEditorWrapper'));
 
 const SIDEBAR_WIDTH_KEY = 'notesSidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'notesSidebarCollapsed';
@@ -55,6 +57,22 @@ type RenameTarget = {
   name: string;
   type: 'file' | 'directory';
 };
+
+const notesEditorLoadingFallback = (
+  <div className="notes-empty">
+    <div className="notes-empty-card">
+      <Spin />
+      <div className="notes-empty-title">正在加载编辑器</div>
+      <div className="notes-empty-copy">首次打开笔记编辑器时会按需加载相关依赖。</div>
+    </div>
+  </div>
+);
+
+const journalWorkspaceLoadingFallback = (
+  <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
+    <Spin size="large" />
+  </div>
+);
 
 const stripMarkdownExtension = (name: string): string => {
   return name.replace(/\.md$/i, '');
@@ -814,29 +832,31 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
         <div className="notes-editor">
           {activeFile ? (
-            <MdxEditorWrapper
-              key={activeFile}
-              markdown={draftContent}
-              fileName={activeFile}
-              relativePath={activeRelativePath}
-              onChange={(markdown) => {
-                updateDraft(activeFile, markdown);
-              }}
-              onRename={async (newName) => {
-                const target: RenameTarget = {
-                  path: activeFile,
-                  type: 'file',
-                  name: stripMarkdownExtension(getBasename(activeFile)),
-                };
-                const nextPath = buildRenamedPath(target, newName);
-                if (nextPath === activeFile) {
-                  return true;
-                }
-                return renameNode(activeFile, nextPath);
-              }}
-              saveState={saveState}
-              isSaving={saveState === 'saving'}
-            />
+            <Suspense fallback={notesEditorLoadingFallback}>
+              <MdxEditorWrapper
+                key={activeFile}
+                markdown={draftContent}
+                fileName={activeFile}
+                relativePath={activeRelativePath}
+                onChange={(markdown) => {
+                  updateDraft(activeFile, markdown);
+                }}
+                onRename={async (newName) => {
+                  const target: RenameTarget = {
+                    path: activeFile,
+                    type: 'file',
+                    name: stripMarkdownExtension(getBasename(activeFile)),
+                  };
+                  const nextPath = buildRenamedPath(target, newName);
+                  if (nextPath === activeFile) {
+                    return true;
+                  }
+                  return renameNode(activeFile, nextPath);
+                }}
+                saveState={saveState}
+                isSaving={saveState === 'saving'}
+              />
+            </Suspense>
           ) : (
             <div className="notes-empty" onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
               <div className="notes-empty-card">
@@ -946,7 +966,11 @@ const NotesPage: React.FC<NotesPageProps> = ({
   };
 
   if (currentLibraryMode === 'journals') {
-    return <JournalLibraryWorkspace onNavigate={handleLibraryNavigate} />;
+    return (
+      <Suspense fallback={journalWorkspaceLoadingFallback}>
+        <JournalLibraryWorkspace onNavigate={handleLibraryNavigate} />
+      </Suspense>
+    );
   }
 
   return <NotesWorkspace onNavigate={handleLibraryNavigate} />;

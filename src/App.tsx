@@ -1,6 +1,6 @@
 // src/App.tsx
-import React, { useEffect, useRef, useState } from 'react';
-import { Layout, Avatar, Typography, Space, App as AntdApp, Tooltip } from 'antd';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { Layout, Avatar, Typography, Space, App as AntdApp, Spin, Tooltip } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -15,29 +15,32 @@ import {
   BookOutlined,
   ProfileOutlined,
 } from '@ant-design/icons';
-import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import DailySummary from './pages/DailySummary';
-import TaskManager from './pages/TaskManager';
-import FocusTimer from './pages/FocusTimer';
-import Statistics from './pages/Statistics';
-import HabitTracker from './pages/HabitTracker';
-import CountdownTimer from './pages/CountdownTimer';
-import CalendarPage from './pages/Calendar';
-import DietRecordPage from './pages/DietRecord';
-import NotesPage from './pages/Notes';
-import { useTheme } from './context/ThemeContext';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
-import { checkRecurringTasks } from './services/taskScheduler';
 import appIconUrl from './assets/logo.ico';
-import SplashScreen from './components/SplashScreen';
-import UserOptionsModal from './components/UserOptionsModal';
-import UpdateNotification from './components/UpdateNotification';
 import TitlebarDate from './components/TitlebarDate';
-import { getDB, DB_UPDATED_EVENT } from './services/db';
+import SidebarMenuStatic from './components/SidebarMenuStatic';
+import { DB_UPDATED_EVENT } from './services/dbEvents';
+import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
-import { DEFAULT_AVATAR } from './utils/constants';
+import { DEFAULT_AVATAR } from './constants/assets';
 import { resolveAppAssetUrl } from './utils/urlUtils';
+import type { SidebarDragResult } from './components/sidebarMenuTypes';
+
+const DailySummary = React.lazy(() => import('./pages/DailySummary'));
+const TaskManager = React.lazy(() => import('./pages/TaskManager'));
+const FocusTimer = React.lazy(() => import('./pages/FocusTimer'));
+const Statistics = React.lazy(() => import('./pages/Statistics'));
+const HabitTracker = React.lazy(() => import('./pages/HabitTracker'));
+const CountdownTimer = React.lazy(() => import('./pages/CountdownTimer'));
+const CalendarPage = React.lazy(() => import('./pages/Calendar'));
+const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
+const NotesPage = React.lazy(() => import('./pages/Notes'));
+const JournalLibraryPage = React.lazy(() => import('./pages/JournalLibrary'));
+const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
+const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
+const UpdateNotification = React.lazy(() => import('./components/UpdateNotification'));
+const SidebarMenuDnd = React.lazy(() => import('./components/SidebarMenuDnd'));
 
 const { Header, Content, Sider } = Layout;
 const { Title } = Typography;
@@ -73,7 +76,7 @@ const initialItems: MenuItem[] = [
     key: '10',
     icon: <ProfileOutlined />,
     label: '日记库',
-    component: <NotesPage libraryMode="journals" />,
+    component: <JournalLibraryPage />,
   },
   {
     key: '8',
@@ -181,6 +184,12 @@ const sidebarItems: MenuItem[] = initialItems
   .filter((item) => item.key !== '10')
   .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
 
+const pageLoadingFallback = (
+  <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
+    <Spin size="large" />
+  </div>
+);
+
 const AppInner: React.FC = () => {
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(() => {
@@ -212,6 +221,7 @@ const AppInner: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userSettings, setUserSettings] = useState<AppSettings | null>(null);
+  const [sidebarMenuInteractive, setSidebarMenuInteractive] = useState(false);
 
   const { message: messageApi } = AntdApp.useApp();
 
@@ -221,13 +231,11 @@ const AppInner: React.FC = () => {
   useEffect(() => {
     // Initial fetch of settings
     const fetchSettings = async () => {
-        const db = await getDB();
-        if (db.settings) {
-            setUserSettings(db.settings);
-            // Check splash setting - if disabled, force close immediately
-            if (db.settings.interface?.showSplashScreen === false) {
-                setShowSplash(false);
-            }
+        const settings = await readSettingsSnapshot();
+        setUserSettings(settings);
+        // Check splash setting - if disabled, force close immediately
+        if (settings.interface?.showSplashScreen === false) {
+            setShowSplash(false);
         }
     };
     fetchSettings();
@@ -248,6 +256,16 @@ const AppInner: React.FC = () => {
     const vol = userSettings?.focus?.sounds?.volume ?? 50;
     sfxVolumeRef.current = Math.max(0, Math.min(1, vol / 100));
   }, [userSettings]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSidebarMenuInteractive(true);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -291,9 +309,17 @@ const AppInner: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void checkRecurringTasks().catch((e) => {
-      console.error('checkRecurringTasks failed', e);
-    });
+    const timer = window.setTimeout(() => {
+      void import('./services/taskScheduler')
+        .then(({ checkRecurringTasks }) => checkRecurringTasks())
+        .catch((e) => {
+          console.error('checkRecurringTasks failed', e);
+        });
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -403,7 +429,7 @@ const AppInner: React.FC = () => {
     window.electronAPI?.close();
   };
 
-  const onDragEnd = (result: DropResult) => {
+  const onDragEnd = (result: SidebarDragResult) => {
     if (!result.destination) return;
 
     const items = Array.from(menuItems);
@@ -432,6 +458,10 @@ const AppInner: React.FC = () => {
     if (currentKey === '1') return <DailySummary onNavigate={handleNavigate} />;
     if (currentKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
     if (currentKey === '9') {
+      if (notesEntryMode === 'journals') {
+        return <JournalLibraryPage onNavigate={handleNavigate} />;
+      }
+
       return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;
     }
     const component = menuItems.find(i => i.key === currentKey)?.component;
@@ -441,6 +471,14 @@ const AppInner: React.FC = () => {
   const currentItem = menuItems.find(i => i.key === currentKey);
   const currentTitle = currentItem?.label || 'LifeManager';
   const showFocus = currentKey === '3' || isFocusFullscreen;
+  const sidebarMenuFallback = (
+    <SidebarMenuStatic
+      items={menuItems}
+      currentKey={currentKey}
+      collapsed={collapsed}
+      onNavigate={handleNavigate}
+    />
+  );
 
   // Window control button styles
   const controlButtonStyle: React.CSSProperties = {
@@ -465,9 +503,17 @@ const AppInner: React.FC = () => {
 
   return (
       <>
-        {showSplash && <SplashScreen onFinish={handleSplashFinish} />}
+        {showSplash ? (
+          <Suspense fallback={null}>
+            <SplashScreen onFinish={handleSplashFinish} />
+          </Suspense>
+        ) : null}
+        {sidebarMenuInteractive ? (
+          <Suspense fallback={null}>
+            <UpdateNotification />
+          </Suspense>
+        ) : null}
         <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden' }}>
-        <UpdateNotification />
           <Sider
             collapsible
             collapsed={collapsed}
@@ -520,78 +566,17 @@ const AppInner: React.FC = () => {
             
             {/* Menu Area - Flex Grow to take available space */}
             <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
-              <DragDropContext onDragEnd={onDragEnd}>
-                <Droppable droppableId="sidebar-menu">
-                  {(provided) => (
-                    <div
-                      {...provided.droppableProps}
-                      ref={provided.innerRef}
-                      style={{ padding: '0 8px' }}
-                    >
-                      {menuItems.map((item, index) => (
-                        <Draggable key={item.key} draggableId={item.key} index={index}>
-                          {(provided, snapshot) => (
-                            <Tooltip 
-                                title={collapsed ? item.label : ''} 
-                                placement="right" 
-                                trigger={collapsed ? ['hover'] : []}
-                                mouseEnterDelay={0.1}
-                            >
-                                <div
-                                  ref={provided.innerRef}
-                                  {...provided.draggableProps}
-                                  {...provided.dragHandleProps}
-                                  onClick={() => handleNavigate(item.key)}
-                                  className={`sidebar-item ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
-                                  style={{
-                                    ...provided.draggableProps.style,
-                                    userSelect: 'none',
-                                    padding: '12px 16px',
-                                    margin: '4px 0',
-                                    borderRadius: 8,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: collapsed ? 'center' : 'flex-start',
-                                    gap: 12,
-                                  }}
-                                >
-                                    <span style={{ 
-                                      fontSize: 18, 
-                                      display: 'flex', 
-                                      alignItems: 'center', 
-                                      justifyContent: 'center',
-                                      width: 24, 
-                                      height: 24,
-                                      flexShrink: 0 
-                                    }}>
-                                      {item.icon}
-                                    </span>
-                                    {!collapsed && (
-                                      <span style={{ 
-                                        fontSize: 14, 
-                                        fontWeight: 500,
-                                        flex: 1,
-                                        overflow: 'hidden',
-                                        whiteSpace: 'nowrap',
-                                        textOverflow: 'ellipsis'
-                                      }}>
-                                        {item.label}
-                                      </span>
-                                    )}
-                                    {!collapsed && snapshot.isDragging && (
-                                      <HolderOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />
-                                    )}
-                                </div>
-                            </Tooltip>
-                          )}
-                        </Draggable>
-                      ))}
-                      {provided.placeholder}
-                    </div>
-                  )}
-                </Droppable>
-              </DragDropContext>
+              {sidebarMenuInteractive ? (
+                <Suspense fallback={sidebarMenuFallback}>
+                  <SidebarMenuDnd
+                    items={menuItems}
+                    currentKey={currentKey}
+                    collapsed={collapsed}
+                    onNavigate={handleNavigate}
+                    onDragEnd={onDragEnd}
+                  />
+                </Suspense>
+              ) : sidebarMenuFallback}
             </div>
 
             {/* User Profile Area - Fixed at bottom */}
@@ -733,14 +718,24 @@ const AppInner: React.FC = () => {
                 minHeight: 0
             }}>
                 <div style={{ display: showFocus ? 'block' : 'none', height: '100%' }}>
-                  <FocusTimer onFullscreenChange={setIsFocusFullscreen} />
+                  <Suspense fallback={pageLoadingFallback}>
+                    <FocusTimer onFullscreenChange={setIsFocusFullscreen} />
+                  </Suspense>
                 </div>
-                {!showFocus && <div style={{ height: '100%' }}>{renderContent()}</div>}
+                {!showFocus && (
+                  <div style={{ height: '100%' }}>
+                    <Suspense fallback={pageLoadingFallback}>
+                      {renderContent()}
+                    </Suspense>
+                  </div>
+                )}
             </div>
           </Content>
         </Layout>
       </Layout>
-      <UserOptionsModal visible={isUserOptionsVisible} onClose={() => setIsUserOptionsVisible(false)} />
+      <Suspense fallback={null}>
+        <UserOptionsModal visible={isUserOptionsVisible} onClose={() => setIsUserOptionsVisible(false)} />
+      </Suspense>
       </>
   );
 };

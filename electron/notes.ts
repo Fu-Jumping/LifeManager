@@ -1,10 +1,16 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import * as electron from 'electron';
+import type {
+  BrowserWindow as ElectronBrowserWindow,
+  WebContents as ElectronWebContents,
+} from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
 import { fileURLToPath } from 'node:url';
 
-const store = new Store();
+const { app, BrowserWindow, dialog, ipcMain, shell } = electron;
+
+const store = new Store({ projectName: 'lifemanager' });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export interface FileNode {
@@ -279,7 +285,7 @@ export const assertValidMoveTarget = async (sourcePath: string, targetPath: stri
   }
 };
 
-const loadNotesExportWindow = async (exportWindow: BrowserWindow, noteFilePath: string) => {
+const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFilePath: string) => {
   if (process.env.VITE_DEV_SERVER_URL) {
     const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
     exportUrl.search = new URLSearchParams({
@@ -298,7 +304,7 @@ const loadNotesExportWindow = async (exportWindow: BrowserWindow, noteFilePath: 
   });
 };
 
-const createNotesExportWindow = (sourceWindow?: BrowserWindow | null) => {
+const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) => {
   return new BrowserWindow({
     width: 900,
     height: 1200,
@@ -316,9 +322,9 @@ const createNotesExportWindow = (sourceWindow?: BrowserWindow | null) => {
   });
 };
 
-export const waitForExportViewReady = (exportWindow: BrowserWindow, timeoutMs = 5000) => {
+export const waitForExportViewReady = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
   return new Promise<void>((resolve, reject) => {
-    const listener = (event: { sender: Electron.WebContents }) => {
+    const listener = (event: { sender: ElectronWebContents }) => {
       if (event.sender !== exportWindow.webContents) return;
       clearTimeout(timeout);
       ipcMain.removeListener('notes:export-view-ready', listener);
@@ -339,7 +345,7 @@ export const exportNoteToPdf = async ({
   noteFilePath,
   outputPath,
 }: {
-  sourceWindow?: BrowserWindow | null;
+  sourceWindow?: ElectronBrowserWindow | null;
   noteFilePath: string;
   outputPath: string;
 }) => {

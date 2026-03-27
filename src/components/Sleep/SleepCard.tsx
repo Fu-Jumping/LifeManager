@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Card, Button, Typography, Space, Tag, Tooltip } from 'antd';
 import { MoonOutlined, EditOutlined, BulbOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SleepRecord } from '../../types';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './constants';
-import SleepRecordModal from './SleepRecordModal';
+const SleepRecordModal = lazy(() => import('./SleepRecordModal'));
 
 const { Text, Title } = Typography;
+const dialogFallback = null;
 
 interface SleepCardProps {
   currentDate: string; // YYYY-MM-DD
@@ -58,6 +59,26 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
     padding: '16px 24px',
   } satisfies React.CSSProperties;
 
+  const renderSleepRecordModal = () => {
+    if (!isModalVisible) {
+      return null;
+    }
+
+    return (
+      <Suspense fallback={dialogFallback}>
+        <SleepRecordModal
+          visible={isModalVisible}
+          onCancel={() => setIsModalVisible(false)}
+          onSuccess={() => {
+            setIsModalVisible(false);
+            onDataChange();
+          }}
+          currentDate={currentDate}
+        />
+      </Suspense>
+    );
+  };
+
   if (!record) {
     return (
       <>
@@ -74,15 +95,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
             </Button>
           </div>
         </Card>
-        <SleepRecordModal
-          visible={isModalVisible}
-          onCancel={() => setIsModalVisible(false)}
-          onSuccess={() => {
-            setIsModalVisible(false);
-            onDataChange();
-          }}
-          currentDate={currentDate}
-        />
+        {renderSleepRecordModal()}
       </>
     );
   }
@@ -143,15 +156,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
         )}
       </Card>
 
-      <SleepRecordModal
-        visible={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        onSuccess={() => {
-          setIsModalVisible(false);
-          onDataChange();
-        }}
-        currentDate={currentDate}
-      />
+      {renderSleepRecordModal()}
     </>
   );
 };

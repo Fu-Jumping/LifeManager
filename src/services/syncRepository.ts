@@ -1,6 +1,7 @@
 import {
   DEFAULT_USER_SETTINGS,
   USER_SETTINGS_PATHS,
+  isSamePathValue,
   mergeSettings,
 } from '../shared/settings';
 import { appRepository, type AppRepository } from '../repositories/appRepository';
@@ -12,12 +13,15 @@ import type {
   Habit,
   HabitRecord,
   Task,
+  UserSettingsPathOperation,
   UserSettingsPath,
+  UserSettingsPathOperations,
   UserSettingsPathUpdatedAt,
 } from '../types';
 import {
   buildSyncIdempotencyKey,
   buildSyncPullEchoKey,
+  compareSyncCursorPosition,
   type OutboxItem,
   type SyncCursor,
   type SyncPullEchoState,
@@ -81,37 +85,15 @@ const isAfterCursor = (
   recordId: string,
   idempotencyKey: string,
   cursor: SyncCursor | null,
-): boolean => {
-  if (!cursor?.updatedAfter) {
-    return true;
-  }
-
-  if (updatedAt > cursor.updatedAfter) {
-    return true;
-  }
-
-  if (updatedAt < cursor.updatedAfter) {
-    return false;
-  }
-
-  if (!cursor.lastSeenId) {
-    return true;
-  }
-
-  if (recordId > cursor.lastSeenId) {
-    return true;
-  }
-
-  if (recordId < cursor.lastSeenId) {
-    return false;
-  }
-
-  if (!cursor.lastSeenIdempotencyKey) {
-    return true;
-  }
-
-  return idempotencyKey > cursor.lastSeenIdempotencyKey;
-};
+): boolean =>
+  compareSyncCursorPosition(
+    {
+      updatedAfter: updatedAt,
+      lastSeenId: recordId,
+      lastSeenIdempotencyKey: idempotencyKey,
+    },
+    cursor,
+  ) > 0;
 
 const matchesPullEcho = (
   envelope: SyncRecordEnvelope,
@@ -433,15 +415,27 @@ const serializeSettings = (
       return [];
     }
 
+    const operation: UserSettingsPathOperation =
+      settings.syncMetadata?.userSettingsPathOperations?.[path] ??
+      (isSamePathValue(
+        getSettingsPathValue(settings, path),
+        getDefaultSettingsPathValue(path),
+      )
+        ? 'delete'
+        : 'upsert');
+
     return [
       toEnvelope(
         'userSettings',
         path,
-        {
-          value: getSettingsPathValue(settings, path),
-        },
+        operation === 'delete'
+          ? null
+          : {
+              value: getSettingsPathValue(settings, path),
+            },
         updatedAt,
         deviceId,
+        operation === 'delete' ? updatedAt : null,
       ),
     ];
   });
@@ -579,6 +573,8 @@ const applyUserSettingsEnvelope = (
 
   const currentUpdatedAt =
     settings.syncMetadata?.userSettingsPathUpdatedAt?.[envelope.recordId] ?? null;
+  const currentOperation =
+    settings.syncMetadata?.userSettingsPathOperations?.[envelope.recordId] ?? null;
   if (
     !shouldApplyIncomingRecord(
       currentUpdatedAt,
@@ -589,19 +585,37 @@ const applyUserSettingsEnvelope = (
     return { settings, applied: false };
   }
 
+  if (envelope.operation !== 'delete' && !envelope.payload) {
+    return { settings, applied: false };
+  }
+
+  const currentValue = getSettingsPathValue(settings, envelope.recordId);
   const nextSettings = mergeSettings(cloneSnapshot(settings));
   const nextValue =
     envelope.operation === 'delete'
       ? getDefaultSettingsPathValue(envelope.recordId)
       : envelope.payload?.value;
 
+  if (
+    currentUpdatedAt === envelope.updatedAt &&
+    currentOperation === envelope.operation &&
+    isSamePathValue(currentValue, nextValue)
+  ) {
+    return { settings, applied: false };
+  }
+
   setSettingsPathValue(nextSettings, envelope.recordId, nextValue);
   const nextPathUpdatedAt: UserSettingsPathUpdatedAt = {
     ...nextSettings.syncMetadata!.userSettingsPathUpdatedAt,
     [envelope.recordId]: envelope.updatedAt,
   };
+  const nextPathOperations: UserSettingsPathOperations = {
+    ...nextSettings.syncMetadata!.userSettingsPathOperations,
+    [envelope.recordId]: envelope.operation,
+  };
   nextSettings.syncMetadata = {
     userSettingsPathUpdatedAt: nextPathUpdatedAt,
+    userSettingsPathOperations: nextPathOperations,
   };
 
   return {

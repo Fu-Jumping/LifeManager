@@ -1,11 +1,36 @@
-import { App } from 'antd';
-import { render, screen, waitFor } from '@testing-library/react';
-import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import Statistics from './index';
+import { App } from "antd";
+import { render, screen, waitFor } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import Statistics from "./index";
 
-vi.mock('html2canvas', () => ({
-  default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
+vi.mock("html2canvas", () => ({
+  default: vi.fn(() =>
+    Promise.resolve({ toDataURL: () => "data:image/png;base64,mock" }),
+  ),
+}));
+
+vi.mock("recharts", () => ({
+  ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
+  PieChart: ({ children }: any) => <svg>{children}</svg>,
+  Pie: ({ children }: any) => <g>{children}</g>,
+  Cell: () => <g />,
+  Tooltip: () => null,
+  Legend: () => null,
+  LineChart: ({ children }: any) => <svg>{children}</svg>,
+  Line: () => <g />,
+  XAxis: () => <g />,
+  YAxis: () => <g />,
+  CartesianGrid: () => <g />,
+  BarChart: ({ children }: any) => <svg>{children}</svg>,
+  Bar: () => <g />,
+  ReferenceLine: () => <g />,
+  AreaChart: ({ children }: any) => <svg>{children}</svg>,
+  Area: () => <g />,
+  ComposedChart: ({ children }: any) => <svg>{children}</svg>,
+  ScatterChart: ({ children }: any) => <svg>{children}</svg>,
+  Scatter: () => <g />,
+  ZAxis: () => <g />,
 }));
 
 if (!(globalThis as any).ResizeObserver) {
@@ -16,7 +41,7 @@ if (!(globalThis as any).ResizeObserver) {
   };
 }
 
-Object.defineProperty(window, 'matchMedia', {
+Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: vi.fn().mockImplementation((query) => ({
     matches: false,
@@ -30,7 +55,7 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-describe('Statistics dailyStats fallback', () => {
+describe("Statistics dailyStats fallback", () => {
   beforeEach(() => {
     const db: any = {
       tasks: [],
@@ -38,12 +63,12 @@ describe('Statistics dailyStats fallback', () => {
       habitRecords: [],
       focusLogs: [
         {
-          id: 'focus-1',
-          date: '2026-03-23',
-          startTime: '09:00',
-          endTime: '09:30',
+          id: "focus-1",
+          date: "2026-03-23",
+          startTime: "09:00",
+          endTime: "09:30",
           duration: 30,
-          tag: '专注',
+          tag: "专注",
         },
       ],
       progressRecords: [],
@@ -77,7 +102,7 @@ describe('Statistics dailyStats fallback', () => {
     };
   });
 
-  it('uses rebuilt dailyStats for display fallback without persisting them from the page', async () => {
+  it("uses rebuilt dailyStats for display fallback without persisting them from the page", async () => {
     render(
       <App>
         <Statistics />
@@ -85,9 +110,12 @@ describe('Statistics dailyStats fallback', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByText('专注与习惯').length).toBeGreaterThan(0);
+      expect(screen.getAllByText("专注与习惯").length).toBeGreaterThan(0);
     });
 
-    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalledWith('dailyStats', expect.anything());
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalledWith(
+      "dailyStats",
+      expect.anything(),
+    );
   });
 });

@@ -19,7 +19,6 @@ import {
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { formatDuration } from '../utils/timeUtils';
 import { fromMinutes } from '../utils/progressTime';
-import LegendPieChart from './LegendPieChart';
 import type { ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';

@@ -1,5 +1,6 @@
 // electron/main.ts
-import { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } from 'electron';
+import * as electron from 'electron';
+import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -30,7 +31,9 @@ import { saveImageToDefaultPath, writeBase64ImageFile } from './saveImage';
 import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
 import { createTrayManager, type CloseAction } from './trayManager';
 
-const store = new Store();
+const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } = electron;
+
+const store = new Store({ projectName: 'lifemanager' });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 if (UPDATES_ENABLED) {
@@ -39,7 +42,7 @@ if (UPDATES_ENABLED) {
 }
 
 let windowIpcRegistered = false;
-let mainWindow: BrowserWindow | null = null;
+let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();

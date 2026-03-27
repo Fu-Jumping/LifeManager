@@ -32,4 +32,14 @@ describe('loadEnvironment', () => {
       } as NodeJS.ProcessEnv),
     ).toThrow('PORT must be an integer between 1 and 65535');
   });
+
+  it('rejects partially configured managed auth settings before the app boots', () => {
+    expect(() =>
+      loadEnvironment({
+        AUTH_ISSUER: 'https://auth.example.com/',
+      } as NodeJS.ProcessEnv),
+    ).toThrow(
+      'AUTH_ISSUER, AUTH_AUDIENCE, and AUTH_JWKS_URL must either all be set or all be unset',
+    );
+  });
 });

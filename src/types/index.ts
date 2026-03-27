@@ -382,13 +382,20 @@ export type UserSettingsPath =
   | 'diet.dailyWaterGoal';
 
 export type UserSettingsPathUpdatedAt = Record<UserSettingsPath, string | null>;
+export type UserSettingsPathOperation = 'upsert' | 'delete';
+export type UserSettingsPathOperations = Record<
+  UserSettingsPath,
+  UserSettingsPathOperation | null
+>;
 
 export interface UserSettingsSyncMetadata {
   userSettingsPathUpdatedAt: UserSettingsPathUpdatedAt;
+  userSettingsPathOperations: UserSettingsPathOperations;
 }
 
 export interface UserSettingsSyncMetadataPatch {
   userSettingsPathUpdatedAt?: Partial<UserSettingsPathUpdatedAt>;
+  userSettingsPathOperations?: Partial<UserSettingsPathOperations>;
 }
 
 export type AppSettingsPatch = {

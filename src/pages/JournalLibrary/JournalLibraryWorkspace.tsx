@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Space, Spin, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FileSearch, FileText, FolderOpen, LoaderCircle } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
-import MdxEditorWrapper from '../Notes/components/Editor/MdxEditorWrapper';
 import FileTree from '../Notes/components/FileSidebar/FileTree';
 import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
 import { getBasename, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
@@ -11,6 +10,17 @@ import { useJournalLibrary } from './hooks/useJournalLibrary';
 import '../Notes/notes.css';
 
 const SEARCH_DEBOUNCE_MS = 200;
+const MdxEditorWrapper = React.lazy(() => import('../Notes/components/Editor/MdxEditorWrapper'));
+
+const journalEditorLoadingFallback = (
+  <div className="notes-empty">
+    <div className="notes-empty-card">
+      <Spin />
+      <div className="notes-empty-title">正在加载日记编辑器</div>
+      <div className="notes-empty-copy">首次打开日记时会按需加载编辑器依赖。</div>
+    </div>
+  </div>
+);
 
 const getRelativePath = (fullPath: string | null, rootPath: string): string | null => {
   if (!fullPath || !rootPath) return null;
@@ -366,17 +376,19 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
         <div className="notes-editor">
           {activeFile ? (
-            <MdxEditorWrapper
-              key={activeFile}
-              markdown={fileContent}
-              fileName={activeFile}
-              relativePath={activeRelativePath}
-              onChange={(markdown) => {
-                updateDraft(activeFile, markdown);
-              }}
-              saveState={saveState}
-              titleEditable={false}
-            />
+            <Suspense fallback={journalEditorLoadingFallback}>
+              <MdxEditorWrapper
+                key={activeFile}
+                markdown={fileContent}
+                fileName={activeFile}
+                relativePath={activeRelativePath}
+                onChange={(markdown) => {
+                  updateDraft(activeFile, markdown);
+                }}
+                saveState={saveState}
+                titleEditable={false}
+              />
+            </Suspense>
           ) : (
             <div className="notes-empty">
               <div className="notes-empty-card">
@@ -385,7 +397,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 <div className="notes-empty-copy">
                   {rootPath ? `当前根目录 · ${rootPath}` : '当前还没有可用的日记目录'}
                 </div>
-                <Button onClick={() => void loadTree()}>重新加载</Button>
+                <div className="notes-empty-actions">
+                  <Button type="primary" onClick={() => void handleOpenToday()}>
+                    回到今天
+                  </Button>
+                  <Button onClick={() => void loadTree()}>重新加载</Button>
+                </div>
               </div>
             </div>
           )}

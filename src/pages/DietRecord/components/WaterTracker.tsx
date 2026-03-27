@@ -209,14 +209,19 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     />
                 </Col>
                 <Col span={8}>
-                    <InputNumber
-                        min={500}
-                        max={5000}
-                        step={100}
-                        value={targetGoal}
-                        onChange={(val) => val && setTargetGoal(val)}
-                        addonAfter="ml"
-                    />
+                    <Space.Compact style={{ width: '100%' }}>
+                        <InputNumber
+                            min={500}
+                            max={5000}
+                            step={100}
+                            value={targetGoal}
+                            onChange={(val) => val && setTargetGoal(val)}
+                            style={{ width: '100%' }}
+                        />
+                        <Button disabled style={{ pointerEvents: 'none' }}>
+                            ml
+                        </Button>
+                    </Space.Compact>
                 </Col>
             </Row>
             <div style={{ marginTop: 24, color: token.colorTextSecondary, fontSize: 13 }}>

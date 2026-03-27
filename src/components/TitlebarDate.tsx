@@ -1,7 +1,7 @@
 import React from 'react';
 import { Space } from 'antd';
 import type { AppSettings } from '../types';
-import { formatDate } from '../utils/timeUtils';
+import { formatDate } from '../utils/dateFormatting';
 
 type TitlebarDateProps = {
   userSettings?: AppSettings;
@@ -24,4 +24,3 @@ const TitlebarDate: React.FC<TitlebarDateProps> = ({ userSettings }) => {
 };
 
 export default TitlebarDate;
-

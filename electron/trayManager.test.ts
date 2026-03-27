@@ -11,17 +11,24 @@ const trayMock = {
 const buildMenuMock = vi.fn((template: unknown) => template);
 const trayCtorMock = vi.fn();
 
-vi.mock('electron', () => ({
-  Menu: {
-    buildFromTemplate: buildMenuMock,
-  },
-  Tray: class MockTray {
-    constructor (iconPath: string) {
-      trayCtorMock(iconPath);
-      return trayMock;
-    }
-  },
-}));
+vi.mock('electron', () => {
+  const electronMock = {
+    Menu: {
+      buildFromTemplate: buildMenuMock,
+    },
+    Tray: class MockTray {
+      constructor (iconPath: string) {
+        trayCtorMock(iconPath);
+        return trayMock;
+      }
+    },
+  };
+
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
 
 describe('tray manager close behavior', () => {
   beforeEach(() => {

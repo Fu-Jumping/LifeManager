@@ -1,27 +1,22 @@
 ﻿import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Slider, Popover, Tabs, Switch, Progress, Modal, Popconfirm } from 'antd';
+import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Popover, Tabs, Progress, Modal } from 'antd';
 import { 
     PlayCircleFilled, PauseCircleFilled, StopFilled, FullscreenOutlined, FullscreenExitOutlined, 
     PlusCircleOutlined, ClockCircleOutlined, CheckCircleOutlined, InfoCircleOutlined,
-    MenuFoldOutlined, MenuUnfoldOutlined, PictureOutlined, SoundOutlined, RetweetOutlined,
-    SettingOutlined, FireOutlined, UploadOutlined, SwapOutlined, FieldTimeOutlined, StepForwardOutlined, DeleteOutlined, FolderOpenOutlined
+    MenuFoldOutlined, MenuUnfoldOutlined, PictureOutlined, SoundOutlined,
+    SettingOutlined, FireOutlined, FieldTimeOutlined, StepForwardOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { updateDeviceSettings } from '../commands/settings';
 import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
-import SupplementaryFocusModal from '../components/SupplementaryFocusModal';
 import FocusQuote from '../components/FocusQuote';
-import TaskEditModal from '../components/TaskEditModal';
-import TaskInfoModal from '../components/TaskInfoModal';
-import ProgressTaskInfoModal from '../components/ProgressTaskInfoModal';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { addFocusSession } from '../commands/focus';
 import { upsertHabitRecord } from '../commands/habits';
 import { saveTask } from '../commands/tasks';
-import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { computeFocusTimerState } from '../utils/focusTimer';
 import {
   filePathToLifeManagerFileUrl,
@@ -32,13 +27,19 @@ import {
 import { fromMinutes, toMinutes } from '../utils/progressTime';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
-import LocalMediaThumbnail from '../components/media/LocalMediaThumbnail';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
 
-import MarkdownEditor from '../components/MarkdownEditor';
-
+const { Suspense, lazy } = React;
+const SupplementaryFocusModal = lazy(() => import('../components/SupplementaryFocusModal'));
+const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
+const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
+const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
+const FocusTimerBackgroundPanel = lazy(() => import('./focus-timer/FocusTimerBackgroundPanel'));
+const FocusTimerAudioPanel = lazy(() => import('./focus-timer/FocusTimerAudioPanel'));
+const FocusTimerDisplayPanel = lazy(() => import('./focus-timer/FocusTimerDisplayPanel'));
 const { Title, Text } = Typography;
 const { Option } = Select;
+const dialogFallback = null;
 
 interface FocusTimerProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
@@ -60,173 +61,6 @@ interface NoiseItem {
 
 type AudioMode = 'sequence' | 'random' | 'single';
 type BgMode = 'static' | 'random_timer';
-
-type BackgroundGridProps = {
-  backgrounds: BackgroundItem[];
-  currentBg: string | null;
-  onSelect: (bgId: string) => void;
-  onRemove: (bgId: string) => void;
-  makeThumbUrl: (src: string, size?: number) => string;
-};
-
-type BackgroundGridItemProps = {
-  background: BackgroundItem;
-  isSelected: boolean;
-  onSelect: (bgId: string) => void;
-  onRemove: (bgId: string) => void;
-};
-
-const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ background, isSelected, onSelect, onRemove }) => {
-  const itemHeight = 48;
-
-  return (
-    <div
-      title={background.name}
-      onClick={() => onSelect(background.id)}
-      style={{
-        height: itemHeight,
-        borderRadius: 4,
-        background: 'var(--color-bg-subtle)',
-        cursor: 'pointer',
-        border: isSelected ? '2px solid #10b981' : '1px solid var(--color-border)',
-        opacity: isSelected ? 1 : 0.7,
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      <LocalMediaThumbnail
-        source={background.path}
-        alt={background.name}
-        width="100%"
-        height="100%"
-        size={128}
-        testId={`background-thumb-${background.id}`}
-      />
-      {background.isCustom && (
-        <Popconfirm
-          title="Remove Background?"
-          description="Only remove it from the library."
-          okText="Remove"
-          cancelText="Cancel"
-          okType="danger"
-          onConfirm={(e) => {
-            e?.stopPropagation();
-            onRemove(background.id);
-          }}
-          onCancel={(e) => e?.stopPropagation()}
-        >
-          <Button
-            type="text"
-            size="small"
-            icon={<DeleteOutlined />}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'absolute',
-              top: 0,
-              right: 0,
-              padding: 0,
-              width: 22,
-              height: 22,
-              color: '#fff',
-              background: 'rgba(0,0,0,0.35)',
-            }}
-          />
-        </Popconfirm>
-      )}
-      {isSelected && <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />}
-    </div>
-  );
-});
-
-const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove, makeThumbUrl }) => {
-  const containerHeight = 300;
-  const itemHeight = 48;
-  const gap = 8;
-
-  // Simple flat list - let the browser handle scrolling natively via CSS overflow
-  // No virtual scrolling state needed for ~100-300 items of tiny thumbnails
-  return (
-    <div style={{ height: containerHeight, overflowY: 'auto' }}>
-      {backgrounds.length === 0 ? (
-        <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 12 }}>
-          暂无背景图，请导入
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap }}>
-          {backgrounds.map((background) => (
-            <BackgroundGridItem
-              key={background.id}
-              background={background}
-              isSelected={currentBg === background.id}
-              onSelect={onSelect}
-              onRemove={onRemove}
-            />
-          ))}
-          {currentBg === '__legacy_disabled__' && backgrounds.map((bg) => (
-            <div
-              key={bg.id}
-              title={bg.name}
-              onClick={() => onSelect(bg.id)}
-              style={{
-                height: itemHeight,
-                borderRadius: 4,
-                background: 'var(--color-bg-subtle)',
-                cursor: 'pointer',
-                border: currentBg === bg.id ? '2px solid #10b981' : '1px solid var(--color-border)',
-                opacity: currentBg === bg.id ? 1 : 0.7,
-                position: 'relative',
-                overflow: 'hidden',
-              }}
-            >
-              <img
-                src={makeThumbUrl(bg.path, 128)}
-                alt={bg.name}
-                loading="lazy"
-                decoding="async"
-                width={96}
-                height={48}
-                draggable={false}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-              {bg.isCustom && (
-                <Popconfirm
-                  title="Remove Background?"
-                  description="Only remove it from the library."
-                  okText="Remove"
-                  cancelText="Cancel"
-                  okType="danger"
-                  onConfirm={(e) => {
-                    e?.stopPropagation();
-                    onRemove(bg.id);
-                  }}
-                  onCancel={(e) => e?.stopPropagation()}
-                >
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<DeleteOutlined />}
-                    onClick={(e) => e.stopPropagation()}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      right: 0,
-                      padding: 0,
-                      width: 22,
-                      height: 22,
-                      color: '#fff',
-                      background: 'rgba(0,0,0,0.35)',
-                    }}
-                  />
-                </Popconfirm>
-              )}
-              {currentBg === bg.id && <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});
 
 // Constants for assets (Placeholders)
 const DEFAULT_BACKGROUNDS: BackgroundItem[] = [];
@@ -284,6 +118,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // UI State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [sidebarTab, setSidebarTab] = useState('tasks');
+  const [isBackgroundPanelOpen, setIsBackgroundPanelOpen] = useState(false);
+  const [isAudioPanelOpen, setIsAudioPanelOpen] = useState(false);
+  const [isDisplayPanelOpen, setIsDisplayPanelOpen] = useState(false);
   
   // Ambient State
   const [backgrounds, setBackgrounds] = useState<BackgroundItem[]>(DEFAULT_BACKGROUNDS);
@@ -1522,271 +1359,78 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     })();
   }, [currentBgPath]);
 
-  const displayPanel = useMemo(() => (
-    <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
-        <div style={{ marginBottom: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SettingOutlined /> 显示设置</span>
-            </div>
-        </div>
-        
-        <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>显示内容</div>
-           <Radio.Group value={clockMode} onChange={e => setClockMode(e.target.value)} size="small" style={{ width: '100%' }}>
-               <Radio.Button value="timer" style={{ width: '33%', textAlign: 'center' }}>Timer</Radio.Button>
-               <Radio.Button value="clock" style={{ width: '33%', textAlign: 'center' }}>Clock</Radio.Button>
-               <Radio.Button value="both" style={{ width: '33%', textAlign: 'center' }}>全部</Radio.Button>
-           </Radio.Group>
-        </div>
+  const settingsPanelFallback = (
+    <div style={{ width: 320, minHeight: 120, padding: 16, background: 'var(--color-bg-container)' }} />
+  );
 
-        <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时间格式</div>
-           <Select 
-              value={clockFormat} 
-              onChange={setClockFormat} 
-              style={{ width: '100%' }} 
-              size="small"
-              options={[
-                  { label: '24 小时制 (14:30:00)', value: 'HH:mm:ss' },
-                  { label: '精简模式 (14:30)', value: 'HH:mm' },
-                  { label: '12 小时制 (02:30 PM)', value: 'hh:mm A' },
-              ]}
-           />
-        </div>
+  const displayPanelContent = isDisplayPanelOpen ? (
+    <Suspense fallback={settingsPanelFallback}>
+      <FocusTimerDisplayPanel
+        clockMode={clockMode}
+        clockFormat={clockFormat}
+        fontFamily={fontFamily}
+        onClockModeChange={setClockMode}
+        onClockFormatChange={setClockFormat}
+        onFontFamilyChange={setFontFamily}
+      />
+    </Suspense>
+  ) : null;
 
-        <div style={{ marginBottom: 16 }}>
-           <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>字体风格</div>
-           <Select 
-              value={fontFamily} 
-              onChange={setFontFamily} 
-              style={{ width: '100%' }} 
-              size="small"
-              options={[
-                  { label: 'Monospace', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
-                  { label: 'Modern Sans', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },
-                  { label: 'Classic Serif', value: "'Georgia', 'Times New Roman', serif" },
-              ]}
-           />
-        </div>
-    </div>
-  ), [clockMode, clockFormat, fontFamily, setClockMode, setClockFormat, setFontFamily]);
-
-  const backgroundPanel = useMemo(() => (
-    <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><PictureOutlined /> 背景设置</span>
-        </div>
-        <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-          <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('background', 'files')}>导入文件</Button>
-          <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('background', 'folder')}>Import Folder</Button>
-          <Button style={{ flex: 1 }} size="small" onClick={() => setCurrentBg(null)}>清除背景</Button>
-        </div>
-      </div>
-      
-      <div style={{ marginBottom: 12 }}>
-        <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
-        <Radio.Group value={bgMode} onChange={e => setBgMode(e.target.value as BgMode)} size="small" style={{ width: '100%' }}>
-          <Radio.Button value="static" style={{ width: '50%', textAlign: 'center' }}>固定</Radio.Button>
-          <Radio.Button value="random_timer" style={{ width: '50%', textAlign: 'center' }}>定时随机</Radio.Button>
-        </Radio.Group>
-      </div>
-
-      {bgMode === 'random_timer' && (
-        <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 12 }}>切换间隔:</span>
-          <Select 
-            size="small" 
-            style={{ width: 120 }}
-            value={bgTimerInterval === 0.5 ? '0.5' : (bgTimerInterval === 1 ? '1' : (bgTimerInterval === 5 ? '5' : (bgTimerInterval === 10 ? '10' : 'custom')))}
-            onChange={(val) => {
-                if (val !== 'custom') {
-                    setBgTimerInterval(parseFloat(val));
-                }
-            }}
-            options={[
-                { label: '30s', value: '0.5' },
-                { label: '1 min', value: '1' },
-                { label: '5 min', value: '5' },
-                { label: '10 min', value: '10' },
-                { label: 'Custom', value: 'custom' }
-            ]}
-          />
-          {(bgTimerInterval !== 0.5 && bgTimerInterval !== 1 && bgTimerInterval !== 5 && bgTimerInterval !== 10) && (
-              <InputNumber 
-                size="small" 
-                min={0.1} 
-                max={60} 
-                step={0.5}
-                value={bgTimerInterval} 
-                onChange={v => setBgTimerInterval(v || 1)} 
-                style={{ width: 70 }}
-                formatter={value => `${value} min`}
-                parser={value => parseFloat(value!.replace(' min', ''))}
-              />
-          )}
-        </div>
-      )}
-
-      <BackgroundGrid
+  const backgroundPanelContent = isBackgroundPanelOpen ? (
+    <Suspense fallback={settingsPanelFallback}>
+      <FocusTimerBackgroundPanel
         backgrounds={backgrounds}
         currentBg={currentBg}
-        onSelect={setCurrentBg}
-        onRemove={removeBackgroundFromLibrary}
+        bgMode={bgMode}
+        bgTimerInterval={bgTimerInterval}
+        onBgModeChange={setBgMode}
+        onBgTimerIntervalChange={setBgTimerInterval}
+        onImportFiles={() => handleImportViaDialog('background', 'files')}
+        onImportFolder={() => handleImportViaDialog('background', 'folder')}
+        onClearBackground={() => setCurrentBg(null)}
+        onSelectBackground={setCurrentBg}
+        onRemoveBackground={removeBackgroundFromLibrary}
         makeThumbUrl={makeThumbUrl}
       />
-    </div>
-  ), [backgrounds, bgMode, bgTimerInterval, currentBg, handleImportViaDialog, makeThumbUrl, removeBackgroundFromLibrary]);
+    </Suspense>
+  ) : null;
 
-  const audioPanel = useMemo(() => (
-      <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
-          <div style={{ marginBottom: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><SoundOutlined /> Audio Settings</span>
-                  <Switch
-                      checked={isPlayingNoise}
-                      onChange={(checked) => {
-                        if (checked) startNoise();
-                        else pauseNoise();
-                      }}
-                      checkedChildren="开"
-                      unCheckedChildren="Off"
-                  />
-              </div>
-              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                  <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={() => handleImportViaDialog('audio', 'files')}>导入文件</Button>
-                  <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={() => handleImportViaDialog('audio', 'folder')}>Import Folder</Button>
-              </div>
-          </div>
+  const persistVolume = async (value: number) => {
+    try {
+      await updateDeviceSettings({
+        focus: {
+          sounds: {
+            volume: value,
+          },
+        },
+      });
+    } catch (error) {
+      console.error('Failed to save volume setting', error);
+    }
+  };
 
-          <div style={{ marginBottom: 12 }}>
-             <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
-             <Radio.Group value={audioMode} onChange={e => setAudioMode(e.target.value as AudioMode)} size="small" style={{ width: '100%' }}>
-                 <Radio.Button value="sequence" style={{ width: '33%', textAlign: 'center' }}>
-                    <Tooltip title="顺序播放">
-                        <Space><SwapOutlined /> 顺序</Space>
-                    </Tooltip>
-                 </Radio.Button>
-                 <Radio.Button value="random" style={{ width: '33%', textAlign: 'center' }}>
-                    <Tooltip title="随机播放">
-                        <Space><RetweetOutlined /> 随机</Space>
-                    </Tooltip>
-                 </Radio.Button>
-                 <Radio.Button value="single" style={{ width: '33%', textAlign: 'center' }}>
-                    <Tooltip title="单曲循环">
-                        <Space>
-                            <span role="img" aria-label="repeat-one" className="anticon anticon-repeat-one">
-                                <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
-                                    <path d="M7,7H17V10L21,6L17,2V5H5V11H7V7M17,17H7V14L3,18L7,22V19H19V13H17V17M13,15V9H12L10,10V11.5L11.5,10.5H12V15H13Z" />
-                                </svg>
-                            </span>
-                            单曲循环
-                        </Space>
-                    </Tooltip>
-                 </Radio.Button>
-             </Radio.Group>
-          </div>
-
-          <div style={{ marginBottom: 16 }}>
-              <Slider 
-                  data-testid="focus-volume-slider"
-                  min={0} 
-                  max={100} 
-                  value={volume} 
-                  onChange={setVolume}
-                  onAfterChange={async (val) => {
-                      try {
-                          await updateDeviceSettings({
-                              focus: {
-                                  sounds: {
-                                      volume: val,
-                                  },
-                              },
-                          });
-                      } catch (e) {
-                          console.error('Failed to save volume setting', e);
-                      }
-                  }}
-              />
-          </div>
-
-          <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 4 }}>
-              {noises.length === 0 ? (
-                  <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>No background audio</div>
-              ) : (
-                  noises.map((item) => (
-                      <div
-                          key={item.id}
-                          onClick={() => playNoise(item.id)}
-                          style={{
-                              cursor: 'pointer',
-                              padding: '8px 12px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              background: currentNoise === item.id ? 'var(--color-item-hover)' : 'transparent',
-                              color: currentNoise === item.id ? 'var(--color-primary)' : 'inherit',
-                          }}
-                      >
-                          <div style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
-                              <div 
-                                className={currentNoise === item.id ? "scrolling-text" : ""}
-                                style={{ 
-                                    display: 'inline-block',
-                                    paddingRight: currentNoise === item.id ? 20 : 0
-                                }}
-                              >
-                                  {item.name}
-                              </div>
-                              <style>{`
-                                @keyframes scrollText {
-                                    0% { transform: translateX(0); }
-                                    100% { transform: translateX(-50%); }
-                                }
-                                .scrolling-text {
-                                    animation: scrollText 10s linear infinite;
-                                    min-width: 100%;
-                                    /* Duplicate content via CSS or JS needed for seamless loop, 
-                                       but simple marquee works if we assume the container clips.
-                                       Actually, standard CSS marquee is hard without duplication.
-                                       Let's try a simple hover scroll or just text-overflow for now if complex.
-                                       Wait, requirement says "Long song name will scroll".
-                                       Let's use a simple transform translate.
-                                    */
-                                    white-space: nowrap;
-                                }
-                                .scrolling-text:hover {
-                                   /* Pause on hover? */
-                                }
-                              `}</style>
-                          </div>
-                          {currentNoise === item.id && isPlayingNoise && <SoundOutlined />}
-                          {item.isCustom && (
-                              <Popconfirm
-                                  title="移除该音频？"
-                                  description="Only remove it from the library."
-                                  okText="移除"
-                                  cancelText="取消"
-                                  okType="danger"
-                                  onConfirm={(e) => {
-                                      e?.stopPropagation();
-                                      removeNoiseFromLibrary(item.id);
-                                  }}
-                                  onCancel={(e) => e?.stopPropagation()}
-                              >
-                                  <Button
-                                      type="text"
-                                      size="small"
-                                      icon={<DeleteOutlined />}
-                                      onClick={(e) => e.stopPropagation()}
-                                  />
-                              </Popconfirm>
-                          )}
-                      </div>
-                  ))
-              )}
-          </div>
-      </div>
-  ), [isPlayingNoise, startNoise, pauseNoise, audioMode, volume, noises, currentNoise, playNoise, removeNoiseFromLibrary, handleImportViaDialog]);
+  const audioPanelContent = isAudioPanelOpen ? (
+    <Suspense fallback={settingsPanelFallback}>
+      <FocusTimerAudioPanel
+        isPlayingNoise={isPlayingNoise}
+        audioMode={audioMode}
+        volume={volume}
+        noises={noises}
+        currentNoise={currentNoise}
+        onTogglePlayback={(checked) => {
+          if (checked) startNoise();
+          else pauseNoise();
+        }}
+        onImportFiles={() => handleImportViaDialog('audio', 'files')}
+        onImportFolder={() => handleImportViaDialog('audio', 'folder')}
+        onAudioModeChange={setAudioMode}
+        onVolumeChange={setVolume}
+        onVolumeCommit={persistVolume}
+        onSelectNoise={playNoise}
+        onRemoveNoise={removeNoiseFromLibrary}
+      />
+    </Suspense>
+  ) : null;
 
   return (
     <div style={{
@@ -1848,14 +1492,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       
       {/* Removed absolute positioned manual button */}
       
-      <SupplementaryFocusModal
-        visible={isManualModalVisible}
-        onCancel={() => setIsManualModalVisible(false)}
-        onSuccess={() => {
-            setIsManualModalVisible(false);
-            fetchTasks(); // Refresh tasks as timeSpent might have changed if we supported it in manual add
-        }}
-      />
+      {isManualModalVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <SupplementaryFocusModal
+            visible={isManualModalVisible}
+            onCancel={() => setIsManualModalVisible(false)}
+            onSuccess={() => {
+              setIsManualModalVisible(false);
+              fetchTasks(); // Refresh tasks as timeSpent might have changed if we supported it in manual add
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: isFullScreen ? 'column' : 'row', gap: 24, padding: isFullScreen ? 0 : 24, zIndex: 1, overflow: 'hidden' }}>
           
@@ -2193,7 +1841,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                              )}
                              
                              {/* Settings Button */}
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={backgroundPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isBackgroundPanelOpen}
+                                  onOpenChange={setIsBackgroundPanelOpen}
+                              >
                                   <Tooltip title="Background Settings">
                                       <Button 
                                           type="text" 
@@ -2202,7 +1857,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       />
                                   </Tooltip>
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={audioPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isAudioPanelOpen}
+                                  onOpenChange={setIsAudioPanelOpen}
+                              >
                                   <Tooltip title="Audio Settings">
                                       <Button 
                                           type="text" 
@@ -2211,7 +1873,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       />
                                   </Tooltip>
                               </Popover>
-                              <Popover content={displayPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={displayPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isDisplayPanelOpen}
+                                  onOpenChange={setIsDisplayPanelOpen}
+                              >
                                   <Tooltip title="显示设置">
                                       <Button 
                                           type="text" 
@@ -2226,7 +1895,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     {/* Fullscreen Settings Button (Top Left) */}
                     {isFullScreen && (
                          <div style={{ position: 'fixed', top: 16, left: 16, zIndex: 9999, display: 'flex', gap: 8 }}>
-                              <Popover content={backgroundPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={backgroundPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isBackgroundPanelOpen}
+                                  onOpenChange={setIsBackgroundPanelOpen}
+                              >
                                   <Tooltip title="Background Settings">
                                       <Button 
                                           shape="circle" 
@@ -2239,7 +1915,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       />
                                   </Tooltip>
                               </Popover>
-                              <Popover content={audioPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={audioPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isAudioPanelOpen}
+                                  onOpenChange={setIsAudioPanelOpen}
+                              >
                                   <Tooltip title="Audio Settings">
                                       <Button 
                                           shape="circle" 
@@ -2252,7 +1935,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                       />
                                   </Tooltip>
                               </Popover>
-                              <Popover content={displayPanel} trigger="click" placement="bottomLeft">
+                              <Popover
+                                  content={displayPanelContent}
+                                  trigger="click"
+                                  placement="bottomLeft"
+                                  destroyOnHidden
+                                  open={isDisplayPanelOpen}
+                                  onOpenChange={setIsDisplayPanelOpen}
+                              >
                                   <Tooltip title="显示设置">
                                       <Button 
                                           shape="circle" 
@@ -2524,49 +2214,59 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 </Card>
           </div>
       </div>
-      <TaskEditModal
-        visible={isTaskEditModalVisible}
-        task={editingTask}
-        onCancel={() => {
-          setIsTaskEditModalVisible(false);
-          setEditingTask(null);
-        }}
-        onSuccess={() => {
-          setIsTaskEditModalVisible(false);
-          setEditingTask(null);
-          fetchTasks();
-        }}
-      />
+      {isTaskEditModalVisible ? (
+        <Suspense fallback={dialogFallback}>
+          <TaskEditModal
+            visible={isTaskEditModalVisible}
+            task={editingTask}
+            onCancel={() => {
+              setIsTaskEditModalVisible(false);
+              setEditingTask(null);
+            }}
+            onSuccess={() => {
+              setIsTaskEditModalVisible(false);
+              setEditingTask(null);
+              fetchTasks();
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      {isProjectTask(selectedTaskForDetail) ? (
-        <ProgressTaskInfoModal
-          open={!!selectedTaskForDetail}
-          task={selectedTaskForDetail}
-          onClose={() => setSelectedTaskForDetail(null)}
-          onEdit={(t) => {
-            setSelectedTaskForDetail(null);
-            setEditingTask(t);
-            setIsTaskEditModalVisible(true);
-          }}
-          onChanged={() => {
-            fetchTasks();
-          }}
-        />
-      ) : (
-        <TaskInfoModal
-          open={!!selectedTaskForDetail}
-          task={selectedTaskForDetail}
-          onClose={() => setSelectedTaskForDetail(null)}
-          onEdit={(t) => {
-            setSelectedTaskForDetail(null);
-            setEditingTask(t);
-            setIsTaskEditModalVisible(true);
-          }}
-          onChanged={() => {
-            fetchTasks();
-          }}
-        />
-      )}
+      {selectedTaskForDetail ? (
+        isProjectTask(selectedTaskForDetail) ? (
+          <Suspense fallback={dialogFallback}>
+            <ProgressTaskInfoModal
+              open={!!selectedTaskForDetail}
+              task={selectedTaskForDetail}
+              onClose={() => setSelectedTaskForDetail(null)}
+              onEdit={(t) => {
+                setSelectedTaskForDetail(null);
+                setEditingTask(t);
+                setIsTaskEditModalVisible(true);
+              }}
+              onChanged={() => {
+                fetchTasks();
+              }}
+            />
+          </Suspense>
+        ) : (
+          <Suspense fallback={dialogFallback}>
+            <TaskInfoModal
+              open={!!selectedTaskForDetail}
+              task={selectedTaskForDetail}
+              onClose={() => setSelectedTaskForDetail(null)}
+              onEdit={(t) => {
+                setSelectedTaskForDetail(null);
+                setEditingTask(t);
+                setIsTaskEditModalVisible(true);
+              }}
+              onChanged={() => {
+                fetchTasks();
+              }}
+            />
+          </Suspense>
+        )
+      ) : null}
     </div>
   );
 };

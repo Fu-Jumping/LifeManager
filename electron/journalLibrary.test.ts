@@ -40,16 +40,23 @@ vi.mock('node:fs/promises', () => ({
   default: fsMock,
 }));
 
-vi.mock('electron', () => ({
-  app: {
-    getPath: vi.fn((name: string) => {
-      if (name === 'documents') return 'C:\\Documents';
-      return 'C:\\UserData';
-    }),
-  },
-  ipcMain: ipcMainMock,
-  shell: shellMock,
-}));
+vi.mock('electron', () => {
+  const electronMock = {
+    app: {
+      getPath: vi.fn((name: string) => {
+        if (name === 'documents') return 'C:\\Documents';
+        return 'C:\\UserData';
+      }),
+    },
+    ipcMain: ipcMainMock,
+    shell: shellMock,
+  };
+
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
 
 vi.mock('./db', () => ({
   getMainDB: () => journalsState,

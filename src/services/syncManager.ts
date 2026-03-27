@@ -47,6 +47,7 @@ export interface SyncManager {
   getShellState: (now?: string | Date) => Promise<SyncShellState>;
   setSyncEnabled: (enabled: boolean) => Promise<SyncStateSnapshot>;
   markDeviceRegistered: (registeredAt?: string) => Promise<SyncStateSnapshot>;
+  resetDeviceRegistration: () => Promise<SyncStateSnapshot>;
   refreshPendingOutboxCount: () => Promise<SyncStateSnapshot>;
   syncNow: () => Promise<SyncNowResult>;
 }
@@ -105,6 +106,16 @@ const getAccessToken = (snapshot: AuthSessionSnapshot): string => {
 
   return accessToken;
 };
+
+const canRecoverMissingDeviceRegistration = (error: unknown): boolean =>
+  error instanceof Error &&
+  (
+    error.message.includes(
+      'Device is not registered for the authenticated user',
+    ) ||
+    error.message.includes('User must register a device before pushing') ||
+    error.message.includes('User must register a device before pulling')
+  );
 
 export const createSyncManager = (deps: {
   syncClient: Pick<SyncClient, 'collectPendingItems'> &
@@ -200,6 +211,8 @@ export const createSyncManager = (deps: {
     setSyncEnabled: async (enabled) => updateState({ syncEnabled: enabled }),
     markDeviceRegistered: async (registeredAt = new Date().toISOString()) =>
       updateState({ deviceRegisteredAt: registeredAt }),
+    resetDeviceRegistration: async () =>
+      updateState({ deviceRegisteredAt: null }),
     refreshPendingOutboxCount: async () => {
       const snapshot = await readState();
       const items = await deps.syncClient.collectPendingItems({
@@ -232,93 +245,120 @@ export const createSyncManager = (deps: {
       }
 
       const accessToken = getAccessToken(sessionSnapshot);
-      let nextState = currentState;
-      let registeredDevice = false;
+      const runSyncCycle = async (initialState: SyncStateSnapshot) => {
+        let nextState = initialState;
+        let registeredDevice = false;
 
-      if (!nextState.deviceRegisteredAt) {
-        const registration = await syncExecutor.registerDevice({
+        if (!nextState.deviceRegisteredAt) {
+          const registration = await syncExecutor.registerDevice({
+            accessToken,
+            deviceId: nextState.deviceId,
+            platform: 'desktop',
+            appVersion: await getAppVersion(),
+          });
+
+          nextState = await updateState({
+            deviceRegisteredAt: registration.registeredAt,
+          });
+          registeredDevice = true;
+        }
+
+        const pushResult = await syncExecutor.pushPending({
           accessToken,
           deviceId: nextState.deviceId,
-          platform: 'desktop',
-          appVersion: await getAppVersion(),
+          cursor: nextState.pushCursor,
+          pullEchoes: nextState.pullEchoes,
+        });
+
+        const nextPushCursor =
+          getCursorFromOutboxItems(pushResult.items) ?? nextState.pushCursor;
+        let lastPushAt = nextState.lastPushAt;
+        let lastPullAt = nextState.lastPullAt;
+        let lastSuccessfulSyncAt = nextState.lastSuccessfulSyncAt;
+
+        if (pushResult.response) {
+          lastPushAt = pushResult.response.serverTime;
+          lastSuccessfulSyncAt = pushResult.response.serverTime;
+        }
+
+        nextState = await updateState({
+          lastPushAt,
+          lastSuccessfulSyncAt,
+          pushCursor: nextPushCursor,
+        });
+
+        let pulledCount = 0;
+        let appliedCount = 0;
+        let pullCursor = nextState.pullCursor;
+        let pullEchoes = nextState.pullEchoes;
+
+        while (true) {
+          const pullResult = await syncExecutor.pull({
+            accessToken,
+            deviceId: nextState.deviceId,
+            cursor: pullCursor,
+            limit: DEFAULT_SYNC_PULL_BATCH_SIZE,
+          });
+
+          pulledCount += pullResult.response.records.length;
+          appliedCount += pullResult.appliedCount;
+          lastPullAt = pullResult.response.serverTime;
+          lastSuccessfulSyncAt = pullResult.response.serverTime;
+          pullCursor = getCursorFromPullRecords(
+            pullResult.response.records,
+            pullResult.response.nextCursor,
+            pullCursor,
+          );
+          pullEchoes = mergePullEchoes(
+            pullEchoes,
+            pullResult.response.records,
+          );
+
+          if (
+            pullResult.response.records.length < DEFAULT_SYNC_PULL_BATCH_SIZE
+          ) {
+            break;
+          }
+        }
+
+        const pendingItems = await deps.syncClient.collectPendingItems({
+          deviceId: nextState.deviceId,
+          cursor: nextPushCursor,
+          pullEchoes,
         });
 
         nextState = await updateState({
-          deviceRegisteredAt: registration.registeredAt,
-        });
-        registeredDevice = true;
-      }
-
-      const pushResult = await syncExecutor.pushPending({
-        accessToken,
-        deviceId: nextState.deviceId,
-        cursor: nextState.pushCursor,
-        pullEchoes: nextState.pullEchoes,
-      });
-
-      const nextPushCursor =
-        getCursorFromOutboxItems(pushResult.items) ?? nextState.pushCursor;
-      let lastPushAt = nextState.lastPushAt;
-      let lastPullAt = nextState.lastPullAt;
-      let lastSuccessfulSyncAt = nextState.lastSuccessfulSyncAt;
-
-      if (pushResult.response) {
-        lastPushAt = pushResult.response.serverTime;
-        lastSuccessfulSyncAt = pushResult.response.serverTime;
-      }
-
-      let pulledCount = 0;
-      let appliedCount = 0;
-      let pullCursor = nextState.pullCursor;
-      let pullEchoes = nextState.pullEchoes;
-
-      while (true) {
-        const pullResult = await syncExecutor.pull({
-          accessToken,
-          deviceId: nextState.deviceId,
-          cursor: pullCursor,
-          limit: DEFAULT_SYNC_PULL_BATCH_SIZE,
-        });
-
-        pulledCount += pullResult.response.records.length;
-        appliedCount += pullResult.appliedCount;
-        lastPullAt = pullResult.response.serverTime;
-        lastSuccessfulSyncAt = pullResult.response.serverTime;
-        pullCursor = getCursorFromPullRecords(
-          pullResult.response.records,
-          pullResult.response.nextCursor,
+          lastPushAt,
+          lastPullAt,
+          lastSuccessfulSyncAt,
+          pushCursor: nextPushCursor,
           pullCursor,
-        );
-        pullEchoes = mergePullEchoes(pullEchoes, pullResult.response.records);
+          pullEchoes,
+          pendingOutboxCount: pendingItems.length,
+        });
 
-        if (pullResult.response.records.length < DEFAULT_SYNC_PULL_BATCH_SIZE) {
-          break;
-        }
-      }
-
-      const pendingItems = await deps.syncClient.collectPendingItems({
-        deviceId: nextState.deviceId,
-        cursor: nextPushCursor,
-        pullEchoes,
-      });
-
-      nextState = await updateState({
-        lastPushAt,
-        lastPullAt,
-        lastSuccessfulSyncAt,
-        pushCursor: nextPushCursor,
-        pullCursor,
-        pullEchoes,
-        pendingOutboxCount: pendingItems.length,
-      });
-
-      return {
-        registeredDevice,
-        pushedCount: pushResult.pushedCount,
-        pulledCount,
-        appliedCount,
-        state: nextState,
+        return {
+          registeredDevice,
+          pushedCount: pushResult.pushedCount,
+          pulledCount,
+          appliedCount,
+          state: nextState,
+        };
       };
+
+      try {
+        return await runSyncCycle(currentState);
+      } catch (error) {
+        if (!canRecoverMissingDeviceRegistration(error)) {
+          throw error;
+        }
+
+        const resetState = await updateState({
+          deviceRegisteredAt: null,
+        });
+
+        return runSyncCycle(resetState);
+      }
     },
   };
 };

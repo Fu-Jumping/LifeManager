@@ -10,7 +10,10 @@ import {
 import { BearerAuthGuard } from '../auth/bearer-auth.guard';
 import { CurrentAuth } from '../auth/current-auth.decorator';
 import type { AuthContext } from '../auth/auth.types';
-import { SyncPullRequestDto, SyncPushRequestDto } from './dto/sync-record-envelope.dto';
+import {
+  SyncPullRequestDto,
+  SyncPushRequestDto,
+} from './dto/sync-record-envelope.dto';
 import { SyncPullService } from './sync-pull.service';
 import { SyncPushService } from './sync-push.service';
 

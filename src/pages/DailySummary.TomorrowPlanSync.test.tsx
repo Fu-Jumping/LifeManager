@@ -10,7 +10,7 @@ vi.mock('html2canvas', () => ({
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
-  value: vi.fn().mockImplementation(query => ({
+  value: vi.fn().mockImplementation((query) => ({
     matches: false,
     media: query,
     onchange: null,
@@ -50,48 +50,77 @@ describe('DailySummary 明日计划同步', () => {
     };
   });
 
-  it('新增明日任务后主界面无需切换即可更新', async () => {
-    render(
-      <AntdApp>
-        <DailySummary />
-      </AntdApp>,
-    );
+  it(
+    '新增明日任务后主界面无需切换即可更新',
+    async () => {
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
 
-    const startPlanBtn = await screen.findByRole('button', { name: /开始计划/ }, { timeout: 20000 });
-    const tomorrowCard = startPlanBtn.closest('.ant-card') as HTMLElement;
-    expect(tomorrowCard).toBeTruthy();
-    expect(within(tomorrowCard).getByText('暂无明日计划')).toBeInTheDocument();
+      const startPlanBtn = await screen.findByRole(
+        'button',
+        { name: /\u5f00\u59cb\u8ba1\u5212/ },
+        { timeout: 20000 },
+      );
+      const tomorrowCard = startPlanBtn.closest('.ant-card') as HTMLElement;
+      expect(tomorrowCard).toBeTruthy();
+      expect(
+        within(tomorrowCard).getByText('\u6682\u65e0\u660e\u65e5\u8ba1\u5212'),
+      ).toBeInTheDocument();
 
-    fireEvent.click(startPlanBtn);
+      fireEvent.click(startPlanBtn);
 
-    const planningDialog = await screen.findByRole('dialog');
-    const planningScope = within(planningDialog);
+      const planningDialog = await screen.findByRole('dialog', undefined, {
+        timeout: 5000,
+      });
+      const planningScope = within(planningDialog);
 
-    fireEvent.click(planningScope.getByRole('button', { name: /添加新任务/ }));
+      fireEvent.click(
+        planningScope.getByRole('button', { name: /\u6dfb\u52a0\u65b0\u4efb\u52a1/ }),
+      );
 
-    const titleInput = await screen.findByPlaceholderText('请输入任务名称');
-    fireEvent.change(titleInput, { target: { value: '测试任务' } });
+      const titleInput = await screen.findByPlaceholderText(
+        '\u8bf7\u8f93\u5165\u4efb\u52a1\u540d\u79f0',
+        undefined,
+        { timeout: 5000 },
+      );
+      fireEvent.change(titleInput, { target: { value: '\u6d4b\u8bd5\u4efb\u52a1' } });
 
-    const addTaskDialog = titleInput.closest('[role="dialog"]') as HTMLElement;
-    const okButton = within(addTaskDialog).getByRole('button', { name: /确 定|OK|确定/i });
-    fireEvent.click(okButton);
+      const addTaskDialog = titleInput.closest('[role="dialog"]') as HTMLElement;
+      const okButton = within(addTaskDialog).getByRole('button', {
+        name: /\u786e\u5b9a|ok/i,
+      });
+      fireEvent.click(okButton);
 
-    await waitFor(() => {
-      expect(within(tomorrowCard).queryByText('暂无明日计划')).not.toBeInTheDocument();
-    });
+      await waitFor(() => {
+        expect(
+          within(tomorrowCard).queryByText('\u6682\u65e0\u660e\u65e5\u8ba1\u5212'),
+        ).not.toBeInTheDocument();
+      });
 
-    fireEvent.click(planningScope.getByRole('button', { name: /完成计划/ }));
+      fireEvent.click(
+        planningScope.getByRole('button', { name: /\u5b8c\u6210\u8ba1\u5212/ }),
+      );
 
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
 
-    const updatedStartPlanBtn = screen.getByRole('button', { name: /开始计划/ });
-    const updatedTomorrowCard = updatedStartPlanBtn.closest('.ant-card') as HTMLElement;
+      const updatedStartPlanBtn = await screen.findByRole('button', {
+        name: /\u5f00\u59cb\u8ba1\u5212/,
+      }, {
+        timeout: 20000,
+      });
+      const updatedTomorrowCard = updatedStartPlanBtn.closest('.ant-card') as HTMLElement;
 
-    await waitFor(() => {
-      expect(within(updatedTomorrowCard).getByText('测试任务')).toBeInTheDocument();
-    });
-  }, 60000);
+      await waitFor(() => {
+        expect(
+          within(updatedTomorrowCard).getByText('\u6d4b\u8bd5\u4efb\u52a1'),
+        ).toBeInTheDocument();
+      });
+    },
+    60000,
+  );
 });
-

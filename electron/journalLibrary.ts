@@ -1,7 +1,9 @@
-import { app, ipcMain, shell } from 'electron';
+import * as electron from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getMainDB } from './db';
+
+const { app, ipcMain, shell } = electron;
 
 export interface JournalFileNode {
   key: string;

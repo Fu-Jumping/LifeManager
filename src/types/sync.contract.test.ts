@@ -97,4 +97,44 @@ describe('sync contract shared types', () => {
       }),
     ).toBe('tasks:task-1');
   });
+
+  it('compares sync cursors using the full tuple order', async () => {
+    const sync = await import('./sync');
+
+    expect(
+      sync.compareSyncCursorPosition(
+        {
+          updatedAfter: '2026-03-24T10:40:00.000Z',
+          lastSeenId: 'task-09',
+          lastSeenIdempotencyKey:
+            'device-1:tasks:task-09:2026-03-24T10:40:00.000Z:upsert',
+        },
+        {
+          updatedAfter: '2026-03-24T10:40:00.000Z',
+          lastSeenId: 'task-10',
+          lastSeenIdempotencyKey:
+            'device-2:tasks:task-10:2026-03-24T10:40:00.000Z:upsert',
+        },
+      ),
+    ).toBeLessThan(0);
+
+    expect(
+      sync.compareSyncCursorPosition(
+        {
+          updatedAfter: '2026-03-24T10:40:00.000Z',
+          lastSeenId: 'task-10',
+          lastSeenIdempotencyKey:
+            'device-2:tasks:task-10:2026-03-24T10:40:00.000Z:upsert',
+        },
+        {
+          updatedAfter: '2026-03-24T10:40:00.000Z',
+          lastSeenId: 'task-10',
+          lastSeenIdempotencyKey:
+            'device-1:tasks:task-10:2026-03-24T10:40:00.000Z:upsert',
+        },
+      ),
+    ).toBeGreaterThan(0);
+
+    expect(sync.compareSyncCursorPosition(null, null)).toBe(0);
+  });
 });

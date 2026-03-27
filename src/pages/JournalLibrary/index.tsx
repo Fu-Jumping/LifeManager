@@ -1,12 +1,12 @@
 import React from 'react';
-import NotesPage from '../Notes';
+import JournalLibraryWorkspace from './JournalLibraryWorkspace';
 
 interface JournalLibraryPageProps {
   onNavigate?: (key: string) => void;
 }
 
 const JournalLibraryPage: React.FC<JournalLibraryPageProps> = ({ onNavigate }) => {
-  return <NotesPage onNavigate={onNavigate} requestedLibraryMode="journals" enableInternalLibrarySwitch={false} />;
+  return <JournalLibraryWorkspace onNavigate={onNavigate} />;
 };
 
 export default JournalLibraryPage;

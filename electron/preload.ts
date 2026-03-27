@@ -1,7 +1,9 @@
 // electron/preload.ts
-import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import * as electron from 'electron';
 import type { AuthSessionInput } from '../src/types/auth';
 import type { SyncStatePatch } from '../src/types/sync';
+
+const { contextBridge, ipcRenderer, webUtils } = electron;
 
 contextBridge.exposeInMainWorld('electronAPI', {
   dbRead: () => ipcRenderer.invoke('db:read'),

@@ -1,5 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { type AppEnvironment, APP_ENVIRONMENT } from '../../common/environment/environment';
+import {
+  type AppEnvironment,
+  APP_ENVIRONMENT,
+} from '../../common/environment/environment';
 import { SERVER_MODULES, SERVICE_NAME } from './health.constants';
 
 @Injectable()

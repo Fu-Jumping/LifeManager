@@ -10,24 +10,15 @@ import {
 import { normalizeExportDir } from '../utils/exportPath';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
+import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
 
-export const DB_UPDATED_EVENT = 'lifemanager:db-updated';
 export {
+  DB_UPDATED_EVENT,
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_USER_SETTINGS,
   mergeSettings,
   normalizeSettings,
-};
-
-const dispatchDBUpdated = (key: keyof DBData, value: any) => {
-  window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key, value } }));
-};
-
-const dispatchAllDBUpdated = (data: Partial<DBData>) => {
-  (Object.keys(data) as (keyof DBData)[]).forEach((key) => {
-    dispatchDBUpdated(key, (data as any)[key]);
-  });
 };
 
 export const getDB = async (): Promise<DBData> => {

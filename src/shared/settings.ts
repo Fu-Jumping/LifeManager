@@ -6,6 +6,8 @@ import type {
   UserSettings,
   UserSettingsEnvelope,
   UserSettingsPath,
+  UserSettingsPathOperation,
+  UserSettingsPathOperations,
   UserSettingsPathUpdatedAt,
   UserSettingsSyncMetadata,
   UserSettingsSyncMetadataPatch,
@@ -109,6 +111,9 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
 export const createDefaultUserSettingsPathUpdatedAt = (): UserSettingsPathUpdatedAt =>
   Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathUpdatedAt;
 
+export const createDefaultUserSettingsPathOperations = (): UserSettingsPathOperations =>
+  Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathOperations;
+
 const normalizeUserSettingsPathUpdatedAt = (
   value?: Partial<UserSettingsPathUpdatedAt>,
 ): UserSettingsPathUpdatedAt => {
@@ -123,11 +128,34 @@ const normalizeUserSettingsPathUpdatedAt = (
   return normalized;
 };
 
+const isUserSettingsPathOperation = (
+  value: unknown,
+): value is UserSettingsPathOperation => value === 'upsert' || value === 'delete';
+
+const normalizeUserSettingsPathOperations = (
+  value?: Partial<UserSettingsPathOperations>,
+): UserSettingsPathOperations => {
+  const normalized = createDefaultUserSettingsPathOperations();
+
+  USER_SETTINGS_PATHS.forEach((path) => {
+    const nextValue = value?.[path];
+    normalized[path] =
+      nextValue === null || isUserSettingsPathOperation(nextValue)
+        ? nextValue
+        : normalized[path];
+  });
+
+  return normalized;
+};
+
 export const normalizeUserSettingsSyncMetadata = (
   metadata?: UserSettingsSyncMetadataPatch,
 ): UserSettingsSyncMetadata => ({
   userSettingsPathUpdatedAt: normalizeUserSettingsPathUpdatedAt(
     metadata?.userSettingsPathUpdatedAt,
+  ),
+  userSettingsPathOperations: normalizeUserSettingsPathOperations(
+    metadata?.userSettingsPathOperations,
   ),
 });
 
@@ -227,6 +255,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     userSettingsPathUpdatedAt: {
       ...base.syncMetadata?.userSettingsPathUpdatedAt,
       ...settings?.syncMetadata?.userSettingsPathUpdatedAt,
+    },
+    userSettingsPathOperations: {
+      ...base.syncMetadata?.userSettingsPathOperations,
+      ...settings?.syncMetadata?.userSettingsPathOperations,
     },
   }),
 });
@@ -343,7 +375,7 @@ const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath
   }
 };
 
-const isSamePathValue = (left: unknown, right: unknown): boolean => {
+export const isSamePathValue = (left: unknown, right: unknown): boolean => {
   if (left === right) {
     return true;
   }
@@ -372,19 +404,34 @@ export const applyUserSettingsPathMetadata = (
   const nextPathUpdatedAt = {
     ...previousMerged.syncMetadata?.userSettingsPathUpdatedAt,
   } as UserSettingsPathUpdatedAt;
+  const nextPathOperations = {
+    ...previousMerged.syncMetadata?.userSettingsPathOperations,
+  } as UserSettingsPathOperations;
 
   USER_SETTINGS_PATHS.forEach((path) => {
-    nextPathUpdatedAt[path] = isSamePathValue(
+    const nextValue = getUserSettingsPathValue(nextUserSettings, path);
+    const didChange = !isSamePathValue(
       getUserSettingsPathValue(previousUserSettings, path),
-      getUserSettingsPathValue(nextUserSettings, path),
-    )
-      ? previousMerged.syncMetadata?.userSettingsPathUpdatedAt?.[path] ?? null
-      : nowIso;
+      nextValue,
+    );
+
+    nextPathUpdatedAt[path] = didChange
+      ? nowIso
+      : previousMerged.syncMetadata?.userSettingsPathUpdatedAt?.[path] ?? null;
+    nextPathOperations[path] = didChange
+      ? (isSamePathValue(
+          nextValue,
+          getUserSettingsPathValue(DEFAULT_USER_SETTINGS, path),
+        )
+          ? 'delete'
+          : 'upsert')
+      : previousMerged.syncMetadata?.userSettingsPathOperations?.[path] ?? null;
   });
 
   return mergeSettingsWithBase(nextMerged, {
     syncMetadata: {
       userSettingsPathUpdatedAt: nextPathUpdatedAt,
+      userSettingsPathOperations: nextPathOperations,
     },
   });
 };

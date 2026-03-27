@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import {
+  SyncCursorScope,
   SyncDomain as PrismaSyncDomain,
   SyncRecordOperation as PrismaSyncRecordOperation,
 } from '@prisma/client';
@@ -14,7 +15,23 @@ import type { SyncPullRequestDto } from './dto/sync-record-envelope.dto';
 const DEFAULT_PULL_LIMIT = 100;
 const MAX_PULL_LIMIT = 500;
 
-const toContractDomain = (value: PrismaSyncDomain | string) => {
+type ContractSyncDomain =
+  | 'tasks'
+  | 'journals'
+  | 'habits'
+  | 'habitRecords'
+  | 'focusLogs'
+  | 'userSettings';
+
+type ContractSyncOperation = 'upsert' | 'delete';
+
+type CursorSnapshot = {
+  updatedAfter: string;
+  lastSeenId: string | null;
+  lastSeenIdempotencyKey: string | null;
+};
+
+const toContractDomain = (value: PrismaSyncDomain | ContractSyncDomain) => {
   switch (value) {
     case PrismaSyncDomain.TASKS:
     case 'tasks':
@@ -35,11 +52,13 @@ const toContractDomain = (value: PrismaSyncDomain | string) => {
     case 'userSettings':
       return 'userSettings';
     default:
-      throw new BadRequestException(`Unsupported sync domain: ${value}`);
+      throw new BadRequestException('Unsupported sync domain');
   }
 };
 
-const toContractOperation = (value: PrismaSyncRecordOperation | string) => {
+const toContractOperation = (
+  value: PrismaSyncRecordOperation | ContractSyncOperation,
+) => {
   switch (value) {
     case PrismaSyncRecordOperation.UPSERT:
     case 'upsert':
@@ -48,8 +67,22 @@ const toContractOperation = (value: PrismaSyncRecordOperation | string) => {
     case 'delete':
       return 'delete';
     default:
-      throw new BadRequestException(`Unsupported sync operation: ${value}`);
+      throw new BadRequestException('Unsupported sync operation');
   }
+};
+
+const getRequestedCursor = (
+  cursor: SyncPullRequestDto['cursor'],
+): CursorSnapshot | null => {
+  if (!cursor?.updatedAfter) {
+    return null;
+  }
+
+  return {
+    updatedAfter: cursor.updatedAfter,
+    lastSeenId: cursor.lastSeenId ?? null,
+    lastSeenIdempotencyKey: cursor.lastSeenIdempotencyKey ?? null,
+  };
 };
 
 @Injectable()
@@ -185,6 +218,47 @@ export class SyncPullService {
       }));
 
       const lastRecord = envelopes.at(-1);
+      const effectiveCursor: CursorSnapshot | null = lastRecord
+        ? {
+            updatedAfter: lastRecord.updatedAt,
+            lastSeenId: lastRecord.recordId,
+            lastSeenIdempotencyKey: lastRecord.idempotencyKey,
+          }
+        : getRequestedCursor(input.cursor);
+
+      await tx.device.update({
+        where: {
+          id: device.id,
+        },
+        data: {
+          lastSeenAt: serverTime,
+        },
+      });
+
+      if (effectiveCursor) {
+        await tx.syncCursor.upsert({
+          where: {
+            userId_deviceId_scope: {
+              userId: user.id,
+              deviceId: device.id,
+              scope: SyncCursorScope.DEFAULT,
+            },
+          },
+          create: {
+            userId: user.id,
+            deviceId: device.id,
+            scope: SyncCursorScope.DEFAULT,
+            updatedAfter: new Date(effectiveCursor.updatedAfter),
+            lastSeenId: effectiveCursor.lastSeenId,
+            lastSeenIdempotencyKey: effectiveCursor.lastSeenIdempotencyKey,
+          },
+          update: {
+            updatedAfter: new Date(effectiveCursor.updatedAfter),
+            lastSeenId: effectiveCursor.lastSeenId,
+            lastSeenIdempotencyKey: effectiveCursor.lastSeenIdempotencyKey,
+          },
+        });
+      }
 
       return {
         records: envelopes,

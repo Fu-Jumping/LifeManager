@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ConfigProvider, theme as antdTheme } from 'antd';
-import { getDB, DB_UPDATED_EVENT } from '../services/db';
+import { DB_UPDATED_EVENT } from '../services/dbEvents';
+import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import type { AppSettings } from '../types';
 import type { ThemeConfig } from 'antd';
 import { ThemeContext, type ThemeMode } from './ThemeContext';
@@ -62,9 +63,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     const loadTheme = async () => {
-      const db = await getDB();
-      if (db.settings?.general?.theme) {
-        setUserTheme(db.settings.general.theme);
+      const settings = await readSettingsSnapshot();
+      if (settings.general?.theme) {
+        setUserTheme(settings.general.theme);
       }
     };
     loadTheme();
@@ -156,4 +157,3 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     </ThemeContext.Provider>
   );
 };
-
