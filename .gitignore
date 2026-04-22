@@ -6,6 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+/.codex-*.out
+/.codex-*.err
 
 # Dependencies
 node_modules
@@ -17,6 +19,9 @@ dist-ssr
 dist-electron/
 release/
 lifemanager/
+/.tmp/
+/.tmp-electron-unpack/
+/output/
 
 # Local env
 *.local

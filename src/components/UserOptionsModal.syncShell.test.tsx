@@ -8,6 +8,8 @@ const {
   setSyncEnabledMock,
   resetDeviceRegistrationMock,
   syncNowMock,
+  saveAuthSessionMock,
+  clearAuthSessionMock,
   saveSettingsMock,
   listDevicesMock,
   removeDeviceMock,
@@ -69,6 +71,21 @@ const {
       syncEnabled: true,
     },
   })),
+  saveAuthSessionMock: vi.fn(async () => ({
+    session: {
+      userId: 'user-1',
+      accessToken: 'token-1',
+      refreshToken: 'refresh-1',
+      expiresAt: '2026-03-23T10:20:00.000Z',
+      tokenType: 'Bearer',
+      scope: ['sync'],
+    },
+    updatedAt: '2026-03-23T10:00:00.000Z',
+  })),
+  clearAuthSessionMock: vi.fn(async () => ({
+    session: null,
+    updatedAt: null,
+  })),
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
   })),
@@ -119,6 +136,13 @@ vi.mock('../services/deviceDiagnostics', () => ({
   },
 }));
 
+vi.mock('../services/authSessionStore', () => ({
+  authSessionStore: {
+    save: saveAuthSessionMock,
+    clear: clearAuthSessionMock,
+  },
+}));
+
 vi.mock('../services/db', () => {
   const settings = {
     general: { username: 'User', theme: 'auto', signature: 'sig', exportPath: undefined, greetings: {} },
@@ -143,6 +167,18 @@ vi.mock('../services/db', () => {
     notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
     interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
     diet: { dailyWaterGoal: 2000 },
+    dailySummary: {
+      sections: {
+        sleep: true,
+        focus: true,
+        diet: true,
+        journal: true,
+        tasks: true,
+        projectProgress: true,
+        habits: true,
+        tomorrowPlan: true,
+      },
+    },
     sync: { serverBaseUrl: 'https://sync.example.com/api' },
   };
 
@@ -240,6 +276,23 @@ describe('UserOptionsModal sync shell', () => {
     saveSettingsMock.mockImplementation(async (settings) => ({
       settings,
     }));
+    saveAuthSessionMock.mockReset();
+    saveAuthSessionMock.mockImplementation(async () => ({
+      session: {
+        userId: 'user-1',
+        accessToken: 'token-1',
+        refreshToken: 'refresh-1',
+        expiresAt: '2026-03-23T10:20:00.000Z',
+        tokenType: 'Bearer',
+        scope: ['sync'],
+      },
+      updatedAt: '2026-03-23T10:00:00.000Z',
+    }));
+    clearAuthSessionMock.mockReset();
+    clearAuthSessionMock.mockImplementation(async () => ({
+      session: null,
+      updatedAt: null,
+    }));
     listDevicesMock.mockReset();
     listDevicesMock.mockImplementation(async () => ([
       {
@@ -334,9 +387,180 @@ describe('UserOptionsModal sync shell', () => {
     );
 
     expect(
-      await screen.findByText('登录态已过期', {}, { timeout: 10000 }),
+      await screen.findByText('登录态已过期，请重新导入登录态。', {}, { timeout: 10000 }),
     ).toBeInTheDocument();
     expect(listDevicesMock).not.toHaveBeenCalled();
+  });
+
+  it('guides empty auth state with import action and saves auth session', async () => {
+    getShellStateMock
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'empty',
+        devicePhase: 'anonymous',
+        canSync: false,
+      })
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'active',
+        devicePhase: 'needs-registration',
+        canSync: true,
+      });
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="sync" />
+      </AntdApp>,
+    );
+
+    expect(
+      await screen.findByText('请先导入登录态后再执行同步。', {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(await screen.findByLabelText('登录态 JSON'), {
+      target: {
+        value: JSON.stringify({
+          userId: 'user-empty',
+          accessToken: 'token-empty',
+          refreshToken: 'refresh-empty',
+          expiresAt: '2026-03-24T09:30:00.000Z',
+          tokenType: 'Bearer',
+          scope: ['sync', 'tasks'],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '导入登录态' }));
+
+    await waitFor(() => {
+      expect(saveAuthSessionMock).toHaveBeenCalledWith({
+        userId: 'user-empty',
+        accessToken: 'token-empty',
+        refreshToken: 'refresh-empty',
+        expiresAt: '2026-03-24T09:30:00.000Z',
+        tokenType: 'Bearer',
+        scope: ['sync', 'tasks'],
+      });
+      expect(getShellStateMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('guides refresh-needed state with an update action', async () => {
+    getShellStateMock
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'refresh-needed',
+        devicePhase: 'needs-registration',
+        canSync: true,
+      })
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'active',
+        devicePhase: 'needs-registration',
+        canSync: true,
+      });
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="sync" />
+      </AntdApp>,
+    );
+
+    expect(
+      await screen.findByText('登录态接近过期，请尽快更新登录态。', {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(await screen.findByLabelText('登录态 JSON'), {
+      target: {
+        value: JSON.stringify({
+          userId: 'user-refresh',
+          accessToken: 'token-refresh',
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '更新登录态' }));
+
+    await waitFor(() => {
+      expect(saveAuthSessionMock).toHaveBeenCalledWith({
+        userId: 'user-refresh',
+        accessToken: 'token-refresh',
+      });
+      expect(getShellStateMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('guides expired state with re-import and supports clearing auth session', async () => {
+    getShellStateMock
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'expired',
+        devicePhase: 'anonymous',
+        canSync: false,
+      })
+      .mockResolvedValueOnce({
+        deviceId: 'device-1',
+        syncEnabled: true,
+        pendingOutboxCount: 0,
+        lastPullAt: null,
+        lastPushAt: null,
+        lastSuccessfulSyncAt: null,
+        deviceRegisteredAt: null,
+        serverConfigured: true,
+        authPhase: 'empty',
+        devicePhase: 'anonymous',
+        canSync: false,
+      });
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="sync" />
+      </AntdApp>,
+    );
+
+    expect(
+      await screen.findByText('登录态已过期，请重新导入登录态。', {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '清除登录态' }));
+
+    await waitFor(() => {
+      expect(clearAuthSessionMock).toHaveBeenCalledTimes(1);
+      expect(getShellStateMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   it('warns when the current registered device is missing from server diagnostics', async () => {

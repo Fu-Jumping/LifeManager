@@ -121,7 +121,7 @@ describe('BlockEditor Interaction', () => {
     const text = screen.getByText('列表内容');
     fireEvent.click(text);
 
-    const ulBtn = screen.getByRole('button', { name: /bullet-list/i });
+    const ulBtn = screen.getByRole('button', { name: '无序列表' });
     fireEvent.click(ulBtn);
 
     await waitFor(() => {
@@ -136,7 +136,7 @@ describe('BlockEditor Interaction', () => {
     const text = screen.getByText('列表内容');
     fireEvent.click(text);
 
-    const pBtn = screen.getByRole('button', { name: /normal-text/i });
+    const pBtn = screen.getByRole('button', { name: '普通文本' });
     fireEvent.click(pBtn);
 
     await waitFor(() => {
@@ -151,7 +151,7 @@ describe('BlockEditor Interaction', () => {
     const text = screen.getByText('编号内容');
     fireEvent.click(text);
 
-    const olBtn = screen.getByRole('button', { name: /ordered-list/i });
+    const olBtn = screen.getByRole('button', { name: '有序列表' });
     fireEvent.click(olBtn);
 
     await waitFor(() => {
@@ -166,7 +166,7 @@ describe('BlockEditor Interaction', () => {
     const text = screen.getByText('编号内容');
     fireEvent.click(text);
 
-    const pBtn = screen.getByRole('button', { name: /normal-text/i });
+    const pBtn = screen.getByRole('button', { name: '普通文本' });
     fireEvent.click(pBtn);
 
     await waitFor(() => {

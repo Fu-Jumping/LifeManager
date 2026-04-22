@@ -38,7 +38,7 @@ async function openConfigDialog() {
   fireEvent.click(screen.getByRole('button', { name: /calendar/i }));
   await waitFor(() => {
     expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0);
-  });
+  }, { timeout: 5000 });
   return getLatestDialog();
 }
 

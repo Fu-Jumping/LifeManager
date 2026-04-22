@@ -1,7 +1,21 @@
 // electron/preload.ts
 import * as electron from 'electron';
 import type { AuthSessionInput } from '../src/types/auth';
-import type { SyncStatePatch } from '../src/types/sync';
+import type {
+  AIConnectionValidationInput,
+  AIConnectionValidationResult,
+} from '../src/shared/ai/providerTypes';
+import type {
+  AIAssistantCoachInput,
+  AIAssistantCoachResponse,
+  AIAssistantParseInput,
+  AIAssistantParseResult,
+} from '../src/types/ai';
+import type {
+  SyncApplyResult,
+  SyncRecordEnvelope,
+  SyncStatePatch,
+} from '../src/types/sync';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
@@ -11,14 +25,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
+  dbApplySyncRecords: (records: SyncRecordEnvelope[]): Promise<SyncApplyResult> =>
+    ipcRenderer.invoke('db:apply-sync-records', records),
   authSessionRead: () => ipcRenderer.invoke('auth-session:read'),
   authSessionSave: (session: AuthSessionInput) =>
     ipcRenderer.invoke('auth-session:save', session),
   authSessionClear: () => ipcRenderer.invoke('auth-session:clear'),
+  aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
+  aiSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-secret:save', apiKey),
+  aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
+  aiValidateConnection: (
+    input: AIConnectionValidationInput,
+  ): Promise<AIConnectionValidationResult> =>
+    ipcRenderer.invoke('ai:validate-connection', input),
+  aiParseInput: (
+    input: AIAssistantParseInput,
+  ): Promise<AIAssistantParseResult> =>
+    ipcRenderer.invoke('ai:parse-input', input),
+  aiCoach: (
+    input: AIAssistantCoachInput,
+  ): Promise<AIAssistantCoachResponse> =>
+    ipcRenderer.invoke('ai:coach', input),
   syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
   syncStateUpdate: (patch: SyncStatePatch) =>
     ipcRenderer.invoke('sync-state:update', patch),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  // Media selection and file authorization expose local desktop capabilities only.
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
@@ -79,6 +111,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 });
 
+// Notes lives in a local filesystem workspace and is intentionally outside the sync contract.
 contextBridge.exposeInMainWorld('notesAPI', {
   readDir: () => ipcRenderer.invoke('notes:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
@@ -96,6 +129,7 @@ contextBridge.exposeInMainWorld('notesAPI', {
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
 });
 
+// JournalLibrary is a local mirror bridge around lowdb journals, not a separate sync source.
 contextBridge.exposeInMainWorld('journalLibraryAPI', {
   readDir: () => ipcRenderer.invoke('journal-library:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('journal-library:read-file', path),

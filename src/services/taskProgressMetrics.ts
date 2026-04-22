@@ -1,0 +1,59 @@
+import type { Task } from '../types';
+import { clampDaysCount } from '../utils/dayCountProgress';
+import { fromMinutes, toMinutes } from '../utils/progressTime';
+
+const DAY_UNIT = '天';
+
+export interface TaskProgressMetrics {
+  unit: string;
+  totalBase: number;
+  totalDisplay: number;
+  currentBase: number;
+  currentDisplay: number;
+  percent: number;
+  isTime: boolean;
+  isDayProgress: boolean;
+}
+
+export const resolveTaskProgressMetrics = (
+  task: Task,
+  asOfDate: string,
+): TaskProgressMetrics | null => {
+  const config = task.progressConfig;
+  if (!config || task.dateMode !== 'progress') {
+    return null;
+  }
+
+  const isTime = config.type === 'time';
+  const unit = config.unit || (isTime ? '分钟' : '次');
+  const isDayProgress = unit === DAY_UNIT;
+  const startDate = task.startDate || task.planDate || task.createdAt?.slice(0, 10);
+  const totalDisplay = config.total || 0;
+  const totalBase = isTime && !isDayProgress
+    ? toMinutes(totalDisplay, unit)
+    : totalDisplay;
+  const currentBase = isTime
+    ? isDayProgress
+      ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
+      : Math.round(task.timeSpent || 0)
+    : isDayProgress
+      ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
+      : config.currentCount || 0;
+  const currentDisplay = isTime && !isDayProgress
+    ? fromMinutes(currentBase, unit)
+    : currentBase;
+  const percent = totalBase > 0
+    ? Math.min(100, Math.round((currentBase / totalBase) * 100))
+    : 0;
+
+  return {
+    unit,
+    totalBase,
+    totalDisplay,
+    currentBase,
+    currentDisplay,
+    percent,
+    isTime,
+    isDayProgress,
+  };
+};

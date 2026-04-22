@@ -65,9 +65,9 @@ describe('DietRecordPage lazy modal loading', () => {
 
     const { default: DietRecordPage } = await import('./index');
 
-    render(<DietRecordPage />);
+    const { container } = render(<DietRecordPage />);
 
-    const floatButton = document.querySelector('.ant-float-btn');
+    const floatButton = container.querySelector('.ant-float-btn');
     expect(floatButton).not.toBeNull();
     fireEvent.click(floatButton as HTMLElement);
 

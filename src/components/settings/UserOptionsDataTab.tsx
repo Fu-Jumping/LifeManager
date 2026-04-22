@@ -35,24 +35,21 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
         </Title>
         <Form.Item label="默认图片导出路径">
           <Space.Compact style={{ width: '100%' }}>
-            <Form.Item shouldUpdate={(prev, curr) => prev.exportPath !== curr.exportPath} noStyle>
-              {({ getFieldValue }) => (
-                <Input
-                  readOnly
-                  placeholder="未设置（导出时再选择）"
-                  value={getFieldValue('exportPath') || undefined}
-                />
-              )}
+            <Form.Item name="exportPath" noStyle>
+              <Input
+                readOnly
+                placeholder="未设置（导出时再选择）"
+              />
             </Form.Item>
             <Button icon={<FolderOpenOutlined />} onClick={() => void onSelectExportPath()}>
               选择
             </Button>
-            <Button danger onClick={() => form.setFieldsValue({ exportPath: undefined })}>
+            <Button danger onClick={() => form.setFieldValue('exportPath', '')}>
               清除
             </Button>
           </Space.Compact>
           <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 6 }}>
-            设置后，每日总结导出会默认保存到这个文件夹，不再反复弹窗。
+            设置后，每日总结、统计图和周回顾导出会默认保存到这个文件夹，不再反复弹窗。
           </div>
         </Form.Item>
       </Form>

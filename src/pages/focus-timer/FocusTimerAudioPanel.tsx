@@ -44,16 +44,16 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-          <SoundOutlined /> Audio Settings
+          <SoundOutlined /> 背景音设置
         </span>
-        <Switch checked={isPlayingNoise} onChange={onTogglePlayback} checkedChildren="开" unCheckedChildren="Off" />
+        <Switch checked={isPlayingNoise} onChange={onTogglePlayback} checkedChildren="开" unCheckedChildren="关" />
       </div>
       <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
         <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={onImportFiles}>
           导入文件
         </Button>
         <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={onImportFolder}>
-          Import Folder
+          导入文件夹
         </Button>
       </div>
     </div>
@@ -83,7 +83,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
         <Radio.Button value="single" style={{ width: '33%', textAlign: 'center' }}>
           <Tooltip title="单曲循环">
             <Space>
-              <span role="img" aria-label="repeat-one" className="anticon anticon-repeat-one">
+              <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
                 <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
                   <path d="M7,7H17V10L21,6L17,2V5H5V11H7V7M17,17H7V14L3,18L7,22V19H19V13H17V17M13,15V9H12L10,10V11.5L11.5,10.5H12V15H13Z" />
                 </svg>
@@ -108,7 +108,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
 
     <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 4 }}>
       {noises.length === 0 ? (
-        <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>No background audio</div>
+        <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景音</div>
       ) : (
         noises.map((item) => (
           <div
@@ -149,7 +149,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
             {item.isCustom ? (
               <Popconfirm
                 title="移除该音频？"
-                description="Only remove it from the library."
+                description="仅从素材库中移除，不会删除原文件。"
                 okText="移除"
                 cancelText="取消"
                 okType="danger"

@@ -4,11 +4,13 @@ import type { Low } from 'lowdb';
 import path from 'path';
 import type { DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
 import {
-  DEFAULT_SETTINGS,
   applyUserSettingsPathMetadata,
   mergeSettings,
 } from '../src/shared/settings';
+import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNormalization';
+import { applySyncRecordsToSnapshot } from '../src/services/syncApply';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
+import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
 
 const { app, ipcMain } = electron;
 
@@ -172,12 +174,17 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
   }
 
   const migratedTasks = applyTaskMigrations(Array.isArray(snapshot.tasks) ? (snapshot.tasks as Task[]) : []);
-
   const metadataFallbackIso = new Date().toISOString();
+  const settings = mergeSettings(snapshot.settings);
+  const expandedCollections = normalizeExpandedSyncCollections(
+    snapshot,
+    settings.diet.dailyWaterGoal,
+  );
 
   return {
     ...createEmptyData(),
     ...snapshot,
+    ...expandedCollections,
     tasks: migratedTasks.tasks as DBData['tasks'],
     habits: Array.isArray(snapshot.habits)
       ? snapshot.habits.map((habit) => normalizeHabit(habit as Habit, metadataFallbackIso))
@@ -196,14 +203,7 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
         )
       : {},
     dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
-    courses: Array.isArray(snapshot.courses) ? snapshot.courses : [],
-    courseExceptions: Array.isArray(snapshot.courseExceptions) ? snapshot.courseExceptions : [],
-    semesters: Array.isArray(snapshot.semesters) ? snapshot.semesters : [],
-    weeklyReviews: Array.isArray(snapshot.weeklyReviews) ? snapshot.weeklyReviews : [],
-    sleepRecords: Array.isArray(snapshot.sleepRecords) ? snapshot.sleepRecords : [],
-    dietRecords: Array.isArray(snapshot.dietRecords) ? snapshot.dietRecords : [],
-    waterRecords: Array.isArray(snapshot.waterRecords) ? snapshot.waterRecords : [],
-    settings: mergeSettings(snapshot.settings),
+    settings,
   };
 };
 
@@ -232,6 +232,41 @@ export const replaceAllDBData = async (
   try {
     await targetDb.write();
     return cloneDBData(targetDb.data);
+  } catch (error) {
+    targetDb.data = previous;
+    throw error;
+  }
+};
+
+export const applySyncRecordsToDBData = async (
+  targetDb: Pick<Low<DBData>, 'data' | 'write'>,
+  records: SyncRecordEnvelope[],
+): Promise<SyncApplyResult> => {
+  if (records.length === 0) {
+    return {
+      appliedCount: 0,
+      snapshot: cloneDBData(targetDb.data),
+    };
+  }
+
+  const previous = cloneDBData(targetDb.data);
+  const result = applySyncRecordsToSnapshot(targetDb.data, records);
+
+  if (result.appliedCount === 0) {
+    return {
+      appliedCount: 0,
+      snapshot: cloneDBData(targetDb.data),
+    };
+  }
+
+  targetDb.data = normalizeStoredDBSnapshot(result.snapshot);
+
+  try {
+    await targetDb.write();
+    return {
+      appliedCount: result.appliedCount,
+      snapshot: cloneDBData(targetDb.data),
+    };
   } catch (error) {
     targetDb.data = previous;
     throw error;
@@ -274,6 +309,9 @@ export const setupDB = async () => {
   });
 
   ipcMain.handle('db:replace-all', async (_, snapshot: Partial<DBData>) => replaceAllDBData(db, snapshot));
+  ipcMain.handle('db:apply-sync-records', async (_, records: SyncRecordEnvelope[]) =>
+    applySyncRecordsToDBData(db, records),
+  );
 
   ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
     const keepSettings = opts?.keepSettings !== false;

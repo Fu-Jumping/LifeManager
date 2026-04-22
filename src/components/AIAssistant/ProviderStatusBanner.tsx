@@ -1,0 +1,473 @@
+import React from 'react';
+import { Alert, Button, Space, Tag, Typography } from 'antd';
+import type {
+  AIProviderCapabilityCheck,
+  AIProviderCapabilities,
+  AIConnectionValidationResult,
+  AIProviderReadiness,
+  AISecretStorageMode,
+} from '../../shared/ai/providerTypes';
+
+const { Text } = Typography;
+
+interface ProviderStatusBannerProps {
+  configured: boolean;
+  providerLabel?: string;
+  baseUrl?: string;
+  model?: string;
+  lastValidatedAt?: string | null;
+  streamingEnabled?: boolean;
+  streamingAvailable?: boolean;
+  hasKey: boolean;
+  storageMode?: AISecretStorageMode;
+  validationResult?: AIConnectionValidationResult | null;
+  validationMatchesCurrentConfig?: boolean;
+  validationDriftLabels?: string[];
+  presetReadiness?: AIProviderReadiness;
+  onOpenSettings: () => void;
+}
+
+const CAPABILITY_LABELS: Array<{
+  key: keyof AIProviderCapabilities;
+  label: string;
+}> = [
+  { key: 'structuredOutputs', label: '结构化输出' },
+  { key: 'toolCalling', label: '工具调用' },
+  { key: 'streaming', label: '流式输出' },
+  { key: 'multiTurn', label: '多轮上下文' },
+  { key: 'chineseStable', label: '中文稳定性' },
+];
+
+const getReadinessColor = (readiness: AIProviderReadiness): string => {
+  if (readiness === 'green') {
+    return 'green';
+  }
+  if (readiness === 'yellow') {
+    return 'orange';
+  }
+  return 'red';
+};
+
+const getReadinessLabel = (readiness: AIProviderReadiness): string => {
+  if (readiness === 'green') {
+    return '稳定';
+  }
+  if (readiness === 'yellow') {
+    return '兼容';
+  }
+  return '不可用';
+};
+
+const getEndpointTierLabel = (
+  tier: AIConnectionValidationResult['endpointTier'] | undefined,
+): string | null => {
+  if (tier === 'official') {
+    return '官方渠道';
+  }
+
+  if (tier === 'gateway') {
+    return '网关渠道';
+  }
+
+  if (tier === 'custom') {
+    return '自定义渠道';
+  }
+
+  return null;
+};
+
+const getCapabilityCheckMeta = (
+  check: AIProviderCapabilityCheck | undefined,
+  available: boolean,
+): { color: string; suffix: string } => {
+  if (!check) {
+    return {
+      color: available ? 'green' : 'default',
+      suffix: available ? '可用' : '不可用',
+    };
+  }
+
+  if (check.level === 'verified') {
+    return {
+      color: 'green',
+      suffix: '已验证',
+    };
+  }
+
+  if (check.level === 'inferred') {
+    return {
+      color: 'blue',
+      suffix: '推定',
+    };
+  }
+
+  if (check.level === 'preset') {
+    return {
+      color: 'default',
+      suffix: '预设',
+    };
+  }
+
+  if (check.level === 'unverified') {
+    return {
+      color: 'orange',
+      suffix: '待验证',
+    };
+  }
+
+  if (check.level === 'limited') {
+    return {
+      color: 'orange',
+      suffix: '受限',
+    };
+  }
+
+  return {
+    color: 'default',
+    suffix: '不支持',
+  };
+};
+
+const renderCapabilityTags = (
+  capabilities: AIProviderCapabilities,
+  capabilityChecks?: AIConnectionValidationResult['capabilityChecks'],
+) => (
+  <Space wrap size={[8, 8]}>
+    {CAPABILITY_LABELS.map((item) => {
+      const check = capabilityChecks?.[item.key];
+      const meta = getCapabilityCheckMeta(check, capabilities[item.key]);
+
+      return (
+        <Tag
+          key={item.key}
+          color={meta.color}
+          title={check?.detail}
+        >
+          {`${item.label}：${meta.suffix}`}
+        </Tag>
+      );
+    })}
+  </Space>
+);
+
+const getValidationRecoveryHint = (
+  validationResult: AIConnectionValidationResult | null | undefined,
+): string | null => {
+  const code = validationResult?.error?.code;
+
+  if (!code) {
+    return null;
+  }
+
+  if (code === 'unauthorized' || code === 'forbidden') {
+    return '下一步建议：确认 API Key、Base URL 和 provider 是否对应，必要时重新保存本机 API Key。';
+  }
+
+  if (code === 'timeout' || code === 'network') {
+    return '下一步建议：先检查网络、代理或校园网环境，再重新测试连接。';
+  }
+
+  if (code === 'rate-limit') {
+    return '下一步建议：稍后再试，或切换额度更充足的模型/渠道。';
+  }
+
+  if (code === 'bad-request' || code === 'not-found') {
+    return '下一步建议：检查 Base URL、模型名和 endpoint 路径是否正确。';
+  }
+
+  if (code === 'server-error') {
+    return '下一步建议：先保留当前配置，稍后重新测试；如果持续失败，再切换 provider。';
+  }
+
+  return '下一步建议：回到 AI 设置重新测试连接，确认当前 provider、Base URL、模型和本机 API Key 这一组配置可用。';
+};
+
+const renderValidationEvidence = (
+  validationResult: AIConnectionValidationResult,
+) => (
+  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+    <Space wrap size={[8, 8]}>
+      {getEndpointTierLabel(validationResult.endpointTier) ? (
+        <Tag color={validationResult.endpointTier === 'official' ? 'blue' : 'orange'}>
+          {getEndpointTierLabel(validationResult.endpointTier)}
+        </Tag>
+      ) : null}
+      <Tag color={getReadinessColor(validationResult.readiness)}>
+        {getReadinessLabel(validationResult.readiness)}
+      </Tag>
+      <Tag color={validationResult.surface === 'responses' ? 'blue' : 'orange'}>
+        {validationResult.surface === 'responses' ? 'Responses 主链' : '兼容回退链路'}
+      </Tag>
+      {validationResult.endpointTier && validationResult.endpointTier !== 'official' ? (
+        <Tag color="gold">
+          仅依赖已验证项
+        </Tag>
+      ) : null}
+    </Space>
+    {renderCapabilityTags(
+      validationResult.capabilities,
+      validationResult.capabilityChecks,
+    )}
+    {validationResult.warnings?.length ? (
+      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+        {validationResult.warnings.map((warning) => (
+          <Text key={warning} type="secondary">
+            {warning}
+          </Text>
+        ))}
+      </Space>
+    ) : null}
+  </Space>
+);
+
+const renderSharedDetails = ({
+  providerLabel,
+  hasKey,
+  storageMode,
+  baseUrl,
+  model,
+  lastValidatedAt,
+  streamingEnabled,
+  streamingAvailable,
+  presetReadiness,
+}: Pick<
+  ProviderStatusBannerProps,
+  | 'providerLabel'
+  | 'hasKey'
+  | 'storageMode'
+  | 'baseUrl'
+  | 'model'
+  | 'lastValidatedAt'
+  | 'streamingEnabled'
+  | 'streamingAvailable'
+  | 'presetReadiness'
+>) => (
+  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+    <Space wrap>
+      <Tag color="blue">{providerLabel ?? '自定义 Provider'}</Tag>
+      <Tag color={hasKey ? 'green' : 'default'}>
+        {hasKey ? 'API Key 已就绪' : 'API Key 缺失'}
+      </Tag>
+      <Tag color={storageMode === 'session-only' ? 'orange' : 'default'}>
+        {storageMode === 'session-only' ? '仅会话保存' : '安全存储'}
+      </Tag>
+      {presetReadiness ? (
+        <Tag color={getReadinessColor(presetReadiness)}>
+          {presetReadiness === 'green' ? '稳定档' : presetReadiness === 'yellow' ? '兼容档' : '不可用'}
+        </Tag>
+      ) : null}
+      {streamingEnabled ? (
+        <Tag color={streamingAvailable ? 'green' : 'orange'}>
+          {streamingAvailable ? '流式解析开启' : '流式解析不可用'}
+        </Tag>
+      ) : (
+        <Tag>流式解析关闭</Tag>
+      )}
+    </Space>
+    <Text>Base URL: {baseUrl ?? '未配置'}</Text>
+    <Text>模型: {model ?? '未配置'}</Text>
+    <Text>最近验证: {lastValidatedAt ?? '尚未验证'}</Text>
+  </Space>
+);
+
+const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
+  configured,
+  providerLabel,
+  baseUrl,
+  model,
+  lastValidatedAt,
+  streamingEnabled,
+  streamingAvailable,
+  hasKey,
+  storageMode,
+  validationResult,
+  validationMatchesCurrentConfig = true,
+  validationDriftLabels = [],
+  presetReadiness,
+  onOpenSettings,
+}) => {
+  if (!configured) {
+    return (
+      <Alert
+        data-testid="ai-provider-banner-unconfigured"
+        type="warning"
+        showIcon
+        title="当前设备还没有完成 AI 接入"
+        description={(
+          <Space orientation="vertical" size={8}>
+            <Text>需要先在设置里补齐 provider、Base URL、模型和本机 API Key，AI 页面才会进入解析流程。</Text>
+            <div>
+              <Button type="primary" onClick={onOpenSettings}>
+                打开 AI 设置
+              </Button>
+            </div>
+          </Space>
+        )}
+      />
+    );
+  }
+
+  const bannerFooter = (
+    <div>
+      <Button onClick={onOpenSettings}>
+        调整 AI 设置
+      </Button>
+    </div>
+  );
+
+  if (!validationResult) {
+    return (
+      <Alert
+        data-testid="ai-provider-banner-unvalidated"
+        type="warning"
+        showIcon
+        title="当前配置尚未验证"
+        description={(
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+            <Text>建议先在设置里测试连接，确认这组 provider、Base URL 和模型可以正常工作后再开始解析。</Text>
+            {renderSharedDetails({
+              providerLabel,
+              hasKey,
+              storageMode,
+              baseUrl,
+              model,
+              lastValidatedAt,
+              streamingEnabled,
+              streamingAvailable,
+              presetReadiness,
+            })}
+            {bannerFooter}
+          </Space>
+        )}
+      />
+    );
+  }
+
+  if (!validationMatchesCurrentConfig) {
+    return (
+      <Alert
+        data-testid="ai-provider-banner-stale"
+        type="warning"
+        showIcon
+        title="当前配置与最近一次验证结果不一致"
+        description={(
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+            <Text>你已经改过 provider、Base URL、模型或本机 API Key，旧的验证结果不能再代表当前配置。</Text>
+            {validationDriftLabels.length > 0 ? (
+              <Text>已变化项：{validationDriftLabels.join('、')}</Text>
+            ) : null}
+            {renderSharedDetails({
+              providerLabel,
+              hasKey,
+              storageMode,
+              baseUrl,
+              model,
+              lastValidatedAt: validationResult.testedAt,
+              streamingEnabled,
+              streamingAvailable,
+              presetReadiness,
+            })}
+            {renderValidationEvidence(validationResult)}
+            {bannerFooter}
+          </Space>
+        )}
+      />
+    );
+  }
+
+  if (!validationResult.ok) {
+    const recoveryHint = getValidationRecoveryHint(validationResult);
+
+    return (
+      <Alert
+        data-testid="ai-provider-banner-invalid"
+        type="error"
+        showIcon
+        title="最近一次连接测试失败"
+        description={(
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+            <Text>{validationResult.error?.message ?? validationResult.message}</Text>
+            {recoveryHint ? (
+              <Text>{recoveryHint}</Text>
+            ) : null}
+            {renderSharedDetails({
+              providerLabel,
+              hasKey,
+              storageMode,
+              baseUrl,
+              model,
+              lastValidatedAt: validationResult.testedAt,
+              streamingEnabled,
+              streamingAvailable,
+              presetReadiness,
+            })}
+            {renderValidationEvidence(validationResult)}
+            {bannerFooter}
+          </Space>
+        )}
+      />
+    );
+  }
+
+  if (validationResult.readiness === 'yellow') {
+    return (
+      <Alert
+        data-testid="ai-provider-banner-limited"
+        type="warning"
+        showIcon
+        title="当前连接可用，但能力受限"
+        description={(
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+            <Text>
+              {validationResult.surface === 'chat-completions'
+                ? '当前 endpoint 通过兼容回退工作，结构化输出和工具调用能力会更弱。'
+                : validationResult.message}
+            </Text>
+            {renderSharedDetails({
+              providerLabel,
+              hasKey,
+              storageMode,
+              baseUrl,
+              model,
+              lastValidatedAt: validationResult.testedAt,
+              streamingEnabled,
+              streamingAvailable,
+              presetReadiness,
+            })}
+            {renderValidationEvidence(validationResult)}
+            {bannerFooter}
+          </Space>
+        )}
+      />
+    );
+  }
+
+  return (
+    <Alert
+      data-testid="ai-provider-banner-ready"
+      type="success"
+      showIcon
+      title="当前设备已接入 AI 助手"
+      description={(
+        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+          <Text>这组配置最近一次连接测试已通过，可以直接进入解析流程。</Text>
+          {renderSharedDetails({
+            providerLabel,
+            hasKey,
+            storageMode,
+            baseUrl,
+            model,
+            lastValidatedAt: validationResult.testedAt,
+            streamingEnabled,
+            streamingAvailable,
+            presetReadiness,
+          })}
+          {renderValidationEvidence(validationResult)}
+          {bannerFooter}
+        </Space>
+      )}
+    />
+  );
+};
+
+export default ProviderStatusBanner;

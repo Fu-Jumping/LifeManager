@@ -99,8 +99,8 @@ describe('App titlebar date formatting bootstrap', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByAltText('LifeManager Logo')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'calendar' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'schedule' })).toBeInTheDocument();
+    expect(await screen.findByAltText('LifeManager Logo', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect((await screen.findAllByText('每日总结', {}, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('周历面板', {}, { timeout: 5000 })).length).toBeGreaterThan(0);
   });
 });

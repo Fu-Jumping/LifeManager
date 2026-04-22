@@ -1,7 +1,7 @@
 {
   "name": "lifemanager",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.2.1",
   "main": "dist-electron/main.js",
   "type": "module",
   "author": "Claude Code",
@@ -72,6 +72,7 @@
       "output": "release/${version}",
       "buildResources": "build"
     },
+    "afterExtract": "./scripts/electronBuilder.afterExtract.cjs",
     "files": [
       "dist-electron/**/*",
       "dist/**/*"
@@ -91,6 +92,7 @@
       }
     ],
     "win": {
+      "executableName": "LifeManager",
       "icon": "icon.ico",
       "target": [
         {

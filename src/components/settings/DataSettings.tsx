@@ -70,16 +70,16 @@ const DataSettings: React.FC = () => {
             content: (
                 <div>
                     <div>此操作将永久删除所有任务、习惯、专注记录等数据。</div>
-                    <div style={{ marginTop: 8 }}>请输入 "DELETE" 确认。</div>
+                    <div style={{ marginTop: 8 }}>请输入“删除”确认。</div>
                     <Input
                         autoFocus
-                        placeholder="DELETE"
+                        placeholder="删除"
                         onChange={(e) => {
                             confirmText = e.target.value;
-                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
                         }}
                         onPressEnter={() => {
-                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
                         }}
                         style={{ marginTop: 12 }}
                     />
@@ -89,9 +89,9 @@ const DataSettings: React.FC = () => {
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
-                if (confirmText.trim() !== 'DELETE') {
-                    message.error('请输入 "DELETE" 确认');
-                    throw new Error('DELETE confirmation required');
+                if (confirmText.trim() !== '删除') {
+                    message.error('请输入“删除”确认');
+                    throw new Error('删除确认必填');
                 }
                 await clearAllData({ keepSettings: true });
                 // 同时清除专注时钟的背景图和背景音素材库（不删除原始文件）

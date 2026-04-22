@@ -57,6 +57,18 @@ vi.mock('../services/db', () => {
     notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
     interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
     diet: { dailyWaterGoal: 2000 },
+    dailySummary: {
+      sections: {
+        sleep: true,
+        focus: true,
+        diet: true,
+        journal: true,
+        tasks: true,
+        projectProgress: true,
+        habits: true,
+        tomorrowPlan: true,
+      },
+    },
     sync: { serverBaseUrl: undefined },
   };
 

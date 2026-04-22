@@ -50,6 +50,229 @@ describe('DailySummary 明日计划同步', () => {
     };
   });
 
+  it('次日初始化时仅将明日计划中的明确列表项转换为今日待办', async () => {
+    const RealDate = Date;
+    const fixed = new RealDate(2026, 2, 19, 10, 0, 0);
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return fixed;
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return fixed.getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    const db: any = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {
+        '2026-03-18': {
+          date: '2026-03-18',
+          lifeLog: '',
+          tomorrowPlan: [
+            '明天先复盘今天',
+            '- 清理收件箱',
+            '1. 跑步 30 分钟',
+            '- [ ] 阅读 20 页',
+            '普通段落，不应转成任务',
+          ].join('\n'),
+        },
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+    };
+
+    try {
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('daily-summary-tomorrow-header');
+
+      await waitFor(() => {
+        expect(db.tasks).toHaveLength(3);
+      });
+
+      expect(db.tasks.map((task: any) => task.title)).toEqual([
+        '清理收件箱',
+        '跑步 30 分钟',
+        '阅读 20 页',
+      ]);
+      expect(db.tasks.every((task: any) => task.planDate === '2026-03-19')).toBe(true);
+      expect(db.tasks.every((task: any) => task.isDailyPlan)).toBe(true);
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  });
+
+  it('可直接将明日计划草稿中的列表项生成到明日任务', async () => {
+    const RealDate = Date;
+    const fixed = new RealDate(2026, 2, 18, 10, 0, 0);
+
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return fixed;
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return fixed.getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    const db: any = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {
+        '2026-03-18': {
+          date: '2026-03-18',
+          lifeLog: '',
+          tomorrowPlan: '',
+        },
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+    };
+
+    try {
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      const tomorrowPlanInput = await screen.findByTestId('daily-summary-tomorrow-plan-input');
+      fireEvent.change(tomorrowPlanInput, {
+        target: {
+          value: ['先记个提醒', '- 清理收件箱', '1. 复盘本周', '普通段落'].join('\n'),
+        },
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: '从草稿生成任务' }));
+
+      await waitFor(() => {
+        expect(db.tasks).toHaveLength(2);
+      });
+
+      expect(db.tasks.map((task: any) => task.title)).toEqual(['清理收件箱', '复盘本周']);
+      expect(db.tasks.every((task: any) => task.planDate === '2026-03-19')).toBe(true);
+      expect(await screen.findByText('清理收件箱')).toBeInTheDocument();
+      expect(screen.getByText('复盘本周')).toBeInTheDocument();
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  });
+
+  it('次日初始化时会跳过昨天草稿里已提前生成过的同名任务', async () => {
+    const RealDate = Date;
+    const fixed = new RealDate(2026, 2, 19, 10, 0, 0);
+
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return fixed;
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return fixed.getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    const db: any = {
+      tasks: [
+        {
+          id: 'existing-task',
+          title: '清理收件箱',
+          status: 'todo',
+          isDailyPlan: true,
+          planDate: '2026-03-19',
+          timeSpent: 0,
+          createdAt: '2026-03-18T22:00:00.000Z',
+          updatedAt: '2026-03-18T22:00:00.000Z',
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {
+        '2026-03-18': {
+          date: '2026-03-18',
+          lifeLog: '',
+          tomorrowPlan: [
+            '- 清理收件箱',
+            '1. 跑步 30 分钟',
+            '- [ ] 阅读 20 页',
+          ].join('\n'),
+        },
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+    };
+
+    try {
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('daily-summary-tomorrow-header');
+
+      await waitFor(() => {
+        expect(db.tasks).toHaveLength(3);
+      });
+
+      expect(db.tasks.map((task: any) => task.title)).toEqual([
+        '清理收件箱',
+        '跑步 30 分钟',
+        '阅读 20 页',
+      ]);
+    } finally {
+      globalThis.Date = RealDate;
+    }
+  });
+
   it(
     '新增明日任务后主界面无需切换即可更新',
     async () => {

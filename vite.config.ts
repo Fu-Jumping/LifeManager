@@ -3,6 +3,10 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron/simple'
 import renderer from 'vite-plugin-electron-renderer'
+import {
+  reloadOrStartElectronDevApp,
+  startElectronDevApp,
+} from './build/viteElectronDev'
 
 const toPosixPath = (value: string) => value.replace(/\\/g, '/')
 
@@ -51,9 +55,17 @@ export default defineConfig({
     electron({
       main: {
         entry: 'electron/main.ts',
+        onstart({ startup }) {
+          return startElectronDevApp(startup)
+        },
       },
       preload: {
         input: 'electron/preload.ts',
+        onstart(args) {
+          return reloadOrStartElectronDevApp(args, {
+            electronApp: (process as NodeJS.Process & { electronApp?: unknown }).electronApp,
+          })
+        },
       },
     }),
     renderer(),
@@ -69,7 +81,14 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['src/test/setup.ts'],
-    exclude: [...configDefaults.exclude, 'electron/**/*.test.ts', 'apps/server/**'],
+    exclude: [
+      ...configDefaults.exclude,
+      'electron/**/*.test.ts',
+      'apps/server/**',
+      '.claude/**',
+      '.trae/**',
+      '.codex/**',
+    ],
     testTimeout: 30000,
     hookTimeout: 30000,
   },

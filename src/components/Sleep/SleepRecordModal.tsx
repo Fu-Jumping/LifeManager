@@ -3,8 +3,13 @@ import { Modal, Form, TimePicker, Rate, Input, Tag, Button, message, Space, Typo
 import dayjs, { Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { SleepRecord, SleepQuality } from '../../types';
-import { getDB, updateDB } from '../../services/db';
+import {
+  saveSleepRecord,
+  softDeleteSleepRecord,
+} from '../../commands/wellness';
+import { getDB } from '../../services/db';
 import { SLEEP_TAGS, QUALITY_OPTIONS } from './constants';
+import { isActiveSyncEntity } from '../../utils/syncFilters';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -22,6 +27,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
   const [duration, setDuration] = useState('0h 0m');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [quality, setQuality] = useState<number>(3);
+  const [existingRecord, setExistingRecord] = useState<SleepRecord | null>(null);
 
   useEffect(() => {
     if (visible) {
@@ -31,15 +37,17 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
       setDuration('0h 0m');
       setSelectedTags([]);
       setQuality(3);
+      setExistingRecord(null);
     }
   }, [visible, currentDate]);
 
   const loadData = async () => {
     try {
       const db = await getDB();
-      const record = db.sleepRecords?.find(r => r.date === currentDate);
+      const record = db.sleepRecords?.find((r) => r.date === currentDate && isActiveSyncEntity(r));
       
       if (record) {
+        setExistingRecord(record);
         const bedTime = dayjs(record.bedTime, 'HH:mm');
         const wakeTime = dayjs(record.wakeTime, 'HH:mm');
         form.setFieldsValue({
@@ -52,6 +60,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
         setSelectedTags(record.tags || []);
         calculateDuration(bedTime, wakeTime);
       } else {
+        setExistingRecord(null);
         // Defaults: 23:00 - 07:00
         const defaultBed = dayjs('23:00', 'HH:mm');
         const defaultWake = dayjs('07:00', 'HH:mm');
@@ -128,11 +137,10 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
       let diffMinutes = endMinutes - startMinutes;
       if (diffMinutes < 0) diffMinutes += 24 * 60;
 
-      const db = await getDB();
-      const existingIndex = db.sleepRecords?.findIndex(r => r.date === currentDate);
+      const nowIso = new Date().toISOString();
       
       const newRecord: SleepRecord = {
-        id: existingIndex >= 0 ? db.sleepRecords[existingIndex].id : uuidv4(),
+        id: existingRecord?.id || uuidv4(),
         date: currentDate,
         bedTime,
         wakeTime,
@@ -140,23 +148,35 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
         quality: values.quality,
         tags: selectedTags,
         memo: values.memo,
-        createdAt: existingIndex >= 0 ? db.sleepRecords[existingIndex].createdAt : new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: existingRecord?.createdAt || nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       };
 
-      const newRecords = [...(db.sleepRecords || [])];
-      if (existingIndex >= 0) {
-        newRecords[existingIndex] = newRecord;
-      } else {
-        newRecords.push(newRecord);
-      }
-
-      await updateDB('sleepRecords', newRecords);
+      await saveSleepRecord(newRecord);
       message.success('睡眠记录已保存');
       onSuccess();
     } catch (error) {
       console.error(error);
       message.error('保存失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!existingRecord) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+      await softDeleteSleepRecord(existingRecord.id);
+      message.success('睡眠记录已删除');
+      onSuccess();
+    } catch (error) {
+      console.error(error);
+      message.error('删除失败');
     } finally {
       setLoading(false);
     }
@@ -169,9 +189,30 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({ visible, onCancel, 
       title={`记录睡眠 (${currentDate})`}
       open={visible}
       onCancel={onCancel}
-      onOk={handleSubmit}
-      confirmLoading={loading}
       width={600}
+      footer={[
+        existingRecord ? (
+          <Button
+            key="delete"
+            danger
+            onClick={() => void handleDelete()}
+            loading={loading}
+          >
+            删除记录
+          </Button>
+        ) : null,
+        <Button key="cancel" onClick={onCancel} disabled={loading}>
+          取消
+        </Button>,
+        <Button
+          key="save"
+          type="primary"
+          onClick={() => void handleSubmit()}
+          loading={loading}
+        >
+          保存
+        </Button>,
+      ]}
     >
       <Form
         form={form}

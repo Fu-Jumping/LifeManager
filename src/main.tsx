@@ -10,7 +10,7 @@ const isNotesExportView = new URLSearchParams(window.location.search).get('notes
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isNotesExportView ? (
-      <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>Preparing export…</div>}>
+      <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
       </Suspense>
     ) : (

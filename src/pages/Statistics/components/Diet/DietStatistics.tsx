@@ -21,6 +21,7 @@ import type { DietRecord, DailyWater } from "../../../../types";
 import LegendPieChart from "../../../../components/LegendPieChart";
 import { TAG_LABELS, FEELING_LABELS } from "../../../../constants/diet";
 import { DIET_ICON_CATEGORIES } from "../../../../data/dietIcons";
+import { isActiveSyncEntity } from "../../../../utils/syncFilters";
 
 interface DietStatisticsProps {
   dietRecords: DietRecord[];
@@ -63,12 +64,12 @@ const DietStatistics: React.FC<DietStatisticsProps> = ({
 
     // Filter diet records
     const relevantMeals = (dietRecords || []).filter(
-      (r) => r.date >= startStr && r.date <= endStr,
+      (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
     );
 
     // Filter water records
     const relevantWater = (waterRecords || []).filter(
-      (r) => r.date >= startStr && r.date <= endStr,
+      (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
     );
 
     const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
@@ -109,10 +110,11 @@ const DietStatistics: React.FC<DietStatisticsProps> = ({
   const waterTrend = useMemo(() => {
     return datesInView.map((date) => {
       const record = (waterRecords || []).find((r) => r.date === date);
+      const activeRecord = record && isActiveSyncEntity(record) ? record : undefined;
       return {
         date: dayjs(date).format("MM-DD"),
-        amount: record?.amount || 0,
-        goal: record?.goal || 2000,
+        amount: activeRecord?.amount || 0,
+        goal: activeRecord?.goal || 2000,
       };
     });
   }, [datesInView, waterRecords]);
@@ -123,7 +125,7 @@ const DietStatistics: React.FC<DietStatisticsProps> = ({
     const endStr = end.format("YYYY-MM-DD");
 
     const relevantMeals = (dietRecords || []).filter(
-      (r) => r.date >= startStr && r.date <= endStr,
+      (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
     );
 
     const dist: Record<string, number> = {};
@@ -145,7 +147,7 @@ const DietStatistics: React.FC<DietStatisticsProps> = ({
     const endStr = end.format("YYYY-MM-DD");
 
     const relevantMeals = (dietRecords || []).filter(
-      (r) => r.date >= startStr && r.date <= endStr,
+      (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
     );
 
     // Create a map for fast lookup
@@ -183,7 +185,7 @@ const DietStatistics: React.FC<DietStatisticsProps> = ({
     const endStr = end.format("YYYY-MM-DD");
 
     const relevantMeals = (dietRecords || []).filter(
-      (r) => r.date >= startStr && r.date <= endStr,
+      (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
     );
 
     const dist: Record<string, number> = {};

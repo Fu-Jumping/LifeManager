@@ -178,3 +178,21 @@ export const serializeMarkdown = (blocks: Block[]): string => {
     }
   }).join('\n');
 };
+
+export const extractMarkdownImageSources = (markdown: string): string[] => {
+  if (!markdown) {
+    return [];
+  }
+
+  const sources: string[] = [];
+  const imagePattern = /!\[[^\]]*]\((.+?)\)/g;
+
+  for (const match of markdown.matchAll(imagePattern)) {
+    const source = match[1]?.trim();
+    if (source) {
+      sources.push(source);
+    }
+  }
+
+  return sources;
+};

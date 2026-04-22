@@ -45,7 +45,7 @@ function deriveAutoProjectStatus(value?: TaskDateValue): ProjectStatus {
     return getProjectStatus(
       {
         id: '__project-preview__',
-        title: 'Project Preview',
+        title: '项目预览',
         status: 'todo',
         isDailyPlan: false,
         timeSpent: 0,

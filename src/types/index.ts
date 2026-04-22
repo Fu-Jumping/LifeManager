@@ -1,4 +1,9 @@
 import type { TaskQuadrant, TaskScene, TaskStatus } from '../utils/constants';
+import type {
+  AIConnectionValidationResult,
+  AIProviderPreset,
+} from '../shared/ai/providerTypes';
+import type { AIMemoryCard } from './ai';
 
 export type { TaskQuadrant, TaskScene, TaskStatus };
 
@@ -174,6 +179,8 @@ export interface Course {
   schedule: CourseSchedule[];
   semesterId: string;
   createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export interface CourseException {
@@ -186,6 +193,9 @@ export interface CourseException {
   newLocation?: string;
   reason?: string;
   note?: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export interface Semester {
@@ -194,6 +204,9 @@ export interface Semester {
   startDate: string;
   totalWeeks: number;
   isCurrent: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export interface WeeklyReview {
@@ -209,6 +222,7 @@ export interface WeeklyReview {
   };
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export type SleepQuality = 1 | 2 | 3 | 4 | 5;
@@ -224,6 +238,7 @@ export interface SleepRecord {
   memo?: string;
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export interface DBData {
@@ -242,6 +257,7 @@ export interface DBData {
   sleepRecords: SleepRecord[];
   dietRecords: DietRecord[];
   waterRecords: DailyWater[];
+  aiMemoryCards?: AIMemoryCard[];
   settings?: AppSettings;
 }
 
@@ -282,13 +298,39 @@ export interface DietRecord {
   healthScore?: 1 | 2 | 3 | 4 | 5;
   createdAt: string;
   updatedAt: string;
+  deletedAt?: string | null;
+}
+
+export interface WaterIntake {
+  intakeId: string;
+  time: string;
+  amount: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
 }
 
 export interface DailyWater {
+  id: string;
   date: string;
   amount: number;
   goal: number;
-  intakes: { time: string; amount: number }[];
+  goalUpdatedAt: string;
+  intakes: WaterIntake[];
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
+export interface DailySummarySections {
+  sleep: boolean;
+  focus: boolean;
+  diet: boolean;
+  journal: boolean;
+  tasks: boolean;
+  projectProgress: boolean;
+  habits: boolean;
+  tomorrowPlan: boolean;
 }
 
 export interface AppSettings {
@@ -347,8 +389,20 @@ export interface AppSettings {
   diet: {
     dailyWaterGoal: number;
   };
+  dailySummary: {
+    sections: DailySummarySections;
+  };
   sync: {
     serverBaseUrl?: string;
+  };
+  ai: {
+    providerPreset: AIProviderPreset;
+    baseUrl?: string;
+    model?: string;
+    enableStreaming: boolean;
+    allowWellnessWrites: boolean;
+    lastValidatedAt?: string | null;
+    lastValidation?: AIConnectionValidationResult | null;
   };
   syncMetadata?: UserSettingsSyncMetadata;
 }
@@ -379,7 +433,15 @@ export type UserSettingsPath =
   | 'notifications.dailySummary.time'
   | 'notifications.focusReminder.enabled'
   | 'notifications.focusReminder.interval'
-  | 'diet.dailyWaterGoal';
+  | 'diet.dailyWaterGoal'
+  | 'dailySummary.sections.sleep'
+  | 'dailySummary.sections.focus'
+  | 'dailySummary.sections.diet'
+  | 'dailySummary.sections.journal'
+  | 'dailySummary.sections.tasks'
+  | 'dailySummary.sections.projectProgress'
+  | 'dailySummary.sections.habits'
+  | 'dailySummary.sections.tomorrowPlan';
 
 export type UserSettingsPathUpdatedAt = Record<UserSettingsPath, string | null>;
 export type UserSettingsPathOperation = 'upsert' | 'delete';
@@ -411,7 +473,11 @@ export type AppSettingsPatch = {
   };
   interface?: Partial<AppSettings['interface']>;
   diet?: Partial<AppSettings['diet']>;
+  dailySummary?: {
+    sections?: Partial<AppSettings['dailySummary']['sections']>;
+  };
   sync?: Partial<AppSettings['sync']>;
+  ai?: Partial<AppSettings['ai']>;
   syncMetadata?: UserSettingsSyncMetadataPatch;
 };
 
@@ -426,6 +492,7 @@ export type UserSettings = {
   };
   notifications: AppSettings['notifications'];
   diet: AppSettings['diet'];
+  dailySummary: AppSettings['dailySummary'];
 };
 
 export type DeviceSettings = {
@@ -435,6 +502,7 @@ export type DeviceSettings = {
   };
   interface: AppSettings['interface'];
   sync: AppSettings['sync'];
+  ai: AppSettings['ai'];
 };
 
 export interface UserSettingsEnvelope {

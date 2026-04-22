@@ -1,0 +1,2431 @@
+import React, { startTransition, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
+import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
+import CandidateCards from '../../components/AIAssistant/CandidateCards';
+import ProviderStatusBanner from '../../components/AIAssistant/ProviderStatusBanner';
+import {
+  appendDailySummaryDraft,
+  appendTomorrowPlanDraft,
+  confirmDietCandidate,
+  confirmSleepCandidate,
+  confirmTaskCandidate,
+  confirmTaskUpdateCandidate,
+  confirmWaterCandidate,
+  confirmWeeklyReviewDraft,
+} from '../../commands/aiAssistant';
+import {
+  activateMemoryCard,
+  archiveMemoryCard,
+  confirmMemoryDraft,
+  deleteMemoryCard,
+  saveMemoryDraftAsPending,
+  touchMemoryCardUsage,
+  updateMemoryCard,
+} from '../../commands/aiMemory';
+import { aiMemoryRepository } from '../../repositories/aiMemoryRepository';
+import { taskRepository } from '../../repositories/taskRepository';
+import { getDB } from '../../services/db';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import {
+  buildAIAssistantContextPack,
+  searchAIAssistantContextPack,
+} from '../../services/aiAssistantContextPack';
+import { aiClientService } from '../../services/aiClient';
+import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
+import {
+  doesAIValidationMatchConfig,
+  getAIValidationMismatchLabels,
+} from '../../services/aiConnectionValidation';
+import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
+import {
+  AI_SECRET_STATUS_CHANGED_EVENT,
+  aiSecretStore,
+} from '../../services/aiSecretStore';
+import { readSettingsSnapshot } from '../../services/settingsSnapshot';
+import {
+  clearLocalAIAssistantDraft,
+  readLocalAIAssistantDraft,
+  writeLocalAIAssistantDraft,
+  type AIAssistantLocalDraftSnapshot,
+} from '../../services/aiAssistantDraftStorage';
+import type { AISecretStatus } from '../../shared/ai/providerTypes';
+import { getAIProviderPreset } from '../../shared/ai/providerPresets';
+import type {
+  AIAssistantCoachResponse,
+  AIAssistantEntryContext,
+  AIAssistantParsePayload,
+  AIAssistantParseResult,
+  AIAssistantRecallResult,
+  AIMemoryCard,
+} from '../../types/ai';
+import type { AppSettings, Task } from '../../types';
+
+const { Paragraph, Text, Title } = Typography;
+
+export interface AIAssistantPageProps {
+  onOpenSettings?: () => void;
+  onReturnToSource?: (currentPage?: string) => void;
+  entryContext?: AIAssistantEntryContext | null;
+}
+
+interface ClarificationThreadState {
+  baseInput: string;
+  followUps: string[];
+}
+
+interface CandidateUiMeta {
+  taskIds: string[];
+  taskUpdateIds: string[];
+  dietIds: string[];
+  waterIntakeIds: string[];
+}
+
+type MemorySectionKey = 'active' | 'pending' | 'archived';
+type MemoryFilterKey = 'all' | MemorySectionKey;
+
+const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
+  baseInput: '',
+  followUps: [],
+};
+
+const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
+  taskIds: [],
+  taskUpdateIds: [],
+  dietIds: [],
+  waterIntakeIds: [],
+};
+
+const MEMORY_STATUS_META: Record<
+  AIMemoryCard['status'],
+  { label: string; color: string }
+> = {
+  pending: { label: '待确认', color: 'orange' },
+  active: { label: '已确认', color: 'green' },
+  archived: { label: '已归档', color: 'default' },
+};
+
+const MEMORY_KIND_LABELS: Record<AIMemoryCard['kind'], string> = {
+  preference: '偏好习惯',
+  routine: '作息规律',
+  long_term_goal: '长期目标',
+  academic_context: '学业背景',
+  recurring_blocker: '反复卡点',
+  effective_method: '有效方法',
+  stable_constraint: '稳定限制',
+};
+
+const MEMORY_RISK_META: Record<AIMemoryCard['riskLevel'], { label: string; color: string }> = {
+  low: { label: '低风险', color: 'green' },
+  medium: { label: '中风险', color: 'orange' },
+  high: { label: '高风险', color: 'red' },
+};
+
+const RECALL_CONFIDENCE_META = {
+  high: { label: '高可信', color: 'green' },
+  medium: { label: '中可信', color: 'blue' },
+  low: { label: '低可信', color: 'orange' },
+} satisfies Record<NonNullable<AIAssistantRecallResult['summary']>['confidence'], {
+  label: string;
+  color: string;
+}>;
+
+const RECALL_DOMINANT_SOURCE_ALERT_META = {
+  mixed: { type: 'success', message: '已确认记忆与历史记录交叉支撑' },
+  'confirmed-memory': { type: 'success', message: '当前回答主要来自已确认记忆' },
+  'history-only': { type: 'warning', message: '当前回答仅基于历史记录推断' },
+  none: { type: 'info', message: '当前没有找到可用回看依据' },
+} satisfies Record<NonNullable<AIAssistantRecallResult['summary']>['dominantSource'], {
+  type: 'success' | 'warning' | 'info';
+  message: string;
+}>;
+
+const EVIDENCE_SOURCE_TYPE_LABELS = {
+  memory: '已确认记忆',
+  task: '任务',
+  journal: '日记录',
+  weeklyReview: '周回顾',
+  sleepRecord: '睡眠记录',
+  dietRecord: '饮食记录',
+  waterRecord: '饮水记录',
+  course: '课程',
+  systemSummary: '系统摘要',
+} satisfies Record<AIAssistantRecallResult['matchedEvidence'][number]['sourceType'], string>;
+
+const RECALL_INPUT_PLACEHOLDER = '例如：我上周是怎么安排课程复习的？';
+const COACH_INPUT_PLACEHOLDER = '例如：帮我围绕下周课程和学习任务，排一下复习推进顺序。';
+const PENDING_MEMORY_HINT = '待确认记忆不会直接作为已确认事实使用';
+
+const isClarificationThreadEmpty = (thread: ClarificationThreadState): boolean =>
+  !thread.baseInput.trim() && thread.followUps.length === 0;
+
+const isWorkingDraftEmpty = (draft: {
+  input: string;
+  followUpInput: string;
+  clarificationThread: ClarificationThreadState;
+  parseResult: AIAssistantParseResult | null;
+}): boolean =>
+  !draft.input.trim()
+  && !draft.followUpInput.trim()
+  && isClarificationThreadEmpty(draft.clarificationThread)
+  && draft.parseResult === null;
+
+const formatDate = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const addDays = (date: Date, days: number): Date => {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+};
+
+const formatDateTimeLabel = (value?: string | null): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  const normalized = value.trim();
+  const match = normalized.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+  if (match) {
+    return `${match[1]} ${match[2]}`;
+  }
+
+  if (normalized.length >= 16) {
+    return normalized.slice(0, 16).replace('T', ' ');
+  }
+
+  return normalized;
+};
+
+const getWeekRange = (date: Date): { start: string; end: string } => {
+  const start = new Date(date);
+  const end = new Date(date);
+  const dayIndex = (date.getDay() + 6) % 7;
+
+  start.setDate(date.getDate() - dayIndex);
+  end.setDate(start.getDate() + 6);
+
+  return {
+    start: formatDate(start),
+    end: formatDate(end),
+  };
+};
+
+const buildClarificationParseInput = (
+  baseInput: string,
+  followUps: string[],
+): string => followUps.reduce(
+  (current, followUp) => `${current}\n\n补充信息（回答上一轮追问）：\n${followUp}`,
+  baseInput,
+);
+
+const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
+  onOpenSettings,
+  onReturnToSource,
+  entryContext = null,
+}) => {
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [availableTasks, setAvailableTasks] = useState<Task[]>([]);
+  const [input, setInput] = useState('');
+  const [isParsing, setIsParsing] = useState(false);
+  const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
+  const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
+    EMPTY_CLARIFICATION_THREAD,
+  );
+  const [candidateUiMeta, setCandidateUiMeta] = useState<CandidateUiMeta>(EMPTY_CANDIDATE_UI_META);
+  const [followUpInput, setFollowUpInput] = useState('');
+  const [coachInput, setCoachInput] = useState('');
+  const [coachResult, setCoachResult] = useState<AIAssistantCoachResponse | null>(null);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [isCoaching, setIsCoaching] = useState(false);
+  const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
+  const [writeFeedback, setWriteFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<AIAssistantLocalDraftSnapshot | null>(
+    () => readLocalAIAssistantDraft(),
+  );
+  const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
+  const [memoryEdits, setMemoryEdits] = useState<Record<string, {
+    title: string;
+    summary: string;
+  }>>({});
+  const [memoryFilter, setMemoryFilter] = useState<MemoryFilterKey>('all');
+  const [recallQuery, setRecallQuery] = useState('');
+  const [recallResult, setRecallResult] = useState<AIAssistantRecallResult | null>(null);
+  const [recallError, setRecallError] = useState<string | null>(null);
+  const [isRecalling, setIsRecalling] = useState(false);
+  const parseInFlightRef = useRef(false);
+  const coachInFlightRef = useRef(false);
+  const actionInFlightRef = useRef(false);
+  const nextUiIdRef = useRef(0);
+  const appliedEntryRequestIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadState = async () => {
+      try {
+        const [nextSettings, nextSecretStatus, nextTasks, nextMemoryCards] = await Promise.all([
+          readSettingsSnapshot(),
+          aiSecretStore.readStatus(),
+          taskRepository.readAll(),
+          aiMemoryRepository.readAll(),
+        ]);
+
+        if (cancelled) {
+          return;
+        }
+
+        setSettings(nextSettings);
+        setSecretStatus(nextSecretStatus);
+        setAvailableTasks(
+          nextTasks
+            .filter((task) => !task.deletedAt)
+            .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+        );
+        setMemoryCards(sortMemoryCards(nextMemoryCards));
+        setStatusError(null);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        setStatusError(
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '无法读取当前设备的 AI 配置状态',
+        );
+      }
+    };
+
+    const refreshSecretStatus = async () => {
+      try {
+        const nextSecretStatus = await aiSecretStore.readStatus();
+
+        if (cancelled) {
+          return;
+        }
+
+        setSecretStatus(nextSecretStatus);
+        setStatusError(null);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+
+        setStatusError(
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '无法读取当前设备的 AI 配置状态',
+        );
+      }
+    };
+
+    void loadState();
+
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (
+        detail?.key === 'settings'
+        || detail?.key === 'tasks'
+        || detail?.key === 'aiMemoryCards'
+      ) {
+        void loadState();
+      }
+    };
+
+    const handleAiSecretStatusChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AISecretStatus | undefined>).detail;
+      if (detail) {
+        setSecretStatus(detail);
+        setStatusError(null);
+        return;
+      }
+
+      void refreshSecretStatus();
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    window.addEventListener(
+      AI_SECRET_STATUS_CHANGED_EVENT,
+      handleAiSecretStatusChanged,
+    );
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+      window.removeEventListener(
+        AI_SECRET_STATUS_CHANGED_EVENT,
+        handleAiSecretStatusChanged,
+      );
+    };
+  }, []);
+
+  const aiSettings = settings?.ai;
+  const providerPresetId = aiSettings?.providerPreset ?? 'openai';
+  const providerPreset = getAIProviderPreset(providerPresetId);
+  const normalizedBaseUrl = aiSettings?.baseUrl?.trim() ?? '';
+  const normalizedModel = aiSettings?.model?.trim() ?? '';
+  const lastValidation = aiSettings?.lastValidation ?? null;
+  const streamingEnabled = aiSettings?.enableStreaming ?? false;
+  const streamingAvailable =
+    lastValidation?.capabilities.streaming
+    ?? providerPreset?.capabilities.streaming
+    ?? false;
+  const validationMatchesCurrentConfig = doesAIValidationMatchConfig({
+    providerPreset: providerPresetId,
+    baseUrl: normalizedBaseUrl,
+    model: normalizedModel,
+    secretVersion: secretStatus?.secretVersion,
+  }, lastValidation);
+  const validationDriftLabels = getAIValidationMismatchLabels({
+    providerPreset: providerPresetId,
+    baseUrl: normalizedBaseUrl,
+    model: normalizedModel,
+    secretVersion: secretStatus?.secretVersion,
+  }, lastValidation);
+  const configured = Boolean(
+    secretStatus?.hasKey
+    && normalizedBaseUrl
+    && normalizedModel,
+  );
+  const parseGateHint = !configured
+    ? '需要先在设置里补齐 provider、Base URL、模型和本机 API Key。'
+    : !lastValidation
+      ? '需要先在设置里完成连接测试，当前配置通过验证后才会开放解析。'
+      : !validationMatchesCurrentConfig
+        ? '你已经改过 provider、Base URL、模型或本机 API Key，需要重新测试连接。'
+        : !lastValidation.ok
+          ? '最近一次连接测试失败，修正配置后重新测试连接，解析才会重新开放。'
+          : null;
+  const parseReady = parseGateHint === null;
+  const interactionBusy = isParsing || isCoaching || pendingActionKey !== null;
+  const allowWellnessWrites = aiSettings?.allowWellnessWrites ?? true;
+  const sourcePage = entryContext?.currentPage ?? 'ai-assistant';
+  const sourceLabel = entryContext?.sourceLabel;
+  const sourceIntent = entryContext?.description;
+  const contextSummary = entryContext?.contextSummary;
+  const sourceUi = getAIAssistantEntrySourceUi(entryContext?.source ?? 'ai-assistant');
+  const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
+  const activeMemoryCards = visibleMemoryCards.filter((card) => card.status === 'active');
+  const pendingMemoryCards = visibleMemoryCards.filter((card) => card.status === 'pending');
+  const archivedMemoryCards = visibleMemoryCards.filter((card) => card.status === 'archived');
+  const visibleMemorySections = [
+    { key: 'active' as const, title: '已确认记忆', cards: activeMemoryCards },
+    { key: 'pending' as const, title: '待确认记忆', cards: pendingMemoryCards },
+    { key: 'archived' as const, title: '已归档记忆', cards: archivedMemoryCards },
+  ].filter((section) => memoryFilter === 'all' || section.key === memoryFilter);
+  const hasVisibleMemoryCards = visibleMemorySections.some((section) => section.cards.length > 0);
+  const recallMemoryEvidence = recallResult?.matchedEvidence.filter((item) => item.sourceType === 'memory') ?? [];
+  const recallHistoryEvidence = recallResult?.matchedEvidence.filter((item) => item.sourceType !== 'memory') ?? [];
+  const recallSummary = recallResult?.summary ?? null;
+  const coachImportedCandidateCount = coachResult?.ok
+    ? coachResult.coached.taskCandidates.length
+      + coachResult.coached.taskUpdates.length
+      + coachResult.coached.memoryDrafts.length
+    : 0;
+
+  const updateParseResult = (
+    updater: (current: NonNullable<AIAssistantParseResult>) => AIAssistantParseResult,
+  ) => {
+    setParseResult((current) => {
+      if (!current) {
+        return current;
+      }
+
+      return updater(current);
+    });
+  };
+
+  const updateParsedPayload = (
+    updater: (current: AIAssistantParsePayload) => AIAssistantParsePayload,
+    metaUpdater?: (current: CandidateUiMeta) => CandidateUiMeta,
+  ) => {
+    updateParseResult((current) => ({
+      ...current,
+      parsed: updater(current.parsed),
+    }));
+
+    if (metaUpdater) {
+      setCandidateUiMeta((current) => metaUpdater(current));
+    }
+  };
+
+  const createUiId = (prefix: string): string => `${prefix}:${nextUiIdRef.current++}`;
+
+  const createCandidateUiMeta = (payload: AIAssistantParsePayload): CandidateUiMeta => ({
+    taskIds: payload.tasks.map(() => createUiId('task')),
+    taskUpdateIds: (payload.taskUpdates ?? []).map(() => createUiId('task-update')),
+    dietIds: payload.dietCandidates.map(() => createUiId('diet')),
+    waterIntakeIds: payload.waterCandidate?.intakes.map(() => createUiId('water-intake')) ?? [],
+  });
+
+  const sortMemoryCards = (cards: AIMemoryCard[]): AIMemoryCard[] =>
+    [...cards].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+
+  const upsertMemoryCard = (nextCard: AIMemoryCard) => {
+    setMemoryCards((current) => sortMemoryCards([
+      ...current.filter((card) => card.id !== nextCard.id),
+      nextCard,
+    ]));
+  };
+
+  const maybeUpsertMemoryCard = (value: unknown) => {
+    if (!value || typeof value !== 'object') {
+      return;
+    }
+
+    const candidate = value as Partial<AIMemoryCard>;
+    if (
+      typeof candidate.id !== 'string'
+      || typeof candidate.updatedAt !== 'string'
+      || typeof candidate.status !== 'string'
+    ) {
+      return;
+    }
+
+    upsertMemoryCard(candidate as AIMemoryCard);
+  };
+
+  const removeMemoryEdit = (id: string) => {
+    setMemoryEdits((current) => {
+      if (!current[id]) {
+        return current;
+      }
+
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const snapshot: AIAssistantLocalDraftSnapshot = {
+      savedAt: new Date().toISOString(),
+      input,
+      followUpInput,
+      clarificationThread,
+      parseResult,
+    };
+
+    if (recoverableDraft && isWorkingDraftEmpty(snapshot)) {
+      return;
+    }
+
+    if (isWorkingDraftEmpty(snapshot)) {
+      clearLocalAIAssistantDraft();
+      return;
+    }
+
+    writeLocalAIAssistantDraft(snapshot);
+    if (recoverableDraft) {
+      setRecoverableDraft(null);
+    }
+  }, [clarificationThread, followUpInput, input, parseResult, recoverableDraft]);
+
+  useEffect(() => {
+    if (!entryContext) {
+      appliedEntryRequestIdRef.current = null;
+      return;
+    }
+
+    if (appliedEntryRequestIdRef.current === entryContext.requestId) {
+      return;
+    }
+
+    if (recoverableDraft) {
+      return;
+    }
+
+    if (!isWorkingDraftEmpty({
+      input,
+      followUpInput,
+      clarificationThread,
+      parseResult,
+    })) {
+      return;
+    }
+
+    appliedEntryRequestIdRef.current = entryContext.requestId;
+    const nextSuggestedInput = entryContext.suggestedInput ?? '';
+
+    setInput('');
+    setRecallQuery('');
+    setCoachInput('');
+    setParseResult(null);
+    setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
+    setFollowUpInput('');
+    setRecallResult(null);
+    setRecallError(null);
+    setCoachResult(null);
+    setCoachError(null);
+    setWriteFeedback(null);
+
+    if (entryContext.initialIntent === 'recall') {
+      setRecallQuery(nextSuggestedInput);
+      return;
+    }
+
+    if (entryContext.initialIntent === 'coach') {
+      setCoachInput(nextSuggestedInput);
+      return;
+    }
+
+    setInput(nextSuggestedInput);
+  }, [
+    clarificationThread,
+    entryContext,
+    followUpInput,
+    input,
+    parseResult,
+    recoverableDraft,
+  ]);
+
+  const beginConfirmAction = (actionKey: string): boolean => {
+    if (parseInFlightRef.current || actionInFlightRef.current) {
+      return false;
+    }
+
+    actionInFlightRef.current = true;
+    setPendingActionKey(actionKey);
+    setWriteFeedback(null);
+    return true;
+  };
+
+  const finishConfirmAction = () => {
+    actionInFlightRef.current = false;
+    setPendingActionKey(null);
+  };
+
+  const handleRestoreDraft = () => {
+    if (!recoverableDraft || interactionBusy) {
+      return;
+    }
+
+    setInput(recoverableDraft.input);
+    setParseResult(recoverableDraft.parseResult);
+    setClarificationThread(recoverableDraft.clarificationThread);
+    setFollowUpInput(recoverableDraft.followUpInput);
+    setCandidateUiMeta(
+      recoverableDraft.parseResult
+        ? createCandidateUiMeta(recoverableDraft.parseResult.parsed)
+        : EMPTY_CANDIDATE_UI_META,
+    );
+    setWriteFeedback(null);
+    setRecoverableDraft(null);
+  };
+
+  const handleDiscardDraft = () => {
+    clearLocalAIAssistantDraft();
+    setRecoverableDraft(null);
+  };
+
+  const runParse = async (
+    submittedInput: string,
+    nextClarificationThread: ClarificationThreadState,
+  ) => {
+    if (parseInFlightRef.current || actionInFlightRef.current) {
+      return;
+    }
+
+    if (
+      !settings
+      || !configured
+      || !parseReady
+      || !normalizedBaseUrl
+      || !normalizedModel
+      || !submittedInput.trim()
+    ) {
+      return;
+    }
+
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+    const now = new Date();
+    const weekRange = getWeekRange(now);
+
+    parseInFlightRef.current = true;
+    setIsParsing(true);
+    setWriteFeedback(null);
+    setClarificationThread(nextClarificationThread);
+    try {
+      const result = await aiClientService.parseInput({
+        providerPreset: providerPresetId,
+        baseUrl: normalizedBaseUrl,
+        model: normalizedModel,
+        enableStreaming: streamingEnabled && streamingAvailable,
+        input: submittedInput,
+        context: {
+          currentDate: formatDate(now),
+          timezone,
+          weekStartDate: weekRange.start,
+          weekEndDate: weekRange.end,
+          dailyWaterGoal: settings.diet.dailyWaterGoal,
+          currentPage: sourcePage,
+          sourceLabel,
+          sourceIntent,
+          contextSummary,
+        },
+      });
+
+      startTransition(() => {
+        setParseResult(result);
+        setCandidateUiMeta(createCandidateUiMeta(result.parsed));
+        setFollowUpInput('');
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : '解析请求失败';
+
+      startTransition(() => {
+        setParseResult({
+          ok: false,
+          providerPreset: providerPresetId,
+          providerKind: providerPreset?.kind ?? 'openai-compatible',
+          normalizedBaseUrl,
+          normalizedModel,
+          surface: 'responses',
+          readiness: 'red',
+          parsedAt: new Date().toISOString(),
+          latencyMs: 0,
+          message: '解析失败',
+          warnings: [],
+          parsed: {
+            clarifications: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: null,
+            tomorrowPlanDraft: null,
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            dietCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+          error: {
+            code: 'network',
+            retryable: true,
+            message,
+          },
+        });
+        setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+      });
+    } finally {
+      parseInFlightRef.current = false;
+      setIsParsing(false);
+    }
+  };
+
+  const handleParse = async () => {
+    const trimmedInput = input.trim();
+    await runParse(trimmedInput, {
+      baseInput: trimmedInput,
+      followUps: [],
+    });
+  };
+
+  const handleClarificationParse = async () => {
+    const trimmedFollowUp = followUpInput.trim();
+    if (!clarificationThread.baseInput || !trimmedFollowUp) {
+      return;
+    }
+
+    const nextFollowUps = [...clarificationThread.followUps, trimmedFollowUp];
+
+    await runParse(
+      buildClarificationParseInput(clarificationThread.baseInput, nextFollowUps),
+      {
+        baseInput: clarificationThread.baseInput,
+        followUps: nextFollowUps,
+      },
+    );
+  };
+
+  const handleConfirmTask = async (index: number) => {
+    const candidate = parseResult?.parsed.tasks[index];
+    if (!candidate || !candidate.title.trim()) {
+      return;
+    }
+
+    if (!beginConfirmAction(`task:${index}`)) {
+      return;
+    }
+    try {
+      await confirmTaskCandidate(candidate, {
+        defaultPlanDate: formatDate(addDays(new Date(), 1)),
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
+      }), (current) => ({
+        ...current,
+        taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '任务候选已写入任务管理。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '任务写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmTaskUpdate = async (index: number) => {
+    const candidate = parseResult?.parsed.taskUpdates?.[index];
+    const taskId = candidate?.selectedTaskId?.trim();
+    if (!candidate || !taskId) {
+      return;
+    }
+
+    if (!beginConfirmAction(`task-update:${index}`)) {
+      return;
+    }
+    try {
+      await confirmTaskUpdateCandidate(candidate, {
+        taskId,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        taskUpdates: (current.taskUpdates ?? []).filter((_, candidateIndex) => candidateIndex !== index),
+      }), (current) => ({
+        ...current,
+        taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '已把调整候选应用到已有任务。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '任务更新失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmDailySummary = async () => {
+    const appendText = parseResult?.parsed.dailySummaryDraft?.appendText?.trim();
+    if (!appendText) {
+      return;
+    }
+
+    if (!beginConfirmAction('daily-summary')) {
+      return;
+    }
+    try {
+      await appendDailySummaryDraft({
+        date: formatDate(new Date()),
+        appendText,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        dailySummaryDraft: null,
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '今日总结草稿已写入每日总结。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '今日总结写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmTomorrowPlan = async () => {
+    const appendText = parseResult?.parsed.tomorrowPlanDraft?.appendText?.trim();
+    if (!appendText) {
+      return;
+    }
+
+    if (!beginConfirmAction('tomorrow-plan')) {
+      return;
+    }
+    try {
+      await appendTomorrowPlanDraft({
+        date: formatDate(new Date()),
+        appendText,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        tomorrowPlanDraft: null,
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '明日计划草稿已写入每日总结页面。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '明日计划写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmWeeklyReview = async () => {
+    const draft = parseResult?.parsed.weeklyReviewDraft;
+    const normalizedDraft = draft
+      ? {
+        contentAppend: draft.contentAppend?.trim() ?? '',
+        nextWeekPlanAppend: draft.nextWeekPlanAppend?.trim() ?? '',
+      }
+      : null;
+    if (!normalizedDraft || (!normalizedDraft.contentAppend && !normalizedDraft.nextWeekPlanAppend)) {
+      return;
+    }
+
+    const weekRange = getWeekRange(new Date());
+
+    if (!beginConfirmAction('weekly-review')) {
+      return;
+    }
+    try {
+      await confirmWeeklyReviewDraft({
+        startDate: weekRange.start,
+        endDate: weekRange.end,
+        draft: normalizedDraft,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        weeklyReviewDraft: null,
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '周回顾草稿已写入当前周记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '周回顾写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmSleep = async () => {
+    if (!allowWellnessWrites) {
+      return;
+    }
+
+    const candidate = parseResult?.parsed.sleepCandidate;
+    if (!candidate?.bedtime || !candidate.wakeTime) {
+      return;
+    }
+
+    if (!beginConfirmAction('sleep')) {
+      return;
+    }
+    try {
+      await confirmSleepCandidate(candidate, {
+        defaultDate: formatDate(new Date()),
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        sleepCandidate: null,
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '睡眠候选已写入睡眠记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '睡眠记录写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmDiet = async (index: number) => {
+    if (!allowWellnessWrites) {
+      return;
+    }
+
+    const candidate = parseResult?.parsed.dietCandidates[index];
+    if (!candidate || !candidate.itemsText.trim()) {
+      return;
+    }
+
+    if (!beginConfirmAction(`diet:${index}`)) {
+      return;
+    }
+    try {
+      await confirmDietCandidate(candidate, {
+        defaultDate: formatDate(new Date()),
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        dietCandidates: current.dietCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '饮食候选已写入饮食记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '饮食记录写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmWater = async () => {
+    if (!allowWellnessWrites) {
+      return;
+    }
+
+    const candidate = parseResult?.parsed.waterCandidate;
+    if (!candidate || (!candidate.goal && candidate.intakes.length === 0)) {
+      return;
+    }
+
+    if (!beginConfirmAction('water')) {
+      return;
+    }
+    try {
+      await confirmWaterCandidate(candidate, {
+        defaultDate: formatDate(new Date()),
+        defaultGoal: settings?.diet.dailyWaterGoal,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        waterCandidate: null,
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '饮水候选已写入饮水记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '饮水记录写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const removeMemoryDraft = (index: number) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      memoryDrafts: (current.memoryDrafts ?? []).filter((_, draftIndex) => draftIndex !== index),
+    }));
+  };
+
+  const handleSaveMemoryDraftAsPending = async (index: number) => {
+    const draft = parseResult?.parsed.memoryDrafts?.[index];
+    if (!draft) {
+      return;
+    }
+
+    if (!beginConfirmAction(`memory-pending:${index}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await saveMemoryDraftAsPending(draft);
+      maybeUpsertMemoryCard(nextCard);
+      removeMemoryDraft(index);
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆草稿已加入记忆中心。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '保存记忆草稿失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmMemoryDraft = async (index: number) => {
+    const draft = parseResult?.parsed.memoryDrafts?.[index];
+    if (!draft) {
+      return;
+    }
+
+    if (!beginConfirmAction(`memory-active:${index}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await confirmMemoryDraft(draft);
+      maybeUpsertMemoryCard(nextCard);
+      removeMemoryDraft(index);
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆草稿已转成已确认记忆。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '确认记忆草稿失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleDismissMemoryDraft = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    removeMemoryDraft(index);
+  };
+
+  const handleActivateMemoryCard = async (id: string) => {
+    const currentCard = memoryCards.find((card) => card.id === id && !card.deletedAt);
+    if (!beginConfirmAction(`memory-card:activate:${id}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await activateMemoryCard(id);
+      if (
+        nextCard
+        && typeof nextCard === 'object'
+        && 'id' in nextCard
+        && 'updatedAt' in nextCard
+      ) {
+        maybeUpsertMemoryCard(nextCard);
+      } else if (currentCard) {
+        upsertMemoryCard({
+          ...currentCard,
+          status: 'active',
+          updatedAt: new Date().toISOString(),
+          lastConfirmedAt: new Date().toISOString(),
+        });
+      }
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆已标记为已确认。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '更新记忆状态失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleArchiveMemoryCard = async (id: string) => {
+    const currentCard = memoryCards.find((card) => card.id === id && !card.deletedAt);
+    if (!beginConfirmAction(`memory-card:archive:${id}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await archiveMemoryCard(id);
+      if (
+        nextCard
+        && typeof nextCard === 'object'
+        && 'id' in nextCard
+        && 'updatedAt' in nextCard
+      ) {
+        maybeUpsertMemoryCard(nextCard);
+      } else if (currentCard) {
+        upsertMemoryCard({
+          ...currentCard,
+          status: 'archived',
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆已归档。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '归档记忆失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleDeleteMemoryCard = async (id: string) => {
+    const currentCard = memoryCards.find((card) => card.id === id && !card.deletedAt);
+    if (!beginConfirmAction(`memory-card:delete:${id}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await deleteMemoryCard(id);
+      if (
+        nextCard
+        && typeof nextCard === 'object'
+        && 'id' in nextCard
+        && 'updatedAt' in nextCard
+      ) {
+        maybeUpsertMemoryCard(nextCard);
+      } else if (currentCard) {
+        const nowIso = new Date().toISOString();
+        upsertMemoryCard({
+          ...currentCard,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        });
+      }
+      removeMemoryEdit(id);
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆已删除。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '删除记忆失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleStartMemoryEdit = (card: AIMemoryCard) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    setMemoryEdits((current) => ({
+      ...current,
+      [card.id]: {
+        title: card.title,
+        summary: card.summary,
+      },
+    }));
+  };
+
+  const handleMemoryEditChange = (
+    id: string,
+    patch: Partial<{
+      title: string;
+      summary: string;
+    }>,
+  ) => {
+    setMemoryEdits((current) => ({
+      ...current,
+      [id]: {
+        title: current[id]?.title ?? '',
+        summary: current[id]?.summary ?? '',
+        ...patch,
+      },
+    }));
+  };
+
+  const handleUpdateMemoryCard = async (id: string) => {
+    const draft = memoryEdits[id];
+    const currentCard = memoryCards.find((card) => card.id === id && !card.deletedAt);
+    const title = draft?.title.trim() ?? '';
+    const summary = draft?.summary.trim() ?? '';
+    if (!draft || !currentCard || !title || !summary) {
+      return;
+    }
+
+    if (!beginConfirmAction(`memory-card:update:${id}`)) {
+      return;
+    }
+
+    try {
+      const nextCard = await updateMemoryCard(id, {
+        title,
+        summary,
+      });
+      if (
+        nextCard
+        && typeof nextCard === 'object'
+        && 'id' in nextCard
+        && 'updatedAt' in nextCard
+      ) {
+        maybeUpsertMemoryCard(nextCard);
+      } else {
+        upsertMemoryCard({
+          ...currentCard,
+          title,
+          summary,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      removeMemoryEdit(id);
+      setWriteFeedback({
+        type: 'success',
+        text: '记忆已更新。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '更新记忆失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleRecallSearch = async () => {
+    const normalizedQuery = recallQuery.trim();
+    if (!normalizedQuery || isRecalling || interactionBusy) {
+      return;
+    }
+
+    setIsRecalling(true);
+    setRecallError(null);
+
+    try {
+      const snapshot = await getDB();
+      const result = searchAIAssistantContextPack(
+        buildAIAssistantContextPack(snapshot, {
+          source: entryContext?.source ?? 'ai-assistant',
+          activeDate: formatDate(new Date()),
+          memories: memoryCards,
+        }),
+        normalizedQuery,
+      );
+
+      setRecallResult(result);
+
+      const matchedMemoryIds = [...new Set(
+        result.matchedEvidence
+          .map((item) => item.memoryId)
+          .filter((item): item is string => Boolean(item)),
+      )];
+
+      if (matchedMemoryIds.length > 0) {
+        const touchedCards = await Promise.all(
+          matchedMemoryIds.map(async (memoryId) => {
+            try {
+              return await touchMemoryCardUsage(memoryId);
+            } catch {
+              return null;
+            }
+          }),
+        );
+
+        touchedCards.forEach((card) => maybeUpsertMemoryCard(card));
+      }
+    } catch (error) {
+      setRecallError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : '本地回看失败',
+      );
+    } finally {
+      setIsRecalling(false);
+    }
+  };
+
+  const handleRunCoach = async () => {
+    const normalizedCoachInput = coachInput.trim();
+    if (
+      coachInFlightRef.current
+      || parseInFlightRef.current
+      || actionInFlightRef.current
+      || !settings
+      || !configured
+      || !parseReady
+      || !normalizedBaseUrl
+      || !normalizedModel
+      || !normalizedCoachInput
+    ) {
+      return;
+    }
+
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+    const now = new Date();
+    const activeDate = formatDate(now);
+    coachInFlightRef.current = true;
+    setIsCoaching(true);
+    setCoachError(null);
+    setWriteFeedback(null);
+
+    try {
+      const snapshot = await getDB();
+      const contextPack = buildAIAssistantContextPack(snapshot, {
+        source: entryContext?.source ?? 'ai-assistant',
+        activeDate,
+        memories: memoryCards,
+      });
+      const result = await aiClientService.runCoach({
+        providerPreset: providerPresetId,
+        baseUrl: normalizedBaseUrl,
+        model: normalizedModel,
+        enableStreaming: streamingEnabled && streamingAvailable,
+        input: normalizedCoachInput,
+        context: {
+          currentDate: activeDate,
+          timezone,
+          currentPage: sourcePage,
+          sourceLabel,
+          sourceIntent,
+          contextSummary,
+        },
+        contextPack,
+      });
+
+      setCoachResult(result);
+    } catch (error) {
+      setCoachResult(null);
+      setCoachError(
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : '学业陪跑请求失败',
+      );
+    } finally {
+      coachInFlightRef.current = false;
+      setIsCoaching(false);
+    }
+  };
+
+  const handleImportCoachCandidates = () => {
+    if (!coachResult?.ok || coachImportedCandidateCount === 0 || interactionBusy) {
+      return;
+    }
+
+    const nextTaskIds = coachResult.coached.taskCandidates.map(() => createUiId('task'));
+    const nextTaskUpdateIds = coachResult.coached.taskUpdates.map(() => createUiId('task-update'));
+    const hasExistingParseCandidates = Boolean(parseResult && parseResult.ok);
+
+    setParseResult((current) => {
+      if (current && current.ok) {
+        return {
+          ...current,
+          warnings: Array.from(new Set([...current.warnings, ...coachResult.warnings])),
+          parsed: {
+            ...current.parsed,
+            clarifications: [
+              ...current.parsed.clarifications,
+              ...coachResult.coached.clarifications,
+            ],
+            tasks: [
+              ...current.parsed.tasks,
+              ...coachResult.coached.taskCandidates,
+            ],
+            taskUpdates: [
+              ...(current.parsed.taskUpdates ?? []),
+              ...coachResult.coached.taskUpdates,
+            ],
+            memoryDrafts: [
+              ...(current.parsed.memoryDrafts ?? []),
+              ...coachResult.coached.memoryDrafts,
+            ],
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        providerPreset: coachResult.providerPreset,
+        providerKind: coachResult.providerKind,
+        normalizedBaseUrl: coachResult.normalizedBaseUrl,
+        normalizedModel: coachResult.normalizedModel,
+        surface: coachResult.surface,
+        readiness: coachResult.readiness,
+        parsedAt: coachResult.coachedAt,
+        latencyMs: coachResult.latencyMs,
+        message: '已导入学业陪跑候选',
+        warnings: coachResult.warnings,
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          clarifications: coachResult.coached.clarifications,
+          tasks: coachResult.coached.taskCandidates,
+          taskUpdates: coachResult.coached.taskUpdates,
+          memoryDrafts: coachResult.coached.memoryDrafts,
+        },
+        error: null,
+      };
+    });
+
+    setCandidateUiMeta((current) => {
+      const base = hasExistingParseCandidates ? current : EMPTY_CANDIDATE_UI_META;
+      return {
+        ...base,
+        taskIds: [...base.taskIds, ...nextTaskIds],
+        taskUpdateIds: [...base.taskUpdateIds, ...nextTaskUpdateIds],
+      };
+    });
+    setWriteFeedback({
+      type: 'success',
+      text: '学业陪跑生成的候选已带入候选区。',
+    });
+  };
+
+  const handleDismissTask = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
+    }), (current) => ({
+      ...current,
+      taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
+    }));
+  };
+
+  const handleDismissTaskUpdate = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      taskUpdates: (current.taskUpdates ?? []).filter((_, candidateIndex) => candidateIndex !== index),
+    }), (current) => ({
+      ...current,
+      taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
+    }));
+  };
+
+  const handleDismissDailySummary = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      dailySummaryDraft: null,
+    }));
+  };
+
+  const handleDismissTomorrowPlan = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      tomorrowPlanDraft: null,
+    }));
+  };
+
+  const handleDismissWeeklyReview = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      weeklyReviewDraft: null,
+    }));
+  };
+
+  const handleDismissSleep = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      sleepCandidate: null,
+    }));
+  };
+
+  const handleDismissDiet = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      dietCandidates: current.dietCandidates.filter((_, itemIndex) => itemIndex !== index),
+    }), (current) => ({
+      ...current,
+      dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  };
+
+  const handleDismissWater = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      waterCandidate: null,
+    }));
+  };
+
+  const handleTaskChange = (
+    index: number,
+    patch: Partial<AIAssistantParsePayload['tasks'][number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      tasks: current.tasks.map((task, taskIndex) => (taskIndex === index ? { ...task, ...patch } : task)),
+    }));
+  };
+
+  const handleTaskUpdateChange = (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantParsePayload['taskUpdates']>[number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      taskUpdates: (current.taskUpdates ?? []).map((candidate, candidateIndex) => (
+        candidateIndex === index ? { ...candidate, ...patch } : candidate
+      )),
+    }));
+  };
+
+  const handleDailySummaryChange = (appendText: string) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      dailySummaryDraft: { appendText },
+    }));
+  };
+
+  const handleTomorrowPlanChange = (appendText: string) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      tomorrowPlanDraft: { appendText },
+    }));
+  };
+
+  const handleWeeklyReviewChange = (
+    patch: Partial<NonNullable<AIAssistantParsePayload['weeklyReviewDraft']>>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      weeklyReviewDraft: {
+        ...(current.weeklyReviewDraft ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleSleepChange = (
+    patch: Partial<NonNullable<AIAssistantParsePayload['sleepCandidate']>>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      sleepCandidate: {
+        ...(current.sleepCandidate ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleDietChange = (
+    index: number,
+    patch: Partial<AIAssistantParsePayload['dietCandidates'][number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      dietCandidates: current.dietCandidates.map((candidate, itemIndex) => (
+        itemIndex === index ? { ...candidate, ...patch } : candidate
+      )),
+    }));
+  };
+
+  const handleWaterChange = (
+    patch: Partial<NonNullable<AIAssistantParsePayload['waterCandidate']>>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      waterCandidate: {
+        ...(current.waterCandidate ?? { intakes: [] }),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleWaterIntakeChange = (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantParsePayload['waterCandidate']>['intakes'][number]>,
+  ) => {
+    updateParsedPayload((current) => {
+      if (!current.waterCandidate) {
+        return current;
+      }
+
+      return {
+        ...current,
+        waterCandidate: {
+          ...current.waterCandidate,
+          intakes: current.waterCandidate.intakes.map((intake, intakeIndex) => (
+            intakeIndex === index ? { ...intake, ...patch } : intake
+          )),
+        },
+      };
+    });
+  };
+
+  const handleAddWaterIntake = () => {
+    updateParsedPayload((current) => {
+      if (!current.waterCandidate) {
+        return current;
+      }
+
+      return {
+        ...current,
+        waterCandidate: {
+          ...current.waterCandidate,
+          intakes: [
+            ...current.waterCandidate.intakes,
+            { amount: 0 },
+          ],
+        },
+      };
+    }, (current) => ({
+      ...current,
+      waterIntakeIds: [...current.waterIntakeIds, createUiId('water-intake')],
+    }));
+  };
+
+  const handleRemoveWaterIntake = (index: number) => {
+    updateParsedPayload((current) => {
+      if (!current.waterCandidate) {
+        return current;
+      }
+
+      return {
+        ...current,
+        waterCandidate: {
+          ...current.waterCandidate,
+          intakes: current.waterCandidate.intakes.filter((_, intakeIndex) => intakeIndex !== index),
+        },
+      };
+    }, (current) => ({
+      ...current,
+      waterIntakeIds: current.waterIntakeIds.filter((_, intakeIndex) => intakeIndex !== index),
+    }));
+  };
+
+  return (
+    <Space orientation="vertical" size={20} style={{ width: '100%' }}>
+      <div>
+        <Title level={3} style={{ marginBottom: 8 }}>
+          AI 助手
+        </Title>
+        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          先把大白话拆成任务、总结、明日计划、周回顾和健康候选，再由你确认。
+        </Paragraph>
+      </div>
+
+      {entryContext ? (
+        <Alert
+          data-testid="ai-entry-context-banner"
+          type="info"
+          showIcon
+          title={`当前从「${entryContext.sourceLabel}」进入`}
+          description={(
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                {entryContext.description}
+              </Paragraph>
+              {entryContext.contextSummary ? (
+                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                  {entryContext.contextSummary}
+                </Paragraph>
+              ) : null}
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                已按这个场景带入解析上下文。你可以直接补充、改写或清空输入后重新组织。
+              </Paragraph>
+              {entryContext ? (
+                <Space wrap>
+                  {sourceUi.returnLabel ? (
+                    <Button onClick={() => onReturnToSource?.(entryContext.currentPage)}>
+                      {sourceUi.returnLabel}
+                    </Button>
+                  ) : null}
+                </Space>
+              ) : null}
+            </Space>
+          )}
+        />
+      ) : null}
+
+      {statusError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="无法读取 AI 状态"
+          description={statusError}
+        />
+      ) : null}
+
+      {writeFeedback ? (
+        <Alert
+          type={writeFeedback.type}
+          showIcon
+          title={writeFeedback.text}
+        />
+      ) : null}
+
+      <ProviderStatusBanner
+        configured={configured}
+        providerLabel={providerPreset?.label}
+        baseUrl={aiSettings?.baseUrl}
+        model={aiSettings?.model}
+        lastValidatedAt={lastValidation?.testedAt ?? aiSettings?.lastValidatedAt ?? null}
+        streamingEnabled={streamingEnabled}
+        streamingAvailable={streamingAvailable}
+        hasKey={Boolean(secretStatus?.hasKey)}
+        storageMode={secretStatus?.storageMode}
+        validationResult={lastValidation}
+        validationMatchesCurrentConfig={validationMatchesCurrentConfig}
+        validationDriftLabels={validationDriftLabels}
+        presetReadiness={providerPreset?.readiness}
+        onOpenSettings={() => onOpenSettings?.()}
+      />
+
+      {recoverableDraft ? (
+        <Alert
+          type="info"
+          showIcon
+          title="检测到最近一次未处理的 AI 解析草稿"
+          description={(
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                上次草稿保存在本机。你可以恢复后继续编辑和确认写入，也可以直接丢弃，重新开始这一轮整理。
+              </Paragraph>
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                保存时间：{recoverableDraft.savedAt}
+              </Paragraph>
+              <Space wrap>
+                <Button type="primary" onClick={handleRestoreDraft} disabled={interactionBusy}>
+                  恢复草稿
+                </Button>
+                <Button onClick={handleDiscardDraft} disabled={interactionBusy}>
+                  丢弃草稿
+                </Button>
+              </Space>
+            </Space>
+          )}
+        />
+      ) : null}
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={10}>
+          <AssistantInputPanel
+            value={input}
+            title={sourceUi.inputTitle}
+            intro={sourceUi.intro}
+            placeholder={sourceUi.placeholder}
+            submitLabel={sourceUi.submitLabel}
+            examplesLabel={sourceUi.examplesLabel}
+            examples={sourceUi.examples}
+            inputDisabled={!configured || interactionBusy}
+            submitDisabled={!parseReady || interactionBusy}
+            loading={isParsing}
+            helperText={parseGateHint}
+            onChange={setInput}
+            onSubmit={handleParse}
+            onUseExample={setInput}
+          />
+        </Col>
+        <Col xs={24} lg={14}>
+          <CandidateCards
+            result={parseResult}
+            entrySource={entryContext?.source}
+            availableTasks={availableTasks}
+            taskIds={candidateUiMeta.taskIds}
+            taskUpdateIds={candidateUiMeta.taskUpdateIds}
+            dietIds={candidateUiMeta.dietIds}
+            waterIntakeIds={candidateUiMeta.waterIntakeIds}
+            busy={interactionBusy}
+            parsing={isParsing}
+            wellnessWriteEnabled={allowWellnessWrites}
+            pendingActionKey={pendingActionKey}
+            followUpValue={followUpInput}
+            onFollowUpChange={setFollowUpInput}
+            onFollowUpSubmit={handleClarificationParse}
+            onConfirmTask={handleConfirmTask}
+            onTaskChange={handleTaskChange}
+            onDismissTask={handleDismissTask}
+            onConfirmTaskUpdate={handleConfirmTaskUpdate}
+            onTaskUpdateChange={handleTaskUpdateChange}
+            onDismissTaskUpdate={handleDismissTaskUpdate}
+            onConfirmDailySummary={handleConfirmDailySummary}
+            onDailySummaryChange={handleDailySummaryChange}
+            onDismissDailySummary={handleDismissDailySummary}
+            onConfirmTomorrowPlan={handleConfirmTomorrowPlan}
+            onTomorrowPlanChange={handleTomorrowPlanChange}
+            onDismissTomorrowPlan={handleDismissTomorrowPlan}
+            onConfirmWeeklyReview={handleConfirmWeeklyReview}
+            onWeeklyReviewChange={handleWeeklyReviewChange}
+            onDismissWeeklyReview={handleDismissWeeklyReview}
+            onSaveMemoryDraftAsPending={handleSaveMemoryDraftAsPending}
+            onConfirmMemoryDraft={handleConfirmMemoryDraft}
+            onDismissMemoryDraft={handleDismissMemoryDraft}
+            onConfirmSleep={handleConfirmSleep}
+            onSleepChange={handleSleepChange}
+            onDismissSleep={handleDismissSleep}
+            onConfirmDiet={handleConfirmDiet}
+            onDietChange={handleDietChange}
+            onDismissDiet={handleDismissDiet}
+            onConfirmWater={handleConfirmWater}
+            onWaterChange={handleWaterChange}
+            onWaterIntakeChange={handleWaterIntakeChange}
+            onAddWaterIntake={handleAddWaterIntake}
+            onRemoveWaterIntake={handleRemoveWaterIntake}
+            onDismissWater={handleDismissWater}
+          />
+        </Col>
+      </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={12}>
+          <Card
+            title="学业陪跑"
+            extra={coachResult?.ok ? (
+              <Space size={8}>
+                <Tag color="blue">{`建议 ${coachResult.coached.suggestions.length}`}</Tag>
+                <Tag color="green">{`任务候选 ${coachResult.coached.taskCandidates.length}`}</Tag>
+                <Tag color="orange">{`记忆草稿 ${coachResult.coached.memoryDrafts.length}`}</Tag>
+              </Space>
+            ) : null}
+          >
+            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                围绕课程、学习任务、周回顾和已确认记忆，生成更贴近当前现实的学习推进建议。
+              </Paragraph>
+              {settings && secretStatus ? (
+                <>
+                  <Input.TextArea
+                    data-testid="ai-coach-input"
+                    aria-label="学业陪跑输入"
+                    value={coachInput}
+                    onChange={(event) => setCoachInput(event.target.value)}
+                    placeholder={COACH_INPUT_PLACEHOLDER}
+                    rows={4}
+                    disabled={!configured || interactionBusy}
+                  />
+                  <Space wrap>
+                    <Button
+                      data-testid="ai-coach-submit"
+                      type="primary"
+                      onClick={handleRunCoach}
+                      disabled={!parseReady || interactionBusy || !coachInput.trim()}
+                      loading={isCoaching}
+                    >
+                      生成学业建议
+                    </Button>
+                    <Button
+                      onClick={() => setCoachInput('请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。')}
+                      disabled={!configured || interactionBusy}
+                    >
+                      填入示例
+                    </Button>
+                  </Space>
+                </>
+              ) : (
+                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                  正在读取当前设备的 AI 配置，学业陪跑输入区会在状态就绪后出现。
+                </Paragraph>
+              )}
+
+              {coachError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="学业陪跑失败"
+                  description={coachError}
+                />
+              ) : null}
+
+              {coachResult && !coachResult.ok ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={coachResult.message}
+                  description={coachResult.error.message}
+                />
+              ) : null}
+
+              {coachResult?.ok ? (
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                  {coachResult.warnings.map((warning) => (
+                    <Alert key={warning} type="warning" showIcon title={warning} />
+                  ))}
+                  <Card size="small" title="本轮判断">
+                    <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                      {coachResult.coached.summary}
+                    </Paragraph>
+                  </Card>
+                  {coachResult.coached.suggestions.length > 0 ? (
+                    <Card size="small" title="下一步建议">
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        {coachResult.coached.suggestions.map((item) => (
+                          <Text key={item}>{`• ${item}`}</Text>
+                        ))}
+                      </Space>
+                    </Card>
+                  ) : null}
+                  {coachResult.coached.clarifications.length > 0 ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      title="还需要补充的信息"
+                      description={coachResult.coached.clarifications.join('；')}
+                    />
+                  ) : null}
+                  <Space wrap>
+                    <Button
+                      data-testid="ai-coach-import"
+                      type="primary"
+                      onClick={handleImportCoachCandidates}
+                      disabled={interactionBusy || coachImportedCandidateCount === 0}
+                    >
+                      把候选带到候选区
+                    </Button>
+                    <Text type="secondary">
+                      {coachImportedCandidateCount > 0
+                        ? `本轮可导入 ${coachImportedCandidateCount} 条任务/记忆候选`
+                        : '本轮没有可导入的任务或记忆候选'}
+                    </Text>
+                  </Space>
+                </Space>
+              ) : null}
+            </Space>
+          </Card>
+        </Col>
+
+        <Col xs={24} lg={12}>
+          <Card
+            title="记忆中心"
+            extra={(
+              <Space size={8}>
+                <Tag color={MEMORY_STATUS_META.active.color}>
+                  已确认 {activeMemoryCards.length}
+                </Tag>
+                <Tag color={MEMORY_STATUS_META.pending.color}>
+                  待确认 {pendingMemoryCards.length}
+                </Tag>
+                <Tag color={MEMORY_STATUS_META.archived.color}>
+                  已归档 {archivedMemoryCards.length}
+                </Tag>
+              </Space>
+            )}
+          >
+            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+              {visibleMemoryCards.length === 0 ? (
+                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                  这里会沉淀你确认过或待确认的长期记忆，方便后续回看和陪跑。
+                </Paragraph>
+              ) : null}
+
+              {pendingMemoryCards.length > 0 ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={PENDING_MEMORY_HINT}
+                  description="待确认内容只用于追问和提醒；只有明确确认后，才会进入正式回看和建议。"
+                />
+              ) : null}
+
+              {visibleMemoryCards.length > 0 ? (
+                <Space wrap>
+                  <Button
+                    type={memoryFilter === 'all' ? 'primary' : 'default'}
+                    onClick={() => setMemoryFilter('all')}
+                    disabled={interactionBusy}
+                  >
+                    查看全部
+                  </Button>
+                  <Button
+                    type={memoryFilter === 'pending' ? 'primary' : 'default'}
+                    onClick={() => setMemoryFilter('pending')}
+                    disabled={interactionBusy}
+                  >
+                    只看待确认
+                  </Button>
+                  <Button
+                    type={memoryFilter === 'active' ? 'primary' : 'default'}
+                    onClick={() => setMemoryFilter('active')}
+                    disabled={interactionBusy}
+                  >
+                    只看已确认
+                  </Button>
+                  <Button
+                    type={memoryFilter === 'archived' ? 'primary' : 'default'}
+                    onClick={() => setMemoryFilter('archived')}
+                    disabled={interactionBusy}
+                  >
+                    只看已归档
+                  </Button>
+                </Space>
+              ) : null}
+
+              {!hasVisibleMemoryCards && visibleMemoryCards.length > 0 ? (
+                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                  当前筛选下没有可显示的记忆卡片。
+                </Paragraph>
+              ) : null}
+
+              {visibleMemorySections.map((section) => (
+                section.cards.length > 0 ? (
+                  <div key={section.title}>
+                    <Text strong>{section.title}</Text>
+                    <Space
+                      orientation="vertical"
+                      size={12}
+                      style={{ width: '100%', marginTop: 8 }}
+                    >
+                      {section.cards.map((card) => (
+                        <Card key={card.id} size="small">
+                          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                            <Space wrap>
+                              <Text strong>{card.title}</Text>
+                              <Tag color={MEMORY_STATUS_META[card.status].color}>
+                                {MEMORY_STATUS_META[card.status].label}
+                              </Tag>
+                              <Tag color="blue">{MEMORY_KIND_LABELS[card.kind]}</Tag>
+                              <Tag color={MEMORY_RISK_META[card.riskLevel].color}>
+                                {MEMORY_RISK_META[card.riskLevel].label}
+                              </Tag>
+                              <Tag>{Math.round(card.confidence * 100)}%</Tag>
+                              <Tag>{`来源 ${card.sourceRefs.length} 条`}</Tag>
+                              {card.lastConfirmedAt ? (
+                                <Tag>{`确认于 ${formatDateTimeLabel(card.lastConfirmedAt)}`}</Tag>
+                              ) : null}
+                              {card.lastUsedAt ? (
+                                <Tag>{`最近用于回看 ${formatDateTimeLabel(card.lastUsedAt)}`}</Tag>
+                              ) : null}
+                            </Space>
+                            {memoryEdits[card.id] ? (
+                              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                                <Input
+                                  data-testid={`ai-memory-title-${card.id}`}
+                                  value={memoryEdits[card.id].title}
+                                  onChange={(event) => handleMemoryEditChange(card.id, { title: event.target.value })}
+                                  disabled={interactionBusy}
+                                  placeholder="记忆标题"
+                                />
+                                <Input.TextArea
+                                  data-testid={`ai-memory-summary-${card.id}`}
+                                  value={memoryEdits[card.id].summary}
+                                  onChange={(event) => handleMemoryEditChange(card.id, { summary: event.target.value })}
+                                  disabled={interactionBusy}
+                                  rows={4}
+                                  placeholder="记忆说明"
+                                />
+                              </Space>
+                            ) : (
+                              <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                {card.summary}
+                              </Paragraph>
+                            )}
+                            {card.sourceRefs.length > 0 ? (
+                              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                                {card.sourceRefs.map((item, index) => (
+                                  <div key={`${card.id}:${item.sourceType}:${item.sourceId}:${index}`}>
+                                    <Space wrap>
+                                      <Text type="secondary">{item.label}</Text>
+                                      <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                                      {item.date ? <Tag>{item.date}</Tag> : null}
+                                    </Space>
+                                    {item.excerpt ? (
+                                      <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                        片段：{item.excerpt}
+                                      </Paragraph>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </Space>
+                            ) : null}
+                            <Space wrap>
+                              {memoryEdits[card.id] ? (
+                                <>
+                                  <Button
+                                    type="primary"
+                                    onClick={() => handleUpdateMemoryCard(card.id)}
+                                    disabled={
+                                      interactionBusy
+                                      || !memoryEdits[card.id].title.trim()
+                                      || !memoryEdits[card.id].summary.trim()
+                                    }
+                                    loading={pendingActionKey === `memory-card:update:${card.id}`}
+                                  >
+                                    保存记忆
+                                  </Button>
+                                  <Button
+                                    onClick={() => removeMemoryEdit(card.id)}
+                                    disabled={interactionBusy}
+                                  >
+                                    取消编辑
+                                  </Button>
+                                </>
+                              ) : (
+                                <>
+                                  <Button
+                                    aria-label="编辑记忆"
+                                    onClick={() => handleStartMemoryEdit(card)}
+                                    disabled={interactionBusy}
+                                  >
+                                    编辑记忆
+                                  </Button>
+                                  {card.status !== 'active' ? (
+                                    <Button
+                                      type="primary"
+                                      aria-label="确认为已记住"
+                                      onClick={() => handleActivateMemoryCard(card.id)}
+                                      disabled={interactionBusy}
+                                      loading={pendingActionKey === `memory-card:activate:${card.id}`}
+                                    >
+                                      确认为已记住
+                                    </Button>
+                                  ) : null}
+                                  {card.status !== 'archived' ? (
+                                    <Button
+                                      aria-label="归档"
+                                      onClick={() => handleArchiveMemoryCard(card.id)}
+                                      disabled={interactionBusy}
+                                      loading={pendingActionKey === `memory-card:archive:${card.id}`}
+                                    >
+                                      归档
+                                    </Button>
+                                  ) : null}
+                                  <Button
+                                    danger
+                                    aria-label="删除"
+                                    onClick={() => handleDeleteMemoryCard(card.id)}
+                                    disabled={interactionBusy}
+                                    loading={pendingActionKey === `memory-card:delete:${card.id}`}
+                                  >
+                                    删除
+                                  </Button>
+                                </>
+                              )}
+                            </Space>
+                          </Space>
+                        </Card>
+                      ))}
+                    </Space>
+                  </div>
+                ) : null
+              ))}
+            </Space>
+          </Card>
+        </Col>
+
+        <Col xs={24} lg={12}>
+          <Card title="回看">
+            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                先基于已确认记忆和近期历史记录做本地回看，回答会区分记忆与历史来源。
+              </Paragraph>
+              <Space.Compact style={{ width: '100%' }}>
+                <Input
+                  aria-label="本地回看输入"
+                  value={recallQuery}
+                  onChange={(event) => setRecallQuery(event.target.value)}
+                  placeholder={RECALL_INPUT_PLACEHOLDER}
+                  disabled={interactionBusy || isRecalling}
+                />
+                <Button
+                  type="primary"
+                  onClick={handleRecallSearch}
+                  disabled={!recallQuery.trim() || interactionBusy}
+                  loading={isRecalling}
+                >
+                  开始回看
+                </Button>
+              </Space.Compact>
+
+              {recallError ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="本地回看失败"
+                  description={recallError}
+                />
+              ) : null}
+
+              {recallResult ? (
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                  {recallSummary ? (
+                    <Card size="small" title="回看可信度">
+                      <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                        <Space wrap>
+                          <Tag color={RECALL_CONFIDENCE_META[recallSummary.confidence].color}>
+                            {RECALL_CONFIDENCE_META[recallSummary.confidence].label}
+                          </Tag>
+                          <Tag>{recallSummary.dominantSourceLabel}</Tag>
+                          <Tag>{`已确认记忆 ${recallSummary.confirmedMemoryCount} 条`}</Tag>
+                          <Tag>{`历史记录 ${recallSummary.historyEvidenceCount} 条`}</Tag>
+                          <Tag>{`来源引用 ${recallSummary.citationCount} 条`}</Tag>
+                        </Space>
+                        <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                          {recallSummary.rationale}
+                        </Paragraph>
+                        <Alert
+                          type={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].type}
+                          showIcon
+                          title={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].message}
+                          description={recallSummary.boundaryHint}
+                        />
+                      </Space>
+                    </Card>
+                  ) : null}
+                  <Card size="small">
+                    <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                      {recallResult.answer}
+                    </Paragraph>
+                  </Card>
+
+                  {recallResult.matchedEvidence.length > 0 ? (
+                    <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                      {recallMemoryEvidence.length > 0 ? (
+                        <div>
+                          <Text strong>回看中的已确认记忆</Text>
+                          <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
+                            {recallMemoryEvidence.map((item) => (
+                              <Card key={item.id} size="small">
+                                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                                  <Space wrap>
+                                    <Text strong>{item.title}</Text>
+                                    <Tag color="green">{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                                    {item.date ? <Tag>{item.date}</Tag> : null}
+                                  </Space>
+                                  <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                    {item.summary}
+                                  </Paragraph>
+                                  {item.excerpt ? (
+                                    <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                      依据片段：{item.excerpt}
+                                    </Paragraph>
+                                  ) : null}
+                                </Space>
+                              </Card>
+                            ))}
+                          </Space>
+                        </div>
+                      ) : null}
+
+                      {recallHistoryEvidence.length > 0 ? (
+                        <div>
+                          <Text strong>历史记录摘要</Text>
+                          <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
+                            {recallHistoryEvidence.map((item) => (
+                              <Card key={item.id} size="small">
+                                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                                  <Space wrap>
+                                    <Text strong>{`来源条目：${item.title}`}</Text>
+                                    <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                                    {item.date ? <Tag>{item.date}</Tag> : null}
+                                  </Space>
+                                  <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                    {item.summary}
+                                  </Paragraph>
+                                  {item.excerpt ? (
+                                    <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                      依据片段：{item.excerpt}
+                                    </Paragraph>
+                                  ) : null}
+                                </Space>
+                              </Card>
+                            ))}
+                          </Space>
+                        </div>
+                      ) : null}
+
+                      {recallResult.citations.length > 0 ? (
+                        <Card size="small" title="来源引用">
+                          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                            {recallResult.citations.map((citation, index) => (
+                              <div key={citation.evidenceId}>
+                                <Space wrap>
+                                  <Text strong>{`${index + 1}. ${citation.label}`}</Text>
+                                  <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[citation.sourceType]}</Tag>
+                                  {citation.date ? <Tag>{citation.date}</Tag> : null}
+                                </Space>
+                                {citation.excerpt ? (
+                                  <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                    {citation.excerpt}
+                                  </Paragraph>
+                                ) : null}
+                              </div>
+                            ))}
+                          </Space>
+                        </Card>
+                      ) : null}
+                    </Space>
+                  ) : null}
+                </Space>
+              ) : null}
+            </Space>
+          </Card>
+        </Col>
+      </Row>
+    </Space>
+  );
+};
+
+export default AIAssistantPage;

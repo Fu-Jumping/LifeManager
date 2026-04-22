@@ -1,7 +1,20 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { mergeSettings } from '../shared/settings';
-import type { DBData, FocusLog, Habit, HabitRecord, Task } from '../types';
+import { DEFAULT_USER_SETTINGS, mergeSettings } from '../shared/settings';
+import type {
+  Course,
+  CourseException,
+  DBData,
+  DailyWater,
+  DietRecord,
+  FocusLog,
+  Habit,
+  HabitRecord,
+  Semester,
+  SleepRecord,
+  Task,
+  WeeklyReview,
+} from '../types';
 
 const createTask = (overrides: Partial<Task> = {}): Task => ({
   id: 'task-1',
@@ -51,6 +64,133 @@ const createFocusLog = (overrides: Partial<FocusLog> = {}): FocusLog => ({
   tag: 'Deep Work',
   createdAt: '2026-03-23T08:20:00.000Z',
   updatedAt: '2026-03-23T08:20:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createSleepRecord = (
+  overrides: Partial<SleepRecord> = {},
+): SleepRecord => ({
+  id: 'sleep-1',
+  date: '2026-03-23',
+  bedTime: '23:30',
+  wakeTime: '07:30',
+  duration: 480,
+  quality: 4,
+  tags: ['stable'],
+  createdAt: '2026-03-23T08:30:00.000Z',
+  updatedAt: '2026-03-23T08:30:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createDietRecord = (
+  overrides: Partial<DietRecord> = {},
+): DietRecord => ({
+  id: 'diet-1',
+  date: '2026-03-23',
+  time: '12:00',
+  type: 'lunch',
+  name: 'Chicken Rice',
+  tags: ['homemade'],
+  createdAt: '2026-03-23T08:35:00.000Z',
+  updatedAt: '2026-03-23T08:35:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createWaterRecord = (
+  overrides: Partial<DailyWater> = {},
+): DailyWater => ({
+  id: 'water:2026-03-23',
+  date: '2026-03-23',
+  amount: 500,
+  goal: 2000,
+  goalUpdatedAt: '2026-03-23T08:40:00.000Z',
+  intakes: [
+    {
+      intakeId: 'water:2026-03-23:intake:1',
+      time: '08:40',
+      amount: 500,
+      createdAt: '2026-03-23T08:40:00.000Z',
+      updatedAt: '2026-03-23T08:40:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  createdAt: '2026-03-23T08:40:00.000Z',
+  updatedAt: '2026-03-23T08:40:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createCourse = (overrides: Partial<Course> = {}): Course => ({
+  id: 'course-1',
+  name: 'Linear Algebra',
+  teacher: 'Prof. Banach',
+  color: '#1677ff',
+  defaultLocation: 'Room 101',
+  schedule: [
+    {
+      id: 'course-schedule-1',
+      dayOfWeek: 1,
+      startTime: '08:00',
+      endTime: '09:35',
+      location: 'Room 101',
+      weekType: 'all',
+      startWeek: 1,
+      endWeek: 16,
+    },
+  ],
+  semesterId: 'semester-1',
+  createdAt: '2026-03-23T08:45:00.000Z',
+  updatedAt: '2026-03-23T08:45:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createCourseException = (
+  overrides: Partial<CourseException> = {},
+): CourseException => ({
+  id: 'course-exception-1',
+  courseId: 'course-1',
+  originalDate: '2026-03-24',
+  type: 'modify',
+  newStartTime: '10:00',
+  newEndTime: '11:35',
+  newLocation: 'Room 202',
+  createdAt: '2026-03-23T08:50:00.000Z',
+  updatedAt: '2026-03-23T08:50:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createSemester = (overrides: Partial<Semester> = {}): Semester => ({
+  id: 'semester-1',
+  name: '2026 Spring',
+  startDate: '2026-02-23',
+  totalWeeks: 18,
+  isCurrent: true,
+  createdAt: '2026-03-23T08:55:00.000Z',
+  updatedAt: '2026-03-23T08:55:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createWeeklyReview = (
+  overrides: Partial<WeeklyReview> = {},
+): WeeklyReview => ({
+  id: 'review-1',
+  startDate: '2026-03-16',
+  endDate: '2026-03-22',
+  content: 'Weekly wrap-up',
+  nextWeekPlan: 'Continue sync work',
+  statsSnapshot: {
+    totalFocusMinutes: 300,
+    completedTasks: 12,
+    completionRate: 0.8,
+  },
+  createdAt: '2026-03-23T09:00:00.000Z',
+  updatedAt: '2026-03-23T09:00:00.000Z',
   deletedAt: null,
   ...overrides,
 });
@@ -129,6 +269,14 @@ const createSnapshot = (): DBData => ({
   }),
 });
 
+const applyWithHelper = async (
+  snapshot: DBData,
+  records: any[],
+): Promise<{ appliedCount: number; snapshot: DBData }> => {
+  const helper = await import('./syncApply');
+  return helper.applySyncRecordsToSnapshot(snapshot, records);
+};
+
 describe('syncRepository', () => {
   it('prepares sorted outbox items from the current snapshot', async () => {
     const mod = await import('./syncRepository').catch(() => null);
@@ -183,6 +331,107 @@ describe('syncRepository', () => {
           updatedAt: '2026-03-23T09:50:00.000Z',
         },
       });
+  });
+
+  it('serializes expanded domains into the outbox with stable ids and tombstones', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    snapshot.tasks = [];
+    snapshot.habits = [];
+    snapshot.habitRecords = [];
+    snapshot.focusLogs = [];
+    snapshot.journals = {};
+    snapshot.settings = mergeSettings({});
+    snapshot.sleepRecords = [
+      createSleepRecord({
+        updatedAt: '2026-03-23T10:01:00.000Z',
+      }),
+    ];
+    snapshot.dietRecords = [
+      createDietRecord({
+        updatedAt: '2026-03-23T10:02:00.000Z',
+      }),
+    ];
+    snapshot.waterRecords = [
+      createWaterRecord({
+        updatedAt: '2026-03-23T10:03:00.000Z',
+      }),
+    ];
+    snapshot.courses = [
+      createCourse({
+        updatedAt: '2026-03-23T10:04:00.000Z',
+      }),
+    ];
+    snapshot.courseExceptions = [
+      createCourseException({
+        updatedAt: '2026-03-23T10:05:00.000Z',
+      }),
+    ];
+    snapshot.semesters = [
+      createSemester({
+        updatedAt: '2026-03-23T10:06:00.000Z',
+      }),
+    ];
+    snapshot.weeklyReviews = [
+      createWeeklyReview({
+        updatedAt: '2026-03-23T10:07:00.000Z',
+        deletedAt: '2026-03-23T10:07:00.000Z',
+      }),
+    ];
+
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        readSnapshot: vi.fn(async () => snapshot),
+      } as any,
+    });
+
+    const items = await repository.prepareOutboxItems({
+      deviceId: 'device-1',
+      cursor: null,
+    });
+
+    expect(items.map((item: any) => item.envelope.domain)).toEqual([
+      'sleepRecords',
+      'dietRecords',
+      'waterRecords',
+      'courses',
+      'courseExceptions',
+      'semesters',
+      'weeklyReviews',
+    ]);
+
+    expect(
+      items.find((item: any) => item.envelope.domain === 'waterRecords'),
+    ).toMatchObject({
+      envelope: {
+        domain: 'waterRecords',
+        recordId: 'water:2026-03-23',
+        operation: 'upsert',
+        payload: expect.objectContaining({
+          id: 'water:2026-03-23',
+          date: '2026-03-23',
+        }),
+      },
+    });
+
+    expect(
+      items.find((item: any) => item.envelope.domain === 'weeklyReviews'),
+    ).toMatchObject({
+      id: 'device-1:weeklyReviews:review-1:2026-03-23T10:07:00.000Z:delete',
+      envelope: {
+        domain: 'weeklyReviews',
+        recordId: 'review-1',
+        operation: 'delete',
+        payload: null,
+        deletedAt: '2026-03-23T10:07:00.000Z',
+      },
+    });
   });
 
   it('uses idempotency key as the cursor tie-breaker for same updatedAt and recordId outbox items', async () => {
@@ -286,11 +535,12 @@ describe('syncRepository', () => {
     }
 
     const snapshot = createSnapshot();
-    const replaceSnapshot = vi.fn(async (nextSnapshot: DBData) => nextSnapshot);
+    const applySyncRecords = vi.fn(async (records: any[]) =>
+      applyWithHelper(snapshot, records),
+    );
     const repository = mod.createSyncRepository({
       appRepo: {
-        readSnapshot: vi.fn(async () => snapshot),
-        replaceSnapshot,
+        applySyncRecords,
       } as any,
     });
 
@@ -332,9 +582,9 @@ describe('syncRepository', () => {
     ]);
 
     expect(result.appliedCount).toBe(3);
-    expect(replaceSnapshot).toHaveBeenCalledTimes(1);
+    expect(applySyncRecords).toHaveBeenCalledTimes(1);
 
-    const nextSnapshot = replaceSnapshot.mock.calls[0]?.[0] as DBData;
+    const nextSnapshot = result.snapshot;
     expect(nextSnapshot.tasks.find((task) => task.id === 'task-1')?.title).toBe(
       'Write sync repository',
     );
@@ -348,6 +598,135 @@ describe('syncRepository', () => {
     expect(
       nextSnapshot.settings.syncMetadata?.userSettingsPathOperations?.[
         'notifications.dailySummary.time'
+      ],
+    ).toBe('upsert');
+  });
+
+  it('delegates pulled records to appRepo.applySyncRecords so main-side apply uses the latest snapshot', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const staleSnapshot = createSnapshot();
+    const readSnapshot = vi.fn(async () => staleSnapshot);
+    const replaceSnapshot = vi.fn(async (nextSnapshot: DBData) => nextSnapshot);
+    const concurrentSleepRecord: SleepRecord = {
+      id: 'sleep-1',
+      date: '2026-03-23',
+      bedTime: '23:30',
+      wakeTime: '07:30',
+      duration: 480,
+      quality: 4,
+      tags: ['stable'],
+      createdAt: '2026-03-23T10:40:00.000Z',
+      updatedAt: '2026-03-23T10:40:00.000Z',
+    };
+    const latestSnapshot: DBData = {
+      ...createSnapshot(),
+      sleepRecords: [concurrentSleepRecord],
+    };
+    const applySyncRecords = vi.fn(async () => ({
+      appliedCount: 1,
+      snapshot: {
+        ...latestSnapshot,
+        tasks: latestSnapshot.tasks.map((task) =>
+          task.id === 'task-1'
+            ? {
+                ...task,
+                title: 'Write sync repository',
+                updatedAt: '2026-03-23T11:00:00.000Z',
+              }
+            : task,
+        ),
+      },
+    }));
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        readSnapshot,
+        replaceSnapshot,
+        applySyncRecords,
+      } as any,
+    });
+
+    const result = await repository.applyPullRecords([
+      {
+        domain: 'tasks',
+        recordId: 'task-1',
+        operation: 'upsert',
+        payload: {
+          ...staleSnapshot.tasks[0],
+          title: 'Write sync repository',
+          updatedAt: '2026-03-23T11:00:00.000Z',
+        },
+        updatedAt: '2026-03-23T11:00:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-task-1',
+      },
+    ]);
+
+    expect(readSnapshot).not.toHaveBeenCalled();
+    expect(applySyncRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        domain: 'tasks',
+        recordId: 'task-1',
+        operation: 'upsert',
+      }),
+    ]);
+    expect(replaceSnapshot).not.toHaveBeenCalled();
+    expect(result.snapshot.sleepRecords).toEqual([concurrentSleepRecord]);
+    expect(result.snapshot.tasks.find((task) => task.id === 'task-1')?.title).toBe(
+      'Write sync repository',
+    );
+  });
+
+  it('applies pulled daily summary section visibility as a user settings record', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    const applySyncRecords = vi.fn(async (records: any[]) =>
+      applyWithHelper(snapshot, records),
+    );
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        applySyncRecords,
+      } as any,
+    });
+
+    const result = await repository.applyPullRecords([
+      {
+        domain: 'userSettings',
+        recordId: 'dailySummary.sections.focus',
+        operation: 'upsert',
+        payload: {
+          value: false,
+        },
+        updatedAt: '2026-04-13T10:00:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-setting-daily-summary-focus',
+      },
+    ]);
+
+    expect(result.appliedCount).toBe(1);
+    expect(applySyncRecords).toHaveBeenCalledTimes(1);
+
+    const nextSnapshot = result.snapshot;
+    expect(nextSnapshot.settings.dailySummary.sections.focus).toBe(false);
+    expect(
+      nextSnapshot.settings.syncMetadata?.userSettingsPathUpdatedAt?.[
+        'dailySummary.sections.focus'
+      ],
+    ).toBe('2026-04-13T10:00:00.000Z');
+    expect(
+      nextSnapshot.settings.syncMetadata?.userSettingsPathOperations?.[
+        'dailySummary.sections.focus'
       ],
     ).toBe('upsert');
   });
@@ -371,11 +750,12 @@ describe('syncRepository', () => {
       }),
     ];
 
-    const replaceSnapshot = vi.fn(async (nextSnapshot: DBData) => nextSnapshot);
+    const applySyncRecords = vi.fn(async (records: any[]) =>
+      applyWithHelper(snapshot, records),
+    );
     const repository = mod.createSyncRepository({
       appRepo: {
-        readSnapshot: vi.fn(async () => snapshot),
-        replaceSnapshot,
+        applySyncRecords,
       } as any,
     });
 
@@ -393,7 +773,7 @@ describe('syncRepository', () => {
     ]);
 
     expect(result.appliedCount).toBe(0);
-    expect(replaceSnapshot).not.toHaveBeenCalled();
+    expect(applySyncRecords).toHaveBeenCalledTimes(1);
     expect(result.snapshot.habits).toEqual(snapshot.habits);
   });
 
@@ -417,11 +797,12 @@ describe('syncRepository', () => {
       },
     });
 
-    const replaceSnapshot = vi.fn(async (nextSnapshot: DBData) => nextSnapshot);
+    const applySyncRecords = vi.fn(async (records: any[]) =>
+      applyWithHelper(snapshot, records),
+    );
     const repository = mod.createSyncRepository({
       appRepo: {
-        readSnapshot: vi.fn(async () => snapshot),
-        replaceSnapshot,
+        applySyncRecords,
       } as any,
     });
 
@@ -440,7 +821,7 @@ describe('syncRepository', () => {
     ]);
 
     expect(result.appliedCount).toBe(0);
-    expect(replaceSnapshot).not.toHaveBeenCalled();
+    expect(applySyncRecords).toHaveBeenCalledTimes(1);
     expect(result.snapshot.settings).toEqual(snapshot.settings);
   });
 
@@ -471,9 +852,10 @@ describe('syncRepository', () => {
     const repository = mod.createSyncRepository({
       appRepo: {
         readSnapshot: vi.fn(async () => persistedSnapshot),
-        replaceSnapshot: vi.fn(async (nextSnapshot: DBData) => {
-          persistedSnapshot = nextSnapshot;
-          return nextSnapshot;
+        applySyncRecords: vi.fn(async (records: any[]) => {
+          const result = await applyWithHelper(persistedSnapshot, records);
+          persistedSnapshot = result.snapshot;
+          return result;
         }),
       } as any,
     });
@@ -492,7 +874,9 @@ describe('syncRepository', () => {
     ]);
 
     expect(pullResult.appliedCount).toBe(1);
-    expect(pullResult.snapshot.settings.general.username).toBe('User');
+    expect(pullResult.snapshot.settings.general.username).toBe(
+      DEFAULT_USER_SETTINGS.general.username,
+    );
     expect(
       pullResult.snapshot.settings.syncMetadata?.userSettingsPathOperations?.[
         'general.username'

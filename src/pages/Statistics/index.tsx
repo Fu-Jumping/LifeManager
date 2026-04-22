@@ -8,7 +8,6 @@ import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import { updateDeviceSettings } from '../../commands/settings';
 import type { DBData } from '../../types';
 import {
-    getDailyProjectCollections,
     getProjectTasksForMonthExport,
     getWeeklyProjectCollections,
 } from '../../services/projectCollections';
@@ -16,13 +15,24 @@ import { isProjectTask } from '../../services/projectRules';
 import CustomLoading from '../../components/CustomLoading';
 import { useTheme } from '../../context/ThemeContext';
 import { captureElementToPngDataUrl } from '../../utils/exportCapture';
-import { normalizeExportDir } from '../../utils/exportPath';
 import { waitForExportContainerReady } from '../../utils/exportRender';
-import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
-import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord } from '../../utils/syncFilters';
+import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
+import { runExportWithDefaultPath } from '../../utils/defaultExportPathFlow';
+import { buildDailySummaryExportData, resolveDailySummaryLogicalDate } from '../../utils/dailySummaryExport';
+import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
+import { extractMarkdownImageSources } from '../../utils/markdownUtils';
+import { localMediaSourceToFilePath } from '../../utils/urlUtils';
 
 import FocusStatistics from './components/Focus/FocusStatistics';
+import {
+  buildCountProgressTrend,
+  resolveStatisticsExportTarget,
+  resolveWeekBounds,
+  type StatisticsExportTemplate,
+  type StatisticsRange,
+  type StatisticsRangeType,
+} from './exportLogic';
 const ProgressStatistics = lazy(() => import('./components/Progress/ProgressStatistics'));
 const SleepStatistics = lazy(() => import('./components/Sleep/SleepStatistics'));
 const DietStatistics = lazy(() => import('./components/Diet/DietStatistics'));
@@ -32,13 +42,25 @@ const { RangePicker } = DatePicker;
 
 type ViewMode = 'all' | 'focus' | 'progress' | 'sleep' | 'diet';
 type DeferredSectionKey = Exclude<ViewMode, 'all' | 'focus'>;
-type StatisticsRangeType = 'today' | 'week' | 'month' | 'custom';
+type StatisticsDateRange = [dayjs.Dayjs, dayjs.Dayjs];
 type DailySummaryExportComponentType = (typeof import('../../components/DailySummaryExport'))['default'];
 type WeeklySummaryExportComponentType = (typeof import('../../components/WeeklySummaryExport'))['default'];
 type MonthlySummaryExportComponentType = (typeof import('../../components/MonthlySummaryExport'))['default'];
+type RangeSummaryExportComponentType = (typeof import('../../components/RangeSummaryExport'))['default'];
 type ExportRenderRequest = {
-  isLastPeriod: boolean;
   rangeType: StatisticsRangeType;
+  exportTemplate: StatisticsExportTemplate;
+  effectiveRange: StatisticsRange;
+};
+
+const toDateRangeTuple = (range: StatisticsRange): StatisticsDateRange => [range.start, range.end];
+
+const buildStatisticsExportFileName = (rangeType: StatisticsRangeType, fileNameToken: string) => {
+  if (rangeType === 'today') {
+    return `LifeManager_Statistics_today_${fileNameToken}.png`;
+  }
+
+  return `LifeManager_Statistics_${rangeType}_${fileNameToken}.png`;
 };
 
 const deferredSectionObserverOptions: IntersectionObserverInit = {
@@ -85,15 +107,12 @@ const DeferredStatisticsSection: React.FC<{
 
 const Statistics: React.FC = () => {
   const { currentTheme } = useTheme();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [rangeType, setRangeType] = useState<StatisticsRangeType>('week');
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([
-      dayjs().startOf('week'), 
-      dayjs().endOf('week')
-  ]);
+  const [dateRange, setDateRange] = useState<StatisticsDateRange>(toDateRangeTuple(resolveWeekBounds(dayjs(), 1)));
   
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [revealedSections, setRevealedSections] = useState<Record<DeferredSectionKey, boolean>>({
@@ -106,7 +125,10 @@ const Statistics: React.FC = () => {
   const dailySummaryExportComponentRef = useRef<DailySummaryExportComponentType | null>(null);
   const weeklySummaryExportComponentRef = useRef<WeeklySummaryExportComponentType | null>(null);
   const monthlySummaryExportComponentRef = useRef<MonthlySummaryExportComponentType | null>(null);
+  const rangeSummaryExportComponentRef = useRef<RangeSummaryExportComponentType | null>(null);
   const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
+  const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+  const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
 
   const revealSection = React.useCallback((section: DeferredSectionKey) => {
       setRevealedSections((prev) => {
@@ -146,7 +168,7 @@ const Statistics: React.FC = () => {
       }
     })();
 
-    const handleDbUpdate = async (e: Event) => {
+    const handleDbUpdate = async () => {
         const dbData = await getDB();
         setData({
             ...dbData,
@@ -163,24 +185,30 @@ const Statistics: React.FC = () => {
   // Update date range when type changes
   useEffect(() => {
       if (rangeType === 'today') {
-          setDateRange([dayjs(), dayjs()]);
+          const logicalDate = dayjs(resolveDailySummaryLogicalDate(dayjs(), dayStartHour));
+          setDateRange([logicalDate.startOf('day'), logicalDate.endOf('day')]);
       } else if (rangeType === 'week') {
-          setDateRange([dayjs().startOf('week'), dayjs().endOf('week')]);
+          setDateRange(toDateRangeTuple(resolveWeekBounds(dayjs(), startOfWeek)));
       } else if (rangeType === 'month') {
           setDateRange([dayjs().startOf('month'), dayjs().endOf('month')]);
       }
-  }, [rangeType]);
+  }, [dayStartHour, rangeType, startOfWeek]);
 
   const ensureExportTargetReady = React.useCallback(async (request: ExportRenderRequest) => {
-      if (request.rangeType === 'today') {
+      if (request.exportTemplate === 'daily') {
           if (!dailySummaryExportComponentRef.current) {
               const module = await import('../../components/DailySummaryExport');
               dailySummaryExportComponentRef.current = module.default;
           }
-      } else if (request.rangeType === 'month') {
+      } else if (request.exportTemplate === 'monthly') {
           if (!monthlySummaryExportComponentRef.current) {
               const module = await import('../../components/MonthlySummaryExport');
               monthlySummaryExportComponentRef.current = module.default;
+          }
+      } else if (request.exportTemplate === 'range') {
+          if (!rangeSummaryExportComponentRef.current) {
+              const module = await import('../../components/RangeSummaryExport');
+              rangeSummaryExportComponentRef.current = module.default;
           }
       } else if (!weeklySummaryExportComponentRef.current) {
           const module = await import('../../components/WeeklySummaryExport');
@@ -191,60 +219,57 @@ const Statistics: React.FC = () => {
           setActiveExportRequest(request);
       });
 
-      return waitForExportContainerReady(exportRef);
+      const selector = request.exportTemplate === 'daily'
+          ? '#daily-summary-export, [data-testid="daily-summary-export"]'
+          : request.exportTemplate === 'monthly'
+              ? '#monthly-summary-export, [data-testid="monthly-summary-export"]'
+              : request.exportTemplate === 'range'
+                  ? '#range-summary-export, [data-testid="range-summary-export"]'
+                  : '#weekly-summary-export, [data-testid="weekly-summary-export"]';
+
+      return waitForExportContainerReady(exportRef, { selector });
   }, []);
 
   const handleExport = async () => {
-      // Logic to determine if we should export Last Period instead
-      const [start, end] = dateRange;
-      const startOfWeek = data?.settings?.schedule?.startOfWeek ?? 1;
-      
-      let useLastPeriod = false;
-      let filenameDate = dayjs().format('YYYYMMDD');
-
-      // Weekly Export Constraint & "Last Week" Logic
-      if (rangeType === 'week') {
-          const isFirstDayOfWeek = dayjs().day() === startOfWeek;
-          const isViewingCurrentWeek = dayjs().isSame(end, 'day') || (dayjs().isAfter(start) && dayjs().isBefore(end));
-          
-          if (isFirstDayOfWeek && isViewingCurrentWeek) {
-              useLastPeriod = true;
-              filenameDate = end.subtract(1, 'week').format('YYYYMMDD');
-          } else if (!dayjs().isSame(end, 'day')) {
-               if (dayjs().isBefore(end, 'day')) {
-                   message.warning(`本周总结仅可在周${end.format('dd')}导出`);
-                   return;
-               }
-          }
+      if (!data) {
+          return;
       }
 
-      // Monthly Export Constraint & "Last Month" Logic
-      if (rangeType === 'month') {
-          const now = dayjs();
-          const isFirstDayOfMonth = now.date() === 1;
-          const isViewingCurrentMonth = now.isSame(start, 'month');
-          
-          if (isFirstDayOfMonth && isViewingCurrentMonth) {
-              useLastPeriod = true;
-              filenameDate = end.subtract(1, 'month').format('YYYYMMDD');
-          } else {
-              const daysInMonth = end.date();
-              const allowedStartDay = daysInMonth - 2; 
-              const isLast3Days = now.isSame(end, 'month') && now.date() >= allowedStartDay;
-              const nextMonthFirst = end.add(1, 'day');
-              const isNextMonthFirst = now.isSame(nextMonthFirst, 'day');
-              
-              if (!isLast3Days && !isNextMonthFirst) {
-                  message.warning('本月总结仅可在月末最后3天或次月1日导出');
-                  return;
-              }
-          }
+      const exportTarget = resolveStatisticsExportTarget({
+          rangeType,
+          dateRange: {
+              start: dateRange[0],
+              end: dateRange[1],
+          },
+          now: dayjs(),
+          startOfWeek,
+          dayStartHour,
+      });
+
+      if (exportTarget.warningMessage) {
+          message.warning(exportTarget.warningMessage);
+          return;
       }
 
       try {
+          const localMarkdownSources = exportTarget.exportTemplate === 'daily'
+              ? extractMarkdownImageSources(
+                    buildDailySummaryExportData(
+                        data,
+                        exportTarget.effectiveRange.start.format('YYYY-MM-DD'),
+                    ).journal,
+                ).filter((source) => Boolean(localMediaSourceToFilePath(source)))
+              : [];
+
+          if (localMarkdownSources.length > 0) {
+              await ensureLocalMediaAuthorized(localMarkdownSources);
+          }
+
+          const exportFileName = buildStatisticsExportFileName(rangeType, exportTarget.fileNameToken);
           const exportElement = await ensureExportTargetReady({
-              isLastPeriod: useLastPeriod,
               rangeType,
+              exportTemplate: exportTarget.exportTemplate,
+              effectiveRange: exportTarget.effectiveRange,
           });
           const url = await captureElementToPngDataUrl(exportElement, {
               html2canvas: {
@@ -255,24 +280,32 @@ const Statistics: React.FC = () => {
           });
           
           if (window.electronAPI?.saveImage) {
-              const exportPath = normalizeExportDir(data?.settings?.general?.exportPath);
-              const result = await window.electronAPI.saveImage(url, `LifeManager_Statistics_${rangeType}_${filenameDate}.png`, exportPath);
-              if ((result as any).normalizedDir && exportPath && (result as any).normalizedDir !== exportPath && data?.settings) {
+              const persistExportPath = async (dir: string) => {
                   const settingsResult = await updateDeviceSettings({
-                      general: { exportPath: (result as any).normalizedDir }
+                      general: { exportPath: dir }
                   });
                   setData(prev => prev ? { ...prev, settings: settingsResult.settings } : prev);
-              }
-              if ((result as any).error) {
-                  message.error((result as any).error);
-                  return;
-              }
-              if (!result.canceled) {
-                  message.success('导出成功');
-              }
+              };
+
+              await runExportWithDefaultPath({
+                  exportPath: data?.settings?.general?.exportPath,
+                  confirm: (config) => modal.confirm(config),
+                  selectFolder: () => window.electronAPI?.selectMedia
+                      ? window.electronAPI.selectMedia({ mode: 'folder' })
+                      : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
+                  persistExportPath,
+                  saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
+                  notify: (type, msg) => {
+                      if (type === 'success') message.success(msg);
+                      if (type === 'error') message.error(msg);
+                      if (type === 'info') message.info(msg);
+                  },
+                  dataUrl: url,
+                  fileName: exportFileName,
+              });
           } else {
               const link = document.createElement('a');
-              link.download = `LifeManager_Statistics_${rangeType}_${filenameDate}.png`;
+              link.download = exportFileName;
               link.href = url;
               link.click();
               message.success('导出成功');
@@ -280,10 +313,11 @@ const Statistics: React.FC = () => {
       } catch (error) {
           console.error(error);
           message.error('导出失败');
-      } finally {
-          flushSync(() => {
-              setActiveExportRequest(null);
-          });
+          window.setTimeout(() => {
+              flushSync(() => {
+                  setActiveExportRequest(null);
+              });
+          }, 0);
       }
   };
 
@@ -343,7 +377,7 @@ const Statistics: React.FC = () => {
                         picker="week" 
                         value={dateRange[0]} 
                         onChange={(val) => {
-                            if (val) setDateRange([val.startOf('week'), val.endOf('week')]);
+                            if (val) setDateRange(toDateRangeTuple(resolveWeekBounds(val, startOfWeek)));
                         }}
                         allowClear={false}
                       />
@@ -362,7 +396,7 @@ const Statistics: React.FC = () => {
                       <RangePicker 
                         value={dateRange} 
                         onChange={(vals) => {
-                            if (vals && vals[0] && vals[1]) setDateRange([vals[0], vals[1]]);
+                            if (vals && vals[0] && vals[1]) setDateRange([vals[0].startOf('day'), vals[1].endOf('day')]);
                         }}
                         allowClear={false}
                       />
@@ -488,11 +522,11 @@ const Statistics: React.FC = () => {
       <HiddenExportArea 
           activeExportRequest={activeExportRequest}
           data={data} 
-          dateRange={dateRange} 
           exportRef={exportRef}
           dailySummaryExportComponent={dailySummaryExportComponentRef.current}
           weeklySummaryExportComponent={weeklySummaryExportComponentRef.current}
           monthlySummaryExportComponent={monthlySummaryExportComponentRef.current}
+          rangeSummaryExportComponent={rangeSummaryExportComponentRef.current}
           theme={currentTheme}
       />
     </div>
@@ -502,39 +536,29 @@ const Statistics: React.FC = () => {
 const HiddenExportArea: React.FC<{
     activeExportRequest: ExportRenderRequest | null;
     data: DBData;
-    dateRange: [dayjs.Dayjs, dayjs.Dayjs];
     exportRef: React.RefObject<HTMLDivElement | null>;
     dailySummaryExportComponent: DailySummaryExportComponentType | null;
     weeklySummaryExportComponent: WeeklySummaryExportComponentType | null;
     monthlySummaryExportComponent: MonthlySummaryExportComponentType | null;
+    rangeSummaryExportComponent: RangeSummaryExportComponentType | null;
     theme: any;
 }> = ({
     activeExportRequest,
     data,
-    dateRange,
     exportRef,
     dailySummaryExportComponent,
     weeklySummaryExportComponent,
     monthlySummaryExportComponent,
+    rangeSummaryExportComponent,
     theme,
 }) => {
     if (!activeExportRequest) {
         return null;
     }
 
-    let start = dateRange[0];
-    let end = dateRange[1];
+    const start = activeExportRequest.effectiveRange.start;
+    const end = activeExportRequest.effectiveRange.end;
     const targetRangeType = activeExportRequest.rangeType;
-
-    if (activeExportRequest.isLastPeriod) {
-        if (targetRangeType === 'week') {
-            end = dateRange[1].subtract(1, 'week');
-            start = end.startOf('week');
-        } else if (targetRangeType === 'month') {
-            end = dateRange[1].subtract(1, 'month').endOf('month');
-            start = end.startOf('month');
-        }
-    }
 
     const getExportProps = (rangeStart: dayjs.Dayjs, rangeEnd: dayjs.Dayjs, rType: StatisticsRangeType) => {
         const startStr = rangeStart.format('YYYY-MM-DD');
@@ -575,7 +599,9 @@ const HiddenExportArea: React.FC<{
             })
             .sort((a, b) => b.completedDays - a.completedDays);
 
-        const sleepRecords = data.sleepRecords?.filter((record) => record.date >= startStr && record.date <= endStr) || [];
+        const sleepRecords = data.sleepRecords?.filter(
+            (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+        ) || [];
         const avgSleepDuration = sleepRecords.length > 0
             ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length)
             : 0;
@@ -615,6 +641,14 @@ const HiddenExportArea: React.FC<{
             ? getProjectTasksForMonthExport(data.tasks || [])
             : getWeeklyProjectCollections(data.tasks || [], startStr, endStr))
             .map((task) => {
+                const countTrend = task.progressConfig?.type === 'time'
+                    ? null
+                    : buildCountProgressTrend({
+                        taskId: task.id,
+                        rangeStart,
+                        rangeEnd,
+                        records: data.progressRecords || [],
+                    });
                 const trend: number[] = [];
                 let current = rangeStart.clone();
 
@@ -627,9 +661,7 @@ const HiddenExportArea: React.FC<{
                             .filter((log) => log.date === currentDateStr && log.taskId === task.id)
                             .reduce((acc, cur) => acc + cur.duration, 0);
                     } else {
-                        value = (data.progressRecords || [])
-                            .filter((record) => record.date === currentDateStr && record.taskId === task.id)
-                            .reduce((acc, cur) => acc + cur.delta, 0);
+                        value = countTrend?.[trend.length] || 0;
                     }
 
                     trend.push(value);
@@ -659,8 +691,12 @@ const HiddenExportArea: React.FC<{
         });
         const tagDist = Object.entries(tagMap).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
 
-        const relevantMeals = (data.dietRecords || []).filter((record) => record.date >= startStr && record.date <= endStr);
-        const relevantWater = (data.waterRecords || []).filter((record) => record.date >= startStr && record.date <= endStr);
+        const relevantMeals = (data.dietRecords || []).filter(
+            (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+        );
+        const relevantWater = (data.waterRecords || []).filter(
+            (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+        );
         const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
         const avgWater = daysDiff > 0 ? Math.round(totalWater / daysDiff) : 0;
         const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
@@ -682,11 +718,9 @@ const HiddenExportArea: React.FC<{
                 influence: sleepInfluence,
             },
             dietStats: { totalWater, avgWater, totalMeals: relevantMeals.length, totalCost, takeoutRate },
-            reviewContent: '',
-            nextWeekPlan: '',
             progressTasks,
             theme,
-            username: data.settings?.general?.username || 'User',
+            username: data.settings?.general?.username || '用户',
         };
     };
 
@@ -698,58 +732,19 @@ const HiddenExportArea: React.FC<{
 
             const DailySummaryExportComponent = dailySummaryExportComponent;
             const todayStr = start.format('YYYY-MM-DD');
-            const todayLogs = data.focusLogs.filter((log) => log.date === todayStr && isActiveFocusLog(log));
-            const totalDuration = todayLogs.reduce((acc, cur) => acc + cur.duration, 0);
-            const focusStr = totalDuration >= 60 ? `${(totalDuration / 60).toFixed(1)}h` : `${totalDuration}m`;
-
-            const regularTasks = data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, todayStr));
-            const projectTasks = getDailyProjectCollections(data.tasks || [], todayStr);
-            const todayTasks = [...regularTasks, ...projectTasks];
-            const completedCount = regularTasks.filter((task) => task.status === 'completed').length;
-            const completionStr = `${completedCount}/${regularTasks.length}`;
-
-            const tomorrowStr = start.add(1, 'day').format('YYYY-MM-DD');
-            const tomorrowTasks = data.tasks.filter((task) => {
-                if (task.deletedAt || isProjectTask(task)) return false;
-                const taskDate = task.startDate || task.planDate;
-                return taskDate === tomorrowStr && !task.archived;
-            });
-
-            const journal = data.journals[todayStr];
-            const words = journal ? (journal.lifeLog?.replace(/<[^>]*>/g, '').length || 0) : 0;
-            const activeHabits = data.habits.filter(isActiveHabit);
-            const todayHabitRecords = data.habitRecords.filter((record) => record.date === todayStr && isActiveHabitRecord(record));
-            const sleep = data.sleepRecords?.find((record) => record.date === todayStr);
-            const dietRecords = data.dietRecords?.filter((record) => record.date === todayStr);
-            const waterRecord = data.waterRecords?.find((record) => record.date === todayStr);
+            const exportData = buildDailySummaryExportData(data, todayStr);
 
             return (
                 <DailySummaryExportComponent
-                    date={todayStr}
-                    stats={{
-                        focus: focusStr,
-                        words,
-                        completion: completionStr,
-                        tomorrow: tomorrowTasks.length,
-                    }}
-                    focusLogs={todayLogs}
-                    tasks={todayTasks}
-                    habits={activeHabits}
-                    habitRecords={todayHabitRecords}
-                    journal={journal?.lifeLog || ''}
-                    tomorrowTasks={tomorrowTasks}
-                    sleep={sleep}
-                    dietRecords={dietRecords}
-                    waterRecord={waterRecord}
+                    {...exportData}
                     theme={theme}
-                    username={data.settings?.general?.username || 'User'}
                 />
             );
         }
 
         const exportProps = getExportProps(start, end, targetRangeType);
 
-        if (targetRangeType === 'month') {
+        if (activeExportRequest.exportTemplate === 'monthly') {
             if (!monthlySummaryExportComponent) {
                 return null;
             }
@@ -758,16 +753,28 @@ const HiddenExportArea: React.FC<{
             return <MonthlySummaryExportComponent {...exportProps} />;
         }
 
+        if (activeExportRequest.exportTemplate === 'range') {
+            if (!rangeSummaryExportComponent) {
+                return null;
+            }
+
+            const RangeSummaryExportComponent = rangeSummaryExportComponent;
+            return <RangeSummaryExportComponent {...exportProps} />;
+        }
+
         if (!weeklySummaryExportComponent) {
             return null;
         }
 
         const WeeklySummaryExportComponent = weeklySummaryExportComponent;
-        return <WeeklySummaryExportComponent {...exportProps} />;
+        return <WeeklySummaryExportComponent {...exportProps} reviewContent="" nextWeekPlan="" />;
     };
 
     return (
-        <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 800 : 900 }}>
+        <div
+            data-export-capture-host="true"
+            style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 800 : 900 }}
+        >
             <div ref={exportRef}>
                 {renderExportContent()}
             </div>

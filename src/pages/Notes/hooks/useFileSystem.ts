@@ -97,7 +97,7 @@ export const useFileSystem = () => {
         return true;
       }
 
-      message.error(res.error || 'Failed to load notes');
+      message.error(res.error || '加载笔记失败');
       return false;
     } finally {
       setIsLoading(false);
@@ -138,7 +138,7 @@ export const useFileSystem = () => {
             if (!res.success) {
               pendingSaveRef.current = nextSave;
               setSaveState('error');
-              message.error(res.error || 'Failed to save file');
+              message.error(res.error || '保存文件失败');
               return false;
             }
 
@@ -154,7 +154,7 @@ export const useFileSystem = () => {
           .catch((error: unknown) => {
             pendingSaveRef.current = nextSave;
             setSaveState('error');
-            message.error((error as Error).message || 'Failed to save file');
+            message.error((error as Error).message || '保存文件失败');
             return false;
           })
           .finally(() => {

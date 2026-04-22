@@ -25,7 +25,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
     <div className="block-editor-toolbar" style={{ padding: '4px 8px', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
       <Tooltip title="普通文本">
         <Button 
-          aria-label="normal-text"
+          aria-label="普通文本"
           size="small"
           type={!currentType || currentType === 'p' ? 'primary' : 'text'}
           icon={<FontSizeOutlined />}
@@ -73,7 +73,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
       
       <Tooltip title="无序列表">
         <Button 
-          aria-label="bullet-list"
+          aria-label="无序列表"
           size="small"
           type={currentType === 'ul' ? 'primary' : 'text'}
           icon={<UnorderedListOutlined />}
@@ -82,7 +82,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
       </Tooltip>
       <Tooltip title="有序列表">
         <Button 
-          aria-label="ordered-list"
+          aria-label="有序列表"
           size="small"
           type={currentType === 'ol' ? 'primary' : 'text'}
           icon={<OrderedListOutlined />}
@@ -91,7 +91,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
       </Tooltip>
       <Tooltip title="待办列表">
         <Button 
-          aria-label="todo-list"
+          aria-label="待办列表"
           size="small"
           type={currentType === 'checkbox' ? 'primary' : 'text'}
           icon={<CheckSquareOutlined />}

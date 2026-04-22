@@ -1,0 +1,143 @@
+import type {
+  AIAssistantCoachContext,
+  AIAssistantContextEvidence,
+  AIAssistantContextPack,
+  AIAssistantParseContext,
+} from '../../types/ai';
+
+const formatContextLine = (label: string, value: string | number | undefined): string =>
+  value === undefined || value === '' ? '' : `${label}: ${value}`;
+
+export const buildAIAssistantSystemPrompt = (): string => [
+  '你是 LifeManager 的 AI 录入助手。',
+  '你的职责是把用户的一段自然语言，拆成稳定的结构化候选结果，供客户端展示和确认。',
+  '不要直接替用户执行写库动作，也不要输出解释性正文。',
+  '输出必须是 JSON，并严格遵守给定 schema。',
+  '如果信息不足以安全落到某一个模块，就把问题写进 clarifications。',
+  'tasks 只放新任务候选。',
+  'taskUpdates 只放已有任务调整候选，必须用 targetHint 指出用户提到的目标任务线索，并且只填写需要更新的字段。',
+  'dailySummaryDraft 和 tomorrowPlanDraft 只产出追加文本。',
+  'weeklyReviewDraft 只产出草稿追加内容。',
+  'sleepCandidate、dietCandidates、waterCandidate 只有在字段足够明确时才填写，否则留空。',
+  '不要编造日期、时间、摄入量或睡眠时长；无法确定时留空并在 clarifications 中说明。',
+  '如果有无法归类的残余内容，把它保留在 unclassifiedText。',
+].join('\n');
+
+export const buildAIAssistantUserPrompt = (
+  input: string,
+  context: AIAssistantParseContext,
+): string => {
+  const contextLines = [
+    formatContextLine('当前日期', context.currentDate),
+    formatContextLine('时区', context.timezone),
+    formatContextLine('本周开始', context.weekStartDate),
+    formatContextLine('本周结束', context.weekEndDate),
+    formatContextLine('饮水默认目标(ml)', context.dailyWaterGoal),
+    formatContextLine('当前页面', context.currentPage),
+    formatContextLine('来源场景', context.sourceLabel),
+    formatContextLine('本轮目标', context.sourceIntent),
+    formatContextLine('场景补充', context.contextSummary),
+  ].filter(Boolean);
+
+  return [
+    '请基于以下上下文解析用户输入，并且只返回 JSON。',
+    ...contextLines,
+    '',
+    '用户输入：',
+    input.trim(),
+  ].join('\n');
+};
+
+const formatCoachEvidence = (
+  evidence: AIAssistantContextEvidence,
+): string => [
+  `[${evidence.sourceType}] ${evidence.title}`,
+  evidence.date ? `date=${evidence.date}` : '',
+  evidence.summary,
+  evidence.excerpt ? `excerpt=${evidence.excerpt}` : '',
+].filter(Boolean).join(' | ');
+
+const pickAcademicCoachEvidence = (
+  contextPack: AIAssistantContextPack,
+): AIAssistantContextEvidence[] => {
+  const preferredOrder = new Map([
+    ['memory', 0],
+    ['course', 1],
+    ['task', 2],
+    ['weeklyReview', 3],
+    ['journal', 4],
+    ['sleepRecord', 5],
+    ['dietRecord', 6],
+    ['waterRecord', 7],
+    ['systemSummary', 8],
+  ]);
+
+  return [...contextPack.evidence]
+    .sort((left, right) => {
+      const leftOrder = preferredOrder.get(left.sourceType) ?? 99;
+      const rightOrder = preferredOrder.get(right.sourceType) ?? 99;
+      if (leftOrder !== rightOrder) {
+        return leftOrder - rightOrder;
+      }
+
+      return (right.date ?? '').localeCompare(left.date ?? '');
+    })
+    .slice(0, 16);
+};
+
+export const buildAIAssistantCoachSystemPrompt = (): string => [
+  '你是 LifeManager 的学业陪跑助手。',
+  '你的职责是基于课程、任务、周回顾和已确认记忆，生成贴近当前现实的学业推进建议。',
+  '不要输出空泛鼓励，不要写成长篇解释，不要直接替用户执行写库动作。',
+  '输出必须是 JSON，并严格遵守给定 schema。',
+  'summary 要概括当前学业推进重点。',
+  'suggestions 只写可执行的下一步建议。',
+  'clarifications 只写仍需用户补充的信息。',
+  'taskCandidates 只放应该新建的学习任务候选。',
+  'taskUpdates 只放已有任务调整候选，并用 targetHint 指向目标任务。',
+  'memoryDrafts 只在形成稳定学业背景、有效方法或反复卡点时产出。',
+  '不要编造课程、截止时间、考试时间或完成状态；不确定就写进 clarifications。',
+].join('\n');
+
+export const buildAIAssistantCoachUserPrompt = (
+  input: string,
+  context: AIAssistantCoachContext,
+  contextPack: AIAssistantContextPack,
+): string => {
+  const contextLines = [
+    formatContextLine('当前日期', context.currentDate),
+    formatContextLine('时区', context.timezone),
+    formatContextLine('当前页面', context.currentPage),
+    formatContextLine('来源场景', context.sourceLabel),
+    formatContextLine('本轮目标', context.sourceIntent),
+    formatContextLine('场景补充', context.contextSummary),
+    formatContextLine('上下文摘要', contextPack.summary),
+  ].filter(Boolean);
+  const activeMemoryLines = contextPack.activeMemories
+    .slice(0, 8)
+    .map((item) => `${item.title}：${item.summary}`);
+  const evidenceLines = pickAcademicCoachEvidence(contextPack)
+    .map((item, index) => `${index + 1}. ${formatCoachEvidence(item)}`);
+
+  return [
+    '请基于以下上下文生成学业陪跑建议，并且只返回 JSON。',
+    ...contextLines,
+    '',
+    activeMemoryLines.length > 0
+      ? [
+        '已确认记忆：',
+        ...activeMemoryLines,
+        '',
+      ].join('\n')
+      : '已确认记忆：暂无\n',
+    evidenceLines.length > 0
+      ? [
+        '近期证据：',
+        ...evidenceLines,
+        '',
+      ].join('\n')
+      : '近期证据：暂无\n',
+    '用户请求：',
+    input.trim(),
+  ].join('\n');
+};

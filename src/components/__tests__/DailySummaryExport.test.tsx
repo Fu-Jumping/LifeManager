@@ -55,6 +55,16 @@ describe('DailySummaryExport', () => {
     habitRecords: [],
     journal: '',
     tomorrowTasks: [],
+    sectionVisibility: {
+      sleep: true,
+      focus: true,
+      diet: true,
+      journal: true,
+      tasks: true,
+      projectProgress: true,
+      habits: true,
+      tomorrowPlan: true,
+    },
   };
 
   it('renders daily summary export component', () => {
@@ -130,5 +140,69 @@ describe('DailySummaryExport', () => {
     expect(captured.lineProps).not.toHaveLength(0);
     expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
+  });
+
+  it('hides disabled sections from the export output', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        sectionVisibility={{
+          ...mockProps.sectionVisibility,
+          focus: false,
+          journal: false,
+          tomorrowPlan: false,
+        }}
+      />,
+    );
+
+    expect(screen.queryByText('专注分布')).not.toBeInTheDocument();
+    expect(screen.queryByText('时段分布')).not.toBeInTheDocument();
+    expect(screen.queryByText('专注记录')).not.toBeInTheDocument();
+    expect(screen.queryByText('今日记录')).not.toBeInTheDocument();
+    expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
+    expect(screen.getByText('每日总结')).toBeInTheDocument();
+  });
+
+  it('keeps the project progress section visible with an empty state when enabled but no project exists', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        sectionVisibility={{
+          ...mockProps.sectionVisibility,
+          sleep: false,
+          focus: false,
+          diet: false,
+          journal: false,
+          tasks: false,
+          habits: false,
+          tomorrowPlan: false,
+          projectProgress: true,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('项目进度')).toBeInTheDocument();
+    expect(screen.getByText('暂无进行中的子项目')).toBeInTheDocument();
+  });
+
+  it('collapses hidden export columns instead of keeping an empty column gap', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        sectionVisibility={{
+          sleep: false,
+          focus: false,
+          diet: false,
+          journal: false,
+          tasks: true,
+          projectProgress: false,
+          habits: false,
+          tomorrowPlan: false,
+        }}
+      />,
+    );
+
+    expect(screen.getAllByTestId('daily-summary-export-column')).toHaveLength(1);
+    expect(screen.getByText('完成任务')).toBeInTheDocument();
   });
 });

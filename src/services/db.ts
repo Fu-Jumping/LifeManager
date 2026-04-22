@@ -1,5 +1,6 @@
 // src/services/db.ts
 import type { DBData } from '../types';
+import type { SyncApplyResult, SyncRecordEnvelope } from '../types/sync';
 import {
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_SETTINGS,
@@ -7,6 +8,10 @@ import {
   mergeSettings,
   normalizeSettings,
 } from '../shared/settings';
+import {
+  EXPANDED_SYNC_COLLECTION_KEYS,
+  normalizeExpandedSyncCollections,
+} from '../shared/expandedSyncNormalization';
 import { normalizeExportDir } from '../utils/exportPath';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
@@ -19,6 +24,45 @@ export {
   DEFAULT_USER_SETTINGS,
   mergeSettings,
   normalizeSettings,
+};
+
+const isDeepEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) {
+    return true;
+  }
+
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+
+    return left.every((item, index) => isDeepEqual(item, right[index]));
+  }
+
+  if (
+    left &&
+    right &&
+    typeof left === 'object' &&
+    typeof right === 'object'
+  ) {
+    const leftEntries = Object.entries(left as Record<string, unknown>).sort(
+      ([leftKey], [rightKey]) => leftKey.localeCompare(rightKey),
+    );
+    const rightEntries = Object.entries(right as Record<string, unknown>).sort(
+      ([leftKey], [rightKey]) => leftKey.localeCompare(rightKey),
+    );
+
+    if (leftEntries.length !== rightEntries.length) {
+      return false;
+    }
+
+    return leftEntries.every(([leftKey, leftValue], index) => {
+      const [rightKey, rightValue] = rightEntries[index] ?? [];
+      return leftKey === rightKey && isDeepEqual(leftValue, rightValue);
+    });
+  }
+
+  return false;
 };
 
 export const getDB = async (): Promise<DBData> => {
@@ -46,6 +90,13 @@ export const getDB = async (): Promise<DBData> => {
       waterRecords: [],
     };
   }
+  const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate);
+
+  const persistedExpandedCollections = new Set(
+    EXPANDED_SYNC_COLLECTION_KEYS.filter((key) =>
+      Object.prototype.hasOwnProperty.call(data, key),
+    ),
+  );
 
   // Ensure settings exist with defaults
   data.settings = normalizeSettings(data.settings).settings;
@@ -66,10 +117,37 @@ export const getDB = async (): Promise<DBData> => {
     data.sleepRecords = [];
   }
 
+  const expandedCollections = normalizeExpandedSyncCollections(
+    data,
+    data.settings?.diet?.dailyWaterGoal ?? 2000,
+  );
+  for (const key of EXPANDED_SYNC_COLLECTION_KEYS) {
+    if (isDeepEqual(data[key], expandedCollections[key])) {
+      continue;
+    }
+
+    data = {
+      ...data,
+      [key]: expandedCollections[key],
+    };
+    if (
+      !persistedExpandedCollections.has(key) &&
+      Array.isArray(expandedCollections[key]) &&
+      expandedCollections[key].length === 0
+    ) {
+      continue;
+    }
+
+    if (canPersistUpdates) {
+      await window.electronAPI.dbUpdate(key, expandedCollections[key]);
+      dispatchDBUpdated(key, expandedCollections[key]);
+    }
+  }
+
   const migratedProjects = migrateTasksToProjectModel(data.tasks || []);
   if (migratedProjects.changed) {
     data = { ...data, tasks: migratedProjects.tasks };
-    if (window.electronAPI) {
+    if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
       dispatchDBUpdated('tasks', data.tasks);
     }
@@ -78,7 +156,7 @@ export const getDB = async (): Promise<DBData> => {
   const syncedProjects = syncProjectTasks(data.tasks || []);
   if (syncedProjects.changed) {
     data = { ...data, tasks: syncedProjects.tasks };
-    if (window.electronAPI) {
+    if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
       dispatchDBUpdated('tasks', data.tasks);
     }
@@ -87,17 +165,18 @@ export const getDB = async (): Promise<DBData> => {
   const migrated = migrateLegacyTaskLogsToRecords(data);
   if (migrated !== data) {
     data = migrated;
-    if (window.electronAPI) {
+    if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
       dispatchDBUpdated('progressRecords', data.progressRecords);
     }
   }
 
   if (data.settings?.general) {
+    // exportPath points to a local filesystem directory and must remain device-local.
     const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
       data.settings.general.exportPath = normalizedExportPath;
-      if (window.electronAPI) {
+      if (canPersistUpdates) {
         await window.electronAPI.dbUpdate('settings', data.settings);
         dispatchDBUpdated('settings', data.settings);
       }
@@ -141,6 +220,20 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
 
   const result = await window.electronAPI.dbReplaceAll(snapshot);
   dispatchAllDBUpdated(result);
+  return result;
+};
+
+export const applySyncRecords = async (
+  records: SyncRecordEnvelope[],
+): Promise<SyncApplyResult> => {
+  if (!window.electronAPI?.dbApplySyncRecords) {
+    throw new Error('dbApplySyncRecords is unavailable');
+  }
+
+  const result = await window.electronAPI.dbApplySyncRecords(records);
+  if (result.appliedCount > 0) {
+    dispatchAllDBUpdated(result.snapshot);
+  }
   return result;
 };
 

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Layout, Tabs, Button, List, Card, Progress, Tag, Space, Typography, Tooltip, Popconfirm, Calendar, Badge, Modal, Input, InputNumber, Drawer, Empty, Avatar, DatePicker, App } from 'antd';
+﻿import React, { useState, useEffect, useMemo } from 'react';
+import { Layout, Tabs, Button, Card, Progress, Tag, Space, Typography, Tooltip, Popconfirm, Calendar, Badge, Modal, Input, InputNumber, Drawer, Empty, Avatar, DatePicker, App } from 'antd';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined, EditOutlined, DeleteOutlined, BarChartOutlined, FireOutlined, CalendarOutlined, ThunderboltOutlined, ReloadOutlined, UnorderedListOutlined, PlayCircleFilled } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -247,7 +247,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                     {habit.title}
                                 </Text>
                                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                                    <Tag icon={<FireOutlined />} color={streak > 0 ? "orange" : "default"}>{streak} 天连击</Tag>
+                                    <Tag icon={<FireOutlined />} color={streak > 0 ? "orange" : "default"}>{streak} 天连续</Tag>
                                     <Text type="secondary" style={{ fontSize: 12 }}>
                                         目标: {habit.goal} {habit.unit}
                                     </Text>
@@ -312,7 +312,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                     list.length > 0 && (
                         <div key={key} style={{ marginBottom: 24 }}>
                             <Title level={5} style={{ color: '#8c8c8c', marginBottom: 12 }}>
-                                {key === 'morning' ? '☀️ 上午' : key === 'afternoon' ? '☕ 下午' : key === 'evening' ? '🌙 晚上' : '📅 全天'}
+                                {key === 'morning' ? '上午' : key === 'afternoon' ? '下午' : key === 'evening' ? '晚上' : '全天'}
                             </Title>
                             {list.map(renderHabitCard)}
                         </div>
@@ -320,7 +320,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 ))}
                 
                 {todaysHabits.length === 0 && (
-                    <Empty description="今天没有安排习惯任务，去添加一个吧！" />
+                    <Empty description="今天没有安排习惯任务，去添加一个吧？" />
                 )}
             </div>
         );
@@ -329,31 +329,32 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     const renderManage = () => {
         return (
             <div style={{ maxWidth: 800, margin: '0 auto' }}>
-                <List
-                    dataSource={visibleHabits}
-                    renderItem={habit => (
-                        <List.Item
-                            actions={[
-                                <Button type="text" icon={<EditOutlined />} onClick={() => { setEditingHabit(habit); setIsFormVisible(true); }}>编辑</Button>,
-                                <Popconfirm title="确定删除吗？" onConfirm={() => handleDeleteHabit(habit.id)}>
-                                    <Button type="text" danger icon={<DeleteOutlined />}>删除</Button>
-                                </Popconfirm>
-                            ]}
-                        >
-                            <List.Item.Meta
-                                avatar={<Avatar style={{ backgroundColor: habit.color }}>{habit.icon || habit.title[0]}</Avatar>}
-                                title={<Text strong>{habit.title}</Text>}
-                                description={
-                                    <Space>
-                                        <Tag>{habit.type === 'boolean' ? '打卡' : habit.type === 'count' ? '计数' : '计时'}</Tag>
-                                        <Tag>{habit.frequency?.type === 'daily' ? '每天' : habit.frequency?.type === 'weekly' ? '每周' : habit.frequency?.type === 'monthly' ? '每月' : '自定义'}</Tag>
-                                        <Text type="secondary">目标: {habit.goal} {habit.unit}</Text>
-                                    </Space>
-                                }
-                            />
-                        </List.Item>
-                    )}
-                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {visibleHabits.map((habit) => (
+                        <Card key={habit.id} styles={{ body: { padding: '16px 20px' } }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flex: 1, minWidth: 0 }}>
+                                    <Avatar style={{ backgroundColor: habit.color }}>{habit.icon || habit.title[0]}</Avatar>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <Text strong>{habit.title}</Text>
+                                        <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                            <Tag>{habit.type === 'boolean' ? '打卡' : habit.type === 'count' ? '计数' : '计时'}</Tag>
+                                            <Tag>{habit.frequency?.type === 'daily' ? '每天' : habit.frequency?.type === 'weekly' ? '每周' : habit.frequency?.type === 'monthly' ? '每月' : '自定义'}</Tag>
+                                            <Text type="secondary">目标: {habit.goal} {habit.unit}</Text>
+                                        </div>
+                                    </div>
+                                </div>
+                                <Space size={4}>
+                                    <Button type="text" icon={<EditOutlined />} onClick={() => { setEditingHabit(habit); setIsFormVisible(true); }}>编辑</Button>
+                                    <Popconfirm title="确定删除吗？" onConfirm={() => handleDeleteHabit(habit.id)}>
+                                        <Button type="text" danger icon={<DeleteOutlined />}>删除</Button>
+                                    </Popconfirm>
+                                </Space>
+                            </div>
+                        </Card>
+                    ))}
+                    {visibleHabits.length === 0 ? <Empty description="还没有习惯，先添加一个吧。" /> : null}
+                </div>
             </div>
         );
     };
@@ -377,7 +378,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                         <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
                             <div>
                                 <Title level={2} style={{ margin: 0, color: 'var(--color-primary)' }}>{calculateStreak(selectedStatsHabit.id)}</Title>
-                                <Text type="secondary">当前连击</Text>
+                                <Text type="secondary">当前连续</Text>
                             </div>
                             <div>
                                 <Title level={2} style={{ margin: 0, color: '#52c41a' }}>{habitRecords.filter(r => r.completed).length}</Title>
@@ -414,19 +415,30 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 
                 <div>
                     <Title level={5}>最近记录</Title>
-                    <List
-                        dataSource={[...habitRecords].sort((a, b) => dayjs(b.date).valueOf() - dayjs(a.date).valueOf()).slice(0, 10)}
-                        renderItem={item => (
-                            <List.Item>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {[...habitRecords]
+                            .sort((a, b) => dayjs(b.date).valueOf() - dayjs(a.date).valueOf())
+                            .slice(0, 10)
+                            .map((item) => (
+                                <div
+                                    key={item.id}
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        gap: 12,
+                                        padding: '10px 12px',
+                                        borderRadius: 8,
+                                        border: '1px solid var(--color-border-light)',
+                                    }}
+                                >
                                     <Text>{item.date}</Text>
                                     <Tag color={item.completed ? 'green' : 'red'}>
                                         {item.completed ? '完成' : '未完成'} ({item.value} {selectedStatsHabit.unit})
                                     </Tag>
                                 </div>
-                            </List.Item>
-                        )}
-                    />
+                            ))}
+                    </div>
                 </div>
             </Drawer>
         );

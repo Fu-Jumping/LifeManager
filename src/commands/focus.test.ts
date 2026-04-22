@@ -1,0 +1,413 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AppRepository } from '../repositories/appRepository';
+import type { FocusRepository } from '../repositories/focusRepository';
+import type { HabitRepository } from '../repositories/habitRepository';
+import type { ProgressRepository } from '../repositories/progressRepository';
+import type { TaskRepository } from '../repositories/taskRepository';
+import type { DBData, FocusLog, Habit, HabitRecord, ProgressRecord, Task } from '../types';
+import { createFocusCommands } from './focus';
+
+const createBaseDeps = (snapshot: DBData) => {
+  const appRepo = {
+    readSnapshot: vi.fn(async () => snapshot),
+    writeCollection: vi.fn(async () => snapshot),
+  } as unknown as AppRepository;
+  const focusRepo = {
+    writeAll: vi.fn(async (logs: FocusLog[]) => logs),
+  } as unknown as Pick<FocusRepository, 'writeAll'>;
+  const taskRepo = {
+    writeAll: vi.fn(async (tasks: Task[]) => tasks),
+  } as unknown as Pick<TaskRepository, 'writeAll'>;
+  const progressRepo = {
+    writeAll: vi.fn(async (records: ProgressRecord[]) => records),
+  } as unknown as Pick<ProgressRepository, 'writeAll'>;
+  const habitRepo = {
+    writeHabitRecords: vi.fn(async (records: HabitRecord[]) => records),
+  } as unknown as Pick<HabitRepository, 'writeHabitRecords'>;
+
+  return {
+    appRepo,
+    focusRepo,
+    taskRepo,
+    progressRepo,
+    habitRepo,
+  };
+};
+
+describe('focus commands', () => {
+  it('adds a focus session through the command owner and keeps derived collections aligned', async () => {
+    const task: Task = {
+      id: 'task-1',
+      title: 'Day Task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      progressConfig: { type: 'time', total: 10, unit: '天', currentCount: 0 },
+    } as Task;
+    const habit: Habit = {
+      id: 'habit-1',
+      title: 'Focus Habit',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      tasks: [task],
+      habits: [habit],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+    const deps = createBaseDeps(snapshot);
+    const idQueue = ['focus-1', 'habit-record-1'];
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => idQueue.shift() || 'fallback-id',
+      now: () => '2026-04-17T12:00:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-04-17',
+      startTime: '10:00',
+      endTime: '10:02',
+      duration: 2,
+      tag: 'Focus',
+      taskId: 'task-1',
+      habitId: 'habit-1',
+    });
+
+    expect(deps.focusRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'focus-1',
+        date: '2026-04-17',
+        duration: 2,
+        taskId: 'task-1',
+        habitId: 'habit-1',
+        createdAt: '2026-04-17T12:00:00.000Z',
+        updatedAt: '2026-04-17T12:00:00.000Z',
+        deletedAt: null,
+      }),
+    ]);
+    expect(deps.appRepo.writeCollection).toHaveBeenCalledWith('dailyStats', [
+      { date: '2026-04-17', focusDuration: 2 },
+    ]);
+    expect(deps.taskRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1',
+        timeSpent: 2,
+        progressConfig: expect.objectContaining({ currentCount: 1 }),
+        updatedAt: '2026-04-17T12:00:00.000Z',
+      }),
+    ]);
+    expect(deps.progressRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1:2026-04-17:focus-day',
+        taskId: 'task-1',
+        date: '2026-04-17',
+        unitType: 'day',
+        delta: 1,
+        source: 'focus',
+      }),
+    ]);
+    expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'habit-record-1',
+        habitId: 'habit-1',
+        date: '2026-04-17',
+        value: 2,
+        completed: false,
+        createdAt: '2026-04-17T12:00:00.000Z',
+        updatedAt: '2026-04-17T12:00:00.000Z',
+        deletedAt: null,
+      }),
+    ]);
+  });
+
+  it('replaces a cross-midnight session as one command-owned mutation', async () => {
+    const task: Task = {
+      id: 'task-1',
+      title: 'Night Task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 20,
+      createdAt: '2026-03-19T00:00:00.000Z',
+      updatedAt: '2026-03-19T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-03-19',
+      progressConfig: { type: 'time', total: 5, unit: '天', currentCount: 2 },
+    } as Task;
+    const habit: Habit = {
+      id: 'habit-1',
+      title: 'Night Habit',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-03-19T00:00:00.000Z',
+      updatedAt: '2026-03-19T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      tasks: [task],
+      habits: [habit],
+      habitRecords: [
+        { id: 'habit-record-1', habitId: 'habit-1', date: '2026-03-19', value: 10, completed: false },
+        { id: 'habit-record-2', habitId: 'habit-1', date: '2026-03-20', value: 10, completed: false },
+      ],
+      focusLogs: [
+        {
+          id: 'focus-1',
+          sessionId: 'session-1',
+          taskId: 'task-1',
+          habitId: 'habit-1',
+          date: '2026-03-19',
+          startTime: '23:50',
+          endTime: '00:00',
+          duration: 10,
+          tag: 'Night Focus',
+          createdAt: '2026-03-19T23:50:00.000Z',
+          updatedAt: '2026-03-19T23:50:00.000Z',
+        },
+        {
+          id: 'focus-2',
+          sessionId: 'session-1',
+          taskId: 'task-1',
+          habitId: 'habit-1',
+          date: '2026-03-20',
+          startTime: '00:00',
+          endTime: '00:10',
+          duration: 10,
+          tag: 'Night Focus',
+          createdAt: '2026-03-20T00:00:00.000Z',
+          updatedAt: '2026-03-20T00:00:00.000Z',
+        },
+      ],
+      progressRecords: [
+        {
+          id: 'task-1:2026-03-19:focus-day',
+          taskId: 'task-1',
+          date: '2026-03-19',
+          unitType: 'day',
+          delta: 1,
+          source: 'focus',
+          note: '专注计时',
+          createdAt: '2026-03-19T23:59:00.000Z',
+        },
+        {
+          id: 'task-1:2026-03-20:focus-day',
+          taskId: 'task-1',
+          date: '2026-03-20',
+          unitType: 'day',
+          delta: 1,
+          source: 'focus',
+          note: '专注计时',
+          createdAt: '2026-03-20T00:10:00.000Z',
+        },
+      ],
+      countdowns: [],
+      journals: {},
+      dailyStats: [
+        { date: '2026-03-19', focusDuration: 10 },
+        { date: '2026-03-20', focusDuration: 10 },
+      ],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+    const deps = createBaseDeps(snapshot);
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => 'unused-id',
+      now: () => '2026-03-20T01:00:00.000Z',
+    });
+
+    await commands.replaceFocusSession('focus-1', {
+      taskId: 'task-1',
+      habitId: 'habit-1',
+      sessionId: 'session-1',
+      date: '2026-03-19',
+      startTime: '23:40',
+      endTime: '23:55',
+      duration: 15,
+      tag: 'Edited Night Focus',
+    });
+
+    expect(deps.focusRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'focus-1',
+        date: '2026-03-19',
+        duration: 15,
+        tag: 'Edited Night Focus',
+        createdAt: '2026-03-19T23:50:00.000Z',
+        updatedAt: '2026-03-20T01:00:00.000Z',
+        deletedAt: null,
+      }),
+      expect.objectContaining({
+        id: 'focus-2',
+        deletedAt: '2026-03-20T01:00:00.000Z',
+      }),
+    ]);
+    expect(deps.appRepo.writeCollection).toHaveBeenCalledWith('dailyStats', [
+      { date: '2026-03-19', focusDuration: 15 },
+    ]);
+    expect(deps.taskRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1',
+        timeSpent: 15,
+        progressConfig: expect.objectContaining({ currentCount: 1 }),
+        updatedAt: '2026-03-20T01:00:00.000Z',
+      }),
+    ]);
+    expect(deps.progressRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1:2026-03-19:focus-day',
+        date: '2026-03-19',
+      }),
+    ]);
+    expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'habit-record-1',
+        date: '2026-03-19',
+        value: 15,
+      }),
+      expect.objectContaining({
+        id: 'habit-record-2',
+        date: '2026-03-20',
+        deletedAt: '2026-03-20T01:00:00.000Z',
+      }),
+    ]);
+  });
+
+  it('soft deletes a focus session and clears its derived stats/progress footprint', async () => {
+    const task: Task = {
+      id: 'task-1',
+      title: 'Focus Task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 20,
+      createdAt: '2026-03-19T00:00:00.000Z',
+      updatedAt: '2026-03-19T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-03-19',
+      progressConfig: { type: 'time', total: 5, unit: '天', currentCount: 1 },
+    } as Task;
+    const habit: Habit = {
+      id: 'habit-1',
+      title: 'Focus Habit',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-03-19T00:00:00.000Z',
+      updatedAt: '2026-03-19T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      tasks: [task],
+      habits: [habit],
+      habitRecords: [
+        {
+          id: 'habit-record-1',
+          habitId: 'habit-1',
+          date: '2026-03-19',
+          value: 20,
+          completed: false,
+        },
+      ],
+      focusLogs: [
+        {
+          id: 'focus-1',
+          taskId: 'task-1',
+          habitId: 'habit-1',
+          date: '2026-03-19',
+          startTime: '10:00',
+          endTime: '10:20',
+          duration: 20,
+          tag: 'Old Focus',
+          createdAt: '2026-03-19T10:00:00.000Z',
+          updatedAt: '2026-03-19T10:20:00.000Z',
+        },
+      ],
+      progressRecords: [
+        {
+          id: 'task-1:2026-03-19:focus-day',
+          taskId: 'task-1',
+          date: '2026-03-19',
+          unitType: 'day',
+          delta: 1,
+          source: 'focus',
+          note: '专注计时',
+          createdAt: '2026-03-19T10:20:00.000Z',
+        },
+      ],
+      countdowns: [],
+      journals: {},
+      dailyStats: [{ date: '2026-03-19', focusDuration: 20 }],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+    const deps = createBaseDeps(snapshot);
+    const commands = createFocusCommands({
+      ...deps,
+      now: () => '2026-03-19T11:00:00.000Z',
+    });
+
+    await commands.deleteFocusSession('focus-1');
+
+    expect(deps.focusRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'focus-1',
+        deletedAt: '2026-03-19T11:00:00.000Z',
+      }),
+    ]);
+    expect(deps.appRepo.writeCollection).toHaveBeenCalledWith('dailyStats', []);
+    expect(deps.taskRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1',
+        timeSpent: 0,
+        progressConfig: expect.objectContaining({ currentCount: 0 }),
+        updatedAt: '2026-03-19T11:00:00.000Z',
+      }),
+    ]);
+    expect(deps.progressRepo.writeAll).toHaveBeenCalledWith([]);
+    expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'habit-record-1',
+        deletedAt: '2026-03-19T11:00:00.000Z',
+      }),
+    ]);
+  });
+});

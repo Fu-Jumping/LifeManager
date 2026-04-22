@@ -33,6 +33,18 @@ vi.mock('../services/db', () => {
     notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
     interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
     diet: { dailyWaterGoal: 2000 },
+    dailySummary: {
+      sections: {
+        sleep: true,
+        focus: true,
+        diet: true,
+        journal: true,
+        tasks: true,
+        projectProgress: true,
+        habits: true,
+        tomorrowPlan: true,
+      },
+    },
     sync: { serverBaseUrl: undefined },
   };
 
@@ -68,7 +80,7 @@ describe('UserOptionsModal 清除所有数据确认', () => {
     vi.useRealTimers();
   });
 
-  it('仅当输入 DELETE 时允许确认并触发清空', async () => {
+  it('仅当输入“删除”时允许确认并触发清空', async () => {
     const { clearAllData } = await import('../services/db');
 
     render(
@@ -95,8 +107,8 @@ describe('UserOptionsModal 清除所有数据确认', () => {
     const okBtn = within(confirmDialog).getByRole('button', { name: '清除数据' });
     expect(okBtn).toBeDisabled();
 
-    const input = within(confirmDialog).getByPlaceholderText('DELETE');
-    fireEvent.change(input, { target: { value: 'DELETE' } });
+    const input = within(confirmDialog).getByPlaceholderText('删除');
+    fireEvent.change(input, { target: { value: '删除' } });
 
     await waitFor(() => {
       expect(okBtn).not.toBeDisabled();

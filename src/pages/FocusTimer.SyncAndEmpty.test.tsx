@@ -54,8 +54,18 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
       habits: [],
       habitRecords: [],
       focusLogs: [],
+      progressRecords: [],
       countdowns: [],
       journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {},
     };
 
     (window as any).__test_db__ = db;

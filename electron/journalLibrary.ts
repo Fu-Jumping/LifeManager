@@ -327,6 +327,7 @@ export const setupJournalLibraryHandlers = () => {
       const date = getJournalDateFromPath(filePath, root);
       const db = getMainDB();
       const previous = db.data.journals?.[date];
+      const showInLibrary = true;
       const nowIso = new Date().toISOString();
       db.data.journals = {
         ...db.data.journals,
@@ -334,12 +335,12 @@ export const setupJournalLibraryHandlers = () => {
           date,
           lifeLog: content,
           tomorrowPlan: previous?.tomorrowPlan || '',
-          showInLibrary: previous?.showInLibrary,
+          showInLibrary,
           updatedAt: nowIso,
         },
       };
       await db.write();
-      await syncJournalMirror(root, date, content, { showInLibrary: previous?.showInLibrary });
+      await syncJournalMirror(root, date, content, { showInLibrary });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');

@@ -21,7 +21,14 @@ type ContractSyncDomain =
   | 'habits'
   | 'habitRecords'
   | 'focusLogs'
-  | 'userSettings';
+  | 'userSettings'
+  | 'sleepRecords'
+  | 'dietRecords'
+  | 'waterRecords'
+  | 'courses'
+  | 'courseExceptions'
+  | 'semesters'
+  | 'weeklyReviews';
 
 type ContractSyncOperation = 'upsert' | 'delete';
 
@@ -51,6 +58,27 @@ const toContractDomain = (value: PrismaSyncDomain | ContractSyncDomain) => {
     case PrismaSyncDomain.USER_SETTINGS:
     case 'userSettings':
       return 'userSettings';
+    case PrismaSyncDomain.SLEEP_RECORDS:
+    case 'sleepRecords':
+      return 'sleepRecords';
+    case PrismaSyncDomain.DIET_RECORDS:
+    case 'dietRecords':
+      return 'dietRecords';
+    case PrismaSyncDomain.WATER_RECORDS:
+    case 'waterRecords':
+      return 'waterRecords';
+    case PrismaSyncDomain.COURSES:
+    case 'courses':
+      return 'courses';
+    case PrismaSyncDomain.COURSE_EXCEPTIONS:
+    case 'courseExceptions':
+      return 'courseExceptions';
+    case PrismaSyncDomain.SEMESTERS:
+    case 'semesters':
+      return 'semesters';
+    case PrismaSyncDomain.WEEKLY_REVIEWS:
+    case 'weeklyReviews':
+      return 'weeklyReviews';
     default:
       throw new BadRequestException('Unsupported sync domain');
   }

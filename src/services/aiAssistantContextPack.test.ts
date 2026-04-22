@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildAIAssistantContextPack,
+  searchAIAssistantContextPack,
+} from './aiAssistantContextPack';
+import type { AIMemoryCard } from '../types/ai';
+import type { DBData } from '../types';
+
+const createSnapshot = (): DBData => ({
+  tasks: [
+    {
+      id: 'task-1',
+      title: 'Review course notes at night',
+      status: 'todo',
+      scene: 'study',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-04-17T09:00:00.000Z',
+      updatedAt: '2026-04-18T08:00:00.000Z',
+      planDate: '2026-04-18',
+    },
+  ],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {
+    '2026-04-18': {
+      date: '2026-04-18',
+      lifeLog: 'After 11pm I no longer want to do difficult work.',
+      tomorrowPlan: 'Saturday morning course review',
+      updatedAt: '2026-04-18T08:30:00.000Z',
+    },
+  },
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [
+    {
+      id: 'review-1',
+      startDate: '2026-04-13',
+      endDate: '2026-04-19',
+      content: 'Course progress was okay this week, but late-night focus dropped a lot.',
+      nextWeekPlan: 'Break course work down on Monday first.',
+      createdAt: '2026-04-18T08:00:00.000Z',
+      updatedAt: '2026-04-18T08:00:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+});
+
+describe('aiAssistantContextPack', () => {
+  it('includes active memories in the context summary and evidence set', () => {
+    const memories: AIMemoryCard[] = [
+      {
+        id: 'memory-active-1',
+        kind: 'stable_constraint',
+        status: 'active',
+        title: 'No heavy work after 11pm',
+        summary: 'After 23:00, the user is better suited for light tasks.',
+        confidence: 0.9,
+        riskLevel: 'low',
+        sourceRefs: [],
+        createdAt: '2026-04-18T09:00:00.000Z',
+        updatedAt: '2026-04-18T09:00:00.000Z',
+        deletedAt: null,
+        lastConfirmedAt: '2026-04-18T09:00:00.000Z',
+        lastUsedAt: null,
+      },
+      {
+        id: 'memory-pending-1',
+        kind: 'routine',
+        status: 'pending',
+        title: 'Monday weekly planning',
+        summary: 'Awaiting confirmation.',
+        confidence: 0.6,
+        riskLevel: 'medium',
+        sourceRefs: [],
+        createdAt: '2026-04-18T09:00:00.000Z',
+        updatedAt: '2026-04-18T09:00:00.000Z',
+        deletedAt: null,
+        lastConfirmedAt: null,
+        lastUsedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(createSnapshot(), {
+      source: 'daily-summary',
+      activeDate: '2026-04-18',
+      memories,
+    });
+
+    expect(pack.activeMemories.map((item) => item.id)).toEqual(['memory-active-1']);
+    expect(pack.summary).toContain('No heavy work after 11pm');
+    expect(pack.evidence.some((item) => item.id === 'memory:memory-active-1')).toBe(true);
+    expect(pack.evidence.some((item) => item.id === 'journal:2026-04-18:lifeLog')).toBe(true);
+    expect(pack.evidence.some((item) => item.id === 'weekly-review:review-1')).toBe(true);
+  });
+
+  it('prefers active memory evidence when searching recall context', () => {
+    const pack = buildAIAssistantContextPack(createSnapshot(), {
+      source: 'task-manager',
+      activeDate: '2026-04-18',
+      memories: [
+        {
+          id: 'memory-active-1',
+          kind: 'stable_constraint',
+          status: 'active',
+          title: 'No heavy work after 11pm',
+          summary: 'After 23:00, the user is better suited for light tasks.',
+          confidence: 0.9,
+          riskLevel: 'low',
+          sourceRefs: [],
+          createdAt: '2026-04-18T09:00:00.000Z',
+          updatedAt: '2026-04-18T09:00:00.000Z',
+          deletedAt: null,
+          lastConfirmedAt: '2026-04-18T09:00:00.000Z',
+          lastUsedAt: null,
+        },
+      ],
+    });
+
+    const result = searchAIAssistantContextPack(pack, 'night heavy work');
+
+    expect(result.matchedEvidence[0]?.id).toBe('memory:memory-active-1');
+    expect(result.summary).toMatchObject({
+      confidence: 'high',
+      dominantSource: 'mixed',
+      confirmedMemoryCount: 1,
+    });
+    expect(result.summary.rationale).toContain('以下回答同时参考了已确认记忆与历史记录');
+    expect(result.answer).toContain('已确认记忆');
+    expect(result.answer).toContain('历史记录摘要');
+    expect(result.answer).toContain('No heavy work after 11pm');
+    expect(result.citations[0]?.evidenceId).toBe('memory:memory-active-1');
+  });
+
+  it('includes course evidence so recall can answer course-related queries', () => {
+    const snapshot = createSnapshot();
+    snapshot.semesters = [
+      {
+        id: 'semester-1',
+        name: '2026 春季学期',
+        startDate: '2026-02-23',
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: '2026-02-20T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    snapshot.courses = [
+      {
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '王老师',
+        color: '#1677ff',
+        defaultLocation: 'A-301',
+        semesterId: 'semester-1',
+        createdAt: '2026-02-20T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+        schedule: [
+          {
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:40',
+            location: 'A-301',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 18,
+          },
+        ],
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'calendar',
+      activeDate: '2026-04-18',
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '高等数学 王老师 A-301');
+
+    expect(result.matchedEvidence[0]?.id).toBe('course:course-1');
+    expect(result.summary).toMatchObject({
+      confidence: 'low',
+      dominantSource: 'history-only',
+      confirmedMemoryCount: 0,
+    });
+    expect(result.summary.rationale).toContain('当前没有命中已确认记忆');
+    expect(result.answer).toContain('历史记录摘要');
+    expect(result.answer).toContain('高等数学');
+    expect(result.citations[0]?.evidenceId).toBe('course:course-1');
+  });
+
+  it('prefers stronger phrase matches over weak partial hits', () => {
+    const snapshot = createSnapshot();
+    snapshot.tasks = [
+      {
+        id: 'task-strong',
+        title: 'Course review Monday checklist',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-16T08:00:00.000Z',
+        updatedAt: '2026-04-16T08:00:00.000Z',
+        planDate: '2026-04-16',
+      },
+      {
+        id: 'task-weak',
+        title: 'Course arrangement',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        planDate: '2026-04-18',
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'task-manager',
+      activeDate: '2026-04-18',
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, 'course review monday');
+
+    expect(result.matchedEvidence[0]?.id).toBe('task:task-strong');
+    expect(result.citations[0]?.evidenceId).toBe('task:task-strong');
+  });
+
+  it('prefers newer evidence when match strength is otherwise similar', () => {
+    const snapshot = createSnapshot();
+    snapshot.journals = {
+      '2026-04-16': {
+        date: '2026-04-16',
+        lifeLog: 'Course review focused on algebra and weekly exercises.',
+        tomorrowPlan: '',
+        updatedAt: '2026-04-16T08:30:00.000Z',
+      },
+      '2026-04-18': {
+        date: '2026-04-18',
+        lifeLog: 'Course review focused on algebra and weekly exercises.',
+        tomorrowPlan: '',
+        updatedAt: '2026-04-18T08:30:00.000Z',
+      },
+    };
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-04-18',
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, 'course review algebra');
+
+    expect(result.matchedEvidence[0]?.id).toBe('journal:2026-04-18:lifeLog');
+    expect(result.matchedEvidence[1]?.id).toBe('journal:2026-04-16:lifeLog');
+  });
+});

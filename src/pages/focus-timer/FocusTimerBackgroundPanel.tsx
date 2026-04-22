@@ -60,10 +60,10 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
       />
       {background.isCustom ? (
         <Popconfirm
-          title="Remove Background?"
-          description="Only remove it from the library."
-          okText="Remove"
-          cancelText="Cancel"
+          title="移除这张背景图？"
+          description="仅从素材库中移除，不会删除原文件。"
+          okText="移除"
+          cancelText="取消"
           okType="danger"
           onConfirm={(event) => {
             event?.stopPropagation();
@@ -89,7 +89,11 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
           />
         </Popconfirm>
       ) : null}
-      {isSelected ? <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} /> : null}
+      {isSelected ? (
+        <div
+          style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)', pointerEvents: 'none' }}
+        />
+      ) : null}
     </div>
   );
 });
@@ -151,10 +155,10 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
                   />
                   {background.isCustom ? (
                     <Popconfirm
-                      title="Remove Background?"
-                      description="Only remove it from the library."
-                      okText="Remove"
-                      cancelText="Cancel"
+                      title="移除这张背景图？"
+                      description="仅从素材库中移除，不会删除原文件。"
+                      okText="移除"
+                      cancelText="取消"
                       okType="danger"
                       onConfirm={(event) => {
                         event?.stopPropagation();
@@ -181,7 +185,9 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
                     </Popconfirm>
                   ) : null}
                   {currentBg === background.id ? (
-                    <div style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)' }} />
+                    <div
+                      style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)', pointerEvents: 'none' }}
+                    />
                   ) : null}
                 </div>
               ))
@@ -230,7 +236,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
             导入文件
           </Button>
           <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={onImportFolder}>
-            Import Folder
+            导入文件夹
           </Button>
           <Button style={{ flex: 1 }} size="small" onClick={onClearBackground}>
             清除背景
@@ -257,7 +263,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
 
       {bgMode === 'random_timer' ? (
         <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 12 }}>切换间隔:</span>
+          <span style={{ fontSize: 12 }}>切换间隔：</span>
           <Select
             size="small"
             style={{ width: 120 }}
@@ -269,10 +275,10 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
             }}
             options={[
               { label: '30s', value: '0.5' },
-              { label: '1 min', value: '1' },
-              { label: '5 min', value: '5' },
-              { label: '10 min', value: '10' },
-              { label: 'Custom', value: 'custom' },
+              { label: '1 分钟', value: '1' },
+              { label: '5 分钟', value: '5' },
+              { label: '10 分钟', value: '10' },
+              { label: '自定义', value: 'custom' },
             ]}
           />
           {bgTimerSelectValue === 'custom' ? (
@@ -284,8 +290,8 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
               value={bgTimerInterval}
               onChange={(value) => onBgTimerIntervalChange(value || 1)}
               style={{ width: 70 }}
-              formatter={(value) => `${value} min`}
-              parser={(value) => parseFloat(value!.replace(' min', ''))}
+              formatter={(value) => `${value} 分钟`}
+              parser={(value) => parseFloat(value!.replace(' 分钟', ''))}
             />
           ) : null}
         </div>

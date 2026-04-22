@@ -116,6 +116,7 @@ if (!(globalThis as any).ResizeObserver) {
 
 describe('FocusTimer volume settings persistence', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => void 0);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => void 0);
 
@@ -179,5 +180,37 @@ describe('FocusTimer volume settings persistence', () => {
         },
       });
     });
+  });
+
+  it('prefers device settings volume over legacy local focusSettings cache', async () => {
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        volume: 90,
+        audioMode: 'single',
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    const slider = await screen.findByTestId('focus-volume-slider');
+    expect(slider).toHaveValue('50');
+  });
+
+  it('does not keep volume in the legacy focusSettings local cache anymore', async () => {
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('focus-volume-slider');
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings).not.toHaveProperty('volume');
   });
 });

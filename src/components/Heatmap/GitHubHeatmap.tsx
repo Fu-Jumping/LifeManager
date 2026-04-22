@@ -20,6 +20,7 @@ const CELL_SIZE = 22; // Size of the square
 const CELL_GAP = 5;   // Gap between squares
 const WEEK_LABEL_WIDTH = 45; // Width for Mon/Wed/Fri labels
 const MONTH_LABEL_HEIGHT = 28; // Height for Month labels
+const MONTH_LABELS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'] as const;
 
 const GitHubHeatmap: React.FC<GitHubHeatmapProps> = ({
   data,
@@ -65,7 +66,7 @@ const GitHubHeatmap: React.FC<GitHubHeatmapProps> = ({
 
         if (date.date() === 1) {
           containsFirstOfMonth = true;
-          monthLabel = date.format('MMM');
+          monthLabel = MONTH_LABELS[date.month()];
         }
       }
 
@@ -77,7 +78,7 @@ const GitHubHeatmap: React.FC<GitHubHeatmapProps> = ({
       } else if (weekIndex === 0) {
         // Label the starting month
         const firstDay = days[0];
-        months.push({ label: dayjs(firstDay.date).format('MMM'), x: 0 });
+        months.push({ label: MONTH_LABELS[dayjs(firstDay.date).month()], x: 0 });
       }
 
       weeks.push({ days });
@@ -110,9 +111,9 @@ const GitHubHeatmap: React.FC<GitHubHeatmapProps> = ({
 
         {/* Week Labels */}
         <g transform={`translate(0, ${MONTH_LABEL_HEIGHT})`}>
-          <text x={0} y={(CELL_SIZE + CELL_GAP) * 1 + 10} fontSize={10} fill="var(--color-text-secondary)">Mon</text>
-          <text x={0} y={(CELL_SIZE + CELL_GAP) * 3 + 10} fontSize={10} fill="var(--color-text-secondary)">Wed</text>
-          <text x={0} y={(CELL_SIZE + CELL_GAP) * 5 + 10} fontSize={10} fill="var(--color-text-secondary)">Fri</text>
+          <text x={0} y={(CELL_SIZE + CELL_GAP) * 1 + 10} fontSize={10} fill="var(--color-text-secondary)">周一</text>
+          <text x={0} y={(CELL_SIZE + CELL_GAP) * 3 + 10} fontSize={10} fill="var(--color-text-secondary)">周三</text>
+          <text x={0} y={(CELL_SIZE + CELL_GAP) * 5 + 10} fontSize={10} fill="var(--color-text-secondary)">周五</text>
         </g>
 
         {/* Cells */}
@@ -130,7 +131,7 @@ const GitHubHeatmap: React.FC<GitHubHeatmapProps> = ({
                  // Let's just render all.
                  
                  return (
-                   <Tooltip key={day.date} title={`${day.date}: ${value}`}>
+                   <Tooltip key={day.date} title={`${day.date}：${value}`}>
                      <rect
                        x={0}
                        y={dIndex * (CELL_SIZE + CELL_GAP)}

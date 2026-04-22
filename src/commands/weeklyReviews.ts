@@ -1,0 +1,185 @@
+import { v4 as uuidv4 } from 'uuid';
+import type { WeeklyReview } from '../types';
+import {
+  weeklyReviewRepository,
+  type WeeklyReviewRepository,
+} from '../repositories/weeklyReviewRepository';
+
+export interface SaveWeeklyReviewInput {
+  id?: string;
+  startDate: string;
+  endDate: string;
+  content: string;
+  nextWeekPlan?: string;
+  statsSnapshot?: WeeklyReview['statsSnapshot'];
+}
+
+export interface SaveWeeklyReviewResult {
+  review: WeeklyReview;
+  reviews: WeeklyReview[];
+  created: boolean;
+}
+
+export interface SoftDeleteWeeklyReviewResult {
+  changed: boolean;
+  review?: WeeklyReview;
+  reviews?: WeeklyReview[];
+}
+
+export interface WeeklyReviewCommands {
+  saveWeeklyReview: (
+    input: SaveWeeklyReviewInput,
+    nowIso?: string,
+  ) => Promise<SaveWeeklyReviewResult>;
+  softDeleteWeeklyReview: (
+    reviewId: string,
+    nowIso?: string,
+  ) => Promise<SoftDeleteWeeklyReviewResult>;
+}
+
+interface WeeklyReviewCommandDeps {
+  weeklyReviewRepository?: WeeklyReviewRepository;
+  createId?: () => string;
+}
+
+const isSameWeekRange = (
+  review: Pick<WeeklyReview, 'startDate' | 'endDate'>,
+  input: Pick<SaveWeeklyReviewInput, 'startDate' | 'endDate'>,
+) => review.startDate === input.startDate && review.endDate === input.endDate;
+
+const isActiveReview = (review: WeeklyReview): boolean => !review.deletedAt;
+
+const resolveTargetReview = (
+  reviews: WeeklyReview[],
+  input: SaveWeeklyReviewInput,
+): WeeklyReview | undefined => {
+  const reviewById = input.id
+    ? reviews.find((review) => review.id === input.id)
+    : undefined;
+
+  if (reviewById && isSameWeekRange(reviewById, input) && isActiveReview(reviewById)) {
+    return reviewById;
+  }
+
+  const activeSameWeek = reviews.find(
+    (review) => isActiveReview(review) && isSameWeekRange(review, input),
+  );
+
+  return activeSameWeek ?? reviewById;
+};
+
+export const createWeeklyReviewCommands = (
+  deps: WeeklyReviewCommandDeps = {},
+): WeeklyReviewCommands => {
+  const repository = deps.weeklyReviewRepository ?? weeklyReviewRepository;
+  const createId = deps.createId ?? uuidv4;
+
+  return {
+    saveWeeklyReview: async (input, nowIso = new Date().toISOString()) => {
+      const reviews = await repository.readAll();
+      const targetReview = resolveTargetReview(reviews, input);
+      const nextReview: WeeklyReview = {
+        id: targetReview?.id ?? input.id ?? createId(),
+        startDate: input.startDate,
+        endDate: input.endDate,
+        content: input.content,
+        nextWeekPlan:
+          input.nextWeekPlan !== undefined
+            ? input.nextWeekPlan
+            : targetReview?.nextWeekPlan,
+        statsSnapshot:
+          input.statsSnapshot !== undefined
+            ? input.statsSnapshot
+            : targetReview?.statsSnapshot,
+        createdAt: targetReview?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+
+      const activeSameWeekIds = new Set(
+        reviews
+          .filter(
+            (review) =>
+              review.id !== nextReview.id &&
+              isActiveReview(review) &&
+              isSameWeekRange(review, input),
+          )
+          .map((review) => review.id),
+      );
+
+      const nextReviews = targetReview
+        ? reviews.map((review) => {
+            if (review.id === nextReview.id) {
+              return nextReview;
+            }
+
+            if (activeSameWeekIds.has(review.id)) {
+              return {
+                ...review,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            }
+
+            return review;
+          })
+        : [
+            ...reviews.map((review) =>
+              activeSameWeekIds.has(review.id)
+                ? {
+                    ...review,
+                    updatedAt: nowIso,
+                    deletedAt: nowIso,
+                  }
+                : review,
+            ),
+            nextReview,
+          ];
+
+      await repository.writeAll(nextReviews);
+
+      return {
+        review: nextReview,
+        reviews: nextReviews,
+        created: !targetReview,
+      };
+    },
+    softDeleteWeeklyReview: async (reviewId, nowIso = new Date().toISOString()) => {
+      const reviews = await repository.readAll();
+      let changed = false;
+      let deletedReview: WeeklyReview | undefined;
+
+      const nextReviews = reviews.map((review) => {
+        if (review.id !== reviewId) {
+          return review;
+        }
+
+        deletedReview = review.deletedAt
+          ? review
+          : {
+              ...review,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+        changed = !review.deletedAt;
+        return deletedReview;
+      });
+
+      if (changed) {
+        await repository.writeAll(nextReviews);
+      }
+
+      return {
+        changed,
+        review: deletedReview,
+        reviews: changed ? nextReviews : reviews,
+      };
+    },
+  };
+};
+
+const defaultWeeklyReviewCommands = createWeeklyReviewCommands();
+
+export const saveWeeklyReview = defaultWeeklyReviewCommands.saveWeeklyReview;
+export const softDeleteWeeklyReview =
+  defaultWeeklyReviewCommands.softDeleteWeeklyReview;

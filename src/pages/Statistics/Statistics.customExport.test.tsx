@@ -1,0 +1,154 @@
+import { App } from 'antd';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import Statistics from './index';
+
+const { runExportWithDefaultPathMock } = vi.hoisted(() => ({
+  runExportWithDefaultPathMock: vi.fn(async () => undefined),
+}));
+
+vi.mock('../../utils/defaultExportPathFlow', () => ({
+  runExportWithDefaultPath: runExportWithDefaultPathMock,
+}));
+
+vi.mock('../../utils/exportCapture', () => ({
+  captureElementToPngDataUrl: vi.fn(async () => 'data:image/png;base64,mock'),
+}));
+
+vi.mock('../../components/DailySummaryExport', () => ({
+  default: () => <div data-testid="daily-summary-export" />,
+}));
+
+vi.mock('../../components/WeeklySummaryExport', () => ({
+  default: () => <div data-testid="weekly-summary-export">本周总结</div>,
+}));
+
+vi.mock('../../components/MonthlySummaryExport', () => ({
+  default: () => <div data-testid="monthly-summary-export" />,
+}));
+
+vi.mock('../../components/RangeSummaryExport', () => ({
+  default: () => <div data-testid="range-summary-export">区间总结</div>,
+}));
+
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
+  PieChart: ({ children }: any) => <svg>{children}</svg>,
+  Pie: ({ children }: any) => <g>{children}</g>,
+  Cell: () => <g />,
+  Tooltip: () => null,
+  Legend: () => null,
+  LineChart: ({ children }: any) => <svg>{children}</svg>,
+  Line: () => <g />,
+  XAxis: () => <g />,
+  YAxis: () => <g />,
+  CartesianGrid: () => <g />,
+  BarChart: ({ children }: any) => <svg>{children}</svg>,
+  Bar: () => <g />,
+  ReferenceLine: () => <g />,
+  AreaChart: ({ children }: any) => <svg>{children}</svg>,
+  Area: () => <g />,
+  ComposedChart: ({ children }: any) => <svg>{children}</svg>,
+  ScatterChart: ({ children }: any) => <svg>{children}</svg>,
+  Scatter: () => <g />,
+  ZAxis: () => <g />,
+}));
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+describe('Statistics custom export', () => {
+  beforeEach(() => {
+    runExportWithDefaultPathMock.mockClear();
+
+    const db: any = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        general: { exportPath: 'C:\\Exports' },
+        schedule: { startOfWeek: 1 },
+        focus: {},
+        notifications: {},
+        interface: {},
+        diet: {},
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+      saveImage: vi.fn(async () => ({
+        canceled: false,
+        filePath: 'C:\\Exports\\stats.png',
+      })),
+      selectMedia: vi.fn(async () => ({
+        canceled: false,
+        baseDir: 'C:\\Exports',
+        filePaths: [],
+      })),
+    };
+  });
+
+  it('uses the dedicated range export component and a start-end filename for custom exports', async () => {
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('radio', { name: /自定义/ }));
+    fireEvent.click(screen.getByTestId('statistics-export-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('range-summary-export')).toBeInTheDocument();
+      expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fileName: expect.stringMatching(/^LifeManager_Statistics_custom_\d{8}_\d{8}\.png$/),
+        }),
+      );
+    });
+
+    expect(screen.queryByText('本周总结')).not.toBeInTheDocument();
+  });
+});

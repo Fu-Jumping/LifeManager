@@ -1,0 +1,197 @@
+import dayjs from 'dayjs';
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildCountProgressTrend,
+  resolveStatisticsExportTarget,
+  resolveWeekBounds,
+} from './exportLogic';
+
+const formatRange = (value: { start: dayjs.Dayjs; end: dayjs.Dayjs }) => ({
+  start: value.start.format('YYYY-MM-DD'),
+  end: value.end.format('YYYY-MM-DD'),
+});
+
+describe('statistics export logic', () => {
+  it('uses the previous full week on the first day of the current week when startOfWeek is monday', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-04-13'), 1),
+      now: dayjs('2026-04-13T09:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-06',
+      end: '2026-04-12',
+    });
+    expect(result.warningMessage).toBeUndefined();
+    expect(result.exportTemplate).toBe('weekly');
+    expect(result.fileNameToken).toBe('20260406_20260412');
+  });
+
+  it('uses sunday-based week bounds when startOfWeek is sunday', () => {
+    const currentWeek = resolveWeekBounds(dayjs('2026-04-12'), 0);
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: currentWeek,
+      now: dayjs('2026-04-12T09:00:00'),
+      startOfWeek: 0,
+    });
+
+    expect(formatRange(currentWeek)).toEqual({
+      start: '2026-04-12',
+      end: '2026-04-18',
+    });
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-05',
+      end: '2026-04-11',
+    });
+    expect(result.warningMessage).toBeUndefined();
+  });
+
+  it('exports a historical week directly', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-04-06'), 1),
+      now: dayjs('2026-04-16T20:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-06',
+      end: '2026-04-12',
+    });
+    expect(result.warningMessage).toBeUndefined();
+    expect(result.fileNameToken).toBe('20260406_20260412');
+  });
+
+  it('blocks exporting a future week', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-04-20'), 1),
+      now: dayjs('2026-04-16T20:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(result.warningMessage).toBeTruthy();
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-20',
+      end: '2026-04-26',
+    });
+  });
+
+  it('exports a historical month directly', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'month',
+      dateRange: {
+        start: dayjs('2026-03-01'),
+        end: dayjs('2026-03-31'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-03-01',
+      end: '2026-03-31',
+    });
+    expect(result.warningMessage).toBeUndefined();
+    expect(result.exportTemplate).toBe('monthly');
+    expect(result.fileNameToken).toBe('20260301_20260331');
+  });
+
+  it('blocks exporting a future month', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'month',
+      dateRange: {
+        start: dayjs('2026-05-01'),
+        end: dayjs('2026-05-31'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(result.warningMessage).toBeTruthy();
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-05-01',
+      end: '2026-05-31',
+    });
+  });
+
+  it('uses the logical day for today exports', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'today',
+      dateRange: {
+        start: dayjs('2026-04-13'),
+        end: dayjs('2026-04-13'),
+      },
+      now: dayjs('2026-04-13T02:30:00'),
+      startOfWeek: 1,
+      dayStartHour: 4,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-12',
+      end: '2026-04-12',
+    });
+    expect(result.exportTemplate).toBe('daily');
+    expect(result.fileNameToken).toBe('20260412');
+  });
+
+  it('uses a dedicated range export target for custom ranges', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'custom',
+      dateRange: {
+        start: dayjs('2026-04-01'),
+        end: dayjs('2026-04-10'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2026-04-01',
+      end: '2026-04-10',
+    });
+    expect(result.exportTemplate).toBe('range');
+    expect(result.fileNameToken).toBe('20260401_20260410');
+  });
+
+  it('ignores deleted progress records when building export trends for count-based projects', () => {
+    const trend = buildCountProgressTrend({
+      taskId: 'project-1',
+      rangeStart: dayjs('2026-04-01'),
+      rangeEnd: dayjs('2026-04-03'),
+      records: [
+        {
+          id: 'record-1',
+          taskId: 'project-1',
+          date: '2026-04-01',
+          unitType: 'count',
+          delta: 3,
+          createdAt: '2026-04-01T08:00:00.000Z',
+        },
+        {
+          id: 'record-2',
+          taskId: 'project-1',
+          date: '2026-04-02',
+          unitType: 'count',
+          delta: 5,
+          createdAt: '2026-04-02T08:00:00.000Z',
+          deletedAt: '2026-04-02T09:00:00.000Z',
+        },
+        {
+          id: 'record-3',
+          taskId: 'project-1',
+          date: '2026-04-03',
+          unitType: 'count',
+          delta: 2,
+          createdAt: '2026-04-03T08:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(trend).toEqual([3, 0, 2]);
+  });
+});

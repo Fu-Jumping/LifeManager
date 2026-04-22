@@ -61,4 +61,30 @@ describe('saveImageToDefaultPath', () => {
     const saved = await fs.promises.readFile(path.join(nestedDir, 'summary.png'));
     expect(saved.equals(Buffer.from('AAAA', 'base64'))).toBe(true);
   });
+
+  it('does not overwrite an existing export file in the default directory', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-'));
+    tempDirs.push(tempDir);
+
+    const nestedDir = path.join(tempDir, 'exports');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    await fs.promises.writeFile(path.join(nestedDir, 'summary.png'), Buffer.from('old'));
+
+    const result = await saveImageToDefaultPath({
+      data: 'data:image/png;base64,AAAA',
+      fileName: 'summary.png',
+      defaultPath: nestedDir,
+    });
+
+    expect(result).toEqual({
+      canceled: false,
+      filePath: path.join(nestedDir, 'summary (2).png'),
+      normalizedDir: nestedDir,
+    });
+
+    const original = await fs.promises.readFile(path.join(nestedDir, 'summary.png'));
+    const next = await fs.promises.readFile(path.join(nestedDir, 'summary (2).png'));
+    expect(original.equals(Buffer.from('old'))).toBe(true);
+    expect(next.equals(Buffer.from('AAAA', 'base64'))).toBe(true);
+  });
 });

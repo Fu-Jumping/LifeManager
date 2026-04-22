@@ -1,11 +1,68 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_USER_SETTINGS,
   applyUserSettingsPathMetadata,
   normalizeSettings,
 } from './settings';
+import type { AIConnectionValidationResult } from './ai/providerTypes';
+
+const createValidationResult = (
+  overrides: Partial<AIConnectionValidationResult> = {},
+): AIConnectionValidationResult => ({
+  ok: true,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible',
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-4.1-mini',
+  endpointTier: 'official',
+  surface: 'responses',
+  readiness: 'green',
+  capabilities: {
+    structuredOutputs: true,
+    toolCalling: true,
+    streaming: true,
+    multiTurn: true,
+    chineseStable: true,
+  },
+  capabilityChecks: {
+    structuredOutputs: {
+      available: true,
+      level: 'verified',
+      detail: '已通过最小结构化解析探测',
+    },
+    toolCalling: {
+      available: true,
+      level: 'inferred',
+      detail: '当前按 Responses 主链能力处理，尚未单独做工具调用探测',
+    },
+    streaming: {
+      available: true,
+      level: 'preset',
+      detail: '当前按 provider preset 能力处理，连接测试未单独拉起流式响应',
+    },
+    multiTurn: {
+      available: true,
+      level: 'preset',
+      detail: '当前按 provider preset 能力处理，连接测试未单独验证多轮会话',
+    },
+    chineseStable: {
+      available: true,
+      level: 'preset',
+      detail: '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性',
+    },
+  },
+  testedAt: '2026-03-23T09:05:00.000Z',
+  latencyMs: 120,
+  message: 'validated',
+  error: null,
+  secretVersion: 1,
+  warnings: [],
+  ...overrides,
+});
 
 describe('shared settings sync metadata', () => {
   it('normalizes user/device settings split with a full path metadata envelope', () => {
+    const validation = createValidationResult();
     const normalized = normalizeSettings({
       general: {
         username: 'Sky',
@@ -23,6 +80,14 @@ describe('shared settings sync metadata', () => {
           volume: 30,
         },
       },
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: ' https://api.openai.com/v1/ ',
+        model: 'gpt-4.1-mini',
+        enableStreaming: true,
+        lastValidatedAt: '2026-03-23T09:05:00.000Z',
+        lastValidation: validation,
+      },
       syncMetadata: {
         userSettingsPathUpdatedAt: {
           'general.username': '2026-03-23T09:00:00.000Z',
@@ -39,7 +104,22 @@ describe('shared settings sync metadata', () => {
     expect(normalized.deviceSettings.sync.serverBaseUrl).toBe(
       'https://sync.example.com/api',
     );
+    expect(normalized.deviceSettings.ai).toEqual({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      enableStreaming: true,
+      allowWellnessWrites: true,
+      lastValidatedAt: '2026-03-23T09:05:00.000Z',
+      lastValidation: validation,
+    });
+    expect(normalized.deviceSettings.ai.lastValidation?.endpointTier).toBe('official');
+    expect(normalized.deviceSettings.ai.lastValidation?.capabilityChecks?.structuredOutputs).toMatchObject({
+      available: true,
+      level: 'verified',
+    });
     expect(normalized.deviceSettings.focus.sounds.volume).toBe(30);
+    expect(normalized.userSettings).not.toHaveProperty('ai');
     expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBe(
       '2026-03-23T09:00:00.000Z',
     );
@@ -53,7 +133,7 @@ describe('shared settings sync metadata', () => {
   it('updates metadata only for changed syncable user settings paths', () => {
     const before = normalizeSettings({
       general: {
-        username: 'User',
+        username: DEFAULT_USER_SETTINGS.general.username,
         theme: 'auto',
         exportPath: 'C:\\Exports',
       },
@@ -100,6 +180,15 @@ describe('shared settings sync metadata', () => {
       'https://sync-2.example.com/api',
     );
     expect(afterDeviceChange.interface.closeAction).toBe('tray');
+    expect(afterDeviceChange.ai).toEqual({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: undefined,
+      enableStreaming: false,
+      allowWellnessWrites: true,
+      lastValidatedAt: null,
+      lastValidation: null,
+    });
     expect(afterDeviceChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
       '2026-03-23T10:00:00.000Z',
     );
@@ -160,18 +249,84 @@ describe('shared settings sync metadata', () => {
       before,
       {
         general: {
-          username: 'User',
+          username: DEFAULT_USER_SETTINGS.general.username,
         },
       },
       '2026-03-23T11:00:00.000Z',
     );
 
-    expect(afterReset.general.username).toBe('User');
+    expect(afterReset.general.username).toBe(DEFAULT_USER_SETTINGS.general.username);
     expect(afterReset.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
       '2026-03-23T11:00:00.000Z',
     );
     expect(afterReset.syncMetadata?.userSettingsPathOperations?.['general.username']).toBe(
       'delete',
     );
+  });
+
+  it('keeps AI settings fully local and outside the user settings envelope', () => {
+    const validation = createValidationResult({
+      providerPreset: 'deepseek',
+      normalizedBaseUrl: 'https://api.deepseek.com/v1',
+      normalizedModel: 'deepseek-chat',
+      testedAt: '2026-03-23T12:30:00.000Z',
+    });
+    const before = normalizeSettings({
+      general: {
+        username: 'Sky',
+      },
+    }).settings;
+
+    const afterAiChange = applyUserSettingsPathMetadata(
+      before,
+      {
+        ai: {
+          providerPreset: 'deepseek',
+          baseUrl: ' https://api.deepseek.com/v1/ ',
+          model: 'deepseek-chat',
+          enableStreaming: false,
+          allowWellnessWrites: false,
+          lastValidatedAt: '2026-03-23T12:30:00.000Z',
+          lastValidation: validation,
+        },
+      },
+      '2026-03-23T13:00:00.000Z',
+    );
+
+    const normalized = normalizeSettings(afterAiChange);
+
+    expect(normalized.deviceSettings.ai).toEqual({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      enableStreaming: false,
+      allowWellnessWrites: false,
+      lastValidatedAt: '2026-03-23T12:30:00.000Z',
+      lastValidation: validation,
+    });
+    expect(normalized.userSettings).not.toHaveProperty('ai');
+    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBeNull();
+    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathOperations['general.username']).toBeNull();
+  });
+
+  it('treats ai.lastValidatedAt as a compatibility mirror of lastValidation.testedAt', () => {
+    const validation = createValidationResult({
+      testedAt: '2026-03-23T14:00:00.000Z',
+    });
+
+    const normalized = normalizeSettings({
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        lastValidatedAt: '2026-03-20T09:00:00.000Z',
+        lastValidation: validation,
+      },
+    });
+
+    expect(normalized.deviceSettings.ai.lastValidation).toEqual(validation);
+    expect(normalized.deviceSettings.ai.lastValidatedAt).toBe('2026-03-23T14:00:00.000Z');
+    expect(normalized.settings.ai.lastValidatedAt).toBe('2026-03-23T14:00:00.000Z');
   });
 });

@@ -4,12 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import DailySummary from './DailySummary';
 
-const { updateDeviceSettingsMock } = vi.hoisted(() => ({
+const { updateDeviceSettingsMock, capturedDailySummaryExportProps } = vi.hoisted(() => ({
   updateDeviceSettingsMock: vi.fn(async () => ({
     settings: {
       general: { exportPath: 'D:\\Exports' },
     },
   })),
+  capturedDailySummaryExportProps: [] as Record<string, any>[],
 }));
 
 vi.mock('../commands/settings', () => ({
@@ -19,7 +20,10 @@ vi.mock('../commands/settings', () => ({
 vi.mock('../hooks/useAphorism', () => ({ useDailyQuote: () => 'Test Quote' }));
 
 vi.mock('../components/DailySummaryExport', () => ({
-  default: () => <div data-testid="daily-summary-export" />,
+  default: (props: Record<string, any>) => {
+    capturedDailySummaryExportProps.push(props);
+    return <div data-testid="daily-summary-export" />;
+  },
 }));
 
 vi.mock('../utils/exportCapture', () => ({
@@ -57,6 +61,8 @@ if (!(globalThis as any).ResizeObserver) {
 
 describe('DailySummary export path persistence', () => {
   it('persists the selected export directory through settings command', async () => {
+    capturedDailySummaryExportProps.length = 0;
+
     const db: any = {
       tasks: [],
       habits: [],
@@ -100,6 +106,18 @@ describe('DailySummary export path persistence', () => {
         },
         interface: { showSplashScreen: false, closeAction: 'ask' },
         diet: { dailyWaterGoal: 2000 },
+        dailySummary: {
+          sections: {
+            sleep: true,
+            focus: false,
+            diet: true,
+            journal: false,
+            tasks: true,
+            projectProgress: true,
+            habits: true,
+            tomorrowPlan: false,
+          },
+        },
       },
     };
 
@@ -128,5 +146,14 @@ describe('DailySummary export path persistence', () => {
         },
       });
     });
+
+    expect(capturedDailySummaryExportProps.at(-1)?.sectionVisibility).toEqual(
+      expect.objectContaining({
+        focus: false,
+        journal: false,
+        tomorrowPlan: false,
+        sleep: true,
+      }),
+    );
   });
 });

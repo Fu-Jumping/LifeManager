@@ -1,19 +1,18 @@
 // src/App.tsx
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { Layout, Avatar, Typography, Space, App as AntdApp, Spin, Tooltip } from 'antd';
+import { Layout, Avatar, Typography, Space, App as AntdApp, Spin } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
   ClockCircleOutlined,
   BarChartOutlined,
-  UserOutlined,
   ThunderboltOutlined,
   HourglassOutlined,
   ScheduleOutlined,
-  HolderOutlined,
   CoffeeOutlined,
   BookOutlined,
   ProfileOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -23,6 +22,7 @@ import SidebarMenuStatic from './components/SidebarMenuStatic';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
+import type { AIAssistantEntryContext, AIAssistantLaunchRequest } from './types/ai';
 import { DEFAULT_AVATAR } from './constants/assets';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
@@ -37,6 +37,7 @@ const CalendarPage = React.lazy(() => import('./pages/Calendar'));
 const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
 const NotesPage = React.lazy(() => import('./pages/Notes'));
 const JournalLibraryPage = React.lazy(() => import('./pages/JournalLibrary'));
+const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
 const UpdateNotification = React.lazy(() => import('./components/UpdateNotification'));
@@ -77,6 +78,12 @@ const initialItems: MenuItem[] = [
     icon: <ProfileOutlined />,
     label: '日记库',
     component: <JournalLibraryPage />,
+  },
+  {
+    key: '11',
+    icon: <RobotOutlined />,
+    label: 'AI 助手',
+    component: null,
   },
   {
     key: '8',
@@ -143,6 +150,12 @@ const initialItems: MenuItem[] = [
     component: <NotesPage libraryMode="journals" />,
   },
   {
+    key: '11',
+    icon: <RobotOutlined />,
+    label: 'AI 助手',
+    component: null,
+  },
+  {
     key: '8',
     icon: <CoffeeOutlined />,
     label: '饮食记录',
@@ -198,6 +211,7 @@ const AppInner: React.FC = () => {
   });
 
   const [currentKey, setCurrentKey] = useState('1');
+  const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
   const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(undefined);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
@@ -220,6 +234,7 @@ const AppInner: React.FC = () => {
   const [isFocusActive, setIsFocusActive] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
+  const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
   const [userSettings, setUserSettings] = useState<AppSettings | null>(null);
   const [sidebarMenuInteractive, setSidebarMenuInteractive] = useState(false);
 
@@ -451,12 +466,80 @@ const AppInner: React.FC = () => {
       setNotesEntryMode(undefined);
     }
 
+    if (key === '11') {
+      setAiAssistantEntry(null);
+    }
+
     setCurrentKey(key);
   };
 
+  const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
+    setAiAssistantEntry({
+      ...request,
+      requestId: `ai-entry:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    });
+    setCurrentKey('11');
+  };
+
+  const handleReturnFromAIAssistant = (currentPage?: string) => {
+    if (currentPage === 'daily-summary') {
+      setAiAssistantEntry(null);
+      setCurrentKey('1');
+      return;
+    }
+
+    if (currentPage === 'task-manager') {
+      setAiAssistantEntry(null);
+      setCurrentKey('2');
+      return;
+    }
+
+    if (currentPage === 'calendar' || currentPage === 'weekly-review') {
+      setAiAssistantEntry(null);
+      setCurrentKey('7');
+      return;
+    }
+
+    if (currentPage === 'diet-record') {
+      setAiAssistantEntry(null);
+      setCurrentKey('8');
+      return;
+    }
+  };
+
+  const openUserOptions = (initialTab: string = 'profile') => {
+    setUserOptionsInitialTab(initialTab);
+    setIsUserOptionsVisible(true);
+  };
+
   const renderContent = () => {
-    if (currentKey === '1') return <DailySummary onNavigate={handleNavigate} />;
+    if (currentKey === '1') {
+      return (
+        <DailySummary
+          onNavigate={handleNavigate}
+          onOpenAIAssistant={handleOpenAIAssistant}
+        />
+      );
+    }
+    if (currentKey === '2') {
+      return <TaskManager onOpenAIAssistant={handleOpenAIAssistant} />;
+    }
     if (currentKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
+    if (currentKey === '7') {
+      return <CalendarPage onOpenAIAssistant={handleOpenAIAssistant} />;
+    }
+    if (currentKey === '8') {
+      return <DietRecordPage onOpenAIAssistant={handleOpenAIAssistant} />;
+    }
+    if (currentKey === '11') {
+      return (
+        <AIAssistantPage
+          entryContext={aiAssistantEntry}
+          onOpenSettings={() => openUserOptions('ai')}
+          onReturnToSource={handleReturnFromAIAssistant}
+        />
+      );
+    }
     if (currentKey === '9') {
       if (notesEntryMode === 'journals') {
         return <JournalLibraryPage onNavigate={handleNavigate} />;
@@ -587,7 +670,7 @@ const AppInner: React.FC = () => {
                     marginBottom: 24,
                     cursor: 'pointer'
                 }}
-                onClick={() => setIsUserOptionsVisible(true)}
+                onClick={() => openUserOptions()}
             >
                 {collapsed ? (
                     <div style={{ 
@@ -621,7 +704,7 @@ const AppInner: React.FC = () => {
                         />
                         <div style={{ overflow: 'hidden' }}>
                             <div style={{ color: 'white', fontSize: 14, fontWeight: 500 }}>
-                                {userSettings?.general.username || 'User'}
+                                {userSettings?.general.username || '用户'}
                             </div>
                             <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
@@ -734,7 +817,11 @@ const AppInner: React.FC = () => {
         </Layout>
       </Layout>
       <Suspense fallback={null}>
-        <UserOptionsModal visible={isUserOptionsVisible} onClose={() => setIsUserOptionsVisible(false)} />
+        <UserOptionsModal
+          visible={isUserOptionsVisible}
+          onClose={() => setIsUserOptionsVisible(false)}
+          initialTab={userOptionsInitialTab}
+        />
       </Suspense>
       </>
   );

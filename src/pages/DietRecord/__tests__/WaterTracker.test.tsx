@@ -1,8 +1,8 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import WaterTracker from '../components/WaterTracker';
-import { getDB, updateDB } from '../../../services/db';
+import { getDB } from '../../../services/db';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 const { updateUserSettingsMock } = vi.hoisted(() => ({
@@ -13,24 +13,283 @@ const { updateUserSettingsMock } = vi.hoisted(() => ({
   })),
 }));
 
+const { addWaterIntakeMock, setWaterGoalMock, softDeleteWaterIntakeMock } = vi.hoisted(() => ({
+  addWaterIntakeMock: vi.fn(async () => ({
+    intake: {
+      intakeId: 'intake-new',
+      time: '10:00',
+      amount: 200,
+      createdAt: '2026-03-01T10:00:00.000Z',
+      updatedAt: '2026-03-01T10:00:00.000Z',
+      deletedAt: null,
+    },
+    record: {
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      amount: 1200,
+      goal: 2000,
+      goalUpdatedAt: '2026-03-01T00:00:00.000Z',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T10:00:00.000Z',
+      deletedAt: null,
+      intakes: [],
+    },
+    records: [],
+  })),
+  setWaterGoalMock: vi.fn(async () => ({
+    record: {
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      amount: 1000,
+      goal: 2500,
+      goalUpdatedAt: '2026-03-01T10:00:00.000Z',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T10:00:00.000Z',
+      deletedAt: null,
+      intakes: [],
+    },
+    records: [],
+  })),
+  softDeleteWaterIntakeMock: vi.fn(async () => ({
+    changed: true,
+    intake: {
+      intakeId: 'intake-1',
+      time: '08:00',
+      amount: 300,
+      createdAt: '2026-03-01T08:00:00.000Z',
+      updatedAt: '2026-03-01T11:00:00.000Z',
+      deletedAt: '2026-03-01T11:00:00.000Z',
+    },
+    record: {
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      amount: 700,
+      goal: 2000,
+      goalUpdatedAt: '2026-03-01T00:00:00.000Z',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T11:00:00.000Z',
+      deletedAt: null,
+      intakes: [],
+    },
+    records: [],
+  })),
+}));
+
+const { messageMock } = vi.hoisted(() => ({
+  messageMock: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    destroy: vi.fn(),
+  },
+}));
+
+vi.mock('antd', async () => {
+  const actual = await vi.importActual<typeof import('antd')>('antd');
+  const MockSpace = ({
+    children,
+    ...props
+  }: React.HTMLAttributes<HTMLDivElement> & { children?: React.ReactNode }) => (
+    <div {...props}>{children}</div>
+  );
+  MockSpace.Compact = ({
+    children,
+    ...props
+  }: React.HTMLAttributes<HTMLDivElement> & { children?: React.ReactNode }) => (
+    <div {...props}>{children}</div>
+  );
+
+  const MockButton = ({
+    children,
+    icon,
+    onClick,
+    disabled,
+    'aria-label': ariaLabel,
+    'data-testid': dataTestId,
+  }: {
+    children?: React.ReactNode;
+    icon?: React.ReactNode;
+    onClick?: () => void;
+    disabled?: boolean;
+    'aria-label'?: string;
+    'data-testid'?: string;
+  }) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      data-testid={dataTestId}
+    >
+      {icon}
+      {children}
+    </button>
+  );
+
+  const MockModal = ({
+    open,
+    title,
+    children,
+    onOk,
+    onCancel,
+    okText = 'OK',
+    cancelText = 'Cancel',
+  }: {
+    open?: boolean;
+    title?: React.ReactNode;
+    children?: React.ReactNode;
+    onOk?: () => void;
+    onCancel?: () => void;
+    okText?: React.ReactNode;
+    cancelText?: React.ReactNode;
+  }) => {
+    if (!open) {
+      return null;
+    }
+
+    return (
+      <div role="dialog" aria-modal="true">
+        {title ? <div>{title}</div> : null}
+        <div>{children}</div>
+        <button type="button" onClick={onCancel}>
+          {cancelText}
+        </button>
+        <button type="button" onClick={onOk}>
+          {okText}
+        </button>
+      </div>
+    );
+  };
+
+  const MockInputNumber = ({
+    value,
+    onChange,
+  }: {
+    value?: number | null;
+    onChange?: (value: number | null) => void;
+  }) => (
+    <input
+      type="number"
+      role="spinbutton"
+      value={value ?? ''}
+      onChange={(event) => onChange?.(Number(event.target.value))}
+    />
+  );
+
+  const MockSlider = ({
+    value,
+    onChange,
+    min = 0,
+    max = 100,
+    step = 1,
+  }: {
+    value?: number;
+    onChange?: (value: number) => void;
+    min?: number;
+    max?: number;
+    step?: number;
+  }) => (
+    <input
+      type="range"
+      value={value ?? min}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(event) => onChange?.(Number(event.target.value))}
+    />
+  );
+
+  const MockText = ({
+    children,
+  }: {
+    children?: React.ReactNode;
+    strong?: boolean;
+    delete?: boolean;
+    type?: string;
+    style?: React.CSSProperties;
+  }) => (
+    <span>{children}</span>
+  );
+
+  return {
+    ...actual,
+    Button: MockButton,
+    Card: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    Col: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    InputNumber: MockInputNumber,
+    Modal: MockModal,
+    Progress: ({ percent }: { percent?: number }) => (
+      <div data-testid="mock-water-progress">{percent ?? 0}%</div>
+    ),
+    Row: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    Slider: MockSlider,
+    Space: MockSpace,
+    Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    Typography: {
+      ...actual.Typography,
+      Text: MockText,
+    },
+    message: messageMock,
+    theme: {
+      ...actual.theme,
+      useToken: () => ({
+        token: {
+          colorText: '#111827',
+          colorTextSecondary: '#6b7280',
+          colorInfo: '#1677ff',
+          colorInfoActive: '#0958d9',
+          colorBorderSecondary: '#d1d5db',
+        },
+      }),
+    },
+  };
+});
+
 vi.mock('../../../commands/settings', () => ({
   updateUserSettings: updateUserSettingsMock,
+}));
+
+vi.mock('../../../commands/wellness', () => ({
+  addWaterIntake: addWaterIntakeMock,
+  setWaterGoal: setWaterGoalMock,
+  softDeleteWaterIntake: softDeleteWaterIntakeMock,
 }));
 
 // Mock DB
 vi.mock('../../../services/db', () => ({
   getDB: vi.fn(),
-  updateDB: vi.fn(),
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
 describe('WaterTracker', () => {
   const mockDate = '2026-03-01';
   const mockWaterRecord = {
+    id: 'water:2026-03-01',
     date: mockDate,
     amount: 1000,
     goal: 2000,
-    intakes: []
+    goalUpdatedAt: '2026-03-01T00:00:00.000Z',
+    createdAt: '2026-03-01T00:00:00.000Z',
+    updatedAt: '2026-03-01T10:00:00.000Z',
+    deletedAt: null,
+    intakes: [
+      {
+        intakeId: 'intake-1',
+        time: '08:00',
+        amount: 300,
+        createdAt: '2026-03-01T08:00:00.000Z',
+        updatedAt: '2026-03-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        intakeId: 'intake-2',
+        time: '10:00',
+        amount: 700,
+        createdAt: '2026-03-01T10:00:00.000Z',
+        updatedAt: '2026-03-01T10:00:00.000Z',
+        deletedAt: null,
+      },
+    ],
   };
 
   beforeEach(() => {
@@ -38,67 +297,107 @@ describe('WaterTracker', () => {
       waterRecords: [{ ...mockWaterRecord }],
       settings: {}
     });
-    (updateDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({});
   });
 
-  afterEach(() => {
+  const flushUiUpdates = async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+
+  afterEach(async () => {
+    await flushUiUpdates();
     vi.clearAllMocks();
   });
 
+  const renderWaterTracker = async () => {
+    await act(async () => {
+      render(<WaterTracker date={mockDate} />);
+    });
+    await flushUiUpdates();
+  };
+
   it('renders correctly with initial data', async () => {
-    render(<WaterTracker date={mockDate} />);
+    await renderWaterTracker();
     
     await waitFor(() => {
       expect(screen.getByText('饮水追踪')).toBeInTheDocument();
       expect(screen.getByText('1000 / 2000 ml')).toBeInTheDocument();
+      expect(screen.getByText('08:00')).toBeInTheDocument();
+      expect(screen.getByText('300 ml')).toBeInTheDocument();
     });
   });
 
   it('adds 200ml water when cup button is clicked', async () => {
-    render(<WaterTracker date={mockDate} />);
+    await renderWaterTracker();
     
     await waitFor(() => screen.getByText('1000 / 2000 ml'));
     
-    fireEvent.click(screen.getByLabelText('add-water-200'));
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('add-water-200'));
+    });
     
     await waitFor(() => {
-      expect(updateDB).toHaveBeenCalledWith('waterRecords', expect.arrayContaining([
-        expect.objectContaining({
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        {
           date: mockDate,
-          amount: 1200
-        })
-      ]));
+          amount: 200,
+          time: expect.any(String),
+        },
+        {
+          defaultGoal: 2000,
+        },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText('1200 / 2000 ml')).toBeInTheDocument();
     });
   });
 
   it('adds 500ml water when bottle button is clicked', async () => {
-    render(<WaterTracker date={mockDate} />);
+    await renderWaterTracker();
     
     await waitFor(() => screen.getByText('1000 / 2000 ml'));
     
-    fireEvent.click(screen.getByLabelText('add-water-500'));
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('add-water-500'));
+    });
     
     await waitFor(() => {
-      expect(updateDB).toHaveBeenCalledWith('waterRecords', expect.arrayContaining([
-        expect.objectContaining({
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        {
           date: mockDate,
-          amount: 1500
-        })
-      ]));
+          amount: 500,
+          time: expect.any(String),
+        },
+        {
+          defaultGoal: 2000,
+        },
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText('1200 / 2000 ml')).toBeInTheDocument();
     });
   });
 
   it('persists daily water goal through settings command', async () => {
-    render(<WaterTracker date={mockDate} />);
+    await renderWaterTracker();
 
     await waitFor(() => screen.getByText('1000 / 2000 ml'));
 
-    fireEvent.click(screen.getByTestId('water-goal-settings'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('water-goal-settings'));
+    });
 
     const goalInput = await screen.findByRole('spinbutton');
-    fireEvent.change(goalInput, { target: { value: '2500' } });
+    await act(async () => {
+      fireEvent.change(goalInput, { target: { value: '2500' } });
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    });
 
     await waitFor(() => {
       expect(updateUserSettingsMock).toHaveBeenCalledWith({
@@ -106,6 +405,59 @@ describe('WaterTracker', () => {
           dailyWaterGoal: 2500,
         },
       });
+    });
+
+    expect(setWaterGoalMock).toHaveBeenCalledWith(
+      {
+        date: mockDate,
+        goal: 2500,
+      },
+      {
+        defaultGoal: 2500,
+      },
+    );
+  });
+
+  it('treats a deleted daily water record as no active record', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      waterRecords: [
+        {
+          ...mockWaterRecord,
+          id: 'water:2026-03-01',
+          deletedAt: '2026-03-01T11:00:00.000Z',
+        },
+      ],
+      settings: {
+        diet: { dailyWaterGoal: 2100 },
+      },
+    });
+
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('0 / 2100 ml')).toBeInTheDocument();
+    });
+  });
+
+  it('deletes a single intake through wellness command', async () => {
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('08:00')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('water-intake-delete-intake-1'));
+    });
+
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({
+        date: mockDate,
+        intakeId: 'intake-1',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
     });
   });
 });

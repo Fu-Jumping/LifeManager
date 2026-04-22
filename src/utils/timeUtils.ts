@@ -595,7 +595,7 @@ const interpolateCompanionText = (template: string, name: string): string => {
 };
 
 export const getGreeting = (
-    username: string = 'User',
+    username: string = '用户',
     settings?: AppSettings,
     context: CompanionGreetingContext = {},
 ) => {
@@ -607,7 +607,7 @@ export const formatTimeRange = (start: string, end: string, settings?: AppSettin
 };
 
 export const getGreetingMessage = (
-    username: string = 'User',
+    username: string = '用户',
     settings?: AppSettings,
     context: CompanionGreetingContext = {},
 ): CompanionGreetingResult => {

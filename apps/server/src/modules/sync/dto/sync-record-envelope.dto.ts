@@ -18,6 +18,13 @@ export const SYNC_DOMAINS = [
   'habitRecords',
   'focusLogs',
   'userSettings',
+  'sleepRecords',
+  'dietRecords',
+  'waterRecords',
+  'courses',
+  'courseExceptions',
+  'semesters',
+  'weeklyReviews',
 ] as const;
 
 export const SYNC_RECORD_OPERATIONS = ['upsert', 'delete'] as const;

@@ -1,0 +1,58 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createElectronDevEnv,
+  reloadOrStartElectronDevApp,
+  startElectronDevApp,
+} from './viteElectronDev';
+
+describe('vite electron dev helpers', () => {
+  it('passes the current dev server URL into Electron startup env', async () => {
+    const startup = vi.fn(async () => undefined);
+
+    await startElectronDevApp(startup, {
+      VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_ENV: 'development',
+    });
+
+    expect(startup).toHaveBeenCalledWith(
+      ['.', '--no-sandbox'],
+      {
+        env: expect.objectContaining({
+          VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+          NODE_ENV: 'development',
+        }),
+      },
+    );
+    expect(startup.mock.calls[0]?.[1]?.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+
+  it('creates a clean Electron env snapshot without ELECTRON_RUN_AS_NODE', () => {
+    expect(
+      createElectronDevEnv({
+        VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+        ELECTRON_RUN_AS_NODE: '1',
+      }),
+    ).toEqual({
+      VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+    });
+  });
+
+  it('reloads an existing Electron app instead of spawning a second one', async () => {
+    const reload = vi.fn();
+    const startup = vi.fn(async () => undefined);
+
+    await reloadOrStartElectronDevApp(
+      {
+        reload,
+        startup,
+      },
+      {
+        electronApp: {},
+      },
+    );
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(startup).not.toHaveBeenCalled();
+  });
+});

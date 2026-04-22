@@ -5,6 +5,10 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
+import { setupAiSecretStore } from './ai/secretStore';
+import { setupAICoach } from './ai/coach';
+import { setupAIInputParsing } from './ai/parseInput';
+import { setupAIProviderValidation } from './ai/providerValidation';
 import { getMainDB, setupDB } from './db';
 import { setupSyncState } from './syncState';
 import { setupJournalLibraryHandlers } from './journalLibrary';
@@ -30,8 +34,11 @@ import {
 import { saveImageToDefaultPath, writeBase64ImageFile } from './saveImage';
 import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
 import { createTrayManager, type CloseAction } from './trayManager';
+import { installSafeMainProcessLogging } from './safeMainProcessLogging';
+import { registerSingleInstanceGuard } from './singleInstance';
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } = electron;
+installSafeMainProcessLogging();
 
 const store = new Store({ projectName: 'lifemanager' });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +53,17 @@ let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
+
+const restoreMainWindow = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  if (!mainWindow.isVisible()) {
+    mainWindow.show();
+  }
+  mainWindow.focus();
+};
 
 const getAppIconPath = () => (
   app.isPackaged
@@ -250,22 +268,18 @@ function createWindow () {
   return win;
 }
 
-app.whenReady().then(async () => {
+const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, restoreMainWindow);
+
+if (acquiredSingleInstanceLock) {
+  app.whenReady().then(async () => {
   await setupDB();
   await setupAuthSession();
+  setupAiSecretStore();
+  setupAIProviderValidation();
+  setupAIInputParsing();
+  setupAICoach();
   await setupSyncState();
   app.setAppUserModelId('com.lifemanager.app');
-
-  const restoreMainWindow = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore();
-    }
-    if (!mainWindow.isVisible()) {
-      mainWindow.show();
-    }
-    mainWindow.focus();
-  };
 
   notificationManager = createNotificationManager({
     getSettings: () => getMainDB().data.settings,
@@ -627,7 +641,8 @@ app.whenReady().then(async () => {
       console.error('Failed to check for updates:', err);
     });
   }
-});
+  });
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

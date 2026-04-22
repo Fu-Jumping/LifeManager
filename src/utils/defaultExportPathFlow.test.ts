@@ -67,5 +67,27 @@ describe('runExportWithDefaultPath', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith('success', '已导出到默认路径');
   });
+
+  it('does not report success when saveImage returns an invalid success result', async () => {
+    const confirm = vi.fn();
+    const selectFolder = vi.fn();
+    const persist = vi.fn(async () => {});
+    const saveImage = vi.fn(async () => ({ canceled: false }));
+    const notify = vi.fn();
+
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Users\\sky\\Desktop',
+      confirm,
+      selectFolder,
+      persistExportPath: persist,
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    expect(notify).not.toHaveBeenCalledWith('success', '已导出到默认路径');
+    expect(notify).toHaveBeenCalledWith('error', '导出失败');
+  });
 });
 

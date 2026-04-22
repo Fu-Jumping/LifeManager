@@ -143,8 +143,34 @@ describe('electron db replace-all helpers', () => {
       }),
     );
     expect(restored.sleepRecords).toHaveLength(1);
+    expect(restored.sleepRecords[0]).toMatchObject({
+      deletedAt: null,
+    });
     expect(restored.dietRecords).toHaveLength(1);
-    expect(restored.waterRecords).toHaveLength(1);
+    expect(restored.dietRecords[0]).toMatchObject({
+      deletedAt: null,
+    });
+    expect(restored.waterRecords).toEqual([
+      expect.objectContaining({
+        id: 'water:2026-03-19',
+        date: '2026-03-19',
+        amount: 500,
+        goal: 2000,
+        goalUpdatedAt: expect.any(String),
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
+        deletedAt: null,
+        intakes: [
+          expect.objectContaining({
+            intakeId: expect.any(String),
+            amount: 500,
+            createdAt: expect.any(String),
+            updatedAt: expect.any(String),
+            deletedAt: null,
+          }),
+        ],
+      }),
+    ]);
     expect(restored.countdowns).toEqual([]);
     expect(restored.dailyStats).toEqual([]);
     expect(restored.courses).toEqual([]);
@@ -157,6 +183,104 @@ describe('electron db replace-all helpers', () => {
     expect(restored.settings?.focus.sounds.volume).toBe(30);
     expect(restored.settings?.interface.closeAction).toBe('ask');
     expect(restored.settings?.companion.useCustomName).toBe(false);
+  });
+
+  it('backfills metadata for expanded sync collections when importing legacy snapshots', async () => {
+    const mod = await import('./db');
+
+    const restored = mod.normalizeImportedDBSnapshot({
+      tasks: [],
+      habits: [],
+      journals: {},
+      progressRecords: [],
+      courses: [
+        {
+          id: 'course-1',
+          name: 'Math',
+          color: '#1677ff',
+          schedule: [],
+          semesterId: 'semester-1',
+          createdAt: '2026-03-01T08:00:00.000Z',
+        },
+      ],
+      courseExceptions: [
+        {
+          id: 'exception-1',
+          courseId: 'course-1',
+          originalDate: '2026-03-02',
+          type: 'cancel',
+        },
+      ],
+      semesters: [
+        {
+          id: 'semester-1',
+          name: 'Spring 2026',
+          startDate: '2026-03-01',
+          totalWeeks: 16,
+          isCurrent: true,
+        },
+      ],
+      weeklyReviews: [
+        {
+          id: 'review-1',
+          startDate: '2026-03-01',
+          endDate: '2026-03-07',
+          content: 'Good week',
+          createdAt: '2026-03-07T08:00:00.000Z',
+          updatedAt: '2026-03-07T08:00:00.000Z',
+        },
+      ],
+      sleepRecords: [
+        {
+          id: 'sleep-1',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          tags: [],
+          createdAt: '2026-03-01T08:00:00.000Z',
+          updatedAt: '2026-03-01T08:00:00.000Z',
+        },
+      ],
+      dietRecords: [
+        {
+          id: 'diet-1',
+          date: '2026-03-01',
+          time: '12:00',
+          type: 'lunch',
+          name: 'Meal',
+          tags: [],
+          createdAt: '2026-03-01T12:00:00.000Z',
+          updatedAt: '2026-03-01T12:00:00.000Z',
+        },
+      ],
+      waterRecords: [],
+    } as any);
+
+    expect(restored.courses[0]).toMatchObject({
+      updatedAt: '2026-03-01T08:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(restored.courseExceptions[0]).toMatchObject({
+      createdAt: '2026-03-02T00:00:00.000Z',
+      updatedAt: '2026-03-02T00:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(restored.semesters[0]).toMatchObject({
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(restored.weeklyReviews[0]).toMatchObject({
+      deletedAt: null,
+    });
+    expect(restored.sleepRecords[0]).toMatchObject({
+      deletedAt: null,
+    });
+    expect(restored.dietRecords[0]).toMatchObject({
+      deletedAt: null,
+    });
   });
 
   it('restores atomically by rolling back in-memory state when write fails', async () => {

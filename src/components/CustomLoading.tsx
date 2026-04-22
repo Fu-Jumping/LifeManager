@@ -18,7 +18,7 @@ const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style }) => {
     >
       <img 
         src={loadingIcon} 
-        alt="Loading..." 
+        alt="加载中" 
         width={size} 
         height={size}
         style={{

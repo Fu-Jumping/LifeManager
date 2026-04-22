@@ -130,6 +130,65 @@ describe('task commands', () => {
     });
   });
 
+  it('updates only the allowed task fields through a dedicated command seam', async () => {
+    const existingTask: Task = {
+      id: 'task-1',
+      title: '找导师',
+      description: '原始说明',
+      status: 'todo',
+      scene: 'study',
+      planDate: '2026-04-18',
+      startDate: '2026-04-18',
+      isDailyPlan: false,
+      estimatedTime: 30,
+      timeSpent: 0,
+      createdAt: '2026-03-23T09:00:00.000Z',
+      updatedAt: '2026-03-23T09:05:00.000Z',
+    };
+    const writeAll = vi.fn();
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [existingTask],
+        writeAll: async (tasks) => {
+          writeAll(tasks);
+          return tasks;
+        },
+        findById: async (taskId) => (taskId === existingTask.id ? existingTask : undefined),
+      },
+    });
+
+    const result = await commands.updateTaskFields(
+      'task-1',
+      {
+        description: '改到周三下午并补充要问的问题',
+        planDate: '2026-04-20',
+        estimatedTime: 45,
+      },
+      '2026-03-23T10:00:00.000Z',
+    );
+
+    expect(writeAll).toHaveBeenCalledWith([
+      {
+        ...existingTask,
+        description: '改到周三下午并补充要问的问题',
+        planDate: '2026-04-20',
+        startDate: '2026-04-20',
+        estimatedTime: 45,
+        updatedAt: '2026-03-23T10:00:00.000Z',
+      },
+    ]);
+    expect(result).toMatchObject({
+      changed: true,
+      task: {
+        id: 'task-1',
+        description: '改到周三下午并补充要问的问题',
+        planDate: '2026-04-20',
+        startDate: '2026-04-20',
+        estimatedTime: 45,
+      },
+    });
+  });
+
   it('soft deletes a task with deletedAt tombstone metadata', async () => {
     const existingTask: Task = {
       id: 'task-1',

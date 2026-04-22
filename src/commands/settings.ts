@@ -1,4 +1,7 @@
-import { mergeSettingsPatch, normalizeSettings } from '../shared/settings';
+import {
+  applyUserSettingsPathMetadata,
+  normalizeSettings,
+} from '../shared/settings';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -53,6 +56,15 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
       }
     : {}),
   ...(settings.diet ? { diet: { ...settings.diet } } : {}),
+  ...(settings.dailySummary
+    ? {
+        dailySummary: {
+          ...(settings.dailySummary.sections
+            ? { sections: { ...settings.dailySummary.sections } }
+            : {}),
+        },
+      }
+    : {}),
 });
 
 const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettingsPatch => ({
@@ -68,6 +80,7 @@ const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettin
     : {}),
   ...(settings.interface ? { interface: { ...settings.interface } } : {}),
   ...(settings.sync ? { sync: { ...settings.sync } } : {}),
+  ...(settings.ai ? { ai: { ...settings.ai } } : {}),
 });
 
 export const createSettingsCommands = (
@@ -79,7 +92,7 @@ export const createSettingsCommands = (
     settings: AppSettingsPatch,
   ): Promise<NormalizedSettings> => {
     const currentSettings = await settingsRepo.read();
-    const nextSettings = mergeSettingsPatch(currentSettings, settings);
+    const nextSettings = applyUserSettingsPathMetadata(currentSettings, settings);
     const savedSettings = await settingsRepo.write(nextSettings);
     return normalizeSettings(savedSettings);
   };

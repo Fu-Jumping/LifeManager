@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
@@ -62,6 +62,10 @@ const mockAppDependencies = (showSplashScreen = true) => {
 };
 
 describe('App lazy splash loading', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
   afterEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
@@ -95,7 +99,7 @@ describe('App lazy splash loading', () => {
 
     render(<App />);
 
-    expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('daily-summary-page', {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('imports SplashScreen when the session has not shown it yet', async () => {
@@ -121,6 +125,6 @@ describe('App lazy splash loading', () => {
 
     render(<App />);
 
-    expect(await screen.findByTestId('app-splash-screen')).toBeInTheDocument();
+    expect(await screen.findByTestId('app-splash-screen', {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });

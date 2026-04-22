@@ -1,84 +1,110 @@
-import React, { useState, useEffect } from 'react';
-import { Card, Progress, Button, Typography, Space, Tooltip, message, Modal, InputNumber, Slider, Row, Col, theme } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
-import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
-import { updateUserSettings } from '../../../commands/settings';
-import type { DailyWater } from '../../../types';
+import React, { useEffect, useState } from 'react';
+import {
+  Button,
+  Card,
+  Col,
+  InputNumber,
+  Modal,
+  Progress,
+  Row,
+  Slider,
+  Space,
+  Tooltip,
+  Typography,
+  message,
+  theme,
+} from 'antd';
+import { DeleteOutlined, SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import {
+  addWaterIntake,
+  setWaterGoal,
+  softDeleteWaterIntake,
+} from '../../../commands/wellness';
+import { normalizeDailyWaterRecord } from '../../../commands/waterModel';
+import { updateUserSettings } from '../../../commands/settings';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import type { DailyWater } from '../../../types';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
 
 const { Text } = Typography;
 
 interface WaterTrackerProps {
-  date: string; // YYYY-MM-DD
+  date: string;
 }
 
 const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const [waterRecord, setWaterRecord] = useState<DailyWater | null>(null);
-  const [loading, setLoading] = useState(false);
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
   const [targetGoal, setTargetGoal] = useState(2000);
   const { token } = theme.useToken();
 
   const fetchWater = async () => {
     try {
-      setLoading(true);
       const db = await getDB();
       const settingGoal = db.settings?.diet?.dailyWaterGoal || 2000;
-      setTargetGoal(settingGoal);
+      const recordInDb = db.waterRecords.find(
+        (record) => record.date === date && isActiveSyncEntity(record),
+      );
 
-      const record = db.waterRecords.find(r => r.date === date) || {
-        date,
-        amount: 0,
-        goal: settingGoal,
-        intakes: []
-      };
-      setWaterRecord(record);
+      setWaterRecord(
+        recordInDb
+          ? normalizeDailyWaterRecord(recordInDb, settingGoal)
+          : normalizeDailyWaterRecord(
+              {
+                date,
+                goal: settingGoal,
+                intakes: [],
+              },
+              settingGoal,
+            ),
+      );
     } catch (error) {
       console.error('Failed to fetch water record:', error);
-    } finally {
-      setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchWater();
-    
-    const handleDbUpdate = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
+    void fetchWater();
+
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
       if (detail.key === 'waterRecords') {
-        fetchWater();
+        void fetchWater();
       }
     };
-    
+
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
   }, [date]);
 
   const addWater = async (amount: number) => {
-    if (!waterRecord) return;
-    
-    const newIntake = {
-      time: dayjs().format('HH:mm'),
-      amount
-    };
-    
-    const newRecord: DailyWater = {
-      ...waterRecord,
-      amount: waterRecord.amount + amount,
-      intakes: [...waterRecord.intakes, newIntake]
-    };
-    
+    if (!waterRecord) {
+      return;
+    }
+
     try {
       const db = await getDB();
-      const otherRecords = db.waterRecords.filter(r => r.date !== date);
-      await updateDB('waterRecords', [...otherRecords, newRecord]);
+      const defaultGoal = waterRecord.goal || db.settings?.diet?.dailyWaterGoal || 2000;
+      const { record } = await addWaterIntake(
+        {
+          date,
+          amount,
+          time: dayjs().format('HH:mm'),
+        },
+        {
+          defaultGoal,
+        },
+      );
+
+      setWaterRecord(record);
       message.success(`已记录 +${amount}ml 💧`);
-      
-      // Celebrate if goal reached
-      if (waterRecord.amount < waterRecord.goal && newRecord.amount >= newRecord.goal) {
-        message.success('恭喜！今日饮水目标达成！🎉');
+
+      if (waterRecord.amount < waterRecord.goal && record.amount >= record.goal) {
+        message.success('恭喜，今天的饮水目标达成了。');
       }
     } catch (error) {
+      console.error(error);
       message.error('记录失败');
     }
   };
@@ -86,75 +112,150 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const saveGoal = async () => {
     try {
       const db = await getDB();
+
       await updateUserSettings({
         diet: {
           dailyWaterGoal: targetGoal,
         },
       });
-      
-      // Update current record if exists
-      if (waterRecord) {
-        const recordInDb = db.waterRecords.find(r => r.date === date);
-        if (recordInDb) {
-            const newRecord = { ...recordInDb, goal: targetGoal };
-            const otherRecords = db.waterRecords.filter(r => r.date !== date);
-            await updateDB('waterRecords', [...otherRecords, newRecord]);
-        } else {
-            // Update local state so next addWater uses new goal
-            setWaterRecord(prev => prev ? ({ ...prev, goal: targetGoal }) : null);
-        }
+
+      const recordInDb = db.waterRecords.find(
+        (record) => record.date === date && isActiveSyncEntity(record),
+      );
+      if (recordInDb) {
+        const { record } = await setWaterGoal(
+          {
+            date,
+            goal: targetGoal,
+          },
+          {
+            defaultGoal: targetGoal,
+          },
+        );
+        setWaterRecord(record);
+      } else {
+        setWaterRecord((previous) =>
+          previous
+            ? normalizeDailyWaterRecord(
+                {
+                  ...previous,
+                  goal: targetGoal,
+                  goalUpdatedAt: new Date().toISOString(),
+                },
+                targetGoal,
+              )
+            : null,
+        );
       }
-      
+
       setIsGoalModalVisible(false);
       message.success('目标已更新');
-      fetchWater(); // Refresh to ensure sync
-    } catch (e) {
-      console.error(e);
+      void fetchWater();
+    } catch (error) {
+      console.error(error);
       message.error('更新失败');
     }
   };
 
-  const percent = waterRecord ? Math.min(100, Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100)) : 0;
-  
-  // Fixed blue theme for Water Tracker regardless of global theme
+  const handleDeleteIntake = async (intakeId: string) => {
+    if (!waterRecord) {
+      return;
+    }
+
+    try {
+      const { changed, record } = await softDeleteWaterIntake({
+        date,
+        intakeId,
+      });
+
+      if (!changed) {
+        message.warning('这条饮水记录已不存在');
+        return;
+      }
+
+      setWaterRecord(record);
+      message.success('已撤销这次饮水记录');
+    } catch (error) {
+      console.error(error);
+      message.error('删除失败');
+    }
+  };
+
+  const percent = waterRecord
+    ? Math.min(
+        100,
+        Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100),
+      )
+    : 0;
+
+  const activeIntakes = [...(waterRecord?.intakes || [])]
+    .filter((intake) => !intake.deletedAt)
+    .sort(
+      (left, right) =>
+        right.createdAt.localeCompare(left.createdAt)
+        || right.intakeId.localeCompare(left.intakeId),
+    );
+
   const bgStyle = {
-    background: 'linear-gradient(135deg, rgba(22, 119, 255, 0.2) 0%, rgba(22, 119, 255, 0.1) 100%)',
+    background:
+      'linear-gradient(135deg, rgba(22, 119, 255, 0.2) 0%, rgba(22, 119, 255, 0.1) 100%)',
     borderRadius: 16,
     boxShadow: '0 4px 12px rgba(22, 119, 255, 0.15)',
     border: '1px solid rgba(22, 119, 255, 0.3)',
-    backdropFilter: 'blur(10px)'
-  };
+    backdropFilter: 'blur(10px)',
+  } as const;
 
   return (
     <>
-      <Card 
+      <Card
         variant="borderless"
         className="water-tracker-card"
         style={bgStyle}
         styles={{ body: { padding: '16px 24px' } }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <Progress 
-              type="circle" 
-              percent={percent} 
+            <Progress
+              type="circle"
+              percent={percent}
               size={60}
-              strokeColor="#1677ff" 
+              strokeColor="#1677ff"
               railColor="rgba(22, 119, 255, 0.1)"
-              format={() => <span style={{ color: token.colorText, fontSize: 12, fontWeight: 600 }}>{percent}%</span>}
+              format={() => (
+                <span
+                  style={{
+                    color: token.colorText,
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  {percent}%
+                </span>
+              )}
             />
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Text strong style={{ fontSize: 16, color: token.colorText }}>饮水追踪</Text>
+                <Text strong style={{ fontSize: 16, color: token.colorText }}>
+                  饮水追踪
+                </Text>
                 <Tooltip title="设置每日目标">
-                    <Button 
-                        data-testid="water-goal-settings"
-                        type="text" 
-                        size="small" 
-                        icon={<SettingOutlined />} 
-                        onClick={() => setIsGoalModalVisible(true)}
-                        style={{ color: token.colorTextSecondary }}
-                    />
+                  <Button
+                    data-testid="water-goal-settings"
+                    type="text"
+                    size="small"
+                    icon={<SettingOutlined />}
+                    onClick={() => {
+                      setTargetGoal(waterRecord?.goal || 2000);
+                      setIsGoalModalVisible(true);
+                    }}
+                    style={{ color: token.colorTextSecondary }}
+                  />
                 </Tooltip>
               </div>
               <div style={{ fontSize: 13, color: token.colorTextSecondary }}>
@@ -162,71 +263,172 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               </div>
             </div>
           </div>
-          
+
           <Space>
             <Tooltip title="喝了一杯水 (200ml)">
-              <Button 
+              <Button
                 aria-label="add-water-200"
-                type="primary" 
-                shape="circle" 
-                icon={<span style={{ fontSize: 12 }}>💧</span>} 
-                onClick={() => addWater(200)}
+                type="primary"
+                shape="circle"
+                icon={<span style={{ fontSize: 12 }}>💧</span>}
+                onClick={() => void addWater(200)}
                 style={{ background: token.colorInfo, borderColor: token.colorInfo }}
               />
             </Tooltip>
             <Tooltip title="喝了一瓶水 (500ml)">
-              <Button 
+              <Button
                 aria-label="add-water-500"
-                type="primary" 
-                shape="circle" 
-                icon={<span style={{ fontSize: 14 }}>🥤</span>} 
-                onClick={() => addWater(500)}
-                style={{ background: token.colorInfoActive, borderColor: token.colorInfoActive }}
+                type="primary"
+                shape="circle"
+                icon={<span style={{ fontSize: 14 }}>🫗</span>}
+                onClick={() => void addWater(500)}
+                style={{
+                  background: token.colorInfoActive,
+                  borderColor: token.colorInfoActive,
+                }}
               />
             </Tooltip>
           </Space>
+        </div>
+
+        <div
+          style={{
+            marginTop: 16,
+            paddingTop: 12,
+            borderTop: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: activeIntakes.length > 0 ? 10 : 0,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                color: token.colorTextSecondary,
+              }}
+            >
+              今日饮水记录
+            </Text>
+            {activeIntakes.length > 0 ? (
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: token.colorTextSecondary,
+                }}
+              >
+                共 {activeIntakes.length} 次
+              </Text>
+            ) : null}
+          </div>
+
+          {activeIntakes.length > 0 ? (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              {activeIntakes.map((intake) => (
+                <div
+                  key={intake.intakeId}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '8px 10px',
+                    borderRadius: 12,
+                    background: 'rgba(255, 255, 255, 0.55)',
+                  }}
+                >
+                  <Space size={10}>
+                    <Text
+                      style={{
+                        minWidth: 44,
+                        fontSize: 12,
+                        color: token.colorTextSecondary,
+                      }}
+                    >
+                      {intake.time}
+                    </Text>
+                    <Text strong style={{ color: token.colorText }}>
+                      {intake.amount} ml
+                    </Text>
+                  </Space>
+                  <Button
+                    data-testid={`water-intake-delete-${intake.intakeId}`}
+                    type="text"
+                    danger
+                    size="small"
+                    icon={<DeleteOutlined />}
+                    onClick={() => void handleDeleteIntake(intake.intakeId)}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Text
+              style={{
+                display: 'block',
+                fontSize: 12,
+                color: token.colorTextSecondary,
+              }}
+            >
+              今天还没有记录饮水，先喝第一口吧。
+            </Text>
+          )}
         </div>
       </Card>
 
       <Modal
         title="设置每日饮水目标"
         open={isGoalModalVisible}
-        onOk={saveGoal}
+        onOk={() => void saveGoal()}
         onCancel={() => setIsGoalModalVisible(false)}
         okText="保存"
         cancelText="取消"
       >
         <div style={{ padding: '24px 0' }}>
-            <Row gutter={16} align="middle">
-                <Col span={16}>
-                    <Slider
-                        min={500}
-                        max={5000}
-                        step={100}
-                        value={targetGoal}
-                        onChange={(val) => setTargetGoal(val)}
-                        marks={{ 1000: '1L', 2000: '2L', 3000: '3L', 4000: '4L' }}
-                    />
-                </Col>
-                <Col span={8}>
-                    <Space.Compact style={{ width: '100%' }}>
-                        <InputNumber
-                            min={500}
-                            max={5000}
-                            step={100}
-                            value={targetGoal}
-                            onChange={(val) => val && setTargetGoal(val)}
-                            style={{ width: '100%' }}
-                        />
-                        <Button disabled style={{ pointerEvents: 'none' }}>
-                            ml
-                        </Button>
-                    </Space.Compact>
-                </Col>
-            </Row>
-            <div style={{ marginTop: 24, color: token.colorTextSecondary, fontSize: 13 }}>
-                <p>💡 建议成年人每日饮水量：2000ml - 2500ml</p>
-            </div>
+          <Row gutter={16} align="middle">
+            <Col span={16}>
+              <Slider
+                min={500}
+                max={5000}
+                step={100}
+                value={targetGoal}
+                onChange={(value) => setTargetGoal(value)}
+                marks={{ 1000: '1L', 2000: '2L', 3000: '3L', 4000: '4L' }}
+              />
+            </Col>
+            <Col span={8}>
+              <Space.Compact style={{ width: '100%' }}>
+                <InputNumber
+                  min={500}
+                  max={5000}
+                  step={100}
+                  value={targetGoal}
+                  onChange={(value) => {
+                    if (typeof value === 'number') {
+                      setTargetGoal(value);
+                    }
+                  }}
+                  style={{ width: '100%' }}
+                />
+                <Button disabled style={{ pointerEvents: 'none' }}>
+                  ml
+                </Button>
+              </Space.Compact>
+            </Col>
+          </Row>
+          <div style={{ marginTop: 24, color: token.colorTextSecondary, fontSize: 13 }}>
+            <p>建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
+          </div>
         </div>
       </Modal>
     </>

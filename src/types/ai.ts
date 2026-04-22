@@ -1,0 +1,346 @@
+import type {
+  AIConnectionValidationErrorCode,
+  AIProviderKind,
+  AIProviderPreset,
+  AIProviderReadiness,
+  AIValidationSurface,
+} from '../shared/ai/providerTypes';
+import type { TaskScene } from '../utils/constants';
+
+export type AIAssistantTaskScene = TaskScene | 'habit';
+
+export interface AIAssistantTaskCandidate {
+  title: string;
+  description?: string;
+  planDate?: string;
+  estimatedMinutes?: number;
+  scene?: AIAssistantTaskScene;
+  isDailyPlan: boolean;
+}
+
+export interface AIAssistantTaskUpdateCandidate {
+  targetHint: string;
+  selectedTaskId?: string;
+  title?: string;
+  description?: string;
+  planDate?: string;
+  estimatedMinutes?: number;
+  scene?: AIAssistantTaskScene;
+}
+
+export interface AIAssistantTextAppendDraft {
+  appendText: string;
+}
+
+export interface AIAssistantWeeklyReviewDraft {
+  contentAppend?: string;
+  nextWeekPlanAppend?: string;
+}
+
+export interface AIAssistantSleepCandidate {
+  date?: string;
+  bedtime?: string;
+  wakeTime?: string;
+  note?: string;
+}
+
+export interface AIAssistantDietCandidate {
+  date?: string;
+  time?: string;
+  mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
+  itemsText: string;
+}
+
+export interface AIAssistantWaterIntakeCandidate {
+  amount: number;
+  time?: string;
+}
+
+export interface AIAssistantWaterCandidate {
+  date?: string;
+  goal?: number;
+  intakes: AIAssistantWaterIntakeCandidate[];
+}
+
+export type AIMemoryKind =
+  | 'preference'
+  | 'routine'
+  | 'long_term_goal'
+  | 'academic_context'
+  | 'recurring_blocker'
+  | 'effective_method'
+  | 'stable_constraint';
+
+export type AIMemoryStatus = 'pending' | 'active' | 'archived';
+export type AIMemoryRiskLevel = 'low' | 'medium' | 'high';
+
+export type AIMemoryEvidenceSourceType =
+  | 'memory'
+  | 'task'
+  | 'journal'
+  | 'weeklyReview'
+  | 'sleepRecord'
+  | 'dietRecord'
+  | 'waterRecord'
+  | 'course'
+  | 'systemSummary';
+
+export interface AIMemoryEvidenceRef {
+  sourceType: AIMemoryEvidenceSourceType;
+  sourceId: string;
+  label: string;
+  date?: string;
+  excerpt?: string;
+}
+
+export interface AIMemoryDraft {
+  kind: AIMemoryKind;
+  title: string;
+  summary: string;
+  confidence: number;
+  riskLevel: AIMemoryRiskLevel;
+  sourceRefs: AIMemoryEvidenceRef[];
+}
+
+export type AIMemoryCardUpdatePatch = Partial<Pick<
+  AIMemoryDraft,
+  'kind' | 'title' | 'summary' | 'confidence' | 'riskLevel' | 'sourceRefs'
+>>;
+
+export interface AIMemoryCard extends AIMemoryDraft {
+  id: string;
+  status: AIMemoryStatus;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+  lastConfirmedAt: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface AIAssistantContextEvidence {
+  id: string;
+  sourceType: AIMemoryEvidenceSourceType;
+  sourceId: string;
+  title: string;
+  summary: string;
+  date?: string;
+  excerpt?: string;
+  memoryId?: string;
+  score?: number;
+}
+
+export interface AIAssistantContextPack {
+  source: AIAssistantEntrySource;
+  activeDate?: string;
+  summary: string;
+  activeMemories: AIMemoryCard[];
+  evidence: AIAssistantContextEvidence[];
+}
+
+export interface AIAssistantCitation {
+  evidenceId: string;
+  label: string;
+  sourceType: AIMemoryEvidenceSourceType;
+  sourceId: string;
+  date?: string;
+  excerpt?: string;
+}
+
+export type AIAssistantRecallConfidence = 'high' | 'medium' | 'low';
+
+export type AIAssistantRecallDominantSource =
+  | 'confirmed-memory'
+  | 'history-only'
+  | 'mixed'
+  | 'none';
+
+export interface AIAssistantRecallSummary {
+  confidence: AIAssistantRecallConfidence;
+  confidenceLabel: string;
+  dominantSource: AIAssistantRecallDominantSource;
+  dominantSourceLabel: string;
+  confirmedMemoryCount: number;
+  historyEvidenceCount: number;
+  citationCount: number;
+  rationale: string;
+  boundaryHint: string;
+}
+
+export interface AIAssistantRecallResult {
+  query: string;
+  answer: string;
+  summary: AIAssistantRecallSummary;
+  citations: AIAssistantCitation[];
+  matchedEvidence: AIAssistantContextEvidence[];
+}
+
+export interface AIAssistantCoachResult {
+  summary: string;
+  suggestions: string[];
+  clarifications: string[];
+  taskCandidates: AIAssistantTaskCandidate[];
+  taskUpdates: AIAssistantTaskUpdateCandidate[];
+  memoryDrafts: AIMemoryDraft[];
+}
+
+export type AIAssistantIntent = 'capture' | 'recall' | 'coach';
+export type AIAssistantLaunchIntent = 'parse' | 'recall' | 'coach';
+
+export type AIAssistantEntrySource =
+  | 'ai-assistant'
+  | 'daily-summary'
+  | 'task-manager'
+  | 'calendar'
+  | 'weekly-review'
+  | 'diet-record';
+
+export interface AIAssistantLaunchRequest {
+  source: AIAssistantEntrySource;
+  currentPage: string;
+  sourceLabel: string;
+  description: string;
+  initialIntent?: AIAssistantLaunchIntent;
+  suggestedInput?: string;
+  contextSummary?: string;
+}
+
+export interface AIAssistantEntryContext extends AIAssistantLaunchRequest {
+  requestId: string;
+}
+
+export interface AIAssistantParsePayload {
+  clarifications: string[];
+  tasks: AIAssistantTaskCandidate[];
+  taskUpdates: AIAssistantTaskUpdateCandidate[];
+  dailySummaryDraft: AIAssistantTextAppendDraft | null;
+  tomorrowPlanDraft: AIAssistantTextAppendDraft | null;
+  weeklyReviewDraft: AIAssistantWeeklyReviewDraft | null;
+  sleepCandidate: AIAssistantSleepCandidate | null;
+  dietCandidates: AIAssistantDietCandidate[];
+  waterCandidate: AIAssistantWaterCandidate | null;
+  memoryDrafts?: AIMemoryDraft[];
+  unclassifiedText: string;
+}
+
+export interface AIAssistantParseContext {
+  currentDate: string;
+  timezone: string;
+  weekStartDate?: string;
+  weekEndDate?: string;
+  dailyWaterGoal?: number;
+  currentPage?: string;
+  sourceLabel?: string;
+  sourceIntent?: string;
+  contextSummary?: string;
+}
+
+export interface AIAssistantParseInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  input: string;
+  context: AIAssistantParseContext;
+}
+
+export interface AIAssistantCoachContext {
+  currentDate: string;
+  timezone: string;
+  currentPage?: string;
+  sourceLabel?: string;
+  sourceIntent?: string;
+  contextSummary?: string;
+}
+
+export interface AIAssistantCoachInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  input: string;
+  context: AIAssistantCoachContext;
+  contextPack: AIAssistantContextPack;
+}
+
+export type AIAssistantParseErrorCode =
+  | AIConnectionValidationErrorCode
+  | 'missing-input'
+  | 'invalid-json'
+  | 'invalid-schema';
+
+export interface AIAssistantParseError {
+  code: AIAssistantParseErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export type AIAssistantCoachErrorCode = AIAssistantParseErrorCode;
+
+export interface AIAssistantCoachError {
+  code: AIAssistantCoachErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export interface AIAssistantParseResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  parsedAt: string;
+  latencyMs: number;
+  message: string;
+  warnings: string[];
+  parsed: AIAssistantParsePayload;
+}
+
+export interface AIAssistantParseSuccessResult extends AIAssistantParseResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIAssistantParseFailureResult extends AIAssistantParseResultBase {
+  ok: false;
+  error: AIAssistantParseError;
+}
+
+export type AIAssistantParseResult =
+  | AIAssistantParseSuccessResult
+  | AIAssistantParseFailureResult;
+
+export interface AIAssistantCoachResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  coachedAt: string;
+  latencyMs: number;
+  message: string;
+  warnings: string[];
+  coached: AIAssistantCoachResult;
+}
+
+export interface AIAssistantCoachSuccessResult extends AIAssistantCoachResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIAssistantCoachFailureResult extends AIAssistantCoachResultBase {
+  ok: false;
+  error: AIAssistantCoachError;
+}
+
+export type AIAssistantCoachResponse =
+  | AIAssistantCoachSuccessResult
+  | AIAssistantCoachFailureResult;
+
+export type AIAssistantParseRequest = AIAssistantParseInput;
+export type AIAssistantParseResponse = AIAssistantParseResult;
+export type AIAssistantCoachRequest = AIAssistantCoachInput;
+export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;

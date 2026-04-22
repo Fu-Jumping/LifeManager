@@ -1,3 +1,5 @@
+import type { DBData } from './index';
+
 export const SYNC_DOMAINS = [
   'tasks',
   'journals',
@@ -5,6 +7,13 @@ export const SYNC_DOMAINS = [
   'habitRecords',
   'focusLogs',
   'userSettings',
+  'sleepRecords',
+  'dietRecords',
+  'waterRecords',
+  'courses',
+  'courseExceptions',
+  'semesters',
+  'weeklyReviews',
 ] as const;
 
 export type SyncDomain = (typeof SYNC_DOMAINS)[number];
@@ -22,12 +31,20 @@ export const SYNC_RECORD_ID_RULES = {
   habitRecords: 'entity-id',
   focusLogs: 'entity-id',
   userSettings: 'settings-path',
+  sleepRecords: 'entity-id',
+  dietRecords: 'entity-id',
+  waterRecords: 'entity-id',
+  courses: 'entity-id',
+  courseExceptions: 'entity-id',
+  semesters: 'entity-id',
+  weeklyReviews: 'entity-id',
 } as const satisfies Record<SyncDomain, SyncRecordIdRule>;
 
 export type SyncConflictScope = 'record' | 'path';
 export type SyncConflictResolution =
   | 'last-write-wins'
-  | 'append-idempotent-upsert';
+  | 'append-idempotent-upsert'
+  | 'goal-lww-intake-merge';
 
 export interface SyncConflictRule {
   scope: SyncConflictScope;
@@ -63,6 +80,41 @@ export const SYNC_CONFLICT_RULES = {
   },
   userSettings: {
     scope: 'path',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  sleepRecords: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  dietRecords: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  waterRecords: {
+    scope: 'record',
+    resolution: 'goal-lww-intake-merge',
+    deleteWinsWhenNewer: true,
+  },
+  courses: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  courseExceptions: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  semesters: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  weeklyReviews: {
+    scope: 'record',
     resolution: 'last-write-wins',
     deleteWinsWhenNewer: true,
   },
@@ -200,6 +252,11 @@ export interface SyncRecordEnvelope<T = unknown> {
   deletedAt?: SyncIsoTimestamp | null;
   deviceId: string;
   idempotencyKey: SyncIdempotencyKey;
+}
+
+export interface SyncApplyResult {
+  appliedCount: number;
+  snapshot: DBData;
 }
 
 export interface SyncPullEchoEntry {

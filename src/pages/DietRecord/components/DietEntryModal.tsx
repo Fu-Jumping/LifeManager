@@ -4,7 +4,7 @@ import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../types';
-import { getDB, updateDB } from '../../../services/db';
+import { saveDietRecord } from '../../../commands/wellness';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import { ICON_MAP } from '../../../utils/icons';
 import { MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
@@ -120,7 +120,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
   const handleSubmit = async (values: any) => {
     try {
       setLoading(true);
-      const db = await getDB();
+      const nowIso = new Date().toISOString();
       
       const record: DietRecord = {
         id: initialValues?.id || uuidv4(),
@@ -134,18 +134,12 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         tags: values.tags,
         feeling: values.feeling,
         cost: values.cost,
-        createdAt: initialValues?.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: initialValues?.createdAt || nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       };
 
-      let newRecords = [...db.dietRecords];
-      if (initialValues?.id) {
-        newRecords = newRecords.map(r => r.id === record.id ? record : r);
-      } else {
-        newRecords.push(record);
-      }
-      
-      await updateDB('dietRecords', newRecords);
+      await saveDietRecord(record);
       message.success('记录已保存 🥗');
       onClose();
     } catch (error) {

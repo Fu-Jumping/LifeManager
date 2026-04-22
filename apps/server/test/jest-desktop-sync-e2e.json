@@ -3,6 +3,16 @@
   "rootDir": "../../..",
   "testEnvironment": "node",
   "testMatch": ["<rootDir>/apps/server/test/desktop-sync-roundtrip.sync-spec.ts"],
+  "modulePathIgnorePatterns": [
+    "<rootDir>/.claude/",
+    "<rootDir>/.trae/",
+    "<rootDir>/.codex/"
+  ],
+  "watchPathIgnorePatterns": [
+    "<rootDir>/.claude/",
+    "<rootDir>/.trae/",
+    "<rootDir>/.codex/"
+  ],
   "transform": {
     "^.+\\.(t|j)s$": [
       "<rootDir>/apps/server/node_modules/ts-jest",

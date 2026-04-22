@@ -240,6 +240,27 @@ describe('DailySummary journal library integration', () => {
     expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
   });
 
+  it('persists tomorrowPlan text through journalLibraryAPI.upsertEntry', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const tomorrowPlanInput = await screen.findByTestId('daily-summary-tomorrow-plan-input');
+    fireEvent.change(tomorrowPlanInput, { target: { value: '- [ ] 跑步\n自由想法' } });
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '已有内容',
+        tomorrowPlan: '- [ ] 跑步\n自由想法',
+      });
+    });
+
+    expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
+  });
+
   it('creates today journal through journalLibraryAPI.upsertEntry when missing', async () => {
     localStorage.setItem('dailyJournalTemplate', '模板内容');
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
@@ -293,5 +314,81 @@ describe('DailySummary journal library integration', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('来自日记库的新内容');
     });
+  });
+
+  it('shows pending-memory reminder in daily summary when pending memory cards exist', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({
+        aiMemoryCards: [
+          {
+            id: 'memory-1',
+            status: 'pending',
+            title: '早课前要留出20分钟缓冲',
+            summary: '避免早课迟到',
+            kind: 'routine',
+            confidence: 0.7,
+            riskLevel: 'medium',
+            sourceRefs: [],
+            createdAt: '2026-03-18T08:00:00.000Z',
+            updatedAt: '2026-03-18T08:00:00.000Z',
+            deletedAt: null,
+            lastConfirmedAt: null,
+            lastUsedAt: null,
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByTestId('daily-summary-pending-memory-reminder')).toBeInTheDocument();
+    expect(screen.getByTestId('daily-summary-pending-memory-ai-button')).toBeInTheDocument();
+  });
+
+  it('opens AI with pending-memory context from the daily summary reminder', async () => {
+    const onOpenAIAssistant = vi.fn();
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({
+        aiMemoryCards: [
+          {
+            id: 'memory-2',
+            status: 'pending',
+            title: '晚间只安排轻任务',
+            summary: '避免高强度任务拖延',
+            kind: 'stable_constraint',
+            confidence: 0.8,
+            riskLevel: 'low',
+            sourceRefs: [],
+            createdAt: '2026-03-18T08:00:00.000Z',
+            updatedAt: '2026-03-18T08:00:00.000Z',
+            deletedAt: null,
+            lastConfirmedAt: null,
+            lastUsedAt: null,
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <DailySummary onOpenAIAssistant={onOpenAIAssistant} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('daily-summary-pending-memory-ai-button'));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
+    const firstRequest = onOpenAIAssistant.mock.calls[0][0];
+    expect(firstRequest).toEqual(expect.objectContaining({
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+    }));
+    expect(firstRequest.suggestedInput).toContain('待确认记忆');
+    expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');
+    expect(firstRequest.contextSummary).toContain('待确认记忆');
   });
 });

@@ -38,7 +38,7 @@ describe('NotesExportApp lazy renderer', () => {
 
     render(<NotesExportApp />);
 
-    expect(await screen.findByText('Missing note path')).toBeInTheDocument();
+    expect(await screen.findByText('缺少笔记路径')).toBeInTheDocument();
   });
 
   it('loads the export renderer after note content is ready', async () => {

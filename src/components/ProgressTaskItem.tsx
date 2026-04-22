@@ -2,22 +2,17 @@ import React, { useMemo, useState } from 'react';
 import { Button, InputNumber, Popover, Progress, Radio, Space, Tag, Typography, message } from 'antd';
 import { ClockCircleOutlined, EditOutlined, MinusOutlined, PlayCircleFilled, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { v4 as uuidv4 } from 'uuid';
 import type { Task } from '../types';
-import { getDB, updateDB } from '../services/db';
-import { saveTask } from '../commands/tasks';
+import { applyTaskProgress } from '../commands/taskProgress';
 import {
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
   getProjectKind,
   getProjectStatus,
-  syncProjectTask,
 } from '../services/projectRules';
-import { clampDaysCount } from '../utils/dayCountProgress';
-import { fromMinutes, toMinutes } from '../utils/progressTime';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 
 const { Text } = Typography;
-const DAY_UNIT = '\u5929';
 const TEXT = {
   overdue: '\u5ef6\u671f\u8fdb\u884c\u4e2d',
   start: '\u5f00\u59cb',
@@ -40,27 +35,15 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
   const [editMode, setEditMode] = useState<'absolute' | 'delta'>('absolute');
 
   const config = task.progressConfig;
-  const isTime = config?.type === 'time';
-  const unit = config?.unit || (isTime ? '\u5206\u949f' : '\u6b21');
-  const isDayTime = isTime && unit === DAY_UNIT;
   const today = dayjs().format('YYYY-MM-DD');
+  const metrics = resolveTaskProgressMetrics(task, today);
   const projectStatus = getProjectStatus(task, today);
   const projectKind = getProjectKind(task);
-  const totalDisplay = config?.total || 100;
-  const totalBase = isTime ? (isDayTime ? totalDisplay : toMinutes(totalDisplay, unit)) : totalDisplay;
-  const currentBase = isTime
-    ? isDayTime
-      ? clampDaysCount(config?.currentCount || 0, task.startDate, today)
-      : Math.round(task.timeSpent || 0)
-    : config?.unit === DAY_UNIT
-      ? clampDaysCount(config?.currentCount || 0, task.startDate, today)
-      : config?.currentCount || 0;
-  const currentDisplay = isTime
-    ? isDayTime
-      ? currentBase
-      : fromMinutes(task.timeSpent || 0, unit)
-    : currentBase;
-  const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
+  const unit = metrics?.unit || (config?.type === 'time' ? '\u5206\u949f' : '\u6b21');
+  const totalDisplay = metrics?.totalDisplay ?? config?.total ?? 100;
+  const currentBase = metrics?.currentBase ?? 0;
+  const currentDisplay = metrics?.currentDisplay ?? 0;
+  const percent = metrics?.percent ?? 0;
   const isCompleted = projectStatus === 'completed';
   const isOverdue =
     projectKind === 'stage' &&
@@ -79,61 +62,22 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
     return task.startDate ? `${dayjs(task.startDate).format('MM-DD')} \u5f00\u59cb` : '';
   }, [isOverdue, projectKind, task.endDate, task.startDate]);
 
-  const persistProjectTask = async (nextTask: Task, record?: Record<string, unknown>) => {
-    const db = await getDB();
-    const records = db.progressRecords || [];
-    const synced = syncProjectTask(nextTask, today);
-    const persistedTask = { ...synced.task, updatedAt: new Date().toISOString() };
+  const handleUpdateProgress = async (opts: { mode: 'absolute' | 'delta'; value: number }) => {
+    const result = await applyTaskProgress({
+      taskId: task.id,
+      date: today,
+      mode: opts.mode,
+      value: opts.value,
+      source: 'daily',
+      absoluteNote: TEXT.editAbsolute,
+      deltaNote: TEXT.editDelta,
+    });
+    if (!result.changed) return;
 
-    await saveTask(persistedTask);
-    if (record) {
-      await updateDB('progressRecords', [...records, record as any]);
-    }
-
-    if (synced.reopened) {
+    if (result.reopened) {
       message.info('\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb');
     }
     onUpdate();
-  };
-
-  const handleUpdateProgress = async (opts: { mode: 'absolute' | 'delta'; value: number }) => {
-    const db = await getDB();
-    const target = db.tasks.find((item) => item.id === task.id);
-    if (!target?.progressConfig) return;
-
-    const cfg = target.progressConfig;
-    const targetIsTime = cfg.type === 'time';
-    const targetIsDayTime = targetIsTime && cfg.unit === DAY_UNIT;
-    const unitType = targetIsDayTime ? 'day' : targetIsTime ? 'minute' : cfg.unit === DAY_UNIT ? 'day' : 'count';
-    const currentStoredBase = targetIsDayTime
-      ? clampDaysCount(cfg.currentCount || 0, target.startDate, today)
-      : targetIsTime
-        ? Math.round(target.timeSpent || 0)
-        : cfg.unit === DAY_UNIT
-          ? clampDaysCount(cfg.currentCount || 0, target.startDate, today)
-          : cfg.currentCount || 0;
-    const nextValueBase = targetIsDayTime ? Math.round(opts.value) : targetIsTime ? toMinutes(opts.value, cfg.unit) : opts.value;
-    const rawNextBase = opts.mode === 'absolute' ? nextValueBase : currentStoredBase + nextValueBase;
-    const nextBase = targetIsDayTime || cfg.unit === DAY_UNIT ? clampDaysCount(Math.max(0, rawNextBase), target.startDate, today) : Math.max(0, rawNextBase);
-    const delta = nextBase - currentStoredBase;
-    if (delta === 0) return;
-
-    const nextTask: Task = targetIsDayTime
-      ? { ...target, progressConfig: { ...cfg, currentCount: nextBase }, updatedAt: new Date().toISOString() }
-      : targetIsTime
-        ? { ...target, timeSpent: nextBase, updatedAt: new Date().toISOString() }
-        : { ...target, progressConfig: { ...cfg, currentCount: nextBase }, updatedAt: new Date().toISOString() };
-
-    await persistProjectTask(nextTask, {
-      id: uuidv4(),
-      taskId: target.id,
-      date: today,
-      unitType,
-      delta,
-      note: opts.mode === 'absolute' ? '\u4fee\u6539\u7d2f\u8ba1' : '\u6dfb\u52a0\u589e\u91cf',
-      source: 'daily',
-      createdAt: new Date().toISOString(),
-    });
   };
 
   const openEditor = () => {
@@ -155,7 +99,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
         <div style={{ position: 'relative', width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Progress type="circle" percent={percent} width={32} showInfo={false} strokeColor={isCompleted ? '#52c41a' : 'var(--color-primary)'} />
+          <Progress type="circle" percent={percent} size={32} showInfo={false} strokeColor={isCompleted ? '#52c41a' : 'var(--color-primary)'} />
           <div style={{ position: 'absolute', fontSize: 10, fontWeight: 700 }}>{percent}%</div>
         </div>
 
@@ -189,7 +133,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        {isTime ? (
+        {metrics?.isTime ? (
           <Space>
             <Button size="small" icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} onClick={() => onStartFocus(task)} disabled={isCompleted}>
               {TEXT.start}
@@ -227,7 +171,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
             </Popover>
           </Space>
         ) : (
-          <Button.Group size="small">
+          <Space.Compact size="small">
             <Button icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
             <Popover
               content={
@@ -255,7 +199,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
               <Button icon={<EditOutlined />} />
             </Popover>
             <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
-          </Button.Group>
+          </Space.Compact>
         )}
       </div>
     </div>

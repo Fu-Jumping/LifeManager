@@ -18,6 +18,33 @@ export type ConfirmConfig = {
 
 export type ConfirmFn = (config: ConfirmConfig) => { destroy: () => void };
 
+const notifySaveImageResult = ({
+  result,
+  successMessage,
+  notify,
+}: {
+  result: SaveImageResult;
+  successMessage: string;
+  notify: (type: 'success' | 'error' | 'info', message: string) => void;
+}) => {
+  if (result.error) {
+    notify('error', result.error);
+    return false;
+  }
+
+  if (result.canceled) {
+    return false;
+  }
+
+  if (!result.filePath) {
+    notify('error', '导出失败');
+    return false;
+  }
+
+  notify('success', successMessage);
+  return true;
+};
+
 export async function runExportWithDefaultPath(opts: {
   exportPath?: string;
   confirm: ConfirmFn;
@@ -39,13 +66,11 @@ export async function runExportWithDefaultPath(opts: {
     if (result.normalizedDir && result.normalizedDir !== normalized) {
       await opts.persistExportPath(result.normalizedDir);
     }
-    if (result.error) {
-      opts.notify('error', result.error);
-      return;
-    }
-    if (!result.canceled) {
-      opts.notify('success', '已导出到默认路径');
-    }
+    notifySaveImageResult({
+      result,
+      successMessage: '已导出到默认路径',
+      notify: opts.notify,
+    });
     return;
   }
 
@@ -70,23 +95,19 @@ export async function runExportWithDefaultPath(opts: {
       if (result.normalizedDir && result.normalizedDir !== dir) {
         await opts.persistExportPath(result.normalizedDir);
       }
-      if (result.error) {
-        opts.notify('error', result.error);
-        return;
-      }
-      if (!result.canceled) {
-        opts.notify('success', '设置成功并已导出！');
-      }
+      notifySaveImageResult({
+        result,
+        successMessage: '设置成功并已导出！',
+        notify: opts.notify,
+      });
     },
     onCancel: async () => {
       const result = await opts.saveImage(opts.dataUrl, opts.fileName);
-      if (result.error) {
-        opts.notify('error', result.error);
-        return;
-      }
-      if (!result.canceled) {
-        opts.notify('success', '导出成功！');
-      }
+      notifySaveImageResult({
+        result,
+        successMessage: '导出成功！',
+        notify: opts.notify,
+      });
     },
   });
 }

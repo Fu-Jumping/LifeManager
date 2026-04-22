@@ -1,7 +1,7 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { Layout, Spin, App, Typography, Button, Space, Modal, List, Tag } from 'antd';
-import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined } from '@ant-design/icons';
+import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined, RobotOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
@@ -12,9 +12,15 @@ import { saveTask, setTaskCompleted } from '../../commands/tasks';
 import { isProjectTask } from '../../services/projectRules';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
 import WeekView from './components/WeekView';
-import { getSemesterWeek } from './utils';
+import { getSemesterWeek, getWeekRange } from './utils';
 import CustomLoading from '../../components/CustomLoading';
 import { formatMonthDay, formatMonthTitle } from '../../utils/dateFormatting';
+import {
+    buildAIAssistantLaunchRequest,
+    getAIAssistantEntrySourceUi,
+} from '../../shared/ai/entrySourceUi';
+import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
+import type { AIAssistantLaunchRequest } from '../../types/ai';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -31,7 +37,12 @@ const CourseDetailModal = lazy(() => import('./components/CourseDetailModal'));
 const WeeklyReviewModal = lazy(() => import('./components/WeeklyReviewModal'));
 const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'));
 
-const CalendarPage: React.FC = () => {
+interface CalendarPageProps {
+  onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+}
+
+const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
+  const calendarSourceUi = getAIAssistantEntrySourceUi('calendar');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
   const [currentDate, setCurrentDate] = useState(dayjs());
@@ -153,11 +164,94 @@ const CalendarPage: React.FC = () => {
     }
 
     const weekStartDay = data.settings?.schedule.startOfWeek ?? 1;
-    const startOfWeek = weekStartDay === 1 ? currentDate.startOf('isoWeek') : currentDate.startOf('week');
-    const endOfWeek = weekStartDay === 1 ? currentDate.endOf('isoWeek') : currentDate.endOf('week');
+    const { start: startOfWeek, end: endOfWeek } = getWeekRange(currentDate, weekStartDay);
     
     const currentSemester = data.semesters.find(s => s.isCurrent) || data.semesters[0];
     const currentWeekNum = getSemesterWeek(startOfWeek, currentSemester);
+    const startOfWeekStr = startOfWeek.format('YYYY-MM-DD');
+    const endOfWeekStr = endOfWeek.format('YYYY-MM-DD');
+    const currentWeekCourseCount = data.courses.filter((course) =>
+        !course.deletedAt && (!currentSemester || course.semesterId === currentSemester.id)).length;
+    const currentWeekTaskCount = data.tasks.filter((task) => {
+        if (task.deletedAt) {
+            return false;
+        }
+
+        const taskDate = task.planDate ?? task.startDate;
+        return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
+    }).length;
+    const hasWeeklyReview = data.weeklyReviews.some((review) =>
+        !review.deletedAt
+        && review.startDate === startOfWeekStr
+        && review.endDate === endOfWeekStr);
+    const currentWeekCourseNames = data.courses
+        .filter((course) => !course.deletedAt && (!currentSemester || course.semesterId === currentSemester.id))
+        .slice(0, 5)
+        .map((course) => course.name);
+    const currentWeekTaskTitles = data.tasks
+        .filter((task) => {
+            if (task.deletedAt) {
+                return false;
+            }
+
+            const taskDate = task.planDate ?? task.startDate;
+            return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
+        })
+        .slice(0, 5)
+        .map((task) => task.title);
+    const calendarBaseContextSummary = buildCalendarAIContextSummary({
+        weekStart: startOfWeekStr,
+        weekEnd: endOfWeekStr,
+        semesterName: currentSemester?.name,
+        currentWeekNumber: currentWeekNum,
+        weeklyCourseCount: currentWeekCourseCount,
+        weeklyTaskCount: currentWeekTaskCount,
+        hasWeeklyReview,
+    });
+    const handleOpenCalendarAI = (
+        mode: 'weekly' | 'coach' = 'weekly',
+    ) => {
+        const suggestedInput = mode === 'coach'
+            ? [
+                currentWeekCourseNames.length > 0
+                    ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
+                    : '本周课程还没整理完整，请按现有周历信息帮我给出学习推进建议。',
+                currentWeekTaskTitles.length > 0
+                    ? `本周相关任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
+                    : null,
+                '请围绕这周课程、学习任务和周回顾线索，给我一个下周学习推进顺序，并补充需要提前准备的任务候选。',
+            ].filter(Boolean).join('\n\n')
+            : [
+                currentWeekCourseNames.length > 0
+                    ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
+                    : null,
+                currentWeekTaskTitles.length > 0
+                    ? `本周任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
+                    : null,
+                '请围绕这周安排、课程变化和下周计划，帮我整理成本周回顾补充、任务候选和下周行动重点。',
+            ].filter(Boolean).join('\n\n');
+        const contextSummary = mode === 'coach'
+            ? [
+                calendarBaseContextSummary,
+                currentWeekCourseNames.length > 0
+                    ? `课程重点：${currentWeekCourseNames.join(' / ')}`
+                    : '课程重点为空',
+                '当前入口：学业陪跑',
+            ].join('；')
+            : [
+                calendarBaseContextSummary,
+                currentWeekTaskTitles.length > 0
+                    ? `本周任务重点：${currentWeekTaskTitles.join(' / ')}`
+                    : '本周任务重点为空',
+                '当前入口：本周整理',
+            ].join('；');
+
+        onOpenAIAssistant?.(buildAIAssistantLaunchRequest('calendar', {
+            initialIntent: mode === 'coach' ? 'coach' : undefined,
+            suggestedInput,
+            contextSummary,
+        }));
+    };
 
     return (
         <Layout style={{ height: '100%', background: 'transparent', borderRadius: 16, overflow: 'hidden' }}>
@@ -215,36 +309,16 @@ const CalendarPage: React.FC = () => {
                 </Button>
                 <Button 
                     onClick={() => {
-                        // Intelligent Weekly Review Logic
-                        // If today is the start of the week, default to reviewing Last Week
                         if (!data) {
                             setIsWeeklyReviewModalVisible(true);
                             return;
                         }
-                        const startOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
-                        const isFirstDayOfWeek = currentDate.day() === startOfWeek;
-                        const isViewingCurrentWeek = currentDate.isSame(dayjs(), 'week') || 
-                            (currentDate.isAfter(dayjs().startOf('week')) && currentDate.isBefore(dayjs().endOf('week')));
-                        
-                        // Wait, currentDate is the VIEW date.
-                        // If I am viewing This Week (which is just starting), and I click Review.
-                        // It makes sense to review Last Week.
-                        // But WeeklyReviewModal takes props? No, it takes state in this component?
-                        // Let's check how WeeklyReviewModal is rendered.
-                        // It uses `currentDate` state of this component to determine the week.
-                        // If I want to review Last Week, I need to pass Last Week's date to it.
-                        // But I don't want to change the Calendar View (currentDate).
-                        // So I need a separate state for WeeklyReviewModal's target date.
-                        
-                        // Since I can't easily change the modal's props without state, 
-                        // and currently it likely uses `currentDate`.
-                        // I will add a new state `weeklyReviewDate` initialized to `currentDate`.
-                        
-                        // Actually, let's look at how it's rendered below.
-                        // <WeeklyReviewModal ... startDate={currentDate.startOf('week')} ... />
-                        // Yes. So I need to introduce a state.
-                        
-                        const targetDate = (isFirstDayOfWeek && dayjs().isSame(currentDate, 'week')) 
+                        const configuredStartOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
+                        const currentWeekRange = getWeekRange(dayjs(), configuredStartOfWeek);
+                        const viewedWeekRange = getWeekRange(currentDate, configuredStartOfWeek);
+                        const isFirstDayOfWeek = currentDate.day() === configuredStartOfWeek;
+                        const isViewingCurrentWeek = viewedWeekRange.start.isSame(currentWeekRange.start, 'day');
+                        const targetDate = (isFirstDayOfWeek && isViewingCurrentWeek)
                             ? currentDate.subtract(1, 'week') 
                             : currentDate;
                             
@@ -253,6 +327,20 @@ const CalendarPage: React.FC = () => {
                     }}
                 >
                     本周总结
+                </Button>
+                <Button
+                    icon={<RobotOutlined />}
+                    onClick={() => handleOpenCalendarAI('weekly')}
+                    data-testid="calendar-ai-entry"
+                >
+                    AI 整理本周
+                </Button>
+                <Button
+                    icon={<RobotOutlined />}
+                    onClick={() => handleOpenCalendarAI('coach')}
+                    data-testid="calendar-ai-coach-entry"
+                >
+                    AI 学业陪跑
                 </Button>
                 <Button
                     icon={<SettingOutlined />}
@@ -478,8 +566,9 @@ const CalendarPage: React.FC = () => {
                 <WeeklyReviewModal
                     visible={isWeeklyReviewModalVisible}
                     onCancel={() => setIsWeeklyReviewModalVisible(false)}
-                    startDate={weeklyReviewDate.startOf('week')}
-                    endDate={weeklyReviewDate.endOf('week')}
+                    startDate={getWeekRange(weeklyReviewDate, weekStartDay).start}
+                    endDate={getWeekRange(weeklyReviewDate, weekStartDay).end}
+                    onOpenAIAssistant={onOpenAIAssistant}
                 />
             ) : null}
         </Suspense>

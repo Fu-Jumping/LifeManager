@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import type { Task, ProgressRecord, ProgressUnitType } from '../../../../types';
 import { getProjectTasksForStats } from '../../../../services/projectCollections';
 import { getProjectKind, getProjectStatus, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../../services/projectRules';
+import { resolveTaskProgressMetrics } from '../../../../services/taskProgressMetrics';
 import { buildProjectProgressSeries } from '../../progressChart';
 import { ClockCircleOutlined, CalendarOutlined, AppstoreOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import GitHubHeatmap from '../../../../components/Heatmap/GitHubHeatmap';
@@ -19,7 +20,6 @@ const TaskEditModal = lazy(() => import('../../../../components/TaskEditModal'))
 const { Title, Text } = Typography;
 const { Option } = Select;
 const dialogFallback = null;
-
 interface ProgressStatisticsProps {
   tasks: Task[];
   records: ProgressRecord[];
@@ -62,6 +62,11 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
     if (selectedTaskId === 'all') return null;
     return tasks.find(t => t.id === selectedTaskId) || null;
   }, [selectedTaskId, tasks]);
+  const currentStatsDate = dateRange[1].format('YYYY-MM-DD');
+  const currentTaskProgress = useMemo(
+    () => currentTask ? resolveTaskProgressMetrics(currentTask, currentStatsDate) : null,
+    [currentStatsDate, currentTask],
+  );
 
   // Filter Records
   const filteredRecords = useMemo(() => {
@@ -83,27 +88,34 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
     if (currentTask) {
         // If specific task is selected
         const taskRecords = filteredRecords; // Already filtered by taskId
+        const isDayProgress = currentTaskProgress?.isDayProgress ?? false;
+        const isTimeType = currentTaskProgress?.isTime ?? false;
         
         // Count: 
         // If task is 'count' type, sum deltas.
         // If task is 'time'/'day' type, count number of records (sessions/frequency).
-        const isCountType = currentTask.progressConfig?.type === 'count' || (!currentTask.progressConfig?.type && currentTask.progressConfig?.unit !== '天');
+        const isCountType = !isTimeType && !isDayProgress;
         
         if (isCountType) {
-            totalCount = taskRecords.reduce((sum, r) => sum + (r.unitType === 'count' ? r.delta : 0), 0);
+            totalCount = currentTaskProgress?.currentBase || 0;
         } else {
             // For time/day tasks, show frequency as "Count"
             totalCount = taskRecords.length;
         }
 
         // Minutes:
-        // Only if task is 'time' type (or has minutes records)
-        totalMinutes = taskRecords.reduce((sum, r) => sum + (r.unitType === 'minute' ? r.delta : 0), 0);
+        // Show the current task total for time-based projects.
+        totalMinutes = isTimeType && !isDayProgress
+          ? currentTaskProgress?.currentBase || 0
+          : taskRecords.reduce((sum, r) => sum + (r.unitType === 'minute' ? r.delta : 0), 0);
 
         // Days:
-        // Count unique dates
-        const uniqueDates = new Set(taskRecords.map(r => r.date));
-        totalDays = uniqueDates.size;
+        if (isDayProgress) {
+          totalDays = currentTaskProgress?.currentBase || 0;
+        } else {
+          const uniqueDates = new Set(taskRecords.map(r => r.date));
+          totalDays = uniqueDates.size;
+        }
 
     } else {
         // Global Aggregate (as before)
@@ -117,7 +129,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
     }
 
     return { totalCount, totalMinutes, totalDays };
-  }, [filteredRecords, dateRange, currentTask]);
+  }, [filteredRecords, currentTask, currentTaskProgress, dateRange]);
 
   // Heatmap Data (Dynamic Range based on heatmapEndDate)
   const heatmapRange = useMemo(() => {
@@ -406,13 +418,10 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
         <Row gutter={[16, 16]}>
           {filteredTasks.map(task => {
             const taskSparkline = getTaskSparkline(task.id);
-            const total = task.progressConfig?.total || 0;
-            const unit = task.progressConfig?.unit || '次';
-            const taskTotal = records
-                .filter(r => r.taskId === task.id && !r.deletedAt)
-                .reduce((acc, cur) => acc + cur.delta, 0);
-            
-            const percent = total > 0 ? Math.min(100, Math.round((taskTotal / total) * 100)) : 0;
+            const progress = resolveTaskProgressMetrics(task, dateRange[1].format('YYYY-MM-DD'));
+            if (!progress) {
+              return null;
+            }
             const currentProjectStatus = getProjectStatus(task, dateRange[1].format('YYYY-MM-DD'));
 
             return (
@@ -462,13 +471,13 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                       type="secondary"
                       style={{ fontSize: 12, whiteSpace: 'nowrap', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
                     >
-                      {taskTotal} {unit}
+                      {progress.currentDisplay} {progress.unit}
                     </Text>
                   </div>
                   
                   {/* Progress Bar */}
                   <div style={{ height: 4, background: 'var(--color-bg-layout)', borderRadius: 2, marginBottom: 12, overflow: 'hidden' }}>
-                    <div style={{ width: `${percent}%`, background: task.color || 'var(--color-primary)', height: '100%' }} />
+                    <div style={{ width: `${progress.percent}%`, background: task.color || 'var(--color-primary)', height: '100%' }} />
                   </div>
 
                   {/* Sparkline */}

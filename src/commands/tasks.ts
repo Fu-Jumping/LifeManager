@@ -17,6 +17,14 @@ export interface SaveTasksResult {
   savedTasks: Task[];
 }
 
+export interface UpdateTaskFieldsPatch {
+  title?: string;
+  description?: string;
+  planDate?: string;
+  estimatedTime?: number;
+  scene?: Task['scene'];
+}
+
 export interface SoftDeleteTaskResult extends SetTaskCompletedResult {
   tasks?: Task[];
 }
@@ -37,6 +45,11 @@ export interface TaskCommands {
   uncompleteTask: (taskId: string, nowIso?: string) => Promise<SetTaskCompletedResult>;
   saveTask: (task: Task, nowIso?: string) => Promise<SaveTaskResult>;
   saveTasks: (tasks: Task[], nowIso?: string) => Promise<SaveTasksResult>;
+  updateTaskFields: (
+    taskId: string,
+    patch: UpdateTaskFieldsPatch,
+    nowIso?: string,
+  ) => Promise<UpdateTaskResult>;
   softDeleteTask: (taskId: string, nowIso?: string) => Promise<SoftDeleteTaskResult>;
   setTaskPlanDate: (taskId: string, planDate?: string, nowIso?: string) => Promise<UpdateTaskResult>;
   restoreDeletedTask: (taskId: string, nowIso?: string) => Promise<UpdateTaskResult>;
@@ -158,6 +171,60 @@ export const createTaskCommands = (
     return {
       tasks: nextTasks,
       savedTasks,
+    };
+  };
+
+  const updateTaskFields = async (
+    taskId: string,
+    patch: UpdateTaskFieldsPatch,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => {
+    const existingTask = await taskRepo.findById(taskId);
+
+    if (!existingTask || existingTask.deletedAt) {
+      return {
+        changed: false,
+        task: undefined,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const nextPlanDate = patch.planDate ?? existingTask.planDate;
+    const nextTask: Task = {
+      ...existingTask,
+      title: patch.title ?? existingTask.title,
+      description: patch.description ?? existingTask.description,
+      planDate: nextPlanDate,
+      estimatedTime: patch.estimatedTime ?? existingTask.estimatedTime,
+      scene: patch.scene ?? existingTask.scene,
+      ...(patch.planDate !== undefined && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
+        ? { startDate: patch.planDate }
+        : {}),
+    };
+
+    const changed = (
+      nextTask.title !== existingTask.title
+      || nextTask.description !== existingTask.description
+      || nextTask.planDate !== existingTask.planDate
+      || nextTask.estimatedTime !== existingTask.estimatedTime
+      || nextTask.scene !== existingTask.scene
+      || nextTask.startDate !== existingTask.startDate
+    );
+
+    if (!changed) {
+      return {
+        changed: false,
+        task: existingTask,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const result = await saveTask(nextTask, nowIso);
+
+    return {
+      changed: true,
+      task: result.task,
+      tasks: result.tasks,
     };
   };
 
@@ -316,6 +383,7 @@ export const createTaskCommands = (
     uncompleteTask: (taskId, nowIso) => setTaskCompleted(taskId, false, nowIso),
     saveTask,
     saveTasks,
+    updateTaskFields,
     softDeleteTask,
     setTaskPlanDate,
     restoreDeletedTask,
@@ -331,6 +399,7 @@ export const completeTask = defaultTaskCommands.completeTask;
 export const uncompleteTask = defaultTaskCommands.uncompleteTask;
 export const saveTask = defaultTaskCommands.saveTask;
 export const saveTasks = defaultTaskCommands.saveTasks;
+export const updateTaskFields = defaultTaskCommands.updateTaskFields;
 export const softDeleteTask = defaultTaskCommands.softDeleteTask;
 export const setTaskPlanDate = defaultTaskCommands.setTaskPlanDate;
 export const restoreDeletedTask = defaultTaskCommands.restoreDeletedTask;

@@ -14,6 +14,13 @@ enum SyncDomain {
   HABIT_RECORDS @map("habitRecords")
   FOCUS_LOGS    @map("focusLogs")
   USER_SETTINGS @map("userSettings")
+  SLEEP_RECORDS @map("sleepRecords")
+  DIET_RECORDS  @map("dietRecords")
+  WATER_RECORDS @map("waterRecords")
+  COURSES       @map("courses")
+  COURSE_EXCEPTIONS @map("courseExceptions")
+  SEMESTERS     @map("semesters")
+  WEEKLY_REVIEWS @map("weeklyReviews")
 }
 
 enum SyncRecordOperation {

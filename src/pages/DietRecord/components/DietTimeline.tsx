@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Tag, Typography, Empty, Tooltip, Modal, App, Space, theme, Image } from 'antd';
 import { DeleteOutlined, EditOutlined, PayCircleOutlined } from '@ant-design/icons';
-import { getDB, updateDB, DB_UPDATED_EVENT } from '../../../services/db';
+import { softDeleteDietRecord } from '../../../commands/wellness';
+import { getDB, DB_UPDATED_EVENT } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType, DietFeeling } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
@@ -52,7 +53,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
     try {
       const db = await getDB();
       const dayRecords = (db.dietRecords || [])
-        .filter(r => r.date === date)
+        .filter(r => r.date === date && !r.deletedAt)
         .sort((a, b) => a.time.localeCompare(b.time));
       setRecords(dayRecords);
     } catch (error) {
@@ -83,9 +84,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
       cancelText: '取消',
       onOk: async () => {
         try {
-          const db = await getDB();
-          const newRecords = db.dietRecords.filter(r => r.id !== id);
-          await updateDB('dietRecords', newRecords);
+          await softDeleteDietRecord(id);
           message.success('已删除');
         } catch (error) {
           message.error('删除失败');
@@ -317,7 +316,14 @@ const DietTimeline: React.FC<DietTimelineProps> = ({ date }) => {
                       />
                     </Tooltip>
                     <Tooltip title="删除">
-                      <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => handleDelete(record.id)} />
+                      <Button
+                        data-testid={`diet-timeline-delete-${record.id}`}
+                        size="small"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => handleDelete(record.id)}
+                      />
                     </Tooltip>
                   </div>
                 </div>

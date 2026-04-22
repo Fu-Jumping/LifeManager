@@ -82,6 +82,18 @@ const createJournalEnvelope = (idempotencyKey?: string) => ({
     'device-1:journals:2026-03-23:2026-03-23T12:31:00.000Z:upsert',
 });
 
+const createWeeklyReviewDeleteEnvelope = (idempotencyKey?: string) => ({
+  domain: 'weeklyReviews',
+  recordId: 'review-1',
+  operation: 'delete',
+  payload: null,
+  updatedAt: '2026-03-23T12:32:00.000Z',
+  deviceId: 'device-1',
+  idempotencyKey:
+    idempotencyKey ??
+    'device-1:weeklyReviews:review-1:2026-03-23T12:32:00.000Z:delete',
+});
+
 const readServerTime = (body: unknown): string => {
   if (
     typeof body !== 'object' ||
@@ -355,6 +367,53 @@ describe('sync push (e2e)', () => {
     expect(persistedSyncRecords[0]?.idempotencyKey).toBe(
       duplicateIdempotencyKey,
     );
+    expect(deviceUpdates).toHaveLength(2);
+  });
+
+  it('accepts expanded-domain tombstones and keeps idempotent replay semantics', async () => {
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const tombstoneIdempotencyKey =
+      'device-1:weeklyReviews:review-1:2026-03-23T12:32:00.000Z:delete';
+    const requestBody = {
+      records: [createWeeklyReviewDeleteEnvelope(tombstoneIdempotencyKey)],
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/sync/push')
+      .set('authorization', `Bearer ${token}`)
+      .send(requestBody)
+      .expect(201)
+      .expect((response: Response) => {
+        expect(response.body).toMatchObject({
+          acceptedCount: 1,
+        });
+        expect(
+          new Date(readServerTime(response.body as unknown)).toISOString(),
+        ).toBe(readServerTime(response.body as unknown));
+      });
+
+    await request(app.getHttpServer())
+      .post('/api/sync/push')
+      .set('authorization', `Bearer ${token}`)
+      .send(requestBody)
+      .expect(201)
+      .expect((response: Response) => {
+        expect(response.body).toMatchObject({
+          acceptedCount: 0,
+        });
+      });
+
+    expect(persistedSyncRecords).toHaveLength(1);
+    expect(persistedSyncRecords[0]).toMatchObject({
+      domain: 'WEEKLY_REVIEWS',
+      recordId: 'review-1',
+      operation: 'DELETE',
+      deletedAt: new Date('2026-03-23T12:32:00.000Z'),
+      idempotencyKey: tombstoneIdempotencyKey,
+    });
     expect(deviceUpdates).toHaveLength(2);
   });
 

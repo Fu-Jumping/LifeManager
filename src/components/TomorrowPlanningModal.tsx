@@ -66,10 +66,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
       if (task.planDate === tomorrow) {
         tomorrowList.push(task);
       } else {
-        const today = dayjs().format('YYYY-MM-DD');
-        if (task.planDate !== today) {
-            pool.push(task);
-        }
+        pool.push(task);
       }
     });
     
@@ -136,7 +133,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             status: values.status,
             scene: values.scene,
             quadrant: values.quadrant,
-            isDailyPlan: false,
+            isDailyPlan: true,
             // planDate: tomorrow, // Handled by dateConfig
             startTime,
             endTime,
@@ -262,7 +259,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--color-border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontWeight: 600, color: 'var(--color-primary)' }}>明日计划 ({tomorrowTasks.length})</span>
                         {!showTaskPool && (
-                            <Button icon={<UnorderedListOutlined />} onClick={() => setShowTaskPool(true)}>
+                            <Button data-testid="tomorrow-plan-open-pool" icon={<UnorderedListOutlined />} onClick={() => setShowTaskPool(true)}>
                                 打开任务池
                             </Button>
                         )}

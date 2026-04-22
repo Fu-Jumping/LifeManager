@@ -31,10 +31,19 @@ describe('sync pull (e2e)', () => {
   };
 
   type MockSyncRecord = {
-    domain: 'tasks' | 'habits';
+    domain:
+      | 'tasks'
+      | 'habits'
+      | 'sleepRecords'
+      | 'dietRecords'
+      | 'waterRecords'
+      | 'courses'
+      | 'courseExceptions'
+      | 'semesters'
+      | 'weeklyReviews';
     recordId: string;
-    operation: 'upsert';
-    payload: { title: string };
+    operation: 'upsert' | 'delete';
+    payload: { title: string } | { id: string } | null;
     updatedAt: Date;
     deletedAt: null;
     deviceId: string;
@@ -699,6 +708,87 @@ describe('sync pull (e2e)', () => {
             lastSeenId: 'shared-id',
             lastSeenIdempotencyKey:
               'device-remote:tasks:shared-id:2026-03-23T12:30:00.000Z:upsert:a',
+          },
+        });
+      });
+  });
+
+  it('returns expanded-domain envelopes including tombstones', async () => {
+    prismaHandlers.syncRecordFindMany = (
+      args: SyncRecordFindManyArgs,
+    ): MockSyncRecord[] =>
+      paginateSyncRecords(
+        [
+          {
+            domain: 'sleepRecords',
+            recordId: 'sleep-1',
+            operation: 'upsert',
+            payload: { id: 'sleep-1' },
+            updatedAt: new Date('2026-03-23T12:40:00.000Z'),
+            deletedAt: null,
+            deviceId: 'device-remote',
+            idempotencyKey:
+              'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+          },
+          {
+            domain: 'weeklyReviews',
+            recordId: 'review-1',
+            operation: 'delete',
+            payload: null,
+            updatedAt: new Date('2026-03-23T12:45:00.000Z'),
+            deletedAt: new Date('2026-03-23T12:45:00.000Z'),
+            deviceId: 'device-remote',
+            idempotencyKey:
+              'device-remote:weeklyReviews:review-1:2026-03-23T12:45:00.000Z:delete',
+          },
+        ],
+        args,
+      );
+
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    await request(app.getHttpServer())
+      .post('/api/sync/pull')
+      .set('authorization', `Bearer ${token}`)
+      .set('x-device-id', 'device-1')
+      .send({
+        cursor: null,
+        limit: 50,
+      })
+      .expect(200)
+      .expect((response: Response) => {
+        expect(response.body).toMatchObject({
+          records: [
+            {
+              domain: 'sleepRecords',
+              recordId: 'sleep-1',
+              operation: 'upsert',
+              payload: { id: 'sleep-1' },
+              updatedAt: '2026-03-23T12:40:00.000Z',
+              deletedAt: null,
+              deviceId: 'device-remote',
+              idempotencyKey:
+                'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+            },
+            {
+              domain: 'weeklyReviews',
+              recordId: 'review-1',
+              operation: 'delete',
+              payload: null,
+              updatedAt: '2026-03-23T12:45:00.000Z',
+              deletedAt: '2026-03-23T12:45:00.000Z',
+              deviceId: 'device-remote',
+              idempotencyKey:
+                'device-remote:weeklyReviews:review-1:2026-03-23T12:45:00.000Z:delete',
+            },
+          ],
+          nextCursor: {
+            updatedAfter: '2026-03-23T12:45:00.000Z',
+            lastSeenId: 'review-1',
+            lastSeenIdempotencyKey:
+              'device-remote:weeklyReviews:review-1:2026-03-23T12:45:00.000Z:delete',
           },
         });
       });

@@ -7,6 +7,14 @@ export const DEFAULT_END_HOUR = 23;
 export const HOUR_HEIGHT = 60;
 export const TIME_COLUMN_WIDTH = 60;
 
+export const getWeekRange = (
+    date: dayjs.Dayjs,
+    startOfWeek: 0 | 1 = 1,
+): { start: dayjs.Dayjs; end: dayjs.Dayjs } => ({
+    start: startOfWeek === 1 ? date.startOf('isoWeek') : date.startOf('week'),
+    end: startOfWeek === 1 ? date.endOf('isoWeek') : date.endOf('week'),
+});
+
 export const timeToPixels = (time: string, startHour: number = DEFAULT_START_HOUR): number => {
     const [h, m] = time.split(':').map(Number);
     if (h < startHour) return -1; // Indicates before start time

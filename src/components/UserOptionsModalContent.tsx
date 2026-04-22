@@ -26,18 +26,31 @@ import {
     HeartOutlined,
     BgColorsOutlined,
     CloudSyncOutlined,
+    AppstoreOutlined,
+    RobotOutlined,
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
 import { saveSettings } from '../commands/settings';
 import type { DBData, AppSettings } from '../types';
+import type { AuthSessionInput } from '../types/auth';
+import type {
+    AIConnectionValidationResult,
+    AISecretStatus,
+} from '../shared/ai/providerTypes';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import { syncManager } from '../services/syncManager';
 import { compareSyncCursorPosition } from '../types/sync';
 import { DEFAULT_AVATAR } from '../constants/assets';
 import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
+import { authSessionStore } from '../services/authSessionStore';
+import {
+    aiConnectionValidationService,
+    doesAIValidationMatchConfig,
+} from '../services/aiConnectionValidation';
+import { aiSecretStore } from '../services/aiSecretStore';
 import {
     deviceDiagnosticsService,
     type RegisteredDeviceDiagnostics,
@@ -52,6 +65,8 @@ const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'))
 const UserOptionsCompanionTab = lazy(() => import('./settings/UserOptionsCompanionTab'));
 const UserOptionsFocusTab = lazy(() => import('./settings/UserOptionsFocusTab'));
 const UserOptionsNotificationsTab = lazy(() => import('./settings/UserOptionsNotificationsTab'));
+const UserOptionsDailySummaryTab = lazy(() => import('./settings/UserOptionsDailySummaryTab'));
+const UserOptionsAiTab = lazy(() => import('./settings/UserOptionsAiTab'));
 
 interface UserOptionsModalProps {
     visible: boolean;
@@ -188,6 +203,91 @@ const getDevicesWithStaleHeartbeat = (
         && latestHeartbeat - dayjs(device.lastSeenAt as string).valueOf() >= staleThresholdMs);
 };
 
+const parseRequiredStringField = (
+    value: unknown,
+    fieldName: string,
+): string => {
+    if (typeof value !== 'string' || !value.trim()) {
+        throw new Error(`${fieldName} 必须是非空字符串`);
+    }
+
+    return value.trim();
+};
+
+const parseOptionalStringField = (
+    value: unknown,
+    fieldName: string,
+): string | null | undefined => {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (value === null) {
+        return null;
+    }
+
+    if (typeof value !== 'string') {
+        throw new Error(`${fieldName} 必须是字符串或 null`);
+    }
+
+    const normalized = value.trim();
+    return normalized ? normalized : null;
+};
+
+const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
+    if (!rawValue.trim()) {
+        throw new Error('请先填写登录态 JSON');
+    }
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(rawValue);
+    } catch {
+        throw new Error('登录态 JSON 解析失败，请检查格式');
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('登录态 JSON 必须是对象');
+    }
+
+    const input = parsed as Record<string, unknown>;
+    const scopeInput = input.scope;
+    let scope: string[] | undefined;
+
+    if (scopeInput !== undefined) {
+        if (!Array.isArray(scopeInput) || scopeInput.some((item) => typeof item !== 'string')) {
+            throw new Error('scope 必须是字符串数组');
+        }
+
+        scope = scopeInput
+            .map((item) => item.trim())
+            .filter(Boolean);
+    }
+
+    const refreshToken = parseOptionalStringField(input.refreshToken, 'refreshToken');
+    const expiresAt = parseOptionalStringField(input.expiresAt, 'expiresAt');
+    const tokenType = parseOptionalStringField(input.tokenType, 'tokenType');
+    const result: AuthSessionInput = {
+        userId: parseRequiredStringField(input.userId, 'userId'),
+        accessToken: parseRequiredStringField(input.accessToken, 'accessToken'),
+    };
+
+    if (refreshToken !== undefined) {
+        result.refreshToken = refreshToken;
+    }
+    if (expiresAt !== undefined) {
+        result.expiresAt = expiresAt;
+    }
+    if (tokenType !== undefined) {
+        result.tokenType = tokenType;
+    }
+    if (scope !== undefined) {
+        result.scope = scope;
+    }
+
+    return result;
+};
+
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
     const [activeTab, setActiveTab] = useState(initialTab);
@@ -204,12 +304,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [deviceDiagnosticsReloadToken, setDeviceDiagnosticsReloadToken] = useState(0);
     const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
     const [syncing, setSyncing] = useState(false);
+    const [authActionLoading, setAuthActionLoading] = useState(false);
+    const [authSessionDraft, setAuthSessionDraft] = useState('');
+    const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
+    const [aiSecretLoading, setAiSecretLoading] = useState(false);
+    const [aiKeyDraft, setAiKeyDraft] = useState('');
+    const [aiValidationLoading, setAiValidationLoading] = useState(false);
+    const [aiValidationResult, setAiValidationResult] = useState<AIConnectionValidationResult | null>(null);
+    const watchedAiProviderPreset = Form.useWatch('aiProviderPreset', form);
+    const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
+    const watchedAiModel = Form.useWatch('aiModel', form);
 
     useEffect(() => {
         if (visible) {
             setActiveTab(initialTab);
             void fetchSettings();
             void fetchSyncShellState();
+            void fetchAISecretStatus();
             void (async () => {
                 try {
                     const v = await window.electronAPI?.getAppVersion?.();
@@ -228,6 +339,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setDeviceDiagnosticsLoading(false);
             setDeviceDiagnosticsReloadToken(0);
             setRemovingDeviceId(null);
+            setAuthActionLoading(false);
+            setAuthSessionDraft('');
+            setAiSecretStatus(null);
+            setAiSecretLoading(false);
+            setAiKeyDraft('');
+            setAiValidationLoading(false);
+            setAiValidationResult(null);
         }
     }, [visible, initialTab, form]);
 
@@ -285,14 +403,46 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         deviceDiagnosticsReloadToken,
     ]);
 
+    useEffect(() => {
+        if (!visible || !settings || !aiValidationResult) {
+            return;
+        }
+
+        if (doesAIValidationMatchConfig({
+            providerPreset: watchedAiProviderPreset,
+            baseUrl: watchedAiBaseUrl,
+            model: watchedAiModel,
+            secretVersion: aiSecretStatus?.secretVersion,
+        }, aiValidationResult)) {
+            return;
+        }
+
+        setAiValidationResult(null);
+        form.setFieldValue('aiLastValidatedAt', null);
+    }, [
+        aiValidationResult,
+        form,
+        settings,
+        visible,
+        watchedAiBaseUrl,
+        watchedAiModel,
+        watchedAiProviderPreset,
+        aiSecretStatus?.secretVersion,
+    ]);
+
     const fetchSettings = async () => {
         try {
             setLoading(true);
             const dbData = await getDB();
             if (dbData.settings) {
                 const currentSettings = normalizeSettings(dbData.settings).settings satisfies AppSettings;
+                const currentAiSettings = {
+                    ...DEFAULT_SETTINGS.ai,
+                    ...(currentSettings.ai ?? {}),
+                };
 
                 setSettings(currentSettings);
+                setAiValidationResult(currentAiSettings.lastValidation ?? null);
                 setAvatarUrl(currentSettings.general.avatar);
 
                 form.setFieldsValue({
@@ -321,10 +471,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     notifyDailySummaryTime: dayjs(currentSettings.notifications.dailySummary.time, 'HH:mm'),
                     notifyFocusReminder: currentSettings.notifications.focusReminder.enabled,
                     notifyFocusReminderInterval: currentSettings.notifications.focusReminder.interval,
+                    showDailySummarySleep: currentSettings.dailySummary.sections.sleep,
+                    showDailySummaryFocus: currentSettings.dailySummary.sections.focus,
+                    showDailySummaryDiet: currentSettings.dailySummary.sections.diet,
+                    showDailySummaryJournal: currentSettings.dailySummary.sections.journal,
+                    showDailySummaryTasks: currentSettings.dailySummary.sections.tasks,
+                    showDailySummaryProjectProgress: currentSettings.dailySummary.sections.projectProgress,
+                    showDailySummaryHabits: currentSettings.dailySummary.sections.habits,
+                    showDailySummaryTomorrowPlan: currentSettings.dailySummary.sections.tomorrowPlan,
                     showSplashScreen: currentSettings.interface.showSplashScreen,
                     buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
                     closeAction: currentSettings.interface.closeAction ?? 'ask',
                     syncServerBaseUrl: currentSettings.sync.serverBaseUrl,
+                    aiProviderPreset: currentAiSettings.providerPreset,
+                    aiBaseUrl: currentAiSettings.baseUrl,
+                    aiModel: currentAiSettings.model,
+                    aiEnableStreaming: currentAiSettings.enableStreaming,
+                    aiAllowWellnessWrites: currentAiSettings.allowWellnessWrites,
                 });
             }
         } catch (error) {
@@ -342,6 +505,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         } catch (error) {
             console.error('Failed to load sync shell state', error);
             setSyncShellState(null);
+        }
+    };
+
+    const fetchAISecretStatus = async () => {
+        if (!window.electronAPI?.aiSecretReadStatus) {
+            setAiSecretStatus(null);
+            return;
+        }
+
+        try {
+            setAiSecretLoading(true);
+            const nextStatus = await aiSecretStore.readStatus();
+            setAiSecretStatus(nextStatus);
+        } catch (error) {
+            console.error('Failed to load AI secret status', error);
+            setAiSecretStatus(null);
+        } finally {
+            setAiSecretLoading(false);
         }
     };
 
@@ -435,6 +616,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const buildSettingsFromValues = (values: Record<string, any>): AppSettings => {
         const base = settings ?? DEFAULT_SETTINGS;
+        const baseAi = {
+            ...DEFAULT_SETTINGS.ai,
+            ...(base.ai ?? {}),
+        };
+        const nextAiProviderPreset = values.aiProviderPreset ?? baseAi.providerPreset;
+        const nextAiBaseUrl = values.aiBaseUrl ?? baseAi.baseUrl;
+        const nextAiModel = values.aiModel ?? baseAi.model;
+        const nextAiValidation = aiValidationResult && doesAIValidationMatchConfig({
+            providerPreset: nextAiProviderPreset,
+            baseUrl: nextAiBaseUrl,
+            model: nextAiModel,
+            secretVersion: aiSecretStatus?.secretVersion,
+        }, aiValidationResult)
+            ? aiValidationResult
+            : null;
+        const hasExplicitExportPath = Object.prototype.hasOwnProperty.call(values, 'exportPath');
+        const exportPathValue = hasExplicitExportPath ? values.exportPath : base.general.exportPath;
         return {
             general: {
                 ...base.general,
@@ -442,7 +640,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 avatar: avatarUrl,
                 theme: values.theme ?? base.general.theme,
                 signature: values.signature ?? base.general.signature,
-                exportPath: normalizeExportDir(values.exportPath ?? base.general.exportPath),
+                exportPath: normalizeExportDir(exportPathValue),
             },
             companion: {
                 ...base.companion,
@@ -496,25 +694,57 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             diet: {
                 ...base.diet,
             },
+            dailySummary: {
+                ...base.dailySummary,
+                sections: {
+                    ...base.dailySummary.sections,
+                    sleep: values.showDailySummarySleep ?? base.dailySummary.sections.sleep,
+                    focus: values.showDailySummaryFocus ?? base.dailySummary.sections.focus,
+                    diet: values.showDailySummaryDiet ?? base.dailySummary.sections.diet,
+                    journal: values.showDailySummaryJournal ?? base.dailySummary.sections.journal,
+                    tasks: values.showDailySummaryTasks ?? base.dailySummary.sections.tasks,
+                    projectProgress: values.showDailySummaryProjectProgress ?? base.dailySummary.sections.projectProgress,
+                    habits: values.showDailySummaryHabits ?? base.dailySummary.sections.habits,
+                    tomorrowPlan: values.showDailySummaryTomorrowPlan ?? base.dailySummary.sections.tomorrowPlan,
+                },
+            },
             sync: {
                 ...base.sync,
                 serverBaseUrl: values.syncServerBaseUrl ?? base.sync.serverBaseUrl,
+            },
+            ai: {
+                ...baseAi,
+                providerPreset: nextAiProviderPreset,
+                baseUrl: nextAiBaseUrl,
+                model: nextAiModel,
+                enableStreaming: values.aiEnableStreaming ?? baseAi.enableStreaming,
+                allowWellnessWrites: values.aiAllowWellnessWrites ?? baseAi.allowWellnessWrites,
+                lastValidatedAt: nextAiValidation?.testedAt ?? null,
+                lastValidation: nextAiValidation,
             },
         };
     };
 
     const handleSave = async (): Promise<boolean> => {
         try {
-            const values = await form.validateFields();
+            await form.validateFields();
             if (!settings) {
                 message.warning('设置加载中，请稍后重试');
                 return false;
             }
 
+            const values = form.getFieldsValue(true);
             const newSettings = buildSettingsFromValues(values);
             const result = await saveSettings(newSettings);
             setSettings(result.settings);
+            form.setFieldValue('exportPath', normalizeExportDir(result.settings.general.exportPath));
             form.setFieldValue('syncServerBaseUrl', result.settings.sync.serverBaseUrl);
+            form.setFieldValue('aiProviderPreset', result.settings.ai.providerPreset);
+            form.setFieldValue('aiBaseUrl', result.settings.ai.baseUrl);
+            form.setFieldValue('aiModel', result.settings.ai.model);
+            form.setFieldValue('aiEnableStreaming', result.settings.ai.enableStreaming);
+            form.setFieldValue('aiAllowWellnessWrites', result.settings.ai.allowWellnessWrites);
+            setAiValidationResult(result.settings.ai.lastValidation ?? null);
             await fetchSyncShellState();
             message.success('设置已保存');
             onClose();
@@ -545,6 +775,123 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             },
             onCancel: () => onClose(),
         });
+    };
+
+    const handleSaveAiApiKey = () => {
+        if (aiSecretLoading) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setAiSecretLoading(true);
+                const nextStatus = await aiSecretStore.save(aiKeyDraft);
+                setAiSecretStatus(nextStatus);
+                setAiValidationResult(null);
+                form.setFieldValue('aiLastValidatedAt', null);
+                setAiKeyDraft('');
+                message.success('AI API Key 已保存到本机');
+            } catch (error) {
+                console.error('Failed to save AI API key', error);
+                message.error(
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : 'AI API Key 保存失败',
+                );
+            } finally {
+                setAiSecretLoading(false);
+            }
+        })();
+    };
+
+    const handleClearAiApiKey = () => {
+        if (aiSecretLoading || !aiSecretStatus?.hasKey) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setAiSecretLoading(true);
+                const nextStatus = await aiSecretStore.clear();
+                setAiSecretStatus(nextStatus);
+                setAiValidationResult(null);
+                form.setFieldValue('aiLastValidatedAt', null);
+                setAiKeyDraft('');
+                message.success('AI API Key 已从本机清除');
+            } catch (error) {
+                console.error('Failed to clear AI API key', error);
+                message.error(
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : 'AI API Key 清除失败',
+                );
+            } finally {
+                setAiSecretLoading(false);
+            }
+        })();
+    };
+
+    const handleValidateAiConnection = () => {
+        if (aiValidationLoading) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setAiValidationLoading(true);
+                const values = form.getFieldsValue(true);
+                const result = await aiConnectionValidationService.validateConnection({
+                    providerPreset: values.aiProviderPreset ?? DEFAULT_SETTINGS.ai.providerPreset,
+                    baseUrl: values.aiBaseUrl,
+                    model: values.aiModel,
+                });
+
+                setAiValidationResult(result);
+                if (result.ok) {
+                    message.success(result.message);
+                } else {
+                    message.warning(result.error?.message ?? result.message);
+                }
+            } catch (error) {
+                console.error('Failed to validate AI connection', error);
+                const fallbackResult: AIConnectionValidationResult = {
+                    ok: false,
+                    providerPreset: form.getFieldValue('aiProviderPreset') ?? DEFAULT_SETTINGS.ai.providerPreset,
+                    providerKind: 'openai-compatible',
+                    normalizedBaseUrl: typeof form.getFieldValue('aiBaseUrl') === 'string'
+                        ? form.getFieldValue('aiBaseUrl').trim().replace(/\/+$/, '')
+                        : '',
+                    normalizedModel: typeof form.getFieldValue('aiModel') === 'string'
+                        ? form.getFieldValue('aiModel').trim()
+                        : '',
+                    secretVersion: aiSecretStatus?.secretVersion ?? 0,
+                    surface: 'responses',
+                    readiness: 'red',
+                    capabilities: {
+                        structuredOutputs: false,
+                        toolCalling: false,
+                        streaming: false,
+                        multiTurn: false,
+                        chineseStable: false,
+                    },
+                    testedAt: new Date().toISOString(),
+                    latencyMs: 0,
+                    message: '连接失败',
+                    error: {
+                        code: 'unknown',
+                        retryable: false,
+                        message: error instanceof Error && error.message.trim()
+                            ? error.message
+                            : '连接测试失败',
+                    },
+                };
+
+                setAiValidationResult(fallbackResult);
+                message.error(fallbackResult.error?.message ?? fallbackResult.message);
+            } finally {
+                setAiValidationLoading(false);
+            }
+        })();
     };
 
     const handleAvatarUpload: UploadProps['beforeUpload'] = (file) => {
@@ -614,13 +961,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             content: (
                 <div>
                     <div>这会永久删除任务、习惯、专注记录、总结内容等本地数据。</div>
-                    <div style={{ marginTop: 8 }}>请输入 “DELETE” 以继续，设置会被保留。</div>
+                    <div style={{ marginTop: 8 }}>请输入“删除”以继续，设置会被保留。</div>
                     <Input
                         autoFocus
-                        placeholder="DELETE"
+                        placeholder="删除"
                         onChange={(e) => {
                             confirmText = e.target.value;
-                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== 'DELETE' } });
+                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
                         }}
                         style={{ marginTop: 12 }}
                     />
@@ -630,9 +977,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             okType: 'danger',
             cancelText: '取消',
             onOk: async () => {
-                if (confirmText.trim() !== 'DELETE') {
-                    message.error('请输入 “DELETE” 确认');
-                    throw new Error('DELETE confirmation required');
+                if (confirmText.trim() !== '删除') {
+                    message.error('请输入“删除”确认');
+                    throw new Error('删除确认必填');
                 }
                 await clearAllData({ keepSettings: true });
                 localStorage.removeItem('customBackgrounds');
@@ -697,6 +1044,57 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 message.error(errorMessage);
             } finally {
                 setSyncing(false);
+            }
+        })();
+    };
+
+    const handleImportAuthSession = () => {
+        if (authActionLoading) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setAuthActionLoading(true);
+                const authSessionInput = parseAuthSessionInput(authSessionDraft);
+                await authSessionStore.save(authSessionInput);
+                await fetchSyncShellState();
+                setAuthSessionDraft('');
+                message.success('登录态已导入');
+            } catch (error) {
+                console.error('Failed to import auth session', error);
+                message.error(
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : '登录态导入失败',
+                );
+            } finally {
+                setAuthActionLoading(false);
+            }
+        })();
+    };
+
+    const handleClearAuthSession = () => {
+        if (authActionLoading || syncShellState?.authPhase === 'empty') {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setAuthActionLoading(true);
+                await authSessionStore.clear();
+                await fetchSyncShellState();
+                setAuthSessionDraft('');
+                message.success('登录态已清除');
+            } catch (error) {
+                console.error('Failed to clear auth session', error);
+                message.error(
+                    error instanceof Error && error.message.trim()
+                        ? error.message
+                        : '登录态清除失败',
+                );
+            } finally {
+                setAuthActionLoading(false);
             }
         })();
     };
@@ -910,6 +1308,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
         },
         {
+            key: 'daily-summary',
+            label: (
+                <span>
+                    <AppstoreOutlined />
+                    每日总结
+                </span>
+            ),
+            children: activeTab === 'daily-summary' ? (
+                <div style={tabContentStyle}>
+                    <Suspense fallback={null}>
+                        <UserOptionsDailySummaryTab
+                            form={form}
+                            sectionTitleStyle={sectionTitleStyle}
+                        />
+                    </Suspense>
+                </div>
+            ) : null,
+        },
+        {
             key: 'focus',
             label: (
                 <span>
@@ -948,6 +1365,34 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ) : null,
         },
         {
+            key: 'ai',
+            label: (
+                <span>
+                    <RobotOutlined />
+                    AI 助手
+                </span>
+            ),
+            children: activeTab === 'ai' ? (
+                <div style={tabContentStyle}>
+                    <Suspense fallback={null}>
+                        <UserOptionsAiTab
+                            form={form}
+                            sectionTitleStyle={sectionTitleStyle}
+                            aiSecretStatus={aiSecretStatus}
+                            aiSecretLoading={aiSecretLoading}
+                            aiKeyDraft={aiKeyDraft}
+                            aiValidationLoading={aiValidationLoading}
+                            aiValidationResult={aiValidationResult}
+                            onAiKeyDraftChange={setAiKeyDraft}
+                            onSaveAiApiKey={handleSaveAiApiKey}
+                            onClearAiApiKey={handleClearAiApiKey}
+                            onValidateAiConnection={handleValidateAiConnection}
+                        />
+                    </Suspense>
+                </div>
+            ) : null,
+        },
+        {
             key: 'sync',
             label: (
                 <span>
@@ -961,6 +1406,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         form={form}
                         syncShellState={syncShellState}
                         syncing={syncing}
+                        authActionLoading={authActionLoading}
+                        authSessionDraft={authSessionDraft}
                         deviceDiagnosticsLoading={deviceDiagnosticsLoading}
                         deviceDiagnosticsError={deviceDiagnosticsError}
                         registeredDevices={registeredDevices}
@@ -979,6 +1426,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             void handleToggleSyncEnabled(checked);
                         }}
                         onManualSync={handleManualSync}
+                        onAuthSessionDraftChange={setAuthSessionDraft}
+                        onImportAuthSession={handleImportAuthSession}
+                        onClearAuthSession={handleClearAuthSession}
                         onRefreshDeviceDiagnostics={handleRefreshDeviceDiagnostics}
                         onResetCurrentDeviceRegistration={handleResetCurrentDeviceRegistration}
                         onRemoveDevice={handleRemoveDevice}
@@ -1039,6 +1489,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 <Button
                     key="save"
                     type="primary"
+                    aria-label="保存设置"
                     onClick={() => void handleSave()}
                     disabled={loading || !settings}
                 >

@@ -13,16 +13,17 @@ import dayjs from 'dayjs';
 import { PieChart, Pie, Cell, Tooltip, Legend, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
-import { fromMinutes } from '../utils/progressTime';
 import { useDailyQuote } from '../hooks/useAphorism';
 import LegendPieChart from './LegendPieChart';
-import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
+import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater, DailySummarySections } from '../types';
 import type { ThemeMode } from '../context/ThemeContext';
 import MarkdownEditor from './MarkdownEditor';
 import appIconUrl from '../assets/logo.ico';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
+import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 
 const { Title, Text } = Typography;
 
@@ -45,6 +46,7 @@ interface DailySummaryExportProps {
   sleep?: SleepRecord;
   dietRecords?: DietRecord[];
   waterRecord?: DailyWater;
+  sectionVisibility?: DailySummarySections;
 }
 
 // Color palettes for charts
@@ -63,10 +65,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   journal,
   tomorrowTasks,
   theme = 'emerald',
-  username = 'User',
+  username = '用户',
   sleep,
   dietRecords,
   waterRecord,
+  sectionVisibility,
 }) => {
   const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme); // Simplistic check, ideally pass isDarkMode
   const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
@@ -77,6 +80,18 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     () => habitRecords.filter((record) => !record.deletedAt),
     [habitRecords],
   );
+  const visibleSections = {
+    ...DEFAULT_DAILY_SUMMARY_SECTIONS,
+    ...sectionVisibility,
+  };
+  const hasLeftColumn = visibleSections.sleep || visibleSections.focus || visibleSections.habits;
+  const hasRightColumn =
+    visibleSections.diet ||
+    visibleSections.journal ||
+    visibleSections.tasks ||
+    visibleSections.tomorrowPlan ||
+    visibleSections.projectProgress;
+  const hasDualColumns = hasLeftColumn && hasRightColumn;
 
   // Process Focus Data for Timeline Chart
   const timelineData = React.useMemo(() => {
@@ -233,10 +248,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
       <Row gutter={24}>
         {/* Left Column: Focus & Habits */}
-        <Col span={10}>
+        {hasLeftColumn && <Col span={hasDualColumns ? 10 : 24} data-testid="daily-summary-export-column">
           
           {/* Sleep Section */}
-          <div style={cardStyle}>
+          {visibleSections.sleep && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <span style={{ fontSize: '16px' }}>😴</span>
               昨日睡眠
@@ -270,10 +285,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             ) : (
               <Text type="secondary" style={{ fontSize: '13px' }}>未记录</Text>
             )}
-          </div>
+          </div>}
 
           {/* Focus Distribution Chart */}
-          <div style={cardStyle}>
+          {visibleSections.focus && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
               专注分布
@@ -294,10 +309,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--color-text-tertiary)', padding: '30px 0' }}>暂无数据</div>
             )}
-          </div>
+          </div>}
 
           {/* Timeline Chart */}
-          <div style={cardStyle}>
+          {visibleSections.focus && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
               时段分布
@@ -352,10 +367,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 </LineChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </div>}
 
           {/* Focus Timeline (Simplified List) */}
-          <div style={cardStyle}>
+          {visibleSections.focus && <div style={cardStyle}>
              <div style={sectionHeaderStyle}>
               <ClockCircleOutlined style={{ color: 'var(--color-primary)' }} />
               专注记录
@@ -396,10 +411,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Habits */}
-          <div style={cardStyle}>
+          {visibleSections.habits && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <FireOutlined style={{ color: 'var(--color-primary)' }} />
               习惯打卡
@@ -451,14 +466,14 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               })}
               {habits.length === 0 && <Text type="secondary" style={{ fontSize: '13px' }}>暂无习惯</Text>}
             </div>
-          </div>
-        </Col>
+          </div>}
+        </Col>}
 
         {/* Right Column: Journal & Tasks */}
-        <Col span={14}>
+        {hasRightColumn && <Col span={hasDualColumns ? 14 : 24} data-testid="daily-summary-export-column">
           
           {/* Diet Section - Moved Here */}
-          <div style={cardStyle}>
+          {visibleSections.diet && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <CoffeeOutlined style={{ color: 'var(--color-primary)' }} />
               今日饮食
@@ -490,10 +505,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                     <Text type="secondary" style={{ fontSize: '13px' }}>今日无饮食记录</Text>
                 )}
             </div>
-          </div>
+          </div>}
 
           {/* Journal */}
-          <div style={cardStyle}>
+          {visibleSections.journal && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <SmileOutlined style={{ color: 'var(--color-primary)' }} />
               今日记录
@@ -522,10 +537,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Completed Tasks */}
-          <div style={cardStyle}>
+          {visibleSections.tasks && <div style={cardStyle}>
              <div style={sectionHeaderStyle}>
               <CheckCircleOutlined style={{ color: 'var(--color-primary)' }} />
               完成任务
@@ -548,10 +563,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 <Text type="secondary" style={{ fontSize: '13px' }}>今日无完成任务</Text>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Tomorrow's Plan */}
-          <div style={cardStyle}>
+          {visibleSections.tomorrowPlan && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <CalendarOutlined style={{ color: 'var(--color-primary)' }} />
               明日计划
@@ -572,81 +587,77 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                  <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无计划</Text>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Project Progress Tasks */}
-          {progressTasks.length > 0 && (
+          {visibleSections.projectProgress && (
             <div style={cardStyle}>
                <div style={sectionHeaderStyle}>
                 <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
                 项目进度
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {progressTasks.map(task => {
-                   const cfg = task.progressConfig;
-                   if (!cfg) return null;
-                   
-                   const isTime = cfg.type === 'time';
-                   const unit = cfg.unit || (isTime ? '分钟' : '次');
-                   const total = cfg.total || 100;
-                   const current = isTime 
-                      ? fromMinutes(task.timeSpent || 0, unit) 
-                      : (cfg.currentCount || 0);
-                   
-                   const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
-                   const projectStatus = getProjectStatus(task, date);
-                   const isCompleted = projectStatus === 'completed' || percent >= 100;
-                   const kindMeta = { label: '' };
-                   const statusMeta = { label: '' };
-                   const dateSummary = getProjectDateSummary(task, date);
-                   
-                   return (
-                     <div key={task.id} style={{ 
-                       padding: '12px', 
-                       backgroundColor: 'var(--color-bg-container)',
-                       borderRadius: '8px',
-                       border: '1px solid var(--color-border-light)'
-                     }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                            <div style={{ minWidth: 0, marginRight: 12 }}>
-                              <div style={{
-                                  fontWeight: 500,
-                                  fontSize: '14px',
-                                  color: isCompleted ? 'var(--color-text-secondary)' : 'var(--color-text-main)',
-                                  textDecoration: isCompleted ? 'line-through' : 'none'
-                              }}>
-                                  {task.title}
-                              </div>
-                              <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'none' }}>
-                                  {kindMeta.label} · {statusMeta.label}
-                              </div>
-                              {dateSummary && <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
-                            </div>
-                            <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
-                                {current} / {total} {unit}
-                            </span>
-                        </div>
-                        <div style={{ 
-                            height: '6px', 
-                            width: '100%', 
-                            backgroundColor: 'var(--color-border-light)', // Background track
-                            borderRadius: '3px',
-                            overflow: 'hidden'
+              {progressTasks.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {progressTasks.map(task => {
+                      const metrics = resolveTaskProgressMetrics(task, date);
+                      if (!metrics) return null;
+                      const percent = metrics.percent;
+                      const projectStatus = getProjectStatus(task, date);
+                      const isCompleted = projectStatus === 'completed' || percent >= 100;
+                      const kindMeta = { label: '' };
+                      const statusMeta = { label: '' };
+                      const dateSummary = getProjectDateSummary(task, date);
+                      
+                      return (
+                        <div key={task.id} style={{ 
+                          padding: '12px', 
+                          backgroundColor: 'var(--color-bg-container)',
+                          borderRadius: '8px',
+                          border: '1px solid var(--color-border-light)'
                         }}>
-                            <div style={{ 
-                                height: '100%', 
-                                width: `${percent}%`, 
-                                backgroundColor: isCompleted ? '#10B981' : 'var(--color-primary)', // Green if done, primary if active
-                                borderRadius: '3px'
-                            }} />
-                        </div>
-                     </div>
-                   );
-                })}
-              </div>
+                           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+                              <div style={{ minWidth: 0, marginRight: 12 }}>
+                                <div style={{
+                                    fontWeight: 500,
+                                    fontSize: '14px',
+                                    color: isCompleted ? 'var(--color-text-secondary)' : 'var(--color-text-main)',
+                                    textDecoration: isCompleted ? 'line-through' : 'none'
+                                }}>
+                                    {task.title}
+                                </div>
+                                <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4, display: 'none' }}>
+                                    {kindMeta.label} · {statusMeta.label}
+                                </div>
+                                {dateSummary && <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
+                              </div>
+                              <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>
+                                  {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
+                              </span>
+                          </div>
+                          <div style={{ 
+                              height: '6px', 
+                              width: '100%', 
+                              backgroundColor: 'var(--color-border-light)', // Background track
+                              borderRadius: '3px',
+                              overflow: 'hidden'
+                          }}>
+                              <div style={{ 
+                                  height: '100%', 
+                                  width: `${percent}%`, 
+                                  backgroundColor: isCompleted ? '#10B981' : 'var(--color-primary)', // Green if done, primary if active
+                                  borderRadius: '3px'
+                              }} />
+                          </div>
+                       </div>
+                      );
+                  })}
+                </div>
+              ) : (
+                <Text type="secondary" style={{ fontSize: '13px' }}>暂无进行中的子项目</Text>
+              )}
             </div>
           )}
-        </Col>
+        </Col>}
 
       </Row>
 

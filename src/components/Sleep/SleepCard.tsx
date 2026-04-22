@@ -3,6 +3,7 @@ import { Card, Button, Typography, Space, Tag, Tooltip } from 'antd';
 import { MoonOutlined, EditOutlined, BulbOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SleepRecord } from '../../types';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './constants';
+import { isActiveSyncEntity } from '../../utils/syncFilters';
 const SleepRecordModal = lazy(() => import('./SleepRecordModal'));
 
 const { Text, Title } = Typography;
@@ -19,7 +20,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
   const [record, setRecord] = useState<SleepRecord | null>(null);
 
   useEffect(() => {
-    const found = sleepData?.find(r => r.date === currentDate);
+    const found = sleepData?.find((r) => r.date === currentDate && isActiveSyncEntity(r));
     setRecord(found || null);
   }, [sleepData, currentDate]);
 

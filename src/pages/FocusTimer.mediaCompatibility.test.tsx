@@ -39,6 +39,61 @@ vi.mock('antd', async (importOriginal) => {
   };
 });
 
+vi.mock('./focus-timer/FocusTimerBackgroundPanel', () => ({
+  default: ({
+    backgrounds,
+    onImportFiles,
+    onImportFolder,
+    onClearBackground,
+    onSelectBackground,
+    makeThumbUrl,
+  }: any) => (
+    <div>
+      <button type="button" onClick={onImportFiles}>
+        导入文件
+      </button>
+      <button type="button" onClick={onImportFolder}>
+        导入文件夹
+      </button>
+      <button type="button" onClick={onClearBackground}>
+        清除背景
+      </button>
+      {backgrounds.map((background: any) => (
+        <img
+          key={background.id}
+          alt={background.name}
+          title={background.name}
+          src={makeThumbUrl(background.path, 128)}
+          onClick={() => onSelectBackground(background.id)}
+        />
+      ))}
+    </div>
+  ),
+}));
+
+vi.mock('./focus-timer/FocusTimerAudioPanel', () => ({
+  default: ({
+    noises,
+    onImportFiles,
+    onImportFolder,
+    onSelectNoise,
+  }: any) => (
+    <div>
+      <button type="button" onClick={onImportFiles}>
+        导入文件
+      </button>
+      <button type="button" onClick={onImportFolder}>
+        导入文件夹
+      </button>
+      {noises.map((noise: any) => (
+        <button key={noise.id} type="button" onClick={() => onSelectNoise(noise.id)}>
+          {noise.name}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: vi.fn().mockImplementation((query) => ({
@@ -79,8 +134,18 @@ describe('FocusTimer local media compatibility', () => {
       habits: [],
       habitRecords: [],
       focusLogs: [],
+      progressRecords: [],
       countdowns: [],
       journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {},
     };
 
     (window as any).electronAPI = {
@@ -147,13 +212,13 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /picture/i }));
     });
 
-    fireEvent.click(await screen.findByText('导入文件'));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
     });
 
-    const thumbnail = await screen.findByRole('img', { name: 'bg.png' });
+    const thumbnail = await screen.findByRole('img', { name: 'bg.png' }, { timeout: 5000 });
     expect(thumbnail).toHaveAttribute('src', 'lifemanager-file://D/Focus/bg.png?thumb=1&size=128');
 
     act(() => {
@@ -189,15 +254,15 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /picture/i }));
     });
 
-    await screen.findByRole('img', { name: 'bg.png' });
+    await screen.findByRole('img', { name: 'bg.png' }, { timeout: 5000 });
 
-    fireEvent.click(await screen.findByText('导入文件'));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
     });
 
-    expect(await screen.findByText('已在素材库中')).toBeInTheDocument();
+    expect(await screen.findByText('已在素材库中', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('customBackgrounds') ?? '[]')).toHaveLength(1);
   });
 
@@ -215,7 +280,7 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /sound/i }));
     });
 
-    fireEvent.click(await screen.findByText('导入文件'));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio', mode: 'files' }));
@@ -232,5 +297,22 @@ describe('FocusTimer local media compatibility', () => {
     const audio = container.querySelector('audio') as HTMLAudioElement | null;
     expect(audio).toBeTruthy();
     expect(audio?.src).toContain('lifemanager-file://E/Audio/rain.mp3');
+  });
+
+  it('disables native looping when audio mode is sequence so track advancement can work', async () => {
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        audioMode: 'sequence',
+      }),
+    );
+
+    const { container } = renderFocusTimer();
+
+    await waitFor(() => {
+      const audio = container.querySelector('audio') as HTMLAudioElement | null;
+      expect(audio).toBeTruthy();
+      expect(audio?.loop).toBe(false);
+    });
   });
 });

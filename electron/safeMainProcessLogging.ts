@@ -1,0 +1,66 @@
+const SAFE_CONSOLE_PATCH_MARKER = Symbol.for('lifemanager.safeMainProcessLoggingInstalled');
+const IGNORABLE_STREAM_WRITE_CODES = new Set(['EPIPE', 'ERR_STREAM_DESTROYED']);
+const IGNORABLE_STREAM_WRITE_MESSAGES = ['broken pipe'];
+
+type ConsoleMethodName = 'log' | 'info' | 'warn' | 'error' | 'debug' | 'trace';
+
+type SafeConsoleLike = Partial<Record<ConsoleMethodName, (...args: unknown[]) => unknown>> & {
+  [SAFE_CONSOLE_PATCH_MARKER]?: boolean;
+};
+
+const isIgnorableStreamWriteError = (error: unknown): boolean => {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  const code = 'code' in error ? String(error.code) : '';
+  if (IGNORABLE_STREAM_WRITE_CODES.has(code)) {
+    return true;
+  }
+
+  const lowerMessage = error.message.toLowerCase();
+  return IGNORABLE_STREAM_WRITE_MESSAGES.some((keyword) => lowerMessage.includes(keyword));
+};
+
+const wrapConsoleMethod = (
+  method: (...args: unknown[]) => unknown,
+  targetConsole: SafeConsoleLike,
+) => (...args: unknown[]) => {
+  try {
+    return method.apply(targetConsole, args);
+  } catch (error) {
+    if (isIgnorableStreamWriteError(error)) {
+      return undefined;
+    }
+
+    throw error;
+  }
+};
+
+export const patchConsoleWithSafeWrites = (targetConsole: SafeConsoleLike): void => {
+  if (targetConsole[SAFE_CONSOLE_PATCH_MARKER]) {
+    return;
+  }
+
+  const methodNames: ConsoleMethodName[] = ['log', 'info', 'warn', 'error', 'debug', 'trace'];
+
+  for (const methodName of methodNames) {
+    const method = targetConsole[methodName];
+    if (typeof method !== 'function') {
+      continue;
+    }
+
+    targetConsole[methodName] = wrapConsoleMethod(method, targetConsole);
+  }
+
+  Object.defineProperty(targetConsole, SAFE_CONSOLE_PATCH_MARKER, {
+    value: true,
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
+};
+
+export const installSafeMainProcessLogging = (): void => {
+  patchConsoleWithSafeWrites(console as SafeConsoleLike);
+};

@@ -28,6 +28,7 @@ import dayjs from "dayjs";
 import type { SleepRecord } from "../../../../types";
 import { SLEEP_FACTORS, QUALITY_OPTIONS } from "./constants";
 import { MoonOutlined, StarOutlined } from "@ant-design/icons";
+import { isActiveSyncEntity } from "../../../../utils/syncFilters";
 
 const { Title, Text } = Typography;
 
@@ -45,7 +46,7 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
     const startStr = start.format("YYYY-MM-DD");
     const endStr = end.format("YYYY-MM-DD");
     return records
-      .filter((r) => r.date >= startStr && r.date <= endStr)
+      .filter((r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r))
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [records, dateRange]);
 

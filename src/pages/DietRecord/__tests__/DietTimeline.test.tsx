@@ -1,13 +1,21 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { App } from 'antd';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import DietTimeline from '../components/DietTimeline';
-import { getDB, updateDB } from '../../../services/db';
+import { getDB } from '../../../services/db';
+
+const { softDeleteDietRecordMock } = vi.hoisted(() => ({
+  softDeleteDietRecordMock: vi.fn(async () => ({ changed: true })),
+}));
+
+vi.mock('../../../commands/wellness', () => ({
+  softDeleteDietRecord: softDeleteDietRecordMock,
+}));
 
 vi.mock('../../../services/db', () => ({
   getDB: vi.fn(),
-  updateDB: vi.fn(),
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
@@ -37,7 +45,6 @@ describe('DietTimeline', () => {
         },
       ],
     });
-    (updateDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -47,7 +54,11 @@ describe('DietTimeline', () => {
   });
 
   it('renders image records and authorizes local media paths before display', async () => {
-    render(<DietTimeline date={date} />);
+    render(
+      <App>
+        <DietTimeline date={date} />
+      </App>,
+    );
 
     await waitFor(() => {
       expect(screen.getByText('Test Lunch')).toBeInTheDocument();
@@ -62,5 +73,31 @@ describe('DietTimeline', () => {
     expect(consoleErrorSpy).not.toHaveBeenCalledWith(
       expect.stringContaining('`wrapperStyle` is deprecated'),
     );
+  });
+
+  it('deletes records through wellness command', async () => {
+    const { container } = render(
+      <App>
+        <DietTimeline date={date} />
+      </App>,
+    );
+
+    await screen.findByText('Test Lunch');
+
+    const deleteButton = container.querySelector('[data-testid="diet-timeline-delete-r1"]');
+    if (!deleteButton) {
+      throw new Error('Delete button not found');
+    }
+    fireEvent.click(deleteButton);
+
+    const confirmButton = document.querySelector('.ant-modal-confirm-btns .ant-btn-dangerous');
+    if (!confirmButton) {
+      throw new Error('Confirm delete button not found');
+    }
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(softDeleteDietRecordMock).toHaveBeenCalledWith('r1');
+    });
   });
 });

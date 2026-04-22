@@ -1,22 +1,31 @@
 import type { AddressInfo } from 'node:net';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { normalizeDailyWaterRecord } from '../../../src/commands/waterModel';
 import type { AppRepository } from '../../../src/repositories/appRepository';
 import type { AuthSessionStore } from '../../../src/services/authSessionStore';
 import { createSyncClient } from '../../../src/services/syncClient';
 import { DEFAULT_SETTINGS } from '../../../src/shared/settings';
+import { applySyncRecordsToSnapshot } from '../../../src/services/syncApply';
 import {
   createSyncManager,
   DEFAULT_SYNC_PULL_BATCH_SIZE,
 } from '../../../src/services/syncManager';
 import { createSyncRepository } from '../../../src/services/syncRepository';
 import type {
+  Course,
+  CourseException,
   DBData,
   DailyJournal,
+  DailyWater,
+  DietRecord,
   FocusLog,
   Habit,
   HabitRecord,
+  Semester,
+  SleepRecord,
   Task,
+  WeeklyReview,
 } from '../../../src/types';
 import type {
   AuthSessionLifecycleState,
@@ -342,6 +351,132 @@ const createFocusLog = (overrides: Partial<FocusLog> = {}): FocusLog => ({
   tag: 'Reading',
   createdAt: '2026-03-23T10:03:00.000Z',
   updatedAt: '2026-03-23T10:03:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createSleepRecord = (
+  overrides: Partial<SleepRecord> = {},
+): SleepRecord => ({
+  id: 'sleep-1',
+  date: '2026-03-23',
+  bedTime: '23:30',
+  wakeTime: '07:30',
+  duration: 480,
+  quality: 4,
+  tags: ['stable'],
+  createdAt: '2026-03-23T10:01:00.000Z',
+  updatedAt: '2026-03-23T10:01:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createDietRecord = (
+  overrides: Partial<DietRecord> = {},
+): DietRecord => ({
+  id: 'diet-1',
+  date: '2026-03-23',
+  time: '12:00',
+  type: 'lunch',
+  name: 'Chicken Rice',
+  tags: ['homemade'],
+  createdAt: '2026-03-23T10:02:00.000Z',
+  updatedAt: '2026-03-23T10:02:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createWaterRecord = (
+  overrides: Partial<DailyWater> = {},
+): DailyWater =>
+  normalizeDailyWaterRecord({
+    id: 'water:2026-03-23',
+    date: '2026-03-23',
+    goal: 2000,
+    goalUpdatedAt: '2026-03-23T10:03:00.000Z',
+    createdAt: '2026-03-23T10:03:00.000Z',
+    updatedAt: '2026-03-23T10:03:00.000Z',
+    intakes: [
+      {
+        intakeId: 'intake-a',
+        time: '10:03',
+        amount: 300,
+        createdAt: '2026-03-23T10:03:00.000Z',
+        updatedAt: '2026-03-23T10:03:00.000Z',
+        deletedAt: null,
+      },
+    ],
+    ...overrides,
+  });
+
+const createCourse = (overrides: Partial<Course> = {}): Course => ({
+  id: 'course-1',
+  name: 'Linear Algebra',
+  teacher: 'Prof. Banach',
+  color: '#1677ff',
+  defaultLocation: 'Room 101',
+  schedule: [
+    {
+      id: 'course-schedule-1',
+      dayOfWeek: 1,
+      startTime: '08:00',
+      endTime: '09:35',
+      location: 'Room 101',
+      weekType: 'all',
+      startWeek: 1,
+      endWeek: 16,
+    },
+  ],
+  semesterId: 'semester-1',
+  createdAt: '2026-03-23T10:04:00.000Z',
+  updatedAt: '2026-03-23T10:04:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createCourseException = (
+  overrides: Partial<CourseException> = {},
+): CourseException => ({
+  id: 'course-exception-1',
+  courseId: 'course-1',
+  originalDate: '2026-03-24',
+  type: 'modify',
+  newStartTime: '10:00',
+  newEndTime: '11:35',
+  newLocation: 'Room 202',
+  createdAt: '2026-03-23T10:05:00.000Z',
+  updatedAt: '2026-03-23T10:05:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createSemester = (overrides: Partial<Semester> = {}): Semester => ({
+  id: 'semester-1',
+  name: '2026 Spring',
+  startDate: '2026-02-23',
+  totalWeeks: 18,
+  isCurrent: true,
+  createdAt: '2026-03-23T10:06:00.000Z',
+  updatedAt: '2026-03-23T10:06:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+const createWeeklyReview = (
+  overrides: Partial<WeeklyReview> = {},
+): WeeklyReview => ({
+  id: 'review-1',
+  startDate: '2026-03-16',
+  endDate: '2026-03-22',
+  content: 'Weekly wrap-up',
+  nextWeekPlan: 'Continue sync work',
+  statsSnapshot: {
+    totalFocusMinutes: 300,
+    completedTasks: 12,
+    completionRate: 0.8,
+  },
+  createdAt: '2026-03-23T10:07:00.000Z',
+  updatedAt: '2026-03-23T10:07:00.000Z',
   deletedAt: null,
   ...overrides,
 });
@@ -678,6 +813,14 @@ const createMemoryAppRepository = (snapshotRef: {
     Object.assign(nextSnapshot, structuredClone(snapshot));
     snapshotRef.current = nextSnapshot;
     return Promise.resolve(structuredClone(snapshotRef.current));
+  },
+  applySyncRecords: (records) => {
+    const result = applySyncRecordsToSnapshot(snapshotRef.current, records);
+    snapshotRef.current = structuredClone(result.snapshot);
+    return Promise.resolve({
+      appliedCount: result.appliedCount,
+      snapshot: structuredClone(result.snapshot),
+    });
   },
   updateCollection: <K extends keyof DBData>(
     key: K,
@@ -1121,6 +1264,334 @@ describe('desktop sync roundtrip (e2e)', () => {
       deviceBLocalSnapshot.current.settings.syncMetadata
         ?.userSettingsPathUpdatedAt?.['general.username'],
     ).toBe('2026-03-23T10:07:00.000Z');
+  });
+
+  it('propagates a first full upload across the expanded wellness, calendar, and weekly review domains', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.sleepRecords = [createSleepRecord()];
+    deviceALocalSnapshot.current.dietRecords = [createDietRecord()];
+    deviceALocalSnapshot.current.waterRecords = [createWaterRecord()];
+    deviceALocalSnapshot.current.courses = [createCourse()];
+    deviceALocalSnapshot.current.courseExceptions = [createCourseException()];
+    deviceALocalSnapshot.current.semesters = [createSemester()];
+    deviceALocalSnapshot.current.weeklyReviews = [createWeeklyReview()];
+
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceBResult = await deviceBManager.syncNow();
+    const deviceAResult = await deviceAManager.syncNow();
+    const secondDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+    expect(deviceAResult).toMatchObject({
+      pushedCount: 7,
+      pulledCount: 7,
+      appliedCount: 0,
+    });
+    expect(secondDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 7,
+      appliedCount: 7,
+    });
+
+    expect(
+      syncRecords.map(
+        (record) => `${record.deviceId}:${record.domain}:${record.recordId}`,
+      ),
+    ).toEqual([
+      'device-a:SLEEP_RECORDS:sleep-1',
+      'device-a:DIET_RECORDS:diet-1',
+      'device-a:WATER_RECORDS:water:2026-03-23',
+      'device-a:COURSES:course-1',
+      'device-a:COURSE_EXCEPTIONS:course-exception-1',
+      'device-a:SEMESTERS:semester-1',
+      'device-a:WEEKLY_REVIEWS:review-1',
+    ]);
+
+    expect(deviceBLocalSnapshot.current.sleepRecords).toEqual([
+      expect.objectContaining({
+        id: 'sleep-1',
+        duration: 480,
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.dietRecords).toEqual([
+      expect.objectContaining({
+        id: 'diet-1',
+        name: 'Chicken Rice',
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.waterRecords).toEqual([
+      expect.objectContaining({
+        id: 'water:2026-03-23',
+        goal: 2000,
+        amount: 300,
+      }),
+    ]);
+    expect(
+      deviceBLocalSnapshot.current.waterRecords[0]?.intakes.map(
+        (intake) => intake.intakeId,
+      ),
+    ).toEqual(['intake-a']);
+    expect(deviceBLocalSnapshot.current.courses).toEqual([
+      expect.objectContaining({
+        id: 'course-1',
+        semesterId: 'semester-1',
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.courseExceptions).toEqual([
+      expect.objectContaining({
+        id: 'course-exception-1',
+        courseId: 'course-1',
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.semesters).toEqual([
+      expect.objectContaining({
+        id: 'semester-1',
+        isCurrent: true,
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.weeklyReviews).toEqual([
+      expect.objectContaining({
+        id: 'review-1',
+        content: 'Weekly wrap-up',
+      }),
+    ]);
+    expect(deviceBState.current.pendingOutboxCount).toBe(0);
+  });
+
+  it('propagates expanded-domain tombstones without echoing them back after another device pulls', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.sleepRecords = [createSleepRecord()];
+    deviceALocalSnapshot.current.waterRecords = [createWaterRecord()];
+    deviceALocalSnapshot.current.courses = [createCourse()];
+    deviceALocalSnapshot.current.weeklyReviews = [createWeeklyReview()];
+
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceAResult = await deviceAManager.syncNow();
+    const firstDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceAResult).toMatchObject({
+      pushedCount: 4,
+      appliedCount: 0,
+    });
+    expect(firstDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 4,
+      appliedCount: 4,
+    });
+
+    const sleepDeleteAt = '2026-03-23T10:21:00.000Z';
+    const waterDeleteAt = '2026-03-23T10:22:00.000Z';
+    const courseDeleteAt = '2026-03-23T10:23:00.000Z';
+    const reviewDeleteAt = '2026-03-23T10:24:00.000Z';
+
+    deviceBLocalSnapshot.current.sleepRecords =
+      deviceBLocalSnapshot.current.sleepRecords.map((record) =>
+        record.id === 'sleep-1'
+          ? {
+              ...record,
+              deletedAt: sleepDeleteAt,
+              updatedAt: sleepDeleteAt,
+            }
+          : record,
+      );
+    deviceBLocalSnapshot.current.waterRecords =
+      deviceBLocalSnapshot.current.waterRecords.map((record) =>
+        record.id === 'water:2026-03-23'
+          ? {
+              ...record,
+              deletedAt: waterDeleteAt,
+              updatedAt: waterDeleteAt,
+            }
+          : record,
+      );
+    deviceBLocalSnapshot.current.courses =
+      deviceBLocalSnapshot.current.courses.map((record) =>
+        record.id === 'course-1'
+          ? {
+              ...record,
+              deletedAt: courseDeleteAt,
+              updatedAt: courseDeleteAt,
+            }
+          : record,
+      );
+    deviceBLocalSnapshot.current.weeklyReviews =
+      deviceBLocalSnapshot.current.weeklyReviews.map((record) =>
+        record.id === 'review-1'
+          ? {
+              ...record,
+              deletedAt: reviewDeleteAt,
+              updatedAt: reviewDeleteAt,
+            }
+          : record,
+      );
+
+    const secondDeviceBResult = await deviceBManager.syncNow();
+    const secondDeviceAResult = await deviceAManager.syncNow();
+    const thirdDeviceAResult = await deviceAManager.syncNow();
+
+    expect(secondDeviceBResult).toMatchObject({
+      pushedCount: 4,
+      pulledCount: 4,
+      appliedCount: 0,
+    });
+    expect(secondDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 4,
+      appliedCount: 4,
+    });
+    expect(thirdDeviceAResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 0,
+      appliedCount: 0,
+    });
+
+    expect(
+      syncRecords.map(
+        (record) =>
+          `${record.deviceId}:${record.domain}:${record.recordId}:${record.operation}`,
+      ),
+    ).toEqual([
+      'device-a:SLEEP_RECORDS:sleep-1:UPSERT',
+      'device-a:WATER_RECORDS:water:2026-03-23:UPSERT',
+      'device-a:COURSES:course-1:UPSERT',
+      'device-a:WEEKLY_REVIEWS:review-1:UPSERT',
+      'device-b:SLEEP_RECORDS:sleep-1:DELETE',
+      'device-b:WATER_RECORDS:water:2026-03-23:DELETE',
+      'device-b:COURSES:course-1:DELETE',
+      'device-b:WEEKLY_REVIEWS:review-1:DELETE',
+    ]);
+
+    expect(deviceALocalSnapshot.current.sleepRecords).toEqual([
+      expect.objectContaining({
+        id: 'sleep-1',
+        deletedAt: sleepDeleteAt,
+        updatedAt: sleepDeleteAt,
+      }),
+    ]);
+    expect(deviceALocalSnapshot.current.waterRecords).toEqual([
+      expect.objectContaining({
+        id: 'water:2026-03-23',
+        deletedAt: waterDeleteAt,
+        updatedAt: waterDeleteAt,
+      }),
+    ]);
+    expect(deviceALocalSnapshot.current.courses).toEqual([
+      expect.objectContaining({
+        id: 'course-1',
+        deletedAt: courseDeleteAt,
+        updatedAt: courseDeleteAt,
+      }),
+    ]);
+    expect(deviceALocalSnapshot.current.weeklyReviews).toEqual([
+      expect.objectContaining({
+        id: 'review-1',
+        deletedAt: reviewDeleteAt,
+        updatedAt: reviewDeleteAt,
+      }),
+    ]);
+    expect(deviceAState.current.pendingOutboxCount).toBe(0);
   });
 
   it('does not echo back alternating task and userSettings deletes after another device pulls them', async () => {

@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, Progress, Space, Typography, Tooltip, Empty } from 'antd';
 import { CoffeeOutlined, RightOutlined } from '@ant-design/icons';
 import type { DietRecord, DailyWater } from '../../types';
+import { isActiveSyncEntity } from '../../utils/syncFilters';
 
 const { Text } = Typography;
 
@@ -13,12 +14,13 @@ interface DailyDietOverviewProps {
 }
 
 const DailyDietOverview: React.FC<DailyDietOverviewProps> = ({ date, dietRecords, waterRecord, onNavigate }) => {
-  const waterPercent = waterRecord 
-    ? Math.min(100, Math.round((waterRecord.amount / waterRecord.goal) * 100)) 
+  const activeWaterRecord = waterRecord && isActiveSyncEntity(waterRecord) ? waterRecord : undefined;
+  const waterPercent = activeWaterRecord
+    ? Math.min(100, Math.round((activeWaterRecord.amount / activeWaterRecord.goal) * 100))
     : 0;
 
   const todayRecords = dietRecords
-    .filter(r => r.date === date)
+    .filter(r => r.date === date && isActiveSyncEntity(r))
     .sort((a, b) => a.time.localeCompare(b.time));
 
   const mealIcons: Record<string, string> = {
@@ -49,7 +51,7 @@ const DailyDietOverview: React.FC<DailyDietOverviewProps> = ({ date, dietRecords
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
         {/* Water Section */}
-        <Tooltip title={`饮水: ${waterRecord?.amount || 0}/${waterRecord?.goal || 2000}ml`}>
+        <Tooltip title={`饮水: ${activeWaterRecord?.amount || 0}/${activeWaterRecord?.goal || 2000}ml`}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
             <Progress 
               type="circle" 

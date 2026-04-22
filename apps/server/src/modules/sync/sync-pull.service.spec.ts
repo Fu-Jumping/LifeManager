@@ -300,4 +300,61 @@ describe('SyncPullService', () => {
       harness.readSyncCursorUpsertArgs()?.update.lastSeenIdempotencyKey,
     ).toBe('device-remote:habits:shared-id:2026-03-23T12:30:00.000Z:upsert:b');
   });
+
+  it('maps expanded sync domains and keeps delete tombstones in pull envelopes', async () => {
+    const harness = createHarness([
+      {
+        domain: 'sleepRecords' as unknown as PrismaSyncDomain,
+        recordId: 'sleep-1',
+        operation: PrismaSyncRecordOperation.UPSERT,
+        payload: { id: 'sleep-1' },
+        updatedAt: new Date('2026-03-23T12:40:00.000Z'),
+        deletedAt: null,
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+      },
+      {
+        domain: 'weeklyReviews' as unknown as PrismaSyncDomain,
+        recordId: 'review-1',
+        operation: PrismaSyncRecordOperation.DELETE,
+        payload: null,
+        updatedAt: new Date('2026-03-23T12:45:00.000Z'),
+        deletedAt: new Date('2026-03-23T12:45:00.000Z'),
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:weeklyReviews:review-1:2026-03-23T12:45:00.000Z:delete',
+      },
+    ]);
+
+    const result = await harness.service.pull(authContext, 'device-1', {
+      cursor: null,
+      limit: 10,
+    });
+
+    expect(result.records).toEqual([
+      {
+        domain: 'sleepRecords',
+        recordId: 'sleep-1',
+        operation: 'upsert',
+        payload: { id: 'sleep-1' },
+        updatedAt: '2026-03-23T12:40:00.000Z',
+        deletedAt: null,
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+      },
+      {
+        domain: 'weeklyReviews',
+        recordId: 'review-1',
+        operation: 'delete',
+        payload: null,
+        updatedAt: '2026-03-23T12:45:00.000Z',
+        deletedAt: '2026-03-23T12:45:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:weeklyReviews:review-1:2026-03-23T12:45:00.000Z:delete',
+      },
+    ]);
+  });
 });

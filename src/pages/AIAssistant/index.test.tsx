@@ -1,0 +1,2850 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
+import AIAssistantPage from './index';
+
+const {
+  readSettingsSnapshotMock,
+  readStatusMock,
+  readAllTasksMock,
+  parseInputMock,
+  runCoachMock,
+  confirmTaskCandidateMock,
+  confirmTaskUpdateCandidateMock,
+  appendDailySummaryDraftMock,
+  appendTomorrowPlanDraftMock,
+  confirmWeeklyReviewDraftMock,
+  confirmSleepCandidateMock,
+  confirmDietCandidateMock,
+  confirmWaterCandidateMock,
+  saveMemoryDraftAsPendingMock,
+  confirmMemoryDraftMock,
+  updateMemoryCardMock,
+  activateMemoryCardMock,
+  archiveMemoryCardMock,
+  deleteMemoryCardMock,
+  touchMemoryCardUsageMock,
+  readAllMemoryCardsMock,
+  aiSecretStatusChangedEventName,
+} = vi.hoisted(() => ({
+  readSettingsSnapshotMock: vi.fn(),
+  readStatusMock: vi.fn(),
+  readAllTasksMock: vi.fn(),
+  parseInputMock: vi.fn(),
+  runCoachMock: vi.fn(),
+  confirmTaskCandidateMock: vi.fn(async () => ({})),
+  confirmTaskUpdateCandidateMock: vi.fn(async () => ({})),
+  appendDailySummaryDraftMock: vi.fn(async () => ({})),
+  appendTomorrowPlanDraftMock: vi.fn(async () => ({})),
+  confirmWeeklyReviewDraftMock: vi.fn(async () => ({})),
+  confirmSleepCandidateMock: vi.fn(async () => ({})),
+  confirmDietCandidateMock: vi.fn(async () => ({})),
+  confirmWaterCandidateMock: vi.fn(async () => ({})),
+  saveMemoryDraftAsPendingMock: vi.fn(async () => ({})),
+  confirmMemoryDraftMock: vi.fn(async () => ({})),
+  updateMemoryCardMock: vi.fn(async () => ({})),
+  activateMemoryCardMock: vi.fn(async () => undefined),
+  archiveMemoryCardMock: vi.fn(async () => undefined),
+  deleteMemoryCardMock: vi.fn(async () => undefined),
+  touchMemoryCardUsageMock: vi.fn(async () => undefined),
+  readAllMemoryCardsMock: vi.fn(async () => []),
+  aiSecretStatusChangedEventName: 'lifemanager:ai-secret-status-changed',
+}));
+
+vi.mock('../../services/settingsSnapshot', () => ({
+  readSettingsSnapshot: readSettingsSnapshotMock,
+}));
+
+vi.mock('../../services/aiSecretStore', () => ({
+  AI_SECRET_STATUS_CHANGED_EVENT: aiSecretStatusChangedEventName,
+  aiSecretStore: {
+    readStatus: readStatusMock,
+  },
+}));
+
+vi.mock('../../services/aiClient', () => ({
+  aiClientService: {
+    parseInput: parseInputMock,
+    runCoach: runCoachMock,
+  },
+}));
+
+vi.mock('../../repositories/taskRepository', () => ({
+  taskRepository: {
+    readAll: readAllTasksMock,
+  },
+}));
+
+vi.mock('../../commands/aiAssistant', () => ({
+  confirmTaskCandidate: confirmTaskCandidateMock,
+  confirmTaskUpdateCandidate: confirmTaskUpdateCandidateMock,
+  appendDailySummaryDraft: appendDailySummaryDraftMock,
+  appendTomorrowPlanDraft: appendTomorrowPlanDraftMock,
+  confirmWeeklyReviewDraft: confirmWeeklyReviewDraftMock,
+  confirmSleepCandidate: confirmSleepCandidateMock,
+  confirmDietCandidate: confirmDietCandidateMock,
+  confirmWaterCandidate: confirmWaterCandidateMock,
+}));
+
+vi.mock('../../commands/aiMemory', () => ({
+  saveMemoryDraftAsPending: saveMemoryDraftAsPendingMock,
+  confirmMemoryDraft: confirmMemoryDraftMock,
+  updateMemoryCard: updateMemoryCardMock,
+  activateMemoryCard: activateMemoryCardMock,
+  archiveMemoryCard: archiveMemoryCardMock,
+  deleteMemoryCard: deleteMemoryCardMock,
+  touchMemoryCardUsage: touchMemoryCardUsageMock,
+}));
+
+vi.mock('../../repositories/aiMemoryRepository', () => ({
+  aiMemoryRepository: {
+    readAll: readAllMemoryCardsMock,
+  },
+}));
+
+const formatDate = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const createDeferred = <T,>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
+    resolve = nextResolve;
+    reject = nextReject;
+  });
+
+  return {
+    promise,
+    resolve,
+    reject,
+  };
+};
+
+const createValidationResult = (
+  overrides: Partial<AIConnectionValidationResult> = {},
+): AIConnectionValidationResult => ({
+  ok: true,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible',
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-4.1-mini',
+  surface: 'responses',
+  readiness: 'green',
+  capabilities: {
+    structuredOutputs: true,
+    toolCalling: true,
+    streaming: true,
+    multiTurn: true,
+    chineseStable: true,
+  },
+  testedAt: '2026-04-17T10:00:00.000Z',
+  latencyMs: 120,
+  message: 'validated',
+  error: null,
+  secretVersion: 1,
+  ...overrides,
+});
+
+const AI_ASSISTANT_DRAFT_STORAGE_KEY = 'lifemanager:ai-assistant-draft';
+
+const createParseSuccessResult = (
+  parsedOverrides: Record<string, unknown> = {},
+) => ({
+  ok: true as const,
+  providerPreset: 'openai' as const,
+  providerKind: 'openai-compatible' as const,
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-4.1-mini',
+  surface: 'responses' as const,
+  readiness: 'green' as const,
+  parsedAt: '2026-04-18T08:30:00.000Z',
+  latencyMs: 120,
+  message: '解析完成',
+  warnings: [],
+  parsed: {
+    clarifications: [],
+    tasks: [],
+    taskUpdates: [],
+    dailySummaryDraft: null,
+    tomorrowPlanDraft: null,
+    weeklyReviewDraft: null,
+    sleepCandidate: null,
+    dietCandidates: [],
+    waterCandidate: null,
+    unclassifiedText: '',
+    ...parsedOverrides,
+  },
+  error: null,
+});
+
+const createCoachSuccessResult = (
+  coachedOverrides: Record<string, unknown> = {},
+) => ({
+  ok: true as const,
+  providerPreset: 'openai' as const,
+  providerKind: 'openai-compatible' as const,
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-4.1-mini',
+  surface: 'responses' as const,
+  readiness: 'green' as const,
+  coachedAt: '2026-04-18T09:00:00.000Z',
+  latencyMs: 150,
+  message: '陪跑建议已生成',
+  warnings: [],
+  coached: {
+    summary: '学业推进重点是先补高数，再把英语阅读拆成两段。',
+    suggestions: ['先完成高数第 3 章复习', '把英语阅读拆成今晚和明早两段'],
+    clarifications: [],
+    taskCandidates: [],
+    taskUpdates: [],
+    memoryDrafts: [],
+    ...coachedOverrides,
+  },
+  error: null,
+});
+
+const createSecretStatus = (
+  overrides: Partial<{
+    hasKey: boolean;
+    storageMode: 'safe-storage' | 'session-only';
+    canPersist: boolean;
+    secretVersion: number;
+  }> = {},
+) => ({
+  hasKey: true,
+  storageMode: 'safe-storage' as const,
+  canPersist: true,
+  secretVersion: 1,
+  ...overrides,
+});
+
+const createSettingsSnapshot = (
+  aiOverrides: Record<string, unknown> = {},
+) => ({
+  general: {
+    username: 'User',
+    theme: 'sunset',
+  },
+  companion: {
+    useCustomName: false,
+    tone: 'gentle',
+    nameUsage: 'balanced',
+    lateNightCare: true,
+    focusCare: true,
+  },
+  schedule: {
+    startHour: 7,
+    endHour: 23,
+    startOfWeek: 1,
+    dayStartHour: 0,
+    timeFormat: '24h',
+    dateFormat: 'YYYY-MM-DD',
+    dateSeparator: '-',
+  },
+  focus: {
+    defaultDuration: 25,
+    allowManualEntry: true,
+    sounds: {
+      volume: 50,
+    },
+  },
+  notifications: {
+    dailySummary: {
+      enabled: true,
+      time: '21:00',
+    },
+    focusReminder: {
+      enabled: true,
+      interval: 120,
+    },
+  },
+  interface: {
+    showSplashScreen: false,
+    closeAction: 'ask',
+    buttonSfxEnabled: true,
+  },
+  diet: {
+    dailyWaterGoal: 2000,
+  },
+  dailySummary: {
+    sections: {
+      sleep: true,
+      focus: true,
+      diet: true,
+      journal: true,
+      tasks: true,
+      projectProgress: true,
+      habits: true,
+      tomorrowPlan: true,
+    },
+  },
+  sync: {},
+  ai: {
+    providerPreset: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+    enableStreaming: false,
+    allowWellnessWrites: true,
+    lastValidatedAt: '2026-04-17T10:00:00.000Z',
+    lastValidation: createValidationResult(),
+    ...aiOverrides,
+  },
+});
+
+const createMemoryCard = (overrides: Record<string, unknown> = {}) => ({
+  id: 'memory-1',
+  kind: 'routine',
+  status: 'active',
+  title: 'Night planning works better',
+  summary: 'After 21:00 prefer light review instead of heavy tasks.',
+  confidence: 0.9,
+  riskLevel: 'low',
+  sourceRefs: [
+    {
+      sourceType: 'journal',
+      sourceId: '2026-04-17:lifeLog',
+      label: '2026-04-17 life log',
+      excerpt: 'Heavy work late at night failed again.',
+    },
+  ],
+  createdAt: '2026-04-17T08:00:00.000Z',
+  updatedAt: '2026-04-17T08:00:00.000Z',
+  deletedAt: null,
+  lastConfirmedAt: '2026-04-17T08:00:00.000Z',
+  lastUsedAt: null,
+  ...overrides,
+});
+
+describe('AIAssistantPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
+    readAllTasksMock.mockResolvedValue([]);
+    readAllMemoryCardsMock.mockResolvedValue([]);
+    activateMemoryCardMock.mockReset();
+    archiveMemoryCardMock.mockReset();
+    deleteMemoryCardMock.mockReset();
+    touchMemoryCardUsageMock.mockReset();
+    activateMemoryCardMock.mockResolvedValue(undefined);
+    archiveMemoryCardMock.mockResolvedValue(undefined);
+    deleteMemoryCardMock.mockResolvedValue(undefined);
+    touchMemoryCardUsageMock.mockResolvedValue(undefined);
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => ({
+        tasks: [],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
+        sleepRecords: [],
+        dietRecords: [],
+        waterRecords: [],
+        aiMemoryCards: [],
+        settings: createSettingsSnapshot(),
+      })),
+    };
+  });
+
+  it('guides the user to settings when the device is not configured', async () => {
+    const onOpenSettings = vi.fn();
+    readStatusMock.mockResolvedValue({
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={onOpenSettings} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-unconfigured')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '打开 AI 设置' }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the academic coach with course context and can import coach candidates into the candidate area', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-study-1',
+        title: '整理高数错题',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        planDate: '2026-04-19',
+      },
+    ]);
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => ({
+        tasks: [
+          {
+            id: 'task-study-1',
+            title: '整理高数错题',
+            status: 'todo',
+            scene: 'study',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-04-18T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            planDate: '2026-04-19',
+          },
+        ],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [
+          {
+            id: 'course-1',
+            name: '高等数学',
+            teacher: '王老师',
+            color: '#1677ff',
+            defaultLocation: 'A-301',
+            semesterId: 'semester-1',
+            createdAt: '2026-02-20T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            deletedAt: null,
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '08:00',
+                endTime: '09:40',
+                location: 'A-301',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 18,
+              },
+            ],
+          },
+        ],
+        courseExceptions: [],
+        semesters: [
+          {
+            id: 'semester-1',
+            name: '2026 春季学期',
+            startDate: '2026-02-23',
+            totalWeeks: 18,
+            isCurrent: true,
+            createdAt: '2026-02-20T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+        weeklyReviews: [
+          {
+            id: 'review-1',
+            startDate: '2026-04-13',
+            endDate: '2026-04-19',
+            content: '这周高数推进偏慢。',
+            nextWeekPlan: '下周先补高数。',
+            createdAt: '2026-04-18T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+        sleepRecords: [],
+        dietRecords: [],
+        waterRecords: [],
+        aiMemoryCards: [],
+        settings: createSettingsSnapshot(),
+      })),
+    };
+    runCoachMock.mockResolvedValue(
+      createCoachSuccessResult({
+        taskCandidates: [
+          {
+            title: '复习高等数学第 3 章',
+            description: '先过例题，再整理错题。',
+            scene: 'study',
+            isDailyPlan: false,
+            estimatedMinutes: 90,
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AIAssistantPage
+        entryContext={{
+          requestId: 'entry-1',
+          source: 'calendar',
+          currentPage: 'calendar',
+          sourceLabel: '周历面板',
+          description: '围绕课程和这周安排整理内容',
+          contextSummary: '当前周课程较多，高数推进偏慢。',
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('学业陪跑输入'), {
+      target: { value: '请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。' },
+    });
+    const coachSubmitButton = screen.getByRole('button', { name: '生成学业建议' });
+    await waitFor(() => {
+      expect(coachSubmitButton).not.toBeDisabled();
+    });
+    fireEvent.click(coachSubmitButton);
+
+    await waitFor(() => {
+      expect(runCoachMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。',
+        contextPack: expect.objectContaining({
+          evidence: expect.arrayContaining([
+            expect.objectContaining({
+              sourceType: 'course',
+              title: '高等数学',
+            }),
+          ]),
+        }),
+      }));
+    });
+
+    expect(await screen.findByText('学业推进重点是先补高数，再把英语阅读拆成两段。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-coach-import'));
+
+    expect(await screen.findByText('复习高等数学第 3 章')).toBeInTheDocument();
+  });
+
+  it('warns when the configured AI connection has not been validated yet', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        lastValidatedAt: null,
+        lastValidation: null,
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-unvalidated')).toBeInTheDocument();
+  });
+
+  it('blocks parsing until the configured AI connection has been validated', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        lastValidatedAt: null,
+        lastValidation: null,
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-unvalidated');
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+
+    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    expect(parseButton).toBeDisabled();
+
+    fireEvent.click(parseButton);
+    expect(parseInputMock).not.toHaveBeenCalled();
+  });
+
+  it('warns when the current AI config no longer matches the last validation snapshot', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        model: 'gpt-4.1',
+        lastValidation: createValidationResult({
+          normalizedModel: 'gpt-4.1-mini',
+        }),
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-stale')).toBeInTheDocument();
+    expect(screen.getByText(/已变化项：模型/)).toBeInTheDocument();
+  });
+
+  it('blocks parsing when the saved validation snapshot no longer matches the current config', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        model: 'gpt-4.1',
+        lastValidation: createValidationResult({
+          normalizedModel: 'gpt-4.1-mini',
+        }),
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-stale');
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+
+    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    expect(parseButton).toBeDisabled();
+
+    fireEvent.click(parseButton);
+    expect(parseInputMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the incoming scene context and uses it in the parse request', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-1',
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          sourceLabel: '每日总结',
+          description: '把今天的记录整理成任务、今日总结和明日计划',
+          initialIntent: 'parse',
+          suggestedInput: '今天处理完统计问题，顺便整理成总结。',
+          contextSummary: '当前日期：2026-04-18',
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('ai-entry-context-banner')).toBeInTheDocument();
+    expect(screen.getByText(/当前从「每日总结」进入/)).toBeInTheDocument();
+    expect(screen.getByText(/把今天的记录整理成任务、今日总结和明日计划/)).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+
+    await waitFor(() => {
+      expect(input).toHaveValue('今天处理完统计问题，顺便整理成总结。');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '整理今日内容' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: '今天处理完统计问题，顺便整理成总结。',
+          context: expect.objectContaining({
+            currentPage: 'daily-summary',
+            sourceLabel: '每日总结',
+            sourceIntent: '把今天的记录整理成任务、今日总结和明日计划',
+            contextSummary: '当前日期：2026-04-18',
+          }),
+        }),
+      );
+    });
+  });
+
+  it('prefills recall input when launched with a recall intent', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-recall-1',
+          source: 'diet-record',
+          currentPage: 'diet-record',
+          sourceLabel: '饮食记录',
+          description: '围绕近期饮食、饮水和健康线索做本地回看',
+          initialIntent: 'recall',
+          suggestedInput: '我最近这周饮水怎么样？',
+          contextSummary: '当前入口：健康回看',
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    expect(screen.getByLabelText('本地回看输入')).toHaveValue('我最近这周饮水怎么样？');
+    expect(
+      screen.getByPlaceholderText('例如：请帮我补记今天的午餐、下午加餐和饮水情况。'),
+    ).toHaveValue('');
+  });
+
+  it('prefills coach input when launched with a coach intent', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-coach-1',
+          source: 'calendar',
+          currentPage: 'calendar',
+          sourceLabel: '周历面板',
+          description: '围绕课程和这周安排整理内容',
+          initialIntent: 'coach',
+          suggestedInput: '请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。',
+          contextSummary: '当前入口：学业陪跑',
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    expect(screen.getByLabelText('学业陪跑输入')).toHaveValue('请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。');
+    expect(
+      screen.getByPlaceholderText('例如：这周课程安排有点乱，周末想补复习并整理下周计划，帮我先梳理成周回顾和任务。'),
+    ).toHaveValue('');
+  });
+
+  it('adapts the input panel to the source scene and lets the user return to the source page', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    const onReturnToSource = vi.fn();
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        onReturnToSource={onReturnToSource}
+        entryContext={{
+          requestId: 'entry-daily-2',
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          sourceLabel: '每日总结',
+          description: '把今天的记录整理成任务、今日总结和明日计划',
+          suggestedInput: '今天把日报和明天计划一起补上。',
+          contextSummary: '当前日期：2026-04-18',
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-entry-context-banner');
+
+    expect(screen.getAllByText('整理今日内容').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText('把今天记录、今日总结补充和明日计划想法直接说出来，AI 会先拆成任务、今日总结补充和明日计划候选。'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText('例如：今天把统计页导出问题处理掉，再补几句今日总结，并把明天找导师写进计划。'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '把今天的完成情况补进今日总结，再把明天要找导师这件事转成任务。' }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '返回每日总结' }));
+    expect(onReturnToSource).toHaveBeenCalledWith('daily-summary');
+  });
+
+  it('shows provider status, parses input, and renders candidate sections', async () => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: ['请确认明天是否也要安排导师沟通'],
+        tasks: [
+          {
+            title: '处理统计页导出问题',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天完成了统计页导出问题处理。',
+        },
+        tomorrowPlanDraft: {
+          appendText: '明天联系导师。',
+        },
+        weeklyReviewDraft: {
+          contentAppend: '本周推进明显加快。',
+        },
+        sleepCandidate: {
+          date: '2026-04-17',
+          bedtime: '01:00',
+          wakeTime: '08:30',
+        },
+        dietCandidates: [
+          {
+            itemsText: '面和鸡蛋',
+            mealType: 'lunch',
+          },
+        ],
+        waterCandidate: {
+          goal: 2000,
+          intakes: [
+            {
+              amount: 300,
+              time: '14:00',
+            },
+          ],
+        },
+        unclassifiedText: '回头补课程笔记',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByText('当前设备已接入 AI 助手')).toBeInTheDocument();
+    expect(screen.getByText(/https:\/\/api\.openai\.com\/v1/)).toBeInTheDocument();
+    expect(screen.getByText(/gpt-4\.1-mini/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+      target: {
+        value: '今天把统计页导出问题处理掉，顺便写进今日总结，再给明天加一个找导师的任务。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(1);
+    });
+
+    expect(parseInputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableStreaming: false,
+      }),
+    );
+
+    expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
+    expect(screen.getByText('今天完成了统计页导出问题处理。')).toBeInTheDocument();
+    expect(screen.getByText('明天联系导师。')).toBeInTheDocument();
+    expect(screen.getByText('本周推进明显加快。')).toBeInTheDocument();
+    expect(screen.getByText('面和鸡蛋')).toBeInTheDocument();
+    expect(screen.getByText('回头补课程笔记')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '处理统计页导出问题',
+        }),
+        expect.objectContaining({
+          defaultPlanDate: formatDate(tomorrow),
+        }),
+      );
+    });
+
+    expect(await screen.findByText('任务候选已写入任务管理。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '写入今日总结' }));
+
+    await waitFor(() => {
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
+        date: expect.any(String),
+        appendText: '今天完成了统计页导出问题处理。',
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '写入明日计划' }));
+
+    await waitFor(() => {
+      expect(appendTomorrowPlanDraftMock).toHaveBeenCalledWith({
+        date: expect.any(String),
+        appendText: '明天联系导师。',
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '写入本周周回顾' }));
+
+    await waitFor(() => {
+      expect(confirmWeeklyReviewDraftMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: expect.any(String),
+          endDate: expect.any(String),
+          draft: expect.objectContaining({
+            contentAppend: '本周推进明显加快。',
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+
+    await waitFor(() => {
+      expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
+        {
+          date: '2026-04-17',
+          bedtime: '01:00',
+          wakeTime: '08:30',
+        },
+        expect.objectContaining({
+          defaultDate: expect.any(String),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+
+    await waitFor(() => {
+      expect(confirmDietCandidateMock).toHaveBeenCalledWith(
+        {
+          itemsText: '面和鸡蛋',
+          mealType: 'lunch',
+        },
+        expect.objectContaining({
+          defaultDate: expect.any(String),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '记录饮水' }));
+
+    await waitFor(() => {
+      expect(confirmWaterCandidateMock).toHaveBeenCalledWith(
+        {
+          goal: 2000,
+          intakes: [
+            {
+              amount: 300,
+              time: '14:00',
+            },
+          ],
+        },
+        expect.objectContaining({
+          defaultDate: expect.any(String),
+          defaultGoal: 2000,
+        }),
+      );
+    });
+  });
+
+  it('lets the user pick an existing task and apply an AI task update candidate', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-existing-1',
+        title: '找导师',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-17T08:00:00.000Z',
+      },
+    ]);
+    parseInputMock.mockResolvedValue(
+      createParseSuccessResult({
+        taskUpdates: [
+          {
+            targetHint: '找导师',
+            planDate: '2026-04-20',
+            description: '改到周三下午并补充要问的问题',
+          },
+        ],
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把找导师那个任务改到周三下午，还要补一下要问的问题',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /开始解析/ }));
+
+    expect(await screen.findByText('线索: 找导师')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-update-toggle-edit-0'));
+
+    const selectContainer = screen.getByTestId('ai-task-update-target-select-0');
+    const selectTrigger =
+      (selectContainer.querySelector('.ant-select-selector') as HTMLElement | null)
+      || (selectContainer.querySelector('.ant-select') as HTMLElement | null);
+    if (!selectTrigger) {
+      throw new Error('Task update select trigger not found');
+    }
+    fireEvent.mouseDown(selectTrigger);
+    fireEvent.click(await screen.findByText('找导师'));
+
+    fireEvent.click(screen.getByRole('button', { name: '应用到已有任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskUpdateCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetHint: '找导师',
+          selectedTaskId: 'task-existing-1',
+          planDate: '2026-04-20',
+          description: '改到周三下午并补充要问的问题',
+        }),
+        expect.objectContaining({
+          taskId: 'task-existing-1',
+        }),
+      );
+    });
+
+    expect(await screen.findByText('已把调整候选应用到已有任务。')).toBeInTheDocument();
+  });
+
+  it('keeps task updates manual while surfacing recommended existing tasks', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-existing-1',
+        title: '找导师',
+        status: 'todo',
+        scene: 'study',
+        planDate: '2026-04-20',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-18T09:00:00.000Z',
+      },
+      {
+        id: 'task-existing-2',
+        title: '联系导师确认答辩时间',
+        status: 'todo',
+        scene: 'study',
+        planDate: '2026-04-20',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:30:00.000Z',
+      },
+      {
+        id: 'task-existing-3',
+        title: '买牛奶',
+        status: 'todo',
+        scene: 'life',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+      },
+    ]);
+    parseInputMock.mockResolvedValue(
+      createParseSuccessResult({
+        taskUpdates: [
+          {
+            targetHint: '找导师',
+            scene: 'study',
+            planDate: '2026-04-20',
+            description: '改到周三下午并补充要问的问题',
+          },
+        ],
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把找导师那个任务改到周三下午，还要补一下要问的问题',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /开始解析/ }));
+
+    expect(await screen.findByText('线索: 找导师')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-update-toggle-edit-0'));
+
+    expect(await screen.findByText('推荐目标')).toBeInTheDocument();
+    const applyButton = screen.getByRole('button', { name: '应用到已有任务' });
+    expect(applyButton).toBeDisabled();
+
+    const recommendationButtons = screen.getAllByRole('button', { name: /直接选这个任务：/ });
+    expect(recommendationButtons[0]).toHaveTextContent('找导师');
+    expect(recommendationButtons[1]).toHaveTextContent('联系导师确认答辩时间');
+
+    fireEvent.click(screen.getByRole('button', { name: '直接选这个任务：找导师' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-task-update-selected-hint-0')).toHaveTextContent('找导师');
+    });
+    expect(applyButton).toBeEnabled();
+
+    fireEvent.click(applyButton);
+
+    await waitFor(() => {
+      expect(confirmTaskUpdateCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetHint: '找导师',
+          selectedTaskId: 'task-existing-1',
+        }),
+        expect.objectContaining({
+          taskId: 'task-existing-1',
+        }),
+      );
+    });
+  });
+
+  it('passes the device-local streaming preference into the AI parse request', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        enableStreaming: true,
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableStreaming: true,
+        }),
+      );
+    });
+  });
+
+  it('falls back to standard requests when the validated provider capability disables streaming', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        enableStreaming: true,
+        lastValidation: createValidationResult({
+          capabilities: {
+            structuredOutputs: true,
+            toolCalling: true,
+            streaming: false,
+            multiTurn: true,
+            chineseStable: true,
+          },
+        }),
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByText('流式解析不可用')).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableStreaming: false,
+        }),
+      );
+    });
+  });
+
+  it('prevents duplicate parse requests when the parse action is triggered repeatedly', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '今天把统计页导出问题处理掉，顺便写进今日总结。',
+      },
+    });
+
+    const parseButton = screen.getByRole('button', { name: /开始解析/ });
+    fireEvent.click(parseButton);
+    fireEvent.click(parseButton);
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('locks parsing and other confirm actions while a confirm-write action is running', async () => {
+    const pendingConfirm = createDeferred<Record<string, never>>();
+
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '处理统计页导出问题',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天完成了统计页导出问题处理。',
+        },
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+    confirmTaskCandidateMock.mockReturnValueOnce(pendingConfirm.promise);
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '今天把统计页导出问题处理掉，顺便写进今日总结。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await screen.findByText('处理统计页导出问题');
+
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledTimes(1);
+    });
+
+    const parseButton = screen.getByRole('button', { name: /开始解析/ });
+    const dailySummaryButton = screen.getByRole('button', { name: '写入今日总结' });
+
+    expect(parseButton).toBeDisabled();
+    expect(dailySummaryButton).toBeDisabled();
+
+    fireEvent.click(parseButton);
+    fireEvent.click(dailySummaryButton);
+
+    expect(parseInputMock).toHaveBeenCalledTimes(1);
+    expect(appendDailySummaryDraftMock).not.toHaveBeenCalled();
+
+    pendingConfirm.resolve({});
+
+    await screen.findByText('任务候选已写入任务管理。');
+  });
+
+  it('allows dismissing individual AI candidates without reparsing the whole result', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '处理统计页导出问题',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天完成了统计页导出问题处理。',
+        },
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '今天把统计页导出问题处理掉，顺便写进今日总结。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
+    expect(screen.getByText('今天完成了统计页导出问题处理。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '忽略任务' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('处理统计页导出问题')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('今天完成了统计页导出问题处理。')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '忽略今日总结' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('今天完成了统计页导出问题处理。')).not.toBeInTheDocument();
+    });
+  });
+
+  it('supports clarification follow-up reparsing with the previous input context', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock
+      .mockResolvedValueOnce({
+        ok: true,
+        providerPreset: 'openai',
+        providerKind: 'openai-compatible',
+        normalizedBaseUrl: 'https://api.openai.com/v1',
+        normalizedModel: 'gpt-4.1-mini',
+        surface: 'responses',
+        readiness: 'green',
+        parsedAt: '2026-04-17T10:01:00.000Z',
+        latencyMs: 120,
+        message: '解析完成',
+        warnings: [],
+        parsed: {
+          clarifications: ['请再补充明天联系导师的时间'],
+          tasks: [],
+          dailySummaryDraft: null,
+          tomorrowPlanDraft: {
+            appendText: '明天联系导师。',
+          },
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          dietCandidates: [],
+          waterCandidate: null,
+          unclassifiedText: '',
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        providerPreset: 'openai',
+        providerKind: 'openai-compatible',
+        normalizedBaseUrl: 'https://api.openai.com/v1',
+        normalizedModel: 'gpt-4.1-mini',
+        surface: 'responses',
+        readiness: 'green',
+        parsedAt: '2026-04-17T10:02:00.000Z',
+        latencyMs: 100,
+        message: '解析完成',
+        warnings: [],
+        parsed: {
+          clarifications: [],
+          tasks: [
+            {
+              title: '明天下午 15:00 联系导师',
+              isDailyPlan: true,
+            },
+          ],
+          dailySummaryDraft: null,
+          tomorrowPlanDraft: {
+            appendText: '明天下午 15:00 联系导师。',
+          },
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          dietCandidates: [],
+          waterCandidate: null,
+          unclassifiedText: '',
+        },
+        error: null,
+      });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '明天联系导师，帮我整理到明日计划',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('AI 还需要你补充的信息')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('ai-follow-up-input'), {
+      target: {
+        value: '明天下午 15:00 打电话给导师',
+      },
+    });
+    fireEvent.click(screen.getByTestId('ai-follow-up-submit'));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('明天联系导师，帮我整理到明日计划'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('补充信息（回答上一轮追问）：'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('明天下午 15:00 打电话给导师'),
+    }));
+
+    expect(await screen.findByText('明天下午 15:00 联系导师')).toBeInTheDocument();
+  });
+
+  it('keeps the same task candidate in edit mode after another task is dismissed', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:03:00.000Z',
+      latencyMs: 120,
+      message: '瑙ｆ瀽瀹屾垚',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '先做日总结图导出',
+            isDailyPlan: false,
+          },
+          {
+            title: '联系导师',
+            isDailyPlan: true,
+          },
+        ],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '帮我拆出两个任务',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('先做日总结图导出')).toBeInTheDocument();
+    expect(screen.getByText('联系导师')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-toggle-edit-1'));
+    fireEvent.change(screen.getByTestId('ai-task-title-1'), {
+      target: {
+        value: '明天 15:00 联系导师',
+      },
+    });
+
+    expect(screen.getByTestId('ai-task-title-1')).toHaveValue('明天 15:00 联系导师');
+
+    fireEvent.click(screen.getAllByRole('button', { name: '忽略任务' })[0]);
+
+    await waitFor(() => {
+      expect(screen.queryByText('先做日总结图导出')).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('ai-task-title-0')).toHaveValue('明天 15:00 联系导师');
+  });
+
+  it('allows editing task and daily summary candidates before confirming them', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '联系导师',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天推进了 AI 助手。',
+        },
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '帮我创建任务，再顺便写入今日总结',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('联系导师')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-toggle-edit-0'));
+    fireEvent.change(screen.getByTestId('ai-task-title-0'), {
+      target: {
+        value: '明天 15:00 联系导师',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '明天 15:00 联系导师',
+        }),
+        expect.any(Object),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '调整后再写入' }));
+    fireEvent.change(screen.getByTestId('ai-daily-summary-edit'), {
+      target: {
+        value: '今天推进了 AI 助手，并完成了一轮体验收口。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '写入今日总结' }));
+
+    await waitFor(() => {
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
+        date: expect.any(String),
+        appendText: '今天推进了 AI 助手，并完成了一轮体验收口。',
+      });
+    });
+  });
+
+  it('allows editing a diet candidate before confirming the write', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:01:00.000Z',
+      latencyMs: 120,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [
+          {
+            itemsText: '鸡蛋面',
+            mealType: 'lunch',
+          },
+        ],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '今天午饭吃了鸡蛋面',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('鸡蛋面')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-diet-toggle-edit-0'));
+    fireEvent.change(screen.getByTestId('ai-diet-items-0'), {
+      target: {
+        value: '鸡蛋面 + 喝了一杯牛奶',
+      },
+    });
+    fireEvent.change(screen.getByTestId('ai-diet-time-0'), {
+      target: {
+        value: '12:30',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+
+    await waitFor(() => {
+      expect(confirmDietCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          itemsText: '鸡蛋面 + 喝了一杯牛奶',
+          time: '12:30',
+          mealType: 'lunch',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('keeps the water intake input stable while editing', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:04:00.000Z',
+      latencyMs: 120,
+      message: '瑙ｆ瀽瀹屾垚',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: {
+          goal: 1800,
+          intakes: [
+            {
+              amount: 300,
+              time: '09:00',
+            },
+          ],
+        },
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '今天上午 9 点喝了 300 ml 水',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    fireEvent.click(await screen.findByTestId('ai-water-toggle-edit'));
+
+    const timeInput = screen.getByTestId('ai-water-intake-time-0');
+    fireEvent.change(timeInput, {
+      target: {
+        value: '09:30',
+      },
+    });
+
+    expect(screen.getByTestId('ai-water-intake-time-0')).toHaveValue('09:30');
+    expect(screen.getByTestId('ai-water-intake-time-0')).toBe(timeInput);
+  });
+
+  it('allows editing weekly review, sleep, and water candidates before confirming them', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:05:00.000Z',
+      latencyMs: 120,
+      message: '瑙ｆ瀽瀹屾垚',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: {
+          contentAppend: '本周把同步和 AI 助手的基线合在一起了',
+          nextWeekPlanAppend: '下周继续扩展 AI 手动闭环',
+        },
+        sleepCandidate: {
+          date: '2026-04-17',
+          bedtime: '01:00',
+          wakeTime: '08:30',
+        },
+        dietCandidates: [],
+        waterCandidate: {
+          goal: 2000,
+          intakes: [
+            {
+              amount: 300,
+              time: '09:00',
+            },
+          ],
+        },
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '帮我整理周回顾、睡眠和饮水',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    fireEvent.click(await screen.findByTestId('ai-weekly-review-toggle-edit'));
+    fireEvent.change(screen.getByTestId('ai-weekly-review-content-edit'), {
+      target: {
+        value: '本周把同步基线和 AI 助手入口都向前推进了',
+      },
+    });
+    fireEvent.change(screen.getByTestId('ai-weekly-review-next-plan-edit'), {
+      target: {
+        value: '下周继续做手动闭环和 AI 写入优化',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '写入本周周回顾' }));
+
+    await waitFor(() => {
+      expect(confirmWeeklyReviewDraftMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          draft: {
+            contentAppend: '本周把同步基线和 AI 助手入口都向前推进了',
+            nextWeekPlanAppend: '下周继续做手动闭环和 AI 写入优化',
+          },
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('ai-sleep-toggle-edit'));
+    fireEvent.change(screen.getByTestId('ai-sleep-bedtime-edit'), {
+      target: {
+        value: '00:30',
+      },
+    });
+    fireEvent.change(screen.getByTestId('ai-sleep-waketime-edit'), {
+      target: {
+        value: '08:10',
+      },
+    });
+    fireEvent.change(screen.getByTestId('ai-sleep-note-edit'), {
+      target: {
+        value: '比昨晚前提了一点',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+
+    await waitFor(() => {
+      expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
+        {
+          date: '2026-04-17',
+          bedtime: '00:30',
+          wakeTime: '08:10',
+          note: '比昨晚前提了一点',
+        },
+        expect.any(Object),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('ai-water-toggle-edit'));
+    fireEvent.change(screen.getByTestId('ai-water-intake-time-0'), {
+      target: {
+        value: '10:00',
+      },
+    });
+    fireEvent.click(screen.getByTestId('ai-water-add-intake'));
+    fireEvent.change(screen.getByTestId('ai-water-intake-time-1'), {
+      target: {
+        value: '14:30',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '记录饮水' }));
+
+    await waitFor(() => {
+      expect(confirmWaterCandidateMock).toHaveBeenCalledWith(
+        {
+          goal: 2000,
+          intakes: [
+            {
+              amount: 300,
+              time: '10:00',
+            },
+            {
+              amount: 0,
+              time: '14:30',
+            },
+          ],
+        },
+        expect.objectContaining({
+          defaultGoal: 2000,
+        }),
+      );
+    });
+  });
+
+  it('keeps wellness candidates in preview mode when AI wellness writes are disabled', async () => {
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        allowWellnessWrites: false,
+      }),
+    );
+    parseInputMock.mockResolvedValue({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      readiness: 'green',
+      parsedAt: '2026-04-17T10:06:00.000Z',
+      latencyMs: 140,
+      message: '解析完成',
+      warnings: [],
+      parsed: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: {
+          date: '2026-04-17',
+          bedtime: '00:30',
+          wakeTime: '08:30',
+          note: '昨晚睡得还行',
+        },
+        dietCandidates: [
+          {
+            date: '2026-04-17',
+            time: '12:30',
+            mealType: 'lunch',
+            itemsText: '鸡胸肉沙拉',
+          },
+        ],
+        waterCandidate: {
+          date: '2026-04-17',
+          goal: 2500,
+          intakes: [
+            {
+              amount: 500,
+              time: '09:00',
+            },
+          ],
+        },
+        unclassifiedText: '',
+      },
+      error: null,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '昨晚 00:30 睡，08:30 起，中午吃鸡胸肉沙拉，今天目标喝水 2500ml，早上喝了 500ml。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('当前只开放健康候选预览')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '记录睡眠' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '记录饮食' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '记录饮水' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录饮水' }));
+
+    expect(confirmSleepCandidateMock).not.toHaveBeenCalled();
+    expect(confirmDietCandidateMock).not.toHaveBeenCalled();
+    expect(confirmWaterCandidateMock).not.toHaveBeenCalled();
+  });
+
+  it('warns when the saved AI config has not been validated yet', async () => {
+    readSettingsSnapshotMock.mockResolvedValue({
+      general: {
+        username: 'User',
+        theme: 'sunset',
+      },
+      companion: {
+        useCustomName: false,
+        tone: 'gentle',
+        nameUsage: 'balanced',
+        lateNightCare: true,
+        focusCare: true,
+      },
+      schedule: {
+        startHour: 7,
+        endHour: 23,
+        startOfWeek: 1,
+        dayStartHour: 0,
+        timeFormat: '24h',
+        dateFormat: 'YYYY-MM-DD',
+        dateSeparator: '-',
+      },
+      focus: {
+        defaultDuration: 25,
+        allowManualEntry: true,
+        sounds: {
+          volume: 50,
+        },
+      },
+      notifications: {
+        dailySummary: {
+          enabled: true,
+          time: '21:00',
+        },
+        focusReminder: {
+          enabled: true,
+          interval: 120,
+        },
+      },
+      interface: {
+        showSplashScreen: false,
+        closeAction: 'ask',
+        buttonSfxEnabled: true,
+      },
+      diet: {
+        dailyWaterGoal: 2000,
+      },
+      dailySummary: {
+        sections: {
+          sleep: true,
+          focus: true,
+          diet: true,
+          journal: true,
+          tasks: true,
+          projectProgress: true,
+          habits: true,
+          tomorrowPlan: true,
+        },
+      },
+      sync: {},
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        lastValidatedAt: null,
+        lastValidation: null,
+      },
+    });
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-unvalidated')).toBeInTheDocument();
+  });
+
+  it('surfaces the last validation failure in the provider banner', async () => {
+    readSettingsSnapshotMock.mockResolvedValue({
+      general: {
+        username: 'User',
+        theme: 'sunset',
+      },
+      companion: {
+        useCustomName: false,
+        tone: 'gentle',
+        nameUsage: 'balanced',
+        lateNightCare: true,
+        focusCare: true,
+      },
+      schedule: {
+        startHour: 7,
+        endHour: 23,
+        startOfWeek: 1,
+        dayStartHour: 0,
+        timeFormat: '24h',
+        dateFormat: 'YYYY-MM-DD',
+        dateSeparator: '-',
+      },
+      focus: {
+        defaultDuration: 25,
+        allowManualEntry: true,
+        sounds: {
+          volume: 50,
+        },
+      },
+      notifications: {
+        dailySummary: {
+          enabled: true,
+          time: '21:00',
+        },
+        focusReminder: {
+          enabled: true,
+          interval: 120,
+        },
+      },
+      interface: {
+        showSplashScreen: false,
+        closeAction: 'ask',
+        buttonSfxEnabled: true,
+      },
+      diet: {
+        dailyWaterGoal: 2000,
+      },
+      dailySummary: {
+        sections: {
+          sleep: true,
+          focus: true,
+          diet: true,
+          journal: true,
+          tasks: true,
+          projectProgress: true,
+          habits: true,
+          tomorrowPlan: true,
+        },
+      },
+      sync: {},
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        lastValidatedAt: '2026-04-17T10:00:00.000Z',
+        lastValidation: createValidationResult({
+          ok: false,
+          readiness: 'red',
+          message: 'validation failed',
+          error: {
+            code: 'unauthorized',
+            retryable: false,
+            message: '401 unauthorized',
+          },
+        }),
+      },
+    });
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-invalid')).toBeInTheDocument();
+    expect(screen.getByText('401 unauthorized')).toBeInTheDocument();
+    expect(screen.getByText(/确认 API Key、Base URL 和 provider 是否对应/)).toBeInTheDocument();
+  });
+
+  it('blocks parsing after the latest validation failure until the user revalidates', async () => {
+    readSettingsSnapshotMock.mockResolvedValue({
+      general: {
+        username: 'User',
+        theme: 'sunset',
+      },
+      companion: {
+        useCustomName: false,
+        tone: 'gentle',
+        nameUsage: 'balanced',
+        lateNightCare: true,
+        focusCare: true,
+      },
+      schedule: {
+        startHour: 7,
+        endHour: 23,
+        startOfWeek: 1,
+        dayStartHour: 0,
+        timeFormat: '24h',
+        dateFormat: 'YYYY-MM-DD',
+        dateSeparator: '-',
+      },
+      focus: {
+        defaultDuration: 25,
+        allowManualEntry: true,
+        sounds: {
+          volume: 50,
+        },
+      },
+      notifications: {
+        dailySummary: {
+          enabled: true,
+          time: '21:00',
+        },
+        focusReminder: {
+          enabled: true,
+          interval: 120,
+        },
+      },
+      interface: {
+        showSplashScreen: false,
+        closeAction: 'ask',
+        buttonSfxEnabled: true,
+      },
+      diet: {
+        dailyWaterGoal: 2000,
+      },
+      dailySummary: {
+        sections: {
+          sleep: true,
+          focus: true,
+          diet: true,
+          journal: true,
+          tasks: true,
+          projectProgress: true,
+          habits: true,
+          tomorrowPlan: true,
+        },
+      },
+      sync: {},
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        lastValidatedAt: '2026-04-17T10:00:00.000Z',
+        lastValidation: createValidationResult({
+          ok: false,
+          readiness: 'red',
+          message: 'validation failed',
+          error: {
+            code: 'unauthorized',
+            retryable: false,
+            message: '401 unauthorized',
+          },
+        }),
+      },
+    });
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-invalid');
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+
+    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    expect(parseButton).toBeDisabled();
+
+    fireEvent.click(parseButton);
+    expect(parseInputMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the provider banner when the local API key version changes', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        lastValidatedAt: '2026-04-17T10:00:00.000Z',
+        lastValidation: createValidationResult({
+          secretVersion: 1,
+        }),
+      }),
+    );
+    readStatusMock
+      .mockResolvedValueOnce(createSecretStatus({
+        secretVersion: 1,
+      }))
+      .mockResolvedValueOnce(createSecretStatus({
+        secretVersion: 2,
+      }));
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+
+    window.dispatchEvent(new CustomEvent(aiSecretStatusChangedEventName));
+
+    await waitFor(() => {
+      expect(readStatusMock).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByTestId('ai-provider-banner-stale')).toBeInTheDocument();
+    expect(screen.getByText(/已变化项：API Key/)).toBeInTheDocument();
+  });
+
+  it('persists the latest AI draft locally after a successful parse', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock.mockResolvedValue(
+      createParseSuccessResult({
+        tasks: [
+          {
+            title: '整理本周会议纪要',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/), {
+      target: {
+        value: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await screen.findByText('整理本周会议纪要');
+
+    const savedDraft = JSON.parse(
+      localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null',
+    ) as Record<string, unknown> | null;
+
+    expect(savedDraft).not.toBeNull();
+    expect(savedDraft).toMatchObject({
+      input: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
+      parseResult: {
+        parsed: {
+          tasks: [
+            expect.objectContaining({
+              title: '整理本周会议纪要',
+            }),
+          ],
+        },
+      },
+    });
+  });
+
+  it('lets the user add a memory draft into the memory center as pending', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock.mockResolvedValue(
+      createParseSuccessResult({
+        memoryDrafts: [
+          {
+            kind: 'stable_constraint',
+            title: 'No heavy work after 11pm',
+            summary: 'Energy drops quickly after 23:00.',
+            confidence: 0.82,
+            riskLevel: 'low',
+            sourceRefs: [
+              {
+                sourceType: 'journal',
+                sourceId: '2026-04-18:lifeLog',
+                label: '2026-04-18 life log',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/), {
+      target: { value: 'Remember that I should not arrange heavy work after 11pm.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('No heavy work after 11pm')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '加入记忆中心' }));
+
+    await waitFor(() => {
+      expect(saveMemoryDraftAsPendingMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'No heavy work after 11pm',
+          kind: 'stable_constraint',
+        }),
+      );
+    });
+    expect(await screen.findByText('记忆草稿已加入记忆中心。')).toBeInTheDocument();
+  });
+
+  it('shows existing memory cards in the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+      createMemoryCard({
+        id: 'memory-2',
+        status: 'pending',
+        title: 'Morning classes need buffer time',
+        summary: 'Need at least 20 minutes before the first class.',
+      }),
+    ]);
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    expect(await screen.findByText('记忆中心')).toBeInTheDocument();
+    expect(screen.getByText('Night planning works better')).toBeInTheDocument();
+    expect(screen.getByText('Morning classes need buffer time')).toBeInTheDocument();
+    expect(screen.getAllByText('已确认').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('待确认').length).toBeGreaterThan(0);
+  });
+
+  it('surfaces pending-memory reminders and rich metadata in the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard({
+        id: 'memory-pending-1',
+        status: 'pending',
+        title: 'Morning classes need buffer time',
+        summary: 'Need at least 20 minutes before the first class.',
+        confidence: 0.73,
+        riskLevel: 'medium',
+        lastConfirmedAt: null,
+        lastUsedAt: '2026-04-18T06:45:00.000Z',
+        sourceRefs: [
+          {
+            sourceType: 'journal',
+            sourceId: '2026-04-17:lifeLog',
+            label: '2026-04-17 life log',
+            date: '2026-04-17',
+            excerpt: 'I almost missed the first class because there was no buffer time.',
+          },
+        ],
+      }),
+    ]);
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    expect(await screen.findByText('待确认记忆不会直接作为已确认事实使用')).toBeInTheDocument();
+    expect(screen.getByText('中风险')).toBeInTheDocument();
+    expect(screen.getByText('来源 1 条')).toBeInTheDocument();
+    expect(screen.getByText('2026-04-17 life log')).toBeInTheDocument();
+    expect(screen.getByText('最近用于回看 2026-04-18 06:45')).toBeInTheDocument();
+    expect(screen.getByText('只看待确认')).toBeInTheDocument();
+  });
+
+  it('supports local recall using confirmed memories', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+    ]);
+    ((window as any).electronAPI.dbRead as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {
+        '2026-04-17': {
+          date: '2026-04-17',
+          lifeLog: 'Night planning makes it easier to start light review tasks.',
+          tomorrowPlan: '',
+          updatedAt: '2026-04-17T08:00:00.000Z',
+        },
+      },
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/例如：我上周是怎么安排课程复习的/), {
+      target: { value: 'night planning' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始回看' }));
+
+    expect(await screen.findByText('回看可信度')).toBeInTheDocument();
+    expect(screen.getByText('高可信')).toBeInTheDocument();
+    expect(screen.getByText('已确认记忆 + 历史记录')).toBeInTheDocument();
+    expect(screen.getByText('已确认记忆 1 条')).toBeInTheDocument();
+    expect(screen.getByText('历史记录 1 条')).toBeInTheDocument();
+    expect(screen.getByText(/以下回答同时参考了已确认记忆与历史记录/)).toBeInTheDocument();
+    expect(await screen.findByText('回看中的已确认记忆')).toBeInTheDocument();
+    expect(screen.getAllByText(/历史记录摘要/).length).toBeGreaterThan(0);
+    expect(screen.getByText('来源引用')).toBeInTheDocument();
+    expect(screen.getAllByText('Night planning works better').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/After 21:00 prefer light review/).length).toBeGreaterThan(0);
+  });
+
+  it('lets the user edit a memory card from the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+    ]);
+    updateMemoryCardMock.mockResolvedValue(
+      createMemoryCard({
+        title: 'Heavy work should stop before 23:00',
+        summary: 'Late heavy work consistently causes energy collapse.',
+        updatedAt: '2026-04-18T10:00:00.000Z',
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+    expect(await screen.findByText('记忆中心')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑记忆' }));
+    fireEvent.change(screen.getByTestId('ai-memory-title-memory-1'), {
+      target: { value: 'Heavy work should stop before 23:00' },
+    });
+    fireEvent.change(screen.getByTestId('ai-memory-summary-memory-1'), {
+      target: { value: 'Late heavy work consistently causes energy collapse.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存记忆' }));
+
+    await waitFor(() => {
+      expect(updateMemoryCardMock).toHaveBeenCalledWith(
+        'memory-1',
+        expect.objectContaining({
+          title: 'Heavy work should stop before 23:00',
+          summary: 'Late heavy work consistently causes energy collapse.',
+        }),
+      );
+    });
+    expect(await screen.findByText('记忆已更新。')).toBeInTheDocument();
+    expect(screen.getByText('Heavy work should stop before 23:00')).toBeInTheDocument();
+  });
+
+  it('lets the user activate a pending memory card from the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard({
+        id: 'memory-pending-1',
+        status: 'pending',
+        title: 'Morning classes need buffer time',
+        summary: 'Need at least 20 minutes before the first class.',
+        lastConfirmedAt: null,
+      }),
+    ]);
+    activateMemoryCardMock.mockResolvedValue(
+      createMemoryCard({
+        id: 'memory-pending-1',
+        status: 'active',
+        title: 'Morning classes need buffer time',
+        summary: 'Need at least 20 minutes before the first class.',
+        lastConfirmedAt: '2026-04-18T11:00:00.000Z',
+        updatedAt: '2026-04-18T11:00:00.000Z',
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '确认为已记住' }));
+
+    await waitFor(() => {
+      expect(activateMemoryCardMock).toHaveBeenCalledWith('memory-pending-1');
+    });
+    expect(await screen.findByText('记忆已标记为已确认。')).toBeInTheDocument();
+    expect(screen.getByText('确认于 2026-04-18 11:00')).toBeInTheDocument();
+  });
+
+  it('lets the user archive a memory card from the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+    ]);
+    archiveMemoryCardMock.mockResolvedValue(
+      createMemoryCard({
+        status: 'archived',
+        updatedAt: '2026-04-18T12:00:00.000Z',
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '归档' }));
+
+    await waitFor(() => {
+      expect(archiveMemoryCardMock).toHaveBeenCalledWith('memory-1');
+    });
+    expect(await screen.findByText('记忆已归档。')).toBeInTheDocument();
+  });
+
+  it('lets the user delete a memory card from the memory center', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+    ]);
+    deleteMemoryCardMock.mockResolvedValue(
+      createMemoryCard({
+        deletedAt: '2026-04-18T12:30:00.000Z',
+        updatedAt: '2026-04-18T12:30:00.000Z',
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+
+    await waitFor(() => {
+      expect(deleteMemoryCardMock).toHaveBeenCalledWith('memory-1');
+    });
+    expect(await screen.findByText('记忆已删除。')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('Night planning works better')).not.toBeInTheDocument();
+    });
+  });
+
+  it('marks matched memories as recently used after local recall', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllMemoryCardsMock.mockResolvedValue([
+      createMemoryCard(),
+    ]);
+    touchMemoryCardUsageMock.mockResolvedValue(
+      createMemoryCard({
+        lastUsedAt: '2026-04-18T12:15:00.000Z',
+        updatedAt: '2026-04-18T12:15:00.000Z',
+      }),
+    );
+    ((window as any).electronAPI.dbRead as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {
+        '2026-04-17': {
+          date: '2026-04-17',
+          lifeLog: 'Night planning makes it easier to start light review tasks.',
+          tomorrowPlan: '',
+          updatedAt: '2026-04-17T08:00:00.000Z',
+        },
+      },
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/例如：我上周是怎么安排课程复习的/), {
+      target: { value: 'night planning' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始回看' }));
+
+    await screen.findByText('回看中的已确认记忆');
+    await waitFor(() => {
+      expect(touchMemoryCardUsageMock).toHaveBeenCalledWith('memory-1');
+    });
+    expect(screen.getByText('最近用于回看 2026-04-18 12:15')).toBeInTheDocument();
+  });
+
+  it('offers to restore the last local AI draft and can bring it back into the page', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    localStorage.setItem(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        savedAt: '2026-04-18T08:30:00.000Z',
+        input: '昨天那段周回顾顺手也帮我整理一下',
+        followUpInput: '',
+        clarificationThread: {
+          baseInput: '昨天那段周回顾顺手也帮我整理一下',
+          followUps: [],
+        },
+        parseResult: createParseSuccessResult({
+          weeklyReviewDraft: {
+            contentAppend: '这周整体推进比较稳定。',
+          },
+        }),
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+    expect(
+      screen.getByText('检测到最近一次未处理的 AI 解析草稿'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复草稿' }));
+
+    expect(
+      screen.getByDisplayValue('昨天那段周回顾顺手也帮我整理一下'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('这周整体推进比较稳定。')).toBeInTheDocument();
+  });
+
+  it('lets the user discard the last local AI draft without restoring it', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    localStorage.setItem(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        savedAt: '2026-04-18T08:30:00.000Z',
+        input: '这条草稿不想要了',
+        followUpInput: '',
+        clarificationThread: {
+          baseInput: '这条草稿不想要了',
+          followUps: [],
+        },
+        parseResult: createParseSuccessResult({
+          tasks: [
+            {
+              title: '旧草稿任务',
+              scene: 'study',
+              isDailyPlan: false,
+            },
+          ],
+        }),
+      }),
+    );
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+    expect(screen.getByText('检测到最近一次未处理的 AI 解析草稿')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '丢弃草稿' }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('检测到最近一次未处理的 AI 解析草稿'),
+      ).not.toBeInTheDocument();
+    });
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+    expect(screen.queryByText('旧草稿任务')).not.toBeInTheDocument();
+  });
+
+  it('fills the input when the user taps an example shortcut', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: '今天把统计页导出问题处理掉，晚上写周回顾，顺便提醒我明天找导师。',
+      }),
+    );
+
+    expect(
+      screen.getByDisplayValue('今天把统计页导出问题处理掉，晚上写周回顾，顺便提醒我明天找导师。'),
+    ).toBeInTheDocument();
+  });
+});

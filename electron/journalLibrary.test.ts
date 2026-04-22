@@ -209,4 +209,40 @@ describe('journal library backend', () => {
       'utf-8',
     );
   });
+
+  it('keeps a journal visible when it is cleared through the journal library write handler', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    journalsState.data.journals = {
+      '2026-03-18': {
+        date: '2026-03-18',
+        lifeLog: 'today body',
+        tomorrowPlan: '',
+      },
+    };
+
+    const handler = handlers.get('journal-library:write-file');
+    expect(handler).toBeTruthy();
+
+    const filePath = path.join(
+      'C:\\Documents\\LifeManager\\Journals',
+      '2026',
+      '2026-03',
+      '2026-03-18.md',
+    );
+    const result = await handler!({}, filePath, '');
+
+    expect(result).toEqual({ success: true });
+    expect(journalsState.data.journals['2026-03-18']).toEqual(
+      expect.objectContaining({
+        date: '2026-03-18',
+        lifeLog: '',
+        tomorrowPlan: '',
+        showInLibrary: true,
+      }),
+    );
+    expect(fsMock.writeFile).toHaveBeenCalledWith(filePath, '', 'utf-8');
+    expect(fsMock.unlink).not.toHaveBeenCalled();
+  });
 });

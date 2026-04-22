@@ -4,7 +4,23 @@ import type {
   AuthSessionSnapshot,
 } from './types/auth';
 import { DBData, DailyJournal } from './types';
-import type { SyncStatePatch, SyncStateSnapshot } from './types/sync';
+import type {
+  SyncApplyResult,
+  SyncRecordEnvelope,
+  SyncStatePatch,
+  SyncStateSnapshot,
+} from './types/sync';
+import type {
+  AIConnectionValidationInput,
+  AIConnectionValidationResult,
+  AISecretStatus,
+} from './shared/ai/providerTypes';
+import type {
+  AIAssistantCoachInput,
+  AIAssistantCoachResponse,
+  AIAssistantParseInput,
+  AIAssistantParseResult,
+} from './types/ai';
 
 export {};
 
@@ -80,11 +96,26 @@ declare global {
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
+      dbApplySyncRecords?: (
+        records: SyncRecordEnvelope[],
+      ) => Promise<SyncApplyResult>;
       authSessionRead?: () => Promise<AuthSessionSnapshot>;
       authSessionSave?: (
         session: AuthSessionInput,
       ) => Promise<AuthSessionSnapshot>;
       authSessionClear?: () => Promise<AuthSessionSnapshot>;
+      aiSecretReadStatus?: () => Promise<AISecretStatus>;
+      aiSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
+      aiSecretClear?: () => Promise<AISecretStatus>;
+      aiValidateConnection?: (
+        input: AIConnectionValidationInput,
+      ) => Promise<AIConnectionValidationResult>;
+      aiParseInput?: (
+        input: AIAssistantParseInput,
+      ) => Promise<AIAssistantParseResult>;
+      aiCoach?: (
+        input: AIAssistantCoachInput,
+      ) => Promise<AIAssistantCoachResponse>;
       syncStateRead?: () => Promise<SyncStateSnapshot>;
       syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { parseMarkdown, serializeMarkdown, type Block } from './markdownUtils';
+import {
+  extractMarkdownImageSources,
+  parseMarkdown,
+  serializeMarkdown,
+  type Block,
+} from './markdownUtils';
 
 describe('markdownUtils', () => {
   describe('parseMarkdown', () => {
@@ -123,6 +128,28 @@ describe('markdownUtils', () => {
         { id: '1', type: 'p', content: '&lt;script&gt;alert(1)&lt;/script&gt;' }
       ];
       expect(serializeMarkdown(blocks)).toBe('<script>alert(1)</script>');
+    });
+  });
+
+  describe('extractMarkdownImageSources', () => {
+    it('returns local and remote markdown image sources in order', () => {
+      const markdown = [
+        '![Local](D:\\\\Exports\\\\cover.png)',
+        '![File](file:///D:/Exports/journal.png)',
+        '![LifeManager](lifemanager-file:///D:/Exports/journal.png)',
+        '![Remote](https://example.com/cover.png)',
+      ].join('\n');
+
+      expect(extractMarkdownImageSources(markdown)).toEqual([
+        'D:\\\\Exports\\\\cover.png',
+        'file:///D:/Exports/journal.png',
+        'lifemanager-file:///D:/Exports/journal.png',
+        'https://example.com/cover.png',
+      ]);
+    });
+
+    it('returns an empty array for empty markdown', () => {
+      expect(extractMarkdownImageSources('')).toEqual([]);
     });
   });
 });

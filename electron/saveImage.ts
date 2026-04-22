@@ -25,6 +25,23 @@ export const writeBase64ImageFile = async (filePath: string, data: string) => {
   await fs.promises.writeFile(filePath, buffer);
 };
 
+async function resolveAvailableImagePath(dir: string, fileName: string) {
+  const parsed = path.parse(fileName);
+  let index = 1;
+
+  while (true) {
+    const suffix = index === 1 ? '' : ` (${index})`;
+    const candidate = path.join(dir, `${parsed.name}${suffix}${parsed.ext}`);
+
+    try {
+      await fs.promises.access(candidate, fs.constants.F_OK);
+      index += 1;
+    } catch {
+      return candidate;
+    }
+  }
+}
+
 export const saveImageToDefaultPath = async ({
   data,
   fileName,
@@ -58,7 +75,7 @@ export const saveImageToDefaultPath = async ({
     return { canceled: true, error: '导出路径不可写，请在用户选项中重新设置', normalizedDir: dir };
   }
 
-  const filePath = path.join(dir, fileName);
+  const filePath = await resolveAvailableImagePath(dir, fileName);
   await writeBase64ImageFile(filePath, data);
   return { canceled: false, filePath, normalizedDir: dir };
 };

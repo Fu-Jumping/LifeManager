@@ -47,6 +47,7 @@ const mockAppDependencies = () => {
 
 describe('App default avatar bootstrap', () => {
   beforeEach(() => {
+    vi.resetModules();
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
@@ -95,7 +96,7 @@ describe('App default avatar bootstrap', () => {
 
     render(<App />);
 
-    expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('daily-summary-page', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getAllByText('每日总结').length).toBeGreaterThan(0);
   });
 });

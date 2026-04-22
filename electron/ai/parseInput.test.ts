@@ -1,0 +1,209 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { parseAIInput } from './parseInput';
+
+const createRegistry = (adapterOverrides: Partial<{
+  parseInput: (request: unknown) => Promise<{
+    surface: 'responses' | 'chat-completions';
+    message: string;
+    rawResult: unknown;
+  }>;
+}> = {}) => ({
+  get: () => ({
+    kind: 'openai-compatible' as const,
+    validateConnection: vi.fn(),
+    parseInput: adapterOverrides.parseInput ?? vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '处理统计导出问题',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天把统计页导出问题处理掉了。',
+        },
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+    })),
+  }),
+});
+
+describe('parseAIInput', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: ' https://api.openai.com/v1/ ',
+    model: ' gpt-4.1-mini ',
+    enableStreaming: false,
+    input: '今天把统计页导出问题处理掉，顺便写进今日总结',
+    context: {
+      currentDate: '2026-04-17',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-04-13',
+      weekEndDate: '2026-04-19',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  it('returns normalized structured output from the provider adapter', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry(),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      providerPreset: 'openai',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      surface: 'responses',
+      message: '解析完成',
+      error: null,
+      parsed: {
+        clarifications: [],
+        tasks: [
+          {
+            title: '处理统计导出问题',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+        dailySummaryDraft: {
+          appendText: '今天把统计页导出问题处理掉了。',
+        },
+      },
+    });
+  });
+
+  it('passes the streaming preference through to the provider adapter', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: true,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableStreaming: true,
+      }),
+    );
+  });
+
+  it('returns a stable preflight error when the API key is missing', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: '',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry(),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('解析失败');
+    expect(result.error).toMatchObject({
+      code: 'missing-api-key',
+      retryable: false,
+      message: '请先保存 API Key',
+    });
+    expect(result.parsed.tasks).toEqual([]);
+  });
+
+  it('normalizes invalid JSON responses into a stable parse error', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: '{not-json',
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({
+      code: 'invalid-json',
+      retryable: false,
+    });
+    expect(result.parsed).toMatchObject({
+      clarifications: [],
+      tasks: [],
+      dailySummaryDraft: null,
+      tomorrowPlanDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      dietCandidates: [],
+      waterCandidate: null,
+      unclassifiedText: '',
+    });
+  });
+
+  it('downgrades readiness and emits a warning when parsing falls back to chat completions', async () => {
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        providerPreset: 'custom-openai-compatible',
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'chat-completions',
+            message: '解析完成，但当前 endpoint 使用兼容回退链路',
+            rawResult: {
+              clarifications: [],
+              tasks: [],
+              dailySummaryDraft: null,
+              tomorrowPlanDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              dietCandidates: [],
+              waterCandidate: null,
+              unclassifiedText: '回退解析',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.readiness).toBe('yellow');
+    expect(result.surface).toBe('chat-completions');
+    expect(result.warnings).toContain('当前 provider 使用兼容回退链路，结构化稳定性较弱。');
+  });
+});

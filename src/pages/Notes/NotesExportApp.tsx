@@ -5,7 +5,7 @@ import { getBasename } from './utils/path';
 type ExportStatus = 'loading' | 'ready' | 'error';
 
 const NotesExportRenderer = React.lazy(() => import('./NotesExportRenderer'));
-const exportRendererLoadingFallback = <div style={{ color: '#6b7280' }}>Preparing export…</div>;
+const exportRendererLoadingFallback = <div style={{ color: '#6b7280' }}>正在准备导出…</div>;
 
 const NotesExportApp: React.FC = () => {
   const filePath = useMemo(() => new URLSearchParams(window.location.search).get('filePath') || '', []);
@@ -21,7 +21,7 @@ const NotesExportApp: React.FC = () => {
       if (!filePath) {
         if (disposed) return;
         setStatus('error');
-        setError('Missing note path');
+        setError('缺少笔记路径');
         return;
       }
 
@@ -30,7 +30,7 @@ const NotesExportApp: React.FC = () => {
 
       if (!res.success || typeof res.content !== 'string') {
         setStatus('error');
-        setError(res.error || 'Failed to load note');
+        setError(res.error || '加载笔记失败');
         return;
       }
 
@@ -72,7 +72,7 @@ const NotesExportApp: React.FC = () => {
     };
   }, [error, isRendererReady, markdown, status]);
 
-  const title = filePath ? getBasename(filePath).replace(/\.md$/i, '') : 'Note export';
+  const title = filePath ? getBasename(filePath).replace(/\.md$/i, '') : '笔记导出';
 
   return (
     <div
@@ -87,12 +87,12 @@ const NotesExportApp: React.FC = () => {
       <div style={{ maxWidth: 760, margin: '0 auto' }}>
         <header style={{ marginBottom: 24 }}>
           <div style={{ fontSize: 14, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#6b7280' }}>
-            Notes Export
+            笔记导出
           </div>
           <h1 style={{ margin: '8px 0 0', fontSize: 30, lineHeight: 1.2 }}>{title}</h1>
         </header>
 
-        {status === 'loading' && <div style={{ color: '#6b7280' }}>Preparing export…</div>}
+        {status === 'loading' && <div style={{ color: '#6b7280' }}>正在准备导出…</div>}
 
         {status === 'error' && (
           <div

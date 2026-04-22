@@ -1,0 +1,163 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ProgressRecord, Task } from '../types';
+import { createTaskProgressCommands } from './taskProgress';
+
+describe('task progress commands', () => {
+  it('updates a regular progress task and appends a progress record through the command seam', async () => {
+    const task: Task = {
+      id: 'task-1',
+      title: 'Progress count task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 2,
+      },
+    };
+    const writeTasks = vi.fn();
+    const writeProgressRecords = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => {
+          writeProgressRecords(records);
+          return records;
+        },
+      },
+    });
+
+    const result = await commands.applyTaskProgress(
+      {
+        taskId: 'task-1',
+        date: '2026-04-17',
+        mode: 'delta',
+        value: 3,
+        source: 'detail',
+        deltaNote: '添加增量',
+      },
+      '2026-04-17T12:00:00.000Z',
+    );
+
+    expect(writeTasks).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-1',
+        status: 'todo',
+        updatedAt: '2026-04-17T12:00:00.000Z',
+        progressConfig: expect.objectContaining({
+          currentCount: 5,
+        }),
+      }),
+    ]);
+    expect(writeProgressRecords).toHaveBeenCalledWith([
+      expect.objectContaining({
+        taskId: 'task-1',
+        date: '2026-04-17',
+        unitType: 'count',
+        delta: 3,
+        note: '添加增量',
+        source: 'detail',
+        createdAt: '2026-04-17T12:00:00.000Z',
+      }),
+    ]);
+    expect(result.changed).toBe(true);
+    expect(result.record).toEqual(
+      expect.objectContaining({
+        taskId: 'task-1',
+        delta: 3,
+        unitType: 'count',
+      }),
+    );
+  });
+
+  it('normalizes impossible day-based progress without emitting an extra record', async () => {
+    const task: Task = {
+      id: 'task-2',
+      title: 'Day project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 30,
+        unit: '天',
+        currentCount: 10,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'in_progress',
+      },
+    };
+    const existingRecord: ProgressRecord = {
+      id: 'record-1',
+      taskId: 'task-2',
+      date: '2026-04-17',
+      unitType: 'day',
+      delta: 1,
+      source: 'detail',
+      createdAt: '2026-04-17T08:00:00.000Z',
+    };
+    const writeTasks = vi.fn();
+    const writeProgressRecords = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [existingRecord],
+        writeAll: async (records) => {
+          writeProgressRecords(records);
+          return records;
+        },
+      },
+    });
+
+    const result = await commands.applyTaskProgress(
+      {
+        taskId: 'task-2',
+        date: '2026-04-17',
+        mode: 'absolute',
+        value: 1,
+        source: 'detail',
+        absoluteNote: '修改累计',
+      },
+      '2026-04-17T12:00:00.000Z',
+    );
+
+    expect(writeTasks).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-2',
+        progressConfig: expect.objectContaining({
+          currentCount: 1,
+        }),
+      }),
+    ]);
+    expect(writeProgressRecords).not.toHaveBeenCalled();
+    expect(result.changed).toBe(true);
+    expect(result.record).toBeUndefined();
+    expect(result.progressRecords).toEqual([existingRecord]);
+  });
+});

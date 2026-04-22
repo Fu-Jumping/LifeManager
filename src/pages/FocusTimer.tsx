@@ -24,7 +24,7 @@ import {
   resolveLocalMediaDisplayUrl,
   toLifeManagerThumbnailUrl,
 } from '../utils/urlUtils';
-import { fromMinutes, toMinutes } from '../utils/progressTime';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
@@ -91,7 +91,7 @@ const ExitFullscreenIcon = ({ isFullscreen, onClick }: { isFullscreen: boolean, 
             onMouseLeave={(e) => e.currentTarget.style.opacity = '0.6'}
             onClick={onClick}
         >
-            <Tooltip title="Exit Fullscreen" placement="left">
+            <Tooltip title="退出全屏" placement="left">
                 <FullscreenExitOutlined style={{ fontSize: 20, color: '#fff', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />
             </Tooltip>
         </div>
@@ -294,7 +294,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const showImportFeedback = React.useCallback((title: string, added: number, skipped: Array<{ name: string; reason: string }>) => {
     if (added > 0 && skipped.length === 0) {
-      messageApi.success(`${title}: imported ${added} item(s)`);
+      messageApi.success(`${title}：已导入 ${added} 个项目`);
       return;
     }
     const maxLines = 200;
@@ -302,7 +302,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const truncated = skipped.length > maxLines;
     if (added === 0 && skipped.length > 0) {
       modalApi.info({
-        title: `${title}: no files were imported`,
+        title: `${title}：没有可导入的文件`,
         content: (
           <div style={{ maxHeight: 240, overflow: 'auto' }}>
             {shown.map((s, idx) => (
@@ -311,14 +311,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 <div style={{ color: '#888' }}>{s.reason}</div>
               </div>
             ))}
-            {truncated && <div style={{ color: '#888', marginTop: 8 }}>Only showing first {maxLines} items</div>}
+            {truncated && <div style={{ color: '#888', marginTop: 8 }}>仅显示前 {maxLines} 项</div>}
           </div>
         ),
       });
       return;
     }
     modalApi.info({
-      title: `${title}: imported ${added}, skipped ${skipped.length}`,
+      title: `${title}：已导入 ${added} 项，跳过 ${skipped.length} 项`,
       content: (
         <div style={{ maxHeight: 240, overflow: 'auto' }}>
           {shown.map((s, idx) => (
@@ -327,7 +327,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               <div style={{ color: '#888' }}>{s.reason}</div>
             </div>
           ))}
-          {truncated && <div style={{ color: '#888', marginTop: 8 }}>Only showing first {maxLines} items</div>}
+          {truncated && <div style={{ color: '#888', marginTop: 8 }}>仅显示前 {maxLines} 项</div>}
         </div>
       ),
     });
@@ -348,7 +348,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const startNoise = React.useCallback(() => {
     if (noises.length === 0) {
       setIsPlayingNoise(false);
-      messageApi.info('Please import background audio first');
+      messageApi.info('请先导入背景音');
       return;
     }
     const validCurrent = currentNoise && noises.some((n) => n.id === currentNoise);
@@ -420,7 +420,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                   if (settings.bgTimerInterval) setBgTimerInterval(settings.bgTimerInterval);
                   if (settings.lastBgId) setCurrentBg(settings.lastBgId);
                   if (settings.lastAudioId) setCurrentNoise(settings.lastAudioId);
-                  if (settings.volume) setVolume(settings.volume);
               } catch (e) {
                   console.error('Failed to load focus settings', e);
               }
@@ -447,10 +446,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           bgTimerInterval,
           lastBgId: currentBg,
           lastAudioId: currentNoise,
-          volume
       };
       localStorage.setItem('focusSettings', JSON.stringify(settings));
-  }, [audioMode, bgMode, bgTimerInterval, currentBg, currentNoise, volume]);
+  }, [audioMode, bgMode, bgTimerInterval, currentBg, currentNoise]);
 
   // Manual Add Modal State
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
@@ -538,7 +536,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                            if (name === 'AbortError') return;
                            console.log('Autoplay prevented:', e);
                            setIsPlayingNoise(false);
-                            messageApi.error('Unable to play the selected background audio. Please re-import it.');
+                            messageApi.error('无法播放所选背景音，请重新导入。');
                        });
                    }
               }
@@ -946,7 +944,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     try {
       await addFocusSession(newLog);
-      messageApi.success('Focus log saved');
+      messageApi.success('专注记录已保存');
     } catch (err) {
       console.error(err);
       messageApi.error('保存失败');
@@ -962,7 +960,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     didCompleteRef.current = true;
     if (timerRef.current) clearInterval(timerRef.current);
     playSfx('end');
-    messageApi.success('Focus session completed');
+    messageApi.success('本次专注已完成');
     saveRecord(true);
     resetTimer();
   };
@@ -1032,15 +1030,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         return;
     }
     if (focusType === 'custom' && !tag) {
-        messageApi.warning('Please enter a focus label');
+        messageApi.warning('请输入专注标签');
         return;
     }
     if (focusType === 'task' && !selectedTaskId) {
-        messageApi.warning('Please select a task');
+        messageApi.warning('请选择任务');
         return;
     }
     if (focusType === 'habit' && !selectedHabitId) {
-        messageApi.warning('Please select a habit');
+        messageApi.warning('请选择习惯');
         return;
     }
 
@@ -1069,8 +1067,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const handleStop = () => {
     const confirm = typeof modalApi.confirm === 'function' ? modalApi.confirm : Modal.confirm;
     confirm({
-      title: 'End Focus?',
-      content: 'Are you sure you want to stop the current focus session?',
+      title: '结束本次专注？',
+      content: '确认要停止当前专注并结束计时吗？',
       okText: '确定结束',
       cancelText: '继续',
       onOk: async () => {
@@ -1271,7 +1269,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const lastKey = kind === 'background' ? 'focusImportLastPathBg' : 'focusImportLastPathAudio';
     const defaultPath = localStorage.getItem(lastKey) || undefined;
     if (!window.electronAPI?.selectMedia) {
-      messageApi.error('Import is only available in the desktop app');
+      messageApi.error('导入功能仅在桌面端可用');
       return;
     }
     const res = await window.electronAPI?.selectMedia?.({ kind, mode, defaultPath });
@@ -1280,7 +1278,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const result = kind === 'background'
       ? addBackgroundsFromPaths(res.filePaths, res.baseDir)
       : addNoisesFromPaths(res.filePaths, res.baseDir);
-    showImportFeedback(kind === 'background' ? 'Background Import Result' : 'Audio Import Result', result.added, result.skipped);
+    showImportFeedback(kind === 'background' ? '背景图导入结果' : '背景音导入结果', result.added, result.skipped);
   }, [addBackgroundsFromPaths, addNoisesFromPaths, showImportFeedback]);
 
   const removeBackgroundFromLibrary = React.useCallback((bgId: string) => {
@@ -1363,7 +1361,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     <div style={{ width: 320, minHeight: 120, padding: 16, background: 'var(--color-bg-container)' }} />
   );
 
-  const displayPanelContent = isDisplayPanelOpen ? (
+  const displayPanelContent = (
     <Suspense fallback={settingsPanelFallback}>
       <FocusTimerDisplayPanel
         clockMode={clockMode}
@@ -1374,9 +1372,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         onFontFamilyChange={setFontFamily}
       />
     </Suspense>
-  ) : null;
+  );
 
-  const backgroundPanelContent = isBackgroundPanelOpen ? (
+  const backgroundPanelContent = (
     <Suspense fallback={settingsPanelFallback}>
       <FocusTimerBackgroundPanel
         backgrounds={backgrounds}
@@ -1393,7 +1391,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         makeThumbUrl={makeThumbUrl}
       />
     </Suspense>
-  ) : null;
+  );
 
   const persistVolume = async (value: number) => {
     try {
@@ -1409,7 +1407,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
   };
 
-  const audioPanelContent = isAudioPanelOpen ? (
+  const audioPanelContent = (
     <Suspense fallback={settingsPanelFallback}>
       <FocusTimerAudioPanel
         isPlayingNoise={isPlayingNoise}
@@ -1430,7 +1428,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         onRemoveNoise={removeNoiseFromLibrary}
       />
     </Suspense>
-  ) : null;
+  );
 
   return (
     <div style={{
@@ -1452,7 +1450,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         borderRadius: isFullScreen ? 0 : 16,
         overflow: 'hidden',
     }}>
-      <audio ref={audioRef} loop />
+      <audio ref={audioRef} loop={audioMode === 'single'} />
 
       <div
         style={{
@@ -1590,24 +1588,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                 {isProjectTask(item) && item.progressConfig && (
                                                     <div style={{ marginTop: 4 }}>
                                                         {(() => {
-                                                          const cfg = item.progressConfig!;
-                                                          const isTime = cfg.type === 'time';
-                                                          const isDayTime = isTime && cfg.unit === '\u5929';
-                                                          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
-                                                          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(item.timeSpent || 0)) : (cfg.currentCount || 0);
-                                                          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
-                                                          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
-                                                          const totalDisplay = cfg.total;
+                                                          const metrics = resolveTaskProgressMetrics(item, dayjs().format('YYYY-MM-DD'));
+                                                          if (!metrics) return null;
                                                           return (
                                                             <>
                                                               <Progress
-                                                                percent={percent}
+                                                                percent={metrics.percent}
                                                                 size="small"
                                                                 showInfo={false}
                                                                 strokeColor={item.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
                                                               />
                                                               <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 2 }}>
-                                                                进度: {currentDisplay} / {totalDisplay} {cfg.unit}
+                                                                进度: {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
                                                               </div>
                                                             </>
                                                           );
@@ -1617,7 +1609,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                             </div>
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                            <Tooltip title={item.status === 'completed' ? 'Mark Incomplete' : 'Mark Complete'}>
+                                            <Tooltip title={item.status === 'completed' ? '标记为未完成' : '标记为已完成'}>
                                                 <Button
                                                     type="text"
                                                     shape="circle"
@@ -1625,7 +1617,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                     onClick={(e) => handleTaskComplete(item, e)}
                                                 />
                                             </Tooltip>
-                                            <Tooltip title="Start Now">
+                                            <Tooltip title="立即开始专注">
                                                 <Button
                                                     type="text"
                                                     shape="circle"
@@ -1732,7 +1724,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     )}
 
                                                                     {item.type === 'count' && (
-                                                                        <Tooltip title="Add One">
+                                                                        <Tooltip title="加一">
                                                                             <Button
                                                                                 type="text"
                                                                                 size="small"
@@ -1747,7 +1739,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     )}
 
                                                                     {item.type === 'time' && (
-                                                                        <Tooltip title="Start Focus">
+                                                                        <Tooltip title="开始专注">
                                                                             <Button
                                                                                 type="text"
                                                                                 size="small"
@@ -1849,13 +1841,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isBackgroundPanelOpen}
                                   onOpenChange={setIsBackgroundPanelOpen}
                               >
-                                  <Tooltip title="Background Settings">
-                                      <Button 
-                                          type="text" 
-                                          icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      type="text"
+                                      title="背景图设置"
+                                      icon={<PictureOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />}
+                                      style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                  />
                               </Popover>
                               <Popover
                                   content={audioPanelContent}
@@ -1865,13 +1856,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isAudioPanelOpen}
                                   onOpenChange={setIsAudioPanelOpen}
                               >
-                                  <Tooltip title="Audio Settings">
-                                      <Button 
-                                          type="text" 
-                                          icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      type="text"
+                                      title="背景音设置"
+                                      icon={<SoundOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />}
+                                      style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                  />
                               </Popover>
                               <Popover
                                   content={displayPanelContent}
@@ -1881,13 +1871,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isDisplayPanelOpen}
                                   onOpenChange={setIsDisplayPanelOpen}
                               >
-                                  <Tooltip title="显示设置">
-                                      <Button 
-                                          type="text" 
-                                          icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />} 
-                                          style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      type="text"
+                                      title="显示设置"
+                                      icon={<SettingOutlined style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.5))' }} />}
+                                      style={{ color: 'var(--color-text-main)', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}
+                                  />
                               </Popover>
                         </div>
                     )}
@@ -1903,17 +1892,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isBackgroundPanelOpen}
                                   onOpenChange={setIsBackgroundPanelOpen}
                               >
-                                  <Tooltip title="Background Settings">
-                                      <Button 
-                                          shape="circle" 
-                                          icon={<PictureOutlined />} 
-                                          style={{ 
-                                              background: 'rgba(0,0,0,0.3)', 
-                                              border: 'none', 
-                                              color: '#fff' 
-                                          }} 
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      shape="circle"
+                                      title="背景图设置"
+                                      icon={<PictureOutlined />}
+                                      style={{
+                                          background: 'rgba(0,0,0,0.3)',
+                                          border: 'none',
+                                          color: '#fff'
+                                      }}
+                                  />
                               </Popover>
                               <Popover
                                   content={audioPanelContent}
@@ -1923,17 +1911,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isAudioPanelOpen}
                                   onOpenChange={setIsAudioPanelOpen}
                               >
-                                  <Tooltip title="Audio Settings">
-                                      <Button 
-                                          shape="circle" 
-                                          icon={<SoundOutlined />} 
-                                          style={{ 
-                                              background: 'rgba(0,0,0,0.3)', 
-                                              border: 'none', 
-                                              color: '#fff' 
-                                          }} 
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      shape="circle"
+                                      title="背景音设置"
+                                      icon={<SoundOutlined />}
+                                      style={{
+                                          background: 'rgba(0,0,0,0.3)',
+                                          border: 'none',
+                                          color: '#fff'
+                                      }}
+                                  />
                               </Popover>
                               <Popover
                                   content={displayPanelContent}
@@ -1943,17 +1930,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   open={isDisplayPanelOpen}
                                   onOpenChange={setIsDisplayPanelOpen}
                               >
-                                  <Tooltip title="显示设置">
-                                      <Button 
-                                          shape="circle" 
-                                          icon={<SettingOutlined />} 
-                                          style={{ 
-                                              background: 'rgba(0,0,0,0.3)', 
-                                              border: 'none', 
-                                              color: '#fff' 
-                                          }} 
-                                      />
-                                  </Tooltip>
+                                  <Button
+                                      shape="circle"
+                                      title="显示设置"
+                                      icon={<SettingOutlined />}
+                                      style={{
+                                          background: 'rgba(0,0,0,0.3)',
+                                          border: 'none',
+                                          color: '#fff'
+                                      }}
+                                  />
                               </Popover>
                         </div>
                     )}
@@ -1982,8 +1968,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 className={isFullScreen ? 'dark-mode-radio' : ''}
                             >
                                 <Radio.Button value="pomodoro">番茄钟 (25m)</Radio.Button>
-                                <Radio.Button value="custom">Custom</Radio.Button>
-                                <Radio.Button value="stopwatch">Stopwatch</Radio.Button>
+                                <Radio.Button value="custom">自定义倒计时</Radio.Button>
+                                <Radio.Button value="stopwatch">正计时</Radio.Button>
                             </Radio.Group>
                         </div>
                     )}
@@ -2032,7 +2018,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 popupMatchSelectWidth={false}
                             >
                                 <Option value="task">今日行动</Option>
-                                <Option value="custom">Custom</Option>
+                                <Option value="custom">自定义内容</Option>
                             </Select>
 
                             {focusType === 'task' && (
@@ -2136,7 +2122,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     )}
 
                     <Space size={32}>
-                        <Tooltip title={!hasStarted ? "Start Focus" : (isActive ? "Pause Timer" : "Resume Focus")}>
+                        <Tooltip title={!hasStarted ? "开始专注" : (isActive ? "暂停计时" : "继续专注")}>
                             <Button 
                                 type="primary" 
                                 shape="circle" 

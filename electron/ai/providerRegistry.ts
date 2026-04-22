@@ -1,0 +1,87 @@
+import type {
+  AIConnectionValidationInput,
+  AIProviderKind,
+  AIValidationSurface,
+} from '../../src/shared/ai/providerTypes';
+import { createAzureOpenAIProvider } from './providers/azureOpenAI';
+import { createOpenAICompatibleProvider } from './providers/openaiCompatible';
+
+export interface ProviderValidationRequest
+  extends Omit<AIConnectionValidationInput, 'baseUrl' | 'model'> {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  timeoutMs: number;
+}
+
+export interface ProviderValidationSuccess {
+  surface: AIValidationSurface;
+  message: string;
+}
+
+export interface ProviderParseRequest extends ProviderValidationRequest {
+  enableStreaming?: boolean;
+  systemPrompt: string;
+  userPrompt: string;
+  schemaName: string;
+  schema: Record<string, unknown>;
+}
+
+export interface ProviderParseSuccess {
+  surface: AIValidationSurface;
+  message: string;
+  rawResult: unknown;
+}
+
+export class ProviderValidationHttpError extends Error {
+  statusCode: number;
+  surface: AIValidationSurface;
+
+  constructor(
+    statusCode: number,
+    message: string,
+    surface: AIValidationSurface,
+  ) {
+    super(message);
+    this.name = 'ProviderValidationHttpError';
+    this.statusCode = statusCode;
+    this.surface = surface;
+  }
+}
+
+export interface AIProviderAdapter {
+  kind: AIProviderKind;
+  validateConnection: (
+    request: ProviderValidationRequest,
+  ) => Promise<ProviderValidationSuccess>;
+  parseInput: (
+    request: ProviderParseRequest,
+  ) => Promise<ProviderParseSuccess>;
+}
+
+export interface AIProviderRegistry {
+  get: (kind: AIProviderKind) => AIProviderAdapter;
+}
+
+export const createProviderRegistry = (deps: {
+  fetchImpl?: typeof fetch;
+} = {}): AIProviderRegistry => {
+  const openaiCompatibleProvider = createOpenAICompatibleProvider(deps);
+  const azureOpenAIProvider = createAzureOpenAIProvider(deps);
+
+  const adapters = new Map<AIProviderKind, AIProviderAdapter>([
+    [openaiCompatibleProvider.kind, openaiCompatibleProvider],
+    [azureOpenAIProvider.kind, azureOpenAIProvider],
+  ]);
+
+  return {
+    get: (kind) => {
+      const adapter = adapters.get(kind);
+      if (!adapter) {
+        throw new Error(`Unsupported AI provider kind: ${kind}`);
+      }
+
+      return adapter;
+    },
+  };
+};

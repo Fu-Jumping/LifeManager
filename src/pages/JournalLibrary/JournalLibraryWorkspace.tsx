@@ -369,6 +369,20 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 </div>
               </div>
             </div>
+            <div
+              role="note"
+              style={{
+                marginTop: 8,
+                borderRadius: 10,
+                padding: '8px 10px',
+                fontSize: 12,
+                lineHeight: 1.5,
+                color: 'rgba(255,255,255,0.78)',
+                background: 'rgba(255,255,255,0.06)',
+              }}
+            >
+              当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。
+            </div>
           </div>
 
           <div className="notes-sidebar-content">{renderSidebarContent()}</div>

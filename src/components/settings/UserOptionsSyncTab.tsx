@@ -1,7 +1,7 @@
 import React from 'react';
 import { Alert, Button, Form, Input, Space, Switch, Typography } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
-import type { FormInstance } from 'antd';
+import type { AlertProps, FormInstance } from 'antd';
 import type { SyncShellState } from '../../services/syncManager';
 import type { RegisteredDeviceDiagnostics } from '../../services/deviceDiagnostics';
 
@@ -29,6 +29,8 @@ interface UserOptionsSyncTabProps {
   form: FormInstance;
   syncShellState: SyncShellState | null;
   syncing: boolean;
+  authActionLoading: boolean;
+  authSessionDraft: string;
   deviceDiagnosticsLoading: boolean;
   deviceDiagnosticsError: string | null;
   registeredDevices: RegisteredDeviceDiagnostics[];
@@ -45,15 +47,61 @@ interface UserOptionsSyncTabProps {
   formatDeviceNames: (devices: RegisteredDeviceDiagnostics[]) => string;
   onToggleSyncEnabled: (checked: boolean) => void;
   onManualSync: () => void;
+  onAuthSessionDraftChange: (value: string) => void;
+  onImportAuthSession: () => void;
+  onClearAuthSession: () => void;
   onRefreshDeviceDiagnostics: () => void;
   onResetCurrentDeviceRegistration: (deviceId: string) => void;
   onRemoveDevice: (deviceId: string) => void;
 }
 
+const getAuthActionGuidance = (
+  authPhase: SyncShellState['authPhase'] | undefined,
+): {
+  type: AlertProps['type'];
+  title: string;
+  description: string;
+  primaryActionLabel: string;
+} => {
+  switch (authPhase) {
+    case 'refresh-needed':
+      return {
+        type: 'warning',
+        title: '登录态待刷新',
+        description: '登录态接近过期，请尽快更新登录态。',
+        primaryActionLabel: '更新登录态',
+      };
+    case 'expired':
+      return {
+        type: 'error',
+        title: '登录态已过期',
+        description: '登录态已过期，请重新导入登录态。',
+        primaryActionLabel: '重新导入登录态',
+      };
+    case 'active':
+      return {
+        type: 'success',
+        title: '登录态可用',
+        description: '如需切换账号或更新 token，可重新导入登录态。',
+        primaryActionLabel: '更新登录态',
+      };
+    case 'empty':
+    default:
+      return {
+        type: 'info',
+        title: '尚未建立登录态',
+        description: '请先导入登录态后再执行同步。',
+        primaryActionLabel: '导入登录态',
+      };
+  }
+};
+
 const UserOptionsSyncTab: React.FC<UserOptionsSyncTabProps> = ({
   form,
   syncShellState,
   syncing,
+  authActionLoading,
+  authSessionDraft,
   deviceDiagnosticsLoading,
   deviceDiagnosticsError,
   registeredDevices,
@@ -70,17 +118,22 @@ const UserOptionsSyncTab: React.FC<UserOptionsSyncTabProps> = ({
   formatDeviceNames,
   onToggleSyncEnabled,
   onManualSync,
+  onAuthSessionDraftChange,
+  onImportAuthSession,
+  onClearAuthSession,
   onRefreshDeviceDiagnostics,
   onResetCurrentDeviceRegistration,
   onRemoveDevice,
 }) => {
+  const authActionGuidance = getAuthActionGuidance(syncShellState?.authPhase);
+
   return (
     <div style={tabContentStyle}>
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
         <Alert
           type="info"
           showIcon
-          title="这里已经接入设备注册、push、pull 与本地 apply 的第一条同步闭环。"
+          title="这里已经接入设备注册、推送、拉取与本地应用的第一条同步闭环。"
           description="同步服务地址属于当前设备本地配置。首次手动同步时，如果设备尚未注册，会在同一次同步流程里自动完成注册。"
         />
 
@@ -96,7 +149,7 @@ const UserOptionsSyncTab: React.FC<UserOptionsSyncTabProps> = ({
               账号状态
             </Text>
             <Text strong>{formatAuthPhaseLabel(syncShellState)}</Text>
-            <Text type="secondary">当前认证阶段：{syncShellState?.authPhase ?? 'unknown'}</Text>
+            <Text type="secondary">当前认证阶段：{syncShellState?.authPhase ?? '未知'}</Text>
           </div>
           <div style={previewCardStyle}>
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -167,6 +220,56 @@ const UserOptionsSyncTab: React.FC<UserOptionsSyncTabProps> = ({
           </Space>
         </div>
 
+        <div
+          style={{
+            background: 'var(--color-bg-subtle)',
+            padding: 16,
+            borderRadius: 12,
+            border: '1px solid var(--color-border-light)',
+          }}
+        >
+          <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+            <Alert
+              type={authActionGuidance.type}
+              showIcon
+              title={authActionGuidance.title}
+              description={authActionGuidance.description}
+            />
+            <Form layout="vertical">
+              <Form.Item
+                label="登录态 JSON"
+                extra='支持 AuthSessionInput 结构，至少包含 `userId` 和 `accessToken`。'
+              >
+                <Input.TextArea
+                  aria-label="登录态 JSON"
+                  value={authSessionDraft}
+                  onChange={(event) => {
+                    onAuthSessionDraftChange(event.target.value);
+                  }}
+                  autoSize={{ minRows: 4, maxRows: 8 }}
+                  placeholder='{"userId":"user-1","accessToken":"token"}'
+                />
+              </Form.Item>
+            </Form>
+            <Space>
+              <Button
+                type="primary"
+                onClick={onImportAuthSession}
+                loading={authActionLoading}
+                disabled={!authSessionDraft.trim() || authActionLoading}
+              >
+                {authActionGuidance.primaryActionLabel}
+              </Button>
+              <Button
+                onClick={onClearAuthSession}
+                disabled={syncShellState?.authPhase === 'empty' || authActionLoading}
+              >
+                清除登录态
+              </Button>
+            </Space>
+          </Space>
+        </div>
+
         {!syncShellState?.canSync ? (
           <Alert
             type="warning"
@@ -187,7 +290,7 @@ const UserOptionsSyncTab: React.FC<UserOptionsSyncTabProps> = ({
             type="success"
             showIcon
             title="首次同步会自动注册当前设备"
-            description="不需要单独执行设备注册；点击“手动同步”后会在同一链路里完成注册与首轮 push/pull。"
+            description="不需要单独执行设备注册；点击“手动同步”后会在同一链路里完成注册与首轮推送、拉取。"
           />
         ) : null}
 

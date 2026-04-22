@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Input, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, RobotOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -18,14 +18,23 @@ import SleepCard from '../components/Sleep/SleepCard';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
+import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
-import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { captureElementToPngDataUrl } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
+import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
+import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import {
+  buildAIAssistantLaunchRequest,
+  getAIAssistantEntrySourceUi,
+} from '../shared/ai/entrySourceUi';
+import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
+import type { AIAssistantLaunchRequest } from '../types/ai';
 
 dayjs.locale('zh-cn');
 
@@ -42,6 +51,7 @@ const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetai
 
 interface DailySummaryProps {
     onNavigate?: (key: string) => void;
+    onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
 }
 
 type DailySummaryExportComponentType = (typeof import('../components/DailySummaryExport'))['default'];
@@ -71,7 +81,50 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
   };
 }
 
-const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
+const TOMORROW_TASK_LIST_ITEM_PATTERN = /^\s*(?:[-*+]\s+|\d+\.\s+)(?:\[[ xX]\]\s*)?(.+)$/;
+
+const normalizeDraftTaskTitle = (value: string): string => value.trim().replace(/\s+/g, ' ');
+
+const extractDraftTaskTitles = (value?: string): string[] => {
+  if (!value?.trim()) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+
+  return value
+    .split(/\r?\n/)
+    .map((line) => {
+      const match = line.match(TOMORROW_TASK_LIST_ITEM_PATTERN);
+      return match?.[1]?.trim() || '';
+    })
+    .filter((title) => {
+      if (!title) {
+        return false;
+      }
+
+      const normalizedTitle = normalizeDraftTaskTitle(title);
+      if (seen.has(normalizedTitle)) {
+        return false;
+      }
+
+      seen.add(normalizedTitle);
+      return true;
+    });
+};
+
+const buildPlannedTaskTitleSet = (tasks: Task[], targetDate: string): Set<string> =>
+  new Set(
+    tasks
+      .filter(
+        (task) =>
+          !task.deletedAt
+          && (task.planDate === targetDate || task.startDate === targetDate),
+      )
+      .map((task) => normalizeDraftTaskTitle(task.title)),
+  );
+
+const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssistant }) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
   const quote = useDailyQuote();
@@ -235,27 +288,26 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         const yesterdayJournal = updatedData.journals[yesterday];
 
         if (yesterdayJournal?.tomorrowPlan) {
-            // Split by newline and filter empty lines, remove markdown chars
-            const lines = yesterdayJournal.tomorrowPlan
-                .split(/\r?\n/)
-                .filter((line: string) => line.trim())
-                .map((line: string) => line.replace(/^(\s*[-*+]|\s*\d+\.)\s+/, '').replace(/\[[ x]\]/i, '').trim()) // simple markdown list cleanup
-                .filter((line: string) => line); // filter out empty lines after cleanup
+            const existingTitleSet = buildPlannedTaskTitleSet(updatedData.tasks, targetDate);
+            const listLines = extractDraftTaskTitles(yesterdayJournal.tomorrowPlan)
+              .filter((title) => !existingTitleSet.has(normalizeDraftTaskTitle(title)));
 
-            const newTasks: Task[] = lines.map(line => ({
-                id: uuidv4(),
-                title: line,
-                status: 'todo',
-                isDailyPlan: true,
-                planDate: targetDate,
-                timeSpent: 0,
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString()
-            }));
+            if (listLines.length > 0) {
+                const newTasks: Task[] = listLines.map(line => ({
+                    id: uuidv4(),
+                    title: line,
+                    status: 'todo',
+                    isDailyPlan: true,
+                    planDate: targetDate,
+                    timeSpent: 0,
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString()
+                }));
 
-            const saveResult = await saveTasks(newTasks);
-            updatedData.tasks = saveResult.tasks;
-            message.info(`已将昨日计划的 ${newTasks.length} 项内容转为今日待办任务`);
+                const saveResult = await saveTasks(newTasks);
+                updatedData.tasks = saveResult.tasks;
+                message.info(`已将昨日计划的 ${newTasks.length} 项内容转为今日待办任务`);
+            }
         }
 
         const template = localStorage.getItem('dailyJournalTemplate') || '';
@@ -311,6 +363,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       }
       if (detail.key === 'waterRecords' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, waterRecords: detail.value as DailyWater[] } : prev));
+      }
+      if (detail.key === 'aiMemoryCards' && Array.isArray(detail.value)) {
+        setData((prev) => (prev ? { ...prev, aiMemoryCards: detail.value as DBData['aiMemoryCards'] } : prev));
       }
     };
 
@@ -390,7 +445,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     }, 400);
   };
 
-  const handleLifeLogChange = (val: string) => {
+  const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog' | 'tomorrowPlan'>>) => {
     const currentData = dataRef.current;
     if (!currentData) return;
     const currentJournal = currentData.journals[currentDate] || {
@@ -401,7 +456,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     };
     const nextJournal: DailyJournal = {
       ...currentJournal,
-      lifeLog: val,
+      ...patch,
       updatedAt: new Date().toISOString(),
     };
     const updatedJournals = {
@@ -412,6 +467,58 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     dataRef.current = nextData;
     setData(nextData);
     scheduleJournalsUpdate(nextJournal);
+  };
+
+  const handleLifeLogChange = (val: string) => {
+    updateCurrentJournal({ lifeLog: val });
+  };
+
+  const handleTomorrowPlanChange = (val: string) => {
+    updateCurrentJournal({ tomorrowPlan: val });
+  };
+
+  const handleGenerateTomorrowTasksFromDraft = async () => {
+    const currentData = dataRef.current;
+    if (!currentData) {
+      return;
+    }
+
+    const draft = currentData.journals[currentDate]?.tomorrowPlan ?? '';
+    const draftTitles = extractDraftTaskTitles(draft);
+
+    if (draftTitles.length === 0) {
+      message.warning('草稿里没有可生成的列表任务');
+      return;
+    }
+
+    const targetDate = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
+    const existingTitleSet = buildPlannedTaskTitleSet(currentData.tasks, targetDate);
+    const nextTitles = draftTitles.filter(
+      (title) => !existingTitleSet.has(normalizeDraftTaskTitle(title)),
+    );
+
+    if (nextTitles.length === 0) {
+      message.info('草稿中的列表任务已在明日计划中');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const newTasks: Task[] = nextTitles.map((title) => ({
+      id: uuidv4(),
+      title,
+      status: 'todo',
+      isDailyPlan: true,
+      planDate: targetDate,
+      timeSpent: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }));
+
+    const saveResult = await saveTasks(newTasks, nowIso);
+    const nextData = { ...currentData, tasks: saveResult.tasks };
+    dataRef.current = nextData;
+    setData(nextData);
+    message.success(`已生成 ${nextTitles.length} 项明日任务`);
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
@@ -443,7 +550,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       setShowExportContent(true);
     });
 
-    return waitForExportContainerReady(exportRef);
+    return waitForExportContainerReady(exportRef, { selector: '#daily-summary-export, [data-testid="daily-summary-export"]' });
   }, []);
 
   const handleExport = async () => {
@@ -603,6 +710,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
     
     return { focus, words, completion, tomorrow: tomorrowCount };
   }, [data, currentDate, totalFocusTime, displayRegularTasks, tomorrowTasks]);
+  const dailySummaryExportData = useMemo(
+    () => (data ? buildDailySummaryExportData(data, currentDate) : null),
+    [currentDate, data],
+  );
+  const dailySummaryMemoryReminder = useMemo(() => buildPendingMemoryReminder(
+    data?.aiMemoryCards,
+    {
+      surface: 'daily-summary',
+      activeDate: currentDate,
+    },
+  ), [currentDate, data?.aiMemoryCards]);
 
   if (loading || !data) {
     return (
@@ -611,6 +729,144 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
         </div>
     );
   }
+
+  const sectionVisibility = {
+    ...DEFAULT_DAILY_SUMMARY_SECTIONS,
+    ...data.settings?.dailySummary?.sections,
+  };
+  const dailySummarySourceUi = getAIAssistantEntrySourceUi('daily-summary');
+  const currentJournal = data.journals[currentDate];
+  const completedTodayTasks = displayRegularTasks.filter((task) => task.status === 'completed');
+  const openTodayTasks = displayRegularTasks.filter((task) => task.status !== 'completed');
+  const formatTaskPromptSection = (
+    title: string,
+    taskTitles: string[],
+  ): string | null => (
+    taskTitles.length > 0
+      ? `${title}：\n${taskTitles.map((item) => `- ${item}`).join('\n')}`
+      : null
+  );
+  const dailySummaryBaseContextSummary = buildDailySummaryAIContextSummary({
+    currentDate,
+    todayTaskTotal: displayRegularTasks.length,
+    todayTaskCompleted: completedTodayTasks.length,
+    tomorrowTaskCount: tomorrowTasks.length,
+    lifeLogText: currentJournal?.lifeLog,
+    tomorrowPlanText: currentJournal?.tomorrowPlan,
+  });
+
+  const handleOpenDailySummaryAI = (
+    mode: 'capture' | 'wrap-up' | 'tomorrow-plan' | 'pending-memory' = 'capture',
+  ) => {
+    const sections: string[] = [];
+    const completedTaskTitles = completedTodayTasks.slice(0, 5).map((task) => task.title);
+    const openTaskTitles = openTodayTasks.slice(0, 5).map((task) => task.title);
+    const tomorrowTaskTitles = tomorrowTasks.slice(0, 5).map((task) => task.title);
+    const pendingReminderItems = dailySummaryMemoryReminder?.items ?? [];
+
+    if (currentJournal?.lifeLog?.trim()) {
+      sections.push(`今日记录：\n${currentJournal.lifeLog.trim()}`);
+    }
+
+    if (currentJournal?.tomorrowPlan?.trim()) {
+      sections.push(`明日计划草稿：\n${currentJournal.tomorrowPlan.trim()}`);
+    }
+
+    const suggestedInput = sections.length > 0
+      ? `${sections.join('\n\n')}\n\n请帮我整理成任务、今日总结补充和明日计划候选。`
+      : dailySummarySourceUi.defaultSuggestedInput;
+    const wrapUpInput = [
+      currentJournal?.lifeLog?.trim()
+        ? `今日记录：\n${currentJournal.lifeLog.trim()}`
+        : '今天还没有写今日记录，请围绕今天已完成和仍待推进的事情帮我补一版收口草稿。',
+      formatTaskPromptSection('今天已完成的任务', completedTaskTitles),
+      formatTaskPromptSection('今天仍在推进的任务', openTaskTitles),
+      '请帮我补一段今日总结，提炼需要进入周回顾的线索，并把明天要继续推进的事项整理成候选。',
+    ].filter(Boolean).join('\n\n');
+    const tomorrowPlanningInput = [
+      currentJournal?.tomorrowPlan?.trim()
+        ? `当前明日计划草稿：\n${currentJournal.tomorrowPlan.trim()}`
+        : '当前明日计划还是空白，请帮我先整理一版可执行的明日计划。',
+      formatTaskPromptSection('今天未完成、需要延续的事项', openTaskTitles),
+      formatTaskPromptSection('明天已排进计划的任务', tomorrowTaskTitles),
+      '请帮我补齐明日计划，并把需要单独追踪的事项拆成任务候选。',
+    ].filter(Boolean).join('\n\n');
+    const pendingMemoryInput = [
+      pendingReminderItems.length > 0
+        ? [
+          '待确认记忆线索：',
+          pendingReminderItems.map((item) => {
+            const sourceSuffix = item.sourceLabel
+              ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
+              : '';
+            return `- ${item.title}：${item.summary}${sourceSuffix}`;
+          }).join('\n'),
+        ].join('\n')
+        : '当前有待确认记忆，但线索信息暂不完整，请先补全可确认内容。',
+      formatTaskPromptSection('今天仍在推进的任务', openTaskTitles),
+      currentJournal?.lifeLog?.trim()
+        ? `今日记录片段：\n${currentJournal.lifeLog.trim()}`
+        : '今日记录还比较空，请优先帮我补充能支撑记忆确认的事实线索。',
+      '请先给出需要追问的关键问题，再整理可确认的记忆草稿和对应任务候选。',
+    ].filter(Boolean).join('\n\n');
+
+    const nextSuggestedInput = mode === 'wrap-up'
+      ? wrapUpInput
+      : mode === 'tomorrow-plan'
+        ? tomorrowPlanningInput
+        : mode === 'pending-memory'
+          ? pendingMemoryInput
+        : suggestedInput;
+    const nextContextSummary = mode === 'wrap-up'
+      ? [
+        dailySummaryBaseContextSummary,
+        completedTaskTitles.length > 0
+          ? `今日完成重点：${completedTaskTitles.join(' / ')}`
+          : '今日完成重点仍为空',
+        '当前入口：晚间收口',
+      ].join('；')
+      : mode === 'tomorrow-plan'
+        ? [
+          dailySummaryBaseContextSummary,
+          openTaskTitles.length > 0
+            ? `需要延续的事项：${openTaskTitles.join(' / ')}`
+            : '当前没有明显需要延续的事项',
+          '当前入口：明日规划',
+        ].join('；')
+        : mode === 'pending-memory'
+          ? [
+            dailySummaryBaseContextSummary,
+            dailySummaryMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
+            '当前入口：待确认记忆补全',
+          ].join('；')
+        : [
+          dailySummaryBaseContextSummary,
+          openTaskTitles.length > 0
+            ? `今日未完成重点：${openTaskTitles.join(' / ')}`
+            : '今日未完成重点为空',
+        ].join('；');
+
+    onOpenAIAssistant?.(buildAIAssistantLaunchRequest('daily-summary', {
+      suggestedInput: nextSuggestedInput,
+      contextSummary: nextContextSummary,
+    }));
+  };
+  const visibleColumnCount = Math.max(
+    [
+      sectionVisibility.sleep || sectionVisibility.focus,
+      sectionVisibility.diet || sectionVisibility.journal,
+      sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits,
+      sectionVisibility.tomorrowPlan,
+    ].filter(Boolean).length,
+    1,
+  );
+  const dynamicColumnSpan = 24 / visibleColumnCount;
+  const sharedColumnProps = {
+    xs: 24,
+    sm: visibleColumnCount === 1 ? 24 : 12,
+    md: dynamicColumnSpan,
+    lg: dynamicColumnSpan,
+  } as const;
 
   const cardStyle = {
     // height: '100%', // Removed fixed height to allow flex-grow
@@ -916,6 +1172,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     >
                         查看日记库
                     </Button>
+                    <Button
+                        data-testid="daily-summary-topbar-ai-button"
+                        type="default"
+                        size="large"
+                        shape="round"
+                        icon={<RobotOutlined />}
+                        style={topBarJournalLibraryEntryButtonStyle}
+                        onClick={() => handleOpenDailySummaryAI('capture')}
+                    >
+                        {dailySummarySourceUi.entryButtonLabel}
+                    </Button>
+                    <Button
+                        data-testid="daily-summary-topbar-ai-wrap-up-button"
+                        type="default"
+                        size="large"
+                        shape="round"
+                        style={topBarJournalLibraryEntryButtonStyle}
+                        onClick={() => handleOpenDailySummaryAI('wrap-up')}
+                    >
+                        AI 晚间收口
+                    </Button>
                 </div>
                 <Button 
                     data-testid="daily-summary-export-button"
@@ -939,16 +1216,58 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             </div>
         </div>
       </Card>
+      {dailySummaryMemoryReminder ? (
+        <Alert
+          data-testid="daily-summary-pending-memory-reminder"
+          type="info"
+          showIcon
+          style={{ marginTop: 12, marginBottom: 12, borderRadius: 12 }}
+          title={dailySummaryMemoryReminder.headline}
+          description={(
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <Text type="secondary">
+                {dailySummaryMemoryReminder.detail}
+              </Text>
+              {dailySummaryMemoryReminder.items.map((item) => (
+                <div key={item.id}>
+                  <Text strong>{item.title}</Text>
+                  <Text type="secondary">{`：${item.summary}`}</Text>
+                  {item.sourceLabel ? (
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {item.sourceDate
+                          ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
+                          : `最近线索：${item.sourceLabel}`}
+                      </Text>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              <div>
+                <Button
+                  data-testid="daily-summary-pending-memory-ai-button"
+                  size="small"
+                  icon={<RobotOutlined />}
+                  onClick={() => handleOpenDailySummaryAI('pending-memory')}
+                >
+                  带着这些线索去 AI
+                </Button>
+              </div>
+            </Space>
+          )}
+        />
+      ) : null}
 
       <Row gutter={[24, 24]} style={{ flex: 1, minHeight: 0 }}>
         {/* Column 1: 今日学习 & 专注 */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <SleepCard 
+        {(sectionVisibility.sleep || sectionVisibility.focus) && (
+        <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          {sectionVisibility.sleep && <SleepCard 
             currentDate={currentDate}
             sleepData={data.sleepRecords || []}
             onDataChange={fetchData}
-          />
-          <Card 
+          />}
+          {sectionVisibility.focus && <Card 
             title={<Space><ClockCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日专注</Space>}  
             extra={
               allowManualFocusEntry ? (
@@ -989,11 +1308,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                                 <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 10 }}>
                                     <span>
                                         <span style={{ fontSize: 38 }}>{h}</span>
-                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>H</span>
+                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>小时</span>
                                     </span>
                                     <span>
                                         <span style={{ fontSize: 38 }}>{m}</span>
-                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>MIN</span>
+                                        <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 4, letterSpacing: 1 }}>分钟</span>
                                     </span>
                                 </span>
                             );
@@ -1001,7 +1320,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         return (
                             <span>
                                 <span style={{ fontSize: 46 }}>{d.value}</span>
-                                <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 6, letterSpacing: 1 }}>MIN</span>
+                                <span style={{ fontSize: 14, fontWeight: 700, marginLeft: 6, letterSpacing: 1 }}>分钟</span>
                             </span>
                         );
                     })()}
@@ -1048,18 +1367,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无专注记录，开始学习吧！" />
                </div>
              )}
-          </Card>
-        </Col>
+          </Card>}
+        </Col>)}
 
         {/* Column 2: 今日生活 (Markdown) */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <DailyDietOverview 
+        {(sectionVisibility.diet || sectionVisibility.journal) && (
+        <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          {sectionVisibility.diet && <DailyDietOverview 
             date={currentDate}
             dietRecords={data.dietRecords || []}
-            waterRecord={(data.waterRecords || []).find(r => r.date === currentDate)}
+            waterRecord={(data.waterRecords || []).find(
+              (r) => r.date === currentDate && isActiveSyncEntity(r),
+            )}
             onNavigate={() => onNavigate?.('8')}
-          />
-          <Card 
+          />}
+          {sectionVisibility.journal && <Card 
             title={
                 <div
                     data-testid="daily-summary-journal-header"
@@ -1082,6 +1404,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                             onClick={() => onNavigate?.('10')}
                         >
                             查看日记库
+                        </Button>
+                        <Button
+                            type="text"
+                            size="small"
+                            icon={<RobotOutlined />}
+                            data-testid="daily-summary-journal-ai-wrap-up"
+                            onClick={() => handleOpenDailySummaryAI('wrap-up')}
+                        >
+                            AI 收口
                         </Button>
                         <Tooltip title="清空内容">
                             <Button
@@ -1151,11 +1482,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                     />
                 </div>
             </div>
-          </Card>
-        </Col>
+          </Card>}
+        </Col>)}
 
         {/* Column 3: 今日计划 (Tasks & Habits) */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        {(sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits) && (
+        <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title={<Space><CheckCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日目标</Space>} 
             extra={
@@ -1174,7 +1506,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
           >
              <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
-                <div>
+                {sectionVisibility.tasks && <div>
                     <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
                         <CheckCircleOutlined style={{ color: 'var(--color-primary)', marginRight: 8 }} />
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>待办清单</span>
@@ -1251,11 +1583,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                              setIsTaskEditModalVisible(true);
                          }} />
                      )}
-                </div>
+                </div>}
 
-                <Divider style={{ margin: '12px 0' }} />
+                {sectionVisibility.tasks && (sectionVisibility.projectProgress || sectionVisibility.habits) && (
+                  <Divider style={{ margin: '12px 0' }} />
+                )}
 
-                <div style={{ marginBottom: 24 }}>
+                {sectionVisibility.projectProgress && <div style={{ marginBottom: 24 }}>
                     <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
                         <RiseOutlined style={{ color: '#1890ff', marginRight: 8 }} />
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>项目进度</span>
@@ -1282,11 +1616,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                              <div style={{ color: 'var(--color-text-tertiary)' }}>暂无进行中的子项目</div>
                         </div>
                     )}
-                </div>
+                </div>}
 
-                <Divider style={{ margin: '12px 0' }} />
+                {sectionVisibility.projectProgress && sectionVisibility.habits && (
+                  <Divider style={{ margin: '12px 0' }} />
+                )}
 
-                <div style={{ marginBottom: 24 }}>
+                {sectionVisibility.habits && <div style={{ marginBottom: 24 }}>
                     <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
                         <FireOutlined style={{ color: '#f59e0b', marginRight: 8 }} />
                         <span style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>习惯打卡</span>
@@ -1388,13 +1724,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                              <div style={{ color: 'var(--color-text-tertiary)' }}>今日暂无计时习惯</div>
                         </div>
                     )}
-                </div>
+                </div>}
              </div>
           </Card>
-        </Col>
+        </Col>)}
 
         {/* Column 4: 明日计划 */}
-        <Col span={6} xs={24} sm={12} md={8} lg={6} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        {sectionVisibility.tomorrowPlan && (
+        <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title={
                 <div
@@ -1411,6 +1748,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                         data-testid="daily-summary-tomorrow-actions"
                         style={responsiveCardHeaderActionsStyle}
                     >
+                        <Button size="small" onClick={handleGenerateTomorrowTasksFromDraft}>
+                            从草稿生成任务
+                        </Button>
+                        <Button
+                            size="small"
+                            icon={<RobotOutlined />}
+                            data-testid="daily-summary-tomorrow-ai-planning"
+                            onClick={() => handleOpenDailySummaryAI('tomorrow-plan')}
+                        >
+                            AI 规划明天
+                        </Button>
                         <Button 
                             type="primary" 
                             size="small"
@@ -1431,6 +1779,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
             }}
           >
              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ marginBottom: 12 }}>
+                    <Input.TextArea
+                        data-testid="daily-summary-tomorrow-plan-input"
+                        value={data.journals[currentDate]?.tomorrowPlan || ''}
+                        onChange={(event) => handleTomorrowPlanChange(event.target.value)}
+                        placeholder="先写自由想法；如需次日自动转待办，请使用 - 或 1. 列表格式"
+                        autoSize={{ minRows: 4, maxRows: 8 }}
+                    />
+                </div>
+                <Divider style={{ margin: '0 0 12px' }} />
                 <div style={{ flex: 1 }}>
                     {tomorrowTasks.map(item => (
                         <div 
@@ -1467,7 +1825,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
                 </div>
             </div>
           </Card>
-        </Col>
+        </Col>)}
       </Row>
       
       <Suspense fallback={null}>
@@ -1586,23 +1944,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate }) => {
       </Modal>
 
       {/* Hidden Export Component */}
-      {showExportContent && data && DailySummaryExportComponent && (
-        <div style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}>
+      {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (
+        <div
+          data-export-capture-host="true"
+          style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}
+        >
           <div ref={exportRef} style={{ width: '100%' }}>
               <DailySummaryExportComponent
-                  date={currentDate}
-                  stats={todayStats}
-                  focusLogs={todayFocusDisplayLogs}
-                  tasks={displayTasks}
-                  habits={data.habits}
-                  habitRecords={data.habitRecords}
-                  journal={data.journals[currentDate]?.lifeLog || ''}
-                  tomorrowTasks={tomorrowTasks}
+                  {...dailySummaryExportData}
                   theme={currentTheme}
-                  username={data.settings?.general?.username || 'User'}
-                  sleep={data.sleepRecords?.find(r => r.date === currentDate)}
-                  dietRecords={data.dietRecords || []}
-                  waterRecord={data.waterRecords?.find(r => r.date === currentDate)}
               />
           </div>
         </div>

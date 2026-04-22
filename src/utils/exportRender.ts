@@ -18,16 +18,18 @@ export async function waitForExportContainerReady<T extends HTMLElement>(
   options?: {
     minFrames?: number;
     maxFrames?: number;
+    selector?: string;
   },
 ) {
   const minFrames = options?.minFrames ?? 2;
   const maxFrames = options?.maxFrames ?? 12;
+  const selector = options?.selector;
 
   for (let frame = 0; frame < maxFrames; frame += 1) {
     await waitForNextFrame();
 
-    const element = ref.current;
-    if (!element) {
+    const host = ref.current;
+    if (!host) {
       continue;
     }
 
@@ -35,14 +37,18 @@ export async function waitForExportContainerReady<T extends HTMLElement>(
       continue;
     }
 
-    if (element.childElementCount > 0 || element.textContent?.trim()) {
-      return element;
+    const target = selector
+      ? host.querySelector<HTMLElement>(selector)
+      : host;
+
+    if (!target) {
+      continue;
+    }
+
+    if (selector || target.childElementCount > 0 || target.textContent?.trim()) {
+      return target;
     }
   }
 
-  if (!ref.current) {
-    throw new Error('Export container is not ready');
-  }
-
-  return ref.current;
+  throw new Error('Export container is not ready');
 }

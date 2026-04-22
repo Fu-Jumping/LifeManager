@@ -12,6 +12,13 @@ describe('sync contract shared types', () => {
       'habitRecords',
       'focusLogs',
       'userSettings',
+      'sleepRecords',
+      'dietRecords',
+      'waterRecords',
+      'courses',
+      'courseExceptions',
+      'semesters',
+      'weeklyReviews',
     ]);
 
     expect(sync.SYNC_RECORD_OPERATIONS).toEqual(['upsert', 'delete']);
@@ -23,6 +30,13 @@ describe('sync contract shared types', () => {
       habitRecords: 'entity-id',
       focusLogs: 'entity-id',
       userSettings: 'settings-path',
+      sleepRecords: 'entity-id',
+      dietRecords: 'entity-id',
+      waterRecords: 'entity-id',
+      courses: 'entity-id',
+      courseExceptions: 'entity-id',
+      semesters: 'entity-id',
+      weeklyReviews: 'entity-id',
     });
   });
 
@@ -57,6 +71,41 @@ describe('sync contract shared types', () => {
       },
       userSettings: {
         scope: 'path',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      sleepRecords: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      dietRecords: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      waterRecords: {
+        scope: 'record',
+        resolution: 'goal-lww-intake-merge',
+        deleteWinsWhenNewer: true,
+      },
+      courses: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      courseExceptions: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      semesters: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      weeklyReviews: {
+        scope: 'record',
         resolution: 'last-write-wins',
         deleteWinsWhenNewer: true,
       },

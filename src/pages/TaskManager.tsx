@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback } from 'react';
 import {
+  Alert,
   Tabs,
   Table,
   Button,
@@ -38,7 +39,8 @@ import {
   FilterOutlined,
   DashboardOutlined,
   LeftOutlined,
-  RightOutlined
+  RightOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import { v4 as uuidv4 } from 'uuid';
@@ -65,11 +67,19 @@ import {
   syncProjectTask,
 } from '../services/projectRules';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
-import { fromMinutes, toMinutes } from '../utils/progressTime';
+import { fromMinutes } from '../utils/progressTime';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/dateFormatting';
 import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
+import {
+  buildAIAssistantLaunchRequest,
+  getAIAssistantEntrySourceUi,
+} from '../shared/ai/entrySourceUi';
+import { buildTaskManagerAIContextSummary } from '../shared/ai/entryContextSummary';
+import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
+import type { AIAssistantLaunchRequest } from '../types/ai';
 
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
@@ -243,25 +253,19 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                                 {isProjectTask(task) && task.progressConfig && (
                                     <div style={{ marginBottom: 12 }}>
                                         {(() => {
-                                          const cfg = task.progressConfig!;
-                                          const isTime = cfg.type === 'time';
-                                          const isDayTime = isTime && cfg.unit === '天';
-                                          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
-                                          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(task.timeSpent || 0)) : (cfg.currentCount || 0);
-                                          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
-                                          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
-                                          const totalDisplay = cfg.total;
+                                          const metrics = resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD'));
+                                          if (!metrics) return null;
                                           return (
                                             <>
                                               <Progress
-                                                percent={percent}
+                                                percent={metrics.percent}
                                                 size="small"
                                                 showInfo={false}
                                                 strokeColor={getProjectStatus(task) === 'completed' ? '#52c41a' : 'var(--color-primary)'}
                                               />
                                               <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
                                                 <span>进度</span>
-                                                <span>{currentDisplay} / {totalDisplay} {cfg.unit}</span>
+                                                <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
                                               </div>
                                             </>
                                           );
@@ -614,11 +618,26 @@ const TaskProgressView: React.FC<{ tasks: Task[], progressRecords: ProgressRecor
     );
 };
 
-const TaskManager: React.FC = () => {
+interface TaskManagerProps {
+  onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+}
+
+const TASK_MANAGER_VIEW_LABELS: Record<string, string> = {
+  table: '列表视图',
+  kanban: '看板视图',
+  quadrant: '四象限',
+  calendar: '日历视图',
+  gantt: '甘特图',
+  progress: '进度视图',
+};
+
+const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
   const { message } = App.useApp();
+  const taskManagerSourceUi = getAIAssistantEntrySourceUi('task-manager');
   const [activeTab, setActiveTab] = useState('table');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
+  const [aiMemoryCards, setAiMemoryCards] = useState<NonNullable<DBData['aiMemoryCards']>>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
@@ -678,6 +697,7 @@ const TaskManager: React.FC = () => {
         setTasks(dbData.tasks);
       }
       setProgressRecords(dbData.progressRecords || []);
+      setAiMemoryCards(dbData.aiMemoryCards || []);
       if (dbData && dbData.settings) {
           setSettings(dbData.settings);
       }
@@ -710,6 +730,9 @@ const TaskManager: React.FC = () => {
       if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
       if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
       if (detail.key === 'progressRecords' && Array.isArray(detail.value)) setProgressRecords(detail.value as ProgressRecord[]);
+      if (detail.key === 'aiMemoryCards' && Array.isArray(detail.value)) {
+        setAiMemoryCards(detail.value as NonNullable<DBData['aiMemoryCards']>);
+      }
     };
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
@@ -730,6 +753,13 @@ const TaskManager: React.FC = () => {
             quadrantFilter: quadrantFilter as TaskQuadrant | null,
         });
     }, [tasks, activeTab, kanbanGroupBy, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
+  const taskManagerMemoryReminder = useMemo(() => buildPendingMemoryReminder(
+    aiMemoryCards,
+    {
+      surface: 'task-manager',
+      activeDate: dayjs().format('YYYY-MM-DD'),
+    },
+  ), [aiMemoryCards]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -772,6 +802,113 @@ const TaskManager: React.FC = () => {
     }
     message?.success?.('任务已移至回收站');
   }, []);
+
+  const handleOpenTaskManagerAI = useCallback((
+    mode: 'capture' | 'overdue' | 'study' | 'pending-memory' = 'capture',
+  ) => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const openTasks = tasks.filter((task) => !task.deletedAt && task.status !== 'completed');
+    const overdueTasks = openTasks.filter((task) => {
+      const taskDate = task.planDate ?? task.startDate;
+      return Boolean(taskDate && taskDate < today);
+    });
+    const overdueTaskCount = overdueTasks.length;
+    const highlightedTaskTitles = filteredTasks
+      .filter((task) => !task.deletedAt && task.status !== 'completed')
+      .slice(0, 3)
+      .map((task) => task.title);
+    const studyTaskTitles = filteredTasks
+      .filter((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study')
+      .slice(0, 5)
+      .map((task) => task.title);
+    const pendingReminderItems = taskManagerMemoryReminder?.items ?? [];
+    const overdueTaskTitles = overdueTasks.slice(0, 5).map((task) => task.title);
+    const baseContextSummary = buildTaskManagerAIContextSummary({
+      activeViewLabel: TASK_MANAGER_VIEW_LABELS[activeTab] ?? activeTab,
+      visibleTaskCount: filteredTasks.length,
+      openTaskCount: openTasks.length,
+      overdueTaskCount,
+      highlightedTaskTitles,
+    });
+    const nextSuggestedInput = mode === 'overdue'
+      ? [
+        overdueTaskTitles.length > 0
+          ? `当前逾期任务：\n${overdueTaskTitles.map((item) => `- ${item}`).join('\n')}`
+          : '当前还没有逾期任务，请帮我检查当前任务盘子里最容易失控的地方。',
+        highlightedTaskTitles.length > 0
+          ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
+          : null,
+        '请帮我先排一个补救顺序，必要时生成任务更新候选或新的补救任务。',
+      ].filter(Boolean).join('\n\n')
+      : mode === 'study'
+        ? [
+          studyTaskTitles.length > 0
+            ? `当前学习任务：\n${studyTaskTitles.map((item) => `- ${item}`).join('\n')}`
+            : '当前视图里没有明确的学习任务，请帮我从现有任务里找出更适合学习推进的切口。',
+          highlightedTaskTitles.length > 0
+            ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
+            : null,
+          '请帮我把学习任务拆成更容易推进的下一步，并按先后顺序给出建议。',
+        ].filter(Boolean).join('\n\n')
+      : mode === 'pending-memory'
+        ? [
+          pendingReminderItems.length > 0
+            ? [
+              '待确认记忆线索：',
+              pendingReminderItems.map((item) => {
+                const sourceSuffix = item.sourceLabel
+                  ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
+                  : '';
+                return `- ${item.title}：${item.summary}${sourceSuffix}`;
+              }).join('\n'),
+            ].join('\n')
+            : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
+          highlightedTaskTitles.length > 0
+            ? `当前任务盘子重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
+            : null,
+          '请先给我追问清单，再生成可确认的记忆草稿和任务更新候选。',
+        ].filter(Boolean).join('\n\n')
+      : [
+          highlightedTaskTitles.length > 0
+            ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
+            : null,
+          taskManagerSourceUi.defaultSuggestedInput.trim(),
+          '如果当前视图里有需要重排或合并的任务，也请一并给出任务更新候选。',
+        ].filter(Boolean).join('\n\n');
+    const nextContextSummary = mode === 'overdue'
+      ? [
+        baseContextSummary,
+        overdueTaskTitles.length > 0
+          ? `逾期重点：${overdueTaskTitles.join(' / ')}`
+          : '逾期重点为空',
+        '当前入口：逾期清债',
+      ].join('；')
+      : mode === 'study'
+        ? [
+          baseContextSummary,
+          studyTaskTitles.length > 0
+            ? `学习推进重点：${studyTaskTitles.join(' / ')}`
+            : '学习推进重点为空',
+          '当前入口：学习推进',
+        ].join('；')
+      : mode === 'pending-memory'
+        ? [
+          baseContextSummary,
+          taskManagerMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
+          '当前入口：待确认记忆补全',
+        ].join('；')
+      : [
+          baseContextSummary,
+          highlightedTaskTitles.length > 0
+            ? `当前最显眼的任务：${highlightedTaskTitles.join(' / ')}`
+            : '当前最显眼的任务为空',
+        ].join('；');
+
+    onOpenAIAssistant?.(buildAIAssistantLaunchRequest('task-manager', {
+      suggestedInput: nextSuggestedInput,
+      contextSummary: nextContextSummary,
+    }));
+  }, [activeTab, filteredTasks, onOpenAIAssistant, taskManagerMemoryReminder, tasks]);
 
   // --- Kanban Logic ---
   const onDragEnd = useCallback(async (result: DropResult) => {
@@ -881,21 +1018,15 @@ const TaskManager: React.FC = () => {
       render: (_: unknown, record: Task) => {
           if (!isProjectTask(record) || !record.progressConfig) return <Text type="secondary">-</Text>;
           
-          const cfg = record.progressConfig;
-          const isTime = cfg.type === 'time';
-          const isDayTime = isTime && cfg.unit === '天';
-          const totalBase = isTime ? (isDayTime ? cfg.total : toMinutes(cfg.total, cfg.unit)) : cfg.total;
-          const currentBase = isTime ? (isDayTime ? (cfg.currentCount || 0) : Math.round(record.timeSpent || 0)) : (cfg.currentCount || 0);
-          const percent = totalBase > 0 ? Math.min(100, Math.round((currentBase / totalBase) * 100)) : 0;
-          const currentDisplay = isTime ? (isDayTime ? (cfg.currentCount || 0) : fromMinutes(currentBase, cfg.unit)) : (cfg.currentCount || 0);
-          const totalDisplay = cfg.total;
+          const metrics = resolveTaskProgressMetrics(record, dayjs().format('YYYY-MM-DD'));
+          if (!metrics) return <Text type="secondary">-</Text>;
           const projectStatus = getProjectStatus(record);
           
           return (
               <div style={{ width: 120 }}>
-                  <Progress percent={percent} size="small" showInfo={false} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
+                  <Progress percent={metrics.percent} size="small" showInfo={false} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
                   <div style={{ fontSize: 10, color: 'var(--color-text-secondary)' }}>
-                      {currentDisplay} / {totalDisplay} {cfg.unit}
+                      {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
                   </div>
               </div>
           );
@@ -1107,7 +1238,7 @@ const TaskManager: React.FC = () => {
   );
 
   // Preset colors (Same as Habits)
-    const PRESET_COLORS = [
+  const PRESET_COLORS = [
     { color: '#64748b', name: '晨雾灰' },
     { color: '#faad14', name: '朝阳黄' },
     { color: '#10b981', name: '翠叶绿' },
@@ -1182,6 +1313,36 @@ const TaskManager: React.FC = () => {
 
             <Button icon={<DeleteOutlined />} onClick={() => setIsRecycleBinVisible(true)}>回收站</Button>
 
+            <Button
+                icon={<RobotOutlined />}
+                onClick={() => handleOpenTaskManagerAI('capture')}
+                data-testid="task-manager-ai-entry"
+            >
+                {taskManagerSourceUi.entryButtonLabel}
+            </Button>
+            <Button
+                icon={<RobotOutlined />}
+                onClick={() => handleOpenTaskManagerAI('overdue')}
+                data-testid="task-manager-ai-overdue-entry"
+                disabled={!tasks.some((task) => {
+                    if (task.deletedAt || task.status === 'completed') {
+                        return false;
+                    }
+                    const taskDate = task.planDate ?? task.startDate;
+                    return Boolean(taskDate && taskDate < dayjs().format('YYYY-MM-DD'));
+                })}
+            >
+                AI 清理逾期
+            </Button>
+            <Button
+                icon={<RobotOutlined />}
+                onClick={() => handleOpenTaskManagerAI('study')}
+                data-testid="task-manager-ai-study-entry"
+                disabled={!filteredTasks.some((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study')}
+            >
+                AI 学习推进
+            </Button>
+
             <Button 
                 type="primary" 
                 icon={<PlusOutlined />} 
@@ -1192,6 +1353,47 @@ const TaskManager: React.FC = () => {
             </Button>
         </Space>
       </div>
+      {taskManagerMemoryReminder ? (
+        <Alert
+          data-testid="task-manager-pending-memory-reminder"
+          type="info"
+          showIcon
+          style={{ marginBottom: 16, borderRadius: 12 }}
+          title={taskManagerMemoryReminder.headline}
+          description={(
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <Text type="secondary">
+                {taskManagerMemoryReminder.detail}
+              </Text>
+              {taskManagerMemoryReminder.items.map((item) => (
+                <div key={item.id}>
+                  <Text strong>{item.title}</Text>
+                  <Text type="secondary">{`：${item.summary}`}</Text>
+                  {item.sourceLabel ? (
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {item.sourceDate
+                          ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
+                          : `最近线索：${item.sourceLabel}`}
+                      </Text>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              <div>
+                <Button
+                  data-testid="task-manager-pending-memory-ai-button"
+                  size="small"
+                  icon={<RobotOutlined />}
+                  onClick={() => handleOpenTaskManagerAI('pending-memory')}
+                >
+                  带着这些线索去 AI
+                </Button>
+              </div>
+            </Space>
+          )}
+        />
+      ) : null}
       
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {activeTab === 'table' && (

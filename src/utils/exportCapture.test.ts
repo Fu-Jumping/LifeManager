@@ -106,4 +106,41 @@ describe('captureElementToPngDataUrl', () => {
     await expect(capturePromise).resolves.toBe('data:image/png;base64,captured');
     expect(html2canvasMock).toHaveBeenCalledWith(element, { backgroundColor: null });
   });
+
+  it('moves marked hidden export hosts back into view inside the cloned document before capture', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-export-capture-host', 'true');
+    host.style.position = 'fixed';
+    host.style.top = '0';
+    host.style.left = '-9999px';
+    host.style.zIndex = '-1';
+
+    const element = document.createElement('div');
+    element.textContent = 'hidden export';
+    host.appendChild(element);
+    document.body.appendChild(host);
+
+    html2canvasMock.mockImplementation(async (_element: HTMLElement, options?: { onclone?: (doc: Document) => void | Promise<void> }) => {
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = host.outerHTML;
+
+      await options?.onclone?.(clonedDocument);
+
+      const clonedHost = clonedDocument.querySelector<HTMLElement>('[data-export-capture-host-active]');
+      expect(clonedHost).not.toBeNull();
+      expect(clonedHost?.style.position).toBe('fixed');
+      expect(clonedHost?.style.top).toBe('0px');
+      expect(clonedHost?.style.left).toBe('0px');
+      expect(clonedHost?.style.zIndex).toBe('0');
+
+      return {
+        toDataURL: () => 'data:image/png;base64,cloned',
+      };
+    });
+
+    await expect(captureElementToPngDataUrl(element)).resolves.toBe('data:image/png;base64,cloned');
+
+    expect(element.hasAttribute('data-export-capture-target')).toBe(false);
+    expect(host.hasAttribute('data-export-capture-host-active')).toBe(false);
+  });
 });

@@ -300,9 +300,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
   const getPlaceholder = () => {
     switch (block.type) {
-        case 'h1': return 'Heading 1';
-        case 'h2': return 'Heading 2';
-        case 'h3': return 'Heading 3';
+        case 'h1': return '一级标题';
+        case 'h2': return '二级标题';
+        case 'h3': return '三级标题';
         // case 'p': return "Type '/' for commands"; // Removed per requirement
         default: return '';
     }
@@ -328,7 +328,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       <div className="block-item checkbox-block" style={{ display: 'flex', alignItems: 'center' }}>
         <input 
           type="checkbox" 
-          aria-label="Toggle todo item"
+          aria-label="切换待办状态"
           checked={block.checked} 
           onChange={(e) => updateBlock(block.id, { checked: e.target.checked })}
           style={{ marginRight: 8 }}

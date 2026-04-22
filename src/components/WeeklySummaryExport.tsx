@@ -17,8 +17,8 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, BarChart, Bar, ReferenceLine
 } from 'recharts';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { formatDuration } from '../utils/timeUtils';
-import { fromMinutes } from '../utils/progressTime';
 import type { ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import MarkdownEditor from './MarkdownEditor';
@@ -87,7 +87,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   nextWeekPlan,
   progressTasks,
   theme = 'emerald',
-  username = 'User',
+  username = '用户',
 }) => {
   const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme);
   const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
@@ -169,7 +169,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
              color: 'var(--color-primary)',
              fontWeight: 700,
              marginBottom: '4px'
-          }}>Weekly Review</div>
+          }}>周度回顾</div>
           <Title level={2} style={{ margin: 0, color: 'var(--color-text-main)' }}>本周总结</Title>
         </div>
         <div style={{ textAlign: 'right' }}>
@@ -440,17 +440,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
             {progressTasks.map(task => {
-                const cfg = task.progressConfig;
-                if (!cfg) return null;
-                
-                const isTime = cfg.type === 'time';
-                const unit = cfg.unit || (isTime ? '分钟' : '次');
-                const total = cfg.total || 100;
-                const current = isTime 
-                  ? fromMinutes(task.timeSpent || 0, unit) 
-                  : (cfg.currentCount || 0);
-                
-                const percent = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+                const metrics = resolveTaskProgressMetrics(task, endDate);
+                if (!metrics) return null;
+                const percent = metrics.percent;
                 const projectStatus = getProjectStatus(task, endDate);
                 const isCompleted = projectStatus === 'completed' || percent >= 100;
                 const kindMeta = { label: '' };
@@ -514,7 +506,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', zIndex: 2 }}>
                        <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
-                          {current} / {total} {unit}
+                          {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
                        </div>
                        {trendData.length > 0 && (
                          <div style={{ width: '60px', height: '20px' }}>

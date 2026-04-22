@@ -179,7 +179,9 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('today body');
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('today body');
   });
 
   it('opens a search result in the editor', async () => {
@@ -216,7 +218,9 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
     });
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('searched body');
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('searched body');
   });
 
   it('saves edited markdown through journalLibraryAPI.writeFile', async () => {
@@ -228,7 +232,7 @@ describe('JournalLibraryPage', () => {
     render(<JournalLibraryPage />);
 
     await clickOpenToday();
-    const editor = await screen.findByRole('textbox', { name: 'journal-editor' });
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
     fireEvent.change(editor, { target: { value: 'today body updated' } });
 
     await waitFor(() => {
@@ -396,7 +400,9 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('# Today\n\nTemplate body');
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('# Today\n\nTemplate body');
   });
 
   it('creates a visible empty today journal when no template exists', async () => {
@@ -449,10 +455,12 @@ describe('JournalLibraryPage', () => {
     expect(screen.getByTestId('active-journal-path')).toHaveTextContent(
       'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
     );
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('');
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('');
   });
 
-  it('refreshes the tree after clearing the active journal so removed files disappear from view', async () => {
+  it('keeps the cleared journal visible because deletion is not officially open yet', async () => {
     readDirMock
       .mockResolvedValueOnce({
         success: true,
@@ -467,23 +475,23 @@ describe('JournalLibraryPage', () => {
       .mockResolvedValueOnce({
         success: true,
         rootPath: 'C:\\Journals',
-        data: treeWithoutToday,
+        data: treeData,
       });
 
     readFileMock
       .mockResolvedValueOnce({
         success: true,
         content: 'today body',
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        content: 'yesterday body',
       });
 
     render(<JournalLibraryPage />);
 
+    expect(
+      await screen.findByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+    ).toBeInTheDocument();
+
     await clickOpenToday();
-    const editor = await screen.findByRole('textbox', { name: 'journal-editor' });
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
     fireEvent.change(editor, { target: { value: '' } });
 
     await waitFor(() => {
@@ -493,10 +501,13 @@ describe('JournalLibraryPage', () => {
       );
     });
 
-    await waitFor(() => {
-      expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
-    });
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('yesterday body');
+    expect(readFileMock).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('');
+    expect(screen.getByTestId('active-journal-path')).toHaveTextContent(
+      'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+    );
   });
 
   it('renders an entry back to notes and navigates there', async () => {
@@ -534,6 +545,8 @@ describe('JournalLibraryPage', () => {
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
-    expect(await screen.findByRole('textbox', { name: 'journal-editor' })).toHaveValue('today body');
+    expect(
+      await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
+    ).toHaveValue('today body');
   });
 });

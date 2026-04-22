@@ -1,17 +1,77 @@
-import React, { useMemo, useState } from 'react';
-import { Button, Descriptions, Divider, Modal, Popconfirm, Space, Tag, Typography, App, Progress, InputNumber, Radio } from 'antd';
-import { DeleteOutlined, EditOutlined, RightOutlined, MinusOutlined, PlusOutlined, ClockCircleOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  App,
+  Button,
+  Descriptions,
+  Divider,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Progress,
+  Radio,
+  Space,
+  Tag,
+  Typography,
+} from 'antd';
+import {
+  ClockCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  MinusOutlined,
+  PlusOutlined,
+  RightOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { getDB, updateDB } from '../services/db';
 import { saveTask, softDeleteTask } from '../commands/tasks';
+import { applyTaskProgress } from '../commands/taskProgress';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
-import { v4 as uuidv4 } from 'uuid';
-import { fromMinutes, toMinutes } from '../utils/progressTime';
-import { clampDaysCount } from '../utils/dayCountProgress';
 
 const { Text, Title } = Typography;
+
+const WEEKDAY_TEXT = ['\u65e5', '\u4e00', '\u4e8c', '\u4e09', '\u56db', '\u4e94', '\u516d'];
+const TEXT = {
+  repeatTask: '\u91cd\u590d\u4efb\u52a1',
+  everyDay: '\u6bcf\u5929',
+  everyWeek: '\u6bcf\u5468',
+  everyMonth: '\u6bcf\u6708',
+  everyYear: '\u6bcf\u5e74',
+  until: '\u622a\u81f3',
+  taskMovedToTrash: '\u4efb\u52a1\u5df2\u79fb\u81f3\u56de\u6536\u7ad9',
+  deleteFailed: '\u5220\u9664\u5931\u8d25',
+  postponedToTomorrow: '\u5df2\u63a8\u8fdf\u5230\u660e\u5929',
+  postponeFailed: '\u63a8\u8fdf\u5931\u8d25',
+  progressUpdated: '\u8fdb\u5ea6\u5df2\u66f4\u65b0',
+  progressUpdateFailed: '\u66f4\u65b0\u5931\u8d25',
+  supplementSuccess: '\u8865\u5f55\u6210\u529f',
+  supplementFailed: '\u8865\u5f55\u5931\u8d25',
+  reopened: '\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb',
+  featuredTask: '\u7cbe\u9009\u4efb\u52a1',
+  repeatedInstance: '\u91cd\u590d\u5b9e\u4f8b',
+  editTask: '\u7f16\u8f91\u4efb\u52a1',
+  postponeToTomorrow: '\u63a8\u8fdf\u5230\u660e\u5929',
+  deleteTask: '\u5220\u9664\u4efb\u52a1',
+  deleteConfirmTitle: '\u786e\u5b9a\u5220\u9664\u6b64\u4efb\u52a1\u5417\uff1f',
+  deleteConfirmDescription: '\u4efb\u52a1\u5c06\u88ab\u79fb\u81f3\u56de\u6536\u7ad9\uff0c\u53ef\u5728 7 \u5929\u5185\u6062\u590d\u3002',
+  delete: '\u5220\u9664',
+  cancel: '\u53d6\u6d88',
+  date: '\u65e5\u671f',
+  time: '\u65f6\u95f4',
+  estimatedTime: '\u9884\u4f30\u65f6\u95f4',
+  spentTime: '\u5df2\u6295\u5165\u65f6\u95f4',
+  createdAt: '\u521b\u5efa\u65f6\u95f4',
+  updatedAt: '\u66f4\u65b0\u65f6\u95f4',
+  currentProgress: '\u5f53\u524d\u8fdb\u5ea6',
+  supplement: '\u8865\u5f55',
+  confirm: '\u786e\u5b9a',
+  editAbsolute: '\u4fee\u6539\u7d2f\u8ba1',
+  editDelta: '\u6dfb\u52a0\u589e\u91cf',
+  newTotal: '\u65b0\u7684\u7d2f\u8ba1',
+  increment: '\u589e\u52a0',
+  taskDescription: '\u4efb\u52a1\u63cf\u8ff0',
+};
 
 type Props = {
   open: boolean;
@@ -24,225 +84,199 @@ type Props = {
 
 const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate, onChanged }) => {
   const { message } = App.useApp();
+  const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
-  const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
   const [isSupplementOpen, setIsSupplementOpen] = useState(false);
   const [supplementMode, setSupplementMode] = useState<'absolute' | 'delta'>('absolute');
   const [supplementValue, setSupplementValue] = useState<number>(0);
 
+  const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
+
+  useEffect(() => {
+    setCurrentTask(task);
+    setIsSupplementOpen(false);
+  }, [open, task]);
+
   const primaryDate = useMemo(() => {
-    if (!task) return undefined;
-    return task.startDate || task.planDate;
-  }, [task]);
+    if (!currentTask) return undefined;
+    return currentTask.startDate || currentTask.planDate;
+  }, [currentTask]);
 
   const canPostponeToTomorrow = useMemo(() => {
-    if (!task) return false;
-    const mode = task.dateMode || 'single';
+    if (!currentTask) return false;
+    const mode = currentTask.dateMode || 'single';
     if (mode !== 'single') return false;
     if (!primaryDate) return false;
     return primaryDate === effectiveToday;
-  }, [task, primaryDate, effectiveToday]);
+  }, [currentTask, effectiveToday, primaryDate]);
 
   const dateText = useMemo(() => {
-    if (!task) return '-';
-    const mode = task.dateMode || 'single';
+    if (!currentTask) return '-';
+    const mode = currentTask.dateMode || 'single';
+
     if (mode === 'range') {
-      if (!task.startDate || !task.endDate) return '-';
-      return `${task.startDate} ~ ${task.endDate}`;
+      if (!currentTask.startDate || !currentTask.endDate) return '-';
+      return `${currentTask.startDate} ~ ${currentTask.endDate}`;
     }
+
     if (mode === 'recurring') {
-      const rule = task.recurringRule;
-      if (!rule) return '重复任务';
-      const freqMap: Record<string, string> = { daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年' };
+      const rule = currentTask.recurringRule;
+      if (!rule) return TEXT.repeatTask;
+
+      const freqMap: Record<string, string> = {
+        daily: TEXT.everyDay,
+        weekly: TEXT.everyWeek,
+        monthly: TEXT.everyMonth,
+        yearly: TEXT.everyYear,
+      };
+      const intervalUnitMap: Record<string, string> = {
+        daily: '\u5929',
+        weekly: '\u5468',
+        monthly: '\u6708',
+        yearly: '\u5e74',
+      };
+
+      const intervalText =
+        rule.interval && rule.interval > 1
+          ? `\u6bcf${rule.interval}${intervalUnitMap[rule.frequency] || ''}`
+          : freqMap[rule.frequency] || TEXT.repeatTask;
       const byDayText =
         rule.frequency === 'weekly' && Array.isArray(rule.byDay) && rule.byDay.length > 0
-          ? `（${rule.byDay.map(d => ['日', '一', '二', '三', '四', '五', '六'][d] || '').filter(Boolean).join('、')}）`
+          ? `\uff08${rule.byDay
+              .map((day) => WEEKDAY_TEXT[day])
+              .filter(Boolean)
+              .map((day) => `\u5468${day}`)
+              .join('\u3001')}\uff09`
           : '';
-      const untilText = rule.until ? `，截至 ${rule.until}` : '';
-      const intervalText = rule.interval && rule.interval > 1 ? `每 ${rule.interval} ${rule.frequency === 'daily' ? '天' : rule.frequency === 'weekly' ? '周' : rule.frequency === 'monthly' ? '月' : '年'}` : (freqMap[rule.frequency] || '重复');
+      const untilText = rule.until ? `\uff0c${TEXT.until} ${rule.until}` : '';
+
       return `${intervalText}${byDayText}${untilText}`;
     }
+
     return primaryDate || '-';
-  }, [task, primaryDate]);
+  }, [currentTask, primaryDate]);
 
   const timeText = useMemo(() => {
-    if (!task?.startTime) return '-';
-    if (task.startTime && task.endTime) return `${task.startTime} - ${task.endTime}`;
-    return task.startTime;
-  }, [task]);
+    if (!currentTask?.startTime) return '-';
+    if (currentTask.endTime) return `${currentTask.startTime} - ${currentTask.endTime}`;
+    return currentTask.startTime;
+  }, [currentTask]);
+
+  const progressConfig = currentTask?.progressConfig;
+  const isProgressTask = currentTask?.dateMode === 'progress' && !!progressConfig;
+  const progressMetrics = useMemo(
+    () => (currentTask ? resolveTaskProgressMetrics(currentTask, effectiveToday) : null),
+    [currentTask, effectiveToday],
+  );
+  const isTimeProgress = progressMetrics?.isTime ?? false;
+  const progressCurrentBase = progressMetrics?.currentBase ?? 0;
+  const progressDisplayValue = progressMetrics?.currentDisplay ?? 0;
+  const progressPercent = progressMetrics?.percent ?? 0;
 
   const handleDelete = async () => {
-    if (!task) return;
+    if (!currentTask) return;
+
     try {
       setIsActing(true);
-      await softDeleteTask(task.id);
-      message?.success?.('任务已移至回收站');
+      await softDeleteTask(currentTask.id);
+      message?.success?.(TEXT.taskMovedToTrash);
       onClose();
       onChanged?.();
     } catch {
-      message?.error?.('删除失败');
+      message?.error?.(TEXT.deleteFailed);
     } finally {
       setIsActing(false);
     }
   };
 
   const handlePostponeToTomorrow = async () => {
-    if (!task) return;
+    if (!currentTask) return;
+
     try {
       setIsActing(true);
       const tomorrow = dayjs(effectiveToday).add(1, 'day').format('YYYY-MM-DD');
-      await saveTask({
-        ...task,
+      const result = await saveTask({
+        ...currentTask,
         dateMode: 'single',
         startDate: tomorrow,
         planDate: tomorrow,
       });
-      message?.success?.('已推迟到明天');
+      setCurrentTask(result.task);
+      message?.success?.(TEXT.postponedToTomorrow);
       onClose();
       onChanged?.();
     } catch {
-      message?.error?.('推迟失败');
+      message?.error?.(TEXT.postponeFailed);
     } finally {
       setIsActing(false);
     }
   };
 
-  const handleUpdateProgress = async (newVal: number) => {
-      if (!task) return;
-      try {
-          setIsActing(true);
-          const db = await getDB();
-          const tasks = db.tasks;
-          const target = tasks.find(t => t.id === task.id);
-          if (!target?.progressConfig) return;
+  const handleUpdateProgress = async (newValue: number) => {
+    if (!currentTask) return;
 
-          const cfg = target.progressConfig;
-          const isTime = cfg.type === 'time';
-          const unitType = isTime ? 'minute' : cfg.unit === '天' ? 'day' : 'count';
-          const current = isTime ? Math.round(target.timeSpent || 0) : cfg.currentCount || 0;
-          const delta = newVal - current;
-          if (delta === 0) return;
-
-          const record = {
-            id: uuidv4(),
-            taskId: target.id,
-            date: effectiveToday,
-            unitType,
-            delta,
-            note: '修改累计',
-            source: 'detail',
-            createdAt: new Date().toISOString(),
-          };
-
-          const total = cfg.total || 100;
-          const updatedTask: Task = (() => {
-            if (isTime) return { ...target, timeSpent: newVal };
-            return { ...target, progressConfig: { ...cfg, currentCount: newVal } };
-          })();
-
-          const newStatus = newVal >= total ? 'completed' : 'todo';
-          const finalTask: Task = { ...updatedTask, status: newStatus, updatedAt: new Date().toISOString() };
-          const newRecords = [...(db.progressRecords || []), record];
-
-          await saveTask(finalTask);
-          await updateDB('progressRecords', newRecords);
-          message?.success?.('进度已更新');
-          onChanged?.();
-      } catch (e) {
-          message?.error?.('更新失败');
-      } finally {
-          setIsActing(false);
+    try {
+      setIsActing(true);
+      const result = await applyTaskProgress({
+        taskId: currentTask.id,
+        date: effectiveToday,
+        mode: 'absolute',
+        value: Math.max(0, newValue),
+        source: 'detail',
+        absoluteNote: TEXT.editAbsolute,
+      });
+      if (!result.changed || !result.task) {
+        return;
       }
+
+      setCurrentTask(result.task);
+      if (result.reopened) {
+        message?.info?.(TEXT.reopened);
+      }
+      message?.success?.(TEXT.progressUpdated);
+      onChanged?.();
+    } catch {
+      message?.error?.(TEXT.progressUpdateFailed);
+    } finally {
+      setIsActing(false);
+    }
   };
 
   const handleOpenSupplement = () => {
-    if (!task?.progressConfig) return;
+    if (!progressConfig) return;
     setSupplementMode('absolute');
-    if (task.progressConfig.type === 'time') {
-      if (task.progressConfig.unit === '天') setSupplementValue(task.progressConfig.currentCount || 0);
-      else setSupplementValue(fromMinutes(task.timeSpent || 0, task.progressConfig.unit));
-    } else {
-      setSupplementValue(task.progressConfig.currentCount || 0);
-    }
+    setSupplementValue(progressDisplayValue);
     setIsSupplementOpen(true);
   };
 
   const handleSubmitSupplement = async () => {
-    if (!task?.progressConfig) return;
+    if (!currentTask?.progressConfig) return;
+
     try {
       setIsActing(true);
-      const db = await getDB();
-      const tasks = db.tasks;
-      const target = tasks.find(t => t.id === task.id);
-      if (!target?.progressConfig) return;
-
-      const isTime = target.progressConfig.type === 'time';
-      const isDayTime = isTime && target.progressConfig.unit === '天';
-      const unitType = isDayTime ? 'day' : (isTime ? 'minute' : target.progressConfig.unit === '天' ? 'day' : 'count');
-      const total = target.progressConfig.total || 100;
-      const currentBase = isDayTime
-        ? clampDaysCount(target.progressConfig.currentCount || 0, target.startDate, effectiveToday)
-        : (isTime ? Math.round(target.timeSpent || 0) : target.progressConfig.currentCount || 0);
-      const supplementBase = isDayTime ? supplementValue : (isTime ? toMinutes(supplementValue, target.progressConfig.unit) : supplementValue);
-
-      const nextBase = supplementMode === 'absolute' ? supplementBase : currentBase + supplementBase;
-      const delta = nextBase - currentBase;
-      if (delta === 0) {
-        if (isDayTime && currentBase !== (target.progressConfig.currentCount || 0)) {
-          const correctedStatus = currentBase >= total ? 'completed' : 'todo';
-          const correctedTask: Task = { ...target, status: correctedStatus, progressConfig: { ...target.progressConfig, currentCount: currentBase }, updatedAt: new Date().toISOString() };
-          await saveTask(correctedTask);
-          onChanged?.();
-        }
-        setIsSupplementOpen(false);
-        return;
-      }
-
-      const finalNextBase = isDayTime ? clampDaysCount(Math.max(0, nextBase), target.startDate, effectiveToday) : nextBase;
-      const finalDelta = finalNextBase - currentBase;
-      if (finalDelta === 0) {
-        setIsSupplementOpen(false);
-        return;
-      }
-
-      const record = {
-        id: uuidv4(),
-        taskId: target.id,
+      const result = await applyTaskProgress({
+        taskId: currentTask.id,
         date: effectiveToday,
-        unitType,
-        delta: isDayTime ? finalDelta : delta,
-        note: supplementMode === 'absolute' ? '修改累计' : '添加增量',
+        mode: supplementMode,
+        value: supplementValue,
         source: 'detail',
-        createdAt: new Date().toISOString(),
-      };
+        absoluteNote: TEXT.editAbsolute,
+        deltaNote: TEXT.editDelta,
+      });
+      if (!result.changed || !result.task) {
+        setIsSupplementOpen(false);
+        return;
+      }
 
-      const updatedTask: Task = (() => {
-        if (isDayTime) {
-          return { ...target, progressConfig: { ...target.progressConfig!, currentCount: finalNextBase } };
-        }
-        if (isTime) {
-          return { ...target, timeSpent: nextBase };
-        }
-        return {
-          ...target,
-          progressConfig: { ...target.progressConfig!, currentCount: nextBase },
-        };
-      })();
-
-      const totalBase = isDayTime ? total : (isTime ? toMinutes(total, target.progressConfig.unit) : total);
-      const newStatus = (isDayTime ? finalNextBase : nextBase) >= totalBase ? 'completed' : 'todo';
-      const finalTask: Task = { ...updatedTask, status: newStatus, updatedAt: new Date().toISOString() };
-
-      const newRecords = [...(db.progressRecords || []), record];
-
-      await saveTask(finalTask);
-      await updateDB('progressRecords', newRecords);
-
+      setCurrentTask(result.task);
+      if (result.reopened) {
+        message?.info?.(TEXT.reopened);
+      }
+      message?.success?.(TEXT.supplementSuccess);
       setIsSupplementOpen(false);
-      message?.success?.('补录成功');
       onChanged?.();
     } catch {
-      message?.error?.('补录失败');
+      message?.error?.(TEXT.supplementFailed);
     } finally {
       setIsActing(false);
     }
@@ -255,19 +289,17 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
       onCancel={onClose}
       footer={null}
       width={760}
-      styles={{
-        body: { padding: 16 }
-      }}
       destroyOnHidden
+      styles={{ body: { padding: 16 } }}
     >
-      {task && (
+      {currentTask && (
         <div
           style={{
             background: 'var(--color-bg-container)',
             border: '1px solid var(--color-border-light)',
             borderRadius: 16,
             overflow: 'hidden',
-            boxShadow: '0 8px 24px var(--color-shadow)'
+            boxShadow: '0 8px 24px var(--color-shadow)',
           }}
         >
           <div style={{ padding: 20, borderBottom: '1px solid var(--color-border-light)' }}>
@@ -279,52 +311,52 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
                       width: 10,
                       height: 10,
                       borderRadius: 3,
-                      background: task.color || 'var(--color-primary)',
-                      flexShrink: 0
+                      background: currentTask.color || 'var(--color-primary)',
+                      flexShrink: 0,
                     }}
                   />
                   <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>
-                    {task.title}
+                    {currentTask.title}
                   </Title>
                 </div>
                 <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <Tag color={TASK_STATUSES[task.status || 'todo'].color}>
-                    {TASK_STATUSES[task.status || 'todo'].emoji} {TASK_STATUSES[task.status || 'todo'].label}
+                  <Tag color={TASK_STATUSES[currentTask.status || 'todo'].color}>
+                    {TASK_STATUSES[currentTask.status || 'todo'].emoji} {TASK_STATUSES[currentTask.status || 'todo'].label}
                   </Tag>
-                  {task.scene && TASK_SCENES[task.scene] && (
-                    <Tag color={TASK_SCENES[task.scene].color}>
-                      {TASK_SCENES[task.scene].emoji} {TASK_SCENES[task.scene].label}
+                  {currentTask.scene && TASK_SCENES[currentTask.scene] && (
+                    <Tag color={TASK_SCENES[currentTask.scene].color}>
+                      {TASK_SCENES[currentTask.scene].emoji} {TASK_SCENES[currentTask.scene].label}
                     </Tag>
                   )}
-                  {task.quadrant && TASK_QUADRANTS[task.quadrant] && (
-                    <Tag color={TASK_QUADRANTS[task.quadrant].color}>
-                      {TASK_QUADRANTS[task.quadrant].emoji} {TASK_QUADRANTS[task.quadrant].label}
+                  {currentTask.quadrant && TASK_QUADRANTS[currentTask.quadrant] && (
+                    <Tag color={TASK_QUADRANTS[currentTask.quadrant].color}>
+                      {TASK_QUADRANTS[currentTask.quadrant].emoji} {TASK_QUADRANTS[currentTask.quadrant].label}
                     </Tag>
                   )}
-                  {task.isDailyPlan && <Tag color="blue">精选任务</Tag>}
-                  {task.parentTaskId && <Tag color="default">重复实例</Tag>}
+                  {currentTask.isDailyPlan && <Tag color="blue">{TEXT.featuredTask}</Tag>}
+                  {currentTask.parentTaskId && <Tag color="default">{TEXT.repeatedInstance}</Tag>}
                 </div>
               </div>
 
               <Space size={8} wrap>
-                <Button icon={<EditOutlined />} onClick={() => onEdit(task)}>
-                  编辑任务
+                <Button icon={<EditOutlined />} onClick={() => onEdit(currentTask)}>
+                  {TEXT.editTask}
                 </Button>
                 {canPostponeToTomorrow && (
                   <Button icon={<RightOutlined />} onClick={handlePostponeToTomorrow} loading={isActing}>
-                    推迟到明天
+                    {TEXT.postponeToTomorrow}
                   </Button>
                 )}
                 <Popconfirm
-                  title="确定删除此任务吗？"
-                  description="任务将被移至回收站，可在7天内恢复。"
+                  title={TEXT.deleteConfirmTitle}
+                  description={TEXT.deleteConfirmDescription}
                   onConfirm={handleDelete}
-                  okText="删除"
-                  cancelText="取消"
+                  okText={TEXT.delete}
+                  cancelText={TEXT.cancel}
                   okButtonProps={{ danger: true, loading: isActing }}
                 >
                   <Button danger icon={<DeleteOutlined />} loading={isActing}>
-                    删除任务
+                    {TEXT.deleteTask}
                   </Button>
                 </Popconfirm>
               </Space>
@@ -337,88 +369,96 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
               size="small"
               styles={{
                 label: { color: 'var(--color-text-tertiary)' },
-                content: { color: 'var(--color-text-main)' }
+                content: { color: 'var(--color-text-main)' },
               }}
             >
-              <Descriptions.Item label="日期">{dateText}</Descriptions.Item>
-              <Descriptions.Item label="时间">{timeText}</Descriptions.Item>
-              <Descriptions.Item label="预估时间">{typeof task.estimatedTime === 'number' ? `${task.estimatedTime} 分钟` : '-'}</Descriptions.Item>
-              <Descriptions.Item label="已投入时间">{typeof task.timeSpent === 'number' ? `${task.timeSpent} 分钟` : '-'}</Descriptions.Item>
-              <Descriptions.Item label="创建时间">{task.createdAt ? dayjs(task.createdAt).format('YYYY-MM-DD HH:mm') : '-'}</Descriptions.Item>
-              <Descriptions.Item label="更新时间">{task.updatedAt ? dayjs(task.updatedAt).format('YYYY-MM-DD HH:mm') : '-'}</Descriptions.Item>
+              <Descriptions.Item label={TEXT.date}>{dateText}</Descriptions.Item>
+              <Descriptions.Item label={TEXT.time}>{timeText}</Descriptions.Item>
+              <Descriptions.Item label={TEXT.estimatedTime}>
+                {typeof currentTask.estimatedTime === 'number' ? `${currentTask.estimatedTime} 分钟` : '-'}
+              </Descriptions.Item>
+              <Descriptions.Item label={TEXT.spentTime}>
+                {typeof currentTask.timeSpent === 'number' ? `${currentTask.timeSpent} 分钟` : '-'}
+              </Descriptions.Item>
+              <Descriptions.Item label={TEXT.createdAt}>
+                {currentTask.createdAt ? dayjs(currentTask.createdAt).format('YYYY-MM-DD HH:mm') : '-'}
+              </Descriptions.Item>
+              <Descriptions.Item label={TEXT.updatedAt}>
+                {currentTask.updatedAt ? dayjs(currentTask.updatedAt).format('YYYY-MM-DD HH:mm') : '-'}
+              </Descriptions.Item>
             </Descriptions>
 
-            {task.dateMode === 'progress' && task.progressConfig && (
-                <div style={{ marginTop: 24, padding: 16, background: 'var(--color-bg-subtle)', borderRadius: 12 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                        <Text strong>当前进度</Text>
-                        <Text type="secondary">
-                            {task.progressConfig.type === 'time'
-                              ? (task.progressConfig.unit === '天'
-                                  ? `${task.progressConfig.currentCount || 0} / ${task.progressConfig.total} ${task.progressConfig.unit}`
-                                  : `${fromMinutes(task.timeSpent || 0, task.progressConfig.unit)} / ${task.progressConfig.total} ${task.progressConfig.unit}`)
-                              : `${task.progressConfig.currentCount || 0} / ${task.progressConfig.total} ${task.progressConfig.unit}`}
-                        </Text>
-                    </div>
-                    <Progress 
-                        percent={Math.min(100, Math.round(((task.progressConfig.type === 'time'
-                          ? (task.progressConfig.unit === '天' ? (task.progressConfig.currentCount || 0) : (task.timeSpent || 0))
-                          : (task.progressConfig.currentCount || 0)) / (task.progressConfig.type === 'time'
-                          ? (task.progressConfig.unit === '天' ? task.progressConfig.total : toMinutes(task.progressConfig.total, task.progressConfig.unit))
-                          : task.progressConfig.total)) * 100))} 
-                        strokeColor={task.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
-                    />
-                    
-                    <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                        {task.progressConfig.type === 'time' ? (
-                            <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement}>
-                              补录
-                            </Button>
-                        ) : (
-                            <Space>
-                                <Button 
-                                    icon={<MinusOutlined />} 
-                                    onClick={() => handleUpdateProgress(Math.max(0, (task.progressConfig?.currentCount || 0) - 1))}
-                                    disabled={(task.progressConfig?.currentCount || 0) <= 0}
-                                />
-                                <InputNumber 
-                                    value={task.progressConfig?.currentCount || 0} 
-                                    onChange={v => handleUpdateProgress(v || 0)} 
-                                    style={{ width: 80 }}
-                                />
-                                <Button 
-                                    icon={<PlusOutlined />} 
-                                    onClick={() => handleUpdateProgress((task.progressConfig?.currentCount || 0) + 1)}
-                                />
-                            </Space>
-                        )}
-                    </div>
+            {isProgressTask && progressConfig && (
+              <div
+                style={{
+                  marginTop: 24,
+                  padding: 16,
+                  background: 'var(--color-bg-subtle)',
+                  borderRadius: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <Text strong>{TEXT.currentProgress}</Text>
+                  <Text type="secondary">
+                    {progressDisplayValue} / {progressMetrics?.totalDisplay ?? progressConfig.total} {progressMetrics?.unit || progressConfig.unit}
+                  </Text>
                 </div>
+                <Progress
+                  percent={progressPercent}
+                  strokeColor={currentTask.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                />
+
+                <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  {isTimeProgress ? (
+                    <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement}>
+                      {TEXT.supplement}
+                    </Button>
+                  ) : (
+                    <Space>
+                      <Button
+                        icon={<MinusOutlined />}
+                        onClick={() => void handleUpdateProgress(Math.max(0, progressCurrentBase - 1))}
+                        disabled={progressCurrentBase <= 0}
+                      />
+                      <InputNumber
+                        value={progressCurrentBase}
+                        onChange={(value) => {
+                          void handleUpdateProgress(value || 0);
+                        }}
+                        style={{ width: 80 }}
+                      />
+                      <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress(progressCurrentBase + 1)} />
+                    </Space>
+                  )}
+                </div>
+              </div>
             )}
 
             <Modal
-              title="补录"
+              title={TEXT.supplement}
               open={isSupplementOpen}
               onCancel={() => setIsSupplementOpen(false)}
               onOk={handleSubmitSupplement}
-              okText="确定"
-              cancelText="取消"
+              okText={TEXT.confirm}
+              cancelText={TEXT.cancel}
               confirmLoading={isActing}
               destroyOnHidden
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <Radio.Group value={supplementMode} onChange={(e) => setSupplementMode(e.target.value)}>
-                  <Radio value="absolute">修改累计</Radio>
-                  <Radio value="delta">添加增量</Radio>
+                <Radio.Group value={supplementMode} onChange={(event) => setSupplementMode(event.target.value)}>
+                  <Radio value="absolute">{TEXT.editAbsolute}</Radio>
+                  <Radio value="delta">{TEXT.editDelta}</Radio>
                 </Radio.Group>
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <div style={{ width: 88, color: 'var(--color-text-secondary)' }}>
-                    {supplementMode === 'absolute' ? '新的累计' : '增加'}
+                    {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                   </div>
-                  <InputNumber value={supplementValue} onChange={(v) => setSupplementValue(v || 0)} style={{ flex: 1 }} />
-                  <div style={{ color: 'var(--color-text-secondary)' }}>
-                    {task?.progressConfig?.type === 'time' ? task.progressConfig.unit : task?.progressConfig?.unit || ''}
-                  </div>
+                  <InputNumber
+                    value={supplementValue}
+                    onChange={(value) => setSupplementValue(value || 0)}
+                    style={{ flex: 1 }}
+                  />
+                  <div style={{ color: 'var(--color-text-secondary)' }}>{progressConfig?.unit || ''}</div>
                 </div>
               </div>
             </Modal>
@@ -426,9 +466,23 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
             <Divider style={{ margin: '16px 0' }} />
 
             <div>
-              <Text style={{ color: 'var(--color-text-tertiary)' }}>任务描述</Text>
-              <div style={{ marginTop: 10, border: '1px solid var(--color-border-light)', borderRadius: 12, overflow: 'hidden' }}>
-                <MarkdownEditor value={task.description || ''} onChange={() => undefined} preview="preview" height={260} hideToolbar readOnly />
+              <Text style={{ color: 'var(--color-text-tertiary)' }}>{TEXT.taskDescription}</Text>
+              <div
+                style={{
+                  marginTop: 10,
+                  border: '1px solid var(--color-border-light)',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                }}
+              >
+                <MarkdownEditor
+                  value={currentTask.description || ''}
+                  onChange={() => undefined}
+                  preview="preview"
+                  height={260}
+                  hideToolbar
+                  readOnly
+                />
               </div>
             </div>
           </div>

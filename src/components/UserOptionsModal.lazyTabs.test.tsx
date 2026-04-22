@@ -29,7 +29,6 @@ describe('UserOptionsModal lazy tab loading', () => {
   afterEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    document.body.innerHTML = '';
   });
 
   it('renders the about tab without importing sync or data tab modules', async () => {
@@ -99,6 +98,18 @@ describe('UserOptionsModal lazy tab loading', () => {
         notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
         interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
         diet: { dailyWaterGoal: 2000 },
+        dailySummary: {
+          sections: {
+            sleep: true,
+            focus: true,
+            diet: true,
+            journal: true,
+            tasks: true,
+            projectProgress: true,
+            habits: true,
+            tomorrowPlan: true,
+          },
+        },
         sync: { serverBaseUrl: undefined },
       };
 
@@ -206,6 +217,18 @@ describe('UserOptionsModal lazy tab loading', () => {
         notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
         interface: { showSplashScreen: true, buttonSfxEnabled: true, closeAction: 'ask' },
         diet: { dailyWaterGoal: 2000 },
+        dailySummary: {
+          sections: {
+            sleep: true,
+            focus: true,
+            diet: true,
+            journal: true,
+            tasks: true,
+            projectProgress: true,
+            habits: true,
+            tomorrowPlan: true,
+          },
+        },
         sync: { serverBaseUrl: 'https://sync.example.com/api' },
       };
 

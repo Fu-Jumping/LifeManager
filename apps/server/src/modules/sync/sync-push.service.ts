@@ -22,6 +22,13 @@ const SYNC_DOMAIN_MAP = {
   habitRecords: PrismaSyncDomain.HABIT_RECORDS,
   focusLogs: PrismaSyncDomain.FOCUS_LOGS,
   userSettings: PrismaSyncDomain.USER_SETTINGS,
+  sleepRecords: PrismaSyncDomain.SLEEP_RECORDS,
+  dietRecords: PrismaSyncDomain.DIET_RECORDS,
+  waterRecords: PrismaSyncDomain.WATER_RECORDS,
+  courses: PrismaSyncDomain.COURSES,
+  courseExceptions: PrismaSyncDomain.COURSE_EXCEPTIONS,
+  semesters: PrismaSyncDomain.SEMESTERS,
+  weeklyReviews: PrismaSyncDomain.WEEKLY_REVIEWS,
 } as const;
 
 const SYNC_OPERATION_MAP = {

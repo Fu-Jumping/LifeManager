@@ -3,6 +3,16 @@ import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import ProgressTaskItem from './ProgressTaskItem';
+import { applyTaskProgress } from '../commands/taskProgress';
+
+vi.mock('../commands/taskProgress', () => ({
+  applyTaskProgress: vi.fn(async () => ({
+    changed: false,
+    reopened: false,
+    tasks: [],
+    progressRecords: [],
+  })),
+}));
 
 if (!(globalThis as any).ResizeObserver) {
   (globalThis as any).ResizeObserver = class {
@@ -14,6 +24,7 @@ if (!(globalThis as any).ResizeObserver) {
 
 describe('ProgressTaskItem', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     (window as any).electronAPI = {
       dbRead: vi.fn(async () => ({ tasks: [], progressRecords: [] })),
       dbUpdate: vi.fn(async () => ({ tasks: [], progressRecords: [] })),
@@ -125,5 +136,39 @@ describe('ProgressTaskItem', () => {
     render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: /开始/ })).toBeInTheDocument();
+  });
+
+  it('count progress uses applyTaskProgress command seam', async () => {
+    const mockedApplyTaskProgress = vi.mocked(applyTaskProgress);
+    mockedApplyTaskProgress.mockResolvedValueOnce({
+      changed: true,
+      reopened: false,
+      tasks: [],
+      progressRecords: [],
+    });
+
+    const onUpdate = vi.fn();
+    const task: any = {
+      id: 'pc6',
+      title: 'Count Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={task} onUpdate={onUpdate} onStartFocus={vi.fn()} />);
+
+    fireEvent.click(screen.getAllByLabelText('plus')[0]);
+
+    await waitFor(() => {
+      expect(mockedApplyTaskProgress).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    });
   });
 });
