@@ -405,6 +405,7 @@ const normalizeAIProviderCapabilityCheckLevel = (
   value === 'verified'
   || value === 'inferred'
   || value === 'preset'
+  || value === 'unverified'
   || value === 'limited'
   || value === 'unsupported'
     ? value

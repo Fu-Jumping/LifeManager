@@ -1,6 +1,6 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect } from 'react';
-import { Layout, Spin, App, Typography, Button, Space, Modal, List, Tag } from 'antd';
+import { Layout, Spin, App, Typography, Button, Space, Modal, List, Tag, Alert } from 'antd';
 import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined, RobotOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -20,6 +20,7 @@ import {
     getAIAssistantEntrySourceUi,
 } from '../../shared/ai/entrySourceUi';
 import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
+import { buildPendingMemoryReminder } from '../../services/aiPendingMemoryReminder';
 import type { AIAssistantLaunchRequest } from '../../types/ai';
 
 dayjs.extend(weekOfYear);
@@ -208,9 +209,19 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
         weeklyTaskCount: currentWeekTaskCount,
         hasWeeklyReview,
     });
+    const calendarMemoryReminder = buildPendingMemoryReminder(
+        data.aiMemoryCards,
+        {
+            surface: 'calendar',
+            activeDate: currentDate.format('YYYY-MM-DD'),
+            weekStart: startOfWeekStr,
+            weekEnd: endOfWeekStr,
+        },
+    );
     const handleOpenCalendarAI = (
-        mode: 'weekly' | 'coach' = 'weekly',
+        mode: 'weekly' | 'coach' | 'pending-memory' = 'weekly',
     ) => {
+        const pendingReminderItems = calendarMemoryReminder?.items ?? [];
         const suggestedInput = mode === 'coach'
             ? [
                 currentWeekCourseNames.length > 0
@@ -221,6 +232,27 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                     : null,
                 '请围绕这周课程、学习任务和周回顾线索，给我一个下周学习推进顺序，并补充需要提前准备的任务候选。',
             ].filter(Boolean).join('\n\n')
+            : mode === 'pending-memory'
+                ? [
+                    pendingReminderItems.length > 0
+                        ? [
+                            '待确认记忆线索：',
+                            pendingReminderItems.map((item) => {
+                                const sourceSuffix = item.sourceLabel
+                                    ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
+                                    : '';
+                                return `- ${item.title}：${item.summary}${sourceSuffix}`;
+                            }).join('\n'),
+                        ].join('\n')
+                        : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
+                    currentWeekCourseNames.length > 0
+                        ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
+                        : null,
+                    currentWeekTaskTitles.length > 0
+                        ? `本周任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
+                        : null,
+                    '请先给我追问清单，再生成可确认的记忆草稿，并补上本周整理和学业推进建议。',
+                ].filter(Boolean).join('\n\n')
             : [
                 currentWeekCourseNames.length > 0
                     ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
@@ -228,7 +260,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                 currentWeekTaskTitles.length > 0
                     ? `本周任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
                     : null,
-                '请围绕这周安排、课程变化和下周计划，帮我整理成本周回顾补充、任务候选和下周行动重点。',
+                calendarSourceUi.defaultSuggestedInput.trim(),
             ].filter(Boolean).join('\n\n');
         const contextSummary = mode === 'coach'
             ? [
@@ -238,6 +270,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                     : '课程重点为空',
                 '当前入口：学业陪跑',
             ].join('；')
+            : mode === 'pending-memory'
+                ? [
+                    calendarBaseContextSummary,
+                    calendarMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
+                    '当前入口：待确认记忆补全',
+                ].join('；')
             : [
                 calendarBaseContextSummary,
                 currentWeekTaskTitles.length > 0
@@ -333,7 +371,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                     onClick={() => handleOpenCalendarAI('weekly')}
                     data-testid="calendar-ai-entry"
                 >
-                    AI 整理本周
+                    {calendarSourceUi.entryButtonLabel}
                 </Button>
                 <Button
                     icon={<RobotOutlined />}
@@ -349,6 +387,48 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                 />
             </Space>
         </div>
+
+        {calendarMemoryReminder ? (
+            <Alert
+                data-testid="calendar-pending-memory-reminder"
+                type="info"
+                showIcon
+                style={{ margin: '12px 16px 0', borderRadius: 12 }}
+                title={calendarMemoryReminder.headline}
+                description={(
+                    <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Text type="secondary">
+                            {calendarMemoryReminder.detail}
+                        </Text>
+                        {calendarMemoryReminder.items.map((item) => (
+                            <div key={item.id}>
+                                <Text strong>{item.title}</Text>
+                                <Text type="secondary">{`：${item.summary}`}</Text>
+                                {item.sourceLabel ? (
+                                    <div>
+                                        <Text type="secondary" style={{ fontSize: 12 }}>
+                                            {item.sourceDate
+                                                ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
+                                                : `最近线索：${item.sourceLabel}`}
+                                        </Text>
+                                    </div>
+                                ) : null}
+                            </div>
+                        ))}
+                        <div>
+                            <Button
+                                data-testid="calendar-pending-memory-ai-button"
+                                size="small"
+                                icon={<RobotOutlined />}
+                                onClick={() => handleOpenCalendarAI('pending-memory')}
+                            >
+                                带着这些线索去 AI
+                            </Button>
+                        </div>
+                    </Space>
+                )}
+            />
+        ) : null}
 
         {/* Calendar Body */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--color-bg-container)' }}>

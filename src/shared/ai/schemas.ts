@@ -1,5 +1,6 @@
 import type {
   AIAssistantCoachResult,
+  AIMemoryCardUpdatePatch,
   AIMemoryDraft,
   AIMemoryEvidenceRef,
   AIAssistantDietCandidate,
@@ -572,7 +573,34 @@ const normalizeMemoryEvidenceRef = (value: unknown): AIMemoryEvidenceRef | null 
   };
 };
 
-const normalizeMemoryDraft = (value: unknown): AIMemoryDraft | null => {
+const normalizeMemoryConfidence = (value: unknown): number | undefined => {
+  const confidence = normalizeNumber(value);
+  if (confidence === undefined || confidence < 0 || confidence > 1) {
+    return undefined;
+  }
+
+  return confidence;
+};
+
+const deduplicateMemoryEvidenceRefs = (
+  refs: AIMemoryEvidenceRef[],
+): AIMemoryEvidenceRef[] => {
+  const seen = new Set<string>();
+  const deduped: AIMemoryEvidenceRef[] = [];
+
+  refs.forEach((item) => {
+    const key = `${item.sourceType}::${item.sourceId}`;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    deduped.push(item);
+  });
+
+  return deduped;
+};
+
+export const normalizeAIMemoryDraft = (value: unknown): AIMemoryDraft | null => {
   if (!isPlainObject(value)) {
     return null;
   }
@@ -580,13 +608,13 @@ const normalizeMemoryDraft = (value: unknown): AIMemoryDraft | null => {
   const kind = normalizeMemoryKind(value.kind);
   const title = normalizeOptionalString(value.title);
   const summary = normalizeOptionalString(value.summary);
-  const confidence = normalizeNumber(value.confidence);
+  const confidence = normalizeMemoryConfidence(value.confidence);
   const riskLevel = normalizeMemoryRiskLevel(value.riskLevel);
-  const sourceRefs = Array.isArray(value.sourceRefs)
+  const sourceRefs = deduplicateMemoryEvidenceRefs(Array.isArray(value.sourceRefs)
     ? value.sourceRefs
       .map((item) => normalizeMemoryEvidenceRef(item))
       .filter((item): item is AIMemoryEvidenceRef => Boolean(item))
-    : [];
+    : []);
 
   if (
     !kind
@@ -594,6 +622,7 @@ const normalizeMemoryDraft = (value: unknown): AIMemoryDraft | null => {
     || !summary
     || confidence === undefined
     || !riskLevel
+    || sourceRefs.length === 0
   ) {
     return null;
   }
@@ -606,6 +635,39 @@ const normalizeMemoryDraft = (value: unknown): AIMemoryDraft | null => {
     riskLevel,
     sourceRefs,
   };
+};
+
+export const normalizeAIMemoryCardUpdatePatch = (
+  value: unknown,
+): AIMemoryCardUpdatePatch | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const allowedKeys = new Set(['title', 'summary']);
+  const rawKeys = Object.keys(value);
+  if (rawKeys.some((key) => !allowedKeys.has(key))) {
+    return null;
+  }
+
+  const hasTitle = Object.prototype.hasOwnProperty.call(value, 'title');
+  const hasSummary = Object.prototype.hasOwnProperty.call(value, 'summary');
+  const title = hasTitle ? normalizeOptionalString(value.title) : undefined;
+  const summary = hasSummary ? normalizeOptionalString(value.summary) : undefined;
+
+  if ((hasTitle && !title) || (hasSummary && !summary)) {
+    return null;
+  }
+
+  const patch: AIMemoryCardUpdatePatch = {};
+  if (title !== undefined) {
+    patch.title = title;
+  }
+  if (summary !== undefined) {
+    patch.summary = summary;
+  }
+
+  return Object.keys(patch).length > 0 ? patch : null;
 };
 
 export const createEmptyAIAssistantParsePayload = (): AIAssistantParsePayload => ({
@@ -662,7 +724,7 @@ export const normalizeAIAssistantParsePayload = (
     waterCandidate: normalizeWaterCandidate(value.waterCandidate),
     memoryDrafts: Array.isArray(value.memoryDrafts)
       ? value.memoryDrafts
-        .map((item) => normalizeMemoryDraft(item))
+        .map((item) => normalizeAIMemoryDraft(item))
         .filter((item): item is AIMemoryDraft => Boolean(item))
       : [],
     unclassifiedText: normalizeString(value.unclassifiedText),
@@ -692,7 +754,7 @@ export const normalizeAIAssistantCoachResult = (
       : [],
     memoryDrafts: Array.isArray(value.memoryDrafts)
       ? value.memoryDrafts
-        .map((item) => normalizeMemoryDraft(item))
+        .map((item) => normalizeAIMemoryDraft(item))
         .filter((item): item is AIMemoryDraft => Boolean(item))
       : [],
   };

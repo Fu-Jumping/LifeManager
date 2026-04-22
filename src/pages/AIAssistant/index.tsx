@@ -375,16 +375,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const normalizedModel = aiSettings?.model?.trim() ?? '';
   const lastValidation = aiSettings?.lastValidation ?? null;
   const streamingEnabled = aiSettings?.enableStreaming ?? false;
-  const streamingAvailable =
-    lastValidation?.capabilities.streaming
-    ?? providerPreset?.capabilities.streaming
-    ?? false;
   const validationMatchesCurrentConfig = doesAIValidationMatchConfig({
     providerPreset: providerPresetId,
     baseUrl: normalizedBaseUrl,
     model: normalizedModel,
     secretVersion: secretStatus?.secretVersion,
   }, lastValidation);
+  const streamingAvailable = Boolean(
+    validationMatchesCurrentConfig
+    && lastValidation?.ok
+    && lastValidation.capabilityChecks?.streaming.available
+    && lastValidation.capabilityChecks?.streaming.level === 'verified',
+  );
   const validationDriftLabels = getAIValidationMismatchLabels({
     providerPreset: providerPresetId,
     baseUrl: normalizedBaseUrl,

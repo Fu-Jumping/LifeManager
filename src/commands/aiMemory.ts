@@ -3,6 +3,10 @@ import {
   aiMemoryRepository,
   type AIMemoryRepository,
 } from '../repositories/aiMemoryRepository';
+import {
+  normalizeAIMemoryCardUpdatePatch,
+  normalizeAIMemoryDraft,
+} from '../shared/ai/schemas';
 import type {
   AIMemoryCard,
   AIMemoryCardUpdatePatch,
@@ -54,22 +58,6 @@ const createCardFromDraft = (
   lastUsedAt: null,
 });
 
-const mergeDefinedPatch = <T extends object>(
-  current: T,
-  patch: Partial<T>,
-): T => {
-  const next = { ...current };
-
-  (Object.keys(patch) as Array<keyof T>).forEach((key) => {
-    const value = patch[key];
-    if (value !== undefined) {
-      next[key] = value;
-    }
-  });
-
-  return next;
-};
-
 export const createAIMemoryCommands = (
   deps: {
     repository?: AIMemoryRepository;
@@ -81,22 +69,40 @@ export const createAIMemoryCommands = (
 
   return {
     confirmMemoryDraft: async (draft, nowIso = new Date().toISOString()) => {
+      const normalizedDraft = normalizeAIMemoryDraft(draft);
+      if (!normalizedDraft) {
+        throw new Error('Invalid memory draft');
+      }
       const cards = await repository.readAll();
-      const nextCard = createCardFromDraft(draft, 'active', createId(), nowIso);
+      const nextCard = createCardFromDraft(normalizedDraft, 'active', createId(), nowIso);
       await repository.writeAll(sortCards([...cards, nextCard]));
       return nextCard;
     },
     saveMemoryDraftAsPending: async (draft, nowIso = new Date().toISOString()) => {
+      const normalizedDraft = normalizeAIMemoryDraft(draft);
+      if (!normalizedDraft) {
+        throw new Error('Invalid memory draft');
+      }
       const cards = await repository.readAll();
-      const nextCard = createCardFromDraft(draft, 'pending', createId(), nowIso);
+      const nextCard = createCardFromDraft(normalizedDraft, 'pending', createId(), nowIso);
       await repository.writeAll(sortCards([...cards, nextCard]));
       return nextCard;
     },
     updateMemoryCard: async (id, patch, nowIso = new Date().toISOString()) => {
+      const rawPatchKeys = Object.keys((patch ?? {}) as Record<string, unknown>);
+      if (rawPatchKeys.some((key) => key !== 'title' && key !== 'summary')) {
+        throw new Error('Only title and summary can be updated');
+      }
+      const normalizedPatch = normalizeAIMemoryCardUpdatePatch(patch);
+      if (!normalizedPatch) {
+        throw new Error('Invalid memory update patch');
+      }
+
       const cards = await repository.readAll();
       const current = ensureExistingCard(cards, id);
       const nextCard: AIMemoryCard = {
-        ...mergeDefinedPatch<AIMemoryCard>(current, patch),
+        ...current,
+        ...normalizedPatch,
         updatedAt: nowIso,
       };
       await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));

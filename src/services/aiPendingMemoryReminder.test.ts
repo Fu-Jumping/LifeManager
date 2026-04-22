@@ -107,4 +107,35 @@ describe('buildPendingMemoryReminder', () => {
     expect(reminder?.items[0]?.id).toBe('weekly-blocker');
     expect(reminder?.items[0]?.sourceDate).toBe('2026-04-17');
   });
+
+  it('supports calendar reminders with dedicated copy and ranking', () => {
+    const reminder = buildReminder('calendar', [
+      createMemoryCard({
+        id: 'calendar-academic',
+        kind: 'academic_context',
+        title: '换课当天先完成预习提纲',
+        sourceRefs: [
+          {
+            sourceType: 'course',
+            sourceId: 'course-linear-algebra',
+            label: '线代课程复盘',
+            date: '2026-04-19',
+            excerpt: '换课当天先写提纲，听课效率更高。',
+          },
+        ],
+      }),
+      createMemoryCard({
+        id: 'calendar-preference',
+        kind: 'preference',
+        title: '习惯先看晚课再安排任务',
+        updatedAt: '2026-03-01T09:00:00.000Z',
+        lastUsedAt: null,
+      }),
+    ]);
+
+    expect(reminder).not.toBeNull();
+    expect(reminder?.headline).toContain('本周整理');
+    expect(reminder?.detail).toContain('周历');
+    expect(reminder?.items[0]?.id).toBe('calendar-academic');
+  });
 });

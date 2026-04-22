@@ -51,13 +51,23 @@ const parseSortableDate = (value?: string): number => {
 const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
   switch (evidence.sourceType) {
     case 'memory':
-      return 4;
+      return 80;
     case 'weeklyReview':
-      return 3;
+      return 70;
+    case 'course':
+      return 60;
+    case 'task':
+      return 50;
     case 'journal':
-      return 2;
+      return 40;
+    case 'sleepRecord':
+    case 'dietRecord':
+    case 'waterRecord':
+      return 30;
+    case 'systemSummary':
+      return 20;
     default:
-      return 1;
+      return 10;
   }
 };
 
@@ -99,10 +109,6 @@ const scoreEvidence = (
       score += 2;
     }
   });
-
-  if (evidence.sourceType === 'memory' && score > 0) {
-    score += 6;
-  }
 
   return score;
 };
@@ -197,6 +203,47 @@ const buildRecallSummary = (
     rationale,
     boundaryHint,
   };
+};
+
+const buildRecallAnswer = (params: {
+  matchedEvidence: AIAssistantContextEvidence[];
+  memoryEvidence: AIAssistantContextEvidence[];
+  historyEvidence: AIAssistantContextEvidence[];
+  citations: AIAssistantCitation[];
+  dominantSource: AIAssistantRecallDominantSource;
+}): string => {
+  if (params.matchedEvidence.length === 0) {
+    return '没有足够依据：当前没有命中可用于回答的已确认记忆或历史记录。';
+  }
+
+  const top = params.matchedEvidence[0];
+  const conclusion = `${top.title}：${top.summary}`;
+  const supportLine = params.dominantSource === 'confirmed-memory'
+    ? '这条结论主要来自已确认记忆。'
+    : params.dominantSource === 'history-only'
+      ? '这条结论仅基于历史记录推断。'
+      : '这条结论由已确认记忆 + 历史记录共同支撑。';
+  const layers = [
+    params.memoryEvidence.length > 0
+      ? `已确认记忆 ${params.memoryEvidence.slice(0, 2).map((item) => item.title).join('；')}`
+      : null,
+    params.historyEvidence.length > 0
+      ? `历史记录 ${params.historyEvidence.slice(0, 3).map((item) => item.title).join('；')}`
+      : null,
+  ].filter(Boolean).join('；');
+  const citationLine = params.citations.length > 0
+    ? params.citations
+      .slice(0, 3)
+      .map((item, index) => `${index + 1}. ${item.label}`)
+      .join('；')
+    : '无';
+
+  return [
+    `结论：${conclusion}`,
+    supportLine,
+    `依据分层：${layers || '无'}`,
+    `引用：${citationLine}`,
+  ].join('\n');
 };
 
 export const buildAIAssistantContextPack = (
@@ -439,22 +486,13 @@ export const searchAIAssistantContextPack = (
     historyEvidence,
     citations,
   );
-  const answer = matchedEvidence.length === 0
-    ? '还没有找到可用于回看的已确认记忆或历史记录。'
-    : [
-      memoryEvidence.length > 0
-        ? [
-          '已确认记忆：',
-          ...memoryEvidence.map((item, index) => `${index + 1}. ${item.title}：${item.summary}`),
-        ].join('\n')
-        : null,
-      historyEvidence.length > 0
-        ? [
-          '历史记录摘要：',
-          ...historyEvidence.map((item, index) => `${index + 1}. ${item.title}：${item.summary}`),
-        ].join('\n')
-        : null,
-    ].filter(Boolean).join('\n\n');
+  const answer = buildRecallAnswer({
+    matchedEvidence,
+    memoryEvidence,
+    historyEvidence,
+    citations,
+    dominantSource: summary.dominantSource,
+  });
 
   return {
     query: normalizedQuery,

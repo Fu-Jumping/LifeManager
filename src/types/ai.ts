@@ -104,7 +104,7 @@ export interface AIMemoryDraft {
 
 export type AIMemoryCardUpdatePatch = Partial<Pick<
   AIMemoryDraft,
-  'kind' | 'title' | 'summary' | 'confidence' | 'riskLevel' | 'sourceRefs'
+  'title' | 'summary'
 >>;
 
 export interface AIMemoryCard extends AIMemoryDraft {

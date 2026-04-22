@@ -3,6 +3,7 @@ import type { AIMemoryCard, AIMemoryKind } from '../types/ai';
 export type PendingMemoryReminderSurface =
   | 'daily-summary'
   | 'task-manager'
+  | 'calendar'
   | 'weekly-review';
 
 export interface PendingMemoryReminderItem {
@@ -53,6 +54,16 @@ const WEEKLY_REVIEW_KIND_WEIGHT: Record<AIMemoryKind, number> = {
   preference: 2,
 };
 
+const CALENDAR_KIND_WEIGHT: Record<AIMemoryKind, number> = {
+  academic_context: 6,
+  recurring_blocker: 5,
+  effective_method: 5,
+  long_term_goal: 4,
+  routine: 3,
+  stable_constraint: 3,
+  preference: 2,
+};
+
 const REMINDER_COPY: Record<PendingMemoryReminderSurface, {
   headline: (count: number) => string;
   detail: string;
@@ -64,6 +75,10 @@ const REMINDER_COPY: Record<PendingMemoryReminderSurface, {
   'task-manager': {
     headline: (count) => `有 ${count} 条待确认记忆，可能影响任务拆分和优先级判断`,
     detail: '这些线索可以辅助你排任务和学业推进，但确认前不会自动驱动任何正式任务改动。',
+  },
+  calendar: {
+    headline: (count) => `有 ${count} 条待确认记忆，建议先补全后再做本周整理`,
+    detail: '周历里的待确认记忆会优先用于提醒本周安排和学业推进线索，确认前不会进入正式长期记忆。',
   },
   'weekly-review': {
     headline: (count) => `有 ${count} 条待确认记忆，适合结合本周回顾一起确认`,
@@ -106,6 +121,10 @@ const getKindWeight = (
 
   if (surface === 'task-manager') {
     return TASK_MANAGER_KIND_WEIGHT[kind];
+  }
+
+  if (surface === 'calendar') {
+    return CALENDAR_KIND_WEIGHT[kind];
   }
 
   return WEEKLY_REVIEW_KIND_WEIGHT[kind];

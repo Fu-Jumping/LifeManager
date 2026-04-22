@@ -34,6 +34,61 @@ describe('AI provider validation', () => {
         });
       }
 
+      if (body.tool_choice) {
+        expect(body).toMatchObject({
+          model: 'gpt-4.1-mini',
+          input: 'Call the validation_probe_tool function with {"ok":true}.',
+          tool_choice: {
+            type: 'function',
+            name: 'validation_probe_tool',
+          },
+          tools: [
+            expect.objectContaining({
+              type: 'function',
+              name: 'validation_probe_tool',
+            }),
+          ],
+        });
+
+        return createJsonResponse(200, {
+          id: 'resp_tool_probe',
+          output: [
+            {
+              type: 'function_call',
+              call_id: 'call_validation_probe',
+              name: 'validation_probe_tool',
+              arguments: '{"ok":true}',
+            },
+          ],
+        });
+      }
+
+      if (body.stream === true) {
+        expect(body).toMatchObject({
+          model: 'gpt-4.1-mini',
+          input: expect.any(Array),
+          text: {
+            format: {
+              type: 'json_schema',
+              strict: true,
+            },
+          },
+        });
+
+        return createJsonResponse(200, {
+          id: 'resp_stream_probe',
+          output_text: '{"mode":"streaming-ok"}',
+        });
+      }
+
+      const userPrompt = body.input?.[1]?.content?.[0]?.text;
+      if (typeof userPrompt === 'string' && userPrompt.includes('简体中文')) {
+        return createJsonResponse(200, {
+          id: 'resp_zh_probe',
+          output_text: '{"text":"中文稳定"}',
+        });
+      }
+
       expect(body).toMatchObject({
         model: 'gpt-4.1-mini',
         input: expect.any(Array),
@@ -48,7 +103,7 @@ describe('AI provider validation', () => {
       return createJsonResponse(200, {
         id: 'resp_probe',
         output_text: '{"ok":true}',
-      });
+        });
     });
 
     const result = await validateAIConnection(
@@ -79,6 +134,7 @@ describe('AI provider validation', () => {
       error: null,
       endpointTier: 'official',
     });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(result.warnings).toEqual([]);
     expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
       available: true,
@@ -86,7 +142,15 @@ describe('AI provider validation', () => {
     });
     expect(result.capabilityChecks?.toolCalling).toMatchObject({
       available: true,
-      level: 'inferred',
+      level: 'verified',
+    });
+    expect(result.capabilityChecks?.streaming).toMatchObject({
+      available: true,
+      level: 'verified',
+    });
+    expect(result.capabilityChecks?.chineseStable).toMatchObject({
+      available: true,
+      level: 'verified',
     });
   });
 
@@ -327,6 +391,35 @@ describe('AI provider validation', () => {
         });
       }
 
+      if (body.tool_choice) {
+        return createJsonResponse(200, {
+          id: 'resp_azure_tool_probe',
+          output: [
+            {
+              type: 'function_call',
+              call_id: 'call_validation_probe',
+              name: 'validation_probe_tool',
+              arguments: '{"ok":true}',
+            },
+          ],
+        });
+      }
+
+      if (body.stream === true) {
+        return createJsonResponse(200, {
+          id: 'resp_azure_stream_probe',
+          output_text: '{"mode":"streaming-ok"}',
+        });
+      }
+
+      const userPrompt = body.input?.[1]?.content?.[0]?.text;
+      if (typeof userPrompt === 'string' && userPrompt.includes('简体中文')) {
+        return createJsonResponse(200, {
+          id: 'resp_azure_chinese_probe',
+          output_text: '{"text":"中文稳定"}',
+        });
+      }
+
       return createJsonResponse(200, {
         id: 'resp_azure_probe',
         output_text: '{"ok":true}',
@@ -354,6 +447,18 @@ describe('AI provider validation', () => {
       surface: 'responses',
       message: '连接成功',
       error: null,
+    });
+    expect(result.capabilityChecks?.toolCalling).toMatchObject({
+      available: true,
+      level: 'verified',
+    });
+    expect(result.capabilityChecks?.streaming).toMatchObject({
+      available: true,
+      level: 'verified',
+    });
+    expect(result.capabilityChecks?.chineseStable).toMatchObject({
+      available: true,
+      level: 'verified',
     });
   });
 

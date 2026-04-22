@@ -134,8 +134,9 @@ describe('aiAssistantContextPack', () => {
       confirmedMemoryCount: 1,
     });
     expect(result.summary.rationale).toContain('以下回答同时参考了已确认记忆与历史记录');
-    expect(result.answer).toContain('已确认记忆');
-    expect(result.answer).toContain('历史记录摘要');
+    expect(result.answer).toContain('结论：');
+    expect(result.answer).toContain('已确认记忆 + 历史记录共同支撑');
+    expect(result.answer).toContain('依据分层：');
     expect(result.answer).toContain('No heavy work after 11pm');
     expect(result.citations[0]?.evidenceId).toBe('memory:memory-active-1');
   });
@@ -195,7 +196,8 @@ describe('aiAssistantContextPack', () => {
       confirmedMemoryCount: 0,
     });
     expect(result.summary.rationale).toContain('当前没有命中已确认记忆');
-    expect(result.answer).toContain('历史记录摘要');
+    expect(result.answer).toContain('结论：');
+    expect(result.answer).toContain('仅基于历史记录推断');
     expect(result.answer).toContain('高等数学');
     expect(result.citations[0]?.evidenceId).toBe('course:course-1');
   });
@@ -266,5 +268,130 @@ describe('aiAssistantContextPack', () => {
 
     expect(result.matchedEvidence[0]?.id).toBe('journal:2026-04-18:lifeLog');
     expect(result.matchedEvidence[1]?.id).toBe('journal:2026-04-16:lifeLog');
+  });
+
+  it('applies source priority after text score ties', () => {
+    const result = searchAIAssistantContextPack(
+      {
+        source: 'ai-assistant',
+        summary: '',
+        activeMemories: [],
+        evidence: [
+          {
+            id: 'memory:1',
+            sourceType: 'memory',
+            sourceId: 'memory-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'weekly-review:1',
+            sourceType: 'weeklyReview',
+            sourceId: 'review-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'course:1',
+            sourceType: 'course',
+            sourceId: 'course-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'task:1',
+            sourceType: 'task',
+            sourceId: 'task-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'journal:1',
+            sourceType: 'journal',
+            sourceId: 'journal-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'sleep:1',
+            sourceType: 'sleepRecord',
+            sourceId: 'sleep-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'water:1',
+            sourceType: 'waterRecord',
+            sourceId: 'water-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+          {
+            id: 'system:1',
+            sourceType: 'systemSummary',
+            sourceId: 'system-1',
+            title: 'algebra evidence',
+            summary: 'algebra evidence',
+            date: '2026-04-18',
+          },
+        ],
+      },
+      'algebra evidence',
+    );
+
+    expect(result.matchedEvidence.map((item) => item.id)).toEqual([
+      'memory:1',
+      'weekly-review:1',
+      'course:1',
+      'task:1',
+      'journal:1',
+    ]);
+  });
+
+  it('returns confirmed-memory template when only active memory evidence matches', () => {
+    const result = searchAIAssistantContextPack(
+      {
+        source: 'ai-assistant',
+        summary: '',
+        activeMemories: [],
+        evidence: [
+          {
+            id: 'memory:1',
+            sourceType: 'memory',
+            sourceId: 'memory-1',
+            title: 'No heavy work after 11pm',
+            summary: 'After 23:00, the user is better suited for light tasks.',
+            date: '2026-04-18',
+          },
+        ],
+      },
+      '11pm',
+    );
+
+    expect(result.summary.dominantSource).toBe('confirmed-memory');
+    expect(result.answer).toContain('结论：');
+    expect(result.answer).toContain('主要来自已确认记忆');
+  });
+
+  it('returns none template when no evidence can support the query', () => {
+    const pack = buildAIAssistantContextPack(createSnapshot(), {
+      source: 'daily-summary',
+      activeDate: '2026-04-18',
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, 'completely unmatched query');
+
+    expect(result.summary.dominantSource).toBe('none');
+    expect(result.answer).toContain('没有足够依据');
+    expect(result.citations).toEqual([]);
+    expect(result.matchedEvidence).toEqual([]);
   });
 });

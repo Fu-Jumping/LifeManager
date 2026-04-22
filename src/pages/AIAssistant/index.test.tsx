@@ -131,6 +131,7 @@ const createValidationResult = (
   ok: true,
   providerPreset: 'openai',
   providerKind: 'openai-compatible',
+  endpointTier: 'official',
   normalizedBaseUrl: 'https://api.openai.com/v1',
   normalizedModel: 'gpt-4.1-mini',
   surface: 'responses',
@@ -141,6 +142,33 @@ const createValidationResult = (
     streaming: true,
     multiTurn: true,
     chineseStable: true,
+  },
+  capabilityChecks: {
+    structuredOutputs: {
+      available: true,
+      level: 'verified',
+      detail: '已通过最小结构化解析探测',
+    },
+    toolCalling: {
+      available: true,
+      level: 'verified',
+      detail: '已通过最小工具调用探测',
+    },
+    streaming: {
+      available: true,
+      level: 'verified',
+      detail: '已通过最小流式响应探测',
+    },
+    multiTurn: {
+      available: true,
+      level: 'preset',
+      detail: '当前按 provider preset 能力展示，不参与运行时 gate。',
+    },
+    chineseStable: {
+      available: true,
+      level: 'verified',
+      detail: '已通过最小中文输出探测',
+    },
   },
   testedAt: '2026-04-17T10:00:00.000Z',
   latencyMs: 120,
@@ -1190,6 +1218,33 @@ describe('AIAssistantPage', () => {
             multiTurn: true,
             chineseStable: true,
           },
+          capabilityChecks: {
+            structuredOutputs: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小结构化解析探测',
+            },
+            toolCalling: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小工具调用探测',
+            },
+            streaming: {
+              available: false,
+              level: 'unsupported',
+              detail: '当前这次连接测试没有证明流式输出可用。',
+            },
+            multiTurn: {
+              available: true,
+              level: 'preset',
+              detail: '当前按 provider preset 能力展示，不参与运行时 gate。',
+            },
+            chineseStable: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小中文输出探测',
+            },
+          },
         }),
       }),
     );
@@ -1223,6 +1278,76 @@ describe('AIAssistantPage', () => {
       },
       error: null,
     });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    expect(await screen.findByText('流式解析不可用')).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '把今天的内容拆成任务和总结',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enableStreaming: false,
+        }),
+      );
+    });
+  });
+
+  it('falls back to standard requests when streaming has not been verified for the current validation snapshot', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(
+      createSettingsSnapshot({
+        enableStreaming: true,
+        lastValidation: createValidationResult({
+          capabilities: {
+            structuredOutputs: true,
+            toolCalling: true,
+            streaming: true,
+            multiTurn: true,
+            chineseStable: true,
+          },
+          capabilityChecks: {
+            structuredOutputs: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小结构化解析探测',
+            },
+            toolCalling: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小工具调用探测',
+            },
+            streaming: {
+              available: true,
+              level: 'preset',
+              detail: '当前只来自 provider 预设声明，尚未单独验证流式能力。',
+            },
+            multiTurn: {
+              available: true,
+              level: 'preset',
+              detail: '当前按 provider preset 能力展示，不参与运行时 gate。',
+            },
+            chineseStable: {
+              available: true,
+              level: 'verified',
+              detail: '已通过最小中文输出探测',
+            },
+          },
+        }),
+      }),
+    );
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 

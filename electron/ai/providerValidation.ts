@@ -16,6 +16,7 @@ import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
   ProviderValidationHttpError,
+  type AIProviderAdapter,
   type AIProviderRegistry,
 } from './providerRegistry';
 
@@ -45,6 +46,16 @@ const cloneCapabilities = (
 
 const GATEWAY_RESTRICTION_WARNING =
   '当前属于网关/兼容渠道，只有已验证的能力建议直接依赖，其余能力按受限处理。';
+
+type ProbedOfficialCapabilityKey =
+  | 'toolCalling'
+  | 'streaming'
+  | 'chineseStable';
+
+type OfficialCapabilityProbeChecks = Record<
+  ProbedOfficialCapabilityKey,
+  AIProviderCapabilityCheck
+>;
 
 const createCapabilityCheck = (
   available: boolean,
@@ -76,10 +87,282 @@ const buildDefaultCapabilityChecks = (
     : createCapabilityCheck(false, 'unsupported', '当前 provider preset 不宣称支持中文稳定性'),
 });
 
+const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+
+  return undefined;
+};
+
+const parseErrorMessage = async (response: Response): Promise<string> => {
+  try {
+    const data = await response.clone().json() as {
+      error?: { message?: string };
+      message?: string;
+    };
+
+    return data.error?.message?.trim()
+      || data.message?.trim()
+      || response.statusText
+      || 'Unknown provider error';
+  } catch {
+    const text = await response.text();
+    return text.trim() || response.statusText || 'Unknown provider error';
+  }
+};
+
+const postJson = async (
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<Response> => {
+  try {
+    return await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headers,
+      },
+      body: JSON.stringify(body),
+      signal: createAbortSignal(timeoutMs),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+
+    throw new Error('network:responses');
+  }
+};
+
+const buildAuthHeaders = (
+  providerKind: AIConnectionValidationResult['providerKind'],
+  apiKey: string,
+): Record<string, string> =>
+  providerKind === 'azure-openai'
+    ? {
+        'api-key': apiKey,
+      }
+    : {
+        Authorization: `Bearer ${apiKey}`,
+      };
+
+const toRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+
+const toString = (value: unknown): string =>
+  typeof value === 'string' ? value : '';
+
+const containsChineseText = (value: string): boolean =>
+  /[\u3400-\u9fff]/u.test(value);
+
+const buildUnsupportedProbeCheck = (
+  label: string,
+  detail: string,
+): AIProviderCapabilityCheck =>
+  createCapabilityCheck(false, 'unsupported', `${label}探测未通过：${detail}`);
+
+const buildUnverifiedProbeCheck = (
+  label: string,
+  detail: string,
+): AIProviderCapabilityCheck =>
+  createCapabilityCheck(false, 'unverified', `${label}探测未完成：${detail}`);
+
+const buildProbeFailureCheck = (
+  label: string,
+  error: unknown,
+): AIProviderCapabilityCheck => {
+  if (error instanceof ProviderValidationHttpError) {
+    const detail = error.message.trim() || `HTTP ${error.statusCode}`;
+    return [400, 404, 405, 422, 501].includes(error.statusCode)
+      ? buildUnsupportedProbeCheck(label, detail)
+      : buildUnverifiedProbeCheck(label, detail);
+  }
+
+  if (error instanceof Error && error.message === 'timeout') {
+    return buildUnverifiedProbeCheck(label, '请求超时');
+  }
+
+  if (error instanceof Error && error.message.trim()) {
+    return buildUnverifiedProbeCheck(label, error.message);
+  }
+
+  return buildUnverifiedProbeCheck(label, '网络探测失败');
+};
+
+const probeStreamingCapability = async (
+  adapter: AIProviderAdapter,
+  request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+  },
+): Promise<AIProviderCapabilityCheck> => {
+  try {
+    const result = await adapter.parseInput({
+      ...request,
+      timeoutMs: VALIDATION_TIMEOUT_MS,
+      enableStreaming: true,
+      systemPrompt: 'Return JSON that strictly matches the provided schema.',
+      userPrompt: 'Return {"mode":"streaming-ok"}.',
+      schemaName: 'streaming_probe',
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          mode: {
+            type: 'string',
+          },
+        },
+        required: ['mode'],
+      },
+    });
+    const rawResult = toRecord(result.rawResult);
+
+    return rawResult?.mode === 'streaming-ok'
+      ? createCapabilityCheck(true, 'verified', '已通过最小流式响应探测')
+      : buildUnsupportedProbeCheck('流式输出', '返回内容不符合预期');
+  } catch (error) {
+    return buildProbeFailureCheck('流式输出', error);
+  }
+};
+
+const probeChineseStableCapability = async (
+  adapter: AIProviderAdapter,
+  request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+  },
+): Promise<AIProviderCapabilityCheck> => {
+  try {
+    const result = await adapter.parseInput({
+      ...request,
+      timeoutMs: VALIDATION_TIMEOUT_MS,
+      enableStreaming: false,
+      systemPrompt: '请严格返回符合 schema 的 JSON，不要添加额外字段。',
+      userPrompt: '请只返回一个 JSON 对象，其中 text 字段用简体中文写一个短语，表达“中文稳定”。',
+      schemaName: 'chinese_probe',
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: {
+            type: 'string',
+          },
+        },
+        required: ['text'],
+      },
+    });
+    const rawResult = toRecord(result.rawResult);
+    const text = toString(rawResult?.text).trim();
+
+    return containsChineseText(text)
+      ? createCapabilityCheck(true, 'verified', '已通过最小中文输出探测')
+      : buildUnsupportedProbeCheck('中文稳定性', '返回内容没有稳定落在中文文本');
+  } catch (error) {
+    return buildProbeFailureCheck('中文稳定性', error);
+  }
+};
+
+const probeToolCallingCapability = async (
+  fetchImpl: typeof fetch,
+  request: {
+    providerKind: AIConnectionValidationResult['providerKind'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+  },
+): Promise<AIProviderCapabilityCheck> => {
+  try {
+    const response = await postJson(
+      fetchImpl,
+      `${request.baseUrl}/responses`,
+      buildAuthHeaders(request.providerKind, request.apiKey),
+      {
+        model: request.model,
+        input: 'Call the validation_probe_tool function with {"ok":true}.',
+        max_output_tokens: 64,
+        tool_choice: {
+          type: 'function',
+          name: 'validation_probe_tool',
+        },
+        tools: [
+          {
+            type: 'function',
+            name: 'validation_probe_tool',
+            description: 'Validation probe tool.',
+            strict: true,
+            parameters: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                ok: {
+                  type: 'boolean',
+                },
+              },
+              required: ['ok'],
+            },
+          },
+        ],
+      },
+      VALIDATION_TIMEOUT_MS,
+    );
+
+    if (!response.ok) {
+      throw new ProviderValidationHttpError(
+        response.status,
+        await parseErrorMessage(response),
+        'responses',
+      );
+    }
+
+    const data = await response.json() as {
+      output?: unknown[];
+    };
+    const output = Array.isArray(data.output) ? data.output : [];
+    const hasFunctionCall = output.some((item) => {
+      const record = toRecord(item);
+      return record?.type === 'function_call'
+        && record.name === 'validation_probe_tool';
+    });
+
+    return hasFunctionCall
+      ? createCapabilityCheck(true, 'verified', '已通过最小工具调用探测')
+      : buildUnsupportedProbeCheck('工具调用', '响应里没有返回预期的函数调用');
+  } catch (error) {
+    return buildProbeFailureCheck('工具调用', error);
+  }
+};
+
+const runOfficialCapabilityProbes = async (
+  adapter: AIProviderAdapter,
+  request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
+    providerKind: AIConnectionValidationResult['providerKind'];
+    baseUrl: string;
+    model: string;
+    apiKey: string;
+    fetchImpl: typeof fetch;
+  },
+): Promise<OfficialCapabilityProbeChecks> => ({
+  toolCalling: await probeToolCallingCapability(request.fetchImpl, request),
+  streaming: await probeStreamingCapability(adapter, request),
+  chineseStable: await probeChineseStableCapability(adapter, request),
+});
+
 const buildCapabilityChecks = (
   capabilities: AIProviderCapabilities,
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
+  officialProbeChecks?: OfficialCapabilityProbeChecks,
 ): AIProviderCapabilityChecks => ({
   structuredOutputs: surface === 'responses' && capabilities.structuredOutputs
     ? createCapabilityCheck(
@@ -90,8 +373,8 @@ const buildCapabilityChecks = (
         : '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道',
     )
     : createCapabilityCheck(false, 'limited', '当前使用兼容回退链路，严格结构化输出按受限处理'),
-  toolCalling: surface === 'responses' && endpointTier === 'official' && capabilities.toolCalling
-    ? createCapabilityCheck(true, 'inferred', '当前按 Responses 主链能力处理，尚未单独做工具调用探测')
+  toolCalling: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
+    ? officialProbeChecks.toolCalling
     : createCapabilityCheck(
       false,
       'limited',
@@ -99,17 +382,19 @@ const buildCapabilityChecks = (
         ? '当前使用兼容回退链路，工具调用按受限处理'
         : GATEWAY_RESTRICTION_WARNING,
     ),
-  streaming: capabilities.streaming
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
-    : createCapabilityCheck(
-      false,
-      endpointTier === 'official' ? 'unsupported' : 'limited',
-      endpointTier === 'official'
-        ? '当前 provider preset 不宣称支持流式输出'
-        : GATEWAY_RESTRICTION_WARNING,
-    ),
+  streaming: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
+    ? officialProbeChecks.streaming
+    : capabilities.streaming
+      ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
+      : createCapabilityCheck(
+        false,
+        endpointTier === 'official' ? 'unsupported' : 'limited',
+        endpointTier === 'official'
+          ? '当前 provider preset 不宣称支持流式输出'
+          : GATEWAY_RESTRICTION_WARNING,
+      ),
   multiTurn: capabilities.multiTurn
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独验证多轮会话')
+    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力展示，不参与运行时 gate')
     : createCapabilityCheck(
       false,
       endpointTier === 'official' ? 'unsupported' : 'limited',
@@ -117,14 +402,16 @@ const buildCapabilityChecks = (
         ? '当前 provider preset 不宣称支持多轮上下文'
         : GATEWAY_RESTRICTION_WARNING,
     ),
-  chineseStable: capabilities.chineseStable
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性')
+  chineseStable: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
+    ? officialProbeChecks.chineseStable
     : createCapabilityCheck(
-      false,
-      endpointTier === 'official' ? 'unsupported' : 'limited',
-      endpointTier === 'official'
-        ? '当前 provider preset 不宣称支持中文稳定性'
-        : GATEWAY_RESTRICTION_WARNING,
+      capabilities.chineseStable,
+      capabilities.chineseStable ? 'preset' : endpointTier === 'official' ? 'unsupported' : 'limited',
+      capabilities.chineseStable
+        ? '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性'
+        : endpointTier === 'official'
+          ? '当前 provider preset 不宣称支持中文稳定性'
+          : GATEWAY_RESTRICTION_WARNING,
     ),
 });
 
@@ -132,15 +419,28 @@ const buildEffectiveCapabilities = (
   presetCapabilities: AIProviderCapabilities,
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
-): AIProviderCapabilities => ({
-  structuredOutputs: surface === 'responses',
-  toolCalling: surface === 'responses' && endpointTier === 'official'
-    ? presetCapabilities.toolCalling
-    : false,
-  streaming: endpointTier === 'official' ? presetCapabilities.streaming : false,
-  multiTurn: endpointTier === 'official' ? presetCapabilities.multiTurn : false,
-  chineseStable: endpointTier === 'official' ? presetCapabilities.chineseStable : false,
-});
+  officialProbeChecks?: OfficialCapabilityProbeChecks,
+): AIProviderCapabilities => {
+  if (surface === 'responses' && endpointTier === 'official' && officialProbeChecks) {
+    return {
+      structuredOutputs: true,
+      toolCalling: officialProbeChecks.toolCalling.available,
+      streaming: officialProbeChecks.streaming.available,
+      multiTurn: presetCapabilities.multiTurn,
+      chineseStable: officialProbeChecks.chineseStable.available,
+    };
+  }
+
+  return {
+    structuredOutputs: surface === 'responses',
+    toolCalling: surface === 'responses' && endpointTier === 'official'
+      ? presetCapabilities.toolCalling
+      : false,
+    streaming: endpointTier === 'official' ? presetCapabilities.streaming : false,
+    multiTurn: endpointTier === 'official' ? presetCapabilities.multiTurn : false,
+    chineseStable: endpointTier === 'official' ? presetCapabilities.chineseStable : false,
+  };
+};
 
 const buildProbeFailureCapabilities = (
   presetCapabilities: AIProviderCapabilities,
@@ -392,6 +692,7 @@ export const validateAIConnection = async (
   const registry = deps.registry ?? createProviderRegistry({
     fetchImpl: deps.fetchImpl,
   });
+  const fetchImpl = deps.fetchImpl ?? fetch;
   const adapter = registry.get(preset.kind);
   const startedAt = Date.now();
 
@@ -466,15 +767,43 @@ export const validateAIConnection = async (
     }
 
     const isFallbackSurface = parseSurface === 'chat-completions';
+    const officialProbeChecks =
+      parseSurface === 'responses' && endpointProfile.endpointTier === 'official'
+        ? await runOfficialCapabilityProbes(adapter, {
+          providerPreset: input.providerPreset,
+          providerKind: preset.kind,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+          apiKey,
+          fetchImpl,
+        })
+        : undefined;
     const capabilities = buildEffectiveCapabilities(
       cloneCapabilities(preset.capabilities),
       parseSurface,
       endpointProfile.endpointTier,
+      officialProbeChecks,
     );
+    const hasOfficialProbeGaps = officialProbeChecks
+      ? Object.values(officialProbeChecks).some((check) => !check.available)
+      : false;
 
     const readiness = isFallbackSurface || endpointProfile.endpointTier !== 'official'
+      || hasOfficialProbeGaps
       ? 'yellow'
       : preset.readiness;
+    const message = hasOfficialProbeGaps && endpointProfile.endpointTier === 'official'
+      ? '连接成功，但当前只有部分能力通过验证'
+      : providerResult.message;
+    const warnings = buildValidationWarnings(
+      endpointProfile.endpointTier,
+      parseSurface,
+      endpointProfile.warnings,
+    );
+
+    if (hasOfficialProbeGaps) {
+      warnings.push('当前运行时只会依赖最近一次真实探测通过的能力，其余能力请按待验证或不支持处理。');
+    }
 
     return {
       ok: true,
@@ -491,15 +820,12 @@ export const validateAIConnection = async (
         capabilities,
         parseSurface,
         endpointProfile.endpointTier,
+        officialProbeChecks,
       ),
       testedAt,
       latencyMs: Date.now() - startedAt,
-      message: providerResult.message,
-      warnings: buildValidationWarnings(
-        endpointProfile.endpointTier,
-        parseSurface,
-        endpointProfile.warnings,
-      ),
+      message,
+      warnings: Array.from(new Set(warnings)),
       error: null,
     };
   } catch (error) {
