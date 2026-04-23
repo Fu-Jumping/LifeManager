@@ -137,7 +137,7 @@ export const getAIAssistantEntrySourceUi = (
 
 export const buildAIAssistantLaunchRequest = (
   source: LaunchableAIAssistantEntrySource,
-  overrides: Pick<AIAssistantLaunchRequest, 'suggestedInput' | 'contextSummary' | 'initialIntent'>,
+  overrides: Pick<AIAssistantLaunchRequest, 'suggestedInput' | 'contextSummary' | 'initialIntent' | 'activeDate'>,
 ): AIAssistantLaunchRequest => {
   const sourceUi = getAIAssistantEntrySourceUi(source);
 
@@ -149,5 +149,6 @@ export const buildAIAssistantLaunchRequest = (
     initialIntent: overrides.initialIntent ?? 'parse',
     suggestedInput: overrides.suggestedInput ?? sourceUi.defaultSuggestedInput,
     contextSummary: overrides.contextSummary,
+    activeDate: overrides.activeDate,
   };
 };

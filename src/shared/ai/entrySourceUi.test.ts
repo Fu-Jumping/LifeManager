@@ -51,6 +51,7 @@ describe('AIAssistant entry source metadata', () => {
       suggestedInput: '我最近这几天饮水情况怎么样？',
       contextSummary: '近期健康回看',
       initialIntent: 'recall',
+      activeDate: '2026-04-19',
     })).toEqual({
       source: 'diet-record',
       currentPage: 'diet-record',
@@ -59,6 +60,7 @@ describe('AIAssistant entry source metadata', () => {
       initialIntent: 'recall',
       suggestedInput: '我最近这几天饮水情况怎么样？',
       contextSummary: '近期健康回看',
+      activeDate: '2026-04-19',
     });
   });
 });

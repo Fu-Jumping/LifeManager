@@ -27,21 +27,37 @@ export const buildAIAssistantUserPrompt = (
   input: string,
   context: AIAssistantParseContext,
 ): string => {
+  const isDietRecordSource = context.currentPage === 'diet-record' || context.sourceLabel === '饮食记录';
   const contextLines = [
     formatContextLine('当前日期', context.currentDate),
     formatContextLine('时区', context.timezone),
     formatContextLine('本周开始', context.weekStartDate),
     formatContextLine('本周结束', context.weekEndDate),
+    formatContextLine('日期锚点(activeDate)', context.activeDate),
     formatContextLine('饮水默认目标(ml)', context.dailyWaterGoal),
     formatContextLine('当前页面', context.currentPage),
     formatContextLine('来源场景', context.sourceLabel),
     formatContextLine('本轮目标', context.sourceIntent),
     formatContextLine('场景补充', context.contextSummary),
+    formatContextLine('近期健康摘要', context.recentWellnessDigest),
   ].filter(Boolean);
+
+  const dietRecordRules = isDietRecordSource
+    ? [
+      '',
+      '饮食记录来源固定规则：',
+      '- 未明确日期时，默认落到 activeDate。',
+      '- 多餐内容拆成多个 dietCandidates。',
+      '- 多次饮水聚合到一个 waterCandidate.intakes。',
+      '- 只有同时给出明确入睡/起床时间时才产出 sleepCandidate。',
+      '- 纯主观状态不要单独造结构化字段，写进 sleepCandidate.note 或 clarifications。',
+    ]
+    : [];
 
   return [
     '请基于以下上下文解析用户输入，并且只返回 JSON。',
     ...contextLines,
+    ...dietRecordRules,
     '',
     '用户输入：',
     input.trim(),

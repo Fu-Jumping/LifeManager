@@ -41,6 +41,36 @@ const createResult = (): AIAssistantParseResult => ({
   },
 });
 
+const createDietRecordResult = (): AIAssistantParseResult => ({
+  ...createResult(),
+  parsed: {
+    ...createResult().parsed,
+    tasks: [],
+    dailySummaryDraft: null,
+    tomorrowPlanDraft: null,
+    sleepCandidate: {
+      date: '2026-04-19',
+      bedtime: '01:30',
+      wakeTime: '07:20',
+    },
+    dietCandidates: [
+      {
+        date: '2026-04-19',
+        mealType: 'lunch',
+        itemsText: '米饭和鸡胸肉',
+      },
+    ],
+    waterCandidate: {
+      date: '2026-04-19',
+      intakes: [
+        {
+          amount: 300,
+        },
+      ],
+    },
+  },
+});
+
 describe('CandidateCards section ordering', () => {
   it('prioritizes summary drafts ahead of task cards for daily-summary entry', () => {
     render(<CandidateCards result={createResult()} entrySource="daily-summary" />);
@@ -61,6 +91,21 @@ describe('CandidateCards section ordering', () => {
 
     expect(
       taskTitle.compareDocumentPosition(dailySummaryTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('keeps diet -> water -> sleep ordering for diet-record entry', () => {
+    render(<CandidateCards result={createDietRecordResult()} entrySource="diet-record" />);
+
+    const dietTitle = screen.getByText('饮食补记候选');
+    const waterTitle = screen.getByText('饮水补记候选');
+    const sleepTitle = screen.getByText('睡眠补记候选');
+
+    expect(
+      dietTitle.compareDocumentPosition(waterTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      waterTitle.compareDocumentPosition(sleepTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 });

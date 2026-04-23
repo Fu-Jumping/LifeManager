@@ -1,9 +1,10 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Card, Button, Typography, Space, Tag, Tooltip } from 'antd';
 import { MoonOutlined, EditOutlined, BulbOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { SleepRecord } from '../../types';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
+import { summarizeSleepTrend } from '../../services/wellnessTrends';
 const SleepRecordModal = lazy(() => import('./SleepRecordModal'));
 
 const { Text, Title } = Typography;
@@ -19,10 +20,22 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [record, setRecord] = useState<SleepRecord | null>(null);
 
+  const activeSleepRecords = useMemo(
+    () => sleepData?.filter((item) => isActiveSyncEntity(item)) ?? [],
+    [sleepData],
+  );
+
+  const sleepTrend = useMemo(
+    () => summarizeSleepTrend(activeSleepRecords, currentDate, currentDate),
+    [activeSleepRecords, currentDate],
+  );
+
+  const showSleepTrend = sleepTrend.recordCount >= 3;
+
   useEffect(() => {
-    const found = sleepData?.find((r) => r.date === currentDate && isActiveSyncEntity(r));
+    const found = activeSleepRecords.find((r) => r.date === currentDate);
     setRecord(found || null);
-  }, [sleepData, currentDate]);
+  }, [activeSleepRecords, currentDate]);
 
   const getQualityInfo = (val: number) => QUALITY_OPTIONS.find(q => q.value === val);
   const getTagLabel = (val: string) => SLEEP_TAGS.find(t => t.value === val)?.label || val;
@@ -42,6 +55,11 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
     const m = mins % 60;
     return `${h}h ${m}m`;
   };
+
+  const formatAverageQuality = (value: number | null) =>
+    value === null || !Number.isFinite(value) ? '-' : `${value.toFixed(1)} / 5`;
+  const formatAverageDuration = (value: number | null) =>
+    value === null || !Number.isFinite(value) ? '-' : formatDuration(Math.round(value));
 
   const cardStyle = {
     flex: 'none',
@@ -80,6 +98,39 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
     );
   };
 
+  const renderTrendHint = () => {
+    if (!showSleepTrend) {
+      return null;
+    }
+
+    return (
+      <div
+        data-testid="sleep-trend-hint"
+        style={{
+          marginTop: 16,
+          padding: '10px 12px',
+          borderRadius: 8,
+          background: 'rgba(59, 130, 246, 0.08)',
+          border: '1px solid rgba(59, 130, 246, 0.24)',
+        }}
+      >
+        <div style={{ fontSize: 13, fontWeight: 600, color: '#1d4ed8', marginBottom: 6 }}>
+          近 7 天趋势
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+          <Tag style={{ margin: 0 }}>{`记录天数 ${sleepTrend.recordCount} 天`}</Tag>
+          <Tag style={{ margin: 0 }}>{`平均睡眠时长 ${formatAverageDuration(sleepTrend.averageDurationMinutes)}`}</Tag>
+          <Tag style={{ margin: 0 }}>{`平均质量 ${formatAverageQuality(sleepTrend.averageQuality)}`}</Tag>
+          <Tag style={{ margin: 0 }}>{`01:00 后入睡 ${sleepTrend.lateBedtimeCount} 天`}</Tag>
+          <Tag style={{ margin: 0 }}>{`少于 7 小时 ${sleepTrend.shortSleepCount} 天`}</Tag>
+        </div>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          {`建议：${sleepTrend.suggestion}`}
+        </Text>
+      </div>
+    );
+  };
+
   if (!record) {
     return (
       <>
@@ -94,6 +145,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
             <Button type="primary" shape="round" onClick={() => setIsModalVisible(true)}>
               记录睡眠
             </Button>
+            {renderTrendHint()}
           </div>
         </Card>
         {renderSleepRecordModal()}
@@ -155,6 +207,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
             ))}
           </div>
         )}
+        {renderTrendHint()}
       </Card>
 
       {renderSleepRecordModal()}

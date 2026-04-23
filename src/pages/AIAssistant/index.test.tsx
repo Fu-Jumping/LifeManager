@@ -706,6 +706,7 @@ describe('AIAssistantPage', () => {
         }),
       );
     });
+    expect(parseInputMock.mock.calls[0]?.[0]?.context.recentWellnessDigest).toBeUndefined();
   });
 
   it('prefills recall input when launched with a recall intent', async () => {
@@ -732,6 +733,101 @@ describe('AIAssistantPage', () => {
     expect(
       screen.getByPlaceholderText('例如：请帮我补记今天的午餐、下午加餐和饮水情况。'),
     ).toHaveValue('');
+  });
+
+  it('passes diet-record activeDate and recent wellness digest into parse context', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    ((window as any).electronAPI.dbRead as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [
+        {
+          id: 'sleep-1',
+          date: '2026-04-19',
+          bedTime: '01:30',
+          wakeTime: '07:20',
+          duration: 350,
+          quality: 2,
+          tags: [],
+          createdAt: '2026-04-19T07:20:00.000Z',
+          updatedAt: '2026-04-19T07:20:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      dietRecords: [
+        {
+          id: 'diet-1',
+          date: '2026-04-19',
+          time: '12:30',
+          type: 'lunch',
+          name: '鸡胸肉和米饭',
+          tags: [],
+          createdAt: '2026-04-19T12:30:00.000Z',
+          updatedAt: '2026-04-19T12:30:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      waterRecords: [
+        {
+          id: 'water-1',
+          date: '2026-04-19',
+          amount: 1300,
+          goal: 2000,
+          goalUpdatedAt: '2026-04-19T08:00:00.000Z',
+          createdAt: '2026-04-19T08:00:00.000Z',
+          updatedAt: '2026-04-19T20:00:00.000Z',
+          deletedAt: null,
+          intakes: [],
+        },
+      ],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-diet-parse-1',
+          source: 'diet-record',
+          currentPage: 'diet-record',
+          sourceLabel: '饮食记录',
+          description: '围绕饮食、饮水和近期健康线索补记或回看',
+          initialIntent: 'parse',
+          suggestedInput: '今天午饭吃了鸡胸肉和米饭，下午喝了两次水。',
+          contextSummary: '所选日期：2026-04-19；未明确日期时默认记到这一天',
+          activeDate: '2026-04-19',
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '整理健康记录' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        context: expect.objectContaining({
+          currentDate: '2026-04-19',
+          activeDate: '2026-04-19',
+          currentPage: 'diet-record',
+          sourceLabel: '饮食记录',
+          contextSummary: '所选日期：2026-04-19；未明确日期时默认记到这一天',
+          recentWellnessDigest: expect.stringContaining('近期睡眠趋势'),
+        }),
+      }));
+    });
   });
 
   it('prefills coach input when launched with a coach intent', async () => {
@@ -2878,6 +2974,77 @@ describe('AIAssistantPage', () => {
       expect(touchMemoryCardUsageMock).toHaveBeenCalledWith('memory-1');
     });
     expect(screen.getByText('最近用于回看 2026-04-18 12:15')).toBeInTheDocument();
+  });
+
+  it('uses the diet-record entry activeDate for local recall instead of only using the newest health records', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    ((window as any).electronAPI.dbRead as ReturnType<typeof vi.fn>).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [
+        {
+          id: 'diet-target',
+          date: '2026-04-10',
+          time: '19:00',
+          type: 'dinner',
+          name: '番茄面',
+          tags: [],
+          createdAt: '2026-04-10T19:00:00.000Z',
+          updatedAt: '2026-04-10T19:00:00.000Z',
+          deletedAt: null,
+        },
+        ...Array.from({ length: 12 }, (_, index) => ({
+          id: `diet-new-${index}`,
+          date: `2026-04-${String(11 + index).padStart(2, '0')}`,
+          time: '12:00',
+          type: 'lunch' as const,
+          name: `无关午餐 ${index}`,
+          tags: [],
+          createdAt: `2026-04-${String(11 + index).padStart(2, '0')}T12:00:00.000Z`,
+          updatedAt: `2026-04-${String(11 + index).padStart(2, '0')}T12:00:00.000Z`,
+          deletedAt: null,
+        })),
+      ],
+      waterRecords: [],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-diet-recall-anchor-1',
+          source: 'diet-record',
+          currentPage: 'diet-record',
+          sourceLabel: '饮食记录',
+          description: '围绕饮食、饮水和近期健康线索补记或回看',
+          initialIntent: 'recall',
+          suggestedInput: '番茄面',
+          contextSummary: '所选日期：2026-04-10；本次健康回看默认围绕这一天往前 7 天',
+          activeDate: '2026-04-10',
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '开始回看' }));
+
+    expect(await screen.findByText('回看可信度')).toBeInTheDocument();
+    expect(screen.getAllByText(/番茄面/).length).toBeGreaterThan(0);
+    expect(screen.getByText('来源引用')).toBeInTheDocument();
   });
 
   it('offers to restore the last local AI draft and can bring it back into the page', async () => {

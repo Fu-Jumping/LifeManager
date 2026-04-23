@@ -31,6 +31,10 @@ import {
   searchAIAssistantContextPack,
 } from '../../services/aiAssistantContextPack';
 import { aiClientService } from '../../services/aiClient';
+import {
+  buildRecentWellnessDigest,
+  resolveWellnessActiveDate,
+} from '../../services/wellnessTrends';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import {
   doesAIValidationMatchConfig,
@@ -180,6 +184,23 @@ const addDays = (date: Date, days: number): Date => {
   const next = new Date(date);
   next.setDate(next.getDate() + days);
   return next;
+};
+
+const createDateFromDateString = (value: string): Date => {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return new Date();
+  }
+
+  return new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    12,
+    0,
+    0,
+    0,
+  );
 };
 
 const formatDateTimeLabel = (value?: string | null): string | null => {
@@ -651,13 +672,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const now = new Date();
-    const weekRange = getWeekRange(now);
+    const activeDate = resolveWellnessActiveDate(entryContext?.activeDate, formatDate(now));
+    const weekRange = getWeekRange(createDateFromDateString(activeDate));
 
     parseInFlightRef.current = true;
     setIsParsing(true);
     setWriteFeedback(null);
     setClarificationThread(nextClarificationThread);
     try {
+      const recentWellnessDigest = sourcePage === 'diet-record'
+        ? buildRecentWellnessDigest(await getDB(), activeDate, formatDate(now))
+        : undefined;
       const result = await aiClientService.parseInput({
         providerPreset: providerPresetId,
         baseUrl: normalizedBaseUrl,
@@ -665,15 +690,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         enableStreaming: streamingEnabled && streamingAvailable,
         input: submittedInput,
         context: {
-          currentDate: formatDate(now),
+          currentDate: activeDate,
           timezone,
           weekStartDate: weekRange.start,
           weekEndDate: weekRange.end,
+          activeDate,
           dailyWaterGoal: settings.diet.dailyWaterGoal,
           currentPage: sourcePage,
           sourceLabel,
           sourceIntent,
           contextSummary,
+          recentWellnessDigest,
         },
       });
 
@@ -1349,11 +1376,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setRecallError(null);
 
     try {
+      const activeDate = resolveWellnessActiveDate(
+        entryContext?.activeDate,
+        formatDate(new Date()),
+      );
       const snapshot = await getDB();
       const result = searchAIAssistantContextPack(
         buildAIAssistantContextPack(snapshot, {
           source: entryContext?.source ?? 'ai-assistant',
-          activeDate: formatDate(new Date()),
+          activeDate,
           memories: memoryCards,
         }),
         normalizedQuery,
@@ -1409,7 +1440,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const now = new Date();
-    const activeDate = formatDate(now);
+    const activeDate = resolveWellnessActiveDate(entryContext?.activeDate, formatDate(now));
     coachInFlightRef.current = true;
     setIsCoaching(true);
     setCoachError(null);

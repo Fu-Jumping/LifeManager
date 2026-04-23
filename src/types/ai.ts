@@ -202,6 +202,7 @@ export interface AIAssistantLaunchRequest {
   initialIntent?: AIAssistantLaunchIntent;
   suggestedInput?: string;
   contextSummary?: string;
+  activeDate?: string;
 }
 
 export interface AIAssistantEntryContext extends AIAssistantLaunchRequest {
@@ -227,11 +228,13 @@ export interface AIAssistantParseContext {
   timezone: string;
   weekStartDate?: string;
   weekEndDate?: string;
+  activeDate?: string;
   dailyWaterGoal?: number;
   currentPage?: string;
   sourceLabel?: string;
   sourceIntent?: string;
   contextSummary?: string;
+  recentWellnessDigest?: string;
 }
 
 export interface AIAssistantParseInput {

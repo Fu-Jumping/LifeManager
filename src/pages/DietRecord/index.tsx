@@ -44,22 +44,26 @@ const DietRecordPage: React.FC<DietRecordPageProps> = ({ onOpenAIAssistant }) =>
   const handleOpenAIAssistant = (intent: 'parse' | 'recall') => {
     const suggestedInput = intent === 'recall'
       ? [
-        `Selected date: ${selectedDateText}`,
-        'Help me recall likely diet, water, and wellness records around this date.',
+        `请围绕 ${selectedDateText} 这一天往前 7 天的饮食、饮水和作息记录，帮我做一次健康回看：`,
+        '',
       ].join('\n')
       : [
         dietRecordSourceUi.defaultSuggestedInput.trimEnd(),
-        `Selected date: ${selectedDateText}`,
+        `默认日期：${selectedDateText}`,
       ].join('\n');
     const contextSummary = [
-      `Selected date: ${selectedDateText}`,
-      `Entry: ${intent === 'parse' ? 'AI parse' : 'AI recall'}`,
+      `所选日期：${selectedDateText}`,
+      intent === 'parse'
+        ? '未明确日期时默认记到这一天'
+        : '本次健康回看默认围绕这一天往前 7 天',
+      `当前入口：${intent === 'parse' ? 'AI 补记' : '健康回看'}`,
     ].join('; ');
 
     onOpenAIAssistant?.(buildAIAssistantLaunchRequest('diet-record', {
       initialIntent: intent,
       suggestedInput,
       contextSummary,
+      activeDate: selectedDateText,
     }));
   };
 

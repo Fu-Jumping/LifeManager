@@ -496,4 +496,248 @@ describe('aiAssistantContextPack', () => {
     expect(result.citations).toEqual([]);
     expect(result.matchedEvidence).toEqual([]);
   });
+
+  it('adds 7-day wellness trend summaries anchored by activeDate', () => {
+    const snapshot = createSnapshot();
+    snapshot.sleepRecords = [
+      {
+        id: 'sleep-outside-window',
+        date: '2026-04-12',
+        bedTime: '23:20',
+        wakeTime: '07:40',
+        duration: 500,
+        quality: 5,
+        tags: [],
+        createdAt: '2026-04-12T08:00:00.000Z',
+        updatedAt: '2026-04-12T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-1',
+        date: '2026-04-13',
+        bedTime: '01:20',
+        wakeTime: '07:50',
+        duration: 390,
+        quality: 3,
+        tags: [],
+        createdAt: '2026-04-13T08:00:00.000Z',
+        updatedAt: '2026-04-13T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-2',
+        date: '2026-04-16',
+        bedTime: '00:40',
+        wakeTime: '08:10',
+        duration: 450,
+        quality: 4,
+        tags: [],
+        createdAt: '2026-04-16T08:00:00.000Z',
+        updatedAt: '2026-04-16T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-3',
+        date: '2026-04-19',
+        bedTime: '01:40',
+        wakeTime: '07:40',
+        duration: 360,
+        quality: 2,
+        tags: [],
+        createdAt: '2026-04-19T08:00:00.000Z',
+        updatedAt: '2026-04-19T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    snapshot.waterRecords = [
+      {
+        id: 'water-1',
+        date: '2026-04-13',
+        amount: 1200,
+        goal: 2000,
+        goalUpdatedAt: '2026-04-13T08:00:00.000Z',
+        createdAt: '2026-04-13T08:00:00.000Z',
+        updatedAt: '2026-04-13T08:00:00.000Z',
+        deletedAt: null,
+        intakes: [],
+      },
+      {
+        id: 'water-2',
+        date: '2026-04-18',
+        amount: 2100,
+        goal: 2000,
+        goalUpdatedAt: '2026-04-18T08:00:00.000Z',
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+        intakes: [],
+      },
+      {
+        id: 'water-3',
+        date: '2026-04-19',
+        amount: 1500,
+        goal: 2000,
+        goalUpdatedAt: '2026-04-19T08:00:00.000Z',
+        createdAt: '2026-04-19T08:00:00.000Z',
+        updatedAt: '2026-04-19T08:00:00.000Z',
+        deletedAt: null,
+        intakes: [],
+      },
+    ];
+    snapshot.dietRecords = [
+      {
+        id: 'diet-1',
+        date: '2026-04-13',
+        time: '08:00',
+        type: 'breakfast',
+        name: '鸡蛋和牛奶',
+        tags: [],
+        createdAt: '2026-04-13T08:00:00.000Z',
+        updatedAt: '2026-04-13T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'diet-2',
+        date: '2026-04-13',
+        time: '12:20',
+        type: 'lunch',
+        name: '米饭和鸡胸肉',
+        tags: [],
+        createdAt: '2026-04-13T12:20:00.000Z',
+        updatedAt: '2026-04-13T12:20:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'diet-3',
+        date: '2026-04-19',
+        time: '16:30',
+        type: 'snack',
+        name: '香蕉和酸奶',
+        tags: [],
+        createdAt: '2026-04-19T16:30:00.000Z',
+        updatedAt: '2026-04-19T16:30:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'diet-record',
+      activeDate: '2026-04-19',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        sourceId: 'wellness-sleep-trend',
+        title: '近期睡眠趋势',
+        date: '2026-04-19',
+        summary: expect.stringContaining('平均睡眠时长'),
+      }),
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        sourceId: 'wellness-water-trend',
+        title: '近期饮水趋势',
+        date: '2026-04-19',
+        summary: expect.stringContaining('平均摄入量'),
+      }),
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        sourceId: 'wellness-diet-overview',
+        title: '近期饮食记录概览',
+        date: '2026-04-19',
+        summary: expect.stringContaining('最近 7 天总记录条数'),
+      }),
+    ]));
+  });
+
+  it('prefers wellness trend summaries for trend-style health queries', () => {
+    const snapshot = createSnapshot();
+    snapshot.sleepRecords = [
+      {
+        id: 'sleep-1',
+        date: '2026-04-13',
+        bedTime: '01:20',
+        wakeTime: '07:50',
+        duration: 390,
+        quality: 3,
+        tags: [],
+        createdAt: '2026-04-13T08:00:00.000Z',
+        updatedAt: '2026-04-13T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-2',
+        date: '2026-04-19',
+        bedTime: '01:40',
+        wakeTime: '07:40',
+        duration: 360,
+        quality: 2,
+        tags: [],
+        createdAt: '2026-04-19T08:00:00.000Z',
+        updatedAt: '2026-04-19T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const result = searchAIAssistantContextPack(
+      buildAIAssistantContextPack(snapshot, {
+        source: 'diet-record',
+        activeDate: '2026-04-19',
+        memories: [],
+      }),
+      '最近这周睡眠怎么样',
+    );
+
+    expect(result.matchedEvidence[0]).toMatchObject({
+      sourceType: 'systemSummary',
+      sourceId: 'wellness-sleep-trend',
+      title: '近期睡眠趋势',
+    });
+    expect(result.answer).toContain('近期睡眠趋势');
+    expect(result.answer).toContain('仅基于历史记录推断');
+  });
+
+  it('prioritizes diet-record raw evidence around activeDate over newer unrelated health records', () => {
+    const snapshot = createSnapshot();
+    snapshot.dietRecords = [
+      {
+        id: 'diet-target',
+        date: '2026-04-10',
+        time: '19:00',
+        type: 'dinner',
+        name: '番茄面',
+        tags: [],
+        createdAt: '2026-04-10T19:00:00.000Z',
+        updatedAt: '2026-04-10T19:00:00.000Z',
+        deletedAt: null,
+      },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `diet-new-${index}`,
+        date: `2026-04-${String(11 + index).padStart(2, '0')}`,
+        time: '12:00',
+        type: 'lunch' as const,
+        name: `无关午餐 ${index}`,
+        tags: [],
+        createdAt: `2026-04-${String(11 + index).padStart(2, '0')}T12:00:00.000Z`,
+        updatedAt: `2026-04-${String(11 + index).padStart(2, '0')}T12:00:00.000Z`,
+        deletedAt: null,
+      })),
+    ];
+
+    const result = searchAIAssistantContextPack(
+      buildAIAssistantContextPack(snapshot, {
+        source: 'diet-record',
+        activeDate: '2026-04-10',
+        memories: [],
+      }),
+      '番茄面',
+    );
+
+    expect(result.matchedEvidence[0]).toMatchObject({
+      sourceType: 'dietRecord',
+      sourceId: 'diet-target',
+      title: '2026-04-10 dinner',
+    });
+  });
 });

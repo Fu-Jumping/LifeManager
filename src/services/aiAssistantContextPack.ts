@@ -9,6 +9,12 @@ import type {
   AIMemoryCard,
 } from '../types/ai';
 import type { DBData } from '../types';
+import {
+  buildWellnessTrendWindow,
+  summarizeDietTrend,
+  summarizeSleepTrend,
+  summarizeWaterTrend,
+} from './wellnessTrends';
 
 const takeNonDeletedMemories = (cards: AIMemoryCard[]): AIMemoryCard[] =>
   cards.filter((card) => !card.deletedAt);
@@ -347,6 +353,29 @@ const buildAcademicContextSupport = (
   };
 };
 
+const prioritizeHealthRecords = <T extends { date: string }>(
+  records: T[],
+  activeDate: string | undefined,
+  limit: number,
+  compare: (left: T, right: T) => number,
+): T[] => {
+  const sortedRecords = records
+    .slice()
+    .sort(compare);
+
+  if (!activeDate) {
+    return sortedRecords.slice(0, limit);
+  }
+
+  const window = buildWellnessTrendWindow(activeDate);
+  const inWindow = sortedRecords.filter((record) =>
+    record.date >= window.startDate && record.date <= window.endDate);
+  const outsideWindow = sortedRecords.filter((record) =>
+    record.date < window.startDate || record.date > window.endDate);
+
+  return [...inWindow, ...outsideWindow].slice(0, limit);
+};
+
 const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
   switch (evidence.sourceType) {
     case 'memory':
@@ -368,6 +397,49 @@ const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
     default:
       return 10;
   }
+};
+
+const WELLNESS_TREND_QUERY_HINTS = {
+  general: /最近|近期|这周|趋势|怎么样/i,
+  sleep: /作息|睡眠/i,
+  water: /喝水|饮水|补水/i,
+  diet: /饮食|吃|进食|早餐|午餐|晚餐|加餐/i,
+};
+
+const getWellnessTrendBoost = (
+  evidence: AIAssistantContextEvidence,
+  normalizedQuery: string,
+): number => {
+  if (evidence.sourceType !== 'systemSummary') {
+    return 0;
+  }
+
+  const hasGeneralTrendIntent = WELLNESS_TREND_QUERY_HINTS.general.test(normalizedQuery);
+
+  if (evidence.sourceId === 'wellness-sleep-trend' && WELLNESS_TREND_QUERY_HINTS.sleep.test(normalizedQuery)) {
+    return hasGeneralTrendIntent ? 18 : 12;
+  }
+
+  if (evidence.sourceId === 'wellness-water-trend' && WELLNESS_TREND_QUERY_HINTS.water.test(normalizedQuery)) {
+    return hasGeneralTrendIntent ? 18 : 12;
+  }
+
+  if (evidence.sourceId === 'wellness-diet-overview' && WELLNESS_TREND_QUERY_HINTS.diet.test(normalizedQuery)) {
+    return hasGeneralTrendIntent ? 18 : 12;
+  }
+
+  if (
+    hasGeneralTrendIntent
+    && (
+      evidence.sourceId === 'wellness-sleep-trend'
+      || evidence.sourceId === 'wellness-water-trend'
+      || evidence.sourceId === 'wellness-diet-overview'
+    )
+  ) {
+    return 4;
+  }
+
+  return 0;
 };
 
 const scoreEvidence = (
@@ -408,6 +480,8 @@ const scoreEvidence = (
       score += 2;
     }
   });
+
+  score += getWellnessTrendBoost(evidence, normalizedQuery);
 
   return score;
 };
@@ -686,10 +760,46 @@ export const buildAIAssistantContextPack = (
   const academicSupport = buildAcademicContextSupport(snapshot, options.activeDate);
   evidence.push(...academicSupport.evidence);
 
-  snapshot.sleepRecords
-    .filter((record) => !record.deletedAt)
-    .slice()
-    .sort((left, right) => right.date.localeCompare(left.date))
+  const sleepTrend = summarizeSleepTrend(snapshot.sleepRecords, options.activeDate);
+  const waterTrend = summarizeWaterTrend(snapshot.waterRecords, options.activeDate);
+  const dietTrend = summarizeDietTrend(snapshot.dietRecords, options.activeDate);
+
+  evidence.push(
+    {
+      id: `system:${sleepTrend.sourceId}`,
+      sourceType: 'systemSummary',
+      sourceId: sleepTrend.sourceId,
+      title: sleepTrend.title,
+      summary: sleepTrend.summary,
+      date: sleepTrend.date,
+      excerpt: sleepTrend.excerpt,
+    },
+    {
+      id: `system:${waterTrend.sourceId}`,
+      sourceType: 'systemSummary',
+      sourceId: waterTrend.sourceId,
+      title: waterTrend.title,
+      summary: waterTrend.summary,
+      date: waterTrend.date,
+      excerpt: waterTrend.excerpt,
+    },
+    {
+      id: `system:${dietTrend.sourceId}`,
+      sourceType: 'systemSummary',
+      sourceId: dietTrend.sourceId,
+      title: dietTrend.title,
+      summary: dietTrend.summary,
+      date: dietTrend.date,
+      excerpt: dietTrend.excerpt,
+    },
+  );
+
+  prioritizeHealthRecords(
+    snapshot.sleepRecords.filter((record) => !record.deletedAt),
+    options.activeDate,
+    7,
+    (left, right) => right.date.localeCompare(left.date),
+  )
     .slice(0, 7)
     .forEach((record) => {
       evidence.push({
@@ -703,10 +813,12 @@ export const buildAIAssistantContextPack = (
       });
     });
 
-  snapshot.dietRecords
-    .filter((record) => !record.deletedAt)
-    .slice()
-    .sort((left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`))
+  prioritizeHealthRecords(
+    snapshot.dietRecords.filter((record) => !record.deletedAt),
+    options.activeDate,
+    10,
+    (left, right) => `${right.date} ${right.time}`.localeCompare(`${left.date} ${left.time}`),
+  )
     .slice(0, 10)
     .forEach((record) => {
       evidence.push({
@@ -719,10 +831,12 @@ export const buildAIAssistantContextPack = (
       });
     });
 
-  snapshot.waterRecords
-    .filter((record) => !record.deletedAt)
-    .slice()
-    .sort((left, right) => right.date.localeCompare(left.date))
+  prioritizeHealthRecords(
+    snapshot.waterRecords.filter((record) => !record.deletedAt),
+    options.activeDate,
+    7,
+    (left, right) => right.date.localeCompare(left.date),
+  )
     .slice(0, 7)
     .forEach((record) => {
       evidence.push({
@@ -742,6 +856,9 @@ export const buildAIAssistantContextPack = (
       ? `active memories: ${activeMemories.map((item) => item.title).join('; ')}`
       : 'active memories: none',
     ...academicSupport.summaryLines,
+    `wellness sleep: ${sleepTrend.summary}`,
+    `wellness water: ${waterTrend.summary}`,
+    `wellness diet: ${dietTrend.summary}`,
     `recent evidence count: ${evidence.length}`,
   ].filter(Boolean);
 

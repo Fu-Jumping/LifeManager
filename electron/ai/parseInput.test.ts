@@ -124,6 +124,62 @@ describe('parseAIInput', () => {
     );
   });
 
+  it('injects activeDate, wellness digest, and diet-record parsing rules into prompts', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        context: {
+          ...baseInput.context,
+          currentPage: 'diet-record',
+          sourceLabel: '饮食记录',
+          activeDate: '2026-04-19',
+          recentWellnessDigest: '近期睡眠趋势：平均睡眠时长 6h 20m；建议继续固定作息。',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('日期锚点(activeDate): 2026-04-19'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('近期健康摘要: 近期睡眠趋势：平均睡眠时长 6h 20m；建议继续固定作息。'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('饮食记录来源固定规则'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('未明确日期时，默认落到 activeDate'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('多次饮水聚合到一个 waterCandidate.intakes'),
+    }));
+  });
+
   it('returns a stable preflight error when the API key is missing', async () => {
     const result = await parseAIInput(baseInput, {
       apiKey: '',

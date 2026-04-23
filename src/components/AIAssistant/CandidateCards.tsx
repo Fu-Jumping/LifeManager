@@ -423,6 +423,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const isEditing = (key: string): boolean => Boolean(editingKeys[key]);
 
   const { parsed, warnings } = result;
+  const isDietRecordSource = entrySource === 'diet-record';
 
   const hasContent = Boolean(
     parsed.clarifications.length
@@ -482,10 +483,12 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       ) : null}
 
       {parsed.clarifications.length > 0 && onFollowUpChange && onFollowUpSubmit ? (
-        <Card size="small" title="补充信息后继续解析">
+        <Card size="small" title={isDietRecordSource ? '补充信息后继续补记' : '补充信息后继续解析'}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              把回答补在这里，系统会连同上一轮输入一起重新整理，不会直接写入正式数据。
+              {isDietRecordSource
+                ? '把漏掉的时间、餐次或饮水信息补在这里，系统会连同上一轮输入继续整理补记候选，不会直接写入正式数据。'
+                : '把回答补在这里，系统会连同上一轮输入一起重新整理，不会直接写入正式数据。'}
             </Paragraph>
             <TextArea
               data-testid="ai-follow-up-input"
@@ -493,7 +496,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
               onChange={(event) => onFollowUpChange(event.target.value)}
               disabled={busy}
               rows={4}
-              placeholder="例如：明天下午联系导师；午饭大约 12:30；昨晚 01:00 睡、08:30 起。"
+              placeholder={isDietRecordSource
+                ? '例如：午饭大约 12:30；下午 15:00 和 17:30 各喝了 300ml；昨晚 01:00 睡、08:30 起。'
+                : '例如：明天下午联系导师；午饭大约 12:30；昨晚 01:00 睡、08:30 起。'}
             />
             <div>
               <Button
@@ -503,7 +508,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                 disabled={busy || !followUpValue.trim()}
                 loading={parsing}
               >
-                带着补充重新解析
+                {isDietRecordSource ? '带着补充继续补记' : '带着补充重新解析'}
               </Button>
             </div>
           </Space>
@@ -523,7 +528,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
         <Card title="候选结果" variant="borderless">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="这次解析没有产出可展示的候选内容。"
+            description={isDietRecordSource
+              ? '这次没有产出可展示的健康补记候选。'
+              : '这次解析没有产出可展示的候选内容。'}
           />
         </Card>
       ) : null}
@@ -1036,7 +1043,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       )) : null}
 
       {parsed.sleepCandidate ? renderSection('sleep', (
-        <Card size="small" title="睡眠候选">
+        <Card size="small" title={isDietRecordSource ? '睡眠补记候选' : '睡眠候选'}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {isEditing('sleep') ? (
               <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -1110,11 +1117,11 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     }
                     loading={pendingActionKey === 'sleep'}
                   >
-                    记录睡眠
+                    {isDietRecordSource ? '补记睡眠' : '记录睡眠'}
                   </Button>
                   {onDismissSleep ? (
                     <Button onClick={onDismissSleep} disabled={busy}>
-                      忽略睡眠
+                      {isDietRecordSource ? '忽略这条睡眠补记' : '忽略睡眠'}
                     </Button>
                   ) : null}
                   {onSleepChange ? (
@@ -1134,7 +1141,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       )) : null}
 
       {parsed.dietCandidates.length > 0 ? renderSection('diet', (
-        <Card size="small" title="饮食候选">
+        <Card size="small" title={isDietRecordSource ? '饮食补记候选' : '饮食候选'}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {parsed.dietCandidates.map((item, index) => {
               const dietId = dietIds[index] ?? `diet:${index}`;
@@ -1207,11 +1214,11 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             disabled={busy || !wellnessWriteEnabled || !item.itemsText.trim()}
                             loading={pendingActionKey === `diet:${index}`}
                           >
-                            记录饮食
+                            {isDietRecordSource ? '补记饮食' : '记录饮食'}
                           </Button>
                           {onDismissDiet ? (
                             <Button onClick={() => onDismissDiet(index)} disabled={busy}>
-                              忽略饮食
+                              {isDietRecordSource ? '忽略这条饮食补记' : '忽略饮食'}
                             </Button>
                           ) : null}
                           {onDietChange ? (
@@ -1235,7 +1242,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       )) : null}
 
       {parsed.waterCandidate ? renderSection('water', (
-        <Card size="small" title="饮水候选">
+        <Card size="small" title={isDietRecordSource ? '饮水补记候选' : '饮水候选'}>
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {isEditing('water') ? (
               <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -1344,11 +1351,11 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     disabled={busy || !wellnessWriteEnabled || !hasWaterCandidateContent(parsed.waterCandidate)}
                     loading={pendingActionKey === 'water'}
                   >
-                    记录饮水
+                    {isDietRecordSource ? '补记饮水' : '记录饮水'}
                   </Button>
                   {onDismissWater ? (
                     <Button onClick={onDismissWater} disabled={busy}>
-                      忽略饮水
+                      {isDietRecordSource ? '忽略这条饮水补记' : '忽略饮水'}
                     </Button>
                   ) : null}
                   {onWaterChange ? (

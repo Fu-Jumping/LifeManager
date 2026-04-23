@@ -56,7 +56,9 @@ describe('DietRecordPage AI entry', () => {
       source: 'diet-record',
       currentPage: 'diet-record',
       initialIntent: 'parse',
+      activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     }));
+    expect(onOpenAIAssistant.mock.calls[0]?.[0]?.contextSummary).toContain('所选日期：');
   });
 
   it('opens AI recall from the diet-record page with a recall intent', () => {
@@ -74,6 +76,8 @@ describe('DietRecordPage AI entry', () => {
       source: 'diet-record',
       currentPage: 'diet-record',
       initialIntent: 'recall',
+      activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     }));
+    expect(onOpenAIAssistant.mock.calls[0]?.[0]?.contextSummary).toContain('所选日期：');
   });
 });

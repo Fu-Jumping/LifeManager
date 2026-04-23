@@ -15,6 +15,7 @@ vi.mock('./pages/DailySummary', () => ({
       initialIntent?: string;
       suggestedInput?: string;
       contextSummary?: string;
+      activeDate?: string;
     }) => void;
   }) => (
     <div>
@@ -196,7 +197,8 @@ vi.mock('./pages/DietRecord', () => ({
           description: '围绕当天饮食、饮水和健康线索补记内容',
           initialIntent: 'parse',
           suggestedInput: 'diet record parse seed',
-          contextSummary: '当前日期：2026-04-19；当前入口：AI 补记',
+          contextSummary: '所选日期：2026-04-19；当前入口：AI 补记',
+          activeDate: '2026-04-19',
         })}
       >
         DietRecord AI Parse
@@ -210,7 +212,8 @@ vi.mock('./pages/DietRecord', () => ({
           description: '围绕近期饮食、饮水和健康线索做本地回看',
           initialIntent: 'recall',
           suggestedInput: 'diet record recall seed',
-          contextSummary: '当前入口：健康回看',
+          contextSummary: '所选日期：2026-04-19；当前入口：健康回看',
+          activeDate: '2026-04-19',
         })}
       >
         DietRecord AI Recall
@@ -251,6 +254,7 @@ vi.mock('./pages/AIAssistant', () => ({
       <div data-testid="ai-entry-intent">{entryContext?.initialIntent ?? 'none'}</div>
       <div data-testid="ai-entry-input">{entryContext?.suggestedInput ?? 'none'}</div>
       <div data-testid="ai-entry-summary">{entryContext?.contextSummary ?? 'none'}</div>
+      <div data-testid="ai-entry-active-date">{entryContext?.activeDate ?? 'none'}</div>
       <button type="button" onClick={() => onOpenSettings?.()}>
         Open AI Settings
       </button>
@@ -448,7 +452,8 @@ describe('App AI assistant navigation', () => {
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('饮食记录');
     expect(screen.getByTestId('ai-entry-intent')).toHaveTextContent('recall');
     expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('diet record recall seed');
-    expect(screen.getByTestId('ai-entry-summary')).toHaveTextContent('当前入口：健康回看');
+    expect(screen.getByTestId('ai-entry-summary')).toHaveTextContent('所选日期：2026-04-19');
+    expect(screen.getByTestId('ai-entry-active-date')).toHaveTextContent('2026-04-19');
   });
 
   it('opens user options directly on the AI settings tab from the AI assistant page', async () => {
