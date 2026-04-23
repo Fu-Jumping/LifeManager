@@ -8,17 +8,23 @@ type SafeConsoleLike = Partial<Record<ConsoleMethodName, (...args: unknown[]) =>
   [SAFE_CONSOLE_PATCH_MARKER]?: boolean;
 };
 
-const isIgnorableStreamWriteError = (error: unknown): boolean => {
-  if (!(error instanceof Error)) {
-    return false;
+const readErrorField = (error: unknown, key: 'code' | 'message'): string => {
+  if (!error || typeof error !== 'object' || !(key in error)) {
+    return '';
   }
 
-  const code = 'code' in error ? String(error.code) : '';
+  const value = error[key];
+  return typeof value === 'string' ? value : '';
+};
+
+const isIgnorableStreamWriteError = (error: unknown): boolean => {
+  const code = readErrorField(error, 'code');
   if (IGNORABLE_STREAM_WRITE_CODES.has(code)) {
     return true;
   }
 
-  const lowerMessage = error.message.toLowerCase();
+  const message = error instanceof Error ? error.message : readErrorField(error, 'message');
+  const lowerMessage = message.toLowerCase();
   return IGNORABLE_STREAM_WRITE_MESSAGES.some((keyword) => lowerMessage.includes(keyword));
 };
 

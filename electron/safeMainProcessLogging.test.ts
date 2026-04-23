@@ -41,6 +41,23 @@ describe('electron safe main-process logging', () => {
     expect(() => fakeConsole.log('[DB Update]')).toThrow(unexpectedError);
   });
 
+  it('swallows broken-pipe console writes even when the thrown value is not an Error instance', async () => {
+    const mod = await import('./safeMainProcessLogging');
+    const fakeConsole = createFakeConsole(
+      vi.fn(() => {
+        throw {
+          code: 'EPIPE',
+          message: 'EPIPE: broken pipe, write',
+        };
+      }),
+    );
+
+    mod.patchConsoleWithSafeWrites(fakeConsole);
+
+    expect(() => fakeConsole.log('[DB Update]')).not.toThrow();
+    expect(() => fakeConsole.warn('[DB Update]')).not.toThrow();
+  });
+
   it('patches a console object only once', async () => {
     const mod = await import('./safeMainProcessLogging');
     const fakeConsole = createFakeConsole(vi.fn(() => undefined));

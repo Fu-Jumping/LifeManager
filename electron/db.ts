@@ -296,7 +296,6 @@ export const setupDB = async () => {
   });
 
   ipcMain.handle('db:update', async (_, key: keyof DBData, value: any) => {
-    console.log(`[DB Update] Key: ${key}, Incoming value length: ${Array.isArray(value) ? value.length : 'N/A'}`);
     db.data = normalizeStoredDBSnapshot({
       ...db.data,
       [key]:
