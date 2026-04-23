@@ -18,11 +18,14 @@ export interface AIAssistantClarificationThreadDraft {
   followUps: string[];
 }
 
+export type AIAssistantClarificationSelectionDraft = Record<string, string[]>;
+
 export interface AIAssistantLocalDraftSnapshot {
   savedAt: string;
   input: string;
   followUpInput: string;
   clarificationThread: AIAssistantClarificationThreadDraft;
+  clarificationSelections: AIAssistantClarificationSelectionDraft;
   parseResult: AIAssistantParseResult | null;
 }
 
@@ -169,12 +172,44 @@ const normalizeClarificationThread = (
   };
 };
 
+const normalizeClarificationSelections = (
+  value: unknown,
+  parseResult: AIAssistantParseResult | null,
+): AIAssistantClarificationSelectionDraft => {
+  if (!isPlainObject(value) || !parseResult) {
+    return {};
+  }
+
+  const validQuestionOptions = new Map(
+    parseResult.parsed.clarificationQuestions.map((question) => [
+      question.id,
+      new Set(question.options.map((option) => option.id)),
+    ]),
+  );
+
+  const normalizedEntries = Object.entries(value).flatMap(([questionId, selectedOptionIds]) => {
+    const validOptions = validQuestionOptions.get(questionId);
+    if (!validOptions) {
+      return [];
+    }
+
+    const selections = normalizeStringArray(selectedOptionIds)
+      .filter((optionId, index, array) => array.indexOf(optionId) === index)
+      .filter((optionId) => validOptions.has(optionId));
+
+    return selections.length > 0 ? [[questionId, selections] as const] : [];
+  });
+
+  return Object.fromEntries(normalizedEntries);
+};
+
 const hasDraftContent = (snapshot: AIAssistantLocalDraftSnapshot): boolean =>
   Boolean(
     snapshot.input
     || snapshot.followUpInput
     || snapshot.clarificationThread.baseInput
     || snapshot.clarificationThread.followUps.length > 0
+    || Object.keys(snapshot.clarificationSelections).length > 0
     || snapshot.parseResult,
   );
 
@@ -187,12 +222,14 @@ const normalizeDraftSnapshot = (
 
   const input = normalizeString(value.input);
   const followUpInput = normalizeString(value.followUpInput);
+  const parseResult = normalizeParseResult(value.parseResult);
   const snapshot: AIAssistantLocalDraftSnapshot = {
     savedAt: normalizeString(value.savedAt) || new Date(0).toISOString(),
     input,
     followUpInput,
     clarificationThread: normalizeClarificationThread(value.clarificationThread, input),
-    parseResult: normalizeParseResult(value.parseResult),
+    clarificationSelections: normalizeClarificationSelections(value.clarificationSelections, parseResult),
+    parseResult,
   };
 
   return hasDraftContent(snapshot) ? snapshot : null;

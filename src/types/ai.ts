@@ -62,6 +62,21 @@ export interface AIAssistantWaterCandidate {
   intakes: AIAssistantWaterIntakeCandidate[];
 }
 
+export type AIAssistantClarificationSelectionMode = 'single' | 'multiple';
+
+export interface AIAssistantClarificationOption {
+  id: string;
+  label: string;
+  contextAppend: string;
+}
+
+export interface AIAssistantClarificationQuestion {
+  id: string;
+  question: string;
+  selectionMode: AIAssistantClarificationSelectionMode;
+  options: AIAssistantClarificationOption[];
+}
+
 export type AIMemoryKind =
   | 'preference'
   | 'routine'
@@ -211,6 +226,7 @@ export interface AIAssistantEntryContext extends AIAssistantLaunchRequest {
 
 export interface AIAssistantParsePayload {
   clarifications: string[];
+  clarificationQuestions: AIAssistantClarificationQuestion[];
   tasks: AIAssistantTaskCandidate[];
   taskUpdates: AIAssistantTaskUpdateCandidate[];
   dailySummaryDraft: AIAssistantTextAppendDraft | null;

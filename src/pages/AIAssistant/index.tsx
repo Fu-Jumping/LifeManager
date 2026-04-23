@@ -84,6 +84,8 @@ interface CandidateUiMeta {
   waterIntakeIds: string[];
 }
 
+type ClarificationSelectionState = Record<string, string[]>;
+
 type MemorySectionKey = 'active' | 'pending' | 'archived';
 type MemoryFilterKey = 'all' | MemorySectionKey;
 
@@ -162,15 +164,21 @@ const PENDING_MEMORY_HINT = '待确认记忆不会直接作为已确认事实使
 const isClarificationThreadEmpty = (thread: ClarificationThreadState): boolean =>
   !thread.baseInput.trim() && thread.followUps.length === 0;
 
+const isClarificationSelectionEmpty = (
+  selections: ClarificationSelectionState,
+): boolean => Object.values(selections).every((selectedOptionIds) => selectedOptionIds.length === 0);
+
 const isWorkingDraftEmpty = (draft: {
   input: string;
   followUpInput: string;
   clarificationThread: ClarificationThreadState;
+  clarificationSelections: ClarificationSelectionState;
   parseResult: AIAssistantParseResult | null;
 }): boolean =>
   !draft.input.trim()
   && !draft.followUpInput.trim()
   && isClarificationThreadEmpty(draft.clarificationThread)
+  && isClarificationSelectionEmpty(draft.clarificationSelections)
   && draft.parseResult === null;
 
 const formatDate = (date: Date): string => {
@@ -243,6 +251,73 @@ const buildClarificationParseInput = (
   baseInput,
 );
 
+const filterClarificationSelections = (
+  parseResult: AIAssistantParseResult | null,
+  selections: ClarificationSelectionState,
+): ClarificationSelectionState => {
+  if (!parseResult) {
+    return {};
+  }
+
+  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
+
+  return Object.fromEntries(
+    clarificationQuestions.flatMap((question) => {
+      const validOptionIds = new Set(question.options.map((option) => option.id));
+      const selectedOptionIds = (selections[question.id] ?? [])
+        .map((optionId) => optionId.trim())
+        .filter(Boolean)
+        .filter((optionId, index, array) => array.indexOf(optionId) === index)
+        .filter((optionId) => validOptionIds.has(optionId));
+      const normalizedSelectedOptionIds = question.selectionMode === 'single'
+        ? selectedOptionIds.slice(0, 1)
+        : selectedOptionIds;
+
+      return normalizedSelectedOptionIds.length > 0
+        ? [[question.id, normalizedSelectedOptionIds] as const]
+        : [];
+    }),
+  );
+};
+
+const buildStructuredClarificationFollowUp = (
+  parseResult: NonNullable<AIAssistantParseResult>,
+  clarificationSelections: ClarificationSelectionState,
+  followUpInput: string,
+): string => {
+  const normalizedSelections = filterClarificationSelections(parseResult, clarificationSelections);
+  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
+  const structuredQuestionBlocks = clarificationQuestions.flatMap((question) => {
+    const selectedOptionIds = normalizedSelections[question.id] ?? [];
+    if (selectedOptionIds.length === 0) {
+      return [];
+    }
+
+    const selectedOptions = question.options.filter((option) => selectedOptionIds.includes(option.id));
+    if (selectedOptions.length === 0) {
+      return [];
+    }
+
+    return [[
+      `\u95ee\u9898\uff1a${question.question}`,
+      `\u5df2\u9009\uff1a${selectedOptions.map((option) => option.label).join('\u3001')}`,
+      ...selectedOptions.map((option) => `\u89e3\u6790\u63d0\u793a\uff1a${option.contextAppend}`),
+    ].join('\n')];
+  });
+  const sections: string[] = [];
+
+  if (structuredQuestionBlocks.length > 0) {
+    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u7ed3\u6784\u5316\u6f84\u6e05\uff09\uff1a\n${structuredQuestionBlocks.join('\n\n')}`);
+  }
+
+  const trimmedFollowUp = followUpInput.trim();
+  if (trimmedFollowUp) {
+    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u81ea\u7531\u8865\u5145\uff09\uff1a\n\u8865\u5145\u8bf4\u660e\uff1a${trimmedFollowUp}`);
+  }
+
+  return sections.join('\n\n');
+};
+
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onOpenSettings,
   onReturnToSource,
@@ -257,6 +332,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
   const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
     EMPTY_CLARIFICATION_THREAD,
+  );
+  const [clarificationSelections, setClarificationSelections] = useState<ClarificationSelectionState>(
+    {},
   );
   const [candidateUiMeta, setCandidateUiMeta] = useState<CandidateUiMeta>(EMPTY_CANDIDATE_UI_META);
   const [followUpInput, setFollowUpInput] = useState('');
@@ -454,6 +532,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       + coachResult.coached.taskUpdates.length
       + coachResult.coached.memoryDrafts.length
     : 0;
+  const clarificationQuestions = parseResult?.parsed.clarificationQuestions ?? [];
+  const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
+  const hasStructuredClarificationSelection = !isClarificationSelectionEmpty(
+    filterClarificationSelections(parseResult, clarificationSelections),
+  );
+  const canSubmitClarification = hasStructuredClarificationQuestions
+    ? hasStructuredClarificationSelection || Boolean(followUpInput.trim())
+    : Boolean(followUpInput.trim());
 
   const updateParseResult = (
     updater: (current: NonNullable<AIAssistantParseResult>) => AIAssistantParseResult,
@@ -535,6 +621,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       input,
       followUpInput,
       clarificationThread,
+      clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
       parseResult,
     };
 
@@ -551,7 +638,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (recoverableDraft) {
       setRecoverableDraft(null);
     }
-  }, [clarificationThread, followUpInput, input, parseResult, recoverableDraft]);
+  }, [
+    clarificationSelections,
+    clarificationThread,
+    followUpInput,
+    input,
+    parseResult,
+    recoverableDraft,
+  ]);
 
   useEffect(() => {
     if (!entryContext) {
@@ -571,6 +665,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       input,
       followUpInput,
       clarificationThread,
+      clarificationSelections,
       parseResult,
     })) {
       return;
@@ -585,6 +680,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     setClarificationThread(EMPTY_CLARIFICATION_THREAD);
+    setClarificationSelections({});
     setFollowUpInput('');
     setRecallResult(null);
     setRecallError(null);
@@ -605,6 +701,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setInput(nextSuggestedInput);
   }, [
     clarificationThread,
+    clarificationSelections,
     entryContext,
     followUpInput,
     input,
@@ -636,6 +733,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setInput(recoverableDraft.input);
     setParseResult(recoverableDraft.parseResult);
     setClarificationThread(recoverableDraft.clarificationThread);
+    setClarificationSelections(
+      filterClarificationSelections(
+        recoverableDraft.parseResult,
+        recoverableDraft.clarificationSelections,
+      ),
+    );
     setFollowUpInput(recoverableDraft.followUpInput);
     setCandidateUiMeta(
       recoverableDraft.parseResult
@@ -706,6 +809,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
       startTransition(() => {
         setParseResult(result);
+        setClarificationSelections({});
         setCandidateUiMeta(createCandidateUiMeta(result.parsed));
         setFollowUpInput('');
       });
@@ -728,25 +832,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           latencyMs: 0,
           message: '解析失败',
           warnings: [],
-          parsed: {
-            clarifications: [],
-            tasks: [],
-            taskUpdates: [],
-            dailySummaryDraft: null,
-            tomorrowPlanDraft: null,
-            weeklyReviewDraft: null,
-            sleepCandidate: null,
-            dietCandidates: [],
-            waterCandidate: null,
-            memoryDrafts: [],
-            unclassifiedText: '',
-          },
+          parsed: createEmptyAIAssistantParsePayload(),
           error: {
             code: 'network',
             retryable: true,
             message,
           },
         });
+        setClarificationSelections({});
         setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
       });
     } finally {
@@ -764,12 +857,23 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   const handleClarificationParse = async () => {
-    const trimmedFollowUp = followUpInput.trim();
-    if (!clarificationThread.baseInput || !trimmedFollowUp) {
+    const currentParseResult = parseResult;
+    if (!clarificationThread.baseInput || !currentParseResult) {
       return;
     }
 
-    const nextFollowUps = [...clarificationThread.followUps, trimmedFollowUp];
+    const nextFollowUp = hasStructuredClarificationQuestions
+      ? buildStructuredClarificationFollowUp(
+        currentParseResult,
+        clarificationSelections,
+        followUpInput,
+      )
+      : followUpInput.trim();
+    if (!nextFollowUp.trim()) {
+      return;
+    }
+
+    const nextFollowUps = [...clarificationThread.followUps, nextFollowUp];
 
     await runParse(
       buildClarificationParseInput(clarificationThread.baseInput, nextFollowUps),
@@ -778,6 +882,37 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         followUps: nextFollowUps,
       },
     );
+  };
+
+  const handleClarificationSelectionChange = (
+    questionId: string,
+    selectedOptionIds: string[],
+  ) => {
+    const question = clarificationQuestions.find((item) => item.id === questionId);
+    if (!question) {
+      return;
+    }
+
+    const validOptionIds = new Set(question.options.map((option) => option.id));
+    const normalizedSelectedOptionIds = selectedOptionIds
+      .map((optionId) => optionId.trim())
+      .filter(Boolean)
+      .filter((optionId, index, array) => array.indexOf(optionId) === index)
+      .filter((optionId) => validOptionIds.has(optionId));
+    const nextSelectedOptionIds = question.selectionMode === 'single'
+      ? normalizedSelectedOptionIds.slice(0, 1)
+      : normalizedSelectedOptionIds;
+
+    setClarificationSelections((current) => {
+      const next = { ...current };
+      if (nextSelectedOptionIds.length === 0) {
+        delete next[questionId];
+      } else {
+        next[questionId] = nextSelectedOptionIds;
+      }
+
+      return filterClarificationSelections(parseResult, next);
+    });
   };
 
   const handleConfirmTask = async (index: number) => {
@@ -1936,9 +2071,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             parsing={isParsing}
             wellnessWriteEnabled={allowWellnessWrites}
             pendingActionKey={pendingActionKey}
+            clarificationSelections={clarificationSelections}
             followUpValue={followUpInput}
+            followUpSubmitDisabled={!canSubmitClarification}
             onFollowUpChange={setFollowUpInput}
             onFollowUpSubmit={handleClarificationParse}
+            onClarificationSelectionChange={handleClarificationSelectionChange}
             onConfirmTask={handleConfirmTask}
             onTaskChange={handleTaskChange}
             onDismissTask={handleDismissTask}

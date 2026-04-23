@@ -1,4 +1,7 @@
 import type {
+  AIAssistantClarificationOption,
+  AIAssistantClarificationQuestion,
+  AIAssistantClarificationSelectionMode,
   AIAssistantCoachResult,
   AIMemoryCardUpdatePatch,
   AIMemoryDraft,
@@ -23,6 +26,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
   additionalProperties: false,
   required: [
     'clarifications',
+    'clarificationQuestions',
     'tasks',
     'taskUpdates',
     'dailySummaryDraft',
@@ -38,6 +42,35 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
     clarifications: {
       type: 'array',
       items: { type: 'string' },
+    },
+    clarificationQuestions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'question', 'selectionMode', 'options'],
+        properties: {
+          id: { type: 'string' },
+          question: { type: 'string' },
+          selectionMode: {
+            type: 'string',
+            enum: ['single', 'multiple'],
+          },
+          options: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'label', 'contextAppend'],
+              properties: {
+                id: { type: 'string' },
+                label: { type: 'string' },
+                contextAppend: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
     },
     tasks: {
       type: 'array',
@@ -303,6 +336,73 @@ const normalizeStringArray = (value: unknown): string[] => {
   return value
     .map((item) => normalizeOptionalString(item))
     .filter((item): item is string => Boolean(item));
+};
+
+const normalizeClarificationSelectionMode = (
+  value: unknown,
+): AIAssistantClarificationSelectionMode | null =>
+  value === 'single' || value === 'multiple' ? value : null;
+
+const normalizeClarificationOption = (
+  value: unknown,
+): AIAssistantClarificationOption | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const id = normalizeOptionalString(value.id);
+  const label = normalizeOptionalString(value.label);
+  const contextAppend = normalizeOptionalString(value.contextAppend);
+  if (!id || !label || !contextAppend) {
+    return null;
+  }
+
+  return {
+    id,
+    label,
+    contextAppend,
+  };
+};
+
+const normalizeClarificationQuestion = (
+  value: unknown,
+): AIAssistantClarificationQuestion | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const id = normalizeOptionalString(value.id);
+  const question = normalizeOptionalString(value.question);
+  const selectionMode = normalizeClarificationSelectionMode(value.selectionMode);
+  if (!id || !question || !selectionMode) {
+    return null;
+  }
+
+  const seenOptionIds = new Set<string>();
+  const options = Array.isArray(value.options)
+    ? value.options
+      .map((item) => normalizeClarificationOption(item))
+      .filter((item): item is AIAssistantClarificationOption => {
+        if (!item || seenOptionIds.has(item.id)) {
+          return false;
+        }
+
+        seenOptionIds.add(item.id);
+        return true;
+      })
+      .slice(0, 4)
+    : [];
+
+  if (options.length < 2) {
+    return null;
+  }
+
+  return {
+    id,
+    question,
+    selectionMode,
+    options,
+  };
 };
 
 const normalizeTaskScene = (
@@ -672,6 +772,7 @@ export const normalizeAIMemoryCardUpdatePatch = (
 
 export const createEmptyAIAssistantParsePayload = (): AIAssistantParsePayload => ({
   clarifications: [],
+  clarificationQuestions: [],
   tasks: [],
   taskUpdates: [],
   dailySummaryDraft: null,
@@ -700,8 +801,23 @@ export const normalizeAIAssistantParsePayload = (
     return createEmptyAIAssistantParsePayload();
   }
 
+  const seenClarificationQuestionIds = new Set<string>();
+
   return {
     clarifications: normalizeStringArray(value.clarifications),
+    clarificationQuestions: Array.isArray(value.clarificationQuestions)
+      ? value.clarificationQuestions
+        .map((item) => normalizeClarificationQuestion(item))
+        .filter((item): item is AIAssistantClarificationQuestion => {
+          if (!item || seenClarificationQuestionIds.has(item.id)) {
+            return false;
+          }
+
+          seenClarificationQuestionIds.add(item.id);
+          return true;
+        })
+        .slice(0, 2)
+      : [],
     tasks: Array.isArray(value.tasks)
       ? value.tasks
         .map((item) => normalizeTask(item))

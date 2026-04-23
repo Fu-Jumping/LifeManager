@@ -196,6 +196,7 @@ const createParseSuccessResult = (
   warnings: [],
   parsed: {
     clarifications: [],
+    clarificationQuestions: [],
     tasks: [],
     taskUpdates: [],
     dailySummaryDraft: null,
@@ -204,6 +205,7 @@ const createParseSuccessResult = (
     sleepCandidate: null,
     dietCandidates: [],
     waterCandidate: null,
+    memoryDrafts: [],
     unclassifiedText: '',
     ...parsedOverrides,
   },
@@ -248,6 +250,27 @@ const createSecretStatus = (
   storageMode: 'safe-storage' as const,
   canPersist: true,
   secretVersion: 1,
+  ...overrides,
+});
+
+const createClarificationQuestion = (
+  overrides: Record<string, unknown> = {},
+) => ({
+  id: 'schedule-day',
+  question: '这件事要安排在今天还是明天？',
+  selectionMode: 'single' as const,
+  options: [
+    {
+      id: 'today',
+      label: '今天',
+      contextAppend: '这件事安排在今天处理。',
+    },
+    {
+      id: 'tomorrow',
+      label: '明天',
+      contextAppend: '这件事安排在明天处理。',
+    },
+  ],
   ...overrides,
 });
 
@@ -1764,6 +1787,138 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('明天下午 15:00 联系导师')).toBeInTheDocument();
   });
 
+  it('renders structured clarification questions and reparses with selected options plus optional text', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock
+      .mockResolvedValueOnce(createParseSuccessResult({
+        clarifications: ['请先判断这件事要安排在哪一天'],
+        clarificationQuestions: [
+          createClarificationQuestion(),
+          createClarificationQuestion({
+            id: 'task-type',
+            question: '这更像新任务还是已有安排调整？',
+            selectionMode: 'multiple',
+            options: [
+              {
+                id: 'new-task',
+                label: '新任务',
+                contextAppend: '按新任务候选处理。',
+              },
+              {
+                id: 'task-update',
+                label: '已有安排调整',
+                contextAppend: '优先按任务更新候选处理。',
+              },
+            ],
+          }),
+        ],
+      }))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: '明天 15:00 联系导师',
+            isDailyPlan: true,
+          },
+        ],
+        tomorrowPlanDraft: {
+          appendText: '明天 15:00 联系导师。',
+        },
+      }));
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '联系导师，帮我整理一下',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('这件事要安排在今天还是明天？')).toBeInTheDocument();
+    expect(screen.getByText('这更像新任务还是已有安排调整？')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: '明天' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '新任务' }));
+    fireEvent.change(screen.getByTestId('ai-follow-up-input'), {
+      target: {
+        value: '时间是下午 15:00',
+      },
+    });
+    fireEvent.click(screen.getByTestId('ai-follow-up-submit'));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('补充信息（结构化澄清）：'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('问题：这件事要安排在今天还是明天？'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('已选：明天'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('解析提示：这件事安排在明天处理。'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('解析提示：按新任务候选处理。'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('补充说明：时间是下午 15:00'),
+    }));
+
+    expect(await screen.findByText('明天 15:00 联系导师')).toBeInTheDocument();
+  });
+
+  it('allows clarification reparse with only structured options and disables submit when nothing is answered', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock
+      .mockResolvedValueOnce(createParseSuccessResult({
+        clarifications: ['请先确认这是今天还是明天的安排'],
+        clarificationQuestions: [createClarificationQuestion()],
+      }))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: '明天联系导师',
+            isDailyPlan: true,
+          },
+        ],
+      }));
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
+    fireEvent.change(input, {
+      target: {
+        value: '联系导师',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    const submit = await screen.findByTestId('ai-follow-up-submit');
+    expect(submit).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('radio', { name: '明天' }));
+    expect(submit).not.toBeDisabled();
+
+    fireEvent.click(submit);
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(parseInputMock.mock.calls[1][0]).toEqual(expect.objectContaining({
+      input: expect.stringContaining('已选：明天'),
+    }));
+    expect(parseInputMock.mock.calls[1][0]).not.toEqual(expect.objectContaining({
+      input: expect.stringContaining('补充说明：'),
+    }));
+  });
+
   it('keeps the same task candidate in edit mode after another task is dismissed', async () => {
     readStatusMock.mockResolvedValue({
       hasKey: true,
@@ -3059,7 +3214,12 @@ describe('AIAssistantPage', () => {
           baseInput: '昨天那段周回顾顺手也帮我整理一下',
           followUps: [],
         },
+        clarificationSelections: {
+          'schedule-day': ['tomorrow'],
+        },
         parseResult: createParseSuccessResult({
+          clarifications: ['请先确认要安排在今天还是明天'],
+          clarificationQuestions: [createClarificationQuestion()],
           weeklyReviewDraft: {
             contentAppend: '这周整体推进比较稳定。',
           },
@@ -3080,6 +3240,7 @@ describe('AIAssistantPage', () => {
       screen.getByDisplayValue('昨天那段周回顾顺手也帮我整理一下'),
     ).toBeInTheDocument();
     expect(screen.getByText('这周整体推进比较稳定。')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '明天' })).toBeChecked();
   });
 
   it('lets the user discard the last local AI draft without restoring it', async () => {
@@ -3094,6 +3255,7 @@ describe('AIAssistantPage', () => {
           baseInput: '这条草稿不想要了',
           followUps: [],
         },
+        clarificationSelections: {},
         parseResult: createParseSuccessResult({
           tasks: [
             {

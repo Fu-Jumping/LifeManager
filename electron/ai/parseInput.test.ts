@@ -17,6 +17,7 @@ const createRegistry = (adapterOverrides: Partial<{
       message: '解析完成',
       rawResult: {
         clarifications: [],
+        clarificationQuestions: [],
         tasks: [
           {
             title: '处理统计导出问题',
@@ -32,6 +33,7 @@ const createRegistry = (adapterOverrides: Partial<{
         sleepCandidate: null,
         dietCandidates: [],
         waterCandidate: null,
+        memoryDrafts: [],
         unclassifiedText: '',
       },
     })),
@@ -92,6 +94,7 @@ describe('parseAIInput', () => {
       message: '解析完成',
       rawResult: {
         clarifications: [],
+        clarificationQuestions: [],
         tasks: [],
         dailySummaryDraft: null,
         tomorrowPlanDraft: null,
@@ -99,6 +102,7 @@ describe('parseAIInput', () => {
         sleepCandidate: null,
         dietCandidates: [],
         waterCandidate: null,
+        memoryDrafts: [],
         unclassifiedText: '',
       },
     }));
@@ -180,6 +184,114 @@ describe('parseAIInput', () => {
     }));
   });
 
+  it('asks the model to prefer structured clarification questions when ambiguity can be represented as options', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        dietCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: parseInputMock,
+      }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('clarificationQuestions'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('每轮最多产出 2 个澄清问题'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('每题 2 到 4 个选项'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('contextAppend'),
+    }));
+  });
+
+  it('normalizes provider clarification questions into the structured parse payload', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: ['请确认这件事是安排在今天还是明天'],
+            clarificationQuestions: [
+              {
+                id: 'schedule-day',
+                question: '这件事要安排在今天还是明天？',
+                selectionMode: 'single',
+                options: [
+                  {
+                    id: 'today',
+                    label: '今天',
+                    contextAppend: '这件事安排在今天处理。',
+                  },
+                  {
+                    id: 'tomorrow',
+                    label: '明天',
+                    contextAppend: '这件事安排在明天处理。',
+                  },
+                ],
+              },
+            ],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: null,
+            tomorrowPlanDraft: null,
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            dietCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.clarificationQuestions).toEqual([
+      {
+        id: 'schedule-day',
+        question: '这件事要安排在今天还是明天？',
+        selectionMode: 'single',
+        options: [
+          {
+            id: 'today',
+            label: '今天',
+            contextAppend: '这件事安排在今天处理。',
+          },
+          {
+            id: 'tomorrow',
+            label: '明天',
+            contextAppend: '这件事安排在明天处理。',
+          },
+        ],
+      },
+    ]);
+  });
+
   it('returns a stable preflight error when the API key is missing', async () => {
     const result = await parseAIInput(baseInput, {
       apiKey: '',
@@ -217,6 +329,7 @@ describe('parseAIInput', () => {
     });
     expect(result.parsed).toMatchObject({
       clarifications: [],
+      clarificationQuestions: [],
       tasks: [],
       dailySummaryDraft: null,
       tomorrowPlanDraft: null,
@@ -224,6 +337,7 @@ describe('parseAIInput', () => {
       sleepCandidate: null,
       dietCandidates: [],
       waterCandidate: null,
+      memoryDrafts: [],
       unclassifiedText: '',
     });
   });
@@ -243,6 +357,7 @@ describe('parseAIInput', () => {
             message: '解析完成，但当前 endpoint 使用兼容回退链路',
             rawResult: {
               clarifications: [],
+              clarificationQuestions: [],
               tasks: [],
               dailySummaryDraft: null,
               tomorrowPlanDraft: null,
@@ -250,6 +365,7 @@ describe('parseAIInput', () => {
               sleepCandidate: null,
               dietCandidates: [],
               waterCandidate: null,
+              memoryDrafts: [],
               unclassifiedText: '回退解析',
             },
           })),

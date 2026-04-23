@@ -19,6 +19,7 @@ const createResult = (): AIAssistantParseResult => ({
   error: null,
   parsed: {
     clarifications: [],
+    clarificationQuestions: [],
     tasks: [
       {
         title: '处理统计页导出问题',
