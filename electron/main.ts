@@ -36,6 +36,8 @@ import { createNotificationManager, type FocusReminderStatePayload } from './not
 import { createTrayManager, type CloseAction } from './trayManager';
 import { installSafeMainProcessLogging } from './safeMainProcessLogging';
 import { registerSingleInstanceGuard } from './singleInstance';
+import { buildStartupThemeSnapshot } from '../src/shared/startupTheme';
+import type { StartupThemeSnapshot } from '../src/types';
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } = electron;
 installSafeMainProcessLogging();
@@ -139,8 +141,14 @@ function registerWindowIpc () {
   });
 }
 
+const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
+  const settingsTheme = getMainDB().data.settings?.general.theme;
+  return buildStartupThemeSnapshot(settingsTheme);
+};
+
 function createWindow () {
   const icon = getAppIconPath();
+  const startupThemeSnapshot = getStartupThemeSnapshot();
 
   // Disable security warnings in development (optional, to reduce noise)
   if (process.env.NODE_ENV === 'development') {
@@ -150,6 +158,7 @@ function createWindow () {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
+    backgroundColor: startupThemeSnapshot.backgroundColor,
     frame: false,
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
@@ -280,6 +289,14 @@ if (acquiredSingleInstanceLock) {
   setupAICoach();
   await setupSyncState();
   app.setAppUserModelId('com.lifemanager.app');
+
+  ipcMain.on('app:get-startup-theme-snapshot', (event) => {
+    try {
+      event.returnValue = getStartupThemeSnapshot();
+    } catch {
+      event.returnValue = null;
+    }
+  });
 
   notificationManager = createNotificationManager({
     getSettings: () => getMainDB().data.settings,

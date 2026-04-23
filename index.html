@@ -5,6 +5,45 @@
     <link rel="icon" href="/logo.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' file: lifemanager-file: data: blob: https://fonts.googleapis.com https://fonts.gstatic.com; img-src 'self' file: lifemanager-file: data: blob:; media-src 'self' file: lifemanager-file: data: blob:; connect-src 'self' file: lifemanager-file: data: ws:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com;">
+    <style>
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background: #F0FDF4;
+        color-scheme: light;
+      }
+    </style>
+    <script>
+      (() => {
+        const applySnapshot = (snapshot) => {
+          if (!snapshot) return;
+          const root = document.documentElement;
+          root.setAttribute('data-theme', snapshot.theme);
+          root.style.backgroundColor = snapshot.backgroundColor;
+          root.style.colorScheme = snapshot.colorScheme;
+
+          const applyBodyTheme = () => {
+            if (!document.body) return;
+            document.body.setAttribute('data-theme', snapshot.theme);
+            document.body.style.backgroundColor = snapshot.backgroundColor;
+            document.body.style.colorScheme = snapshot.colorScheme;
+          };
+
+          if (document.body) {
+            applyBodyTheme();
+          } else {
+            document.addEventListener('DOMContentLoaded', applyBodyTheme, { once: true });
+          }
+        };
+
+        try {
+          const snapshot = window.electronAPI?.getStartupThemeSnapshot?.() ?? null;
+          applySnapshot(snapshot);
+        } catch {
+          // Ignore startup theme bootstrap failures and keep the static fallback colors.
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">

@@ -1,6 +1,7 @@
 import React, { createContext, useContext } from 'react';
+import type { ResolvedThemeMode } from '../types';
 
-export type ThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'mist' | 'sky' | 'auto';
+export type ThemeMode = ResolvedThemeMode;
 
 interface ThemeContextType {
   currentTheme: ThemeMode;

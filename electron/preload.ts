@@ -16,10 +16,13 @@ import type {
   SyncRecordEnvelope,
   SyncStatePatch,
 } from '../src/types/sync';
+import type { StartupThemeSnapshot } from '../src/types';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  getStartupThemeSnapshot: (): StartupThemeSnapshot | null =>
+    ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),

@@ -21,6 +21,7 @@ import type {
   AIAssistantParseInput,
   AIAssistantParseResult,
 } from './types/ai';
+import type { StartupThemeSnapshot } from './types';
 
 export {};
 
@@ -116,6 +117,7 @@ declare global {
       aiCoach?: (
         input: AIAssistantCoachInput,
       ) => Promise<AIAssistantCoachResponse>;
+      getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
       syncStateRead?: () => Promise<SyncStateSnapshot>;
       syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;

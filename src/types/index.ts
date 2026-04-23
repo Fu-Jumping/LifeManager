@@ -333,6 +333,15 @@ export interface DailySummarySections {
   tomorrowPlan: boolean;
 }
 
+export type ResolvedThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'mist' | 'sky';
+
+export interface StartupThemeSnapshot {
+  userTheme: AppSettings['general']['theme'];
+  theme: ResolvedThemeMode;
+  backgroundColor: string;
+  colorScheme: 'light' | 'dark';
+}
+
 export interface AppSettings {
   general: {
     username: string;

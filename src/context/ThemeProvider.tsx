@@ -1,65 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
-import type { AppSettings } from '../types';
+import type { AppSettings, StartupThemeSnapshot } from '../types';
 import type { ThemeConfig } from 'antd';
 import { ThemeContext, type ThemeMode } from './ThemeContext';
+import { buildStartupThemeSnapshot, THEME_PALETTES } from '../shared/startupTheme';
 
-const THEME_PRESETS: Record<string, {
-  primary: string;
-  bgLayout: string;
-  bgSider: string;
-  bgContainer: string;
-  algorithm: any;
-}> = {
-  emerald: {
-    primary: '#10B981',
-    bgLayout: '#F0FDF4',
-    bgSider: '#064E3B',
-    bgContainer: '#FFFFFF',
-    algorithm: antdTheme.defaultAlgorithm,
-  },
-  soil: {
-    primary: '#34D399',
-    bgLayout: '#111827',
-    bgSider: '#000000',
-    bgContainer: '#1F2937',
-    algorithm: antdTheme.darkAlgorithm,
-  },
-  sunrise: {
-    primary: '#F59E0B',
-    bgLayout: '#FFFBEB',
-    bgSider: '#78350F',
-    bgContainer: '#FFFFFF',
-    algorithm: antdTheme.defaultAlgorithm,
-  },
-  sunset: {
-    primary: '#8B5CF6',
-    bgLayout: '#F5F3FF',
-    bgSider: '#4C1D95',
-    bgContainer: '#FFFFFF',
-    algorithm: antdTheme.defaultAlgorithm,
-  },
-  mist: {
-    primary: '#64748b',
-    bgLayout: '#f8fafc',
-    bgSider: '#475569',
-    bgContainer: '#ffffff',
-    algorithm: antdTheme.defaultAlgorithm,
-  },
-  sky: {
-    primary: '#0EA5E9',
-    bgLayout: '#F0F9FF',
-    bgSider: '#0C4A6E',
-    bgContainer: '#FFFFFF',
-    algorithm: antdTheme.defaultAlgorithm,
-  },
+const FALLBACK_STARTUP_THEME = buildStartupThemeSnapshot('emerald');
+
+const readStartupThemeSnapshot = (): StartupThemeSnapshot | null => {
+  try {
+    return window.electronAPI?.getStartupThemeSnapshot?.() ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const applyStartupThemeSnapshot = (snapshot: StartupThemeSnapshot) => {
+  const { documentElement, body } = document;
+  documentElement.setAttribute('data-theme', snapshot.theme);
+  documentElement.style.backgroundColor = snapshot.backgroundColor;
+  documentElement.style.colorScheme = snapshot.colorScheme;
+
+  if (body) {
+    body.setAttribute('data-theme', snapshot.theme);
+    body.style.backgroundColor = snapshot.backgroundColor;
+    body.style.colorScheme = snapshot.colorScheme;
+  }
 };
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [userTheme, setUserTheme] = useState<ThemeMode | 'light' | 'dark' | 'system'>('emerald');
-  const [resolvedTheme, setResolvedTheme] = useState<ThemeMode>('emerald');
+  const startupThemeSnapshot = readStartupThemeSnapshot() ?? FALLBACK_STARTUP_THEME;
+  const [userTheme, setUserTheme] = useState<AppSettings['general']['theme']>(
+    startupThemeSnapshot.userTheme,
+  );
+  const [resolvedTheme, setResolvedTheme] = useState<ThemeMode>(startupThemeSnapshot.theme);
 
   useEffect(() => {
     const loadTheme = async () => {
@@ -83,37 +59,25 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
   }, []);
 
-  useEffect(() => {
-    const calculateTheme = () => {
-      if (userTheme === 'auto' || userTheme === 'system') {
-        const hour = new Date().getHours();
-        if (hour >= 5 && hour < 8) return 'mist';
-        if (hour >= 8 && hour < 11) return 'sunrise';
-        if (hour >= 11 && hour < 14) return 'emerald';
-        if (hour >= 14 && hour < 16) return 'sky';
-        if (hour >= 16 && hour < 19) return 'sunset';
-        return 'soil';
-      }
-
-      if (userTheme === 'light') return 'emerald';
-      if (userTheme === 'dark') return 'soil';
-
-      return userTheme as ThemeMode;
-    };
-
+  useLayoutEffect(() => {
     const update = () => {
-      const next = calculateTheme();
-      setResolvedTheme(next);
-      document.body.setAttribute('data-theme', next);
+      const nextSnapshot = buildStartupThemeSnapshot(userTheme);
+      setResolvedTheme(nextSnapshot.theme);
+      applyStartupThemeSnapshot(nextSnapshot);
     };
 
     update();
-    const timer = setInterval(update, 60000);
-    return () => clearInterval(timer);
+
+    if (userTheme !== 'auto' && userTheme !== 'system') {
+      return undefined;
+    }
+
+    const timer = window.setInterval(update, 60000);
+    return () => window.clearInterval(timer);
   }, [userTheme]);
 
   const antdConfig: ThemeConfig = React.useMemo(() => {
-    const preset = THEME_PRESETS[resolvedTheme] || THEME_PRESETS.emerald;
+    const preset = THEME_PALETTES[resolvedTheme] || THEME_PALETTES.emerald;
 
     return {
       token: {
@@ -145,7 +109,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           itemBg: 'transparent',
         },
       },
-      algorithm: preset.algorithm,
+      algorithm:
+        preset.colorScheme === 'dark'
+          ? antdTheme.darkAlgorithm
+          : antdTheme.defaultAlgorithm,
     };
   }, [resolvedTheme]);
 

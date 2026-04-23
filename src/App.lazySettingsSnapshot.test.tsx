@@ -76,6 +76,12 @@ describe('App settings snapshot bootstrap', () => {
       onMaximizedChange: vi.fn(() => () => {}),
       onZoomChanged: vi.fn(() => () => {}),
       onOpenPage: vi.fn(() => () => {}),
+      getStartupThemeSnapshot: vi.fn(() => ({
+        userTheme: 'sunset',
+        theme: 'sunset',
+        backgroundColor: '#F5F3FF',
+        colorScheme: 'light',
+      })),
     };
   });
 
@@ -97,5 +103,32 @@ describe('App settings snapshot bootstrap', () => {
 
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
     expect(screen.getAllByText('每日总结').length).toBeGreaterThan(0);
+  });
+
+  it('keeps the startup theme snapshot before the async settings read resolves', async () => {
+    mockAppDependencies();
+
+    (window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI = {
+      ...(window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI,
+      dbRead: vi.fn(() => new Promise(() => {})),
+      getStartupThemeSnapshot: vi.fn(() => ({
+        userTheme: 'sunset',
+        theme: 'sunset',
+        backgroundColor: '#F5F3FF',
+        colorScheme: 'light',
+      })),
+    };
+
+    const { default: App } = await import('./App');
+
+    const view = render(<App />);
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sunset');
+    expect(document.body).toHaveAttribute('data-theme', 'sunset');
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(245, 243, 255)');
+    expect(document.body.style.backgroundColor).toBe('rgb(245, 243, 255)');
+
+    expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
+    view.unmount();
   });
 });
