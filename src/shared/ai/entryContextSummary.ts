@@ -12,6 +12,8 @@ export interface TaskManagerAIContextSummaryInput {
   visibleTaskCount: number;
   openTaskCount: number;
   overdueTaskCount: number;
+  studyTaskCount?: number;
+  upcomingAcademicDeadlines?: string[];
   highlightedTaskTitles: string[];
 }
 
@@ -22,10 +24,16 @@ export interface CalendarAIContextSummaryInput {
   currentWeekNumber?: number | null;
   weeklyCourseCount: number;
   weeklyTaskCount: number;
+  studyTaskCount?: number;
+  upcomingAcademicDeadlines?: string[];
   hasWeeklyReview: boolean;
 }
 
 const getTrimmedLength = (value?: string | null): number => value?.trim().length ?? 0;
+const normalizeSummaryItems = (items?: string[]): string[] =>
+  (items ?? [])
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
 
 export const buildDailySummaryAIContextSummary = (
   input: DailySummaryAIContextSummaryInput,
@@ -56,6 +64,14 @@ export const buildTaskManagerAIContextSummary = (
       ? `逾期任务 ${input.overdueTaskCount} 项`
       : '当前没有逾期任务',
   ];
+  const academicDeadlines = normalizeSummaryItems(input.upcomingAcademicDeadlines);
+
+  if (typeof input.studyTaskCount === 'number') {
+    parts.push(`学习任务 ${input.studyTaskCount} 项`);
+  }
+  if (academicDeadlines.length > 0) {
+    parts.push(`近期考试/作业提醒：${academicDeadlines.join(' / ')}`);
+  }
 
   if (input.highlightedTaskTitles.length > 0) {
     parts.push(`当前视图重点：${input.highlightedTaskTitles.join(' / ')}`);
@@ -73,6 +89,10 @@ export const buildCalendarAIContextSummary = (
     input.currentWeekNumber ? `学期周次：第 ${input.currentWeekNumber} 周` : null,
     `本周课程 ${input.weeklyCourseCount} 门`,
     `本周任务 ${input.weeklyTaskCount} 项`,
+    typeof input.studyTaskCount === 'number' ? `学业任务 ${input.studyTaskCount} 项` : null,
+    normalizeSummaryItems(input.upcomingAcademicDeadlines).length > 0
+      ? `近期考试/作业提醒：${normalizeSummaryItems(input.upcomingAcademicDeadlines).join(' / ')}`
+      : null,
     input.hasWeeklyReview ? '本周周回顾已有记录' : '本周周回顾尚未开始',
   ].filter(Boolean);
 

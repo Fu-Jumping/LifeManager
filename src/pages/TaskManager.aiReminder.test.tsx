@@ -152,4 +152,59 @@ describe('TaskManager pending-memory reminder', () => {
     expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');
     expect(firstRequest.contextSummary).toContain('待确认记忆');
   });
+
+  it('opens AI study entry with academic coaching-oriented context and prompt', async () => {
+    const onOpenAIAssistant = vi.fn();
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({
+        tasks: [
+          {
+            id: 'task-study-1',
+            title: '复习高数第一章',
+            status: 'todo',
+            createdAt: '2026-04-19T08:00:00.000Z',
+            updatedAt: '2026-04-19T08:00:00.000Z',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-04-21',
+            planDate: '2026-04-21',
+            scene: 'study',
+          },
+          {
+            id: 'task-study-2',
+            title: '提交数据库作业',
+            status: 'todo',
+            createdAt: '2026-04-19T08:00:00.000Z',
+            updatedAt: '2026-04-19T08:00:00.000Z',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-04-22',
+            planDate: '2026-04-22',
+            scene: 'study',
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <TaskManager onOpenAIAssistant={onOpenAIAssistant} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('task-manager-ai-study-entry'));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
+    const request = onOpenAIAssistant.mock.calls[0][0];
+    expect(request).toEqual(expect.objectContaining({
+      source: 'task-manager',
+      currentPage: 'task-manager',
+    }));
+    expect(request.contextSummary).toContain('学习任务');
+    expect(request.contextSummary).toContain('当前入口：学习推进');
+    expect(request.suggestedInput).toContain('课程推进建议');
+    expect(request.suggestedInput).toContain('复习拆解候选');
+    expect(request.suggestedInput).toContain('考试/作业提醒草稿');
+  });
 });

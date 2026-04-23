@@ -96,6 +96,50 @@ describe('ai assistant commands', () => {
     );
   });
 
+  it('defaults academic task candidates onto the study scene when the AI omits scene', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-study-default-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '复习高等数学第 3 章',
+        description: '顺手补一个周五测验前的提醒任务',
+        isDailyPlan: false,
+      },
+      {
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-study-default-1',
+        title: '复习高等数学第 3 章',
+        scene: 'study',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
   it('updates an existing task candidate through the existing task command boundary', async () => {
     const existingTask = {
       id: 'task-existing-1',

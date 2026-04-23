@@ -202,6 +202,108 @@ describe('aiAssistantContextPack', () => {
     expect(result.citations[0]?.evidenceId).toBe('course:course-1');
   });
 
+  it('adds academic overview and course focus summaries for coach-style study context', () => {
+    const snapshot = createSnapshot();
+    snapshot.semesters = [
+      {
+        id: 'semester-1',
+        name: '2026 春季学期',
+        startDate: '2026-02-23',
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: '2026-02-20T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    snapshot.courses = [
+      {
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '王老师',
+        color: '#1677ff',
+        defaultLocation: 'A-301',
+        semesterId: 'semester-1',
+        createdAt: '2026-02-20T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+        schedule: [
+          {
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:40',
+            location: 'A-301',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 18,
+          },
+        ],
+      },
+    ];
+    snapshot.tasks = [
+      {
+        id: 'task-study-1',
+        title: '复习高等数学第 3 章',
+        description: '整理高数错题并补公式',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T09:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        planDate: '2026-04-20',
+      },
+      {
+        id: 'task-study-2',
+        title: '准备高等数学周五测验提醒',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T10:00:00.000Z',
+        updatedAt: '2026-04-18T09:00:00.000Z',
+        planDate: '2026-04-24',
+      },
+    ];
+    snapshot.weeklyReviews = [
+      {
+        id: 'review-1',
+        startDate: '2026-04-13',
+        endDate: '2026-04-19',
+        content: '这周高等数学推进偏慢，需要补整理错题。',
+        nextWeekPlan: '下周先补高数第 3 章，再准备周五测验。',
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'calendar',
+      activeDate: '2026-04-19',
+      memories: [],
+    });
+
+    expect(pack.summary).toContain('academic overview:');
+    expect(pack.summary).toContain('高等数学');
+    expect(pack.summary).toContain('open study tasks 2');
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        title: '学业概览',
+      }),
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        title: '近期学习任务重点',
+      }),
+      expect.objectContaining({
+        sourceType: 'systemSummary',
+        title: '高等数学 推进线索',
+      }),
+    ]));
+  });
+
   it('prefers stronger phrase matches over weak partial hits', () => {
     const snapshot = createSnapshot();
     snapshot.tasks = [

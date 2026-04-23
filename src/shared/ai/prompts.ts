@@ -65,11 +65,11 @@ const pickAcademicCoachEvidence = (
     ['course', 1],
     ['task', 2],
     ['weeklyReview', 3],
-    ['journal', 4],
-    ['sleepRecord', 5],
-    ['dietRecord', 6],
-    ['waterRecord', 7],
-    ['systemSummary', 8],
+    ['systemSummary', 4],
+    ['journal', 5],
+    ['sleepRecord', 6],
+    ['dietRecord', 7],
+    ['waterRecord', 8],
   ]);
 
   return [...contextPack.evidence]
@@ -91,11 +91,12 @@ export const buildAIAssistantCoachSystemPrompt = (): string => [
   '不要输出空泛鼓励，不要写成长篇解释，不要直接替用户执行写库动作。',
   '输出必须是 JSON，并严格遵守给定 schema。',
   'summary 要概括当前学业推进重点。',
-  'suggestions 只写可执行的下一步建议。',
+  'suggestions 只写可执行的下一步建议，并优先覆盖课程推进建议、复习拆解和考试/作业提醒。',
   'clarifications 只写仍需用户补充的信息。',
-  'taskCandidates 只放应该新建的学习任务候选。',
+  'taskCandidates 只放应该新建的学习任务候选，优先产出复习拆解候选和考试/作业提醒草稿。',
   'taskUpdates 只放已有任务调整候选，并用 targetHint 指向目标任务。',
   'memoryDrafts 只在形成稳定学业背景、有效方法或反复卡点时产出。',
+  '如果上下文还不足以判断具体课程推进，就在 clarifications 里点明缺少什么，不要给泛泛建议。',
   '不要编造课程、截止时间、考试时间或完成状态；不确定就写进 clarifications。',
 ].join('\n');
 
@@ -120,7 +121,7 @@ export const buildAIAssistantCoachUserPrompt = (
     .map((item, index) => `${index + 1}. ${formatCoachEvidence(item)}`);
 
   return [
-    '请基于以下上下文生成学业陪跑建议，并且只返回 JSON。',
+    '请基于以下上下文生成学业陪跑建议，优先产出课程推进建议、复习拆解候选、考试/作业提醒草稿，并且只返回 JSON。',
     ...contextLines,
     '',
     activeMemoryLines.length > 0

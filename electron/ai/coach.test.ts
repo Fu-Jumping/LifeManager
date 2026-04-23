@@ -29,9 +29,14 @@ describe('AI academic coach', () => {
         },
       });
 
+      const systemMessage = body.input?.[0]?.content?.[0]?.text as string;
       const userMessage = body.input?.[1]?.content?.[0]?.text as string;
+      expect(systemMessage).toContain('课程推进建议');
+      expect(systemMessage).toContain('复习拆解');
+      expect(systemMessage).toContain('考试/作业提醒');
       expect(userMessage).toContain('高等数学');
       expect(userMessage).toContain('整理高数错题');
+      expect(userMessage).toContain('学业概览');
 
       return createJsonResponse(200, {
         id: 'resp_coach',
@@ -70,9 +75,20 @@ describe('AI academic coach', () => {
         contextPack: {
           source: 'calendar',
           activeDate: '2026-04-19',
-          summary: 'source=calendar',
+          summary: [
+            'source=calendar',
+            'academic overview: semester 2026 春季学期 week 9 | courses 1 | open study tasks 2 | overdue 0',
+          ].join('\n'),
           activeMemories: [],
           evidence: [
+            {
+              id: 'system:academic-overview',
+              sourceType: 'systemSummary',
+              sourceId: 'academic-overview',
+              title: '学业概览',
+              summary: 'semester 2026 春季学期 week 9 | courses 1 | open study tasks 2 | overdue 0',
+              date: '2026-04-19',
+            },
             {
               id: 'course:course-1',
               sourceType: 'course',

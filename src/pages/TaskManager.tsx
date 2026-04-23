@@ -85,6 +85,7 @@ const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
 const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
 const RecycleBinModal = lazy(() => import('../components/RecycleBinModal'));
+const ACADEMIC_DEADLINE_KEYWORD = /(考试|测验|作业|实验|论文|quiz|exam|deadline|ddl)/i;
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -817,10 +818,25 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
       .filter((task) => !task.deletedAt && task.status !== 'completed')
       .slice(0, 3)
       .map((task) => task.title);
-    const studyTaskTitles = filteredTasks
-      .filter((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study')
+    const studyTasks = filteredTasks
+      .filter((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study');
+    const studyTaskTitles = studyTasks
       .slice(0, 5)
       .map((task) => task.title);
+    const upcomingAcademicDeadlineTitles = openTasks
+      .filter((task) => task.scene === 'study')
+      .filter((task) => ACADEMIC_DEADLINE_KEYWORD.test(`${task.title} ${task.description ?? ''}`))
+      .slice()
+      .sort((left, right) => {
+        const leftDate = left.planDate ?? left.startDate ?? '9999-99-99';
+        const rightDate = right.planDate ?? right.startDate ?? '9999-99-99';
+        return leftDate.localeCompare(rightDate);
+      })
+      .slice(0, 4)
+      .map((task) => {
+        const taskDate = task.planDate ?? task.startDate;
+        return taskDate ? `${task.title}（${taskDate}）` : task.title;
+      });
     const pendingReminderItems = taskManagerMemoryReminder?.items ?? [];
     const overdueTaskTitles = overdueTasks.slice(0, 5).map((task) => task.title);
     const baseContextSummary = buildTaskManagerAIContextSummary({
@@ -828,6 +844,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
       visibleTaskCount: filteredTasks.length,
       openTaskCount: openTasks.length,
       overdueTaskCount,
+      studyTaskCount: studyTasks.length,
+      upcomingAcademicDeadlines: upcomingAcademicDeadlineTitles,
       highlightedTaskTitles,
     });
     const nextSuggestedInput = mode === 'overdue'
@@ -845,10 +863,13 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
           studyTaskTitles.length > 0
             ? `当前学习任务：\n${studyTaskTitles.map((item) => `- ${item}`).join('\n')}`
             : '当前视图里没有明确的学习任务，请帮我从现有任务里找出更适合学习推进的切口。',
+          upcomingAcademicDeadlineTitles.length > 0
+            ? `近期考试/作业提醒：\n${upcomingAcademicDeadlineTitles.map((item) => `- ${item}`).join('\n')}`
+            : '近期考试/作业提醒：暂无明确提醒，请按学习任务补齐可能的考试或作业节点。',
           highlightedTaskTitles.length > 0
             ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
             : null,
-          '请帮我把学习任务拆成更容易推进的下一步，并按先后顺序给出建议。',
+          '请给我三部分结果：1) 课程推进建议；2) 可导入候选区的复习拆解候选；3) 考试/作业提醒草稿（若日期不确定请追问）。',
         ].filter(Boolean).join('\n\n')
       : mode === 'pending-memory'
         ? [
@@ -889,6 +910,9 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
           studyTaskTitles.length > 0
             ? `学习推进重点：${studyTaskTitles.join(' / ')}`
             : '学习推进重点为空',
+          upcomingAcademicDeadlineTitles.length > 0
+            ? `考试/作业提醒：${upcomingAcademicDeadlineTitles.join(' / ')}`
+            : '考试/作业提醒：暂无明确提醒',
           '当前入口：学习推进',
         ].join('；')
       : mode === 'pending-memory'

@@ -280,6 +280,20 @@ const normalizeTaskScene = (
   return scene;
 };
 
+const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|实验|论文|课堂|导师|老师|quiz|exam|homework|assignment|course|lecture|review|notes|lab|paper|thesis|study/i;
+
+const inferTaskScene = (
+  candidate: Pick<AIAssistantTaskCandidate, 'title' | 'description' | 'scene'>,
+): TaskScene | undefined => {
+  const explicitScene = normalizeTaskScene(candidate.scene);
+  if (explicitScene) {
+    return explicitScene;
+  }
+
+  const academicText = `${candidate.title} ${candidate.description ?? ''}`;
+  return ACADEMIC_TASK_HINT_PATTERN.test(academicText) ? 'study' : undefined;
+};
+
 const hasTaskUpdatePatch = (
   candidate: AIAssistantTaskUpdateCandidate,
 ): boolean => Boolean(
@@ -311,16 +325,16 @@ export const createAIAssistantCommands = (
       const planDate = candidate.planDate
         ?? (candidate.isDailyPlan ? options.defaultPlanDate : undefined);
 
-      return taskCommands.saveTask(
-        {
-          id: createId(),
-          title: candidate.title,
-          description: candidate.description,
-          status: 'todo',
-          scene: normalizeTaskScene(candidate.scene),
-          planDate,
-          isDailyPlan: candidate.isDailyPlan,
-          estimatedTime: candidate.estimatedMinutes,
+        return taskCommands.saveTask(
+          {
+            id: createId(),
+            title: candidate.title,
+            description: candidate.description,
+            status: 'todo',
+            scene: inferTaskScene(candidate),
+            planDate,
+            isDailyPlan: candidate.isDailyPlan,
+            estimatedTime: candidate.estimatedMinutes,
           timeSpent: 0,
           createdAt: nowIso,
           updatedAt: nowIso,

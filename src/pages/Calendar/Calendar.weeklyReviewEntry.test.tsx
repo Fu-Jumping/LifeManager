@@ -198,7 +198,12 @@ describe('CalendarPage weekly review entry', () => {
       expect.objectContaining({
         source: 'calendar',
         currentPage: 'calendar',
-        contextSummary: '当前周：2026-03-16 至 2026-03-22；学期：未设置；本周课程 0 门；本周任务 0 项；本周周回顾尚未开始；本周任务重点为空；当前入口：本周整理',
+        contextSummary: expect.stringContaining('学业任务 0 项'),
+      }),
+    );
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contextSummary: expect.stringContaining('当前入口：本周整理'),
       }),
     );
   });
@@ -219,8 +224,18 @@ describe('CalendarPage weekly review entry', () => {
         source: 'calendar',
         currentPage: 'calendar',
         initialIntent: 'coach',
-        contextSummary: '当前周：2026-03-16 至 2026-03-22；学期：未设置；本周课程 0 门；本周任务 0 项；本周周回顾尚未开始；课程重点为空；当前入口：学业陪跑',
-        suggestedInput: '本周课程还没整理完整，请按现有周历信息帮我给出学习推进建议。\n\n请围绕这周课程、学习任务和周回顾线索，给我一个下周学习推进顺序，并补充需要提前准备的任务候选。',
+        contextSummary: expect.stringContaining('当前入口：学业陪跑'),
+        suggestedInput: expect.stringContaining('课程推进建议'),
+      }),
+    );
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        suggestedInput: expect.stringContaining('复习拆解候选'),
+      }),
+    );
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        suggestedInput: expect.stringContaining('考试/作业提醒草稿'),
       }),
     );
   });

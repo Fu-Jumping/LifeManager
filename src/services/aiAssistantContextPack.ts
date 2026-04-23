@@ -48,6 +48,305 @@ const parseSortableDate = (value?: string): number => {
   return Number(`${match[1]}${match[2]}${match[3]}`);
 };
 
+const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|实验|论文|课堂|导师|老师|quiz|exam|homework|assignment|course|lecture|review|notes|lab|paper|thesis|study/i;
+
+const normalizeText = (value?: string | null): string => value?.trim().toLowerCase() ?? '';
+
+const resolveTaskDate = (task: DBData['tasks'][number]): string =>
+  task.planDate
+  ?? task.startDate
+  ?? task.updatedAt.slice(0, 10);
+
+const isStudyTask = (task: DBData['tasks'][number]): boolean =>
+  task.scene === 'study'
+  || ACADEMIC_TASK_HINT_PATTERN.test(`${task.title} ${task.description ?? ''}`);
+
+const getSemesterWeekByDate = (
+  activeDate: string | undefined,
+  semester: DBData['semesters'][number] | undefined,
+): number => {
+  if (!activeDate || !semester) {
+    return 0;
+  }
+
+  const activeDateValue = Date.parse(`${activeDate}T00:00:00Z`);
+  const semesterDateValue = Date.parse(`${semester.startDate}T00:00:00Z`);
+  if (Number.isNaN(activeDateValue) || Number.isNaN(semesterDateValue)) {
+    return 0;
+  }
+
+  const diffDays = Math.floor((activeDateValue - semesterDateValue) / (24 * 60 * 60 * 1000));
+  if (diffDays < 0) {
+    return 0;
+  }
+
+  return Math.floor(diffDays / 7) + 1;
+};
+
+const getCurrentSemester = (
+  semesters: DBData['semesters'],
+  activeDate: string | undefined,
+): DBData['semesters'][number] | undefined => {
+  const activeSemesters = semesters.filter((semester) => !semester.deletedAt);
+  const matchingSemester = activeSemesters.find((semester) => {
+    const week = getSemesterWeekByDate(activeDate, semester);
+    return week >= 1 && week <= semester.totalWeeks;
+  });
+  if (matchingSemester) {
+    return matchingSemester;
+  }
+
+  return activeSemesters.find((semester) => semester.isCurrent) ?? activeSemesters[0];
+};
+
+const isCourseScheduleActiveInWeek = (
+  schedule: DBData['courses'][number]['schedule'][number],
+  currentWeekNumber: number,
+): boolean => {
+  if (currentWeekNumber <= 0) {
+    return true;
+  }
+
+  if (currentWeekNumber < schedule.startWeek || currentWeekNumber > schedule.endWeek) {
+    return false;
+  }
+
+  if (schedule.weekType === 'odd' && currentWeekNumber % 2 === 0) {
+    return false;
+  }
+
+  if (schedule.weekType === 'even' && currentWeekNumber % 2 !== 0) {
+    return false;
+  }
+
+  return true;
+};
+
+const formatWeekdayLabel = (dayOfWeek: number): string => {
+  switch (dayOfWeek) {
+    case 1:
+      return '周一';
+    case 2:
+      return '周二';
+    case 3:
+      return '周三';
+    case 4:
+      return '周四';
+    case 5:
+      return '周五';
+    case 6:
+      return '周六';
+    case 7:
+      return '周日';
+    default:
+      return `周${dayOfWeek}`;
+  }
+};
+
+const buildCourseScheduleDigest = (
+  course: DBData['courses'][number],
+  currentWeekNumber: number,
+): string => {
+  const relevantSchedules = course.schedule.filter((schedule) =>
+    isCourseScheduleActiveInWeek(schedule, currentWeekNumber));
+  const schedules = (relevantSchedules.length > 0 ? relevantSchedules : course.schedule)
+    .slice(0, 2)
+    .map((schedule) => [
+      formatWeekdayLabel(schedule.dayOfWeek),
+      `${schedule.startTime}-${schedule.endTime}`,
+      schedule.location ?? course.defaultLocation ?? '',
+    ].filter(Boolean).join(' '))
+    .join('；');
+
+  return schedules || '课表待补充';
+};
+
+const getCourseKeywords = (
+  course: DBData['courses'][number],
+): string[] => [
+  course.name,
+  course.teacher ?? '',
+].map((item) => normalizeText(item))
+  .filter((item) => item.length >= 2);
+
+const findRelatedStudyTasks = (
+  course: DBData['courses'][number],
+  tasks: DBData['tasks'],
+  activeCourseCount: number,
+): DBData['tasks'] => {
+  const studyTasks = tasks.filter((task) =>
+    !task.deletedAt
+    && task.status !== 'completed'
+    && isStudyTask(task));
+  const keywords = getCourseKeywords(course);
+  const matches = studyTasks.filter((task) => {
+    const haystack = normalizeText(`${task.title} ${task.description ?? ''}`);
+    return keywords.some((keyword) => haystack.includes(keyword));
+  });
+
+  if (matches.length > 0) {
+    return matches.slice(0, 3);
+  }
+
+  if (activeCourseCount === 1) {
+    return studyTasks.slice(0, 3);
+  }
+
+  return [];
+};
+
+const findCourseReviewHighlights = (
+  course: DBData['courses'][number],
+  reviews: DBData['weeklyReviews'],
+): string[] => {
+  const keywords = getCourseKeywords(course);
+
+  return reviews
+    .filter((review) => !review.deletedAt)
+    .map((review) => {
+      const reviewText = `${review.content}\n${review.nextWeekPlan}`;
+      const haystack = normalizeText(reviewText);
+      if (!keywords.some((keyword) => haystack.includes(keyword))) {
+        return '';
+      }
+
+      const preferredText = review.nextWeekPlan?.trim() || review.content.trim();
+      return preferredText.slice(0, 120);
+    })
+    .filter(Boolean)
+    .slice(0, 2);
+};
+
+const buildAcademicContextSupport = (
+  snapshot: DBData,
+  activeDate: string | undefined,
+): {
+  summaryLines: string[];
+  evidence: AIAssistantContextEvidence[];
+} => {
+  const currentSemester = getCurrentSemester(snapshot.semesters, activeDate);
+  const currentWeekNumber = getSemesterWeekByDate(activeDate, currentSemester);
+  const activeCourses = snapshot.courses
+    .filter((course) =>
+      !course.deletedAt
+      && (!currentSemester || course.semesterId === currentSemester.id));
+  const openStudyTasks = snapshot.tasks
+    .filter((task) =>
+      !task.deletedAt
+      && task.status !== 'completed'
+      && isStudyTask(task))
+    .slice()
+    .sort((left, right) => {
+      const dateDiff = parseSortableDate(resolveTaskDate(left)) - parseSortableDate(resolveTaskDate(right));
+      if (dateDiff !== 0) {
+        return dateDiff;
+      }
+
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+  const overdueStudyTasks = activeDate
+    ? openStudyTasks.filter((task) => resolveTaskDate(task) < activeDate)
+    : [];
+  const upcomingStudyTasks = activeDate
+    ? openStudyTasks.filter((task) => resolveTaskDate(task) >= activeDate)
+    : openStudyTasks;
+  const summaryLines: string[] = [];
+  const evidence: AIAssistantContextEvidence[] = [];
+  const academicOverview = [
+    currentSemester
+      ? `semester ${currentSemester.name}${currentWeekNumber > 0 ? ` week ${currentWeekNumber}` : ''}`
+      : 'semester unset',
+    `courses ${activeCourses.length}`,
+    `open study tasks ${openStudyTasks.length}`,
+    overdueStudyTasks.length > 0 ? `overdue ${overdueStudyTasks.length}` : 'overdue 0',
+  ].join(' | ');
+
+  summaryLines.push(`academic overview: ${academicOverview}`);
+  evidence.push({
+    id: 'system:academic-overview',
+    sourceType: 'systemSummary',
+    sourceId: 'academic-overview',
+    title: '学业概览',
+    summary: academicOverview,
+    ...(activeDate ? { date: activeDate } : {}),
+  });
+
+  const studyTaskFocusSummary = [
+    upcomingStudyTasks.length > 0
+      ? `近期任务 ${upcomingStudyTasks.slice(0, 3).map((task) => task.title).join(' / ')}`
+      : '',
+    overdueStudyTasks.length > 0
+      ? `逾期任务 ${overdueStudyTasks.slice(0, 2).map((task) => task.title).join(' / ')}`
+      : '',
+  ].filter(Boolean).join(' | ');
+  if (studyTaskFocusSummary) {
+    summaryLines.push(`study task focus: ${studyTaskFocusSummary}`);
+    evidence.push({
+      id: 'system:study-task-focus',
+      sourceType: 'systemSummary',
+      sourceId: 'study-task-focus',
+      title: '近期学习任务重点',
+      summary: studyTaskFocusSummary,
+      ...(activeDate ? { date: activeDate } : {}),
+      excerpt: upcomingStudyTasks.slice(0, 3).map((task) => task.title).join('；') || undefined,
+    });
+  }
+
+  activeCourses
+    .map((course) => {
+      const relatedTasks = findRelatedStudyTasks(course, snapshot.tasks, activeCourses.length);
+      const reviewHighlights = findCourseReviewHighlights(course, snapshot.weeklyReviews);
+      const scheduleDigest = buildCourseScheduleDigest(course, currentWeekNumber);
+      const courseFocus = [
+        `本周课表 ${scheduleDigest}`,
+        relatedTasks.length > 0
+          ? `关联任务 ${relatedTasks.map((task) => task.title).join(' / ')}`
+          : '',
+        reviewHighlights.length > 0
+          ? `周回顾 ${reviewHighlights.join(' / ')}`
+          : '',
+      ].filter(Boolean).join(' | ');
+
+      return {
+        course,
+        courseFocus,
+        relatedTaskCount: relatedTasks.length,
+        reviewCount: reviewHighlights.length,
+      };
+    })
+    .sort((left, right) => {
+      const relevanceDiff =
+        (right.relatedTaskCount * 2 + right.reviewCount)
+        - (left.relatedTaskCount * 2 + left.reviewCount);
+      if (relevanceDiff !== 0) {
+        return relevanceDiff;
+      }
+
+      return right.course.updatedAt.localeCompare(left.course.updatedAt);
+    })
+    .slice(0, 3)
+    .forEach(({ course, courseFocus }) => {
+      if (!courseFocus) {
+        return;
+      }
+
+      summaryLines.push(`course focus: ${course.name} -> ${courseFocus}`);
+      evidence.push({
+        id: `system:course-focus:${course.id}`,
+        sourceType: 'systemSummary',
+        sourceId: `course-focus:${course.id}`,
+        title: `${course.name} 推进线索`,
+        summary: courseFocus,
+        date: course.updatedAt.slice(0, 10),
+      });
+    });
+
+  return {
+    summaryLines,
+    evidence,
+  };
+};
+
 const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
   switch (evidence.sourceType) {
     case 'memory':
@@ -60,12 +359,12 @@ const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
       return 50;
     case 'journal':
       return 40;
+    case 'systemSummary':
+      return 20;
     case 'sleepRecord':
     case 'dietRecord':
     case 'waterRecord':
       return 30;
-    case 'systemSummary':
-      return 20;
     default:
       return 10;
   }
@@ -278,7 +577,14 @@ export const buildAIAssistantContextPack = (
   snapshot.tasks
     .filter((task) => !task.deletedAt)
     .slice()
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .sort((left, right) => {
+      const studyDiff = Number(isStudyTask(right)) - Number(isStudyTask(left));
+      if (studyDiff !== 0) {
+        return studyDiff;
+      }
+
+      return right.updatedAt.localeCompare(left.updatedAt);
+    })
     .slice(0, 12)
     .forEach((task) => {
       evidence.push({
@@ -377,6 +683,9 @@ export const buildAIAssistantContextPack = (
       });
     });
 
+  const academicSupport = buildAcademicContextSupport(snapshot, options.activeDate);
+  evidence.push(...academicSupport.evidence);
+
   snapshot.sleepRecords
     .filter((record) => !record.deletedAt)
     .slice()
@@ -432,6 +741,7 @@ export const buildAIAssistantContextPack = (
     activeMemories.length > 0
       ? `active memories: ${activeMemories.map((item) => item.title).join('; ')}`
       : 'active memories: none',
+    ...academicSupport.summaryLines,
     `recent evidence count: ${evidence.length}`,
   ].filter(Boolean);
 

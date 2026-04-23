@@ -42,6 +42,12 @@ interface CalendarPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
 }
 
+const ACADEMIC_DEADLINE_KEYWORD = /(考试|测验|作业|实验|论文|quiz|exam|deadline|ddl)/i;
+const buildAcademicDeadlineLabel = (task: Task): string => {
+    const taskDate = task.planDate ?? task.startDate;
+    return taskDate ? `${task.title}（${taskDate}）` : task.title;
+};
+
 const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
   const calendarSourceUi = getAIAssistantEntrySourceUi('calendar');
   const [loading, setLoading] = useState(true);
@@ -200,6 +206,23 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
         })
         .slice(0, 5)
         .map((task) => task.title);
+    const currentWeekStudyTasks = data.tasks
+        .filter((task) => {
+            if (task.deletedAt || task.scene !== 'study') {
+                return false;
+            }
+
+            const taskDate = task.planDate ?? task.startDate;
+            return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
+        })
+        .slice(0, 8);
+    const currentWeekStudyTaskTitles = currentWeekStudyTasks
+        .slice(0, 5)
+        .map((task) => task.title);
+    const currentWeekAcademicDeadlineTitles = currentWeekStudyTasks
+        .filter((task) => ACADEMIC_DEADLINE_KEYWORD.test(`${task.title} ${task.description ?? ''}`))
+        .slice(0, 4)
+        .map((task) => buildAcademicDeadlineLabel(task));
     const calendarBaseContextSummary = buildCalendarAIContextSummary({
         weekStart: startOfWeekStr,
         weekEnd: endOfWeekStr,
@@ -207,6 +230,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
         currentWeekNumber: currentWeekNum,
         weeklyCourseCount: currentWeekCourseCount,
         weeklyTaskCount: currentWeekTaskCount,
+        studyTaskCount: currentWeekStudyTasks.length,
+        upcomingAcademicDeadlines: currentWeekAcademicDeadlineTitles,
         hasWeeklyReview,
     });
     const calendarMemoryReminder = buildPendingMemoryReminder(
@@ -227,10 +252,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                 currentWeekCourseNames.length > 0
                     ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
                     : '本周课程还没整理完整，请按现有周历信息帮我给出学习推进建议。',
-                currentWeekTaskTitles.length > 0
-                    ? `本周相关任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
+                currentWeekStudyTaskTitles.length > 0
+                    ? `本周学习任务：\n${currentWeekStudyTaskTitles.map((item) => `- ${item}`).join('\n')}`
                     : null,
-                '请围绕这周课程、学习任务和周回顾线索，给我一个下周学习推进顺序，并补充需要提前准备的任务候选。',
+                currentWeekAcademicDeadlineTitles.length > 0
+                    ? `近期考试/作业提醒：\n${currentWeekAcademicDeadlineTitles.map((item) => `- ${item}`).join('\n')}`
+                    : '近期考试/作业提醒：暂无明确提醒，请按课程进度补齐可能的考试或作业节点。',
+                '请基于以上信息给出三部分结果：1) 课程推进建议；2) 可导入任务区的复习拆解候选；3) 考试/作业提醒草稿（若日期不确定请明确追问）。',
             ].filter(Boolean).join('\n\n')
             : mode === 'pending-memory'
                 ? [
@@ -265,9 +293,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
         const contextSummary = mode === 'coach'
             ? [
                 calendarBaseContextSummary,
-                currentWeekCourseNames.length > 0
-                    ? `课程重点：${currentWeekCourseNames.join(' / ')}`
-                    : '课程重点为空',
+                currentWeekStudyTaskTitles.length > 0
+                    ? `学业任务重点：${currentWeekStudyTaskTitles.join(' / ')}`
+                    : '学业任务重点为空',
+                currentWeekAcademicDeadlineTitles.length > 0
+                    ? `考试/作业提醒：${currentWeekAcademicDeadlineTitles.join(' / ')}`
+                    : '考试/作业提醒：暂无明确提醒',
                 '当前入口：学业陪跑',
             ].join('；')
             : mode === 'pending-memory'
