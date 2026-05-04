@@ -330,6 +330,338 @@ describe('ai assistant commands', () => {
     }, '2026-04-17T12:00:00.000Z');
   });
 
+  it('confirms a focus candidate through the existing focus command boundary', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await commands.confirmFocusCandidate(
+      {
+        date: '2026-04-17',
+        startTime: '14:00',
+        endTime: '14:45',
+        duration: 45,
+        tag: '高数复习',
+        content: '补记下午的专注时段',
+        selectedTaskId: 'task-1',
+        selectedHabitId: 'habit-1',
+        isConcurrent: true,
+      },
+      {
+        defaultDate: '2026-04-17',
+      },
+    );
+
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-04-17',
+      startTime: '14:00',
+      endTime: '14:45',
+      duration: 45,
+      tag: '高数复习',
+      content: '补记下午的专注时段',
+      taskId: 'task-1',
+      habitId: 'habit-1',
+      isConcurrent: true,
+    }));
+  });
+
+  it('confirms a habit record candidate through the existing habit command boundary', async () => {
+    const upsertHabitRecord = vi.fn(async (input) => ({
+      record: {
+        id: 'habit-record-1',
+        ...input,
+        completed: true,
+      },
+      records: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit: vi.fn(),
+        archiveHabit: vi.fn(),
+      },
+    });
+
+    await commands.confirmHabitRecordCandidate(
+      {
+        habitTargetHint: '睡前复盘',
+        selectedHabitId: 'habit-1',
+        value: 1,
+        note: '已完成',
+      },
+      {
+        defaultDate: '2026-04-17',
+        nowIso: '2026-04-17T12:00:00.000Z',
+      },
+    );
+
+    expect(upsertHabitRecord).toHaveBeenCalledWith({
+      habitId: 'habit-1',
+      date: '2026-04-17',
+      value: 1,
+      note: '已完成',
+    }, '2026-04-17T12:00:00.000Z');
+  });
+
+  it('rejects a habit record candidate when the value is missing', async () => {
+    const upsertHabitRecord = vi.fn(async (input) => ({
+      record: {
+        id: 'habit-record-1',
+        ...input,
+        completed: true,
+      },
+      records: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit: vi.fn(),
+        archiveHabit: vi.fn(),
+      },
+    });
+
+    await expect(
+      commands.confirmHabitRecordCandidate(
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-1',
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('习惯记录候选缺少明确数值');
+
+    expect(upsertHabitRecord).not.toHaveBeenCalled();
+  });
+
+  it('creates a habit candidate and writes the optional initial record through the habit commands', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const upsertHabitRecord = vi.fn(async (input) => ({
+      record: {
+        id: 'habit-record-2',
+        ...input,
+        completed: true,
+      },
+      records: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-1',
+    });
+
+    await commands.confirmHabitCandidate(
+      {
+        title: '晚间拉伸',
+        type: 'time',
+        goal: 15,
+        unit: '分钟',
+        frequency: {
+          type: 'daily',
+        },
+        timeOfDay: 'evening',
+        initialRecord: {
+          value: 15,
+          note: '首次补记',
+        },
+      },
+      {
+        defaultDate: '2026-04-17',
+        nowIso: '2026-04-17T12:00:00.000Z',
+      },
+    );
+
+    expect(saveHabit).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'habit-ai-1',
+      title: '晚间拉伸',
+      type: 'time',
+      goal: 15,
+      unit: '分钟',
+      frequency: {
+        type: 'daily',
+      },
+      timeOfDay: 'evening',
+      archived: false,
+    }), '2026-04-17T12:00:00.000Z');
+    expect(upsertHabitRecord).toHaveBeenCalledWith({
+      habitId: 'habit-ai-1',
+      date: '2026-04-17',
+      value: 15,
+      note: '首次补记',
+    }, '2026-04-17T12:00:00.000Z');
+  });
+
+  it('rejects an incomplete initial habit record before writing the habit', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const upsertHabitRecord = vi.fn(async (input) => ({
+      record: {
+        id: 'habit-record-2',
+        ...input,
+        completed: true,
+      },
+      records: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-1',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+          initialRecord: {
+            note: '首次补记',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('习惯初始记录缺少明确数值');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+    expect(upsertHabitRecord).not.toHaveBeenCalled();
+  });
+
+  it('rejects a weekly habit candidate when frequency has no valid repeat days', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-weekly-invalid',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: 'Weekly habit',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'weekly',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('Weekly habit is missing valid repeat days');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a monthly habit candidate when frequency has no valid repeat days', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-monthly-invalid',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: 'Monthly habit',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'monthly',
+            days: [32],
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('Monthly habit is missing valid repeat days');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a custom habit candidate when frequency has no valid interval', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-custom-invalid',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: 'Custom habit',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'custom',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('Custom habit is missing a valid interval');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
   it('confirms a sleep candidate through the existing wellness command boundary', async () => {
     const saveSleepRecord = vi.fn(async (record) => ({
       record,

@@ -1,6 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
 import type {
   AIAssistantDietCandidate,
+  AIAssistantFocusCandidate,
+  AIAssistantHabitCandidate,
+  AIAssistantHabitRecordCandidate,
   AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
   AIAssistantTaskUpdateCandidate,
@@ -27,6 +30,16 @@ import {
   type SaveWeeklyReviewResult,
   type WeeklyReviewCommands,
 } from './weeklyReviews';
+import {
+  createFocusCommands,
+  type FocusCommands,
+} from './focus';
+import {
+  createHabitCommands,
+  type HabitCommands,
+  type SaveHabitResult,
+  type UpsertHabitRecordResult,
+} from './habits';
 import {
   createWellnessCommands,
   type AddWaterIntakeResult,
@@ -71,10 +84,44 @@ export interface ConfirmDietCandidateOptions {
   defaultMealType?: MealType;
 }
 
+export interface ConfirmFocusCandidateOptions {
+  defaultDate: string;
+  nowIso?: string;
+}
+
 export interface ConfirmWaterCandidateOptions {
   defaultDate: string;
   defaultGoal?: number;
   nowIso?: string;
+}
+
+export interface ConfirmFocusCandidateResult {
+  focusLog: {
+    date: string;
+    startTime: string;
+    endTime: string;
+    duration: number;
+    tag: string;
+    content?: string;
+    taskId?: string;
+    habitId?: string;
+    isConcurrent?: boolean;
+  };
+}
+
+export interface ConfirmHabitRecordCandidateOptions {
+  defaultDate: string;
+  nowIso?: string;
+}
+
+export interface ConfirmHabitCandidateOptions {
+  defaultDate: string;
+  nowIso?: string;
+}
+
+export interface ConfirmHabitCandidateResult {
+  habitResult: SaveHabitResult;
+  habitRecordResult?: UpsertHabitRecordResult;
 }
 
 export interface ConfirmWaterCandidateResult {
@@ -112,10 +159,22 @@ export interface AIAssistantCommands {
     input: ConfirmWeeklyReviewDraftInput,
     nowIso?: string,
   ) => Promise<SaveWeeklyReviewResult>;
+  confirmFocusCandidate: (
+    candidate: AIAssistantFocusCandidate,
+    options: ConfirmFocusCandidateOptions,
+  ) => Promise<ConfirmFocusCandidateResult>;
   confirmSleepCandidate: (
     candidate: AIAssistantSleepCandidate,
     options: ConfirmSleepCandidateOptions,
   ) => Promise<SaveSleepRecordResult>;
+  confirmHabitRecordCandidate: (
+    candidate: AIAssistantHabitRecordCandidate,
+    options: ConfirmHabitRecordCandidateOptions,
+  ) => Promise<UpsertHabitRecordResult>;
+  confirmHabitCandidate: (
+    candidate: AIAssistantHabitCandidate,
+    options: ConfirmHabitCandidateOptions,
+  ) => Promise<ConfirmHabitCandidateResult>;
   confirmDietCandidate: (
     candidate: AIAssistantDietCandidate,
     options: ConfirmDietCandidateOptions,
@@ -130,6 +189,8 @@ interface AIAssistantCommandDeps {
   taskCommands?: TaskCommands;
   journalCommands?: JournalCommands;
   weeklyReviewCommands?: WeeklyReviewCommands;
+  focusCommands?: FocusCommands;
+  habitCommands?: HabitCommands;
   wellnessCommands?: WellnessCommands;
   wellnessRepo?: WellnessRepository;
   journalRepo?: JournalRepository;
@@ -209,6 +270,35 @@ const resolveDurationMinutes = (bedTime: string, wakeTime: string): number => {
   const wakeTotal = wakeHour * 60 + wakeMinute;
   const rawDiff = wakeTotal - bedTotal;
   return rawDiff >= 0 ? rawDiff : rawDiff + 24 * 60;
+};
+
+const buildFocusLogFromCandidate = (
+  candidate: AIAssistantFocusCandidate,
+  defaultDate: string,
+): ConfirmFocusCandidateResult['focusLog'] => {
+  if (!hasExplicitTime(candidate.startTime) || !hasExplicitTime(candidate.endTime)) {
+    throw new Error('专注候选缺少明确时间');
+  }
+
+  if (typeof candidate.duration !== 'number' || !Number.isFinite(candidate.duration) || candidate.duration <= 0) {
+    throw new Error('专注候选缺少明确时长');
+  }
+
+  return {
+    date: candidate.date ?? defaultDate,
+    startTime: normalizeTime(candidate.startTime, '00:00'),
+    endTime: normalizeTime(candidate.endTime, '00:00'),
+    duration: candidate.duration,
+    tag:
+      candidate.tag?.trim()
+      || candidate.taskTargetHint?.trim()
+      || candidate.habitTargetHint?.trim()
+      || 'focus',
+    content: candidate.content?.trim() || undefined,
+    taskId: candidate.selectedTaskId?.trim() || undefined,
+    habitId: candidate.selectedHabitId?.trim() || undefined,
+    isConcurrent: candidate.isConcurrent,
+  };
 };
 
 const resolveFallbackMealTime = (mealType: MealType, nowIso: string): string => {
@@ -304,12 +394,53 @@ const hasTaskUpdatePatch = (
   || candidate.scene,
 );
 
+const requireCandidateHabitValue = (value: number | undefined, errorMessage: string): number => {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+
+  throw new Error(errorMessage);
+};
+
+const assertHabitFrequencyIsComplete = (candidate: AIAssistantHabitCandidate): void => {
+  const { frequency } = candidate;
+
+  const hasValidWeekdays = Array.isArray(frequency.days)
+    && frequency.days.length > 0
+    && frequency.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  const hasValidMonthdays = Array.isArray(frequency.days)
+    && frequency.days.length > 0
+    && frequency.days.every((day) => Number.isInteger(day) && day >= 1 && day <= 31);
+
+  if (frequency.type === 'weekly') {
+    if (!hasValidWeekdays) {
+      throw new Error('Weekly habit is missing valid repeat days');
+    }
+    return;
+  }
+
+  if (frequency.type === 'monthly') {
+    if (!hasValidMonthdays) {
+      throw new Error('Monthly habit is missing valid repeat days');
+    }
+    return;
+  }
+
+  if (frequency.type === 'custom') {
+    if (!Number.isInteger(frequency.interval) || frequency.interval <= 0) {
+      throw new Error('Custom habit is missing a valid interval');
+    }
+  }
+};
+
 export const createAIAssistantCommands = (
   deps: AIAssistantCommandDeps = {},
 ): AIAssistantCommands => {
   const taskCommands = deps.taskCommands ?? createTaskCommands();
   const journalCommands = deps.journalCommands ?? createJournalCommands();
   const weeklyReviewCommands = deps.weeklyReviewCommands ?? createWeeklyReviewCommands();
+  const focusCommands = deps.focusCommands ?? createFocusCommands();
+  const habitCommands = deps.habitCommands ?? createHabitCommands();
   const wellnessCommands = deps.wellnessCommands ?? createWellnessCommands();
   const wellnessRepo = deps.wellnessRepo ?? wellnessRepository;
   const journalRepo = deps.journalRepo ?? journalRepository;
@@ -431,6 +562,14 @@ export const createAIAssistantCommands = (
         nowIso,
       );
     },
+    confirmFocusCandidate: async (
+      candidate,
+      options,
+    ) => {
+      const focusLog = buildFocusLogFromCandidate(candidate, options.defaultDate);
+      await focusCommands.addFocusSession(focusLog);
+      return { focusLog };
+    },
     confirmSleepCandidate: async (
       candidate,
       options,
@@ -460,6 +599,77 @@ export const createAIAssistantCommands = (
         },
         nowIso,
       );
+    },
+    confirmHabitRecordCandidate: async (
+      candidate,
+      options,
+    ) => {
+      const habitId = candidate.selectedHabitId?.trim();
+      if (!habitId) {
+        throw new Error('请选择要写入的习惯');
+      }
+
+      const value = requireCandidateHabitValue(candidate.value, '习惯记录候选缺少明确数值');
+      const nowIso = options.nowIso ?? new Date().toISOString();
+      return habitCommands.upsertHabitRecord(
+        {
+          habitId,
+          date: candidate.date ?? options.defaultDate,
+          value,
+          note: candidate.note?.trim() || undefined,
+        },
+        nowIso,
+      );
+    },
+    confirmHabitCandidate: async (
+      candidate,
+      options,
+    ) => {
+      const nowIso = options.nowIso ?? new Date().toISOString();
+      assertHabitFrequencyIsComplete(candidate);
+      let initialValue: number | undefined;
+      if (candidate.initialRecord) {
+        initialValue = requireCandidateHabitValue(
+          candidate.initialRecord.value,
+          '习惯初始记录缺少明确数值',
+        );
+      }
+
+      const habitId = createId();
+      const habitResult = await habitCommands.saveHabit(
+        {
+          id: habitId,
+          title: candidate.title.trim(),
+          type: candidate.type,
+          goal: candidate.goal,
+          unit: candidate.unit.trim(),
+          frequency: candidate.frequency,
+          timeOfDay: candidate.timeOfDay,
+          archived: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        },
+        nowIso,
+      );
+
+      let habitRecordResult: UpsertHabitRecordResult | undefined;
+      if (candidate.initialRecord) {
+        habitRecordResult = await habitCommands.upsertHabitRecord(
+          {
+            habitId,
+            date: candidate.initialRecord.date ?? options.defaultDate,
+            value: initialValue!,
+            note: candidate.initialRecord.note?.trim() || undefined,
+          },
+          nowIso,
+        );
+      }
+
+      return {
+        habitResult,
+        habitRecordResult,
+      };
     },
     confirmDietCandidate: async (
       candidate,
@@ -554,6 +764,9 @@ export const confirmTaskUpdateCandidate = defaultAIAssistantCommands.confirmTask
 export const appendDailySummaryDraft = defaultAIAssistantCommands.appendDailySummaryDraft;
 export const appendTomorrowPlanDraft = defaultAIAssistantCommands.appendTomorrowPlanDraft;
 export const confirmWeeklyReviewDraft = defaultAIAssistantCommands.confirmWeeklyReviewDraft;
+export const confirmFocusCandidate = defaultAIAssistantCommands.confirmFocusCandidate;
 export const confirmSleepCandidate = defaultAIAssistantCommands.confirmSleepCandidate;
+export const confirmHabitRecordCandidate = defaultAIAssistantCommands.confirmHabitRecordCandidate;
+export const confirmHabitCandidate = defaultAIAssistantCommands.confirmHabitCandidate;
 export const confirmDietCandidate = defaultAIAssistantCommands.confirmDietCandidate;
 export const confirmWaterCandidate = defaultAIAssistantCommands.confirmWaterCandidate;

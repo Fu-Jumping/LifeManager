@@ -25,13 +25,17 @@ const createRegistry = (adapterOverrides: Partial<{
             isDailyPlan: false,
           },
         ],
+        taskUpdates: [],
         dailySummaryDraft: {
           appendText: '今天把统计页导出问题处理掉了。',
         },
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -96,11 +100,15 @@ describe('parseAIInput', () => {
         clarifications: [],
         clarificationQuestions: [],
         tasks: [],
+        taskUpdates: [],
         dailySummaryDraft: null,
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -140,7 +148,10 @@ describe('parseAIInput', () => {
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -184,6 +195,262 @@ describe('parseAIInput', () => {
     }));
   });
 
+  it('asks the model to support mixed outputs plus focus and habit candidates in one pass', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        tomorrowPlanDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: parseInputMock,
+      }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('focusCandidates'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('habitRecordCandidates'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('habitCandidates'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('一段输入同时产出'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('优先生成 dailySummaryDraft'),
+    }));
+  });
+
+  it('normalizes focus and habit candidates returned by the provider adapter', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: {
+              appendText: '今天推进一般，但还是有进展。',
+            },
+            tomorrowPlanDraft: {
+              appendText: '明天先补高数。',
+            },
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [
+              {
+                date: '2026-04-17',
+                startTime: '14:00',
+                endTime: '14:45',
+                duration: 45,
+                tag: '高数复习',
+                taskTargetHint: '高数',
+                selectedTaskId: 'task-1',
+              },
+            ],
+            dietCandidates: [],
+            habitRecordCandidates: [
+              {
+                habitTargetHint: '睡前复盘',
+                selectedHabitId: 'habit-1',
+                value: 1,
+                note: '已完成',
+              },
+            ],
+            habitCandidates: [
+              {
+                title: '晚间拉伸',
+                type: 'time',
+                goal: 15,
+                unit: '分钟',
+                frequency: {
+                  type: 'daily',
+                },
+                timeOfDay: 'evening',
+                initialRecord: {
+                  date: '2026-04-17',
+                  value: 15,
+                },
+              },
+            ],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed).toMatchObject({
+      dailySummaryDraft: {
+        appendText: '今天推进一般，但还是有进展。',
+      },
+      tomorrowPlanDraft: {
+        appendText: '明天先补高数。',
+      },
+      focusCandidates: [
+        {
+          date: '2026-04-17',
+          startTime: '14:00',
+          endTime: '14:45',
+          duration: 45,
+          tag: '高数复习',
+          taskTargetHint: '高数',
+          selectedTaskId: 'task-1',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-1',
+          value: 1,
+          note: '已完成',
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+        },
+      ],
+    });
+  });
+
+  it('keeps tasks, daily summary, tomorrow plan, and focus/habit candidates together from one payload', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [
+              {
+                title: '联系导师确认周会时间',
+                scene: 'study',
+                isDailyPlan: true,
+              },
+            ],
+            taskUpdates: [],
+            dailySummaryDraft: {
+              appendText: '今天已经把导师沟通和统计页问题一起收口。',
+            },
+            tomorrowPlanDraft: {
+              appendText: '明天先补高数，再整理周会纪要。',
+            },
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [
+              {
+                date: '2026-04-17',
+                startTime: '19:00',
+                endTime: '19:45',
+                duration: 45,
+                tag: '高数复习',
+              },
+            ],
+            dietCandidates: [],
+            habitRecordCandidates: [
+              {
+                habitTargetHint: '睡前复盘',
+                selectedHabitId: 'habit-1',
+                value: 1,
+              },
+            ],
+            habitCandidates: [
+              {
+                title: '晚间拉伸',
+                type: 'time',
+                goal: 15,
+                unit: '分钟',
+                frequency: {
+                  type: 'daily',
+                },
+              },
+            ],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed).toMatchObject({
+      tasks: [
+        {
+          title: '联系导师确认周会时间',
+          scene: 'study',
+          isDailyPlan: true,
+        },
+      ],
+      dailySummaryDraft: {
+        appendText: '今天已经把导师沟通和统计页问题一起收口。',
+      },
+      tomorrowPlanDraft: {
+        appendText: '明天先补高数，再整理周会纪要。',
+      },
+      focusCandidates: [
+        {
+          date: '2026-04-17',
+          startTime: '19:00',
+          endTime: '19:45',
+          duration: 45,
+          tag: '高数复习',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-1',
+          value: 1,
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+        },
+      ],
+    });
+  });
+
   it('asks the model to prefer structured clarification questions when ambiguity can be represented as options', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,
@@ -197,7 +464,10 @@ describe('parseAIInput', () => {
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -261,7 +531,10 @@ describe('parseAIInput', () => {
             tomorrowPlanDraft: null,
             weeklyReviewDraft: null,
             sleepCandidate: null,
+            focusCandidates: [],
             dietCandidates: [],
+            habitRecordCandidates: [],
+            habitCandidates: [],
             waterCandidate: null,
             memoryDrafts: [],
             unclassifiedText: '',
@@ -330,12 +603,16 @@ describe('parseAIInput', () => {
     expect(result.parsed).toMatchObject({
       clarifications: [],
       clarificationQuestions: [],
-      tasks: [],
-      dailySummaryDraft: null,
-      tomorrowPlanDraft: null,
-      weeklyReviewDraft: null,
-      sleepCandidate: null,
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: null,
+            tomorrowPlanDraft: null,
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [],
       dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
       waterCandidate: null,
       memoryDrafts: [],
       unclassifiedText: '',
@@ -359,11 +636,15 @@ describe('parseAIInput', () => {
               clarifications: [],
               clarificationQuestions: [],
               tasks: [],
+              taskUpdates: [],
               dailySummaryDraft: null,
               tomorrowPlanDraft: null,
               weeklyReviewDraft: null,
               sleepCandidate: null,
+              focusCandidates: [],
               dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
               waterCandidate: null,
               memoryDrafts: [],
               unclassifiedText: '回退解析',

@@ -7,6 +7,9 @@ import type {
   AIMemoryDraft,
   AIMemoryEvidenceRef,
   AIAssistantDietCandidate,
+  AIAssistantFocusCandidate,
+  AIAssistantHabitCandidate,
+  AIAssistantHabitRecordCandidate,
   AIAssistantParsePayload,
   AIAssistantTaskScene,
   AIAssistantSleepCandidate,
@@ -33,7 +36,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
     'tomorrowPlanDraft',
     'weeklyReviewDraft',
     'sleepCandidate',
+    'focusCandidates',
     'dietCandidates',
+    'habitRecordCandidates',
+    'habitCandidates',
     'waterCandidate',
     'memoryDrafts',
     'unclassifiedText',
@@ -85,7 +91,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           estimatedMinutes: { type: 'number' },
           scene: {
             type: 'string',
-            enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance'],
+            enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
           },
           isDailyPlan: { type: 'boolean' },
         },
@@ -105,7 +111,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           estimatedMinutes: { type: 'number' },
           scene: {
             type: 'string',
-            enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance'],
+            enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
           },
         },
       },
@@ -164,6 +170,26 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
         { type: 'null' },
       ],
     },
+    focusCandidates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          date: { type: 'string' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          duration: { type: 'number' },
+          tag: { type: 'string' },
+          content: { type: 'string' },
+          taskTargetHint: { type: 'string' },
+          selectedTaskId: { type: 'string' },
+          habitTargetHint: { type: 'string' },
+          selectedHabitId: { type: 'string' },
+          isConcurrent: { type: 'boolean' },
+        },
+      },
+    },
     dietCandidates: {
       type: 'array',
       items: {
@@ -178,6 +204,72 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             enum: ['breakfast', 'lunch', 'dinner', 'snack'],
           },
           itemsText: { type: 'string' },
+        },
+      },
+    },
+    habitRecordCandidates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['habitTargetHint'],
+        properties: {
+          habitTargetHint: { type: 'string' },
+          selectedHabitId: { type: 'string' },
+          date: { type: 'string' },
+          value: { type: 'number' },
+          note: { type: 'string' },
+        },
+      },
+    },
+    habitCandidates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'type', 'goal', 'unit', 'frequency'],
+        properties: {
+          title: { type: 'string' },
+          type: {
+            type: 'string',
+            enum: ['boolean', 'count', 'time'],
+          },
+          goal: { type: 'number' },
+          unit: { type: 'string' },
+          frequency: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['type'],
+            properties: {
+              type: {
+                type: 'string',
+                enum: ['daily', 'weekly', 'monthly', 'custom'],
+              },
+              days: {
+                type: 'array',
+                items: { type: 'number' },
+              },
+              interval: { type: 'number' },
+            },
+          },
+          timeOfDay: {
+            type: 'string',
+            enum: ['morning', 'afternoon', 'evening', 'any'],
+          },
+          initialRecord: {
+            anyOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  date: { type: 'string' },
+                  value: { type: 'number' },
+                  note: { type: 'string' },
+                },
+              },
+              { type: 'null' },
+            ],
+          },
         },
       },
     },
@@ -326,6 +418,15 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
   return normalized;
 };
 
+const normalizeNonNegativeNumber = (value: unknown): number | undefined => {
+  const normalized = normalizeNumber(value);
+  if (normalized === undefined || normalized < 0) {
+    return undefined;
+  }
+
+  return normalized;
+};
+
 const normalizeBoolean = (value: unknown): boolean => value === true;
 
 const normalizeStringArray = (value: unknown): string[] => {
@@ -431,6 +532,34 @@ const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType']
   return undefined;
 };
 
+const normalizeHabitType = (value: unknown): AIAssistantHabitCandidate['type'] | undefined => {
+  if (value === 'boolean' || value === 'count' || value === 'time') {
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeHabitFrequencyType = (
+  value: unknown,
+): AIAssistantHabitCandidate['frequency']['type'] | undefined => {
+  if (value === 'daily' || value === 'weekly' || value === 'monthly' || value === 'custom') {
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeHabitTimeOfDay = (
+  value: unknown,
+): AIAssistantHabitCandidate['timeOfDay'] | undefined => {
+  if (value === 'morning' || value === 'afternoon' || value === 'evening' || value === 'any') {
+    return value;
+  }
+
+  return undefined;
+};
+
 const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
@@ -441,12 +570,17 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
     return null;
   }
 
+  const description = normalizeOptionalString(value.description);
+  const planDate = normalizeOptionalString(value.planDate);
+  const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
+  const scene = normalizeTaskScene(value.scene);
+
   return {
     title,
-    description: normalizeOptionalString(value.description),
-    planDate: normalizeOptionalString(value.planDate),
-    estimatedMinutes: normalizePositiveNumber(value.estimatedMinutes),
-    scene: normalizeTaskScene(value.scene),
+    description,
+    planDate,
+    estimatedMinutes,
+    scene,
     isDailyPlan: normalizeBoolean(value.isDailyPlan),
   };
 };
@@ -543,6 +677,54 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
   };
 };
 
+const normalizeFocusCandidate = (value: unknown): AIAssistantFocusCandidate | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const date = normalizeOptionalString(value.date);
+  const startTime = normalizeOptionalString(value.startTime);
+  const endTime = normalizeOptionalString(value.endTime);
+  const duration = normalizePositiveNumber(value.duration);
+  const tag = normalizeOptionalString(value.tag);
+  const content = normalizeOptionalString(value.content);
+  const taskTargetHint = normalizeOptionalString(value.taskTargetHint);
+  const selectedTaskId = normalizeOptionalString(value.selectedTaskId);
+  const habitTargetHint = normalizeOptionalString(value.habitTargetHint);
+  const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
+  const isConcurrent = value.isConcurrent === true ? true : undefined;
+
+  if (
+    !date
+    && !startTime
+    && !endTime
+    && duration === undefined
+    && !tag
+    && !content
+    && !taskTargetHint
+    && !selectedTaskId
+    && !habitTargetHint
+    && !selectedHabitId
+    && isConcurrent === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    ...(date ? { date } : {}),
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(duration !== undefined ? { duration } : {}),
+    ...(tag ? { tag } : {}),
+    ...(content ? { content } : {}),
+    ...(taskTargetHint ? { taskTargetHint } : {}),
+    ...(selectedTaskId ? { selectedTaskId } : {}),
+    ...(habitTargetHint ? { habitTargetHint } : {}),
+    ...(selectedHabitId ? { selectedHabitId } : {}),
+    ...(isConcurrent !== undefined ? { isConcurrent } : {}),
+  };
+};
+
 const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
@@ -553,11 +735,108 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
     return null;
   }
 
+  const date = normalizeOptionalString(value.date);
+  const time = normalizeOptionalString(value.time);
+  const mealType = normalizeMealType(value.mealType);
+
   return {
+    date,
+    time,
+    mealType,
     itemsText,
-    date: normalizeOptionalString(value.date),
-    time: normalizeOptionalString(value.time),
-    mealType: normalizeMealType(value.mealType),
+  };
+};
+
+const normalizeHabitRecordCandidate = (value: unknown): AIAssistantHabitRecordCandidate | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const habitTargetHint = normalizeOptionalString(value.habitTargetHint);
+  if (!habitTargetHint) {
+    return null;
+  }
+
+  const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
+  const date = normalizeOptionalString(value.date);
+  const numericValue = normalizeNonNegativeNumber(value.value);
+  const note = normalizeOptionalString(value.note);
+
+  return {
+    habitTargetHint,
+    ...(selectedHabitId ? { selectedHabitId } : {}),
+    ...(date ? { date } : {}),
+    ...(numericValue !== undefined ? { value: numericValue } : {}),
+    ...(note ? { note } : {}),
+  };
+};
+
+const normalizeHabitInitialRecord = (
+  value: unknown,
+): NonNullable<AIAssistantHabitCandidate['initialRecord']> | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const date = normalizeOptionalString(value.date);
+  const numericValue = normalizeNonNegativeNumber(value.value);
+  const note = normalizeOptionalString(value.note);
+  if (!date && numericValue === undefined && !note) {
+    return null;
+  }
+
+  return {
+    ...(date ? { date } : {}),
+    ...(numericValue !== undefined ? { value: numericValue } : {}),
+    ...(note ? { note } : {}),
+  };
+};
+
+const normalizeHabitCandidate = (value: unknown): AIAssistantHabitCandidate | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const title = normalizeOptionalString(value.title);
+  const type = normalizeHabitType(value.type);
+  const goal = normalizePositiveNumber(value.goal);
+  const unit = normalizeOptionalString(value.unit);
+  if (!title || !type || goal === undefined || !unit) {
+    return null;
+  }
+
+  const frequencyValue = isPlainObject(value.frequency) ? value.frequency : null;
+  const frequencyType = normalizeHabitFrequencyType(frequencyValue?.type);
+  if (!frequencyType) {
+    return null;
+  }
+
+  const days = Array.isArray(frequencyValue?.days)
+    ? frequencyValue.days
+      .map((item) => normalizeNumber(item))
+      .filter((item): item is number => item !== undefined)
+    : undefined;
+  const interval = normalizePositiveNumber(frequencyValue?.interval);
+  const timeOfDay = normalizeHabitTimeOfDay(value.timeOfDay);
+  const initialRecord = value.initialRecord === null
+    ? null
+    : normalizeHabitInitialRecord(value.initialRecord);
+  if (value.initialRecord !== undefined && value.initialRecord !== null && !initialRecord) {
+    return null;
+  }
+
+  return {
+    title,
+    type,
+    goal,
+    unit,
+    frequency: {
+      type: frequencyType,
+      ...(days && days.length > 0 ? { days } : {}),
+      ...(interval !== undefined ? { interval } : {}),
+    },
+    ...(timeOfDay ? { timeOfDay } : {}),
+    ...(value.initialRecord !== undefined ? { initialRecord } : {}),
   };
 };
 
@@ -779,7 +1058,10 @@ export const createEmptyAIAssistantParsePayload = (): AIAssistantParsePayload =>
   tomorrowPlanDraft: null,
   weeklyReviewDraft: null,
   sleepCandidate: null,
+  focusCandidates: [],
   dietCandidates: [],
+  habitRecordCandidates: [],
+  habitCandidates: [],
   waterCandidate: null,
   memoryDrafts: [],
   unclassifiedText: '',
@@ -832,10 +1114,25 @@ export const normalizeAIAssistantParsePayload = (
     tomorrowPlanDraft: normalizeTextAppendDraft(value.tomorrowPlanDraft),
     weeklyReviewDraft: normalizeWeeklyReviewDraft(value.weeklyReviewDraft),
     sleepCandidate: normalizeSleepCandidate(value.sleepCandidate),
+    focusCandidates: Array.isArray(value.focusCandidates)
+      ? value.focusCandidates
+        .map((item) => normalizeFocusCandidate(item))
+        .filter((item): item is AIAssistantFocusCandidate => Boolean(item))
+      : [],
     dietCandidates: Array.isArray(value.dietCandidates)
       ? value.dietCandidates
         .map((item) => normalizeDietCandidate(item))
         .filter((item): item is AIAssistantDietCandidate => Boolean(item))
+      : [],
+    habitRecordCandidates: Array.isArray(value.habitRecordCandidates)
+      ? value.habitRecordCandidates
+        .map((item) => normalizeHabitRecordCandidate(item))
+        .filter((item): item is AIAssistantHabitRecordCandidate => Boolean(item))
+      : [],
+    habitCandidates: Array.isArray(value.habitCandidates)
+      ? value.habitCandidates
+        .map((item) => normalizeHabitCandidate(item))
+        .filter((item): item is AIAssistantHabitCandidate => Boolean(item))
       : [],
     waterCandidate: normalizeWaterCandidate(value.waterCandidate),
     memoryDrafts: Array.isArray(value.memoryDrafts)

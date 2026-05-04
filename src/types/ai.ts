@@ -44,11 +44,55 @@ export interface AIAssistantSleepCandidate {
   note?: string;
 }
 
+export interface AIAssistantFocusCandidate {
+  date?: string;
+  startTime?: string;
+  endTime?: string;
+  duration?: number;
+  tag?: string;
+  content?: string;
+  taskTargetHint?: string;
+  selectedTaskId?: string;
+  habitTargetHint?: string;
+  selectedHabitId?: string;
+  isConcurrent?: boolean;
+}
+
 export interface AIAssistantDietCandidate {
   date?: string;
   time?: string;
   mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   itemsText: string;
+}
+
+export interface AIAssistantHabitRecordCandidate {
+  habitTargetHint: string;
+  selectedHabitId?: string;
+  date?: string;
+  value?: number;
+  note?: string;
+}
+
+export type AIAssistantHabitType = 'boolean' | 'count' | 'time';
+export type AIAssistantHabitFrequencyType = 'daily' | 'weekly' | 'monthly' | 'custom';
+export type AIAssistantHabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'any';
+
+export interface AIAssistantHabitCandidate {
+  title: string;
+  type: AIAssistantHabitType;
+  goal: number;
+  unit: string;
+  frequency: {
+    type: AIAssistantHabitFrequencyType;
+    days?: number[];
+    interval?: number;
+  };
+  timeOfDay?: AIAssistantHabitTimeOfDay;
+  initialRecord?: {
+    date?: string;
+    value?: number;
+    note?: string;
+  } | null;
 }
 
 export interface AIAssistantWaterIntakeCandidate {
@@ -233,7 +277,10 @@ export interface AIAssistantParsePayload {
   tomorrowPlanDraft: AIAssistantTextAppendDraft | null;
   weeklyReviewDraft: AIAssistantWeeklyReviewDraft | null;
   sleepCandidate: AIAssistantSleepCandidate | null;
+  focusCandidates: AIAssistantFocusCandidate[];
   dietCandidates: AIAssistantDietCandidate[];
+  habitRecordCandidates: AIAssistantHabitRecordCandidate[];
+  habitCandidates: AIAssistantHabitCandidate[];
   waterCandidate: AIAssistantWaterCandidate | null;
   memoryDrafts?: AIMemoryDraft[];
   unclassifiedText: string;

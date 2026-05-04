@@ -94,6 +94,24 @@ describe('normalizeAIAssistantParsePayload', () => {
       sleepCandidate: {
         bedtime: '01:00',
       },
+      focusCandidates: [
+        {
+          date: ' 2026-04-18 ',
+          startTime: ' 14:00 ',
+          endTime: ' 14:45 ',
+          duration: 45,
+          tag: ' 深度复习 ',
+          content: ' 高数第 3 章 ',
+          taskTargetHint: ' 高数复习 ',
+          selectedTaskId: ' task-1 ',
+          habitTargetHint: ' 晚间专注 ',
+          selectedHabitId: ' habit-1 ',
+          isConcurrent: true,
+        },
+        {
+          duration: 0,
+        },
+      ],
       dietCandidates: [
         {
           itemsText: ' noodles and eggs ',
@@ -101,6 +119,45 @@ describe('normalizeAIAssistantParsePayload', () => {
         },
         {
           itemsText: '',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: ' 睡前复盘 ',
+          selectedHabitId: ' habit-1 ',
+          date: ' 2026-04-18 ',
+          value: 1,
+          note: ' 已完成 ',
+        },
+        {
+          habitTargetHint: ' ',
+          value: 1,
+        },
+      ],
+      habitCandidates: [
+        {
+          title: ' 晚间拉伸 ',
+          type: 'time',
+          goal: 15,
+          unit: ' 分钟 ',
+          frequency: {
+            type: 'daily',
+          },
+          timeOfDay: 'evening',
+          initialRecord: {
+            date: ' 2026-04-18 ',
+            value: 15,
+            note: ' 首次补记 ',
+          },
+        },
+        {
+          title: ' ',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: {
+            type: 'daily',
+          },
         },
       ],
       waterCandidate: {
@@ -196,10 +253,51 @@ describe('normalizeAIAssistantParsePayload', () => {
       sleepCandidate: {
         bedtime: '01:00',
       },
+      focusCandidates: [
+        {
+          date: '2026-04-18',
+          startTime: '14:00',
+          endTime: '14:45',
+          duration: 45,
+          tag: '深度复习',
+          content: '高数第 3 章',
+          taskTargetHint: '高数复习',
+          selectedTaskId: 'task-1',
+          habitTargetHint: '晚间专注',
+          selectedHabitId: 'habit-1',
+          isConcurrent: true,
+        },
+      ],
       dietCandidates: [
         {
           itemsText: 'noodles and eggs',
           mealType: 'lunch',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-1',
+          date: '2026-04-18',
+          value: 1,
+          note: '已完成',
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+          timeOfDay: 'evening',
+          initialRecord: {
+            date: '2026-04-18',
+            value: 15,
+            note: '首次补记',
+          },
         },
       ],
       waterCandidate: {
@@ -242,7 +340,10 @@ describe('normalizeAIAssistantParsePayload', () => {
       tomorrowPlanDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
+      focusCandidates: [],
       dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
       waterCandidate: null,
       memoryDrafts: [],
       unclassifiedText: '',
@@ -259,10 +360,172 @@ describe('normalizeAIAssistantParsePayload', () => {
       'tomorrowPlanDraft',
       'weeklyReviewDraft',
       'sleepCandidate',
+      'focusCandidates',
       'dietCandidates',
+      'habitRecordCandidates',
+      'habitCandidates',
       'waterCandidate',
       'memoryDrafts',
       'unclassifiedText',
+    ]);
+  });
+
+  it('keeps habit scenes valid in both the strict parse schema and the normalized payload', () => {
+    expect(
+      AI_ASSISTANT_PARSE_JSON_SCHEMA.properties.tasks.items.properties.scene.enum,
+    ).toContain('habit');
+    expect(
+      AI_ASSISTANT_PARSE_JSON_SCHEMA.properties.taskUpdates.items.properties.scene.enum,
+    ).toContain('habit');
+
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [
+        {
+          title: '睡前复盘',
+          scene: 'habit',
+          isDailyPlan: false,
+        },
+      ],
+      taskUpdates: [
+        {
+          targetHint: '睡前复盘',
+          scene: 'habit',
+        },
+      ],
+      dailySummaryDraft: null,
+      tomorrowPlanDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.tasks[0]?.scene).toBe('habit');
+    expect(normalized.taskUpdates[0]?.scene).toBe('habit');
+  });
+
+  it('keeps partial habit record candidates so they can be edited before confirm', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      tomorrowPlanDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: 'Read',
+          date: '2026-05-04',
+        },
+        {
+          habitTargetHint: 'Stretch',
+          value: 1,
+          date: '2026-05-04',
+        },
+      ],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.habitRecordCandidates).toEqual([
+      {
+        habitTargetHint: 'Read',
+        date: '2026-05-04',
+      },
+      {
+        habitTargetHint: 'Stretch',
+        value: 1,
+        date: '2026-05-04',
+      },
+    ]);
+  });
+
+  it('keeps partial habit candidates so the UI can complete them later', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      tomorrowPlanDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [
+        {
+          title: 'Partial habit candidate',
+          type: 'count',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'weekly',
+          },
+          initialRecord: {
+            date: '2026-05-04',
+            note: 'missing value',
+          },
+        },
+        {
+          title: 'Valid habit candidate',
+          type: 'count',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'daily',
+          },
+          initialRecord: {
+            date: '2026-05-04',
+            value: 1,
+          },
+        },
+      ],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.habitCandidates).toEqual([
+      {
+        title: 'Partial habit candidate',
+        type: 'count',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'weekly',
+        },
+        initialRecord: {
+          date: '2026-05-04',
+          note: 'missing value',
+        },
+      },
+      {
+        title: 'Valid habit candidate',
+        type: 'count',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'daily',
+        },
+        initialRecord: {
+          date: '2026-05-04',
+          value: 1,
+        },
+      },
     ]);
   });
 
@@ -276,7 +539,10 @@ describe('normalizeAIAssistantParsePayload', () => {
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -313,7 +579,10 @@ describe('normalizeAIAssistantParsePayload', () => {
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
@@ -360,7 +629,10 @@ describe('normalizeAIAssistantParsePayload', () => {
         tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         memoryDrafts: [],
         unclassifiedText: '',
