@@ -75,7 +75,6 @@ import { formatDateRange, formatMonthDay, formatTime } from '../utils/dateFormat
 import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
 import {
   buildAIAssistantLaunchRequest,
-  getAIAssistantEntrySourceUi,
 } from '../shared/ai/entrySourceUi';
 import { buildTaskManagerAIContextSummary } from '../shared/ai/entryContextSummary';
 import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
@@ -142,166 +141,216 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
     return map;
   }, [tasks, columns, groupBy]);
 
+  const renderColumn = (
+    col: { id: string; title: string; color: string },
+    options?: {
+      width?: number | string;
+      minWidth?: number | string;
+      style?: React.CSSProperties;
+    },
+  ) => (
+    <Droppable key={col.id} droppableId={col.id}>
+      {(provided, snapshot) => (
+        <div
+          data-testid={`task-kanban-column-${col.id}`}
+          ref={provided.innerRef}
+          {...provided.droppableProps}
+          style={{
+            background: snapshot.isDraggingOver ? 'var(--color-bg-item-hover)' : 'var(--color-bg-subtle)',
+            padding: 16,
+            width: options?.width ?? 320,
+            minWidth: options?.minWidth ?? options?.width ?? 320,
+            borderRadius: 16,
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%',
+            minHeight: 0,
+            border: '1px solid var(--color-border)',
+            flexShrink: 0,
+            ...options?.style,
+          }}
+        >
+          <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontWeight: 600, fontSize: 16, color: 'var(--color-text-main)' }}>{col.title}</span>
+            <Tag color={col.color} style={{ borderRadius: 10, margin: 0 }}>{tasksByGroup[col.id]?.length || 0}</Tag>
+          </div>
+
+          <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
+            {tasksByGroup[col.id]?.map((task, index) => (
+              <Draggable key={task.id} draggableId={task.id} index={index}>
+                {(provided, snapshot) => (
+                  <div
+                    ref={provided.innerRef}
+                    {...provided.draggableProps}
+                    {...provided.dragHandleProps}
+                    style={{
+                      userSelect: 'none',
+                      marginBottom: 12,
+                      ...provided.draggableProps.style,
+                    }}
+                  >
+                    <Card
+                      size="small"
+                      variant="borderless"
+                      style={{
+                        boxShadow: snapshot.isDragging ? '0 10px 25px var(--color-shadow)' : '0 2px 5px var(--color-shadow)',
+                        borderRadius: 12,
+                        transition: 'all 0.2s',
+                        cursor: 'grab',
+                        borderLeft: task.color ? `4px solid ${task.color}` : 'none',
+                        background: 'var(--color-bg-container)'
+                      }}
+                      styles={{ body: { padding: 16 } }}
+                      onClick={() => onView(task)}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+                        <Space size={4}>
+                          {task.quadrant && (
+                            <Tag color={TASK_QUADRANTS[task.quadrant]?.color} style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
+                              {TASK_QUADRANTS[task.quadrant]?.emoji}
+                            </Tag>
+                          )}
+                          {task.scene && groupBy !== 'scene' && (
+                            <Tag color={TASK_SCENES[task.scene]?.color} style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
+                              {TASK_SCENES[task.scene]?.label}
+                            </Tag>
+                          )}
+                        </Space>
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            const newStatus = task.status === 'completed' ? 'todo' : 'completed';
+                            if (onTaskUpdate) {
+                              onTaskUpdate({ ...task, status: newStatus });
+                            } else {
+                              await saveTask({ ...task, status: newStatus });
+                              window.location.reload();
+                            }
+                          }}
+                          style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto', marginRight: 4 }}
+                        />
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<EditOutlined />}
+                          onClick={(e) => { e.stopPropagation(); onEdit(task); }}
+                          style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto' }}
+                        />
+                        {onDelete && (
+                          <Popconfirm
+                            title="确定删除此任务吗？"
+                            onConfirm={(e) => { e?.stopPropagation(); onDelete(task); }}
+                            onCancel={(e) => e?.stopPropagation()}
+                            okText="删除"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                          >
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<DeleteOutlined />}
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ color: '#ff4d4f', marginLeft: 4 }}
+                            />
+                          </Popconfirm>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                        {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
+                        <div style={{ fontWeight: 500, fontSize: 15, color: 'var(--color-text-main)', wordBreak: 'break-word', lineHeight: 1.4 }}>{task.title}</div>
+                      </div>
+                      {isProjectTask(task) && task.progressConfig && (
+                        <div style={{ marginBottom: 12 }}>
+                          {(() => {
+                            const metrics = resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD'));
+                            if (!metrics) return null;
+                            return (
+                              <>
+                                <Progress
+                                  percent={metrics.percent}
+                                  size="small"
+                                  showInfo={false}
+                                  strokeColor={getProjectStatus(task) === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                                />
+                                <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
+                                  <span>进度</span>
+                                  <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                        <Space size={4} />
+                        {task.isDailyPlan && (
+                          <Tooltip title="今日计划">
+                            <CheckCircleOutlined style={{ color: '#10b981' }} />
+                          </Tooltip>
+                        )}
+                      </div>
+                    </Card>
+                  </div>
+                )}
+              </Draggable>
+            ))}
+            {(!tasksByGroup[col.id] || tasksByGroup[col.id].length === 0) && (
+              <div style={{ textAlign: 'center', color: '#9ca3af', padding: '20px 0', fontSize: '14px' }}>
+                暂无任务
+              </div>
+            )}
+            {provided.placeholder}
+          </div>
+        </div>
+      )}
+    </Droppable>
+  );
+
+  const columnsById = useMemo(() => (
+    columns.reduce<Record<string, { id: string; title: string; color: string }>>((map, column) => {
+      map[column.id] = column;
+      return map;
+    }, {})
+  ), [columns]);
+
   return (
     <DragDropContext onDragEnd={onDragEnd}>
       <div style={{ display: 'flex', gap: '24px', height: '100%', overflowX: 'auto', paddingBottom: 10 }}>
-        {columns.map(col => (
-          <Droppable key={col.id} droppableId={col.id}>
-            {(provided, snapshot) => (
-              <div
-                ref={provided.innerRef}
-                {...provided.droppableProps}
-                style={{
-                  background: snapshot.isDraggingOver ? 'var(--color-bg-item-hover)' : 'var(--color-bg-subtle)',
-                  padding: 16,
-                  width: 320,
-                  minWidth: 320,
-                  borderRadius: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  height: '100%',
-                  border: '1px solid var(--color-border)'
-                }}
-              >
-                <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 600, fontSize: 16, color: 'var(--color-text-main)' }}>{col.title}</span>
-                    <Tag color={col.color} style={{ borderRadius: 10, margin: 0 }}>{tasksByGroup[col.id]?.length || 0}</Tag>
-                </div>
-                
-                <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
-                    {tasksByGroup[col.id]?.map((task, index) => (
-                    <Draggable key={task.id} draggableId={task.id} index={index}>
-                        {(provided, snapshot) => (
-                        <div
-                            ref={provided.innerRef}
-                            {...provided.draggableProps}
-                            {...provided.dragHandleProps}
-                            style={{
-                            userSelect: 'none',
-                            marginBottom: 12,
-                            ...provided.draggableProps.style,
-                            }}
-                        >
-                            <Card
-                            size="small"
-                            variant="borderless"
-                            style={{
-                                boxShadow: snapshot.isDragging ? '0 10px 25px var(--color-shadow)' : '0 2px 5px var(--color-shadow)',
-                                borderRadius: 12,
-                                transition: 'all 0.2s',
-                                cursor: 'grab',
-                                borderLeft: task.color ? `4px solid ${task.color}` : 'none',
-                                background: 'var(--color-bg-container)'
-                            }}
-                            styles={{ body: { padding: 16 } }}
-                            onClick={() => onView(task)}
-                            >
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                                    <Space size={4}>
-                                        {task.quadrant && (
-                                            <Tag color={TASK_QUADRANTS[task.quadrant]?.color} style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
-                                                {TASK_QUADRANTS[task.quadrant]?.emoji}
-                                            </Tag>
-                                        )}
-                                        {task.scene && groupBy !== 'scene' && (
-                                            <Tag color={TASK_SCENES[task.scene]?.color} style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
-                                                {TASK_SCENES[task.scene]?.label}
-                                            </Tag>
-                                        )}
-                                    </Space>
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
-                                        onClick={async (e) => { 
-                                            e.stopPropagation(); 
-                                            const newStatus = task.status === 'completed' ? 'todo' : 'completed';
-                                            if (onTaskUpdate) {
-                                                onTaskUpdate({ ...task, status: newStatus });
-                                            } else {
-                                                await saveTask({ ...task, status: newStatus });
-                                                window.location.reload();
-                                            }
-                                        }}
-                                        style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto', marginRight: 4 }}
-                                    />
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        icon={<EditOutlined />}
-                                        onClick={(e) => { e.stopPropagation(); onEdit(task); }}
-                                        style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto' }}
-                                    />
-                                    {onDelete && (
-                                        <Popconfirm
-                                            title="确定删除此任务吗？"
-                                            onConfirm={(e) => { e?.stopPropagation(); onDelete(task); }}
-                                            onCancel={(e) => e?.stopPropagation()}
-                                            okText="删除"
-                                            cancelText="取消"
-                                            okButtonProps={{ danger: true }}
-                                        >
-                                            <Button
-                                                type="text"
-                                                size="small"
-                                                icon={<DeleteOutlined />}
-                                                onClick={(e) => e.stopPropagation()}
-                                                style={{ color: '#ff4d4f', marginLeft: 4 }}
-                                            />
-                                        </Popconfirm>
-                                    )}
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                                    {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
-                                    <div style={{ fontWeight: 500, fontSize: 15, color: 'var(--color-text-main)', wordBreak: 'break-word', lineHeight: 1.4 }}>{task.title}</div>
-                                </div>
-                                {isProjectTask(task) && task.progressConfig && (
-                                    <div style={{ marginBottom: 12 }}>
-                                        {(() => {
-                                          const metrics = resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD'));
-                                          if (!metrics) return null;
-                                          return (
-                                            <>
-                                              <Progress
-                                                percent={metrics.percent}
-                                                size="small"
-                                                showInfo={false}
-                                                strokeColor={getProjectStatus(task) === 'completed' ? '#52c41a' : 'var(--color-primary)'}
-                                              />
-                                              <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 2, display: 'flex', justifyContent: 'space-between' }}>
-                                                <span>进度</span>
-                                                <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
-                                              </div>
-                                            </>
-                                          );
-                                        })()}
-                                    </div>
-                                )}
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                                    <Space size={4}>
-                                    </Space>
-                                    {task.isDailyPlan && (
-                                        <Tooltip title="今日计划">
-                                            <CheckCircleOutlined style={{ color: '#10b981' }} />
-                                        </Tooltip>
-                                    )}
-                                </div>
-                            </Card>
-                        </div>
-                        )}
-                    </Draggable>
-                    ))}
-                    {(!tasksByGroup[col.id] || tasksByGroup[col.id].length === 0) && (
-                        <div style={{ textAlign: 'center', color: '#9ca3af', padding: '20px 0', fontSize: '14px' }}>
-                            暂无任务
-                        </div>
-                    )}
-                    {provided.placeholder}
-                </div>
-              </div>
-            )}
-          </Droppable>
-        ))}
+        {groupBy === 'status' ? (
+          <>
+            {renderColumn(columnsById.todo)}
+            {renderColumn(columnsById.completed)}
+            <div
+              data-testid="task-kanban-secondary-stack"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '24px',
+                width: 280,
+                minWidth: 280,
+                height: '100%',
+                minHeight: 0,
+                flexShrink: 0,
+              }}
+            >
+              {renderColumn(columnsById.blocked, {
+                width: '100%',
+                minWidth: '100%',
+                style: { flex: 1, minHeight: 0 },
+              })}
+              {renderColumn(columnsById.in_review, {
+                width: '100%',
+                minWidth: '100%',
+                style: { flex: 1, minHeight: 0 },
+              })}
+            </div>
+          </>
+        ) : (
+          columns.map((col) => renderColumn(col))
+        )}
       </div>
     </DragDropContext>
   );
@@ -656,7 +705,6 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   onRestoreStateApplied,
 }) => {
   const { message } = App.useApp();
-  const taskManagerSourceUi = getAIAssistantEntrySourceUi('task-manager');
   const [activeTab, setActiveTab] = useState<AIAssistantTaskManagerView>(
     () => restoreState?.activeView ?? 'table',
   );
@@ -839,9 +887,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     message?.success?.('任务已移至回收站');
   }, []);
 
-  const handleOpenTaskManagerAI = useCallback((
-    mode: 'capture' | 'overdue' | 'study' | 'pending-memory' = 'capture',
-  ) => {
+  const handleOpenTaskManagerReminderAI = useCallback(() => {
     const today = logicalDate;
     const openTasks = tasks.filter((task) => !task.deletedAt && task.status !== 'completed');
     const overdueTasks = openTasks.filter((task) => {
@@ -883,85 +929,28 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       upcomingAcademicDeadlines: upcomingAcademicDeadlineTitles,
       highlightedTaskTitles,
     });
-    const nextSuggestedInput = mode === 'overdue'
-      ? [
-        overdueTaskTitles.length > 0
-          ? `当前逾期任务：\n${overdueTaskTitles.map((item) => `- ${item}`).join('\n')}`
-          : '当前还没有逾期任务，请帮我检查当前任务盘子里最容易失控的地方。',
-        highlightedTaskTitles.length > 0
-          ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
-          : null,
-        '请帮我先排一个补救顺序，必要时生成任务更新候选或新的补救任务。',
-      ].filter(Boolean).join('\n\n')
-      : mode === 'study'
+    const nextSuggestedInput = [
+      pendingReminderItems.length > 0
         ? [
-          studyTaskTitles.length > 0
-            ? `当前学习任务：\n${studyTaskTitles.map((item) => `- ${item}`).join('\n')}`
-            : '当前视图里没有明确的学习任务，请帮我从现有任务里找出更适合学习推进的切口。',
-          upcomingAcademicDeadlineTitles.length > 0
-            ? `近期考试/作业提醒：\n${upcomingAcademicDeadlineTitles.map((item) => `- ${item}`).join('\n')}`
-            : '近期考试/作业提醒：暂无明确提醒，请按学习任务补齐可能的考试或作业节点。',
-          highlightedTaskTitles.length > 0
-            ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
-            : null,
-          '请给我三部分结果：1) 课程推进建议；2) 可导入候选区的复习拆解候选；3) 考试/作业提醒草稿（若日期不确定请追问）。',
-        ].filter(Boolean).join('\n\n')
-      : mode === 'pending-memory'
-        ? [
-          pendingReminderItems.length > 0
-            ? [
-              '待确认记忆线索：',
-              pendingReminderItems.map((item) => {
-                const sourceSuffix = item.sourceLabel
-                  ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
-                  : '';
-                return `- ${item.title}：${item.summary}${sourceSuffix}`;
-              }).join('\n'),
-            ].join('\n')
-            : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
-          highlightedTaskTitles.length > 0
-            ? `当前任务盘子重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
-            : null,
-          '请先给我追问清单，再生成可确认的记忆草稿和任务更新候选。',
-        ].filter(Boolean).join('\n\n')
-      : [
-          highlightedTaskTitles.length > 0
-            ? `当前视图重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
-            : null,
-          taskManagerSourceUi.defaultSuggestedInput.trim(),
-          '如果当前视图里有需要重排或合并的任务，也请一并给出任务更新候选。',
-        ].filter(Boolean).join('\n\n');
-    const nextContextSummary = mode === 'overdue'
-      ? [
-        baseContextSummary,
-        overdueTaskTitles.length > 0
-          ? `逾期重点：${overdueTaskTitles.join(' / ')}`
-          : '逾期重点为空',
-        '当前入口：逾期清债',
-      ].join('；')
-      : mode === 'study'
-        ? [
-          baseContextSummary,
-          studyTaskTitles.length > 0
-            ? `学习推进重点：${studyTaskTitles.join(' / ')}`
-            : '学习推进重点为空',
-          upcomingAcademicDeadlineTitles.length > 0
-            ? `考试/作业提醒：${upcomingAcademicDeadlineTitles.join(' / ')}`
-            : '考试/作业提醒：暂无明确提醒',
-          '当前入口：学习推进',
-        ].join('；')
-      : mode === 'pending-memory'
-        ? [
-          baseContextSummary,
-          taskManagerMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
-          '当前入口：待确认记忆补全',
-        ].join('；')
-      : [
-          baseContextSummary,
-          highlightedTaskTitles.length > 0
-            ? `当前最显眼的任务：${highlightedTaskTitles.join(' / ')}`
-            : '当前最显眼的任务为空',
-        ].join('；');
+          '待确认记忆线索：',
+          pendingReminderItems.map((item) => {
+            const sourceSuffix = item.sourceLabel
+              ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
+              : '';
+            return `- ${item.title}：${item.summary}${sourceSuffix}`;
+          }).join('\n'),
+        ].join('\n')
+        : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
+      highlightedTaskTitles.length > 0
+        ? `当前任务盘子重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
+        : null,
+      '请先给我追问清单，再生成可确认的记忆草稿和任务更新候选。',
+    ].filter(Boolean).join('\n\n');
+    const nextContextSummary = [
+      baseContextSummary,
+      taskManagerMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
+      '当前入口：待确认记忆补全',
+    ].join('；');
 
     onOpenAIAssistant?.(buildAIAssistantLaunchRequest('task-manager', {
       suggestedInput: nextSuggestedInput,
@@ -1322,6 +1311,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
+          flexWrap: 'nowrap',
+          gap: 8,
           marginBottom: 24,
           borderBottomWidth: 1,
           borderBottomStyle: 'solid',
@@ -1337,17 +1328,17 @@ const TaskManager: React.FC<TaskManagerProps> = ({
               }
             }}
             items={[
-                { key: 'table', label: <span><UnorderedListOutlined />列表视图</span> },
-                { key: 'kanban', label: <span><AppstoreOutlined />看板视图</span> },
+                { key: 'table', label: <span><UnorderedListOutlined />列表</span> },
+                { key: 'kanban', label: <span><AppstoreOutlined />看板</span> },
                 { key: 'quadrant', label: <span><DashboardOutlined />四象限</span> },
-                { key: 'calendar', label: <span><CalendarOutlined />日历视图</span> },
+                { key: 'calendar', label: <span><CalendarOutlined />日历</span> },
                 { key: 'gantt', label: <span><BarChartOutlined />甘特图</span> },
-                { key: 'progress', label: <span><BarChartOutlined />进度视图</span> },
+                { key: 'progress', label: <span><BarChartOutlined />进度</span> },
             ]}
-            style={{ flex: 1 }}
+            style={{ flex: '1 1 auto', minWidth: 0 }}
         />
         
-        <Space className="task-manager-filters">
+        <Space className="task-manager-filters" size={6} style={{ flexShrink: 0, flexWrap: 'nowrap', columnGap: 6, rowGap: 6 }}>
             {/* Toggle Show Completed (Table, Gantt, and Kanban by Scene) */}
             {(activeTab === 'table' || activeTab === 'gantt' || (activeTab === 'kanban' && kanbanGroupBy === 'scene')) && (
                 <Radio.Group
@@ -1375,46 +1366,18 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             )}
             
             <Dropdown popupRender={() => filterMenu} trigger={['click']} placement="bottomRight">
-                <Button icon={<FilterOutlined />}>筛选{(sceneFilter || quadrantFilter || regularStatusFilter || objectTypeFilter !== 'all' || projectKindFilter || projectStatusFilter) && <Tag color="blue" style={{ marginLeft: 4 }}>!</Tag>}</Button>
+                <Button icon={<FilterOutlined />} aria-label="筛选" title="筛选">
+                  {(sceneFilter || quadrantFilter || regularStatusFilter || objectTypeFilter !== 'all' || projectKindFilter || projectStatusFilter) && <Tag color="blue">!</Tag>}
+                </Button>
             </Dropdown>
 
-            <Button icon={<DeleteOutlined />} onClick={() => setIsRecycleBinVisible(true)}>回收站</Button>
-
-            <Button
-                icon={<RobotOutlined />}
-                onClick={() => handleOpenTaskManagerAI('capture')}
-                data-testid="task-manager-ai-entry"
-            >
-                {taskManagerSourceUi.entryButtonLabel}
-            </Button>
-            <Button
-                icon={<RobotOutlined />}
-                onClick={() => handleOpenTaskManagerAI('overdue')}
-                data-testid="task-manager-ai-overdue-entry"
-                disabled={!tasks.some((task) => {
-                    if (task.deletedAt || task.status === 'completed') {
-                        return false;
-                    }
-                    const taskDate = task.planDate ?? task.startDate;
-                    return Boolean(taskDate && taskDate < dayjs().format('YYYY-MM-DD'));
-                })}
-            >
-                AI 清理逾期
-            </Button>
-            <Button
-                icon={<RobotOutlined />}
-                onClick={() => handleOpenTaskManagerAI('study')}
-                data-testid="task-manager-ai-study-entry"
-                disabled={!filteredTasks.some((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study')}
-            >
-                AI 学习推进
-            </Button>
+            <Button icon={<DeleteOutlined />} aria-label="回收站" title="回收站" onClick={() => setIsRecycleBinVisible(true)} />
 
             <Button 
                 type="primary" 
                 icon={<PlusOutlined />} 
                 onClick={handleAdd}
-                style={{ borderRadius: 999, height: 40, padding: '0 20px' }}
+                style={{ borderRadius: 999, height: 38, padding: '0 16px' }}
             >
             新建任务
             </Button>
@@ -1452,7 +1415,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
                   data-testid="task-manager-pending-memory-ai-button"
                   size="small"
                   icon={<RobotOutlined />}
-                  onClick={() => handleOpenTaskManagerAI('pending-memory')}
+                  onClick={handleOpenTaskManagerReminderAI}
                 >
                   带着这些线索去 AI
                 </Button>

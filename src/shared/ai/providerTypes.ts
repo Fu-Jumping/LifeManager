@@ -47,6 +47,11 @@ export interface AISecretStatus {
   secretVersion: number;
 }
 
+export interface AISecretValueSnapshot {
+  apiKey: string | null;
+  status: AISecretStatus;
+}
+
 export interface AIProviderCapabilities {
   structuredOutputs: boolean;
   toolCalling: boolean;

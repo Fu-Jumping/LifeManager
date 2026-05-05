@@ -2,7 +2,6 @@ import React, { startTransition, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
 import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
-import ProviderStatusBanner from '../../components/AIAssistant/ProviderStatusBanner';
 import {
   appendDailySummaryDraft,
   confirmDietCandidate,
@@ -38,11 +37,9 @@ import {
   resolveWellnessActiveDate,
 } from '../../services/wellnessTrends';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
-import {
-  doesAIValidationMatchConfig,
-  getAIValidationMismatchLabels,
-} from '../../services/aiConnectionValidation';
+import { doesAIValidationMatchConfig } from '../../services/aiConnectionValidation';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
+import { getAIProviderPreset } from '../../shared/ai/providerPresets';
 import {
   AI_SECRET_STATUS_CHANGED_EVENT,
   aiSecretStore,
@@ -56,7 +53,6 @@ import {
   type AIAssistantLocalDraftSnapshot,
 } from '../../services/aiAssistantDraftStorage';
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
-import { getAIProviderPreset } from '../../shared/ai/providerPresets';
 import type {
   AIAssistantCoachResponse,
   AIAssistantEntryContext,
@@ -306,6 +302,8 @@ const createTaskCandidateFingerprint = (
   normalizeTaskCandidateText(candidate.title),
   normalizeTaskCandidateText(candidate.planDate),
   candidate.scene ?? '',
+  candidate.quadrant ?? '',
+  candidate.status ?? '',
   candidate.isDailyPlan ? 'daily' : 'normal',
 ].join('|');
 
@@ -576,12 +574,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     && lastValidation.capabilityChecks?.streaming.available
     && lastValidation.capabilityChecks?.streaming.level === 'verified',
   );
-  const validationDriftLabels = getAIValidationMismatchLabels({
-    providerPreset: providerPresetId,
-    baseUrl: normalizedBaseUrl,
-    model: normalizedModel,
-    secretVersion: secretStatus?.secretVersion,
-  }, lastValidation);
   const configured = Boolean(
     secretStatus?.hasKey
     && normalizedBaseUrl
@@ -2337,23 +2329,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         />
       ) : null}
 
-      <ProviderStatusBanner
-        configured={configured}
-        providerLabel={providerPreset?.label}
-        baseUrl={aiSettings?.baseUrl}
-        model={aiSettings?.model}
-        lastValidatedAt={lastValidation?.testedAt ?? aiSettings?.lastValidatedAt ?? null}
-        streamingEnabled={streamingEnabled}
-        streamingAvailable={streamingAvailable}
-        hasKey={Boolean(secretStatus?.hasKey)}
-        storageMode={secretStatus?.storageMode}
-        validationResult={lastValidation}
-        validationMatchesCurrentConfig={validationMatchesCurrentConfig}
-        validationDriftLabels={validationDriftLabels}
-        presetReadiness={providerPreset?.readiness}
-        onOpenSettings={() => onOpenSettings?.()}
-      />
-
       {recoverableDraft ? (
         <Alert
           type="info"
@@ -2388,15 +2363,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             intro={sourceUi.intro}
             placeholder={sourceUi.placeholder}
             submitLabel={sourceUi.submitLabel}
-            examplesLabel={sourceUi.examplesLabel}
-            examples={sourceUi.examples}
             inputDisabled={!configured || interactionBusy}
             submitDisabled={!parseReady || interactionBusy}
             loading={isParsing}
             helperText={parseGateHint}
             onChange={setInput}
             onSubmit={handleParse}
-            onUseExample={setInput}
           />
         </Col>
         <Col xs={24} lg={14}>
@@ -2499,12 +2471,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                       loading={isCoaching}
                     >
                       生成学业建议
-                    </Button>
-                    <Button
-                      onClick={() => setCoachInput('请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。')}
-                      disabled={!configured || interactionBusy}
-                    >
-                      填入示例
                     </Button>
                   </Space>
                 </>

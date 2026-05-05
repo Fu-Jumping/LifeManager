@@ -20,6 +20,10 @@ import type {
   AIAssistantWaterIntakeCandidate,
   AIAssistantWeeklyReviewDraft,
 } from '../../types/ai';
+import type {
+  TaskQuadrant,
+  TaskStatus,
+} from '../../types';
 
 export const AI_ASSISTANT_PARSE_SCHEMA_NAME = 'life_manager_ai_assistant_parse';
 export const AI_ASSISTANT_COACH_SCHEMA_NAME = 'life_manager_ai_assistant_coach';
@@ -92,6 +96,14 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             type: 'string',
             enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
           },
+          quadrant: {
+            type: 'string',
+            enum: ['q1', 'q2', 'q3', 'q4', 'someday'],
+          },
+          status: {
+            type: 'string',
+            enum: ['todo', 'blocked', 'in_review', 'completed'],
+          },
           isDailyPlan: { type: 'boolean' },
         },
       },
@@ -111,6 +123,14 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           scene: {
             type: 'string',
             enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
+          },
+          quadrant: {
+            type: 'string',
+            enum: ['q1', 'q2', 'q3', 'q4', 'someday'],
+          },
+          status: {
+            type: 'string',
+            enum: ['todo', 'blocked', 'in_review', 'completed'],
           },
         },
       },
@@ -560,6 +580,37 @@ const normalizeTaskScene = (
   return undefined;
 };
 
+const normalizeTaskQuadrant = (
+  value: unknown,
+): TaskQuadrant | undefined => {
+  if (
+    value === 'q1'
+    || value === 'q2'
+    || value === 'q3'
+    || value === 'q4'
+    || value === 'someday'
+  ) {
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeTaskStatus = (
+  value: unknown,
+): TaskStatus | undefined => {
+  if (
+    value === 'todo'
+    || value === 'blocked'
+    || value === 'in_review'
+    || value === 'completed'
+  ) {
+    return value;
+  }
+
+  return undefined;
+};
+
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
   if (value === 'breakfast' || value === 'lunch' || value === 'dinner' || value === 'snack') {
     return value;
@@ -650,6 +701,8 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   const planDate = normalizeOptionalString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
   const scene = normalizeTaskScene(value.scene);
+  const quadrant = normalizeTaskQuadrant(value.quadrant);
+  const status = normalizeTaskStatus(value.status);
 
   return {
     title,
@@ -657,6 +710,8 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
     planDate,
     estimatedMinutes,
     scene,
+    ...(quadrant ? { quadrant } : {}),
+    ...(status ? { status } : {}),
     isDailyPlan: normalizeBoolean(value.isDailyPlan),
   };
 };
@@ -676,6 +731,8 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
   const planDate = normalizeOptionalString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
   const scene = normalizeTaskScene(value.scene);
+  const quadrant = normalizeTaskQuadrant(value.quadrant);
+  const status = normalizeTaskStatus(value.status);
   const selectedTaskId = normalizeOptionalString(value.selectedTaskId);
 
   if (
@@ -684,6 +741,8 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
     && !planDate
     && estimatedMinutes === undefined
     && !scene
+    && !quadrant
+    && !status
     && !selectedTaskId
   ) {
     return null;
@@ -697,6 +756,8 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
     ...(planDate ? { planDate } : {}),
     ...(estimatedMinutes !== undefined ? { estimatedMinutes } : {}),
     ...(scene ? { scene } : {}),
+    ...(quadrant ? { quadrant } : {}),
+    ...(status ? { status } : {}),
   };
 };
 

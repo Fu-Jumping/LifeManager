@@ -1,8 +1,9 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { Button, Modal, Space, Spin, message } from 'antd';
+import { Button, Modal, Space, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FileSearch, FileText, FolderOpen, LoaderCircle } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
+import CustomLoading from '../../components/CustomLoading';
 import FileTree from '../Notes/components/FileSidebar/FileTree';
 import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
 import { getBasename, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
@@ -15,7 +16,7 @@ const MdxEditorWrapper = React.lazy(() => import('../Notes/components/Editor/Mdx
 const journalEditorLoadingFallback = (
   <div className="notes-empty">
     <div className="notes-empty-card">
-      <Spin />
+      <CustomLoading size={32} />
       <div className="notes-empty-title">正在加载日记编辑器</div>
       <div className="notes-empty-copy">首次打开日记时会按需加载编辑器依赖。</div>
     </div>
@@ -295,7 +296,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (isLoading && fileTree.length === 0) {
       return (
         <div className="notes-loading">
-          <Spin />
+          <CustomLoading size={28} />
         </div>
       );
     }

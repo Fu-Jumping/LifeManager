@@ -1,12 +1,16 @@
 import { App as AntdApp } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AIConnectionValidationResult } from '../shared/ai/providerTypes';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  AIConnectionValidationResult,
+  AISecretValueSnapshot,
+} from '../shared/ai/providerTypes';
 import UserOptionsModal from './UserOptionsModal';
 
 const {
   saveSettingsMock,
+  aiSecretReadMock,
   aiSecretReadStatusMock,
   aiSecretSaveMock,
   aiSecretClearMock,
@@ -15,6 +19,15 @@ const {
 } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
+  })),
+  aiSecretReadMock: vi.fn(async (): Promise<AISecretValueSnapshot> => ({
+    apiKey: null,
+    status: {
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 0,
+    },
   })),
   aiSecretReadStatusMock: vi.fn(async () => ({
     hasKey: false,
@@ -311,6 +324,17 @@ describe('UserOptionsModal AI settings', () => {
     });
   };
 
+  const flushAiKeyAutosave = async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
   const renderAiSettingsModal = async () => {
     render(
       <AntdApp>
@@ -326,8 +350,6 @@ describe('UserOptionsModal AI settings', () => {
       streamingToggle: screen.getByRole('switch', { name: '启用流式输出' }),
       saveSettingsButton: screen.getByRole('button', { name: '保存设置' }),
       validateConnectionButton: screen.getByTestId('ai-settings-validate-connection'),
-      saveApiKeyButton: screen.getByTestId('ai-settings-save-api-key'),
-      clearApiKeyButton: screen.getByTestId('ai-settings-clear-api-key'),
       apiKeyInput: screen.getByLabelText('API Key'),
       allowWellnessWritesSwitch: screen.getByRole('switch', { name: '允许 AI 写入健康记录' }),
     };
@@ -338,6 +360,17 @@ describe('UserOptionsModal AI settings', () => {
     saveSettingsMock.mockImplementation(async (settings) => ({
       settings,
     }));
+
+    aiSecretReadMock.mockReset();
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: null,
+      status: {
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 0,
+      },
+    });
 
     aiSecretReadStatusMock.mockReset();
     aiSecretReadStatusMock.mockResolvedValue({
@@ -371,12 +404,17 @@ describe('UserOptionsModal AI settings', () => {
 
     (window as { electronAPI?: unknown }).electronAPI = {
       getAppVersion: vi.fn(async () => '2.2.1'),
+      aiSecretRead: aiSecretReadMock,
       aiSecretReadStatus: aiSecretReadStatusMock,
       aiSecretSave: aiSecretSaveMock,
       aiSecretClear: aiSecretClearMock,
       aiValidateConnection: aiValidateConnectionMock,
       aiListModels: aiListModelsMock,
     };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('loads and saves AI provider settings through the device-local settings path', async () => {
@@ -390,6 +428,9 @@ describe('UserOptionsModal AI settings', () => {
     expect(baseUrlInput).toHaveValue('https://api.openai.com/v1');
     expect(modelInput).toHaveValue('gpt-4.1-mini');
     expect(streamingToggle).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByTestId('ai-settings-save-api-key')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-settings-clear-api-key')).not.toBeInTheDocument();
+    expect(screen.getByText('提供商')).toBeInTheDocument();
 
     fireEvent.change(baseUrlInput, {
       target: { value: ' https://api.deepseek.com/ ' },
@@ -433,6 +474,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('persists the latest AI validation snapshot with device-local settings after a successful test', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -533,24 +583,24 @@ describe('UserOptionsModal AI settings', () => {
     });
   });
 
-  it('stores and clears the local AI API key through preload APIs', async () => {
+  it('auto-saves and clears the local AI API key through preload APIs', async () => {
     const {
       apiKeyInput,
-      saveApiKeyButton,
-      clearApiKeyButton,
     } = await renderAiSettingsModal();
 
     fireEvent.change(apiKeyInput, {
       target: { value: ' sk-test-key ' },
     });
-    fireEvent.click(saveApiKeyButton);
+    await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-test-key ');
-      expect(aiSecretReadStatusMock).toHaveBeenCalled();
     });
 
-    fireEvent.click(clearApiKeyButton);
+    fireEvent.change(apiKeyInput, {
+      target: { value: '' },
+    });
+    await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
@@ -578,7 +628,6 @@ describe('UserOptionsModal AI settings', () => {
 
     const {
       apiKeyInput,
-      saveApiKeyButton,
       validateConnectionButton,
       saveSettingsButton,
     } = await renderAiSettingsModal();
@@ -589,7 +638,7 @@ describe('UserOptionsModal AI settings', () => {
     fireEvent.change(apiKeyInput, {
       target: { value: ' sk-new-key ' },
     });
-    fireEvent.click(saveApiKeyButton);
+    await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-new-key ');
@@ -752,11 +801,11 @@ describe('UserOptionsModal AI settings', () => {
       target: { value: 'custom-model' },
     });
 
-    const providerLabel = await screen.findByText('Provider 预设');
+    const providerLabel = await screen.findByText('提供商');
     const providerItem = providerLabel.closest('.ant-form-item');
     expect(providerItem).not.toBeNull();
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('DeepSeek'));
+    fireEvent.click(await screen.findByText('深度求索'));
 
     await waitFor(() => {
       expect(baseUrlInput).toHaveValue('https://api.deepseek.com/v1');
@@ -780,7 +829,7 @@ describe('UserOptionsModal AI settings', () => {
     });
   });
 
-  it('auto-discovers models after saving the API key and still allows manual model input', async () => {
+  it('auto-discovers models after auto-saving the API key and still allows manual model input', async () => {
     aiSecretSaveMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -793,7 +842,6 @@ describe('UserOptionsModal AI settings', () => {
 
     const {
       apiKeyInput,
-      saveApiKeyButton,
       modelInput,
     } = await renderAiSettingsModal();
 
@@ -803,7 +851,7 @@ describe('UserOptionsModal AI settings', () => {
     fireEvent.change(apiKeyInput, {
       target: { value: ' sk-test-key ' },
     });
-    fireEvent.click(saveApiKeyButton);
+    await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
@@ -827,6 +875,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('auto-discovers models on open when a local API key already exists', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 6,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -846,6 +903,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('does not auto-discover models when provider change lands on a placeholder base URL', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 6,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -868,7 +934,7 @@ describe('UserOptionsModal AI settings', () => {
     await act(async () => {
       fireEvent.mouseDown(providerComboboxes[0]);
     });
-    fireEvent.click(await screen.findByText('Azure OpenAI'));
+    fireEvent.click((await screen.findAllByText('Azure OpenAI'))[0]);
 
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://your-resource.openai.azure.com/openai/v1');
@@ -888,31 +954,31 @@ describe('UserOptionsModal AI settings', () => {
       fireEvent.mouseDown(providerComboboxes[0]);
     });
 
-    expect(await screen.findByText('SiliconFlow')).toBeInTheDocument();
-    expect(await screen.findByText('Zhipu / GLM')).toBeInTheDocument();
+    expect(await screen.findByText('硅基流动')).toBeInTheDocument();
+    expect(await screen.findByText('智谱')).toBeInTheDocument();
   });
 
   it('uses updated official preset base URLs for deepseek, kimi, and siliconflow', async () => {
     await renderAiSettingsModal();
 
-    const providerLabel = await screen.findByText('Provider 预设');
+    const providerLabel = await screen.findByText('提供商');
     const providerItem = providerLabel.closest('.ant-form-item');
     expect(providerItem).not.toBeNull();
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('DeepSeek'));
+    fireEvent.click(await screen.findByText('深度求索'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.deepseek.com/v1');
     });
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('Kimi / Moonshot'));
+    fireEvent.click(await screen.findByText('Kimi'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.moonshot.ai/v1');
     });
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('SiliconFlow'));
+    fireEvent.click(await screen.findByText('硅基流动'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.siliconflow.com/v1');
     });
@@ -921,20 +987,74 @@ describe('UserOptionsModal AI settings', () => {
   it('shows provider-specific model guidance for fallback and chat-primary providers', async () => {
     await renderAiSettingsModal();
 
-    const providerLabel = await screen.findByText('Provider 预设');
+    const providerLabel = await screen.findByText('提供商');
     const providerItem = providerLabel.closest('.ant-form-item');
     expect(providerItem).not.toBeNull();
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('New API'));
+    fireEvent.click(await screen.findByText('中转接口'));
     expect(await screen.findByText('兼容中转链路更适合任务短句；长文本日记/总结更容易出现格式漂移，优先选官方直连。')).toBeInTheDocument();
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('DeepSeek'));
-    expect(await screen.findByText('建议优先使用 deepseek-v4-flash 一类非慢思考模型做结构化解析；deepseek-v4-pro 可用，但长文本更容易超时。')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('深度求索'));
+    expect(screen.queryByText('建议优先使用 deepseek-v4-flash 一类非慢思考模型做结构化解析；deepseek-v4-pro 可用，但长文本更容易超时。')).not.toBeInTheDocument();
+  });
+
+  it('reloads the saved API key draft when reopening the modal', async () => {
+    aiSecretReadMock
+      .mockResolvedValueOnce({
+        apiKey: 'sk-existing-key',
+        status: {
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 3,
+        },
+      })
+      .mockResolvedValueOnce({
+        apiKey: 'sk-existing-key',
+        status: {
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 3,
+        },
+      });
+
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByLabelText('API Key')).toHaveValue('sk-existing-key');
+
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByLabelText('API Key')).toHaveValue('sk-existing-key');
   });
 
   it('auto-discovers models again after closing and reopening the modal', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 6,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -985,6 +1105,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('refreshes available models when the base URL is committed with a local API key', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 4,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -1026,14 +1155,13 @@ describe('UserOptionsModal AI settings', () => {
 
     const {
       apiKeyInput,
-      saveApiKeyButton,
       modelInput,
     } = await renderAiSettingsModal();
 
     fireEvent.change(apiKeyInput, {
       target: { value: 'sk-fallback-key' },
     });
-    fireEvent.click(saveApiKeyButton);
+    await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
@@ -1051,6 +1179,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('shows discovery warnings in the compact AI settings UI', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 4,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -1077,6 +1214,15 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('keeps the latest model discovery result when older requests resolve later', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 5,
+      },
+    });
     aiSecretReadStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -1111,11 +1257,11 @@ describe('UserOptionsModal AI settings', () => {
     });
     fireEvent.blur(baseUrlInput);
 
-    const providerLabel = await screen.findByText('Provider 预设');
+    const providerLabel = await screen.findByText('提供商');
     const providerItem = providerLabel.closest('.ant-form-item');
     expect(providerItem).not.toBeNull();
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
-    fireEvent.click(await screen.findByText('DeepSeek'));
+    fireEvent.click(await screen.findByText('深度求索'));
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledTimes(2);

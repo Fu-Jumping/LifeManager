@@ -118,14 +118,27 @@ describe('TaskManager Color and Recycle Bin', () => {
 
     const toolbar = document.querySelector('.task-manager-toolbar');
     const tabs = document.querySelector('.task-manager-tabs');
+    const filters = document.querySelector('.task-manager-filters');
 
     expect(toolbar).toBeInTheDocument();
     expect(toolbar).toHaveStyle({
+      flexWrap: 'nowrap',
+      gap: '8px',
       borderBottomStyle: 'solid',
       borderBottomWidth: '1px',
       borderBottomColor: 'var(--color-border-light)',
     });
     expect(tabs).toBeInTheDocument();
+    expect(tabs).toHaveStyle({
+      minWidth: '0',
+      flex: '1 1 auto',
+    });
+    expect(filters).toBeInTheDocument();
+    expect(filters).toHaveStyle({
+      flexShrink: '0',
+      flexWrap: 'nowrap',
+      columnGap: '6px',
+    });
   });
 
   it('uses radio buttons for the show-completed toggle', async () => {
@@ -162,6 +175,32 @@ describe('TaskManager Color and Recycle Bin', () => {
     expect(document.querySelector('.task-manager-filters .ant-radio-group')).toBeInTheDocument();
   });
 
+  it('stacks blocked and in-review columns vertically in status kanban mode', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [
+        { id: 'todo-1', title: 'Todo Task', status: 'todo', deletedAt: undefined },
+        { id: 'blocked-1', title: 'Blocked Task', status: 'blocked', deletedAt: undefined },
+        { id: 'review-1', title: 'Review Task', status: 'in_review', deletedAt: undefined },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      journals: {},
+    });
+
+    render(<TaskManager />);
+
+    const kanbanTab = await screen.findByRole('tab', { name: /看板/ });
+    fireEvent.click(kanbanTab);
+
+    const secondaryStack = await screen.findByTestId('task-kanban-secondary-stack');
+    expect(secondaryStack).toHaveStyle({ flexDirection: 'column' });
+
+    expect(within(secondaryStack).getByTestId('task-kanban-column-blocked')).toBeInTheDocument();
+    expect(within(secondaryStack).getByTestId('task-kanban-column-in_review')).toBeInTheDocument();
+    expect(screen.getByTestId('task-kanban-column-todo')).toBeInTheDocument();
+  });
+
   it('renders the create-task button as a pill button', async () => {
     render(<TaskManager />);
 
@@ -176,7 +215,32 @@ describe('TaskManager Color and Recycle Bin', () => {
     const inlineStyle = button.getAttribute('style') || '';
 
     expect(inlineStyle).toContain('border-radius: 999px');
-    expect(inlineStyle).toContain('height: 40px');
+    expect(inlineStyle).toContain('height: 38px');
+    expect(inlineStyle).toContain('padding: 0px 16px');
+  });
+
+  it('uses compact top-level tab labels and removes the toolbar AI entries', async () => {
+    render(<TaskManager />);
+
+    await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
+
+    expect(screen.getByRole('tab', { name: /列表/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /看板/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /四象限/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /日历/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /甘特图/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /进度/ })).toBeInTheDocument();
+
+    expect(screen.queryByTestId('task-manager-ai-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-overdue-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-study-entry')).not.toBeInTheDocument();
+  });
+
+  it('renders filter and recycle actions as icon-priority buttons with accessible names', async () => {
+    render(<TaskManager />);
+
+    expect(await screen.findByRole('button', { name: /\u7b5b\u9009/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /\u56de\u6536\u7ad9/ })).toBeInTheDocument();
   });
 });
 

@@ -159,6 +159,7 @@ function createWindow () {
   const win = new BrowserWindow({
     width: 1200,
     height: 800,
+    minWidth: 1180,
     backgroundColor: startupThemeSnapshot.backgroundColor,
     frame: false,
     titleBarStyle: 'hidden',

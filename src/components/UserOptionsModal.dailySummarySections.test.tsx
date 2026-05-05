@@ -1,17 +1,62 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
-const { saveSettingsMock } = vi.hoisted(() => ({
+const { saveSettingsMock, dndState } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
   })),
+  dndState: {
+    latestOnDragEnd: null as ((result: {
+      draggableId: string;
+      source: { droppableId: string; index: number };
+      destination: { droppableId: string; index: number } | null;
+    }) => void) | null,
+  },
 }));
 
 vi.mock('../commands/settings', () => ({
   saveSettings: saveSettingsMock,
+}));
+
+vi.mock('@hello-pangea/dnd', () => ({
+  DragDropContext: ({ children, onDragEnd }: { children: React.ReactNode; onDragEnd: typeof dndState.latestOnDragEnd }) => {
+    dndState.latestOnDragEnd = onDragEnd;
+    return <div data-testid="mock-daily-summary-dnd">{children}</div>;
+  },
+  Droppable: ({
+    children,
+    droppableId,
+  }: {
+    children: (provided: {
+      innerRef: () => void;
+      droppableProps: Record<string, unknown>;
+      placeholder: React.ReactNode;
+    }, snapshot: { isDraggingOver: boolean }) => React.ReactNode;
+    droppableId: string;
+  }) => children({
+    innerRef: () => undefined,
+    droppableProps: { 'data-droppable-id': droppableId },
+    placeholder: null,
+  }, { isDraggingOver: false }),
+  Draggable: ({
+    children,
+    draggableId,
+  }: {
+    children: (provided: {
+      innerRef: () => void;
+      draggableProps: { style: Record<string, never> };
+      dragHandleProps: Record<string, unknown>;
+    }, snapshot: { isDragging: boolean }) => React.ReactNode;
+    draggableId: string;
+    index: number;
+  }) => children({
+    innerRef: () => undefined,
+    draggableProps: { style: {} },
+    dragHandleProps: { 'data-drag-handle-id': draggableId },
+  }, { isDragging: false }),
 }));
 
 vi.mock('../services/syncManager', () => ({
@@ -135,30 +180,48 @@ if (!(globalThis as any).ResizeObserver) {
 describe('UserOptionsModal daily summary sections', () => {
   beforeEach(() => {
     saveSettingsMock.mockClear();
+    dndState.latestOnDragEnd = null;
     (window as any).electronAPI = {
       getAppVersion: vi.fn(async () => '2.2.1'),
     };
   });
 
-  it('loads and saves daily summary section visibility settings', async () => {
+  it('loads and saves daily summary section visibility settings through the display settings drag layout', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} />
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /每日总结/ }));
+    const displayTab = await screen.findByRole('tab', { name: /显示设置/ });
+    fireEvent.click(displayTab);
 
-    const focusItem = await screen.findByText('显示今日专注');
-    const focusSwitch = within(focusItem.closest('.ant-form-item') as HTMLElement).getByRole('switch');
-    const tasksItem = screen.getByText('显示任务板块');
-    const tasksSwitch = within(tasksItem.closest('.ant-form-item') as HTMLElement).getByRole('switch');
+    expect(screen.queryByRole('tab', { name: /^每日总结$/ })).not.toBeInTheDocument();
 
-    expect(focusSwitch).toHaveAttribute('aria-checked', 'false');
-    expect(tasksSwitch).toHaveAttribute('aria-checked', 'true');
+    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible');
+    const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
 
-    fireEvent.click(focusSwitch);
-    fireEvent.click(tasksSwitch);
+    expect(within(visibleDropzone).getByTestId('daily-summary-section-card-tasks')).toBeInTheDocument();
+    expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-focus')).toBeInTheDocument();
+
+    await act(async () => {
+      dndState.latestOnDragEnd?.({
+        draggableId: 'focus',
+        source: { droppableId: 'hidden', index: 0 },
+        destination: { droppableId: 'visible', index: 0 },
+      });
+      dndState.latestOnDragEnd?.({
+        draggableId: 'tasks',
+        source: { droppableId: 'visible', index: 0 },
+        destination: { droppableId: 'hidden', index: 0 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(within(visibleDropzone).getByTestId('daily-summary-section-card-focus')).toBeInTheDocument();
+      expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-tasks')).toBeInTheDocument();
+    });
+
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {

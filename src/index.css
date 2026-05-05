@@ -177,8 +177,28 @@ body {
   margin: 0 !important;
 }
 
+.task-manager-tabs {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.task-manager-tabs .ant-tabs-nav-wrap,
+.task-manager-tabs .ant-tabs-nav-list {
+  min-width: 0;
+}
+
+.task-manager-tabs .ant-tabs-tab {
+  margin: 0 4px 0 0 !important;
+  padding-inline: 8px !important;
+}
+
 .task-manager-tabs .ant-tabs-nav::before {
   border-bottom: 1px solid var(--color-border-light) !important;
+}
+
+.task-manager-filters {
+  column-gap: 6px !important;
+  flex-wrap: nowrap !important;
 }
 
 /* Custom Scrollbar */

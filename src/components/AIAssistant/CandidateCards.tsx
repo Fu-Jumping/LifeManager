@@ -32,6 +32,7 @@ import type {
   AIAssistantWeeklyReviewDraft,
 } from '../../types/ai';
 import type { Habit, Task } from '../../types';
+import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 import {
   rankFocusHabitTargets,
@@ -124,6 +125,16 @@ const TASK_SCENE_OPTIONS: Array<{
   { label: '财务', value: 'finance' },
   { label: '习惯', value: 'habit' },
 ];
+
+const TASK_QUADRANT_OPTIONS = Object.entries(TASK_QUADRANTS).map(([value, meta]) => ({
+  value: value as NonNullable<AIAssistantTaskCandidate['quadrant']>,
+  label: meta.label,
+}));
+
+const TASK_STATUS_OPTIONS = Object.entries(TASK_STATUSES).map(([value, meta]) => ({
+  value: value as NonNullable<AIAssistantTaskCandidate['status']>,
+  label: meta.label,
+}));
 
 const MEAL_TYPE_OPTIONS: Array<{
   label: string;
@@ -258,7 +269,9 @@ const hasTaskUpdateContent = (candidate: AIAssistantTaskUpdateCandidate): boolea
   || candidate.description?.trim()
   || candidate.planDate?.trim()
   || candidate.estimatedMinutes !== undefined
-  || candidate.scene,
+  || candidate.scene
+  || candidate.quadrant
+  || candidate.status,
 );
 
 const hasPositiveFocusTimeRange = (candidate: AIAssistantFocusCandidate): boolean => {
@@ -912,6 +925,26 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             style={{ width: 160 }}
                             options={TASK_SCENE_OPTIONS}
                           />
+                          <Select
+                            data-testid={`ai-task-quadrant-${index}`}
+                            value={task.quadrant}
+                            onChange={(value) => onTaskChange?.(index, { quadrant: value })}
+                            allowClear
+                            placeholder="四象限"
+                            disabled={busy}
+                            style={{ width: 160 }}
+                            options={TASK_QUADRANT_OPTIONS}
+                          />
+                          <Select
+                            data-testid={`ai-task-status-${index}`}
+                            value={task.status}
+                            onChange={(value) => onTaskChange?.(index, { status: value })}
+                            allowClear
+                            placeholder="任务状态"
+                            disabled={busy}
+                            style={{ width: 160 }}
+                            options={TASK_STATUS_OPTIONS}
+                          />
                         </Space>
                         <Checkbox
                           checked={task.isDailyPlan}
@@ -925,7 +958,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                         <Space wrap>
                           <Text strong>{task.title}</Text>
-                          {task.scene ? <Tag>{task.scene}</Tag> : null}
+                          {task.scene ? <Tag>{TASK_SCENE_OPTIONS.find((item) => item.value === task.scene)?.label ?? task.scene}</Tag> : null}
+                          {task.quadrant ? <Tag>{TASK_QUADRANTS[task.quadrant].label}</Tag> : null}
+                          {task.status ? <Tag>{TASK_STATUSES[task.status].label}</Tag> : null}
                           {task.isDailyPlan ? <Tag color="gold">明日计划</Tag> : null}
                           {task.estimatedMinutes ? <Tag>{task.estimatedMinutes} 分钟</Tag> : null}
                           {task.planDate ? <Tag>{task.planDate}</Tag> : null}
@@ -1106,6 +1141,26 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             style={{ width: 160 }}
                             options={TASK_SCENE_OPTIONS}
                           />
+                          <Select
+                            data-testid={`ai-task-update-quadrant-${index}`}
+                            value={candidate.quadrant}
+                            onChange={(value) => onTaskUpdateChange?.(index, { quadrant: value })}
+                            allowClear
+                            placeholder="新四象限"
+                            disabled={busy}
+                            style={{ width: 160 }}
+                            options={TASK_QUADRANT_OPTIONS}
+                          />
+                          <Select
+                            data-testid={`ai-task-update-status-${index}`}
+                            value={candidate.status}
+                            onChange={(value) => onTaskUpdateChange?.(index, { status: value })}
+                            allowClear
+                            placeholder="新任务状态"
+                            disabled={busy}
+                            style={{ width: 160 }}
+                            options={TASK_STATUS_OPTIONS}
+                          />
                         </Space>
                       </Space>
                     ) : (
@@ -1115,7 +1170,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {selectedTask ? <Tag color="gold">目标: {selectedTask.title}</Tag> : null}
                           {candidate.planDate ? <Tag>{candidate.planDate}</Tag> : null}
                           {candidate.estimatedMinutes ? <Tag>{candidate.estimatedMinutes} 分钟</Tag> : null}
-                          {candidate.scene ? <Tag>{candidate.scene}</Tag> : null}
+                          {candidate.scene ? <Tag>{TASK_SCENE_OPTIONS.find((item) => item.value === candidate.scene)?.label ?? candidate.scene}</Tag> : null}
+                          {candidate.quadrant ? <Tag>{TASK_QUADRANTS[candidate.quadrant].label}</Tag> : null}
+                          {candidate.status ? <Tag>{TASK_STATUSES[candidate.status].label}</Tag> : null}
                         </Space>
                         {candidate.title ? <Text strong>新标题: {candidate.title}</Text> : null}
                         {candidate.description ? (

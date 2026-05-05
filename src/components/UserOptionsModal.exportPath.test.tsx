@@ -14,6 +14,20 @@ vi.mock('../commands/settings', () => ({
   saveSettings: saveSettingsMock,
 }));
 
+vi.mock('@hello-pangea/dnd', () => ({
+  DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Droppable: ({ children, droppableId }: any) => children({
+    innerRef: () => undefined,
+    droppableProps: { 'data-droppable-id': droppableId },
+    placeholder: null,
+  }, { isDraggingOver: false }),
+  Draggable: ({ children }: any) => children({
+    innerRef: () => undefined,
+    draggableProps: { style: {} },
+    dragHandleProps: {},
+  }, { isDragging: false }),
+}));
+
 vi.mock('../services/syncManager', () => ({
   syncManager: {
     getShellState: vi.fn(async () => ({
@@ -225,7 +239,7 @@ describe('UserOptionsModal export path settings', () => {
       expect(screen.getByDisplayValue('D:\\Exports')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /主题与界面/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /显示设置/ }));
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
 
     await waitFor(() => {

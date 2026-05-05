@@ -63,7 +63,7 @@ describe('DailySummary 明日计划同步', () => {
     expect(screen.queryByRole('button', { name: '从草稿生成任务' })).not.toBeInTheDocument();
   });
 
-  it('保留 AI 规划明天入口和开始计划入口', async () => {
+  it('移除 AI 规划明天入口并保留开始计划入口', async () => {
     render(
       <AntdApp>
         <DailySummary />
@@ -72,7 +72,7 @@ describe('DailySummary 明日计划同步', () => {
 
     await screen.findByTestId('daily-summary-tomorrow-header');
 
-    expect(screen.getByTestId('daily-summary-tomorrow-ai-planning')).toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-tomorrow-ai-planning')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /开始计划/ })).toBeInTheDocument();
   });
 

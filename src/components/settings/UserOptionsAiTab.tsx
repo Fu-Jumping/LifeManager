@@ -1,6 +1,12 @@
 import React from 'react';
 import { AutoComplete, Button, Form, Input, Select, Space, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
+import {
+  ApiOutlined,
+  CloudOutlined,
+  ExperimentOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -19,22 +25,58 @@ interface UserOptionsAiTabProps {
   form: FormInstance;
   sectionTitleStyle: React.CSSProperties;
   aiSecretStatus: AISecretStatus | null;
-  aiSecretLoading: boolean;
   aiKeyDraft: string;
   aiValidationLoading: boolean;
   aiValidationResult: AIConnectionValidationResult | null;
   aiModelDiscoveryLoading: boolean;
   aiModelDiscoveryResult: AIModelDiscoveryResult | null;
   onAiKeyDraftChange: (value: string) => void;
-  onSaveAiApiKey: () => void;
-  onClearAiApiKey: () => void;
   onValidateAiConnection: () => void;
   onAiProviderPresetChange: (
     nextPresetId: AIProviderPreset,
     nextBaseUrl?: string,
   ) => void;
   onAiBaseUrlCommit: () => void;
+  onAiKeyBlur: () => void;
+  onAiKeyPressEnter: () => void;
 }
+
+const PROVIDER_ICON_MAP: Partial<Record<AIProviderPreset, React.ReactNode>> = {
+  openai: <ApiOutlined />,
+  'azure-openai': <CloudOutlined />,
+  deepseek: <ExperimentOutlined />,
+  'dashscope-qwen': <ThunderboltOutlined />,
+  'gemini-openai': <ApiOutlined />,
+  'moonshot-kimi': <ExperimentOutlined />,
+  siliconflow: <ThunderboltOutlined />,
+  zhipu: <ExperimentOutlined />,
+  'new-api': <CloudOutlined />,
+  'custom-openai-compatible': <ApiOutlined />,
+};
+
+const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; secondary: string }> = {
+  openai: { primary: 'OpenAI', secondary: 'OpenAI' },
+  'azure-openai': { primary: 'Azure OpenAI', secondary: 'Azure OpenAI' },
+  deepseek: { primary: '深度求索', secondary: 'DeepSeek' },
+  'dashscope-qwen': { primary: '通义千问', secondary: 'Qwen / DashScope' },
+  'gemini-openai': { primary: 'Gemini', secondary: 'Gemini OpenAI' },
+  'moonshot-kimi': { primary: 'Kimi', secondary: 'Moonshot' },
+  siliconflow: { primary: '硅基流动', secondary: 'SiliconFlow' },
+  zhipu: { primary: '智谱', secondary: 'Zhipu / GLM' },
+  'new-api': { primary: '中转接口', secondary: 'New API' },
+  'custom-openai-compatible': { primary: '自定义兼容接口', secondary: 'OpenAI Compatible' },
+};
+
+const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
+  const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
+  return (
+    <Space size={8}>
+      <span aria-hidden="true">{PROVIDER_ICON_MAP[providerPreset] ?? <ApiOutlined />}</span>
+      <span>{displayMeta.primary}</span>
+      <Text type="secondary">{displayMeta.secondary}</Text>
+    </Space>
+  );
+};
 
 const getSecretStatusLine = (
   status: AISecretStatus | null,
@@ -138,8 +180,6 @@ const getProviderModelHint = (
   providerPreset: AIProviderPreset | undefined,
 ): string | null => {
   switch (providerPreset) {
-    case 'deepseek':
-      return '建议优先使用 deepseek-v4-flash 一类非慢思考模型做结构化解析；deepseek-v4-pro 可用，但长文本更容易超时。';
     case 'moonshot-kimi':
       return '建议优先选择非思考型或更快的 Kimi 模型；长文本结构化解析对慢思考模型更敏感。';
     case 'siliconflow':
@@ -160,18 +200,17 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   form,
   sectionTitleStyle,
   aiSecretStatus,
-  aiSecretLoading,
   aiKeyDraft,
   aiValidationLoading,
   aiValidationResult,
   aiModelDiscoveryLoading,
   aiModelDiscoveryResult,
   onAiKeyDraftChange,
-  onSaveAiApiKey,
-  onClearAiApiKey,
   onValidateAiConnection,
   onAiProviderPresetChange,
   onAiBaseUrlCommit,
+  onAiKeyBlur,
+  onAiKeyPressEnter,
 }) => {
   const providerPreset = Form.useWatch('aiProviderPreset', form) as AIProviderPreset | undefined;
   const baseUrlPreview = Form.useWatch('aiBaseUrl', form) as string | undefined;
@@ -200,6 +239,10 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     value: item.id,
     label: item.label,
   }));
+  const providerOptions = AI_PROVIDER_PRESETS.map((preset) => ({
+    value: preset.id,
+    label: renderProviderLabel(preset.id),
+  }));
 
   const handleProviderChange = (nextPresetId: AIProviderPreset) => {
     const nextPreset = getAIProviderPreset(nextPresetId);
@@ -217,16 +260,14 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
 
       <Form.Item
         name="aiProviderPreset"
-        label="Provider 预设"
+        label="提供商"
         rules={[{ required: true, message: '请选择 AI provider' }]}
       >
         <Select
           placeholder="选择要接入的模型服务"
           onChange={handleProviderChange}
-          options={AI_PROVIDER_PRESETS.map((preset) => ({
-            value: preset.id,
-            label: preset.label,
-          }))}
+          options={providerOptions}
+          optionLabelProp="label"
         />
       </Form.Item>
 
@@ -264,29 +305,34 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         </Form.Item>
       </div>
 
-      <Form.Item
-        name="aiEnableStreaming"
-        label="启用流式输出"
-        valuePropName="checked"
+      <div
+        data-testid="ai-settings-switch-row"
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}
       >
-        <Switch
-          aria-label="启用流式输出"
-          checkedChildren="开启"
-          unCheckedChildren="关闭"
-        />
-      </Form.Item>
+        <Form.Item
+          name="aiEnableStreaming"
+          label="启用流式输出"
+          valuePropName="checked"
+        >
+          <Switch
+            aria-label="启用流式输出"
+            checkedChildren="开启"
+            unCheckedChildren="关闭"
+          />
+        </Form.Item>
 
-      <Form.Item
-        name="aiAllowWellnessWrites"
-        label="允许 AI 写入健康记录"
-        valuePropName="checked"
-      >
-        <Switch
-          aria-label="允许 AI 写入健康记录"
-          checkedChildren="开启"
-          unCheckedChildren="关闭"
-        />
-      </Form.Item>
+        <Form.Item
+          name="aiAllowWellnessWrites"
+          label="允许 AI 写入健康记录"
+          valuePropName="checked"
+        >
+          <Switch
+            aria-label="允许 AI 写入健康记录"
+            checkedChildren="开启"
+            unCheckedChildren="关闭"
+          />
+        </Form.Item>
+      </div>
 
       <Form.Item
         label={<label htmlFor="ai-api-key-input">API Key</label>}
@@ -297,6 +343,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           placeholder="输入当前设备使用的 API Key"
           value={aiKeyDraft}
           onChange={(event) => onAiKeyDraftChange(event.target.value)}
+          onBlur={onAiKeyBlur}
+          onPressEnter={onAiKeyPressEnter}
         />
       </Form.Item>
 
@@ -308,24 +356,6 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           loading={aiValidationLoading}
         >
           测试连接
-        </Button>
-        <Button
-          type="primary"
-          aria-label="保存 API Key"
-          data-testid="ai-settings-save-api-key"
-          onClick={onSaveAiApiKey}
-          loading={aiSecretLoading}
-        >
-          保存 API Key
-        </Button>
-        <Button
-          danger
-          aria-label="清除 API Key"
-          data-testid="ai-settings-clear-api-key"
-          onClick={onClearAiApiKey}
-          disabled={aiSecretLoading || !aiSecretStatus?.hasKey}
-        >
-          清除 API Key
         </Button>
       </Space>
 

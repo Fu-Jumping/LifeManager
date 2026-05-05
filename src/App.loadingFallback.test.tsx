@@ -1,0 +1,109 @@
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockAppDependencies = (options?: { suspendDailySummary?: boolean }) => {
+  if (options?.suspendDailySummary) {
+    vi.doMock('./pages/DailySummary', async () => {
+      await new Promise(() => {});
+      return {
+        default: () => <div data-testid="daily-summary-page">DailySummary</div>,
+      };
+    });
+  } else {
+    vi.doMock('./pages/DailySummary', () => ({
+      default: () => <div data-testid="daily-summary-page">DailySummary</div>,
+    }));
+  }
+  vi.doMock('./pages/TaskManager', () => ({ default: () => <div>TaskManager</div> }));
+  vi.doMock('./pages/FocusTimer', () => ({ default: () => <div>FocusTimer</div> }));
+  vi.doMock('./pages/Statistics', () => ({ default: () => <div>Statistics</div> }));
+  vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
+  vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
+  vi.doMock('./pages/Calendar', () => ({ default: () => <div>Calendar</div> }));
+  vi.doMock('./pages/DietRecord', () => ({ default: () => <div>DietRecord</div> }));
+  vi.doMock('./pages/Notes', () => ({ default: () => <div>Notes</div> }));
+  vi.doMock('./pages/JournalLibrary', () => ({ default: () => <div>JournalLibrary</div> }));
+  vi.doMock('./pages/AIAssistant', () => ({ default: () => <div>AIAssistant</div> }));
+  vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
+  vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
+  vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));
+  vi.doMock('./components/SidebarMenuDnd', () => ({ default: () => null }));
+  vi.doMock('./components/TitlebarDate', () => ({ default: () => <div>TitlebarDate</div> }));
+  vi.doMock('./components/CustomLoading', () => ({
+    default: () => <div data-testid="custom-loading">custom-loading</div>,
+  }));
+  vi.doMock('./services/taskScheduler', () => ({
+    checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
+  }));
+  vi.doMock('@hello-pangea/dnd', () => ({
+    DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    Droppable: ({ children }: { children: (provided: any) => React.ReactNode }) =>
+      children({
+        innerRef: vi.fn(),
+        droppableProps: {},
+        placeholder: null,
+      }),
+    Draggable: ({ children }: { children: (provided: any, snapshot: any) => React.ReactNode }) =>
+      children(
+        {
+          innerRef: vi.fn(),
+          draggableProps: { style: {} },
+          dragHandleProps: {},
+        },
+        { isDragging: false },
+      ),
+  }));
+};
+
+describe('App page loading fallback', () => {
+  beforeEach(() => {
+    sessionStorage.setItem('splashShown', 'true');
+    localStorage.setItem('sidebarCollapsed', 'false');
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn().mockResolvedValue({
+        settings: {
+          general: { theme: 'sunset' },
+          interface: {
+            showSplashScreen: false,
+            closeAction: 'ask',
+            buttonSfxEnabled: true,
+          },
+          focus: {
+            sounds: {
+              volume: 50,
+            },
+          },
+        },
+      }),
+      minimize: vi.fn(),
+      toggleMaximize: vi.fn(),
+      close: vi.fn(),
+      onUpdateAvailable: vi.fn(() => () => {}),
+      onUpdateDownloaded: vi.fn(() => () => {}),
+      onUpdateError: vi.fn(() => () => {}),
+      onMaximizedChange: vi.fn(() => () => {}),
+      onZoomChanged: vi.fn(() => () => {}),
+      onOpenPage: vi.fn(() => () => {}),
+    };
+  });
+
+  afterEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = '';
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+  });
+
+  it('uses the shared custom loading indicator for page-level suspense fallback', async () => {
+    mockAppDependencies({ suspendDailySummary: true });
+
+    const { default: App } = await import('./App');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('custom-loading')).toBeInTheDocument();
+  });
+});

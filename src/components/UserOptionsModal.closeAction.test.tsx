@@ -13,6 +13,20 @@ vi.mock('../commands/settings', () => ({
   saveSettings: saveSettingsMock,
 }));
 
+vi.mock('@hello-pangea/dnd', () => ({
+  DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Droppable: ({ children, droppableId }: any) => children({
+    innerRef: () => undefined,
+    droppableProps: { 'data-droppable-id': droppableId },
+    placeholder: null,
+  }, { isDraggingOver: false }),
+  Draggable: ({ children }: any) => children({
+    innerRef: () => undefined,
+    draggableProps: { style: {} },
+    dragHandleProps: {},
+  }, { isDragging: false }),
+}));
+
 vi.mock('../services/syncManager', () => ({
   syncManager: {
     getShellState: vi.fn(async () => ({
@@ -107,6 +121,7 @@ describe('UserOptionsModal closeAction setting', () => {
       </AntdApp>,
     );
 
+    expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
     const closeActionLabel = await screen.findByText('关闭窗口时');
     const formItem = closeActionLabel.closest('.ant-form-item');
     expect(formItem).not.toBeNull();

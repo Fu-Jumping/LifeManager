@@ -16,6 +16,7 @@ import type {
   AIConnectionValidationInput,
   AIConnectionValidationResult,
   AISecretStatus,
+  AISecretValueSnapshot,
 } from './shared/ai/providerTypes';
 import type {
   AIAssistantCoachInput,
@@ -107,6 +108,7 @@ declare global {
       ) => Promise<AuthSessionSnapshot>;
       authSessionClear?: () => Promise<AuthSessionSnapshot>;
       aiSecretReadStatus?: () => Promise<AISecretStatus>;
+      aiSecretRead?: () => Promise<AISecretValueSnapshot>;
       aiSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
       aiSecretClear?: () => Promise<AISecretStatus>;
       aiValidateConnection?: (

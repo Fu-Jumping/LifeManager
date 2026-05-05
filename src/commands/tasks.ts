@@ -23,6 +23,8 @@ export interface UpdateTaskFieldsPatch {
   planDate?: string;
   estimatedTime?: number;
   scene?: Task['scene'];
+  quadrant?: Task['quadrant'];
+  status?: Task['status'];
 }
 
 export interface SoftDeleteTaskResult extends SetTaskCompletedResult {
@@ -197,6 +199,8 @@ export const createTaskCommands = (
       planDate: nextPlanDate,
       estimatedTime: patch.estimatedTime ?? existingTask.estimatedTime,
       scene: patch.scene ?? existingTask.scene,
+      quadrant: patch.quadrant ?? existingTask.quadrant,
+      status: patch.status ?? existingTask.status,
       ...(patch.planDate !== undefined && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
         ? { startDate: patch.planDate }
         : {}),
@@ -208,6 +212,8 @@ export const createTaskCommands = (
       || nextTask.planDate !== existingTask.planDate
       || nextTask.estimatedTime !== existingTask.estimatedTime
       || nextTask.scene !== existingTask.scene
+      || nextTask.quadrant !== existingTask.quadrant
+      || nextTask.status !== existingTask.status
       || nextTask.startDate !== existingTask.startDate
     );
 

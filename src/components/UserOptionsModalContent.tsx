@@ -23,10 +23,8 @@ import {
     SettingOutlined,
     ClockCircleOutlined,
     BellOutlined,
-    HeartOutlined,
     BgColorsOutlined,
     CloudSyncOutlined,
-    AppstoreOutlined,
     RobotOutlined,
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
@@ -67,10 +65,9 @@ const { Option } = Select;
 const UserOptionsSyncTab = lazy(() => import('./settings/UserOptionsSyncTab'));
 const UserOptionsDataTab = lazy(() => import('./settings/UserOptionsDataTab'));
 const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'));
-const UserOptionsCompanionTab = lazy(() => import('./settings/UserOptionsCompanionTab'));
+const UserOptionsDisplayTab = lazy(() => import('./settings/UserOptionsDisplayTab'));
 const UserOptionsFocusTab = lazy(() => import('./settings/UserOptionsFocusTab'));
 const UserOptionsNotificationsTab = lazy(() => import('./settings/UserOptionsNotificationsTab'));
-const UserOptionsDailySummaryTab = lazy(() => import('./settings/UserOptionsDailySummaryTab'));
 const UserOptionsAiTab = lazy(() => import('./settings/UserOptionsAiTab'));
 
 interface UserOptionsModalProps {
@@ -82,6 +79,7 @@ interface UserOptionsModalProps {
 const USER_OPTIONS_MODAL_TOP_OFFSET = 24;
 const USER_OPTIONS_MODAL_BODY_MAX_HEIGHT = 640;
 const USER_OPTIONS_MODAL_BODY_HEIGHT = 'calc(100vh - 192px)';
+const AI_API_KEY_AUTOSAVE_DELAY_MS = 500;
 
 const tabContentStyle: React.CSSProperties = {
     padding: '0 20px 8px',
@@ -297,9 +295,17 @@ const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
     return result;
 };
 
+const normalizeUserOptionsTab = (tab?: string): string => {
+    if (tab === 'companion' || tab === 'appearance' || tab === 'daily-summary') {
+        return 'display';
+    }
+
+    return tab ?? 'profile';
+};
+
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
-    const [activeTab, setActiveTab] = useState(initialTab);
+    const [activeTab, setActiveTab] = useState(() => normalizeUserOptionsTab(initialTab));
     const [settings, setSettings] = useState<AppSettings | null>(null);
     const [loading, setLoading] = useState(false);
     const [form] = Form.useForm();
@@ -318,6 +324,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
     const [aiKeyDraft, setAiKeyDraft] = useState('');
+    const [aiCommittedKeyValue, setAiCommittedKeyValue] = useState<string | null>(null);
     const [aiValidationLoading, setAiValidationLoading] = useState(false);
     const [aiValidationResult, setAiValidationResult] = useState<AIConnectionValidationResult | null>(null);
     const [aiModelDiscoveryLoading, setAiModelDiscoveryLoading] = useState(false);
@@ -325,13 +332,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const aiModelDiscoveryRequestIdRef = useRef(0);
     const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
     const aiModelDiscoverySkipNextEffectRef = useRef(false);
+    const aiKeyAutosaveTimerRef = useRef<number | null>(null);
+    const aiKeyDraftRef = useRef('');
+    const aiCommittedKeyValueRef = useRef<string | null>(null);
+    const aiSecretLoadingRef = useRef(false);
     const watchedAiProviderPreset = Form.useWatch('aiProviderPreset', form);
     const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
     const watchedAiModel = Form.useWatch('aiModel', form);
 
     useEffect(() => {
         if (visible) {
-            setActiveTab(initialTab);
+            setActiveTab(normalizeUserOptionsTab(initialTab));
             void fetchSettings();
             void fetchSyncShellState();
             void fetchAISecretStatus();
@@ -358,6 +369,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAiSecretStatus(null);
             setAiSecretLoading(false);
             setAiKeyDraft('');
+            setAiCommittedKeyValue(null);
             setAiValidationLoading(false);
             setAiValidationResult(null);
             aiModelDiscoveryRequestIdRef.current += 1;
@@ -365,8 +377,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             aiModelDiscoverySkipNextEffectRef.current = false;
             setAiModelDiscoveryLoading(false);
             setAiModelDiscoveryResult(null);
+            if (aiKeyAutosaveTimerRef.current !== null) {
+                window.clearTimeout(aiKeyAutosaveTimerRef.current);
+                aiKeyAutosaveTimerRef.current = null;
+            }
         }
     }, [visible, initialTab, form]);
+
+    useEffect(() => {
+        aiKeyDraftRef.current = aiKeyDraft;
+    }, [aiKeyDraft]);
+
+    useEffect(() => {
+        aiCommittedKeyValueRef.current = aiCommittedKeyValue;
+    }, [aiCommittedKeyValue]);
+
+    useEffect(() => {
+        aiSecretLoadingRef.current = aiSecretLoading;
+    }, [aiSecretLoading]);
 
     useEffect(() => {
         if (!visible) {
@@ -528,18 +556,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const fetchAISecretStatus = async () => {
-        if (!window.electronAPI?.aiSecretReadStatus) {
+        if (!window.electronAPI?.aiSecretRead) {
             setAiSecretStatus(null);
+            setAiCommittedKeyValue(null);
+            setAiKeyDraft('');
             return;
         }
 
         try {
             setAiSecretLoading(true);
-            const nextStatus = await aiSecretStore.readStatus();
-            setAiSecretStatus(nextStatus);
+            const snapshot = await aiSecretStore.read();
+            setAiSecretStatus(snapshot.status);
+            setAiCommittedKeyValue(snapshot.apiKey);
+            setAiKeyDraft(snapshot.apiKey ?? '');
         } catch (error) {
             console.error('Failed to load AI secret status', error);
             setAiSecretStatus(null);
+            setAiCommittedKeyValue(null);
+            setAiKeyDraft('');
         } finally {
             setAiSecretLoading(false);
         }
@@ -574,6 +608,90 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         aiModelDiscoveryRequestIdRef.current += 1;
         setAiModelDiscoveryLoading(false);
         setAiModelDiscoveryResult(null);
+    };
+
+    const clearAiKeyAutosaveTimer = () => {
+        if (aiKeyAutosaveTimerRef.current !== null) {
+            window.clearTimeout(aiKeyAutosaveTimerRef.current);
+            aiKeyAutosaveTimerRef.current = null;
+        }
+    };
+
+    const invalidateAiValidationState = () => {
+        setAiValidationResult(null);
+        form.setFieldValue('aiLastValidatedAt', null);
+    };
+
+    const persistAiApiKey = async (
+        requestedValue = aiKeyDraftRef.current,
+    ): Promise<void> => {
+        if (aiSecretLoadingRef.current) {
+            return;
+        }
+
+        const currentCommittedValue = aiCommittedKeyValueRef.current;
+        if (requestedValue === (currentCommittedValue ?? '')) {
+            return;
+        }
+
+        try {
+            setAiSecretLoading(true);
+            clearAiKeyAutosaveTimer();
+
+            if (!requestedValue.trim()) {
+                const nextStatus = await aiSecretStore.clear();
+                setAiSecretStatus(nextStatus);
+                setAiCommittedKeyValue(null);
+                setAiKeyDraft('');
+                invalidateAiValidationState();
+                resetAiModelDiscoveryState();
+                return;
+            }
+
+            const nextStatus = await aiSecretStore.save(requestedValue);
+            setAiSecretStatus(nextStatus);
+            setAiCommittedKeyValue(requestedValue);
+            invalidateAiValidationState();
+            resetAiModelDiscoveryState();
+            if (nextStatus.hasKey) {
+                discoverAiModels({ secretStatus: nextStatus });
+            }
+        } catch (error) {
+            console.error('Failed to persist AI API key', error);
+            message.error(
+                error instanceof Error && error.message.trim()
+                    ? error.message
+                    : 'AI API Key 保存失败',
+            );
+        } finally {
+            setAiSecretLoading(false);
+        }
+    };
+
+    const scheduleAiApiKeyPersist = (nextValue: string) => {
+        clearAiKeyAutosaveTimer();
+        aiKeyAutosaveTimerRef.current = window.setTimeout(() => {
+            aiKeyAutosaveTimerRef.current = null;
+            void persistAiApiKey(nextValue);
+        }, AI_API_KEY_AUTOSAVE_DELAY_MS);
+    };
+
+    const flushAiApiKeyPersist = async (): Promise<void> => {
+        clearAiKeyAutosaveTimer();
+        await persistAiApiKey(aiKeyDraftRef.current);
+    };
+
+    const handleAiKeyDraftChange = (value: string) => {
+        setAiKeyDraft(value);
+        scheduleAiApiKeyPersist(value);
+    };
+
+    const handleAiKeyBlur = () => {
+        void flushAiApiKeyPersist();
+    };
+
+    const handleAiKeyPressEnter = () => {
+        void flushAiApiKeyPersist();
     };
 
     const getAiModelDiscoveryHandledKey = (
@@ -929,6 +1047,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const handleSave = async (): Promise<boolean> => {
         try {
+            await flushAiApiKeyPersist();
             await form.validateFields();
             if (!settings) {
                 message.warning('设置加载中，请稍后重试');
@@ -960,7 +1079,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const handleRequestClose = () => {
         if (!form.isFieldsTouched(true)) {
-            onClose();
+            void flushAiApiKeyPersist().finally(() => onClose());
             return;
         }
         modal.confirm({
@@ -975,67 +1094,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 if (!ok) return Promise.reject();
                 return undefined;
             },
-            onCancel: () => onClose(),
+            onCancel: () => {
+                void flushAiApiKeyPersist().finally(() => onClose());
+            },
         });
-    };
-
-    const handleSaveAiApiKey = () => {
-        if (aiSecretLoading) {
-            return;
-        }
-
-        void (async () => {
-            try {
-                setAiSecretLoading(true);
-                const nextStatus = await aiSecretStore.save(aiKeyDraft);
-                setAiSecretStatus(nextStatus);
-                setAiValidationResult(null);
-                form.setFieldValue('aiLastValidatedAt', null);
-                setAiKeyDraft('');
-                resetAiModelDiscoveryState();
-                if (nextStatus.hasKey) {
-                    discoverAiModels({ secretStatus: nextStatus });
-                }
-                message.success('AI API Key 已保存到本机');
-            } catch (error) {
-                console.error('Failed to save AI API key', error);
-                message.error(
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : 'AI API Key 保存失败',
-                );
-            } finally {
-                setAiSecretLoading(false);
-            }
-        })();
-    };
-
-    const handleClearAiApiKey = () => {
-        if (aiSecretLoading || !aiSecretStatus?.hasKey) {
-            return;
-        }
-
-        void (async () => {
-            try {
-                setAiSecretLoading(true);
-                const nextStatus = await aiSecretStore.clear();
-                setAiSecretStatus(nextStatus);
-                setAiValidationResult(null);
-                form.setFieldValue('aiLastValidatedAt', null);
-                setAiKeyDraft('');
-                resetAiModelDiscoveryState();
-                message.success('AI API Key 已从本机清除');
-            } catch (error) {
-                console.error('Failed to clear AI API key', error);
-                message.error(
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : 'AI API Key 清除失败',
-                );
-            } finally {
-                setAiSecretLoading(false);
-            }
-        })();
     };
 
     const handleAiProviderPresetChange = (
@@ -1044,8 +1106,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     ) => {
         aiModelDiscoverySkipNextEffectRef.current = true;
         resetAiModelDiscoveryState();
-        setAiValidationResult(null);
-        form.setFieldValue('aiLastValidatedAt', null);
+        invalidateAiValidationState();
 
         if (aiSecretStatus?.hasKey && nextBaseUrl?.trim()) {
             discoverAiModels({
@@ -1385,17 +1446,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
         },
         {
-            key: 'companion',
+            key: 'display',
             label: (
                 <span>
-                    <HeartOutlined />
-                    陪伴与欢迎
+                    <BgColorsOutlined />
+                    显示设置
                 </span>
             ),
-            children: activeTab === 'companion' ? (
+            children: activeTab === 'display' ? (
                 <div style={tabContentStyle}>
                     <Suspense fallback={null}>
-                        <UserOptionsCompanionTab
+                        <UserOptionsDisplayTab
                             form={form}
                             buildSettingsFromValues={buildSettingsFromValues}
                             sectionTitleStyle={sectionTitleStyle}
@@ -1403,54 +1464,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     </Suspense>
                 </div>
             ) : null,
-        },
-        {
-            key: 'appearance',
-            label: (
-                <span>
-                    <BgColorsOutlined />
-                    主题与界面
-                </span>
-            ),
-            children: (
-                <div style={tabContentStyle}>
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>主题与界面</Title>
-                        <Form.Item name="theme" label="主题模式">
-                            <Select>
-                                <Option value="emerald">翠叶</Option>
-                                <Option value="soil">深壤</Option>
-                                <Option value="mist">晨雾</Option>
-                                <Option value="sunrise">朝阳</Option>
-                                <Option value="sky">晴空</Option>
-                                <Option value="sunset">暮光</Option>
-                                <Option value="auto">跟随时间自动切换</Option>
-                            </Select>
-                        </Form.Item>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.theme !== curr.theme} noStyle>
-                            {({ getFieldValue }) => getFieldValue('theme') === 'auto' ? (
-                                <Alert
-                                    title="自动切换时间表"
-                                    description="05:00-08:00 晨雾，08:00-11:00 朝阳，11:00-14:00 翠叶，14:00-16:00 晴空，16:00-19:00 暮光，19:00-05:00 深壤。"
-                                    type="info"
-                                    showIcon
-                                    style={{ marginBottom: 20 }}
-                                />
-                            ) : null}
-                        </Form.Item>
-                        <Form.Item name="showSplashScreen" label="显示开屏动画" valuePropName="checked">
-                            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                        </Form.Item>
-                        <Form.Item name="closeAction" label="关闭窗口时">
-                            <Select>
-                                <Option value="ask">每次询问</Option>
-                                <Option value="quit">直接退出</Option>
-                                <Option value="tray">隐藏到系统托盘</Option>
-                            </Select>
-                        </Form.Item>
-                    </Form>
-                </div>
-            ),
         },
         {
             key: 'schedule',
@@ -1536,25 +1549,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
         },
         {
-            key: 'daily-summary',
-            label: (
-                <span>
-                    <AppstoreOutlined />
-                    每日总结
-                </span>
-            ),
-            children: activeTab === 'daily-summary' ? (
-                <div style={tabContentStyle}>
-                    <Suspense fallback={null}>
-                        <UserOptionsDailySummaryTab
-                            form={form}
-                            sectionTitleStyle={sectionTitleStyle}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
-        },
-        {
             key: 'focus',
             label: (
                 <span>
@@ -1607,18 +1601,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             form={form}
                             sectionTitleStyle={sectionTitleStyle}
                             aiSecretStatus={aiSecretStatus}
-                            aiSecretLoading={aiSecretLoading}
                             aiKeyDraft={aiKeyDraft}
                             aiValidationLoading={aiValidationLoading}
                             aiValidationResult={aiValidationResult}
                             aiModelDiscoveryLoading={aiModelDiscoveryLoading}
                             aiModelDiscoveryResult={aiModelDiscoveryResult}
-                            onAiKeyDraftChange={setAiKeyDraft}
-                            onSaveAiApiKey={handleSaveAiApiKey}
-                            onClearAiApiKey={handleClearAiApiKey}
+                            onAiKeyDraftChange={handleAiKeyDraftChange}
                             onValidateAiConnection={handleValidateAiConnection}
                             onAiProviderPresetChange={handleAiProviderPresetChange}
                             onAiBaseUrlCommit={handleAiBaseUrlCommit}
+                            onAiKeyBlur={handleAiKeyBlur}
+                            onAiKeyPressEnter={handleAiKeyPressEnter}
                         />
                     </Suspense>
                 </div>

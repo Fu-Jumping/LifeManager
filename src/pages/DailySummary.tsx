@@ -659,31 +659,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
   const dailySummarySourceUi = getAIAssistantEntrySourceUi('daily-summary');
   const currentJournal = data.journals[currentDate];
-  const completedTodayTasks = displayRegularTasks.filter((task) => task.status === 'completed');
   const openTodayTasks = displayRegularTasks.filter((task) => task.status !== 'completed');
-  const formatTaskPromptSection = (
-    title: string,
-    taskTitles: string[],
-  ): string | null => (
-    taskTitles.length > 0
-      ? `${title}：\n${taskTitles.map((item) => `- ${item}`).join('\n')}`
-      : null
-  );
   const dailySummaryBaseContextSummary = buildDailySummaryAIContextSummary({
     currentDate,
     todayTaskTotal: displayRegularTasks.length,
-    todayTaskCompleted: completedTodayTasks.length,
+    todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
     tomorrowTaskCount: tomorrowTasks.length,
     lifeLogText: currentJournal?.lifeLog,
   });
 
   const handleOpenDailySummaryAI = (
-    mode: 'capture' | 'wrap-up' | 'tomorrow-plan' | 'pending-memory' = 'capture',
+    mode: 'capture' | 'pending-memory' = 'capture',
   ) => {
     const sections: string[] = [];
-    const completedTaskTitles = completedTodayTasks.slice(0, 5).map((task) => task.title);
     const openTaskTitles = openTodayTasks.slice(0, 5).map((task) => task.title);
-    const tomorrowTaskTitles = tomorrowTasks.slice(0, 5).map((task) => task.title);
     const pendingReminderItems = dailySummaryMemoryReminder?.items ?? [];
 
     if (currentJournal?.lifeLog?.trim()) {
@@ -693,19 +682,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const suggestedInput = sections.length > 0
       ? `${sections.join('\n\n')}\n\n请帮我整理成任务和今日总结补充；如果有明天的事，请直接整理成明天任务。`
       : dailySummarySourceUi.defaultSuggestedInput;
-    const wrapUpInput = [
-      currentJournal?.lifeLog?.trim()
-        ? `今日记录：\n${currentJournal.lifeLog.trim()}`
-        : '今天还没有写今日记录，请围绕今天已完成和仍待推进的事情帮我补一版收口草稿。',
-      formatTaskPromptSection('今天已完成的任务', completedTaskTitles),
-      formatTaskPromptSection('今天仍在推进的任务', openTaskTitles),
-      '请帮我补一段今日总结，提炼需要进入周回顾的线索，并把明天要继续推进的事项整理成候选。',
-    ].filter(Boolean).join('\n\n');
-    const tomorrowTaskPlanningInput = [
-      formatTaskPromptSection('今天未完成、需要延续的事项', openTaskTitles),
-      formatTaskPromptSection('明天已排进计划的任务', tomorrowTaskTitles),
-      '请帮我补齐明天任务，并把需要单独追踪的事项拆成任务候选。',
-    ].filter(Boolean).join('\n\n');
     const pendingMemoryInput = [
       pendingReminderItems.length > 0
         ? [
@@ -718,48 +694,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           }).join('\n'),
         ].join('\n')
         : '当前有待确认记忆，但线索信息暂不完整，请先补全可确认内容。',
-      formatTaskPromptSection('今天仍在推进的任务', openTaskTitles),
+      openTaskTitles.length > 0
+        ? `今天仍在推进的任务：\n${openTaskTitles.map((item) => `- ${item}`).join('\n')}`
+        : null,
       currentJournal?.lifeLog?.trim()
         ? `今日记录片段：\n${currentJournal.lifeLog.trim()}`
         : '今日记录还比较空，请优先帮我补充能支撑记忆确认的事实线索。',
       '请先给出需要追问的关键问题，再整理可确认的记忆草稿和对应任务候选。',
     ].filter(Boolean).join('\n\n');
 
-    const nextSuggestedInput = mode === 'wrap-up'
-      ? wrapUpInput
-      : mode === 'tomorrow-plan'
-        ? tomorrowTaskPlanningInput
-        : mode === 'pending-memory'
-          ? pendingMemoryInput
-        : suggestedInput;
-    const nextContextSummary = mode === 'wrap-up'
+    const nextSuggestedInput = mode === 'pending-memory'
+      ? pendingMemoryInput
+      : suggestedInput;
+    const nextContextSummary = mode === 'pending-memory'
       ? [
         dailySummaryBaseContextSummary,
-        completedTaskTitles.length > 0
-          ? `今日完成重点：${completedTaskTitles.join(' / ')}`
-          : '今日完成重点仍为空',
-        '当前入口：晚间收口',
+        dailySummaryMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
+        '当前入口：待确认记忆补全',
       ].join('；')
-      : mode === 'tomorrow-plan'
-        ? [
-          dailySummaryBaseContextSummary,
-          openTaskTitles.length > 0
-            ? `需要延续的事项：${openTaskTitles.join(' / ')}`
-            : '当前没有明显需要延续的事项',
-          '当前入口：明日规划',
-        ].join('；')
-        : mode === 'pending-memory'
-          ? [
-            dailySummaryBaseContextSummary,
-            dailySummaryMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
-            '当前入口：待确认记忆补全',
-          ].join('；')
-        : [
-          dailySummaryBaseContextSummary,
-          openTaskTitles.length > 0
-            ? `今日未完成重点：${openTaskTitles.join(' / ')}`
-            : '今日未完成重点为空',
-        ].join('；');
+      : [
+        dailySummaryBaseContextSummary,
+        openTaskTitles.length > 0
+          ? `今日未完成重点：${openTaskTitles.join(' / ')}`
+          : '今日未完成重点为空',
+      ].join('；');
 
     onOpenAIAssistant?.(buildAIAssistantLaunchRequest('daily-summary', {
       suggestedInput: nextSuggestedInput,
@@ -1102,16 +1060,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     >
                         {dailySummarySourceUi.entryButtonLabel}
                     </Button>
-                    <Button
-                        data-testid="daily-summary-topbar-ai-wrap-up-button"
-                        type="default"
-                        size="large"
-                        shape="round"
-                        style={topBarJournalLibraryEntryButtonStyle}
-                        onClick={() => handleOpenDailySummaryAI('wrap-up')}
-                    >
-                        AI 晚间收口
-                    </Button>
                 </div>
                 <Button 
                     data-testid="daily-summary-export-button"
@@ -1323,15 +1271,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                             onClick={() => onNavigate?.('10')}
                         >
                             查看日记库
-                        </Button>
-                        <Button
-                            type="text"
-                            size="small"
-                            icon={<RobotOutlined />}
-                            data-testid="daily-summary-journal-ai-wrap-up"
-                            onClick={() => handleOpenDailySummaryAI('wrap-up')}
-                        >
-                            AI 收口
                         </Button>
                         <Tooltip title="清空内容">
                             <Button
@@ -1667,14 +1606,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                         data-testid="daily-summary-tomorrow-actions"
                         style={responsiveCardHeaderActionsStyle}
                     >
-                        <Button
-                            size="small"
-                            icon={<RobotOutlined />}
-                            data-testid="daily-summary-tomorrow-ai-planning"
-                            onClick={() => handleOpenDailySummaryAI('tomorrow-plan')}
-                        >
-                            AI 规划明天
-                        </Button>
                         <Button 
                             type="primary" 
                             size="small"

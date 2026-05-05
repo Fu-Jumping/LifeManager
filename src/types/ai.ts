@@ -5,7 +5,11 @@ import type {
   AIProviderReadiness,
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
-import type { TaskScene } from '../utils/constants';
+import type {
+  TaskQuadrant,
+  TaskScene,
+  TaskStatus,
+} from '../utils/constants';
 
 export type AIAssistantTaskScene = TaskScene | 'habit';
 
@@ -15,6 +19,8 @@ export interface AIAssistantTaskCandidate {
   planDate?: string;
   estimatedMinutes?: number;
   scene?: AIAssistantTaskScene;
+  quadrant?: TaskQuadrant;
+  status?: TaskStatus;
   isDailyPlan: boolean;
 }
 
@@ -26,6 +32,8 @@ export interface AIAssistantTaskUpdateCandidate {
   planDate?: string;
   estimatedMinutes?: number;
   scene?: AIAssistantTaskScene;
+  quadrant?: TaskQuadrant;
+  status?: TaskStatus;
 }
 
 export interface AIAssistantTextAppendDraft {

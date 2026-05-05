@@ -423,6 +423,67 @@ const createMemoryCard = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const MAIN_PARSE_ACTION_LABELS = [
+  '开始解析',
+  '整理今日内容',
+  '整理任务想法',
+  '整理本周内容',
+  '整理周回顾',
+  '整理健康记录',
+];
+
+const findMainParseActionButton = async () => {
+  for (const label of MAIN_PARSE_ACTION_LABELS) {
+    const button = screen.queryByRole('button', { name: label });
+    if (button) {
+      return button;
+    }
+  }
+
+  return screen.findByRole('button', {
+    name: (_name, element) => element?.tagName === 'BUTTON'
+      && MAIN_PARSE_ACTION_LABELS.includes(element.textContent?.trim() ?? ''),
+  });
+};
+
+const getMainParseActionButton = () => {
+  for (const label of MAIN_PARSE_ACTION_LABELS) {
+    const button = screen.queryByRole('button', { name: label });
+    if (button) {
+      return button;
+    }
+  }
+
+  const button = screen.getAllByRole('button').find((element) => (
+    MAIN_PARSE_ACTION_LABELS.includes(element.textContent?.trim() ?? '')
+  ));
+  if (button) {
+    return button;
+  }
+
+  throw new Error('Main parse action button not found');
+};
+
+const waitForMainInputReady = async (
+  placeholder: string | RegExp = /例如：今天把统计页导出问题处理掉/,
+) => {
+  const input = await screen.findByPlaceholderText(placeholder);
+  await waitFor(() => {
+    expect(input).toBeEnabled();
+  });
+
+  return input;
+};
+
+const waitForCoachInputReady = async () => {
+  const input = await screen.findByLabelText('学业陪跑输入');
+  await waitFor(() => {
+    expect(input).toBeEnabled();
+  });
+
+  return input;
+};
+
 describe('AIAssistantPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -461,20 +522,19 @@ describe('AIAssistantPage', () => {
     };
   });
 
-  it('guides the user to settings when the device is not configured', async () => {
-    const onOpenSettings = vi.fn();
+  it('shows the compact parse gate hint and disables parse actions when the device is not configured', async () => {
     readStatusMock.mockResolvedValue({
       hasKey: false,
       storageMode: 'safe-storage',
       canPersist: true,
     });
 
-    render(<AIAssistantPage onOpenSettings={onOpenSettings} />);
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-unconfigured')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '打开 AI 设置' }));
-    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('先配置 provider、Base URL、模型和 API Key。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开 AI 设置' })).not.toBeInTheDocument();
+    expect(getMainParseActionButton()).toBeDisabled();
+    expect(screen.getByRole('button', { name: '生成学业建议' })).toBeDisabled();
   });
 
   it('renders compact helper copy across the main assistant sections', async () => {
@@ -496,7 +556,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await waitForCoachInputReady();
 
     expect(screen.getByText('先整理成候选，再确认写入。')).toBeInTheDocument();
     expect(screen.getByText('已带入当前场景，可直接改写输入。')).toBeInTheDocument();
@@ -625,8 +685,8 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('学业陪跑输入'), {
+    expect(await findMainParseActionButton()).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('学业陪跑输入'), {
       target: { value: '请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。' },
     });
     const coachSubmitButton = screen.getByRole('button', { name: '生成学业建议' });
@@ -671,7 +731,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-unvalidated')).toBeInTheDocument();
+    expect(await screen.findByText('先完成连接测试。')).toBeInTheDocument();
   });
 
   it('blocks parsing until the configured AI connection has been validated', async () => {
@@ -689,7 +749,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-unvalidated');
+    await screen.findByText('先完成连接测试。');
 
     const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
@@ -698,7 +758,7 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    const parseButton = getMainParseActionButton();
     expect(parseButton).toBeDisabled();
 
     fireEvent.click(parseButton);
@@ -722,8 +782,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-stale')).toBeInTheDocument();
-    expect(screen.getByText(/已变化项：模型/)).toBeInTheDocument();
+    expect(await screen.findByText('配置已变更，请重新测试连接。')).toBeInTheDocument();
   });
 
   it('blocks parsing when the saved validation snapshot no longer matches the current config', async () => {
@@ -743,7 +802,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-stale');
+    await screen.findByText('配置已变更，请重新测试连接。');
 
     const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
@@ -752,7 +811,7 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    const parseButton = getMainParseActionButton();
     expect(parseButton).toBeDisabled();
 
     fireEvent.click(parseButton);
@@ -830,7 +889,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    expect(await findMainParseActionButton()).toBeInTheDocument();
     expect(screen.getByLabelText('本地回看输入')).toHaveValue('我最近这周饮水怎么样？');
     expect(
       screen.getByPlaceholderText('例如：请帮我补记今天的午餐、下午加餐和饮水情况。'),
@@ -914,7 +973,12 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText('例如：请帮我补记今天的午餐、下午加餐和饮水情况。'),
+      ).toHaveValue('今天午饭吃了鸡胸肉和米饭，下午喝了两次水。');
+    });
 
     fireEvent.click(screen.getByRole('button', { name: '整理健康记录' }));
 
@@ -951,8 +1015,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
-    expect(screen.getByLabelText('学业陪跑输入')).toHaveValue('请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。');
+    expect(await waitForCoachInputReady()).toHaveValue('请围绕这周课程、学习任务和周回顾，给我一个下周学习推进顺序。');
     expect(
       screen.getByPlaceholderText('例如：这周课程安排有点乱，周末想补复习并整理下周计划，帮我先梳理成周回顾和任务。'),
     ).toHaveValue('');
@@ -989,14 +1052,14 @@ describe('AIAssistantPage', () => {
       screen.getByPlaceholderText('例如：今天把统计页导出问题处理掉，再补几句今日总结，并把明天找导师写进计划。'),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: '把今天的完成情况补进今日总结，再把明天要找导师这件事转成任务。' }),
-    ).toBeInTheDocument();
+      screen.getByPlaceholderText('例如：今天把统计页导出问题处理掉，再补几句今日总结，并把明天找导师写进计划。'),
+    ).toHaveValue('今天把日报和明天计划一起补上。');
 
     fireEvent.click(screen.getByRole('button', { name: '返回每日总结' }));
     expect(onReturnToSource).toHaveBeenCalledWith(entryContext);
   });
 
-  it('shows provider status, parses input, and renders candidate sections', async () => {
+  it('parses input and renders candidate sections', async () => {
     readStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -1063,16 +1126,14 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByText('当前设备已接入 AI 助手')).toBeInTheDocument();
-    expect(screen.getByText(/https:\/\/api\.openai\.com\/v1/)).toBeInTheDocument();
-    expect(screen.getByText(/gpt-4\.1-mini/)).toBeInTheDocument();
+    await waitForMainInputReady();
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
         value: '今天把统计页导出问题处理掉，顺便写进今日总结，再给明天加一个找导师的任务。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledTimes(1);
@@ -1232,8 +1293,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
-
+    await waitForMainInputReady();
     fireEvent.click(screen.getByRole('button', { name: '整理今日内容' }));
 
     expect(await screen.findByText('补导师邮件')).toBeInTheDocument();
@@ -1330,7 +1390,7 @@ describe('AIAssistantPage', () => {
         value: 'Fix statistics export bug, then add advisor follow-up',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('Fix statistics export bug')).toBeInTheDocument();
 
@@ -1459,14 +1519,14 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await waitForMainInputReady();
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
         value: '补一条专注、一个习惯打卡，再建一个新习惯。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('专注补记候选')).toBeInTheDocument();
     expect(screen.getByText('习惯打卡候选')).toBeInTheDocument();
@@ -1584,14 +1644,14 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await waitForMainInputReady();
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
         value: '给我补几个还不完整的候选',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('专注补记候选')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '补记专注' })).toBeDisabled();
@@ -1631,13 +1691,14 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
+    await waitForMainInputReady();
     const input = await screen.findByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
       target: {
         value: '把找导师那个任务改到周三下午，还要补一下要问的问题',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: /开始解析/ }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('线索: 找导师')).toBeInTheDocument();
 
@@ -1729,7 +1790,7 @@ describe('AIAssistantPage', () => {
         value: '把找导师那个任务改到周三下午，还要补一下要问的问题',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: /开始解析/ }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('线索: 找导师')).toBeInTheDocument();
 
@@ -1812,7 +1873,7 @@ describe('AIAssistantPage', () => {
         value: '把今天的内容拆成任务和总结',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(
@@ -1900,7 +1961,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByText('流式解析不可用')).toBeInTheDocument();
+    await waitForMainInputReady();
 
     const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
@@ -1908,7 +1969,7 @@ describe('AIAssistantPage', () => {
         value: '把今天的内容拆成任务和总结',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(
@@ -1970,7 +2031,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByText('流式解析不可用')).toBeInTheDocument();
+    await waitForMainInputReady();
 
     const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
@@ -1978,7 +2039,7 @@ describe('AIAssistantPage', () => {
         value: '把今天的内容拆成任务和总结',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(
@@ -2029,7 +2090,7 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    const parseButton = screen.getByRole('button', { name: /开始解析/ });
+    const parseButton = getMainParseActionButton();
     fireEvent.click(parseButton);
     fireEvent.click(parseButton);
 
@@ -2091,9 +2152,11 @@ describe('AIAssistantPage', () => {
         value: '今天把统计页导出问题处理掉，顺便写进今日总结。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await screen.findByText('处理统计页导出问题');
+    const parseButton = getMainParseActionButton();
+    const dailySummaryButton = screen.getByRole('button', { name: '写入今日总结' });
 
     fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
 
@@ -2101,14 +2164,14 @@ describe('AIAssistantPage', () => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledTimes(1);
     });
 
-    const parseButton = screen.getByRole('button', { name: /开始解析/ });
-    const dailySummaryButton = screen.getByRole('button', { name: '写入今日总结' });
+    const busyParseButton = getMainParseActionButton();
+    const busyDailySummaryButton = screen.getByRole('button', { name: '写入今日总结' });
 
-    expect(parseButton).toBeDisabled();
-    expect(dailySummaryButton).toBeDisabled();
+    expect(busyParseButton).toBeDisabled();
+    expect(busyDailySummaryButton).toBeDisabled();
 
-    fireEvent.click(parseButton);
-    fireEvent.click(dailySummaryButton);
+    fireEvent.click(busyParseButton);
+    fireEvent.click(busyDailySummaryButton);
 
     expect(parseInputMock).toHaveBeenCalledTimes(1);
     expect(appendDailySummaryDraftMock).not.toHaveBeenCalled();
@@ -2165,7 +2228,7 @@ describe('AIAssistantPage', () => {
         value: '今天把统计页导出问题处理掉，顺便写进今日总结。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
     expect(screen.getByText('今天完成了统计页导出问题处理。')).toBeInTheDocument();
@@ -2264,7 +2327,7 @@ describe('AIAssistantPage', () => {
         value: '明天联系导师，帮我整理到明日计划',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('AI 还需要你补充的信息')).toBeInTheDocument();
 
@@ -2335,7 +2398,7 @@ describe('AIAssistantPage', () => {
         value: '联系导师，帮我整理一下',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('这件事要安排在今天还是明天？')).toBeInTheDocument();
     expect(screen.getByText('这更像新任务还是已有安排调整？')).toBeInTheDocument();
@@ -2399,7 +2462,7 @@ describe('AIAssistantPage', () => {
         value: '联系导师',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     const submit = await screen.findByTestId('ai-follow-up-submit');
     expect(submit).toBeDisabled();
@@ -2472,7 +2535,7 @@ describe('AIAssistantPage', () => {
         value: '帮我拆出两个任务',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('先做日总结图导出')).toBeInTheDocument();
     expect(screen.getByText('联系导师')).toBeInTheDocument();
@@ -2544,7 +2607,7 @@ describe('AIAssistantPage', () => {
         value: '帮我创建任务，再顺便写入今日总结',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('联系导师')).toBeInTheDocument();
 
@@ -2565,9 +2628,10 @@ describe('AIAssistantPage', () => {
         expect.any(Object),
       );
     });
+    expect(await screen.findByText('任务候选已写入任务管理。')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '调整后再写入' }));
-    fireEvent.change(screen.getByTestId('ai-daily-summary-edit'), {
+    fireEvent.change(await screen.findByTestId('ai-daily-summary-edit'), {
       target: {
         value: '今天推进了 AI 助手，并完成了一轮体验收口。',
       },
@@ -2629,7 +2693,7 @@ describe('AIAssistantPage', () => {
         value: '今天午饭吃了鸡蛋面',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('鸡蛋面')).toBeInTheDocument();
 
@@ -2708,7 +2772,7 @@ describe('AIAssistantPage', () => {
         value: '今天上午 9 点喝了 300 ml 水',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     fireEvent.click(await screen.findByTestId('ai-water-toggle-edit'));
 
@@ -2780,7 +2844,7 @@ describe('AIAssistantPage', () => {
         value: '帮我整理周回顾、睡眠和饮水',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     fireEvent.click(await screen.findByTestId('ai-weekly-review-toggle-edit'));
     fireEvent.change(screen.getByTestId('ai-weekly-review-content-edit'), {
@@ -2940,7 +3004,7 @@ describe('AIAssistantPage', () => {
         value: '昨晚 00:30 睡，08:30 起，中午吃鸡胸肉沙拉，今天目标喝水 2500ml，早上喝了 500ml。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('当前只开放健康候选预览')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: '记录睡眠' })).toBeDisabled();
@@ -3033,10 +3097,10 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-unvalidated')).toBeInTheDocument();
+    expect(await screen.findByText('先完成连接测试。')).toBeInTheDocument();
   });
 
-  it('surfaces the last validation failure in the provider banner', async () => {
+  it('surfaces the last validation failure in the compact parse hint', async () => {
     readSettingsSnapshotMock.mockResolvedValue({
       general: {
         username: 'User',
@@ -3122,9 +3186,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-invalid')).toBeInTheDocument();
-    expect(screen.getByText('401 unauthorized')).toBeInTheDocument();
-    expect(screen.getByText('检查 API Key、Base URL 和 provider 是否匹配。')).toBeInTheDocument();
+    expect(await screen.findByText('最近一次连接测试失败，请修正后重试。')).toBeInTheDocument();
   });
 
   it('blocks parsing after the latest validation failure until the user revalidates', async () => {
@@ -3213,7 +3275,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-invalid');
+    await screen.findByText('最近一次连接测试失败，请修正后重试。');
 
     const input = screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/);
     fireEvent.change(input, {
@@ -3222,14 +3284,14 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    const parseButton = screen.getByRole('button', { name: '开始解析' });
+    const parseButton = getMainParseActionButton();
     expect(parseButton).toBeDisabled();
 
     fireEvent.click(parseButton);
     expect(parseInputMock).not.toHaveBeenCalled();
   });
 
-  it('refreshes the provider banner when the local API key version changes', async () => {
+  it('refreshes the compact parse hint when the local API key version changes', async () => {
     readSettingsSnapshotMock.mockResolvedValue(
       createSettingsSnapshot({
         lastValidatedAt: '2026-04-17T10:00:00.000Z',
@@ -3248,15 +3310,14 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    expect(await screen.findByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    await waitForMainInputReady();
 
     window.dispatchEvent(new CustomEvent(aiSecretStatusChangedEventName));
 
     await waitFor(() => {
       expect(readStatusMock).toHaveBeenCalledTimes(2);
     });
-    expect(await screen.findByTestId('ai-provider-banner-stale')).toBeInTheDocument();
-    expect(screen.getByText(/已变化项：API Key/)).toBeInTheDocument();
+    expect(await screen.findByText('配置已变更，请重新测试连接。')).toBeInTheDocument();
   });
 
   it('persists the latest AI draft locally after a successful parse', async () => {
@@ -3275,42 +3336,44 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await waitForMainInputReady();
 
     fireEvent.change(screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/), {
       target: {
         value: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     await screen.findByText('整理本周会议纪要');
 
-    const savedDraftEnvelope = JSON.parse(
-      localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null',
-    ) as Record<string, unknown> | null;
-    const savedDraft = (
-      savedDraftEnvelope?.scopes as Record<string, unknown> | undefined
-    )?.[AI_ASSISTANT_ROOT_DRAFT_SCOPE] as Record<string, unknown> | null;
+    await waitFor(() => {
+      const savedDraftEnvelope = JSON.parse(
+        localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null',
+      ) as Record<string, unknown> | null;
+      const savedDraft = (
+        savedDraftEnvelope?.scopes as Record<string, unknown> | undefined
+      )?.[AI_ASSISTANT_ROOT_DRAFT_SCOPE] as Record<string, unknown> | null;
 
-    expect(savedDraft).not.toBeNull();
-    expect(savedDraftEnvelope).toMatchObject({
-      version: 2,
-      scopes: {
-        [AI_ASSISTANT_ROOT_DRAFT_SCOPE]: expect.any(Object),
-      },
-    });
-    expect(savedDraft).toMatchObject({
-      input: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
-      parseResult: {
-        parsed: {
-          tasks: [
-            expect.objectContaining({
-              title: '整理本周会议纪要',
-            }),
-          ],
+      expect(savedDraft).not.toBeNull();
+      expect(savedDraftEnvelope).toMatchObject({
+        version: 2,
+        scopes: {
+          [AI_ASSISTANT_ROOT_DRAFT_SCOPE]: expect.any(Object),
         },
-      },
+      });
+      expect(savedDraft).toMatchObject({
+        input: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
+        parseResult: {
+          parsed: {
+            tasks: [
+              expect.objectContaining({
+                title: '整理本周会议纪要',
+              }),
+            ],
+          },
+        },
+      });
     });
   });
 
@@ -3339,12 +3402,12 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await waitForMainInputReady();
 
     fireEvent.change(screen.getByPlaceholderText(/例如：今天把统计页导出问题处理掉/), {
       target: { value: 'Remember that I should not arrange heavy work after 11pm.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(getMainParseActionButton());
 
     expect(await screen.findByText('No heavy work after 11pm')).toBeInTheDocument();
 
@@ -3375,7 +3438,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Morning classes need buffer time');
 
     expect(await screen.findByText('记忆中心')).toBeInTheDocument();
     expect(screen.getByText('Night planning works better')).toBeInTheDocument();
@@ -3410,7 +3473,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Morning classes need buffer time');
 
     expect(await screen.findByText('待确认记忆不会直接作为已确认事实使用')).toBeInTheDocument();
     expect(screen.getByText('中风险')).toBeInTheDocument();
@@ -3453,7 +3516,8 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Night planning works better');
+    expect(await screen.findByText('Night planning works better')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText(/例如：我上周是怎么安排课程复习的/), {
       target: { value: 'night planning' },
@@ -3488,7 +3552,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Night planning works better');
     expect(await screen.findByText('记忆中心')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '编辑记忆' }));
@@ -3537,7 +3601,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Morning classes need buffer time');
 
     fireEvent.click(screen.getByRole('button', { name: '确认为已记住' }));
 
@@ -3562,7 +3626,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Night planning works better');
 
     fireEvent.click(screen.getByRole('button', { name: '归档' }));
 
@@ -3586,7 +3650,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Night planning works better');
 
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
@@ -3638,14 +3702,15 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByText('Night planning works better');
+    expect(await screen.findByText('Night planning works better')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText(/例如：我上周是怎么安排课程复习的/), {
       target: { value: 'night planning' },
     });
     fireEvent.click(screen.getByRole('button', { name: '开始回看' }));
 
-    await screen.findByText('回看中的已确认记忆');
+    expect(await screen.findByText('回看可信度')).toBeInTheDocument();
     await waitFor(() => {
       expect(touchMemoryCardUsageMock).toHaveBeenCalledWith('memory-1');
     });
@@ -3714,7 +3779,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
 
     fireEvent.click(screen.getByRole('button', { name: '开始回看' }));
 
@@ -3750,7 +3815,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
     expect(
       screen.getByText('检测到最近一次未处理的 AI 解析草稿'),
     ).toBeInTheDocument();
@@ -3791,7 +3856,7 @@ describe('AIAssistantPage', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
     expect(screen.getByText('检测到最近一次未处理的 AI 解析草稿')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '丢弃草稿' }));
@@ -3847,7 +3912,7 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
 
     expect(screen.queryByRole('button', { name: '恢复草稿' })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(otherScopeInput)).not.toBeInTheDocument();
@@ -3915,13 +3980,15 @@ describe('AIAssistantPage', () => {
       />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
     fireEvent.click(screen.getByRole('button', { name: '恢复草稿' }));
 
     expect(screen.getByDisplayValue('recall question')).toBeInTheDocument();
     expect(screen.getByText('recall answer')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('coach question')).toBeInTheDocument();
-    expect(screen.getByText('coach answer')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByLabelText('学业陪跑输入')).toHaveValue('coach question');
+    });
+    expect(await screen.findByText('coach answer')).toBeInTheDocument();
   });
 
   it('keeps the in-progress draft in its original scope when entry context changes', async () => {
@@ -3952,7 +4019,7 @@ describe('AIAssistantPage', () => {
       <AIAssistantPage onOpenSettings={() => {}} entryContext={originalContext} />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
         value: 'draft owned by original scope',
@@ -4004,20 +4071,31 @@ describe('AIAssistantPage', () => {
       <AIAssistantPage onOpenSettings={() => {}} entryContext={originalContext} />,
     );
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await findMainParseActionButton();
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
         value: 'keep the original working context',
       },
     });
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText(/今天把统计页导出问题处理掉/),
+      ).toHaveValue('keep the original working context');
+    });
 
     rerender(<AIAssistantPage onOpenSettings={() => {}} entryContext={nextContext} />);
 
     expect(screen.getByText('original summary')).toBeInTheDocument();
     expect(screen.queryByText('next summary')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText(/今天把统计页导出问题处理掉/),
+      ).toHaveValue('keep the original working context');
+      expect(getMainParseActionButton()).not.toBeDisabled();
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: '整理今日内容' }));
+    fireEvent.click(getMainParseActionButton());
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -4034,21 +4112,4 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('fills the input when the user taps an example shortcut', async () => {
-    readStatusMock.mockResolvedValue(createSecretStatus());
-
-    render(<AIAssistantPage onOpenSettings={() => {}} />);
-
-    await screen.findByTestId('ai-provider-banner-ready');
-
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: '今天把统计页导出问题处理掉，晚上写周回顾，顺便提醒我明天找导师。',
-      }),
-    );
-
-    expect(
-      screen.getByDisplayValue('今天把统计页导出问题处理掉，晚上写周回顾，顺便提醒我明天找导师。'),
-    ).toBeInTheDocument();
-  });
 });

@@ -1,7 +1,11 @@
-import type { AISecretStatus } from '../shared/ai/providerTypes';
+import type {
+  AISecretStatus,
+  AISecretValueSnapshot,
+} from '../shared/ai/providerTypes';
 
 export interface AISecretStore {
   readStatus: () => Promise<AISecretStatus>;
+  read: () => Promise<AISecretValueSnapshot>;
   save: (apiKey: string) => Promise<AISecretStatus>;
   clear: () => Promise<AISecretStatus>;
 }
@@ -27,6 +31,13 @@ export const createAISecretStore = (): AISecretStore => ({
     }
 
     return window.electronAPI.aiSecretReadStatus();
+  },
+  read: async () => {
+    if (!window.electronAPI?.aiSecretRead) {
+      throw new Error('aiSecretRead is unavailable');
+    }
+
+    return window.electronAPI.aiSecretRead();
   },
   save: async (apiKey) => {
     if (!window.electronAPI?.aiSecretSave) {

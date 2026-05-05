@@ -23,6 +23,20 @@ vi.mock('../services/syncManager', () => ({
   },
 }));
 
+vi.mock('@hello-pangea/dnd', () => ({
+  DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Droppable: ({ children, droppableId }: any) => children({
+    innerRef: () => undefined,
+    droppableProps: { 'data-droppable-id': droppableId },
+    placeholder: null,
+  }, { isDraggingOver: false }),
+  Draggable: ({ children }: any) => children({
+    innerRef: () => undefined,
+    draggableProps: { style: {} },
+    dragHandleProps: {},
+  }, { isDragging: false }),
+}));
+
 vi.mock('../services/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/db')>();
   const settings = {
@@ -84,14 +98,16 @@ describe('UserOptionsModal 更新模块隐藏', () => {
     expect(screen.queryByText('软件更新')).toBeNull();
   });
 
-  it('shows the companion tab and hides direct custom greeting inputs', async () => {
+  it('maps the legacy companion entry to the display settings tab and hides direct custom greeting inputs', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="companion" />
       </AntdApp>,
     );
 
-    expect(await screen.findByRole('tab', { name: /陪伴与欢迎/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^陪伴与欢迎$/ })).not.toBeInTheDocument();
+    expect(await screen.findByText('陪伴与欢迎')).toBeInTheDocument();
     expect(screen.queryByLabelText('自定义问候语')).toBeNull();
     expect(screen.queryByPlaceholderText(/开启元气满满的一天/)).toBeNull();
   });

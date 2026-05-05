@@ -6,6 +6,7 @@ import type {
   AIModelDiscoveryResult,
   AIConnectionValidationInput,
   AIConnectionValidationResult,
+  AISecretValueSnapshot,
 } from '../src/shared/ai/providerTypes';
 import type {
   AIAssistantCoachInput,
@@ -37,6 +38,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('auth-session:save', session),
   authSessionClear: () => ipcRenderer.invoke('auth-session:clear'),
   aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
+  aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),
   aiSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-secret:save', apiKey),
   aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
   aiValidateConnection: (

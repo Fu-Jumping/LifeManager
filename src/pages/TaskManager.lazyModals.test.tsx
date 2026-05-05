@@ -76,7 +76,7 @@ describe('TaskManager lazy modal loading', () => {
     render(<TaskManager />);
 
     expect(
-      await screen.findByRole('tab', { name: /列表视图/ }),
+      await screen.findByRole('tab', { name: /列表/ }),
     ).toBeInTheDocument();
   });
 });

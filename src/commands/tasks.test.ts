@@ -163,6 +163,8 @@ describe('task commands', () => {
         description: '改到周三下午并补充要问的问题',
         planDate: '2026-04-20',
         estimatedTime: 45,
+        quadrant: 'q2',
+        status: 'blocked',
       },
       '2026-03-23T10:00:00.000Z',
     );
@@ -174,6 +176,8 @@ describe('task commands', () => {
         planDate: '2026-04-20',
         startDate: '2026-04-20',
         estimatedTime: 45,
+        quadrant: 'q2',
+        status: 'blocked',
         updatedAt: '2026-03-23T10:00:00.000Z',
       },
     ]);
@@ -185,6 +189,8 @@ describe('task commands', () => {
         planDate: '2026-04-20',
         startDate: '2026-04-20',
         estimatedTime: 45,
+        quadrant: 'q2',
+        status: 'blocked',
       },
     });
   });

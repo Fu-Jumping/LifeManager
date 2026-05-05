@@ -393,7 +393,9 @@ const hasTaskUpdatePatch = (
   || candidate.description?.trim()
   || candidate.planDate?.trim()
   || candidate.estimatedMinutes !== undefined
-  || candidate.scene,
+  || candidate.scene
+  || candidate.quadrant
+  || candidate.status,
 );
 
 const requireCandidateHabitValue = (value: number | undefined, errorMessage: string): number => {
@@ -459,8 +461,9 @@ export const createAIAssistantCommands = (
             id: createId(),
             title: candidate.title,
             description: candidate.description,
-            status: 'todo',
+            status: candidate.status ?? 'todo',
             scene: inferTaskScene(candidate),
+            quadrant: candidate.quadrant,
             planDate,
             isDailyPlan: candidate.isDailyPlan,
             estimatedTime: candidate.estimatedMinutes,
@@ -494,6 +497,8 @@ export const createAIAssistantCommands = (
             ? { estimatedTime: candidate.estimatedMinutes }
             : {}),
           ...(candidate.scene ? { scene: normalizeTaskScene(candidate.scene) } : {}),
+          ...(candidate.quadrant ? { quadrant: candidate.quadrant } : {}),
+          ...(candidate.status ? { status: candidate.status } : {}),
         },
         nowIso,
       );

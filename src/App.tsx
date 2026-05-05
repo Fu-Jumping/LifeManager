@@ -1,6 +1,6 @@
 // src/App.tsx
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { Layout, Avatar, Typography, Space, App as AntdApp, Spin } from 'antd';
+import { Layout, Avatar, Typography, Space, App as AntdApp } from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -17,6 +17,7 @@ import {
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
 import appIconUrl from './assets/logo.ico';
+import CustomLoading from './components/CustomLoading';
 import TitlebarDate from './components/TitlebarDate';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
@@ -206,7 +207,7 @@ const sidebarItems: MenuItem[] = initialItems
 
 const pageLoadingFallback = (
   <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
-    <Spin size="large" />
+    <CustomLoading size={48} />
   </div>
 );
 

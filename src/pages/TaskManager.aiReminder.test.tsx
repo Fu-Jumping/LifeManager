@@ -157,9 +157,7 @@ describe('TaskManager pending-memory reminder', () => {
     expect(firstRequest.contextSummary).toContain('待确认记忆');
   });
 
-  it('opens AI study entry with academic coaching-oriented context and prompt', async () => {
-    const onOpenAIAssistant = vi.fn();
-
+  it('does not render legacy AI toolbar entries even when study tasks exist', async () => {
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
       buildDB({
         tasks: [
@@ -193,26 +191,14 @@ describe('TaskManager pending-memory reminder', () => {
 
     render(
       <AntdApp>
-        <TaskManager onOpenAIAssistant={onOpenAIAssistant} />
+        <TaskManager />
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTestId('task-manager-ai-study-entry'));
+    await screen.findByRole('button', { name: /新建任务/ });
 
-    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
-    const request = onOpenAIAssistant.mock.calls[0][0];
-    expect(request).toEqual(expect.objectContaining({
-      source: 'task-manager',
-      currentPage: 'task-manager',
-      sourceState: expect.objectContaining({
-        activeView: 'table',
-        activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      }),
-    }));
-    expect(request.contextSummary).toContain('学习任务');
-    expect(request.contextSummary).toContain('当前入口：学习推进');
-    expect(request.suggestedInput).toContain('课程推进建议');
-    expect(request.suggestedInput).toContain('复习拆解候选');
-    expect(request.suggestedInput).toContain('考试/作业提醒草稿');
+    expect(screen.queryByTestId('task-manager-ai-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-overdue-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-study-entry')).not.toBeInTheDocument();
   });
 });

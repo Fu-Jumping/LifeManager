@@ -214,7 +214,7 @@ describe('AIAssistantPage integration', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByRole('button', { name: '开始解析' });
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {
@@ -265,7 +265,7 @@ describe('AIAssistantPage integration', () => {
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
 
-    await screen.findByTestId('ai-provider-banner-ready');
+    await screen.findByRole('button', { name: '开始解析' });
 
     fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
       target: {

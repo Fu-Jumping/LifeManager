@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Suspense } from 'react';
-import { Button, Dropdown, Form, Input, Modal, Spin, Tooltip, message } from 'antd';
+import { Button, Dropdown, Form, Input, Modal, Tooltip, message } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
 import {
   Copy,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
+import CustomLoading from '../../components/CustomLoading';
 import FileTree from './components/FileSidebar/FileTree';
 import NotesTopBar from './components/TopBar/NotesTopBar';
 import { useFileSystem } from './hooks/useFileSystem';
@@ -61,7 +62,7 @@ type RenameTarget = {
 const notesEditorLoadingFallback = (
   <div className="notes-empty">
     <div className="notes-empty-card">
-      <Spin />
+      <CustomLoading size={32} />
       <div className="notes-empty-title">正在加载编辑器</div>
       <div className="notes-empty-copy">首次打开笔记编辑器时会按需加载相关依赖。</div>
     </div>
@@ -70,7 +71,7 @@ const notesEditorLoadingFallback = (
 
 const journalWorkspaceLoadingFallback = (
   <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
-    <Spin size="large" />
+    <CustomLoading size={48} />
   </div>
 );
 
@@ -772,7 +773,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     <div className="notes-tree">
                       {isLoading && fileTree.length === 0 ? (
                         <div className="notes-loading">
-                          <Spin />
+                          <CustomLoading size={28} />
                         </div>
                       ) : (
                         <FileTree

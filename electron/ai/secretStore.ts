@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import Store from 'electron-store';
 import type {
+  AISecretValueSnapshot,
   AISecretStatus,
   AISecretStorageMode,
 } from '../../src/shared/ai/providerTypes';
@@ -24,6 +25,7 @@ interface PersistentSecretStore {
 
 export interface AISecretStore {
   readApiKey: () => string | null;
+  readApiKeySnapshot: () => AISecretValueSnapshot;
   getStatus: () => AISecretStatus;
   saveApiKey: (apiKey: string) => AISecretStatus;
   clearApiKey: () => AISecretStatus;
@@ -112,6 +114,18 @@ export const createAiSecretStore = (deps: {
 
   return {
     readApiKey: () => sessionApiKey ?? readPersistedApiKey(),
+    readApiKeySnapshot: () => {
+      const apiKey = sessionApiKey ?? readPersistedApiKey();
+      return {
+        apiKey,
+        status: {
+          hasKey: Boolean(apiKey),
+          storageMode: getStorageMode(),
+          canPersist: getStorageMode() === 'safe-storage',
+          secretVersion: getCurrentSecretVersion(),
+        },
+      };
+    },
     getStatus: () => {
       const storageMode = getStorageMode();
       const persistedApiKey = storageMode === 'safe-storage'
@@ -198,10 +212,12 @@ export const setupAiSecretStore = (): void => {
   });
 
   ipcMain.removeHandler('ai-secret:status');
+  ipcMain.removeHandler('ai-secret:read');
   ipcMain.removeHandler('ai-secret:save');
   ipcMain.removeHandler('ai-secret:clear');
 
   ipcMain.handle('ai-secret:status', () => aiSecretStore?.getStatus());
+  ipcMain.handle('ai-secret:read', () => aiSecretStore?.readApiKeySnapshot());
   ipcMain.handle('ai-secret:save', (_event, apiKey: string) =>
     aiSecretStore?.saveApiKey(apiKey),
   );

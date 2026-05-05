@@ -30,6 +30,8 @@ describe('ai assistant commands', () => {
       {
         title: '联系导师',
         scene: 'study',
+        quadrant: 'q1',
+        status: 'blocked',
         isDailyPlan: true,
         estimatedMinutes: 30,
       },
@@ -44,6 +46,8 @@ describe('ai assistant commands', () => {
         id: 'ai-task-1',
         title: '联系导师',
         scene: 'study',
+        quadrant: 'q1',
+        status: 'blocked',
         isDailyPlan: true,
         planDate: '2026-04-18',
         estimatedTime: 30,
@@ -235,6 +239,8 @@ describe('ai assistant commands', () => {
         description: '改到周三下午并补充要问的问题',
         planDate: '2026-04-20',
         estimatedMinutes: 45,
+        quadrant: 'q2',
+        status: 'in_review',
       },
       {
         taskId: 'task-existing-1',
@@ -248,6 +254,8 @@ describe('ai assistant commands', () => {
         description: '改到周三下午并补充要问的问题',
         planDate: '2026-04-20',
         estimatedTime: 45,
+        quadrant: 'q2',
+        status: 'in_review',
       }),
       '2026-04-18T09:00:00.000Z',
     );
