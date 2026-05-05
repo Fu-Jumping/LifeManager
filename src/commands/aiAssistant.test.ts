@@ -52,6 +52,53 @@ describe('ai assistant commands', () => {
     );
   });
 
+  it('defaults non-daily task candidates onto the provided active plan date when the AI omits planDate', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-active-date-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '处理统计页导出问题',
+        scene: 'study',
+        isDailyPlan: false,
+      },
+      {
+        defaultPlanDate: '2026-04-18',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-active-date-1',
+        title: '处理统计页导出问题',
+        scene: 'study',
+        isDailyPlan: false,
+        planDate: '2026-04-18',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
   it('maps habit-style AI task scenes onto the supported task scene set', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,
@@ -206,13 +253,12 @@ describe('ai assistant commands', () => {
     );
   });
 
-  it('appends daily summary text without losing the existing tomorrow plan', async () => {
+  it('appends daily summary text onto the existing life log', async () => {
     const upsertJournalEntry = vi.fn(async (payload) => ({
       success: true,
       journal: {
         date: payload.date,
         lifeLog: payload.lifeLog,
-        tomorrowPlan: payload.tomorrowPlan,
       },
     }));
     const commands = createAIAssistantCommands({
@@ -221,7 +267,6 @@ describe('ai assistant commands', () => {
           '2026-04-17': {
             date: '2026-04-17',
             lifeLog: '上午推进同步。',
-            tomorrowPlan: '晚上写周回顾',
           },
         }),
         upsertEntry: upsertJournalEntry,
@@ -239,45 +284,6 @@ describe('ai assistant commands', () => {
     expect(upsertJournalEntry).toHaveBeenCalledWith({
       date: '2026-04-17',
       lifeLog: '上午推进同步。\n\n下午开始搭 AI 助手页面。',
-      tomorrowPlan: '晚上写周回顾',
-      showInLibrary: undefined,
-    });
-  });
-
-  it('appends tomorrow plan text without losing the existing daily summary', async () => {
-    const upsertJournalEntry = vi.fn(async (payload) => ({
-      success: true,
-      journal: {
-        date: payload.date,
-        lifeLog: payload.lifeLog,
-        tomorrowPlan: payload.tomorrowPlan,
-      },
-    }));
-    const commands = createAIAssistantCommands({
-      journalRepo: {
-        readAll: async () => ({
-          '2026-04-17': {
-            date: '2026-04-17',
-            lifeLog: '今天推进 AI 助手。',
-            tomorrowPlan: '先补同步回归',
-          },
-        }),
-        upsertEntry: upsertJournalEntry,
-      },
-      journalCommands: {
-        upsertJournalEntry,
-      },
-    });
-
-    await commands.appendTomorrowPlanDraft({
-      date: '2026-04-17',
-      appendText: '联系导师确认周会时间',
-    });
-
-    expect(upsertJournalEntry).toHaveBeenCalledWith({
-      date: '2026-04-17',
-      lifeLog: '今天推进 AI 助手。',
-      tomorrowPlan: '先补同步回归\n\n联系导师确认周会时间',
       showInLibrary: undefined,
     });
   });
@@ -368,6 +374,119 @@ describe('ai assistant commands', () => {
       habitId: 'habit-1',
       isConcurrent: true,
     }));
+  });
+
+  it('derives focus duration from explicit time bounds instead of trusting a conflicting candidate duration', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await commands.confirmFocusCandidate(
+      {
+        date: '2026-04-17',
+        startTime: '14:00',
+        endTime: '14:45',
+        duration: 15,
+        tag: 'Focus block',
+      },
+      {
+        defaultDate: '2026-04-17',
+      },
+    );
+
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      startTime: '14:00',
+      endTime: '14:45',
+      duration: 45,
+    }));
+  });
+
+  it('derives a missing focus start time from the explicit end time and duration', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await commands.confirmFocusCandidate(
+      {
+        date: '2026-04-17',
+        endTime: '14:45',
+        duration: 30,
+        tag: 'Focus block',
+      },
+      {
+        defaultDate: '2026-04-17',
+      },
+    );
+
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      startTime: '14:15',
+      endTime: '14:45',
+      duration: 30,
+    }));
+  });
+
+  it('rejects a focus candidate when only one time boundary is present and duration is missing', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await expect(
+      commands.confirmFocusCandidate(
+        {
+          date: '2026-04-17',
+          endTime: '14:45',
+          tag: 'Focus block',
+        },
+        {
+          defaultDate: '2026-04-17',
+        },
+      ),
+    ).rejects.toThrow('专注候选缺少明确时长');
+
+    expect(addFocusSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects a focus candidate when explicit time bounds resolve to zero minutes', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await expect(
+      commands.confirmFocusCandidate(
+        {
+          date: '2026-04-17',
+          startTime: '14:00',
+          endTime: '14:00',
+          duration: 30,
+          tag: 'Focus block',
+        },
+        {
+          defaultDate: '2026-04-17',
+        },
+      ),
+    ).rejects.toThrow('专注候选时长必须大于 0');
+
+    expect(addFocusSession).not.toHaveBeenCalled();
   });
 
   it('confirms a habit record candidate through the existing habit command boundary', async () => {
@@ -613,7 +732,7 @@ describe('ai assistant commands', () => {
           unit: 'time',
           frequency: {
             type: 'monthly',
-            days: [32],
+            days: [],
           },
         },
         {
@@ -660,6 +779,56 @@ describe('ai assistant commands', () => {
     ).rejects.toThrow('Custom habit is missing a valid interval');
 
     expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('archives a newly created habit when the initial record write fails', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const upsertHabitRecord = vi.fn(async () => {
+      throw new Error('record write failed');
+    });
+    const archiveHabit = vi.fn(async () => ({
+      changed: true,
+      habit: undefined,
+      habits: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit,
+        archiveHabit,
+      },
+      createId: () => 'habit-ai-rollback-1',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+          initialRecord: {
+            value: 15,
+            note: '首次补记',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('record write failed');
+
+    expect(saveHabit).toHaveBeenCalledTimes(1);
+    expect(upsertHabitRecord).toHaveBeenCalledTimes(1);
+    expect(archiveHabit).toHaveBeenCalledWith('habit-ai-rollback-1', '2026-04-17T12:00:00.000Z');
   });
 
   it('confirms a sleep candidate through the existing wellness command boundary', async () => {

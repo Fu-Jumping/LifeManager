@@ -31,7 +31,7 @@ const shellMock = {
 
 const journalsState = {
   data: {
-    journals: {} as Record<string, { date: string; lifeLog: string; tomorrowPlan: string; showInLibrary?: boolean }>,
+    journals: {} as Record<string, { date: string; lifeLog: string; showInLibrary?: boolean }>,
   },
   write: vi.fn(async () => {}),
 };
@@ -137,12 +137,12 @@ describe('journal library backend', () => {
     const mod = await import('./journalLibrary');
 
     const tree = mod.buildJournalTree({
-      '2026-03-18': { date: '2026-03-18', lifeLog: 'today', tomorrowPlan: '' },
-      '2025-01-01': { date: '2025-01-01', lifeLog: 'old', tomorrowPlan: '' },
-      '2026-02-01': { date: '2026-02-01', lifeLog: 'month', tomorrowPlan: '' },
-      '2026-03-17': { date: '2026-03-17', lifeLog: 'yesterday', tomorrowPlan: '' },
-      '2026-03-21': { date: '2026-03-21', lifeLog: '', tomorrowPlan: '', showInLibrary: true },
-      '2026-03-19': { date: '2026-03-19', lifeLog: '   ', tomorrowPlan: '' },
+      '2026-03-18': { date: '2026-03-18', lifeLog: 'today' },
+      '2025-01-01': { date: '2025-01-01', lifeLog: 'old' },
+      '2026-02-01': { date: '2026-02-01', lifeLog: 'month' },
+      '2026-03-17': { date: '2026-03-17', lifeLog: 'yesterday' },
+      '2026-03-21': { date: '2026-03-21', lifeLog: '', showInLibrary: true },
+      '2026-03-19': { date: '2026-03-19', lifeLog: '   ' },
     });
 
     expect(tree.map((node) => node.title)).toEqual(['2026', '2025']);
@@ -159,9 +159,9 @@ describe('journal library backend', () => {
 
     const results = mod.searchJournalEntries(
       {
-        '2026-03-18': { date: '2026-03-18', lifeLog: 'today body', tomorrowPlan: '' },
-        '2026-03-11': { date: '2026-03-11', lifeLog: 'contains body keyword', tomorrowPlan: '' },
-        '2026-02-01': { date: '2026-02-01', lifeLog: '   ', tomorrowPlan: '' },
+        '2026-03-18': { date: '2026-03-18', lifeLog: 'today body' },
+        '2026-03-11': { date: '2026-03-11', lifeLog: 'contains body keyword' },
+        '2026-02-01': { date: '2026-02-01', lifeLog: '   ' },
       },
       '03-1',
       { limit: 10 },
@@ -174,8 +174,8 @@ describe('journal library backend', () => {
 
     const contentResults = mod.searchJournalEntries(
       {
-        '2026-03-18': { date: '2026-03-18', lifeLog: 'today body', tomorrowPlan: '' },
-        '2026-03-11': { date: '2026-03-11', lifeLog: 'contains body keyword', tomorrowPlan: '' },
+        '2026-03-18': { date: '2026-03-18', lifeLog: 'today body' },
+        '2026-03-11': { date: '2026-03-11', lifeLog: 'contains body keyword' },
       },
       'keyword',
       { limit: 10 },
@@ -191,7 +191,7 @@ describe('journal library backend', () => {
     mod.setupJournalLibraryHandlers();
 
     journalsState.data.journals = {
-      '2026-03-18': { date: '2026-03-18', lifeLog: '', tomorrowPlan: '', showInLibrary: true },
+      '2026-03-18': { date: '2026-03-18', lifeLog: '', showInLibrary: true },
     };
 
     const handler = handlers.get('journal-library:read-file');
@@ -218,7 +218,6 @@ describe('journal library backend', () => {
       '2026-03-18': {
         date: '2026-03-18',
         lifeLog: 'today body',
-        tomorrowPlan: '',
       },
     };
 
@@ -238,7 +237,6 @@ describe('journal library backend', () => {
       expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '',
-        tomorrowPlan: '',
         showInLibrary: true,
       }),
     );

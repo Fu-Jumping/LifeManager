@@ -10,9 +10,85 @@ const createEventStreamResponse = (chunks: string[]) =>
     },
   });
 
-const STREAM_JSON = '{"clarifications":[],"tasks":[],"dailySummaryDraft":null,"tomorrowPlanDraft":null,"weeklyReviewDraft":null,"sleepCandidate":null,"dietCandidates":[],"waterCandidate":null,"unclassifiedText":"azure-stream"}';
+const STREAM_JSON = '{"clarifications":[],"clarificationQuestions":[],"tasks":[],"taskUpdates":[],"dailySummaryDraft":null,"weeklyReviewDraft":null,"sleepCandidate":null,"focusCandidates":[],"dietCandidates":[],"habitRecordCandidates":[],"habitCandidates":[],"waterCandidate":null,"memoryDrafts":[],"unclassifiedText":"azure-stream"}';
 
 describe('azure-openai provider streaming', () => {
+  it('lists models from the Azure OpenAI models endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://example-resource.openai.azure.com/openai/v1/models');
+      expect(init?.method).toBe('GET');
+      expect(init?.headers).toMatchObject({
+        'api-key': 'azure-secret',
+      });
+
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'deployment-alpha' },
+          { id: 'deployment-beta' },
+        ],
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      });
+    });
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    });
+
+    expect(result).toEqual([
+      { id: 'deployment-alpha', label: 'deployment-alpha' },
+      { id: 'deployment-beta', label: 'deployment-beta' },
+    ]);
+  });
+
+  it('treats malformed Azure models payloads as bad-response', async () => {
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response('{', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('bad-response');
+  });
+
+  it('treats Azure models payloads without valid ids as bad-response', async () => {
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({
+        data: [{ foo: 'bar' }],
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('bad-response');
+  });
+
   it('parses a Responses API event stream when streaming is enabled', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       expect(init?.headers).toMatchObject({
@@ -60,5 +136,37 @@ describe('azure-openai provider streaming', () => {
         unclassifiedText: 'azure-stream',
       },
     });
+  });
+
+  it('normalizes response-body timeout errors for Azure responses parsing', async () => {
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          'content-type': 'application/json',
+        }),
+        text: async () => {
+          const error = new Error('The operation was aborted due to timeout');
+          error.name = 'TimeoutError';
+          throw error;
+        },
+      } as Response)) as typeof fetch,
+    });
+
+    await expect(provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    })).rejects.toThrow('timeout');
   });
 });

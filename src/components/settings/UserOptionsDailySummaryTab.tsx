@@ -47,7 +47,7 @@ const UserOptionsDailySummaryTab: React.FC<UserOptionsDailySummaryTabProps> = ({
       <Form.Item name="showDailySummaryHabits" label="显示习惯打卡" valuePropName="checked">
         <Switch checkedChildren="开启" unCheckedChildren="关闭" />
       </Form.Item>
-      <Form.Item name="showDailySummaryTomorrowPlan" label="显示明日计划" valuePropName="checked">
+      <Form.Item name="showDailySummaryTomorrowTasks" label="显示明天任务" valuePropName="checked">
         <Switch checkedChildren="开启" unCheckedChildren="关闭" />
       </Form.Item>
     </Form>

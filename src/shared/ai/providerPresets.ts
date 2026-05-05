@@ -12,6 +12,14 @@ const GREEN_CAPABILITIES: AIProviderCapabilities = {
   chineseStable: true,
 };
 
+const CHAT_PRIMARY_CAPABILITIES: AIProviderCapabilities = {
+  structuredOutputs: true,
+  toolCalling: false,
+  streaming: true,
+  multiTurn: true,
+  chineseStable: true,
+};
+
 const YELLOW_CAPABILITIES: AIProviderCapabilities = {
   structuredOutputs: false,
   toolCalling: false,
@@ -31,6 +39,7 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     modelPlaceholder: 'gpt-4.1-mini',
     readiness: 'green',
     capabilities: GREEN_CAPABILITIES,
+    primarySurface: 'responses',
   },
   {
     id: 'azure-openai',
@@ -39,9 +48,11 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     label: 'Azure OpenAI',
     description: 'Azure-hosted OpenAI endpoint using api-key authentication.',
     defaultBaseUrl: 'https://your-resource.openai.azure.com/openai/v1',
+    defaultBaseUrlIsPlaceholder: true,
     modelPlaceholder: 'your-deployment-name',
     readiness: 'green',
     capabilities: GREEN_CAPABILITIES,
+    primarySurface: 'responses',
   },
   {
     id: 'deepseek',
@@ -50,9 +61,10 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     label: 'DeepSeek',
     description: 'DeepSeek official endpoint through the OpenAI-compatible adapter.',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
-    modelPlaceholder: 'deepseek-chat',
+    modelPlaceholder: 'deepseek-v4-flash',
     readiness: 'green',
-    capabilities: GREEN_CAPABILITIES,
+    capabilities: CHAT_PRIMARY_CAPABILITIES,
+    primarySurface: 'chat-completions',
   },
   {
     id: 'dashscope-qwen',
@@ -64,6 +76,8 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     modelPlaceholder: 'qwen-plus',
     readiness: 'green',
     capabilities: GREEN_CAPABILITIES,
+    primarySurface: 'responses',
+    fallbackSurface: 'chat-completions',
   },
   {
     id: 'gemini-openai',
@@ -74,7 +88,8 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     modelPlaceholder: 'gemini-2.5-flash',
     readiness: 'green',
-    capabilities: GREEN_CAPABILITIES,
+    capabilities: CHAT_PRIMARY_CAPABILITIES,
+    primarySurface: 'chat-completions',
   },
   {
     id: 'moonshot-kimi',
@@ -82,10 +97,35 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Kimi / Moonshot',
     description: 'Moonshot endpoint through the OpenAI-compatible adapter.',
-    defaultBaseUrl: 'https://api.moonshot.cn/v1',
+    defaultBaseUrl: 'https://api.moonshot.ai/v1',
     modelPlaceholder: 'kimi-k2-0905-preview',
     readiness: 'green',
-    capabilities: GREEN_CAPABILITIES,
+    capabilities: CHAT_PRIMARY_CAPABILITIES,
+    primarySurface: 'chat-completions',
+  },
+  {
+    id: 'siliconflow',
+    kind: 'openai-compatible',
+    endpointTier: 'official',
+    label: 'SiliconFlow',
+    description: 'SiliconFlow official OpenAI-compatible endpoint.',
+    defaultBaseUrl: 'https://api.siliconflow.com/v1',
+    modelPlaceholder: 'Qwen/Qwen3-8B',
+    readiness: 'green',
+    capabilities: CHAT_PRIMARY_CAPABILITIES,
+    primarySurface: 'chat-completions',
+  },
+  {
+    id: 'zhipu',
+    kind: 'openai-compatible',
+    endpointTier: 'official',
+    label: 'Zhipu / GLM',
+    description: 'Zhipu official OpenAI-compatible endpoint for GLM models.',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    modelPlaceholder: 'glm-4.5-flash',
+    readiness: 'green',
+    capabilities: CHAT_PRIMARY_CAPABILITIES,
+    primarySurface: 'chat-completions',
   },
   {
     id: 'new-api',
@@ -94,10 +134,12 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     label: 'New API',
     description: 'Relay or aggregated OpenAI-compatible gateway with limited guarantees.',
     defaultBaseUrl: 'https://your-newapi-host/v1',
+    defaultBaseUrlIsPlaceholder: true,
     modelPlaceholder: 'gpt-4.1-mini',
     readiness: 'yellow',
     capabilities: YELLOW_CAPABILITIES,
-    allowChatCompletionsFallback: true,
+    primarySurface: 'responses',
+    fallbackSurface: 'chat-completions',
   },
   {
     id: 'custom-openai-compatible',
@@ -108,7 +150,8 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     modelPlaceholder: 'your-model-name',
     readiness: 'yellow',
     capabilities: YELLOW_CAPABILITIES,
-    allowChatCompletionsFallback: true,
+    primarySurface: 'responses',
+    fallbackSurface: 'chat-completions',
   },
 ];
 
@@ -120,3 +163,20 @@ export const getAIProviderPreset = (
   preset: AIProviderPreset | null | undefined,
 ): AIProviderPresetDefinition | null =>
   preset ? AI_PROVIDER_PRESET_MAP[preset] ?? null : null;
+
+export const isPlaceholderProviderBaseUrl = (
+  providerPreset: AIProviderPreset,
+  baseUrl?: string | null,
+): boolean => {
+  const preset = getAIProviderPreset(providerPreset);
+  if (!preset?.defaultBaseUrlIsPlaceholder || !preset.defaultBaseUrl) {
+    return false;
+  }
+
+  const normalizedBaseUrl = typeof baseUrl === 'string'
+    ? baseUrl.trim().replace(/\/+$/, '')
+    : '';
+  const normalizedDefaultBaseUrl = preset.defaultBaseUrl.replace(/\/+$/, '');
+
+  return normalizedBaseUrl === normalizedDefaultBaseUrl;
+};

@@ -79,7 +79,11 @@ import {
 } from '../shared/ai/entrySourceUi';
 import { buildTaskManagerAIContextSummary } from '../shared/ai/entryContextSummary';
 import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
-import type { AIAssistantLaunchRequest } from '../types/ai';
+import type {
+  AIAssistantLaunchRequest,
+  AIAssistantTaskManagerSourceState,
+  AIAssistantTaskManagerView,
+} from '../types/ai';
 
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
@@ -621,6 +625,8 @@ const TaskProgressView: React.FC<{ tasks: Task[], progressRecords: ProgressRecor
 
 interface TaskManagerProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  restoreState?: AIAssistantTaskManagerSourceState | null;
+  onRestoreStateApplied?: () => void;
 }
 
 const TASK_MANAGER_VIEW_LABELS: Record<string, string> = {
@@ -632,10 +638,28 @@ const TASK_MANAGER_VIEW_LABELS: Record<string, string> = {
   progress: '进度视图',
 };
 
-const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
+const TASK_MANAGER_VIEW_KEYS: readonly AIAssistantTaskManagerView[] = [
+  'table',
+  'kanban',
+  'quadrant',
+  'calendar',
+  'gantt',
+  'progress',
+];
+
+const isAIAssistantTaskManagerView = (value: string): value is AIAssistantTaskManagerView =>
+  TASK_MANAGER_VIEW_KEYS.includes(value as AIAssistantTaskManagerView);
+
+const TaskManager: React.FC<TaskManagerProps> = ({
+  onOpenAIAssistant,
+  restoreState,
+  onRestoreStateApplied,
+}) => {
   const { message } = App.useApp();
   const taskManagerSourceUi = getAIAssistantEntrySourceUi('task-manager');
-  const [activeTab, setActiveTab] = useState('table');
+  const [activeTab, setActiveTab] = useState<AIAssistantTaskManagerView>(
+    () => restoreState?.activeView ?? 'table',
+  );
   const [tasks, setTasks] = useState<Task[]>([]);
   const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
   const [aiMemoryCards, setAiMemoryCards] = useState<NonNullable<DBData['aiMemoryCards']>>([]);
@@ -658,6 +682,17 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
   
   // Grouping State for Kanban
   const [kanbanGroupBy, setKanbanGroupBy] = useState<'status' | 'scene'>('status');
+  const [logicalDate, setLogicalDate] = useState(() => restoreState?.activeDate ?? dayjs().format('YYYY-MM-DD'));
+
+  useEffect(() => {
+    if (!restoreState) {
+      return;
+    }
+
+    setActiveTab(restoreState.activeView);
+    setLogicalDate(restoreState.activeDate);
+    onRestoreStateApplied?.();
+  }, [onRestoreStateApplied, restoreState]);
 
     useEffect(() => {
         const handleOpenDetail = (e: Event) => {
@@ -745,7 +780,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
             activeTab: activeTab as any,
             kanbanGroupBy,
             showCompleted,
-            currentDate: dayjs().format('YYYY-MM-DD'),
+            currentDate: logicalDate,
             objectTypeFilter,
             projectKindFilter,
             projectStatusFilter,
@@ -753,14 +788,14 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
             sceneFilter: sceneFilter as TaskScene | null,
             quadrantFilter: quadrantFilter as TaskQuadrant | null,
         });
-    }, [tasks, activeTab, kanbanGroupBy, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
+    }, [tasks, activeTab, kanbanGroupBy, logicalDate, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
   const taskManagerMemoryReminder = useMemo(() => buildPendingMemoryReminder(
     aiMemoryCards,
     {
       surface: 'task-manager',
-      activeDate: dayjs().format('YYYY-MM-DD'),
+      activeDate: logicalDate,
     },
-  ), [aiMemoryCards]);
+  ), [aiMemoryCards, logicalDate]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -807,7 +842,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
   const handleOpenTaskManagerAI = useCallback((
     mode: 'capture' | 'overdue' | 'study' | 'pending-memory' = 'capture',
   ) => {
-    const today = dayjs().format('YYYY-MM-DD');
+    const today = logicalDate;
     const openTasks = tasks.filter((task) => !task.deletedAt && task.status !== 'completed');
     const overdueTasks = openTasks.filter((task) => {
       const taskDate = task.planDate ?? task.startDate;
@@ -931,8 +966,12 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
     onOpenAIAssistant?.(buildAIAssistantLaunchRequest('task-manager', {
       suggestedInput: nextSuggestedInput,
       contextSummary: nextContextSummary,
+      sourceState: {
+        activeView: activeTab as AIAssistantTaskManagerView,
+        activeDate: today,
+      },
     }));
-  }, [activeTab, filteredTasks, onOpenAIAssistant, taskManagerMemoryReminder, tasks]);
+  }, [activeTab, filteredTasks, logicalDate, onOpenAIAssistant, taskManagerMemoryReminder, tasks]);
 
   // --- Kanban Logic ---
   const onDragEnd = useCallback(async (result: DropResult) => {
@@ -1292,7 +1331,11 @@ const TaskManager: React.FC<TaskManagerProps> = ({ onOpenAIAssistant }) => {
         <Tabs
             className="task-manager-tabs"
             activeKey={activeTab}
-            onChange={setActiveTab}
+            onChange={(key) => {
+              if (isAIAssistantTaskManagerView(key)) {
+                setActiveTab(key);
+              }
+            }}
             items={[
                 { key: 'table', label: <span><UnorderedListOutlined />列表视图</span> },
                 { key: 'kanban', label: <span><AppstoreOutlined />看板视图</span> },

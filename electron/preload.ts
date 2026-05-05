@@ -2,6 +2,8 @@
 import * as electron from 'electron';
 import type { AuthSessionInput } from '../src/types/auth';
 import type {
+  AIModelDiscoveryInput,
+  AIModelDiscoveryResult,
   AIConnectionValidationInput,
   AIConnectionValidationResult,
 } from '../src/shared/ai/providerTypes';
@@ -41,6 +43,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     input: AIConnectionValidationInput,
   ): Promise<AIConnectionValidationResult> =>
     ipcRenderer.invoke('ai:validate-connection', input),
+  aiListModels: (
+    input: AIModelDiscoveryInput,
+  ): Promise<AIModelDiscoveryResult> =>
+    ipcRenderer.invoke('ai:list-models', input),
   aiParseInput: (
     input: AIAssistantParseInput,
   ): Promise<AIAssistantParseResult> =>
@@ -142,7 +148,7 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
   openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
   reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
-  upsertEntry: (payload: { date: string; lifeLog: string; tomorrowPlan?: string; showInLibrary?: boolean }) =>
+  upsertEntry: (payload: { date: string; lifeLog: string; showInLibrary?: boolean }) =>
     ipcRenderer.invoke('journal-library:upsert-entry', payload),
 });
 

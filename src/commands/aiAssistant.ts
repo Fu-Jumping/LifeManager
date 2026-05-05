@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type {
   AIAssistantDietCandidate,
@@ -11,7 +12,10 @@ import type {
   AIAssistantWeeklyReviewDraft,
 } from '../types/ai';
 import type {
+  DBData,
   DietRecord,
+  Habit,
+  FocusLog,
   MealType,
   SleepQuality,
   TaskScene,
@@ -60,6 +64,12 @@ import {
   weeklyReviewRepository,
   type WeeklyReviewRepository,
 } from '../repositories/weeklyReviewRepository';
+import { getDB } from '../services/db';
+import {
+  buildFocusLogDraftFromForm,
+  findFocusLogConflicts,
+  isFocusLogDraftInFuture,
+} from '../utils/focusLogForm';
 
 export interface AppendJournalDraftInput {
   date: string;
@@ -96,17 +106,11 @@ export interface ConfirmWaterCandidateOptions {
 }
 
 export interface ConfirmFocusCandidateResult {
-  focusLog: {
-    date: string;
-    startTime: string;
-    endTime: string;
-    duration: number;
-    tag: string;
-    content?: string;
-    taskId?: string;
-    habitId?: string;
-    isConcurrent?: boolean;
-  };
+  focusLog: Omit<FocusLog, 'id'>;
+  focusLogs: FocusLog[];
+  tasks: DBData['tasks'];
+  habits: DBData['habits'];
+  habitRecords: DBData['habitRecords'];
 }
 
 export interface ConfirmHabitRecordCandidateOptions {
@@ -122,6 +126,7 @@ export interface ConfirmHabitCandidateOptions {
 export interface ConfirmHabitCandidateResult {
   habitResult: SaveHabitResult;
   habitRecordResult?: UpsertHabitRecordResult;
+  habits: Habit[];
 }
 
 export interface ConfirmWaterCandidateResult {
@@ -148,10 +153,6 @@ export interface AIAssistantCommands {
     },
   ) => Promise<SaveTaskResult>;
   appendDailySummaryDraft: (
-    input: AppendJournalDraftInput,
-    nowIso?: string,
-  ) => ReturnType<JournalCommands['upsertJournalEntry']>;
-  appendTomorrowPlanDraft: (
     input: AppendJournalDraftInput,
     nowIso?: string,
   ) => ReturnType<JournalCommands['upsertJournalEntry']>;
@@ -195,6 +196,7 @@ interface AIAssistantCommandDeps {
   wellnessRepo?: WellnessRepository;
   journalRepo?: JournalRepository;
   weeklyReviewRepo?: WeeklyReviewRepository;
+  readSnapshot?: () => Promise<DBData>;
   createId?: () => string;
 }
 
@@ -272,33 +274,27 @@ const resolveDurationMinutes = (bedTime: string, wakeTime: string): number => {
   return rawDiff >= 0 ? rawDiff : rawDiff + 24 * 60;
 };
 
-const buildFocusLogFromCandidate = (
-  candidate: AIAssistantFocusCandidate,
-  defaultDate: string,
-): ConfirmFocusCandidateResult['focusLog'] => {
-  if (!hasExplicitTime(candidate.startTime) || !hasExplicitTime(candidate.endTime)) {
-    throw new Error('专注候选缺少明确时间');
+const requirePositiveFocusDuration = (duration: number): number => {
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('专注候选时长必须大于 0');
   }
 
-  if (typeof candidate.duration !== 'number' || !Number.isFinite(candidate.duration) || candidate.duration <= 0) {
-    throw new Error('专注候选缺少明确时长');
+  return duration;
+};
+
+const resolveFocusDuration = (candidate: AIAssistantFocusCandidate): number => {
+  if (hasExplicitTime(candidate.startTime) && hasExplicitTime(candidate.endTime)) {
+    return requirePositiveFocusDuration(resolveDurationMinutes(
+      normalizeTime(candidate.startTime, '00:00'),
+      normalizeTime(candidate.endTime, '00:00'),
+    ));
   }
 
-  return {
-    date: candidate.date ?? defaultDate,
-    startTime: normalizeTime(candidate.startTime, '00:00'),
-    endTime: normalizeTime(candidate.endTime, '00:00'),
-    duration: candidate.duration,
-    tag:
-      candidate.tag?.trim()
-      || candidate.taskTargetHint?.trim()
-      || candidate.habitTargetHint?.trim()
-      || 'focus',
-    content: candidate.content?.trim() || undefined,
-    taskId: candidate.selectedTaskId?.trim() || undefined,
-    habitId: candidate.selectedHabitId?.trim() || undefined,
-    isConcurrent: candidate.isConcurrent,
-  };
+  if (typeof candidate.duration === 'number' && Number.isFinite(candidate.duration) && candidate.duration > 0) {
+    return candidate.duration;
+  }
+
+  throw new Error('专注候选缺少明确时长');
 };
 
 const resolveFallbackMealTime = (mealType: MealType, nowIso: string): string => {
@@ -360,6 +356,12 @@ const resolveAvailableDietTime = (
   return requestedTime;
 };
 
+const normalizeCandidateText = (value: string | undefined): string =>
+  (value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLocaleLowerCase();
+
 const normalizeTaskScene = (
   scene: AIAssistantTaskCandidate['scene'],
 ): TaskScene | undefined => {
@@ -405,29 +407,23 @@ const requireCandidateHabitValue = (value: number | undefined, errorMessage: str
 const assertHabitFrequencyIsComplete = (candidate: AIAssistantHabitCandidate): void => {
   const { frequency } = candidate;
 
-  const hasValidWeekdays = Array.isArray(frequency.days)
-    && frequency.days.length > 0
-    && frequency.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
-  const hasValidMonthdays = Array.isArray(frequency.days)
-    && frequency.days.length > 0
-    && frequency.days.every((day) => Number.isInteger(day) && day >= 1 && day <= 31);
-
   if (frequency.type === 'weekly') {
-    if (!hasValidWeekdays) {
+    if (!Array.isArray(frequency.days) || frequency.days.length === 0) {
       throw new Error('Weekly habit is missing valid repeat days');
     }
     return;
   }
 
   if (frequency.type === 'monthly') {
-    if (!hasValidMonthdays) {
+    if (!Array.isArray(frequency.days) || frequency.days.length === 0) {
       throw new Error('Monthly habit is missing valid repeat days');
     }
     return;
   }
 
   if (frequency.type === 'custom') {
-    if (!Number.isInteger(frequency.interval) || frequency.interval <= 0) {
+    const interval = frequency.interval;
+    if (typeof interval !== 'number' || !Number.isInteger(interval) || interval <= 0) {
       throw new Error('Custom habit is missing a valid interval');
     }
   }
@@ -445,6 +441,7 @@ export const createAIAssistantCommands = (
   const wellnessRepo = deps.wellnessRepo ?? wellnessRepository;
   const journalRepo = deps.journalRepo ?? journalRepository;
   const weeklyReviewRepo = deps.weeklyReviewRepo ?? weeklyReviewRepository;
+  const readSnapshot = deps.readSnapshot ?? getDB;
   const createId = deps.createId ?? uuidv4;
 
   return {
@@ -453,8 +450,9 @@ export const createAIAssistantCommands = (
       options,
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const planDate = candidate.planDate
-        ?? (candidate.isDailyPlan ? options.defaultPlanDate : undefined);
+      const planDate = normalizeCandidateText(candidate.planDate)
+        ? candidate.planDate?.trim()
+        : options.defaultPlanDate;
 
         return taskCommands.saveTask(
           {
@@ -519,20 +517,6 @@ export const createAIAssistantCommands = (
       return journalCommands.upsertJournalEntry({
         date: input.date,
         lifeLog: appendTextBlock(existingJournal?.lifeLog, input.appendText),
-        tomorrowPlan: existingJournal?.tomorrowPlan ?? '',
-        showInLibrary: existingJournal?.showInLibrary,
-      });
-    },
-    appendTomorrowPlanDraft: async (
-      input,
-    ) => {
-      const journals = await journalRepo.readAll();
-      const existingJournal = journals[input.date];
-
-      return journalCommands.upsertJournalEntry({
-        date: input.date,
-        lifeLog: existingJournal?.lifeLog ?? '',
-        tomorrowPlan: appendTextBlock(existingJournal?.tomorrowPlan, input.appendText),
         showInLibrary: existingJournal?.showInLibrary,
       });
     },
@@ -566,9 +550,46 @@ export const createAIAssistantCommands = (
       candidate,
       options,
     ) => {
-      const focusLog = buildFocusLogFromCandidate(candidate, options.defaultDate);
-      await focusCommands.addFocusSession(focusLog);
-      return { focusLog };
+      const nowIso = options.nowIso ?? new Date().toISOString();
+      const date = candidate.date ?? options.defaultDate;
+      const focusLogDraft = buildFocusLogDraftFromForm({
+        date,
+        startTime: candidate.startTime ?? null,
+        endTime: candidate.endTime ?? null,
+        duration: resolveFocusDuration(candidate),
+        tag:
+          candidate.tag?.trim()
+          || candidate.taskTargetHint?.trim()
+          || candidate.habitTargetHint?.trim()
+          || '专注记录',
+        content: candidate.content?.trim() || undefined,
+        taskId: candidate.selectedTaskId?.trim() || undefined,
+        habitId: candidate.selectedHabitId?.trim() || undefined,
+        isConcurrent: candidate.isConcurrent,
+      });
+      const snapshotBeforeWrite = await readSnapshot();
+
+      if (isFocusLogDraftInFuture(focusLogDraft, dayjs(nowIso))) {
+        throw new Error('不能补录未来的专注记录');
+      }
+
+      if (!focusLogDraft.isConcurrent) {
+        const conflicts = findFocusLogConflicts(focusLogDraft, snapshotBeforeWrite.focusLogs);
+        if (conflicts.length > 0) {
+          throw new Error(`与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
+        }
+      }
+
+      await focusCommands.addFocusSession(focusLogDraft);
+      const snapshotAfterWrite = await readSnapshot();
+
+      return {
+        focusLog: focusLogDraft,
+        focusLogs: snapshotAfterWrite.focusLogs,
+        tasks: snapshotAfterWrite.tasks,
+        habits: snapshotAfterWrite.habits,
+        habitRecords: snapshotAfterWrite.habitRecords,
+      };
     },
     confirmSleepCandidate: async (
       candidate,
@@ -655,20 +676,32 @@ export const createAIAssistantCommands = (
 
       let habitRecordResult: UpsertHabitRecordResult | undefined;
       if (candidate.initialRecord) {
-        habitRecordResult = await habitCommands.upsertHabitRecord(
-          {
-            habitId,
-            date: candidate.initialRecord.date ?? options.defaultDate,
-            value: initialValue!,
-            note: candidate.initialRecord.note?.trim() || undefined,
-          },
-          nowIso,
-        );
+        try {
+          habitRecordResult = await habitCommands.upsertHabitRecord(
+            {
+              habitId,
+              date: candidate.initialRecord.date ?? options.defaultDate,
+              value: initialValue!,
+              note: candidate.initialRecord.note?.trim() || undefined,
+            },
+            nowIso,
+          );
+        } catch (error) {
+          if (habitResult.created) {
+            try {
+              await habitCommands.archiveHabit(habitId, nowIso);
+            } catch {
+              // Best-effort rollback to avoid leaving duplicate active habits behind.
+            }
+          }
+          throw error;
+        }
       }
 
       return {
         habitResult,
         habitRecordResult,
+        habits: habitResult.habits,
       };
     },
     confirmDietCandidate: async (
@@ -762,7 +795,6 @@ const defaultAIAssistantCommands = createAIAssistantCommands();
 export const confirmTaskCandidate = defaultAIAssistantCommands.confirmTaskCandidate;
 export const confirmTaskUpdateCandidate = defaultAIAssistantCommands.confirmTaskUpdateCandidate;
 export const appendDailySummaryDraft = defaultAIAssistantCommands.appendDailySummaryDraft;
-export const appendTomorrowPlanDraft = defaultAIAssistantCommands.appendTomorrowPlanDraft;
 export const confirmWeeklyReviewDraft = defaultAIAssistantCommands.confirmWeeklyReviewDraft;
 export const confirmFocusCandidate = defaultAIAssistantCommands.confirmFocusCandidate;
 export const confirmSleepCandidate = defaultAIAssistantCommands.confirmSleepCandidate;

@@ -791,8 +791,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 <Button
                                     icon={<RobotOutlined />}
                                     onClick={() => onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
+                                        activeDate: startStr,
                                         suggestedInput: weeklyReviewSuggestedInput,
                                         contextSummary: weeklyReviewContextSummary,
+                                        sourceState: {
+                                            weekStartDate: startStr,
+                                        },
                                     }))}
                                 >
                                     {weeklyReviewSourceUi.entryButtonLabel}
@@ -840,8 +844,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                 icon={<RobotOutlined />}
                                                 data-testid="weekly-review-memory-reminder-ai"
                                                 onClick={() => onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
+                                                    activeDate: startStr,
                                                     suggestedInput: weeklyReviewReminderSuggestedInput,
                                                     contextSummary: `${weeklyReviewContextSummary}；${weeklyReviewMemoryReminder.headline}`,
+                                                    sourceState: {
+                                                        weekStartDate: startStr,
+                                                    },
                                                 }))}
                                             >
                                                 带着这些线索去 AI

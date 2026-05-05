@@ -63,7 +63,7 @@ describe('DailySummaryExport', () => {
       tasks: true,
       projectProgress: true,
       habits: true,
-      tomorrowPlan: true,
+      tomorrowTasks: true,
     },
   };
 
@@ -150,7 +150,7 @@ describe('DailySummaryExport', () => {
           ...mockProps.sectionVisibility,
           focus: false,
           journal: false,
-          tomorrowPlan: false,
+          tomorrowTasks: false,
         }}
       />,
     );
@@ -159,7 +159,7 @@ describe('DailySummaryExport', () => {
     expect(screen.queryByText('时段分布')).not.toBeInTheDocument();
     expect(screen.queryByText('专注记录')).not.toBeInTheDocument();
     expect(screen.queryByText('今日记录')).not.toBeInTheDocument();
-    expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
+    expect(screen.queryByText('明天任务')).not.toBeInTheDocument();
     expect(screen.getByText('每日总结')).toBeInTheDocument();
   });
 
@@ -175,7 +175,7 @@ describe('DailySummaryExport', () => {
           journal: false,
           tasks: false,
           habits: false,
-          tomorrowPlan: false,
+          tomorrowTasks: false,
           projectProgress: true,
         }}
       />,
@@ -197,7 +197,7 @@ describe('DailySummaryExport', () => {
           tasks: true,
           projectProgress: false,
           habits: false,
-          tomorrowPlan: false,
+          tomorrowTasks: false,
         }}
       />,
     );

@@ -253,8 +253,48 @@ export type AIAssistantEntrySource =
   | 'weekly-review'
   | 'diet-record';
 
-export interface AIAssistantLaunchRequest {
-  source: AIAssistantEntrySource;
+export type AIAssistantTaskManagerView =
+  | 'table'
+  | 'kanban'
+  | 'quadrant'
+  | 'calendar'
+  | 'gantt'
+  | 'progress';
+
+export interface AIAssistantDailySummarySourceState {
+  activeDate: string;
+}
+
+export interface AIAssistantTaskManagerSourceState {
+  activeView: AIAssistantTaskManagerView;
+  activeDate: string;
+}
+
+export interface AIAssistantCalendarSourceState {
+  viewedDate: string;
+}
+
+export interface AIAssistantWeeklyReviewSourceState {
+  weekStartDate: string;
+}
+
+export interface AIAssistantDietRecordSourceState {
+  selectedDate: string;
+}
+
+export interface AIAssistantSourceStateMap {
+  'ai-assistant': undefined;
+  'daily-summary': AIAssistantDailySummarySourceState;
+  'task-manager': AIAssistantTaskManagerSourceState;
+  calendar: AIAssistantCalendarSourceState;
+  'weekly-review': AIAssistantWeeklyReviewSourceState;
+  'diet-record': AIAssistantDietRecordSourceState;
+}
+
+type AIAssistantSourceStateFor<T extends AIAssistantEntrySource> = AIAssistantSourceStateMap[T];
+
+interface AIAssistantLaunchRequestBase<T extends AIAssistantEntrySource> {
+  source: T;
   currentPage: string;
   sourceLabel: string;
   description: string;
@@ -264,9 +304,19 @@ export interface AIAssistantLaunchRequest {
   activeDate?: string;
 }
 
-export interface AIAssistantEntryContext extends AIAssistantLaunchRequest {
+type AIAssistantLaunchRequestBySource<T extends AIAssistantEntrySource> =
+  AIAssistantLaunchRequestBase<T>
+  & (undefined extends AIAssistantSourceStateFor<T>
+    ? { sourceState?: undefined }
+    : { sourceState: AIAssistantSourceStateFor<T> });
+
+export type AIAssistantLaunchRequest<T extends AIAssistantEntrySource = AIAssistantEntrySource> =
+  T extends AIAssistantEntrySource ? AIAssistantLaunchRequestBySource<T> : never;
+
+export type AIAssistantEntryContext<T extends AIAssistantEntrySource = AIAssistantEntrySource> =
+  AIAssistantLaunchRequest<T> & {
   requestId: string;
-}
+};
 
 export interface AIAssistantParsePayload {
   clarifications: string[];
@@ -274,7 +324,6 @@ export interface AIAssistantParsePayload {
   tasks: AIAssistantTaskCandidate[];
   taskUpdates: AIAssistantTaskUpdateCandidate[];
   dailySummaryDraft: AIAssistantTextAppendDraft | null;
-  tomorrowPlanDraft: AIAssistantTextAppendDraft | null;
   weeklyReviewDraft: AIAssistantWeeklyReviewDraft | null;
   sleepCandidate: AIAssistantSleepCandidate | null;
   focusCandidates: AIAssistantFocusCandidate[];

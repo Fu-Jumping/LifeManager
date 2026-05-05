@@ -182,8 +182,8 @@ const getSettingsPathValue = (
       return settings.dailySummary.sections.projectProgress;
     case 'dailySummary.sections.habits':
       return settings.dailySummary.sections.habits;
-    case 'dailySummary.sections.tomorrowPlan':
-      return settings.dailySummary.sections.tomorrowPlan;
+    case 'dailySummary.sections.tomorrowTasks':
+      return settings.dailySummary.sections.tomorrowTasks;
     default:
       return null;
   }
@@ -257,8 +257,8 @@ const getDefaultSettingsPathValue = (path: UserSettingsPath): unknown => {
       return DEFAULT_USER_SETTINGS.dailySummary.sections.projectProgress;
     case 'dailySummary.sections.habits':
       return DEFAULT_USER_SETTINGS.dailySummary.sections.habits;
-    case 'dailySummary.sections.tomorrowPlan':
-      return DEFAULT_USER_SETTINGS.dailySummary.sections.tomorrowPlan;
+    case 'dailySummary.sections.tomorrowTasks':
+      return DEFAULT_USER_SETTINGS.dailySummary.sections.tomorrowTasks;
     default:
       return null;
   }

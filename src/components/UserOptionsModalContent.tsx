@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
     Modal,
     Tabs,
@@ -37,8 +37,12 @@ import type { DBData, AppSettings } from '../types';
 import type { AuthSessionInput } from '../types/auth';
 import type {
     AIConnectionValidationResult,
+    AIModelDiscoveryResult,
+    AIProviderPreset,
     AISecretStatus,
 } from '../shared/ai/providerTypes';
+import { getAIProviderPreset, isPlaceholderProviderBaseUrl } from '../shared/ai/providerPresets';
+import { resolveAIEndpointProfile } from '../shared/ai/endpointProfile';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import { syncManager } from '../services/syncManager';
@@ -50,6 +54,7 @@ import {
     aiConnectionValidationService,
     doesAIValidationMatchConfig,
 } from '../services/aiConnectionValidation';
+import { aiModelDiscoveryService } from '../services/aiModelDiscovery';
 import { aiSecretStore } from '../services/aiSecretStore';
 import {
     deviceDiagnosticsService,
@@ -73,6 +78,10 @@ interface UserOptionsModalProps {
     onClose: () => void;
     initialTab?: string;
 }
+
+const USER_OPTIONS_MODAL_TOP_OFFSET = 24;
+const USER_OPTIONS_MODAL_BODY_MAX_HEIGHT = 640;
+const USER_OPTIONS_MODAL_BODY_HEIGHT = 'calc(100vh - 192px)';
 
 const tabContentStyle: React.CSSProperties = {
     padding: '0 20px 8px',
@@ -311,6 +320,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [aiKeyDraft, setAiKeyDraft] = useState('');
     const [aiValidationLoading, setAiValidationLoading] = useState(false);
     const [aiValidationResult, setAiValidationResult] = useState<AIConnectionValidationResult | null>(null);
+    const [aiModelDiscoveryLoading, setAiModelDiscoveryLoading] = useState(false);
+    const [aiModelDiscoveryResult, setAiModelDiscoveryResult] = useState<AIModelDiscoveryResult | null>(null);
+    const aiModelDiscoveryRequestIdRef = useRef(0);
+    const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
+    const aiModelDiscoverySkipNextEffectRef = useRef(false);
     const watchedAiProviderPreset = Form.useWatch('aiProviderPreset', form);
     const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
     const watchedAiModel = Form.useWatch('aiModel', form);
@@ -346,6 +360,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAiKeyDraft('');
             setAiValidationLoading(false);
             setAiValidationResult(null);
+            aiModelDiscoveryRequestIdRef.current += 1;
+            aiModelDiscoveryHandledKeyRef.current = null;
+            aiModelDiscoverySkipNextEffectRef.current = false;
+            setAiModelDiscoveryLoading(false);
+            setAiModelDiscoveryResult(null);
         }
     }, [visible, initialTab, form]);
 
@@ -478,7 +497,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     showDailySummaryTasks: currentSettings.dailySummary.sections.tasks,
                     showDailySummaryProjectProgress: currentSettings.dailySummary.sections.projectProgress,
                     showDailySummaryHabits: currentSettings.dailySummary.sections.habits,
-                    showDailySummaryTomorrowPlan: currentSettings.dailySummary.sections.tomorrowPlan,
+                    showDailySummaryTomorrowTasks: currentSettings.dailySummary.sections.tomorrowTasks,
                     showSplashScreen: currentSettings.interface.showSplashScreen,
                     buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
                     closeAction: currentSettings.interface.closeAction ?? 'ask',
@@ -525,6 +544,183 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAiSecretLoading(false);
         }
     };
+
+    const readAiSecretStatusForModelDiscovery = async (
+        preferredStatus?: AISecretStatus | null,
+    ): Promise<AISecretStatus | null> => {
+        if (preferredStatus) {
+            return preferredStatus;
+        }
+
+        if (aiSecretStatus) {
+            return aiSecretStatus;
+        }
+
+        if (!window.electronAPI?.aiSecretReadStatus) {
+            return null;
+        }
+
+        try {
+            const nextStatus = await aiSecretStore.readStatus();
+            setAiSecretStatus(nextStatus);
+            return nextStatus;
+        } catch (error) {
+            console.error('Failed to load AI secret status for model discovery', error);
+            return null;
+        }
+    };
+
+    const resetAiModelDiscoveryState = () => {
+        aiModelDiscoveryRequestIdRef.current += 1;
+        setAiModelDiscoveryLoading(false);
+        setAiModelDiscoveryResult(null);
+    };
+
+    const getAiModelDiscoveryHandledKey = (
+        providerPreset: AIProviderPreset,
+        baseUrl?: string,
+    ) => `${providerPreset}::${typeof baseUrl === 'string' ? baseUrl.trim().replace(/\/+$/, '') : ''}`;
+
+    const discoverAiModels = (
+        overrides: {
+            providerPreset?: AIProviderPreset;
+            baseUrl?: string | undefined;
+            secretStatus?: AISecretStatus | null;
+        } = {},
+    ) => {
+        const providerPreset = overrides.providerPreset
+            ?? (form.getFieldValue('aiProviderPreset') as AIProviderPreset | undefined)
+            ?? DEFAULT_SETTINGS.ai.providerPreset;
+        const baseUrl = overrides.baseUrl
+            ?? (form.getFieldValue('aiBaseUrl') as string | undefined);
+        const normalizedBaseUrl = typeof baseUrl === 'string'
+            ? baseUrl.trim()
+            : '';
+        if (!normalizedBaseUrl) {
+            resetAiModelDiscoveryState();
+            return;
+        }
+
+        aiModelDiscoveryHandledKeyRef.current = getAiModelDiscoveryHandledKey(
+            providerPreset,
+            normalizedBaseUrl,
+        );
+
+        if (isPlaceholderProviderBaseUrl(providerPreset, normalizedBaseUrl)) {
+            resetAiModelDiscoveryState();
+            return;
+        }
+
+        const requestId = aiModelDiscoveryRequestIdRef.current + 1;
+        aiModelDiscoveryRequestIdRef.current = requestId;
+        setAiModelDiscoveryLoading(true);
+        setAiModelDiscoveryResult(null);
+
+        void (async () => {
+            let currentSecretStatus: AISecretStatus | null = null;
+
+            try {
+                currentSecretStatus = await readAiSecretStatusForModelDiscovery(
+                    overrides.secretStatus,
+                );
+
+                if (aiModelDiscoveryRequestIdRef.current !== requestId) {
+                    return;
+                }
+
+                if (!currentSecretStatus?.hasKey) {
+                    setAiModelDiscoveryResult(null);
+                    return;
+                }
+
+                const result = await aiModelDiscoveryService.listModels({
+                    providerPreset,
+                    baseUrl,
+                });
+
+                if (aiModelDiscoveryRequestIdRef.current !== requestId) {
+                    return;
+                }
+
+                setAiModelDiscoveryResult(result);
+            } catch (error) {
+                if (aiModelDiscoveryRequestIdRef.current !== requestId) {
+                    return;
+                }
+
+                setAiModelDiscoveryResult({
+                    ok: false,
+                    providerPreset,
+                    providerKind: getAIProviderPreset(providerPreset)?.kind ?? 'openai-compatible',
+                    normalizedBaseUrl: normalizedBaseUrl.replace(/\/+$/, ''),
+                    secretVersion: currentSecretStatus?.secretVersion ?? 0,
+                    discoveredAt: new Date().toISOString(),
+                    latencyMs: 0,
+                    message: '模型探测失败，可继续手动填写',
+                    warnings: resolveAIEndpointProfile(providerPreset, normalizedBaseUrl).warnings,
+                    models: [],
+                    error: {
+                        code: 'unknown',
+                        retryable: false,
+                        message: error instanceof Error && error.message.trim()
+                            ? error.message
+                            : '模型探测失败，可继续手动填写',
+                    },
+                });
+            } finally {
+                if (aiModelDiscoveryRequestIdRef.current === requestId) {
+                    setAiModelDiscoveryLoading(false);
+                }
+            }
+        })();
+    };
+
+    useEffect(() => {
+        if (!visible || activeTab !== 'ai' || aiModelDiscoveryLoading || aiModelDiscoveryResult) {
+            return;
+        }
+
+        if (aiModelDiscoverySkipNextEffectRef.current) {
+            aiModelDiscoverySkipNextEffectRef.current = false;
+            return;
+        }
+
+        if (!aiSecretStatus?.hasKey) {
+            return;
+        }
+
+        const normalizedBaseUrl = typeof watchedAiBaseUrl === 'string'
+            ? watchedAiBaseUrl.trim()
+            : '';
+
+        if (!normalizedBaseUrl) {
+            return;
+        }
+
+        const handledKey = getAiModelDiscoveryHandledKey(
+            (watchedAiProviderPreset as AIProviderPreset | undefined)
+                ?? DEFAULT_SETTINGS.ai.providerPreset,
+            normalizedBaseUrl,
+        );
+        if (aiModelDiscoveryHandledKeyRef.current === handledKey) {
+            return;
+        }
+
+        discoverAiModels({
+            providerPreset: (watchedAiProviderPreset as AIProviderPreset | undefined)
+                ?? DEFAULT_SETTINGS.ai.providerPreset,
+            baseUrl: watchedAiBaseUrl,
+            secretStatus: aiSecretStatus,
+        });
+    }, [
+        activeTab,
+        aiModelDiscoveryLoading,
+        aiModelDiscoveryResult,
+        aiSecretStatus,
+        visible,
+        watchedAiBaseUrl,
+        watchedAiProviderPreset,
+    ]);
 
     const handleRefreshDeviceDiagnostics = () => {
         if (deviceDiagnosticsLoading) {
@@ -620,9 +816,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ...DEFAULT_SETTINGS.ai,
             ...(base.ai ?? {}),
         };
-        const nextAiProviderPreset = values.aiProviderPreset ?? baseAi.providerPreset;
-        const nextAiBaseUrl = values.aiBaseUrl ?? baseAi.baseUrl;
-        const nextAiModel = values.aiModel ?? baseAi.model;
+        const nextAiProviderPreset = Object.prototype.hasOwnProperty.call(values, 'aiProviderPreset')
+            ? values.aiProviderPreset
+            : baseAi.providerPreset;
+        const nextAiBaseUrl = Object.prototype.hasOwnProperty.call(values, 'aiBaseUrl')
+            ? values.aiBaseUrl
+            : baseAi.baseUrl;
+        const nextAiModel = Object.prototype.hasOwnProperty.call(values, 'aiModel')
+            ? values.aiModel
+            : baseAi.model;
         const nextAiValidation = aiValidationResult && doesAIValidationMatchConfig({
             providerPreset: nextAiProviderPreset,
             baseUrl: nextAiBaseUrl,
@@ -705,7 +907,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     tasks: values.showDailySummaryTasks ?? base.dailySummary.sections.tasks,
                     projectProgress: values.showDailySummaryProjectProgress ?? base.dailySummary.sections.projectProgress,
                     habits: values.showDailySummaryHabits ?? base.dailySummary.sections.habits,
-                    tomorrowPlan: values.showDailySummaryTomorrowPlan ?? base.dailySummary.sections.tomorrowPlan,
+                    tomorrowTasks: values.showDailySummaryTomorrowTasks ?? base.dailySummary.sections.tomorrowTasks,
                 },
             },
             sync: {
@@ -790,6 +992,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiValidationResult(null);
                 form.setFieldValue('aiLastValidatedAt', null);
                 setAiKeyDraft('');
+                resetAiModelDiscoveryState();
+                if (nextStatus.hasKey) {
+                    discoverAiModels({ secretStatus: nextStatus });
+                }
                 message.success('AI API Key 已保存到本机');
             } catch (error) {
                 console.error('Failed to save AI API key', error);
@@ -817,6 +1023,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiValidationResult(null);
                 form.setFieldValue('aiLastValidatedAt', null);
                 setAiKeyDraft('');
+                resetAiModelDiscoveryState();
                 message.success('AI API Key 已从本机清除');
             } catch (error) {
                 console.error('Failed to clear AI API key', error);
@@ -829,6 +1036,27 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiSecretLoading(false);
             }
         })();
+    };
+
+    const handleAiProviderPresetChange = (
+        nextProviderPreset: AIProviderPreset,
+        nextBaseUrl?: string,
+    ) => {
+        aiModelDiscoverySkipNextEffectRef.current = true;
+        resetAiModelDiscoveryState();
+        setAiValidationResult(null);
+        form.setFieldValue('aiLastValidatedAt', null);
+
+        if (aiSecretStatus?.hasKey && nextBaseUrl?.trim()) {
+            discoverAiModels({
+                providerPreset: nextProviderPreset,
+                baseUrl: nextBaseUrl,
+            });
+        }
+    };
+
+    const handleAiBaseUrlCommit = () => {
+        discoverAiModels();
     };
 
     const handleValidateAiConnection = () => {
@@ -1383,10 +1611,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             aiKeyDraft={aiKeyDraft}
                             aiValidationLoading={aiValidationLoading}
                             aiValidationResult={aiValidationResult}
+                            aiModelDiscoveryLoading={aiModelDiscoveryLoading}
+                            aiModelDiscoveryResult={aiModelDiscoveryResult}
                             onAiKeyDraftChange={setAiKeyDraft}
                             onSaveAiApiKey={handleSaveAiApiKey}
                             onClearAiApiKey={handleClearAiApiKey}
                             onValidateAiConnection={handleValidateAiConnection}
+                            onAiProviderPresetChange={handleAiProviderPresetChange}
+                            onAiBaseUrlCommit={handleAiBaseUrlCommit}
                         />
                     </Suspense>
                 </div>
@@ -1481,7 +1713,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             title="用户选项"
             open={visible}
             onCancel={handleRequestClose}
-            width={920}
+            width="min(920px, calc(100vw - 48px))"
+            style={{ top: USER_OPTIONS_MODAL_TOP_OFFSET }}
             footer={[
                 <Button key="close" onClick={handleRequestClose}>
                     关闭
@@ -1497,7 +1730,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </Button>,
             ]}
             maskClosable={false}
-            styles={{ body: { height: 640, padding: 0, overflow: 'hidden', display: 'flex' } }}
+            styles={{
+                body: {
+                    height: USER_OPTIONS_MODAL_BODY_HEIGHT,
+                    maxHeight: USER_OPTIONS_MODAL_BODY_MAX_HEIGHT,
+                    padding: 0,
+                    overflow: 'hidden',
+                    display: 'flex',
+                },
+            }}
         >
             <Form form={form} component={false} />
             <Tabs

@@ -12,8 +12,10 @@ const {
   runCoachMock,
   confirmTaskCandidateMock,
   confirmTaskUpdateCandidateMock,
+  confirmFocusCandidateMock,
+  confirmHabitRecordCandidateMock,
+  confirmHabitCandidateMock,
   appendDailySummaryDraftMock,
-  appendTomorrowPlanDraftMock,
   confirmWeeklyReviewDraftMock,
   confirmSleepCandidateMock,
   confirmDietCandidateMock,
@@ -35,8 +37,10 @@ const {
   runCoachMock: vi.fn(),
   confirmTaskCandidateMock: vi.fn(async () => ({})),
   confirmTaskUpdateCandidateMock: vi.fn(async () => ({})),
+  confirmFocusCandidateMock: vi.fn(async () => ({})),
+  confirmHabitRecordCandidateMock: vi.fn(async () => ({})),
+  confirmHabitCandidateMock: vi.fn(async () => ({})),
   appendDailySummaryDraftMock: vi.fn(async () => ({})),
-  appendTomorrowPlanDraftMock: vi.fn(async () => ({})),
   confirmWeeklyReviewDraftMock: vi.fn(async () => ({})),
   confirmSleepCandidateMock: vi.fn(async () => ({})),
   confirmDietCandidateMock: vi.fn(async () => ({})),
@@ -79,8 +83,10 @@ vi.mock('../../repositories/taskRepository', () => ({
 vi.mock('../../commands/aiAssistant', () => ({
   confirmTaskCandidate: confirmTaskCandidateMock,
   confirmTaskUpdateCandidate: confirmTaskUpdateCandidateMock,
+  confirmFocusCandidate: confirmFocusCandidateMock,
+  confirmHabitRecordCandidate: confirmHabitRecordCandidateMock,
+  confirmHabitCandidate: confirmHabitCandidateMock,
   appendDailySummaryDraft: appendDailySummaryDraftMock,
-  appendTomorrowPlanDraft: appendTomorrowPlanDraftMock,
   confirmWeeklyReviewDraft: confirmWeeklyReviewDraftMock,
   confirmSleepCandidate: confirmSleepCandidateMock,
   confirmDietCandidate: confirmDietCandidateMock,
@@ -179,6 +185,50 @@ const createValidationResult = (
 });
 
 const AI_ASSISTANT_DRAFT_STORAGE_KEY = 'lifemanager:ai-assistant-draft';
+const AI_ASSISTANT_ROOT_DRAFT_SCOPE = 'source:ai-assistant';
+
+const buildDraftScopeKeyForTest = (entryContext?: Record<string, any> | null) => {
+  if (!entryContext) {
+    return AI_ASSISTANT_ROOT_DRAFT_SCOPE;
+  }
+
+  switch (entryContext.source) {
+    case 'daily-summary':
+      return `source:daily-summary|activeDate:${entryContext.sourceState?.activeDate ?? entryContext.activeDate ?? ''}`;
+    case 'task-manager':
+      return `source:task-manager|activeView:${entryContext.sourceState?.activeView ?? ''}|activeDate:${entryContext.sourceState?.activeDate ?? entryContext.activeDate ?? ''}`;
+    case 'calendar':
+      return `source:calendar|viewedDate:${entryContext.sourceState?.viewedDate ?? ''}`;
+    case 'weekly-review':
+      return `source:weekly-review|weekStartDate:${entryContext.sourceState?.weekStartDate ?? ''}`;
+    case 'diet-record':
+      return `source:diet-record|selectedDate:${entryContext.sourceState?.selectedDate ?? entryContext.activeDate ?? ''}`;
+    default:
+      return AI_ASSISTANT_ROOT_DRAFT_SCOPE;
+  }
+};
+
+const writeScopedDraftForTest = (
+  scopeKey: string,
+  snapshot: Record<string, unknown>,
+) => {
+  const raw = localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+  const parsed = raw ? JSON.parse(raw) : null;
+  const scopes = parsed && typeof parsed === 'object' && parsed.scopes && typeof parsed.scopes === 'object'
+    ? parsed.scopes
+    : {};
+
+  localStorage.setItem(
+    AI_ASSISTANT_DRAFT_STORAGE_KEY,
+    JSON.stringify({
+      version: 2,
+      scopes: {
+        ...scopes,
+        [scopeKey]: snapshot,
+      },
+    }),
+  );
+};
 
 const createParseSuccessResult = (
   parsedOverrides: Record<string, unknown> = {},
@@ -194,20 +244,22 @@ const createParseSuccessResult = (
   latencyMs: 120,
   message: '解析完成',
   warnings: [],
-  parsed: {
-    clarifications: [],
-    clarificationQuestions: [],
-    tasks: [],
-    taskUpdates: [],
-    dailySummaryDraft: null,
-    tomorrowPlanDraft: null,
-    weeklyReviewDraft: null,
-    sleepCandidate: null,
-    dietCandidates: [],
-    waterCandidate: null,
-    memoryDrafts: [],
-    unclassifiedText: '',
-    ...parsedOverrides,
+    parsed: {
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+      ...parsedOverrides,
   },
   error: null,
 });
@@ -331,7 +383,7 @@ const createSettingsSnapshot = (
       tasks: true,
       projectProgress: true,
       habits: true,
-      tomorrowPlan: true,
+      tomorrowTasks: true,
     },
   },
   sync: {},
@@ -423,6 +475,33 @@ describe('AIAssistantPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '打开 AI 设置' }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders compact helper copy across the main assistant sections', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-compact-copy-1',
+          source: 'calendar',
+          currentPage: 'calendar',
+          sourceLabel: '周历面板',
+          description: '围绕本周安排、课程和周回顾整理内容',
+          initialIntent: 'coach',
+          suggestedInput: '请帮我整理这周课程和下周安排',
+          contextSummary: '当前入口：学业陪跑',
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    expect(screen.getByText('先整理成候选，再确认写入。')).toBeInTheDocument();
+    expect(screen.getByText('已带入当前场景，可直接改写输入。')).toBeInTheDocument();
+    expect(screen.getByText('结合课程、任务、周回顾和已确认记忆生成建议。')).toBeInTheDocument();
+    expect(screen.getByText('基于已确认记忆和近期记录做本地回看。')).toBeInTheDocument();
   });
 
   it('runs the academic coach with course context and can import coach candidates into the candidate area', async () => {
@@ -882,20 +961,21 @@ describe('AIAssistantPage', () => {
   it('adapts the input panel to the source scene and lets the user return to the source page', async () => {
     readStatusMock.mockResolvedValue(createSecretStatus());
     const onReturnToSource = vi.fn();
+    const entryContext = {
+      requestId: 'entry-daily-2',
+      source: 'daily-summary' as const,
+      currentPage: 'daily-summary' as const,
+      sourceLabel: '每日总结',
+      description: '把今天的记录整理成任务、今日总结和明日计划',
+      suggestedInput: '今天把日报和明天计划一起补上。',
+      contextSummary: '当前日期：2026-04-18',
+    };
 
     render(
       <AIAssistantPage
         onOpenSettings={() => {}}
         onReturnToSource={onReturnToSource}
-        entryContext={{
-          requestId: 'entry-daily-2',
-          source: 'daily-summary',
-          currentPage: 'daily-summary',
-          sourceLabel: '每日总结',
-          description: '把今天的记录整理成任务、今日总结和明日计划',
-          suggestedInput: '今天把日报和明天计划一起补上。',
-          contextSummary: '当前日期：2026-04-18',
-        }}
+        entryContext={entryContext}
       />,
     );
 
@@ -903,7 +983,7 @@ describe('AIAssistantPage', () => {
 
     expect(screen.getAllByText('整理今日内容').length).toBeGreaterThanOrEqual(1);
     expect(
-      screen.getByText('把今天记录、今日总结补充和明日计划想法直接说出来，AI 会先拆成任务、今日总结补充和明日计划候选。'),
+      screen.getByText('直接输入今天的记录和计划想法，AI 会生成候选。'),
     ).toBeInTheDocument();
     expect(
       screen.getByPlaceholderText('例如：今天把统计页导出问题处理掉，再补几句今日总结，并把明天找导师写进计划。'),
@@ -913,13 +993,10 @@ describe('AIAssistantPage', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '返回每日总结' }));
-    expect(onReturnToSource).toHaveBeenCalledWith('daily-summary');
+    expect(onReturnToSource).toHaveBeenCalledWith(entryContext);
   });
 
   it('shows provider status, parses input, and renders candidate sections', async () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-
     readStatusMock.mockResolvedValue({
       hasKey: true,
       storageMode: 'safe-storage',
@@ -945,12 +1022,13 @@ describe('AIAssistantPage', () => {
             scene: 'study',
             isDailyPlan: false,
           },
+          {
+            title: '明天联系导师',
+            isDailyPlan: true,
+          },
         ],
         dailySummaryDraft: {
           appendText: '今天完成了统计页导出问题处理。',
-        },
-        tomorrowPlanDraft: {
-          appendText: '明天联系导师。',
         },
         weeklyReviewDraft: {
           contentAppend: '本周推进明显加快。',
@@ -960,12 +1038,15 @@ describe('AIAssistantPage', () => {
           bedtime: '01:00',
           wakeTime: '08:30',
         },
+        focusCandidates: [],
         dietCandidates: [
           {
             itemsText: '面和鸡蛋',
             mealType: 'lunch',
           },
         ],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: {
           goal: 2000,
           intakes: [
@@ -1005,12 +1086,12 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
     expect(screen.getByText('今天完成了统计页导出问题处理。')).toBeInTheDocument();
-    expect(screen.getByText('明天联系导师。')).toBeInTheDocument();
+    expect(screen.getByText('明天联系导师')).toBeInTheDocument();
     expect(screen.getByText('本周推进明显加快。')).toBeInTheDocument();
     expect(screen.getByText('面和鸡蛋')).toBeInTheDocument();
     expect(screen.getByText('回头补课程笔记')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
@@ -1018,7 +1099,7 @@ describe('AIAssistantPage', () => {
           title: '处理统计页导出问题',
         }),
         expect.objectContaining({
-          defaultPlanDate: formatDate(tomorrow),
+          defaultPlanDate: formatDate(new Date()),
         }),
       );
     });
@@ -1031,15 +1112,6 @@ describe('AIAssistantPage', () => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
         date: expect.any(String),
         appendText: '今天完成了统计页导出问题处理。',
-      });
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '写入明日计划' }));
-
-    await waitFor(() => {
-      expect(appendTomorrowPlanDraftMock).toHaveBeenCalledWith({
-        date: expect.any(String),
-        appendText: '明天联系导师。',
       });
     });
 
@@ -1105,6 +1177,430 @@ describe('AIAssistantPage', () => {
         }),
       );
     });
+  });
+
+  it('uses the entry activeDate as the confirm-write anchor instead of the system date', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: '补导师邮件',
+          isDailyPlan: true,
+        },
+      ],
+      dailySummaryDraft: {
+        appendText: '补一段旧日期的总结。',
+      },
+      weeklyReviewDraft: {
+        contentAppend: '补一段旧日期所在周的回顾。',
+      },
+      sleepCandidate: {
+        bedtime: '00:30',
+        wakeTime: '07:30',
+      },
+      dietCandidates: [
+        {
+          itemsText: '鸡蛋面',
+        },
+      ],
+      waterCandidate: {
+        goal: 1800,
+        intakes: [
+          {
+            amount: 300,
+          },
+        ],
+      },
+    }));
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-active-date-1',
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          sourceLabel: '每日总结',
+          description: '把旧日期内容整理成候选',
+          suggestedInput: '补一下 4 月 10 日的内容。',
+          contextSummary: '当前日期：2026-04-10',
+          activeDate: '2026-04-10',
+          sourceState: {
+            activeDate: '2026-04-10',
+          },
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: '整理今日内容' }));
+
+    expect(await screen.findByText('补导师邮件')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: '写入今日总结' }));
+    fireEvent.click(screen.getByRole('button', { name: '写入本周周回顾' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录饮水' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '补导师邮件',
+        }),
+        expect.objectContaining({
+          defaultPlanDate: '2026-04-10',
+        }),
+      );
+    });
+    expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
+      date: '2026-04-10',
+      appendText: '补一段旧日期的总结。',
+    });
+    expect(confirmWeeklyReviewDraftMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: '2026-04-06',
+        endDate: '2026-04-12',
+      }),
+    );
+    expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bedtime: '00:30',
+        wakeTime: '07:30',
+      }),
+      expect.objectContaining({
+        defaultDate: '2026-04-10',
+      }),
+    );
+    expect(confirmDietCandidateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemsText: '鸡蛋面',
+      }),
+      expect.objectContaining({
+        defaultDate: '2026-04-10',
+      }),
+    );
+    expect(confirmWaterCandidateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        goal: 1800,
+      }),
+      expect.objectContaining({
+        defaultDate: '2026-04-10',
+      }),
+    );
+  });
+
+  it('keeps confirmed task candidates hidden after clarification reparse returns the same task again', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock
+      .mockResolvedValueOnce(createParseSuccessResult({
+        clarifications: ['Please confirm whether this is for today or tomorrow.'],
+        clarificationQuestions: [createClarificationQuestion()],
+        tasks: [
+          {
+            title: 'Fix statistics export bug',
+            description: 'Handle the statistics export failure today',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+        ],
+      }))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: 'Fix statistics export bug',
+            description: 'Handle the statistics export failure today',
+            scene: 'study',
+            isDailyPlan: false,
+          },
+          {
+            title: 'Contact advisor about export requirements',
+            isDailyPlan: true,
+          },
+        ],
+      }));
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    const input = await screen.findByPlaceholderText(/统计页导出问题/);
+    fireEvent.change(input, {
+      target: {
+        value: 'Fix statistics export bug, then add advisor follow-up',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('Fix statistics export bug')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Fix statistics export bug',
+        }),
+        expect.objectContaining({
+          defaultPlanDate: expect.any(String),
+        }),
+      );
+    });
+
+    expect(await screen.findByText('任务候选已写入任务管理。')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('Fix statistics export bug')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('radio', { name: '今天' }));
+    fireEvent.click(screen.getByTestId('ai-follow-up-submit'));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(screen.queryByText('Fix statistics export bug')).not.toBeInTheDocument();
+    expect(await screen.findByText('Contact advisor about export requirements')).toBeInTheDocument();
+  });
+
+  it('renders focus and habit candidates and lets the user confirm them', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-existing-1',
+        title: '高数复习',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-17T08:00:00.000Z',
+      },
+    ]);
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      tasks: [
+        {
+          id: 'task-existing-1',
+          title: '高数复习',
+          status: 'todo',
+          scene: 'study',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-04-17T08:00:00.000Z',
+          updatedAt: '2026-04-17T08:00:00.000Z',
+        },
+      ],
+      habits: [
+        {
+          id: 'habit-existing-1',
+          title: '睡前复盘',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          timeOfDay: 'evening',
+          archived: false,
+          createdAt: '2026-04-17T08:00:00.000Z',
+          updatedAt: '2026-04-17T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      focusCandidates: [
+        {
+          date: '2026-04-17',
+          startTime: '14:00',
+          endTime: '14:45',
+          duration: 45,
+          tag: '高数复习',
+          selectedTaskId: 'task-existing-1',
+          selectedHabitId: 'habit-existing-1',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-existing-1',
+          value: 1,
+          note: '已完成',
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: { type: 'daily' },
+          timeOfDay: 'evening',
+          initialRecord: {
+            value: 15,
+            note: '首次补记',
+          },
+        },
+      ],
+    }));
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+      target: {
+        value: '补一条专注、一个习惯打卡，再建一个新习惯。',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('专注补记候选')).toBeInTheDocument();
+    expect(screen.getByText('习惯打卡候选')).toBeInTheDocument();
+    expect(screen.getByText('新习惯候选')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '补记专注' }));
+    fireEvent.click(screen.getByRole('button', { name: '记录习惯打卡' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建并打卡' }));
+
+    await waitFor(() => {
+      expect(confirmFocusCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedTaskId: 'task-existing-1',
+          selectedHabitId: 'habit-existing-1',
+        }),
+        expect.objectContaining({
+          defaultDate: expect.any(String),
+        }),
+      );
+    });
+    expect(confirmHabitRecordCandidateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selectedHabitId: 'habit-existing-1',
+        value: 1,
+      }),
+      expect.objectContaining({
+        defaultDate: expect.any(String),
+      }),
+    );
+    expect(confirmHabitCandidateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '晚间拉伸',
+      }),
+      expect.objectContaining({
+        defaultDate: expect.any(String),
+      }),
+    );
+  });
+
+  it('keeps invalid focus and habit candidates editable instead of submitting known-invalid writes', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      focusCandidates: [
+        {
+          tag: '只有标签，没有时长',
+          selectedTaskId: 'task-existing-1',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-existing-1',
+          note: '漏了数值',
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '周回顾',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'weekly' },
+          initialRecord: {
+            note: '漏了打卡值',
+          },
+        },
+      ],
+    }));
+
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-existing-1',
+        title: '高数复习',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-17T08:00:00.000Z',
+        updatedAt: '2026-04-17T08:00:00.000Z',
+      },
+    ]);
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      tasks: [],
+      habits: [
+        {
+          id: 'habit-existing-1',
+          title: '睡前复盘',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          timeOfDay: 'evening',
+          archived: false,
+          createdAt: '2026-04-17T08:00:00.000Z',
+          updatedAt: '2026-04-17T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      aiMemoryCards: [],
+      settings: createSettingsSnapshot(),
+    });
+
+    render(<AIAssistantPage onOpenSettings={() => {}} />);
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+      target: {
+        value: '给我补几个还不完整的候选',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+
+    expect(await screen.findByText('专注补记候选')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '补记专注' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '记录习惯打卡' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '创建并打卡' })).toBeDisabled();
+
+    expect(confirmFocusCandidateMock).not.toHaveBeenCalled();
+    expect(confirmHabitRecordCandidateMock).not.toHaveBeenCalled();
+    expect(confirmHabitCandidateMock).not.toHaveBeenCalled();
   });
 
   it('lets the user pick an existing task and apply an AI task update candidate', async () => {
@@ -1296,10 +1792,12 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -1388,10 +1886,12 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -1511,7 +2011,6 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         dietCandidates: [],
@@ -1571,10 +2070,12 @@ describe('AIAssistantPage', () => {
         dailySummaryDraft: {
           appendText: '今天完成了统计页导出问题处理。',
         },
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -1594,7 +2095,7 @@ describe('AIAssistantPage', () => {
 
     await screen.findByText('处理统计页导出问题');
 
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledTimes(1);
@@ -1647,7 +2148,6 @@ describe('AIAssistantPage', () => {
         dailySummaryDraft: {
           appendText: '今天完成了统计页导出问题处理。',
         },
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         dietCandidates: [],
@@ -1705,14 +2205,19 @@ describe('AIAssistantPage', () => {
         warnings: [],
         parsed: {
           clarifications: ['请再补充明天联系导师的时间'],
-          tasks: [],
+          tasks: [
+            {
+              title: '明天联系导师',
+              isDailyPlan: true,
+            },
+          ],
           dailySummaryDraft: null,
-          tomorrowPlanDraft: {
-            appendText: '明天联系导师。',
-          },
           weeklyReviewDraft: null,
           sleepCandidate: null,
+          focusCandidates: [],
           dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
           waterCandidate: null,
           unclassifiedText: '',
         },
@@ -1739,12 +2244,12 @@ describe('AIAssistantPage', () => {
             },
           ],
           dailySummaryDraft: null,
-          tomorrowPlanDraft: {
-            appendText: '明天下午 15:00 联系导师。',
-          },
           weeklyReviewDraft: null,
           sleepCandidate: null,
+          focusCandidates: [],
           dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
           waterCandidate: null,
           unclassifiedText: '',
         },
@@ -1820,9 +2325,6 @@ describe('AIAssistantPage', () => {
             isDailyPlan: true,
           },
         ],
-        tomorrowPlanDraft: {
-          appendText: '明天 15:00 联系导师。',
-        },
       }));
 
     render(<AIAssistantPage onOpenSettings={() => {}} />);
@@ -1950,10 +2452,12 @@ describe('AIAssistantPage', () => {
           },
         ],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -2020,10 +2524,12 @@ describe('AIAssistantPage', () => {
         dailySummaryDraft: {
           appendText: '今天推进了 AI 助手。',
         },
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -2049,7 +2555,7 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '创建任务' })[0]!);
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
@@ -2098,15 +2604,17 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [
           {
             itemsText: '鸡蛋面',
             mealType: 'lunch',
           },
         ],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: null,
         unclassifiedText: '',
       },
@@ -2172,10 +2680,12 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: {
           goal: 1800,
           intakes: [
@@ -2235,7 +2745,6 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: {
           contentAppend: '本周把同步和 AI 助手的基线合在一起了',
           nextWeekPlanAppend: '下周继续扩展 AI 手动闭环',
@@ -2245,7 +2754,10 @@ describe('AIAssistantPage', () => {
           bedtime: '01:00',
           wakeTime: '08:30',
         },
+        focusCandidates: [],
         dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: {
           goal: 2000,
           intakes: [
@@ -2387,7 +2899,6 @@ describe('AIAssistantPage', () => {
         clarifications: [],
         tasks: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: {
           date: '2026-04-17',
@@ -2395,6 +2906,7 @@ describe('AIAssistantPage', () => {
           wakeTime: '08:30',
           note: '昨晚睡得还行',
         },
+        focusCandidates: [],
         dietCandidates: [
           {
             date: '2026-04-17',
@@ -2403,6 +2915,8 @@ describe('AIAssistantPage', () => {
             itemsText: '鸡胸肉沙拉',
           },
         ],
+        habitRecordCandidates: [],
+        habitCandidates: [],
         waterCandidate: {
           date: '2026-04-17',
           goal: 2500,
@@ -2498,7 +3012,7 @@ describe('AIAssistantPage', () => {
           tasks: true,
           projectProgress: true,
           habits: true,
-          tomorrowPlan: true,
+          tomorrowTasks: true,
         },
       },
       sync: {},
@@ -2578,7 +3092,7 @@ describe('AIAssistantPage', () => {
           tasks: true,
           projectProgress: true,
           habits: true,
-          tomorrowPlan: true,
+          tomorrowTasks: true,
         },
       },
       sync: {},
@@ -2610,7 +3124,7 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByTestId('ai-provider-banner-invalid')).toBeInTheDocument();
     expect(screen.getByText('401 unauthorized')).toBeInTheDocument();
-    expect(screen.getByText(/确认 API Key、Base URL 和 provider 是否对应/)).toBeInTheDocument();
+    expect(screen.getByText('检查 API Key、Base URL 和 provider 是否匹配。')).toBeInTheDocument();
   });
 
   it('blocks parsing after the latest validation failure until the user revalidates', async () => {
@@ -2669,7 +3183,7 @@ describe('AIAssistantPage', () => {
           tasks: true,
           projectProgress: true,
           habits: true,
-          tomorrowPlan: true,
+          tomorrowTasks: true,
         },
       },
       sync: {},
@@ -2772,11 +3286,20 @@ describe('AIAssistantPage', () => {
 
     await screen.findByText('整理本周会议纪要');
 
-    const savedDraft = JSON.parse(
+    const savedDraftEnvelope = JSON.parse(
       localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null',
     ) as Record<string, unknown> | null;
+    const savedDraft = (
+      savedDraftEnvelope?.scopes as Record<string, unknown> | undefined
+    )?.[AI_ASSISTANT_ROOT_DRAFT_SCOPE] as Record<string, unknown> | null;
 
     expect(savedDraft).not.toBeNull();
+    expect(savedDraftEnvelope).toMatchObject({
+      version: 2,
+      scopes: {
+        [AI_ASSISTANT_ROOT_DRAFT_SCOPE]: expect.any(Object),
+      },
+    });
     expect(savedDraft).toMatchObject({
       input: '帮我整理本周会议纪要，并记得明天跟导师确认时间',
       parseResult: {
@@ -2913,7 +3436,6 @@ describe('AIAssistantPage', () => {
         '2026-04-17': {
           date: '2026-04-17',
           lifeLog: 'Night planning makes it easier to start light review tasks.',
-          tomorrowPlan: '',
           updatedAt: '2026-04-17T08:00:00.000Z',
         },
       },
@@ -3099,7 +3621,6 @@ describe('AIAssistantPage', () => {
         '2026-04-17': {
           date: '2026-04-17',
           lifeLog: 'Night planning makes it easier to start light review tasks.',
-          tomorrowPlan: '',
           updatedAt: '2026-04-17T08:00:00.000Z',
         },
       },
@@ -3282,6 +3803,235 @@ describe('AIAssistantPage', () => {
     });
     expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
     expect(screen.queryByText('旧草稿任务')).not.toBeInTheDocument();
+  });
+
+  it('does not offer recoverable drafts from a different scope', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    const otherScopeInput = 'other scope draft';
+
+    writeScopedDraftForTest(
+      buildDraftScopeKeyForTest({
+        source: 'daily-summary',
+        activeDate: '2026-04-18',
+        sourceState: {
+          activeDate: '2026-04-18',
+        },
+      }),
+      {
+        savedAt: '2026-04-18T08:30:00.000Z',
+        input: otherScopeInput,
+        followUpInput: '',
+        clarificationThread: {
+          baseInput: otherScopeInput,
+          followUps: [],
+        },
+        clarificationSelections: {},
+        parseResult: null,
+      },
+    );
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-other-scope-1',
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          sourceLabel: 'daily summary',
+          description: 'scope isolation test',
+          activeDate: '2026-04-19',
+          sourceState: {
+            activeDate: '2026-04-19',
+          },
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    expect(screen.queryByRole('button', { name: '恢复草稿' })).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue(otherScopeInput)).not.toBeInTheDocument();
+  });
+
+  it('restores recall and coach state from the current scoped draft', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    writeScopedDraftForTest(
+      buildDraftScopeKeyForTest({
+        source: 'diet-record',
+        activeDate: '2026-04-19',
+        sourceState: {
+          selectedDate: '2026-04-19',
+        },
+      }),
+      {
+        savedAt: '2026-04-19T08:30:00.000Z',
+        input: '',
+        followUpInput: '',
+        clarificationThread: {
+          baseInput: '',
+          followUps: [],
+        },
+        clarificationSelections: {},
+        parseResult: null,
+        recallQuery: 'recall question',
+        recallResult: {
+          query: 'recall question',
+          answer: 'recall answer',
+          summary: {
+            confidence: 'medium',
+            confidenceLabel: 'medium',
+            dominantSource: 'history-only',
+            dominantSourceLabel: 'history',
+            confirmedMemoryCount: 0,
+            historyEvidenceCount: 1,
+            citationCount: 1,
+            rationale: 'history based',
+            boundaryHint: 'boundary hint',
+          },
+          citations: [],
+          matchedEvidence: [],
+        },
+        coachInput: 'coach question',
+        coachResult: createCoachSuccessResult({
+          summary: 'coach answer',
+        }),
+      },
+    );
+
+    render(
+      <AIAssistantPage
+        onOpenSettings={() => {}}
+        entryContext={{
+          requestId: 'entry-restore-extra-tabs-1',
+          source: 'diet-record',
+          currentPage: 'diet-record',
+          sourceLabel: 'diet record',
+          description: 'restore scoped draft',
+          activeDate: '2026-04-19',
+          sourceState: {
+            selectedDate: '2026-04-19',
+          },
+        }}
+      />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+    fireEvent.click(screen.getByRole('button', { name: '恢复草稿' }));
+
+    expect(screen.getByDisplayValue('recall question')).toBeInTheDocument();
+    expect(screen.getByText('recall answer')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('coach question')).toBeInTheDocument();
+    expect(screen.getByText('coach answer')).toBeInTheDocument();
+  });
+
+  it('keeps the in-progress draft in its original scope when entry context changes', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    const originalContext = {
+      requestId: 'entry-scope-switch-1',
+      source: 'daily-summary' as const,
+      currentPage: 'daily-summary' as const,
+      sourceLabel: 'daily summary',
+      description: 'original scope',
+      activeDate: '2026-04-18',
+      sourceState: {
+        activeDate: '2026-04-18',
+      },
+    };
+    const nextContext = {
+      requestId: 'entry-scope-switch-2',
+      source: 'daily-summary' as const,
+      currentPage: 'daily-summary' as const,
+      sourceLabel: 'daily summary',
+      description: 'next scope',
+      activeDate: '2026-04-19',
+      sourceState: {
+        activeDate: '2026-04-19',
+      },
+    };
+    const { rerender } = render(
+      <AIAssistantPage onOpenSettings={() => {}} entryContext={originalContext} />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+      target: {
+        value: 'draft owned by original scope',
+      },
+    });
+
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null');
+      expect(saved.scopes[buildDraftScopeKeyForTest(originalContext)].input).toBe('draft owned by original scope');
+    });
+
+    rerender(<AIAssistantPage onOpenSettings={() => {}} entryContext={nextContext} />);
+
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY) ?? 'null');
+      expect(saved.scopes[buildDraftScopeKeyForTest(originalContext)].input).toBe('draft owned by original scope');
+      expect(saved.scopes[buildDraftScopeKeyForTest(nextContext)]).toBeUndefined();
+    });
+  });
+
+  it('keeps parse actions bound to the original working context after a new entry arrives mid-draft', async () => {
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    const originalContext = {
+      requestId: 'entry-working-context-1',
+      source: 'daily-summary' as const,
+      currentPage: 'daily-summary' as const,
+      sourceLabel: 'original source',
+      description: 'original scope',
+      contextSummary: 'original summary',
+      activeDate: '2026-04-18',
+      sourceState: {
+        activeDate: '2026-04-18',
+      },
+    };
+    const nextContext = {
+      requestId: 'entry-working-context-2',
+      source: 'daily-summary' as const,
+      currentPage: 'daily-summary' as const,
+      sourceLabel: 'next source',
+      description: 'next scope',
+      contextSummary: 'next summary',
+      activeDate: '2026-04-19',
+      sourceState: {
+        activeDate: '2026-04-19',
+      },
+    };
+    const { rerender } = render(
+      <AIAssistantPage onOpenSettings={() => {}} entryContext={originalContext} />,
+    );
+
+    await screen.findByTestId('ai-provider-banner-ready');
+
+    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+      target: {
+        value: 'keep the original working context',
+      },
+    });
+
+    rerender(<AIAssistantPage onOpenSettings={() => {}} entryContext={nextContext} />);
+
+    expect(screen.getByText('original summary')).toBeInTheDocument();
+    expect(screen.queryByText('next summary')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '整理今日内容' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: 'keep the original working context',
+        context: expect.objectContaining({
+          currentDate: '2026-04-18',
+          activeDate: '2026-04-18',
+          currentPage: 'daily-summary',
+          sourceLabel: 'original source',
+          sourceIntent: 'original scope',
+          contextSummary: 'original summary',
+        }),
+      }));
+    });
   });
 
   it('fills the input when the user taps an example shortcut', async () => {

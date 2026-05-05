@@ -24,7 +24,6 @@ export interface JournalSearchResult {
 type DailyJournal = {
   date: string;
   lifeLog: string;
-  tomorrowPlan: string;
   showInLibrary?: boolean;
   updatedAt?: string;
 };
@@ -334,7 +333,6 @@ export const setupJournalLibraryHandlers = () => {
         [date]: {
           date,
           lifeLog: content,
-          tomorrowPlan: previous?.tomorrowPlan || '',
           showInLibrary,
           updatedAt: nowIso,
         },
@@ -351,7 +349,7 @@ export const setupJournalLibraryHandlers = () => {
     'journal-library:upsert-entry',
     async (
       _event,
-      payload: { date: string; lifeLog: string; tomorrowPlan?: string; showInLibrary?: boolean },
+      payload: { date: string; lifeLog: string; showInLibrary?: boolean },
     ) => {
     try {
       const root = await ensureJournalRootExists();
@@ -365,7 +363,6 @@ export const setupJournalLibraryHandlers = () => {
         [date]: {
           date,
           lifeLog: payload.lifeLog,
-          tomorrowPlan: payload.tomorrowPlan ?? previous?.tomorrowPlan ?? '',
           showInLibrary,
           updatedAt: nowIso,
         },

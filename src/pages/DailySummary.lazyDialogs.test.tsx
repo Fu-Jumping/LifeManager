@@ -76,7 +76,6 @@ describe('DailySummary lazy dialog loading', () => {
         [todayStr]: {
           date: todayStr,
           lifeLog: '',
-          tomorrowPlan: '',
         },
       },
       dailyStats: [],

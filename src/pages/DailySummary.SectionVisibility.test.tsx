@@ -114,7 +114,7 @@ describe('DailySummary section visibility', () => {
             tasks: true,
             projectProgress: true,
             habits: true,
-            tomorrowPlan: false,
+            tomorrowTasks: false,
           },
         },
       },

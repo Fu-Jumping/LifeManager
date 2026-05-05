@@ -1,5 +1,6 @@
 import * as electron from 'electron';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
+import { isProviderFallbackSurface } from '../../src/shared/ai/surfacePolicy';
 import {
   buildAIAssistantSystemPrompt,
   buildAIAssistantUserPrompt,
@@ -11,10 +12,12 @@ import {
   normalizeAIAssistantParsePayload,
 } from '../../src/shared/ai/schemas';
 import type {
+  AIAssistantParsePayload,
   AIAssistantParseError,
   AIAssistantParseErrorCode,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIAssistantTaskCandidate,
 } from '../../src/types/ai';
 import { getAiSecretStore } from './secretStore';
 import {
@@ -25,7 +28,19 @@ import {
 
 const { ipcMain } = electron;
 
-const PARSE_TIMEOUT_MS = 20_000;
+const DEFAULT_PARSE_TIMEOUT_MS = 20_000;
+const OFFICIAL_CHAT_PRIMARY_PARSE_TIMEOUT_MS = 45_000;
+
+const getParseTimeoutMs = (
+  providerPreset: AIAssistantParseInput['providerPreset'],
+): number => {
+  const preset = getAIProviderPreset(providerPreset);
+  if (preset?.endpointTier === 'official' && preset.primarySurface === 'chat-completions') {
+    return OFFICIAL_CHAT_PRIMARY_PARSE_TIMEOUT_MS;
+  }
+
+  return DEFAULT_PARSE_TIMEOUT_MS;
+};
 
 const normalizeOptionalString = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -42,6 +57,196 @@ const normalizeBoolean = (value: unknown): boolean => value === true;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const EXPLICIT_SECTION_DEFINITIONS = [
+  {
+    key: 'study',
+    aliases: ['学习情况'],
+  },
+  {
+    key: 'todayLife',
+    aliases: ['今日生活'],
+  },
+  {
+    key: 'todayPlan',
+    aliases: ['今日计划'],
+  },
+  {
+    key: 'tomorrowPlan',
+    aliases: ['明日计划'],
+  },
+] as const;
+
+type ExplicitSectionKey = (typeof EXPLICIT_SECTION_DEFINITIONS)[number]['key'];
+
+type ExplicitSectionMap = Record<ExplicitSectionKey, string>;
+
+const createEmptyExplicitSectionMap = (): ExplicitSectionMap => ({
+  study: '',
+  todayLife: '',
+  todayPlan: '',
+  tomorrowPlan: '',
+});
+
+const normalizeSectionHeader = (value: string): string => value
+  .trim()
+  .replace(/^(?:\[|【|\(|（|<|《|「|『)+/, '')
+  .replace(/[\]】)）>》」』]+$/g, '')
+  .replace(/[：:]+$/g, '')
+  .trim();
+
+const matchExplicitSectionKey = (line: string): ExplicitSectionKey | null => {
+  const normalized = normalizeSectionHeader(line);
+  const matched = EXPLICIT_SECTION_DEFINITIONS.find((item) => item.aliases.includes(normalized));
+  return matched?.key ?? null;
+};
+
+const parseExplicitSections = (input: string): ExplicitSectionMap | null => {
+  const lines = input
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  const sections = createEmptyExplicitSectionMap();
+  let currentSection: ExplicitSectionKey | null = null;
+  let hasExplicitSection = false;
+
+  lines.forEach((line) => {
+    if (!line) {
+      if (currentSection) {
+        sections[currentSection] = sections[currentSection]
+          ? `${sections[currentSection]}\n`
+          : sections[currentSection];
+      }
+      return;
+    }
+
+    const matchedSection = matchExplicitSectionKey(line);
+    if (matchedSection) {
+      currentSection = matchedSection;
+      hasExplicitSection = true;
+      return;
+    }
+
+    if (!currentSection) {
+      return;
+    }
+
+    sections[currentSection] = sections[currentSection]
+      ? `${sections[currentSection]}\n${line}`
+      : line;
+  });
+
+  return hasExplicitSection ? sections : null;
+};
+
+const trimStructuredBlock = (value: string): string => value
+  .split(/\r?\n/)
+  .map((line) => line.trim())
+  .filter((line) => line.length > 0)
+  .join('\n');
+
+const buildAppendDraft = (value: string): { appendText: string } | null => {
+  const appendText = trimStructuredBlock(value);
+  return appendText ? { appendText } : null;
+};
+
+const splitSectionTaskLines = (value: string): string[] => value
+  .split(/\r?\n/)
+  .map((line) => line.trim())
+  .map((line) => line.replace(/^[·•●▪■◆◇○◦\-*]+\s*/, ''))
+  .map((line) => line.replace(/^\d+[.、)\]]\s*/, ''))
+  .map((line) => line.trim())
+  .filter((line) => line.length > 0);
+
+const getEffectiveTodayDate = (context: AIAssistantParseInput['context']): string =>
+  normalizeOptionalString(context.activeDate) || normalizeOptionalString(context.currentDate);
+
+const getNextDate = (date: string): string => {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return date;
+  }
+
+  parsed.setDate(parsed.getDate() + 1);
+  const year = parsed.getFullYear();
+  const month = `${parsed.getMonth() + 1}`.padStart(2, '0');
+  const day = `${parsed.getDate()}`.padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const normalizeTaskWithDefaultPlanDate = (
+  task: AIAssistantTaskCandidate,
+  todayDate: string,
+  tomorrowDate: string,
+): AIAssistantTaskCandidate => ({
+  ...task,
+  planDate: task.planDate ?? (task.isDailyPlan ? tomorrowDate : todayDate),
+});
+
+const mergeExplicitSectionTasks = (
+  existingTasks: AIAssistantTaskCandidate[],
+  explicitSections: ExplicitSectionMap,
+  context: AIAssistantParseInput['context'],
+): AIAssistantTaskCandidate[] => {
+  const todayDate = getEffectiveTodayDate(context);
+  if (!todayDate) {
+    return existingTasks;
+  }
+
+  const tomorrowDate = getNextDate(todayDate);
+  const normalizedExistingTasks = existingTasks.map((task) => (
+    normalizeTaskWithDefaultPlanDate(task, todayDate, tomorrowDate)
+  ));
+  const seenKeys = new Set(
+    normalizedExistingTasks.map((task) => `${task.title}::${task.isDailyPlan}`),
+  );
+
+  const explicitTasks: AIAssistantTaskCandidate[] = [
+    ...splitSectionTaskLines(explicitSections.todayPlan).map((title) => ({
+      title,
+      isDailyPlan: false,
+      planDate: todayDate,
+    })),
+    ...splitSectionTaskLines(explicitSections.tomorrowPlan).map((title) => ({
+      title,
+      isDailyPlan: true,
+      planDate: tomorrowDate,
+    })),
+  ].filter((task) => {
+    const key = `${task.title}::${task.isDailyPlan}`;
+    if (seenKeys.has(key)) {
+      return false;
+    }
+
+    seenKeys.add(key);
+    return true;
+  });
+
+  return [...normalizedExistingTasks, ...explicitTasks];
+};
+
+const backfillExplicitSectionPayload = (
+  payload: AIAssistantParsePayload,
+  normalizedInput: string,
+  context: AIAssistantParseInput['context'],
+): AIAssistantParsePayload => {
+  const explicitSections = parseExplicitSections(normalizedInput);
+  if (!explicitSections) {
+    return payload;
+  }
+
+  const dailySummaryDraft = payload.dailySummaryDraft ?? buildAppendDraft(
+    [explicitSections.study, explicitSections.todayLife]
+      .map((section) => trimStructuredBlock(section))
+      .filter(Boolean)
+      .join('\n\n'),
+  );
+
+  return {
+    ...payload,
+    dailySummaryDraft,
+    tasks: mergeExplicitSectionTasks(payload.tasks, explicitSections, context),
+  };
+};
 
 const mapStatusCodeToErrorCode = (
   statusCode: number,
@@ -164,6 +369,17 @@ const normalizeThrownError = (
     });
   }
 
+  if (
+    error instanceof Error
+    && (error.name === 'TimeoutError' || error.name === 'AbortError')
+  ) {
+    return buildFailureResult(input, parsedAt, latencyMs, {
+      code: 'timeout',
+      retryable: true,
+      message: '解析超时',
+    });
+  }
+
   if (error instanceof Error && error.message === 'invalid-json') {
     return buildFailureResult(input, parsedAt, latencyMs, {
       code: 'invalid-json',
@@ -232,6 +448,7 @@ export const parseAIInput = async (
 
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
+  const timeoutMs = getParseTimeoutMs(input.providerPreset);
 
   try {
     const providerResult = await registry.get(preset.kind).parseInput({
@@ -239,7 +456,7 @@ export const parseAIInput = async (
       baseUrl: normalizedBaseUrl,
       model: normalizedModel,
       apiKey,
-      timeoutMs: PARSE_TIMEOUT_MS,
+      timeoutMs,
       enableStreaming,
       systemPrompt: buildAIAssistantSystemPrompt(),
       userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context),
@@ -247,10 +464,17 @@ export const parseAIInput = async (
       schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
     });
 
-    const normalizedPayload = normalizeAIAssistantParsePayload(
+    const normalizedPayload = backfillExplicitSectionPayload(
+      normalizeAIAssistantParsePayload(
       normalizeProviderRawResult(providerResult.rawResult),
+      ),
+      normalizedInput,
+      input.context,
     );
-    const usedFallbackSurface = providerResult.surface === 'chat-completions';
+    const usedFallbackSurface = isProviderFallbackSurface(
+      input.providerPreset,
+      providerResult.surface,
+    );
     const warnings = usedFallbackSurface
       ? ['当前 provider 使用兼容回退链路，结构化稳定性较弱。']
       : [];

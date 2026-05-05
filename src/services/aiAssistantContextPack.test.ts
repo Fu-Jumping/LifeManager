@@ -29,7 +29,6 @@ const createSnapshot = (): DBData => ({
     '2026-04-18': {
       date: '2026-04-18',
       lifeLog: 'After 11pm I no longer want to do difficult work.',
-      tomorrowPlan: 'Saturday morning course review',
       updatedAt: '2026-04-18T08:30:00.000Z',
     },
   },
@@ -349,13 +348,11 @@ describe('aiAssistantContextPack', () => {
       '2026-04-16': {
         date: '2026-04-16',
         lifeLog: 'Course review focused on algebra and weekly exercises.',
-        tomorrowPlan: '',
         updatedAt: '2026-04-16T08:30:00.000Z',
       },
       '2026-04-18': {
         date: '2026-04-18',
         lifeLog: 'Course review focused on algebra and weekly exercises.',
-        tomorrowPlan: '',
         updatedAt: '2026-04-18T08:30:00.000Z',
       },
     };

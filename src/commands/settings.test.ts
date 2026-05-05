@@ -9,7 +9,7 @@ const createValidationResult = (
   ok: true,
   providerPreset: 'deepseek',
   providerKind: 'openai-compatible',
-  normalizedBaseUrl: 'https://api.deepseek.com/v1',
+  normalizedBaseUrl: 'https://api.deepseek.com',
   normalizedModel: 'deepseek-chat',
   surface: 'responses',
   readiness: 'green',
@@ -192,7 +192,7 @@ describe('settings commands', () => {
     const result = await commands.updateDeviceSettings({
       ai: {
         providerPreset: 'deepseek',
-        baseUrl: ' https://api.deepseek.com/v1/ ',
+        baseUrl: ' https://api.deepseek.com/ ',
         model: 'deepseek-chat',
         enableStreaming: true,
         allowWellnessWrites: false,
@@ -205,7 +205,7 @@ describe('settings commands', () => {
       expect.objectContaining({
         ai: expect.objectContaining({
           providerPreset: 'deepseek',
-          baseUrl: 'https://api.deepseek.com/v1',
+          baseUrl: 'https://api.deepseek.com',
           model: 'deepseek-chat',
           enableStreaming: true,
           allowWellnessWrites: false,
@@ -216,7 +216,7 @@ describe('settings commands', () => {
     );
     expect(result.deviceSettings.ai).toEqual(expect.objectContaining({
       providerPreset: 'deepseek',
-      baseUrl: 'https://api.deepseek.com/v1',
+      baseUrl: 'https://api.deepseek.com',
       model: 'deepseek-chat',
       enableStreaming: true,
       allowWellnessWrites: false,

@@ -50,7 +50,9 @@ const normalizeFocusLog = (log: FocusLog, fallbackIso: string): FocusLog => {
 };
 
 const normalizeJournal = (journal: DailyJournal, fallbackIso: string): DailyJournal => ({
-  ...journal,
+  date: journal.date,
+  lifeLog: journal.lifeLog,
+  ...(journal.showInLibrary !== undefined ? { showInLibrary: journal.showInLibrary } : {}),
   updatedAt: journal.updatedAt || fallbackIso,
 });
 

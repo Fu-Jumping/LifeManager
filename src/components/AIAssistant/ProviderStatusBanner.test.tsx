@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { App as AntdApp } from 'antd';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -65,7 +66,9 @@ const createValidationResult = (
 });
 
 describe('ProviderStatusBanner', () => {
-  it('shows endpoint tier, capability evidence and warnings for limited gateway validations', () => {
+  const renderBanner = (
+    props: Partial<ComponentProps<typeof ProviderStatusBanner>> = {},
+  ) => {
     render(
       <AntdApp>
         <ProviderStatusBanner
@@ -82,16 +85,92 @@ describe('ProviderStatusBanner', () => {
           validationMatchesCurrentConfig
           presetReadiness="green"
           onOpenSettings={vi.fn()}
+          {...props}
         />
       </AntdApp>,
     );
+  };
+
+  it('uses compact copy when the device is not configured', () => {
+    renderBanner({
+      configured: false,
+      validationResult: null,
+      hasKey: false,
+    });
+
+    expect(screen.getByTestId('ai-provider-banner-unconfigured')).toBeInTheDocument();
+    expect(screen.getByText('先补齐 provider、Base URL、模型和 API Key。')).toBeInTheDocument();
+  });
+
+  it('uses compact copy for unvalidated configurations', () => {
+    renderBanner({
+      validationResult: null,
+    });
+
+    expect(screen.getByTestId('ai-provider-banner-unvalidated')).toBeInTheDocument();
+    expect(screen.getByText('先测试连接，再开始解析。')).toBeInTheDocument();
+  });
+
+  it('uses compact copy when the saved validation is stale', () => {
+    renderBanner({
+      validationMatchesCurrentConfig: false,
+      validationDriftLabels: ['Base URL', '模型'],
+    });
+
+    expect(screen.getByTestId('ai-provider-banner-stale')).toBeInTheDocument();
+    expect(screen.getByText('配置已变更，请重新测试连接。')).toBeInTheDocument();
+    expect(screen.getByText('已变化项：Base URL、模型')).toBeInTheDocument();
+  });
+
+  it('uses compact recovery copy for invalid configurations', () => {
+    renderBanner({
+      validationResult: createValidationResult({
+        ok: false,
+        readiness: 'red',
+        error: {
+          code: 'unauthorized',
+          message: 'API key invalid',
+          retryable: false,
+        },
+      }),
+    });
+
+    expect(screen.getByTestId('ai-provider-banner-invalid')).toBeInTheDocument();
+    expect(screen.getByText('API key invalid')).toBeInTheDocument();
+    expect(screen.getByText('检查 API Key、Base URL 和 provider 是否匹配。')).toBeInTheDocument();
+  });
+
+  it('shows compact copy for limited gateway validations while preserving evidence tags', () => {
+    renderBanner();
 
     expect(screen.getByTestId('ai-provider-banner-limited')).toBeInTheDocument();
+    expect(screen.getByText('当前可用，但部分能力受限。')).toBeInTheDocument();
     expect(screen.getByText('网关渠道')).toBeInTheDocument();
     expect(screen.getByText('兼容回退链路')).toBeInTheDocument();
-    expect(screen.getAllByText((_, element) => element?.textContent === '结构化输出：受限').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText((_, element) => element?.textContent === '工具调用：受限').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('当前 provider 属于网关/中转渠道，本次结果只代表这条网关 endpoint 的当前能力。')).toBeInTheDocument();
+    expect(
+      screen.getAllByText((_, element) => element?.textContent === '结构化输出：受限').length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText((_, element) => element?.textContent === '工具调用：受限').length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText('当前 provider 属于网关/中转渠道，本次结果只代表这条网关 endpoint 的当前能力。'),
+    ).toBeInTheDocument();
     expect(screen.getByText('仅依赖已验证项')).toBeInTheDocument();
+  });
+
+  it('uses compact copy for ready configurations', () => {
+    renderBanner({
+      validationResult: createValidationResult({
+        endpointTier: 'official',
+        readiness: 'green',
+        surface: 'responses',
+        normalizedBaseUrl: 'https://api.openai.com/v1',
+        normalizedModel: 'gpt-4.1-mini',
+      }),
+    });
+
+    expect(screen.getByTestId('ai-provider-banner-ready')).toBeInTheDocument();
+    expect(screen.getByText('连接测试已通过，可直接解析。')).toBeInTheDocument();
   });
 });

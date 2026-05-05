@@ -147,6 +147,10 @@ describe('TaskManager pending-memory reminder', () => {
     expect(firstRequest).toEqual(expect.objectContaining({
       source: 'task-manager',
       currentPage: 'task-manager',
+      sourceState: expect.objectContaining({
+        activeView: 'table',
+        activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      }),
     }));
     expect(firstRequest.suggestedInput).toContain('待确认记忆');
     expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');
@@ -200,6 +204,10 @@ describe('TaskManager pending-memory reminder', () => {
     expect(request).toEqual(expect.objectContaining({
       source: 'task-manager',
       currentPage: 'task-manager',
+      sourceState: expect.objectContaining({
+        activeView: 'table',
+        activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      }),
     }));
     expect(request.contextSummary).toContain('学习任务');
     expect(request.contextSummary).toContain('当前入口：学习推进');

@@ -30,10 +30,10 @@ const createResult = (): AIAssistantParseResult => ({
     dailySummaryDraft: {
       appendText: '今天完成了统计页导出问题处理。',
     },
-    tomorrowPlanDraft: {
-      appendText: '明天联系导师。',
-    },
     weeklyReviewDraft: null,
+    focusCandidates: [],
+    habitRecordCandidates: [],
+    habitCandidates: [],
     memoryDrafts: [],
     sleepCandidate: null,
     dietCandidates: [],
@@ -48,7 +48,6 @@ const createDietRecordResult = (): AIAssistantParseResult => ({
     ...createResult().parsed,
     tasks: [],
     dailySummaryDraft: null,
-    tomorrowPlanDraft: null,
     sleepCandidate: {
       date: '2026-04-19',
       bedtime: '01:30',
@@ -69,6 +68,40 @@ const createDietRecordResult = (): AIAssistantParseResult => ({
         },
       ],
     },
+  },
+});
+
+const createZeroDurationFocusResult = (): AIAssistantParseResult => ({
+  ...createResult(),
+  parsed: {
+    ...createResult().parsed,
+    tasks: [],
+    dailySummaryDraft: null,
+    focusCandidates: [
+      {
+        date: '2026-04-19',
+        startTime: '10:00',
+        endTime: '10:00',
+        duration: 30,
+        tag: 'zero-duration',
+      },
+    ],
+  },
+});
+
+const createDurationOnlyFocusResult = (): AIAssistantParseResult => ({
+  ...createResult(),
+  parsed: {
+    ...createResult().parsed,
+    tasks: [],
+    dailySummaryDraft: null,
+    focusCandidates: [
+      {
+        date: '2026-04-19',
+        duration: 30,
+        tag: 'duration-only',
+      },
+    ],
   },
 });
 
@@ -108,5 +141,17 @@ describe('CandidateCards section ordering', () => {
     expect(
       waterTitle.compareDocumentPosition(sleepTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('disables focus confirmation for zero-duration time ranges', () => {
+    render(<CandidateCards result={createZeroDurationFocusResult()} onConfirmFocus={() => {}} />);
+
+    expect(screen.getByRole('button')).toBeDisabled();
+  });
+
+  it('keeps focus confirmation enabled when duration-only input is valid', () => {
+    render(<CandidateCards result={createDurationOnlyFocusResult()} onConfirmFocus={() => {}} />);
+
+    expect(screen.getByRole('button')).toBeEnabled();
   });
 });

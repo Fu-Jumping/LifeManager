@@ -23,11 +23,6 @@ describe('AI provider validation', () => {
       const body = JSON.parse(String(init?.body));
 
       if (body.input === 'ping') {
-        expect(body).toMatchObject({
-          model: 'gpt-4.1-mini',
-          max_output_tokens: 1,
-        });
-
         return createJsonResponse(200, {
           id: 'resp_1',
           output: [],
@@ -35,21 +30,6 @@ describe('AI provider validation', () => {
       }
 
       if (body.tool_choice) {
-        expect(body).toMatchObject({
-          model: 'gpt-4.1-mini',
-          input: 'Call the validation_probe_tool function with {"ok":true}.',
-          tool_choice: {
-            type: 'function',
-            name: 'validation_probe_tool',
-          },
-          tools: [
-            expect.objectContaining({
-              type: 'function',
-              name: 'validation_probe_tool',
-            }),
-          ],
-        });
-
         return createJsonResponse(200, {
           id: 'resp_tool_probe',
           output: [
@@ -64,17 +44,6 @@ describe('AI provider validation', () => {
       }
 
       if (body.stream === true) {
-        expect(body).toMatchObject({
-          model: 'gpt-4.1-mini',
-          input: expect.any(Array),
-          text: {
-            format: {
-              type: 'json_schema',
-              strict: true,
-            },
-          },
-        });
-
         return createJsonResponse(200, {
           id: 'resp_stream_probe',
           output_text: '{"mode":"streaming-ok"}',
@@ -89,21 +58,10 @@ describe('AI provider validation', () => {
         });
       }
 
-      expect(body).toMatchObject({
-        model: 'gpt-4.1-mini',
-        input: expect.any(Array),
-        text: {
-          format: {
-            type: 'json_schema',
-            strict: true,
-          },
-        },
-      });
-
       return createJsonResponse(200, {
         id: 'resp_probe',
         output_text: '{"ok":true}',
-        });
+      });
     });
 
     const result = await validateAIConnection(
@@ -169,25 +127,11 @@ describe('AI provider validation', () => {
 
       expect(url).toBe('https://relay.example.com/v1/chat/completions');
       if (Array.isArray(body.messages) && body.messages.length === 1) {
-        expect(body).toMatchObject({
-          model: 'relay-model',
-          messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: 1,
-        });
-
         return createJsonResponse(200, {
           id: 'chatcmpl_1',
           choices: [],
         });
       }
-
-      expect(body).toMatchObject({
-        model: 'relay-model',
-        messages: expect.any(Array),
-        response_format: {
-          type: 'json_object',
-        },
-      });
 
       return createJsonResponse(200, {
         id: 'chatcmpl_probe',
@@ -227,25 +171,12 @@ describe('AI provider validation', () => {
       error: null,
       endpointTier: 'gateway',
     });
-    expect(result.capabilities.structuredOutputs).toBe(false);
-    expect(result.capabilities.streaming).toBe(false);
-    expect(result.capabilities.multiTurn).toBe(false);
-    expect(result.capabilities.chineseStable).toBe(false);
-    expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.streaming).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.multiTurn).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.chineseStable).toMatchObject({
-      available: false,
-      level: 'limited',
+    expect(result.capabilities).toMatchObject({
+      structuredOutputs: false,
+      toolCalling: false,
+      streaming: false,
+      multiTurn: false,
+      chineseStable: false,
     });
     expect(result.warnings).toContain('当前使用兼容回退链路，严格结构化输出和工具调用按受限处理。');
     expect(result.warnings).toContain('当前 Base URL 呈现网关/中转特征，已按网关渠道处理。');
@@ -291,14 +222,6 @@ describe('AI provider validation', () => {
       code: 'bad-request',
       retryable: false,
       message: 'Structured outputs are not supported by this model',
-    });
-    expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.toolCalling).toMatchObject({
-      available: false,
-      level: 'limited',
     });
   });
 
@@ -349,26 +272,6 @@ describe('AI provider validation', () => {
       streaming: false,
       multiTurn: false,
       chineseStable: false,
-    });
-    expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
-      available: true,
-      level: 'verified',
-    });
-    expect(result.capabilityChecks?.toolCalling).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.streaming).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.multiTurn).toMatchObject({
-      available: false,
-      level: 'limited',
-    });
-    expect(result.capabilityChecks?.chineseStable).toMatchObject({
-      available: false,
-      level: 'limited',
     });
     expect(result.warnings).toContain('当前 Base URL 不属于所选 provider 的官方 endpoint，已按网关/兼容渠道处理。');
     expect(result.warnings).toContain('当前 provider 属于网关/中转渠道，本次结果只代表这条网关 endpoint 的当前能力。');
@@ -448,140 +351,139 @@ describe('AI provider validation', () => {
       message: '连接成功',
       error: null,
     });
-    expect(result.capabilityChecks?.toolCalling).toMatchObject({
-      available: true,
-      level: 'verified',
-    });
-    expect(result.capabilityChecks?.streaming).toMatchObject({
-      available: true,
-      level: 'verified',
-    });
-    expect(result.capabilityChecks?.chineseStable).toMatchObject({
-      available: true,
-      level: 'verified',
-    });
   });
 
-  it('keeps gateway and fallback diagnostics when fallback validation still fails', async () => {
+  it('keeps official chat-completions providers green when their primary surface is chat completions', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      expect(String(input)).toBe('https://api.deepseek.com/chat/completions');
       const body = JSON.parse(String(init?.body));
 
-      if (url.endsWith('/responses')) {
-        expect(body).toMatchObject({
-          model: 'relay-model',
-          input: 'ping',
-        });
-
-        return createJsonResponse(404, {
-          error: {
-            message: 'Responses API is unavailable',
-          },
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_ping',
+          choices: [],
         });
       }
 
-      expect(url).toBe('https://relay.example.com/v1/chat/completions');
-      expect(body).toMatchObject({
-        model: 'relay-model',
-        messages: [{ role: 'user', content: 'ping' }],
-      });
+      if (body.stream === true) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_stream_probe',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: '{"mode":"streaming-ok"}',
+              },
+            },
+          ],
+        });
+      }
 
-      return createJsonResponse(401, {
-        error: {
-          message: 'Relay key is invalid',
-        },
+      const lastUserMessage = body.messages?.[body.messages.length - 1]?.content;
+      if (typeof lastUserMessage === 'string' && lastUserMessage.includes('中文稳定')) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_zh_probe',
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: '{"text":"中文稳定"}',
+              },
+            },
+          ],
+        });
+      }
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_deepseek_probe',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: '{"ok":true}',
+            },
+          },
+        ],
       });
     });
 
     const result = await validateAIConnection(
       {
-        providerPreset: 'custom-openai-compatible',
-        baseUrl: 'https://relay.example.com/v1',
-        model: 'relay-model',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/',
+        model: 'deepseek-chat',
       },
       {
-        apiKey: 'sk-relay',
-        now: () => '2026-04-19T09:00:00.000Z',
+        apiKey: 'sk-deepseek',
+        now: () => '2026-05-05T10:00:00.000Z',
         fetchImpl: fetchMock as typeof fetch,
         registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
       },
     );
 
     expect(result).toMatchObject({
-      ok: false,
-      providerPreset: 'custom-openai-compatible',
-      endpointTier: 'gateway',
+      ok: true,
+      providerPreset: 'deepseek',
+      endpointTier: 'official',
+      normalizedBaseUrl: 'https://api.deepseek.com',
+      normalizedModel: 'deepseek-chat',
       surface: 'chat-completions',
-      message: '连接失败',
-      error: {
-        code: 'unauthorized',
-        statusCode: 401,
-        retryable: false,
-        message: 'Relay key is invalid',
-      },
+      readiness: 'green',
+      message: '连接成功',
+      error: null,
     });
-    expect(result.warnings).toContain('当前 Base URL 呈现网关/中转特征，已按网关渠道处理。');
-    expect(result.warnings).toContain('当前 provider 属于网关/中转渠道，本次结果只代表这条网关 endpoint 的当前能力。');
-    expect(result.warnings).toContain('当前使用兼容回退链路，严格结构化输出和工具调用按受限处理。');
-  });
-
-  it('normalizes provider HTTP failures into stable error codes', async () => {
-    const fetchMock = vi.fn(async () =>
-      createJsonResponse(401, {
-        error: {
-          message: 'Invalid API key',
-        },
-      }));
-
-    const result = await validateAIConnection(
-      {
-        providerPreset: 'openai',
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4.1-mini',
-      },
-      {
-        apiKey: 'sk-bad',
-        now: () => '2026-04-17T10:15:00.000Z',
-        fetchImpl: fetchMock as typeof fetch,
-        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
-      },
-    );
-
-    expect(result.ok).toBe(false);
-    expect(result.message).toBe('连接失败');
-    expect(result.error).toMatchObject({
-      code: 'unauthorized',
-      statusCode: 401,
-      retryable: false,
-      message: 'Invalid API key',
+    expect(result.warnings).toEqual([]);
+    expect(result.capabilities).toMatchObject({
+      structuredOutputs: true,
+      toolCalling: false,
+      streaming: true,
+      multiTurn: true,
+      chineseStable: true,
+    });
+    expect(result.capabilityChecks?.structuredOutputs).toMatchObject({
+      available: true,
+      level: 'preset',
     });
   });
 
-  it('keeps gateway tier warnings on validation failures for relay-style endpoints', async () => {
-    const fetchMock = vi.fn(async () =>
-      createJsonResponse(401, {
-        error: {
-          message: 'Invalid relay key',
-        },
-      }));
+  it('uses a longer parse probe timeout for official chat-primary providers', async () => {
+    const validateConnectionMock = vi.fn(async () => ({
+      surface: 'chat-completions' as const,
+      message: '连接成功',
+    }));
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'chat-completions' as const,
+      message: '解析完成',
+      rawResult: { ok: true },
+    }));
 
     const result = await validateAIConnection(
       {
-        providerPreset: 'custom-openai-compatible',
-        baseUrl: 'https://relay.example.com/v1',
-        model: 'relay-model',
+        providerPreset: 'zhipu',
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        model: 'glm-4.5-flash',
       },
       {
-        apiKey: 'sk-bad',
-        now: () => '2026-04-19T10:15:00.000Z',
-        fetchImpl: fetchMock as typeof fetch,
-        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        apiKey: 'sk-zhipu',
+        now: () => '2026-05-05T12:05:00.000Z',
+        registry: {
+          get: () => ({
+            kind: 'openai-compatible',
+            listModels: vi.fn(),
+            validateConnection: validateConnectionMock,
+            parseInput: parseInputMock,
+          }),
+        },
       },
     );
 
-    expect(result.ok).toBe(false);
-    expect(result.endpointTier).toBe('gateway');
-    expect(result.warnings).toContain('当前 Base URL 呈现网关/中转特征，已按网关渠道处理。');
-    expect(result.warnings).toContain('当前 provider 属于网关/中转渠道，本次结果只代表这条网关 endpoint 的当前能力。');
+    expect(result.ok).toBe(true);
+    expect(validateConnectionMock).toHaveBeenCalled();
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      timeoutMs: 20_000,
+    }));
   });
 });

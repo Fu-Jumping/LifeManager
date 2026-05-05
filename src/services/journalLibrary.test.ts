@@ -34,14 +34,12 @@ describe('getJournalLibraryAPI', () => {
       api.upsertEntry({
         date: '2026-03-18',
         lifeLog: 'hello',
-        tomorrowPlan: 'world',
       }),
     ).resolves.toMatchObject({
       success: true,
       journal: {
         date: '2026-03-18',
         lifeLog: 'hello',
-        tomorrowPlan: 'world',
       },
     });
 
@@ -54,7 +52,6 @@ describe('getJournalLibraryAPI', () => {
       journal: {
         date: '2026-03-19',
         lifeLog: 'Life log',
-        tomorrowPlan: 'Tomorrow',
       },
       journals: {},
       filePath: '/journals/2026-03/2026-03-19.md',
@@ -70,7 +67,6 @@ describe('getJournalLibraryAPI', () => {
     const payload = {
       date: '2026-03-19',
       lifeLog: 'Life log',
-      tomorrowPlan: 'Tomorrow',
     };
 
     await expect(commands.upsertJournalEntry(payload)).resolves.toEqual(repositoryResult);

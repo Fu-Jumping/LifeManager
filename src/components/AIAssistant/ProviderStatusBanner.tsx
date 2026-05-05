@@ -1,9 +1,10 @@
 import React from 'react';
 import { Alert, Button, Space, Tag, Typography } from 'antd';
+import { isProviderFallbackSurface } from '../../shared/ai/surfacePolicy';
 import type {
-  AIProviderCapabilityCheck,
-  AIProviderCapabilities,
   AIConnectionValidationResult,
+  AIProviderCapabilities,
+  AIProviderCapabilityCheck,
   AIProviderReadiness,
   AISecretStorageMode,
 } from '../../shared/ai/providerTypes';
@@ -74,6 +75,18 @@ const getEndpointTierLabel = (
   }
 
   return null;
+};
+
+const getSurfaceLabel = (
+  result: AIConnectionValidationResult,
+): string => {
+  if (isProviderFallbackSurface(result.providerPreset, result.surface)) {
+    return '兼容回退链路';
+  }
+
+  return result.surface === 'responses'
+    ? 'Responses 主链'
+    : 'Chat Completions 主链';
 };
 
 const getCapabilityCheckMeta = (
@@ -160,26 +173,30 @@ const getValidationRecoveryHint = (
   }
 
   if (code === 'unauthorized' || code === 'forbidden') {
-    return '下一步建议：确认 API Key、Base URL 和 provider 是否对应，必要时重新保存本机 API Key。';
+    return '检查 API Key、Base URL 和 provider 是否匹配。';
   }
 
   if (code === 'timeout' || code === 'network') {
-    return '下一步建议：先检查网络、代理或校园网环境，再重新测试连接。';
+    return '检查网络或代理后重试。';
   }
 
   if (code === 'rate-limit') {
-    return '下一步建议：稍后再试，或切换额度更充足的模型/渠道。';
+    return '稍后重试，或切换额度更充足的模型/渠道。';
+  }
+
+  if (code === 'bad-response') {
+    return '检查 provider 是否返回了有效的模型列表。';
   }
 
   if (code === 'bad-request' || code === 'not-found') {
-    return '下一步建议：检查 Base URL、模型名和 endpoint 路径是否正确。';
+    return '检查 Base URL、模型名和 endpoint 路径。';
   }
 
   if (code === 'server-error') {
-    return '下一步建议：先保留当前配置，稍后重新测试；如果持续失败，再切换 provider。';
+    return '稍后重新测试；持续失败再切换 provider。';
   }
 
-  return '下一步建议：回到 AI 设置重新测试连接，确认当前 provider、Base URL、模型和本机 API Key 这一组配置可用。';
+  return '回到 AI 设置重新测试连接。';
 };
 
 const renderValidationEvidence = (
@@ -195,8 +212,8 @@ const renderValidationEvidence = (
       <Tag color={getReadinessColor(validationResult.readiness)}>
         {getReadinessLabel(validationResult.readiness)}
       </Tag>
-      <Tag color={validationResult.surface === 'responses' ? 'blue' : 'orange'}>
-        {validationResult.surface === 'responses' ? 'Responses 主链' : '兼容回退链路'}
+      <Tag color={isProviderFallbackSurface(validationResult.providerPreset, validationResult.surface) ? 'orange' : 'blue'}>
+        {getSurfaceLabel(validationResult)}
       </Tag>
       {validationResult.endpointTier && validationResult.endpointTier !== 'official' ? (
         <Tag color="gold">
@@ -295,7 +312,7 @@ const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
         title="当前设备还没有完成 AI 接入"
         description={(
           <Space orientation="vertical" size={8}>
-            <Text>需要先在设置里补齐 provider、Base URL、模型和本机 API Key，AI 页面才会进入解析流程。</Text>
+            <Text>先补齐 provider、Base URL、模型和 API Key。</Text>
             <div>
               <Button type="primary" onClick={onOpenSettings}>
                 打开 AI 设置
@@ -324,7 +341,7 @@ const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
         title="当前配置尚未验证"
         description={(
           <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-            <Text>建议先在设置里测试连接，确认这组 provider、Base URL 和模型可以正常工作后再开始解析。</Text>
+            <Text>先测试连接，再开始解析。</Text>
             {renderSharedDetails({
               providerLabel,
               hasKey,
@@ -352,9 +369,9 @@ const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
         title="当前配置与最近一次验证结果不一致"
         description={(
           <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-            <Text>你已经改过 provider、Base URL、模型或本机 API Key，旧的验证结果不能再代表当前配置。</Text>
+            <Text>配置已变更，请重新测试连接。</Text>
             {validationDriftLabels.length > 0 ? (
-              <Text>已变化项：{validationDriftLabels.join('、')}</Text>
+              <Text>{`已变化项：${validationDriftLabels.join('、')}`}</Text>
             ) : null}
             {renderSharedDetails({
               providerLabel,
@@ -419,8 +436,8 @@ const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
         description={(
           <Space orientation="vertical" size={8} style={{ width: '100%' }}>
             <Text>
-              {validationResult.surface === 'chat-completions'
-                ? '当前 endpoint 通过兼容回退工作，结构化输出和工具调用能力会更弱。'
+              {isProviderFallbackSurface(validationResult.providerPreset, validationResult.surface)
+                ? '当前可用，但部分能力受限。'
                 : validationResult.message}
             </Text>
             {renderSharedDetails({
@@ -450,7 +467,7 @@ const ProviderStatusBanner: React.FC<ProviderStatusBannerProps> = ({
       title="当前设备已接入 AI 助手"
       description={(
         <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-          <Text>这组配置最近一次连接测试已通过，可以直接进入解析流程。</Text>
+          <Text>连接测试已通过，可直接解析。</Text>
           {renderSharedDetails({
             providerLabel,
             hasKey,

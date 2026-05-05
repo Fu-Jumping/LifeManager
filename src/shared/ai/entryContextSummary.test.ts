@@ -13,9 +13,8 @@ describe('entryContextSummary', () => {
       todayTaskCompleted: 3,
       tomorrowTaskCount: 2,
       lifeLogText: '今天把统计导出和同步入口都收掉了。',
-      tomorrowPlanText: '',
     })).toBe(
-      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；今日记录已写 17 字；明日计划草稿仍为空',
+      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；今日记录已写 17 字',
     );
   });
 

@@ -119,7 +119,7 @@ describe('Statistics daily summary export section visibility', () => {
             tasks: true,
             projectProgress: true,
             habits: true,
-            tomorrowPlan: false,
+            tomorrowTasks: false,
           },
         },
       },
@@ -162,7 +162,7 @@ describe('Statistics daily summary export section visibility', () => {
       expect(capturedDailySummaryExportProps.at(-1)?.sectionVisibility).toEqual(
         expect.objectContaining({
           focus: false,
-          tomorrowPlan: false,
+          tomorrowTasks: false,
           sleep: true,
         }),
       );
@@ -208,7 +208,6 @@ describe('Statistics daily summary export section visibility', () => {
         '2026-04-12': {
           date: '2026-04-12',
           lifeLog: 'Yesterday journal',
-          tomorrowPlan: '',
         },
       },
       settings: {

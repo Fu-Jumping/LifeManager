@@ -11,6 +11,8 @@ import type {
   SyncStateSnapshot,
 } from './types/sync';
 import type {
+  AIModelDiscoveryInput,
+  AIModelDiscoveryResult,
   AIConnectionValidationInput,
   AIConnectionValidationResult,
   AISecretStatus,
@@ -66,7 +68,6 @@ export interface NotesAPI {
 export interface JournalUpsertPayload {
   date: string;
   lifeLog: string;
-  tomorrowPlan?: string;
   showInLibrary?: boolean;
 }
 
@@ -111,6 +112,9 @@ declare global {
       aiValidateConnection?: (
         input: AIConnectionValidationInput,
       ) => Promise<AIConnectionValidationResult>;
+      aiListModels?: (
+        input: AIModelDiscoveryInput,
+      ) => Promise<AIModelDiscoveryResult>;
       aiParseInput?: (
         input: AIAssistantParseInput,
       ) => Promise<AIAssistantParseResult>;

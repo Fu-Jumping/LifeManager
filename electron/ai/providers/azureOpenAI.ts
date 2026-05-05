@@ -1,6 +1,7 @@
-import type { AIProviderKind } from '../../../src/shared/ai/providerTypes';
+import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/providerTypes';
 import type {
   AIProviderAdapter,
+  ProviderListModelsRequest,
   ProviderParseRequest,
   ProviderParseSuccess,
   ProviderValidationRequest,
@@ -34,6 +35,41 @@ const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
   return undefined;
 };
 
+const normalizeModelOptions = (value: unknown): AIModelOption[] => {
+  if (!value || typeof value !== 'object' || !Array.isArray((value as { data?: unknown }).data)) {
+    throw new Error('bad-response');
+  }
+
+  const seen = new Set<string>();
+  const models: AIModelOption[] = [];
+
+  for (const item of (value as { data: unknown[] }).data) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    const id = typeof (item as { id?: unknown }).id === 'string'
+      ? (item as { id: string }).id.trim()
+      : '';
+
+    if (!id || seen.has(id)) {
+      continue;
+    }
+
+    seen.add(id);
+    models.push({
+      id,
+      label: id,
+    });
+  }
+
+  if (models.length === 0) {
+    throw new Error('bad-response');
+  }
+
+  return models;
+};
+
 export const createAzureOpenAIProvider = (deps: {
   fetchImpl?: typeof fetch;
 } = {}): AIProviderAdapter => {
@@ -41,6 +77,43 @@ export const createAzureOpenAIProvider = (deps: {
 
   return {
     kind: 'azure-openai' satisfies AIProviderKind,
+    listModels: async (
+      request: ProviderListModelsRequest,
+    ): Promise<AIModelOption[]> => {
+      let response: Response;
+      try {
+        response = await fetchImpl(`${request.baseUrl}/models`, {
+          method: 'GET',
+          headers: {
+            'api-key': request.apiKey,
+          },
+          signal: createAbortSignal(request.timeoutMs),
+        });
+      } catch (error) {
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new Error('timeout');
+        }
+
+        throw new Error('network:responses');
+      }
+
+      if (!response.ok) {
+        throw new ProviderValidationHttpError(
+          response.status,
+          await parseErrorMessage(response),
+          'responses',
+        );
+      }
+
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error('bad-response');
+      }
+
+      return normalizeModelOptions(payload);
+    },
     validateConnection: async (
       request: ProviderValidationRequest,
     ): Promise<ProviderValidationSuccess> => {

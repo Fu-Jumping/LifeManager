@@ -30,10 +30,10 @@ const defaultExamples = [
 const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
   value,
   title = '输入区',
-  intro = '用一段自然语言把今天要整理的内容说出来，AI 会先拆成候选，再由你确认。',
+  intro = '直接输入要整理的内容，AI 会生成候选。',
   placeholder = '例如：今天把统计页导出问题处理掉，顺便写进今日总结，再给明天加一个找导师的任务。',
   submitLabel = '开始解析',
-  examplesLabel = '示例',
+  examplesLabel = '示例输入',
   examples = defaultExamples,
   inputDisabled,
   submitDisabled,

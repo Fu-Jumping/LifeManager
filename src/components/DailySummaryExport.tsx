@@ -89,7 +89,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     visibleSections.diet ||
     visibleSections.journal ||
     visibleSections.tasks ||
-    visibleSections.tomorrowPlan ||
+    visibleSections.tomorrowTasks ||
     visibleSections.projectProgress;
   const hasDualColumns = hasLeftColumn && hasRightColumn;
 
@@ -566,10 +566,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           </div>}
 
           {/* Tomorrow's Plan */}
-          {visibleSections.tomorrowPlan && <div style={cardStyle}>
+          {visibleSections.tomorrowTasks && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <CalendarOutlined style={{ color: 'var(--color-primary)' }} />
-              明日计划
+              明天任务
             </div>
             <div style={{ 
               backgroundColor: 'var(--color-bg-container)',
@@ -584,7 +584,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                   </div>
                 ))
               ) : (
-                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无计划</Text>
+                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无明天任务</Text>
               )}
             </div>
           </div>}

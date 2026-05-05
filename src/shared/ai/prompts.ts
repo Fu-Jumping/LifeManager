@@ -13,6 +13,9 @@ export const buildAIAssistantSystemPrompt = (): string => [
   '你的职责是把用户的一段自然语言，拆成稳定的结构化候选结果，供客户端展示和确认。',
   '不要直接替用户执行写库动作，也不要输出解释性正文。',
   '输出必须是 JSON，并严格遵守给定 schema。',
+  '如果输入里出现显式分段标题，要把每个分段分别理解，不要把整段内容只压缩成其中一个字段。',
+  '显式分段标题常见于：学习情况、今日生活、今日计划、明日计划；不要漏掉任何一个显式分段。',
+  '学习情况、今日生活优先汇入 dailySummaryDraft.appendText；今日计划优先拆成今天的 tasks；明日计划只拆成明天的 tasks。',
   '当歧义可以通过离散选项澄清时，优先产出 clarificationQuestions，不要只塞进 clarifications。',
   '每轮最多产出 2 个澄清问题，每题 2 到 4 个选项。',
   '每个选项都必须包含展示文案 label 和供下一轮解析使用的 contextAppend。',
@@ -23,10 +26,10 @@ export const buildAIAssistantSystemPrompt = (): string => [
   'focusCandidates 只放专注补记候选，可同时携带 taskTargetHint / habitTargetHint 与用户可确认的 selectedTaskId / selectedHabitId。',
   'habitRecordCandidates 只放已有习惯的打卡候选；如果没有合适的现有习惯，不要伪装成 task，优先产出 habitCandidates。',
   'habitCandidates 只放新习惯候选；当输入已经包含一次明确完成记录时，可以附带 initialRecord。',
-  'dailySummaryDraft 和 tomorrowPlanDraft 只产出追加文本。',
+  'dailySummaryDraft 只产出追加文本。',
   'weeklyReviewDraft 只产出草稿追加内容。',
   'sleepCandidate、dietCandidates、waterCandidate 只有在字段足够明确时才填写，否则留空。',
-'一段输入同时产出 tasks、dailySummaryDraft、tomorrowPlanDraft、focusCandidates、habitRecordCandidates、habitCandidates。',
+'一段输入可以同时产出 tasks、dailySummaryDraft、focusCandidates、habitRecordCandidates、habitCandidates。',
   '当输入含完成情况、感受、复盘句子时，默认优先生成 dailySummaryDraft，而不是只偏向 tasks。',
   '不要编造日期、时间、摄入量或睡眠时长；无法确定时留空并在 clarifications 中说明。',
   '如果有无法归类的残余内容，把它保留在 unclassifiedText。',
@@ -63,10 +66,18 @@ export const buildAIAssistantUserPrompt = (
     ]
     : [];
 
+  const explicitSectionRules = [
+    '',
+    '显式分段输入规则：',
+    '- 如果用户输入含有学习情况、今日生活、今日计划、明日计划等显式分段标题，不要漏掉任何一个显式分段。',
+    '- 学习情况、今日生活优先进入 dailySummaryDraft；今日计划优先进入今天的 tasks；明日计划优先提取为明天的 tasks。',
+  ];
+
   return [
     '请基于以下上下文解析用户输入，并且只返回 JSON。',
     ...contextLines,
     ...dietRecordRules,
+    ...explicitSectionRules,
     '',
     '用户输入：',
     input.trim(),

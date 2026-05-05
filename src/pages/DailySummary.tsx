@@ -4,12 +4,11 @@ import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
-import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
-import { saveTask, saveTasks } from '../commands/tasks';
+import { saveTask } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import CustomLoading from '../components/CustomLoading';
 import TaskEmptyState from '../components/TaskEmptyState';
@@ -34,7 +33,10 @@ import {
   getAIAssistantEntrySourceUi,
 } from '../shared/ai/entrySourceUi';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
-import type { AIAssistantLaunchRequest } from '../types/ai';
+import type {
+  AIAssistantDailySummarySourceState,
+  AIAssistantLaunchRequest,
+} from '../types/ai';
 
 dayjs.locale('zh-cn');
 
@@ -52,7 +54,26 @@ const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetai
 interface DailySummaryProps {
     onNavigate?: (key: string) => void;
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+    restoreState?: AIAssistantDailySummarySourceState | null;
+    onRestoreStateApplied?: () => void;
 }
+
+const resolveDailySummaryViewMode = (
+  activeDate: string | undefined,
+): 'today' | 'yesterday' | 'past' => {
+  const today = dayjs().format('YYYY-MM-DD');
+  const yesterday = dayjs().subtract(1, 'day').format('YYYY-MM-DD');
+
+  if (!activeDate || activeDate === today) {
+    return 'today';
+  }
+
+  if (activeDate === yesterday) {
+    return 'yesterday';
+  }
+
+  return 'past';
+};
 
 type DailySummaryExportComponentType = (typeof import('../components/DailySummaryExport'))['default'];
 
@@ -81,62 +102,25 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
   };
 }
 
-const TOMORROW_TASK_LIST_ITEM_PATTERN = /^\s*(?:[-*+]\s+|\d+\.\s+)(?:\[[ xX]\]\s*)?(.+)$/;
-
-const normalizeDraftTaskTitle = (value: string): string => value.trim().replace(/\s+/g, ' ');
-
-const extractDraftTaskTitles = (value?: string): string[] => {
-  if (!value?.trim()) {
-    return [];
-  }
-
-  const seen = new Set<string>();
-
-  return value
-    .split(/\r?\n/)
-    .map((line) => {
-      const match = line.match(TOMORROW_TASK_LIST_ITEM_PATTERN);
-      return match?.[1]?.trim() || '';
-    })
-    .filter((title) => {
-      if (!title) {
-        return false;
-      }
-
-      const normalizedTitle = normalizeDraftTaskTitle(title);
-      if (seen.has(normalizedTitle)) {
-        return false;
-      }
-
-      seen.add(normalizedTitle);
-      return true;
-    });
-};
-
-const buildPlannedTaskTitleSet = (tasks: Task[], targetDate: string): Set<string> =>
-  new Set(
-    tasks
-      .filter(
-        (task) =>
-          !task.deletedAt
-          && (task.planDate === targetDate || task.startDate === targetDate),
-      )
-      .map((task) => normalizeDraftTaskTitle(task.title)),
-  );
-
-const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssistant }) => {
+const DailySummary: React.FC<DailySummaryProps> = ({
+  onNavigate,
+  onOpenAIAssistant,
+  restoreState,
+  onRestoreStateApplied,
+}) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
   const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
+  const initialRestoreDate = restoreState?.activeDate;
   
   type ViewMode = 'today' | 'yesterday' | 'past';
-  const [viewMode, setViewMode] = useState<ViewMode>('today');
-  const [pastDate, setPastDate] = useState(() => dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
+  const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate));
+  const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
   const [isPastPickerOpen, setIsPastPickerOpen] = useState(false);
-  const [currentDate, setCurrentDate] = useState(() => dayjs().format('YYYY-MM-DD'));
+  const [currentDate, setCurrentDate] = useState(() => initialRestoreDate ?? dayjs().format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
@@ -146,7 +130,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
   const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingJournalSaveRef = useRef<DailyJournal | null>(null);
   const isProcessingRef = useRef(false);
-  const defaultViewModeInitializedRef = useRef(false);
+  const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
+  const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -175,6 +160,23 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
       const savedTemplate = localStorage.getItem('dailyJournalTemplate') || '';
       setTemplateContent(savedTemplate);
   }, []);
+
+  useEffect(() => {
+    const restoreDate = restoreState?.activeDate;
+    if (!restoreDate) {
+      return;
+    }
+
+    if (appliedRestoreDateRef.current !== restoreDate) {
+      appliedRestoreDateRef.current = restoreDate;
+      defaultViewModeInitializedRef.current = true;
+      setViewMode(resolveDailySummaryViewMode(restoreDate));
+      setPastDate(restoreDate);
+      setCurrentDate(restoreDate);
+    }
+
+    onRestoreStateApplied?.();
+  }, [onRestoreStateApplied, restoreState]);
 
   const handleSaveTemplate = () => {
       localStorage.setItem('dailyJournalTemplate', templateContent);
@@ -208,7 +210,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
     const result = await upsertJournalEntry({
       date: journal.date,
       lifeLog: journal.lifeLog,
-      tomorrowPlan: journal.tomorrowPlan,
     });
 
     if (!result.success) {
@@ -281,40 +282,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
       // Requirement: "If user forgot to export yesterday... switch to yesterday... display yesterday data".
       // So we just fetch/display. Initialization usually happens on "Today".
       
-      // However, if we are viewing "Today", we must initialize.
       if (effectiveViewMode === 'today' && !updatedData.journals[targetDate]) {
-        // Check for yesterday's "tomorrow plan"
-        const yesterday = dayjs(targetDate).subtract(1, 'day').format('YYYY-MM-DD');
-        const yesterdayJournal = updatedData.journals[yesterday];
-
-        if (yesterdayJournal?.tomorrowPlan) {
-            const existingTitleSet = buildPlannedTaskTitleSet(updatedData.tasks, targetDate);
-            const listLines = extractDraftTaskTitles(yesterdayJournal.tomorrowPlan)
-              .filter((title) => !existingTitleSet.has(normalizeDraftTaskTitle(title)));
-
-            if (listLines.length > 0) {
-                const newTasks: Task[] = listLines.map(line => ({
-                    id: uuidv4(),
-                    title: line,
-                    status: 'todo',
-                    isDailyPlan: true,
-                    planDate: targetDate,
-                    timeSpent: 0,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                }));
-
-                const saveResult = await saveTasks(newTasks);
-                updatedData.tasks = saveResult.tasks;
-                message.info(`已将昨日计划的 ${newTasks.length} 项内容转为今日待办任务`);
-            }
-        }
-
         const template = localStorage.getItem('dailyJournalTemplate') || '';
         const newJournal: DailyJournal = {
           date: targetDate,
           lifeLog: template,
-          tomorrowPlan: '',
           updatedAt: new Date().toISOString(),
         };
         const persistResult = await persistJournalEntry(newJournal);
@@ -445,13 +417,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
     }, 400);
   };
 
-  const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog' | 'tomorrowPlan'>>) => {
+  const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog'>>) => {
     const currentData = dataRef.current;
     if (!currentData) return;
     const currentJournal = currentData.journals[currentDate] || {
       date: currentDate,
       lifeLog: '',
-      tomorrowPlan: '',
       updatedAt: new Date().toISOString(),
     };
     const nextJournal: DailyJournal = {
@@ -471,54 +442,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
 
   const handleLifeLogChange = (val: string) => {
     updateCurrentJournal({ lifeLog: val });
-  };
-
-  const handleTomorrowPlanChange = (val: string) => {
-    updateCurrentJournal({ tomorrowPlan: val });
-  };
-
-  const handleGenerateTomorrowTasksFromDraft = async () => {
-    const currentData = dataRef.current;
-    if (!currentData) {
-      return;
-    }
-
-    const draft = currentData.journals[currentDate]?.tomorrowPlan ?? '';
-    const draftTitles = extractDraftTaskTitles(draft);
-
-    if (draftTitles.length === 0) {
-      message.warning('草稿里没有可生成的列表任务');
-      return;
-    }
-
-    const targetDate = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
-    const existingTitleSet = buildPlannedTaskTitleSet(currentData.tasks, targetDate);
-    const nextTitles = draftTitles.filter(
-      (title) => !existingTitleSet.has(normalizeDraftTaskTitle(title)),
-    );
-
-    if (nextTitles.length === 0) {
-      message.info('草稿中的列表任务已在明日计划中');
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const newTasks: Task[] = nextTitles.map((title) => ({
-      id: uuidv4(),
-      title,
-      status: 'todo',
-      isDailyPlan: true,
-      planDate: targetDate,
-      timeSpent: 0,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    }));
-
-    const saveResult = await saveTasks(newTasks, nowIso);
-    const nextData = { ...currentData, tasks: saveResult.tasks };
-    dataRef.current = nextData;
-    setData(nextData);
-    message.success(`已生成 ${nextTitles.length} 项明日任务`);
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
@@ -752,7 +675,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
     todayTaskCompleted: completedTodayTasks.length,
     tomorrowTaskCount: tomorrowTasks.length,
     lifeLogText: currentJournal?.lifeLog,
-    tomorrowPlanText: currentJournal?.tomorrowPlan,
   });
 
   const handleOpenDailySummaryAI = (
@@ -768,12 +690,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
       sections.push(`今日记录：\n${currentJournal.lifeLog.trim()}`);
     }
 
-    if (currentJournal?.tomorrowPlan?.trim()) {
-      sections.push(`明日计划草稿：\n${currentJournal.tomorrowPlan.trim()}`);
-    }
-
     const suggestedInput = sections.length > 0
-      ? `${sections.join('\n\n')}\n\n请帮我整理成任务、今日总结补充和明日计划候选。`
+      ? `${sections.join('\n\n')}\n\n请帮我整理成任务和今日总结补充；如果有明天的事，请直接整理成明天任务。`
       : dailySummarySourceUi.defaultSuggestedInput;
     const wrapUpInput = [
       currentJournal?.lifeLog?.trim()
@@ -783,13 +701,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
       formatTaskPromptSection('今天仍在推进的任务', openTaskTitles),
       '请帮我补一段今日总结，提炼需要进入周回顾的线索，并把明天要继续推进的事项整理成候选。',
     ].filter(Boolean).join('\n\n');
-    const tomorrowPlanningInput = [
-      currentJournal?.tomorrowPlan?.trim()
-        ? `当前明日计划草稿：\n${currentJournal.tomorrowPlan.trim()}`
-        : '当前明日计划还是空白，请帮我先整理一版可执行的明日计划。',
+    const tomorrowTaskPlanningInput = [
       formatTaskPromptSection('今天未完成、需要延续的事项', openTaskTitles),
       formatTaskPromptSection('明天已排进计划的任务', tomorrowTaskTitles),
-      '请帮我补齐明日计划，并把需要单独追踪的事项拆成任务候选。',
+      '请帮我补齐明天任务，并把需要单独追踪的事项拆成任务候选。',
     ].filter(Boolean).join('\n\n');
     const pendingMemoryInput = [
       pendingReminderItems.length > 0
@@ -813,7 +728,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
     const nextSuggestedInput = mode === 'wrap-up'
       ? wrapUpInput
       : mode === 'tomorrow-plan'
-        ? tomorrowPlanningInput
+        ? tomorrowTaskPlanningInput
         : mode === 'pending-memory'
           ? pendingMemoryInput
         : suggestedInput;
@@ -849,6 +764,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
     onOpenAIAssistant?.(buildAIAssistantLaunchRequest('daily-summary', {
       suggestedInput: nextSuggestedInput,
       contextSummary: nextContextSummary,
+      activeDate: currentDate,
+      sourceState: {
+        activeDate: currentDate,
+      },
     }));
   };
   const visibleColumnCount = Math.max(
@@ -856,7 +775,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
       sectionVisibility.sleep || sectionVisibility.focus,
       sectionVisibility.diet || sectionVisibility.journal,
       sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits,
-      sectionVisibility.tomorrowPlan,
+      sectionVisibility.tomorrowTasks,
     ].filter(Boolean).length,
     1,
   );
@@ -1730,7 +1649,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
         </Col>)}
 
         {/* Column 4: 明日计划 */}
-        {sectionVisibility.tomorrowPlan && (
+        {sectionVisibility.tomorrowTasks && (
         <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
             title={
@@ -1748,9 +1667,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
                         data-testid="daily-summary-tomorrow-actions"
                         style={responsiveCardHeaderActionsStyle}
                     >
-                        <Button size="small" onClick={handleGenerateTomorrowTasksFromDraft}>
-                            从草稿生成任务
-                        </Button>
                         <Button
                             size="small"
                             icon={<RobotOutlined />}
@@ -1779,16 +1695,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({ onNavigate, onOpenAIAssista
             }}
           >
              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-                <div style={{ marginBottom: 12 }}>
-                    <Input.TextArea
-                        data-testid="daily-summary-tomorrow-plan-input"
-                        value={data.journals[currentDate]?.tomorrowPlan || ''}
-                        onChange={(event) => handleTomorrowPlanChange(event.target.value)}
-                        placeholder="先写自由想法；如需次日自动转待办，请使用 - 或 1. 列表格式"
-                        autoSize={{ minRows: 4, maxRows: 8 }}
-                    />
-                </div>
-                <Divider style={{ margin: '0 0 12px' }} />
                 <div style={{ flex: 1 }}>
                     {tomorrowTasks.map(item => (
                         <div 

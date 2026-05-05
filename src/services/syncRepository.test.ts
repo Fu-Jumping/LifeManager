@@ -233,7 +233,6 @@ const createSnapshot = (): DBData => ({
     '2026-03-23': {
       date: '2026-03-23',
       lifeLog: 'Synced notes',
-      tomorrowPlan: 'Implement sync client',
       showInLibrary: true,
       updatedAt: '2026-03-23T09:40:00.000Z',
     },

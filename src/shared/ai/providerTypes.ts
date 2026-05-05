@@ -15,8 +15,13 @@ export type AIProviderPreset =
   | 'dashscope-qwen'
   | 'gemini-openai'
   | 'moonshot-kimi'
+  | 'siliconflow'
+  | 'zhipu'
   | 'new-api'
   | 'custom-openai-compatible';
+
+export type AIValidationSurface = 'responses' | 'chat-completions';
+export type AIProviderSurfaceRole = 'primary' | 'fallback';
 
 export interface AIProviderPresetDefinition {
   id: AIProviderPreset;
@@ -25,10 +30,12 @@ export interface AIProviderPresetDefinition {
   label: string;
   description: string;
   defaultBaseUrl?: string;
+  defaultBaseUrlIsPlaceholder?: boolean;
   modelPlaceholder?: string;
   readiness: AIProviderReadiness;
   capabilities: AIProviderCapabilities;
-  allowChatCompletionsFallback?: boolean;
+  primarySurface?: AIValidationSurface;
+  fallbackSurface?: AIValidationSurface;
 }
 
 export type AISecretStorageMode = 'safe-storage' | 'session-only';
@@ -60,7 +67,6 @@ export type AIProviderCapabilityChecks = Record<
 >;
 
 export type AIProviderReadiness = 'green' | 'yellow' | 'red';
-export type AIValidationSurface = 'responses' | 'chat-completions';
 
 export type AIConnectionValidationErrorCode =
   | 'missing-api-key'
@@ -68,6 +74,7 @@ export type AIConnectionValidationErrorCode =
   | 'missing-model'
   | 'timeout'
   | 'network'
+  | 'bad-response'
   | 'unauthorized'
   | 'forbidden'
   | 'not-found'
@@ -89,6 +96,16 @@ export interface AIConnectionValidationInput {
   model?: string;
 }
 
+export interface AIModelDiscoveryInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+}
+
+export interface AIModelOption {
+  id: string;
+  label: string;
+}
+
 export interface AIConnectionValidationResult {
   ok: boolean;
   providerPreset: AIProviderPreset;
@@ -105,5 +122,20 @@ export interface AIConnectionValidationResult {
   latencyMs: number;
   message: string;
   warnings?: string[];
+  error: AIConnectionValidationError | null;
+}
+
+export interface AIModelDiscoveryResult {
+  ok: boolean;
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  endpointTier?: AIProviderEndpointTier;
+  normalizedBaseUrl: string;
+  secretVersion: number;
+  discoveredAt: string;
+  latencyMs: number;
+  message: string;
+  warnings?: string[];
+  models: AIModelOption[];
   error: AIConnectionValidationError | null;
 }

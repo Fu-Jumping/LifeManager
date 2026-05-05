@@ -14,6 +14,8 @@ const OFFICIAL_HOST_MATCHERS: Partial<Record<
   'dashscope-qwen': (url) => url.hostname === 'dashscope.aliyuncs.com',
   'gemini-openai': (url) => url.hostname === 'generativelanguage.googleapis.com',
   'moonshot-kimi': (url) => url.hostname === 'api.moonshot.cn',
+  siliconflow: (url) => url.hostname === 'api.siliconflow.cn' || url.hostname === 'api.siliconflow.com',
+  zhipu: (url) => url.hostname === 'open.bigmodel.cn',
 };
 
 const GATEWAY_HINTS = [

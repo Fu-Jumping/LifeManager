@@ -62,7 +62,7 @@ export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
   'dailySummary.sections.tasks',
   'dailySummary.sections.projectProgress',
   'dailySummary.sections.habits',
-  'dailySummary.sections.tomorrowPlan',
+  'dailySummary.sections.tomorrowTasks',
 ];
 
 export const DEFAULT_DAILY_SUMMARY_SECTIONS: AppSettings['dailySummary']['sections'] = {
@@ -73,7 +73,7 @@ export const DEFAULT_DAILY_SUMMARY_SECTIONS: AppSettings['dailySummary']['sectio
   tasks: true,
   projectProgress: true,
   habits: true,
-  tomorrowPlan: true,
+  tomorrowTasks: true,
 };
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -289,6 +289,8 @@ const AI_PROVIDER_PRESET_VALUES = new Set<AIProviderPreset>([
   'dashscope-qwen',
   'gemini-openai',
   'moonshot-kimi',
+  'siliconflow',
+  'zhipu',
   'new-api',
   'custom-openai-compatible',
 ]);
@@ -776,8 +778,8 @@ const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath
       return settings.dailySummary.sections.projectProgress;
     case 'dailySummary.sections.habits':
       return settings.dailySummary.sections.habits;
-    case 'dailySummary.sections.tomorrowPlan':
-      return settings.dailySummary.sections.tomorrowPlan;
+    case 'dailySummary.sections.tomorrowTasks':
+      return settings.dailySummary.sections.tomorrowTasks;
     default:
       return null;
   }

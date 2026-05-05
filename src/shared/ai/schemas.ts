@@ -33,7 +33,6 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
     'tasks',
     'taskUpdates',
     'dailySummaryDraft',
-    'tomorrowPlanDraft',
     'weeklyReviewDraft',
     'sleepCandidate',
     'focusCandidates',
@@ -129,19 +128,6 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
         { type: 'null' },
       ],
     },
-    tomorrowPlanDraft: {
-      anyOf: [
-        {
-          type: 'object',
-          additionalProperties: false,
-          required: ['appendText'],
-          properties: {
-            appendText: { type: 'string' },
-          },
-        },
-        { type: 'null' },
-      ],
-    },
     weeklyReviewDraft: {
       anyOf: [
         {
@@ -212,7 +198,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['habitTargetHint'],
+        required: ['habitTargetHint', 'value'],
         properties: {
           habitTargetHint: { type: 'string' },
           selectedHabitId: { type: 'string' },
@@ -237,20 +223,60 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           goal: { type: 'number' },
           unit: { type: 'string' },
           frequency: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['type'],
-            properties: {
-              type: {
-                type: 'string',
-                enum: ['daily', 'weekly', 'monthly', 'custom'],
+            oneOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['type'],
+                properties: {
+                  type: {
+                    const: 'daily',
+                  },
+                },
               },
-              days: {
-                type: 'array',
-                items: { type: 'number' },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['type', 'days'],
+                properties: {
+                  type: {
+                    const: 'weekly',
+                  },
+                  days: {
+                    type: 'array',
+                    items: { type: 'integer' },
+                  },
+                },
               },
-              interval: { type: 'number' },
-            },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['type', 'days'],
+                properties: {
+                  type: {
+                    const: 'monthly',
+                  },
+                  days: {
+                    type: 'array',
+                    items: { type: 'integer' },
+                  },
+                },
+              },
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['type', 'interval'],
+                properties: {
+                  type: {
+                    const: 'custom',
+                  },
+                  interval: {
+                    type: 'integer',
+                    minimum: 1,
+                  },
+                },
+              },
+            ],
           },
           timeOfDay: {
             type: 'string',
@@ -261,6 +287,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
               {
                 type: 'object',
                 additionalProperties: false,
+                required: ['value'],
                 properties: {
                   date: { type: 'string' },
                   value: { type: 'number' },
@@ -418,6 +445,15 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
   return normalized;
 };
 
+const normalizePositiveInteger = (value: unknown): number | undefined => {
+  const normalized = normalizePositiveNumber(value);
+  if (normalized === undefined || !Number.isInteger(normalized)) {
+    return undefined;
+  }
+
+  return normalized;
+};
+
 const normalizeNonNegativeNumber = (value: unknown): number | undefined => {
   const normalized = normalizeNumber(value);
   if (normalized === undefined || normalized < 0) {
@@ -558,6 +594,46 @@ const normalizeHabitTimeOfDay = (
   }
 
   return undefined;
+};
+
+const normalizeWeekdayArray = (value: unknown): number[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const seen = new Set<number>();
+  const normalized = value
+    .map((item) => normalizeNumber(item))
+    .filter((item): item is number => (
+      item !== undefined
+      && Number.isInteger(item)
+      && item >= 0
+      && item <= 6
+      && !seen.has(item)
+      && Boolean(seen.add(item))
+    ));
+
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const normalizeMonthdayArray = (value: unknown): number[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const seen = new Set<number>();
+  const normalized = value
+    .map((item) => normalizeNumber(item))
+    .filter((item): item is number => (
+      item !== undefined
+      && Number.isInteger(item)
+      && item >= 1
+      && item <= 31
+      && !seen.has(item)
+      && Boolean(seen.add(item))
+    ));
+
+  return normalized.length > 0 ? normalized : undefined;
 };
 
 const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
@@ -753,20 +829,22 @@ const normalizeHabitRecordCandidate = (value: unknown): AIAssistantHabitRecordCa
   }
 
   const habitTargetHint = normalizeOptionalString(value.habitTargetHint);
+  const numericValue = normalizeNonNegativeNumber(value.value);
   if (!habitTargetHint) {
     return null;
   }
-
   const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
   const date = normalizeOptionalString(value.date);
-  const numericValue = normalizeNonNegativeNumber(value.value);
   const note = normalizeOptionalString(value.note);
+  if (numericValue === undefined) {
+    return null;
+  }
 
   return {
     habitTargetHint,
     ...(selectedHabitId ? { selectedHabitId } : {}),
     ...(date ? { date } : {}),
-    ...(numericValue !== undefined ? { value: numericValue } : {}),
+    value: numericValue,
     ...(note ? { note } : {}),
   };
 };
@@ -781,13 +859,13 @@ const normalizeHabitInitialRecord = (
   const date = normalizeOptionalString(value.date);
   const numericValue = normalizeNonNegativeNumber(value.value);
   const note = normalizeOptionalString(value.note);
-  if (!date && numericValue === undefined && !note) {
+  if (numericValue === undefined) {
     return null;
   }
 
   return {
     ...(date ? { date } : {}),
-    ...(numericValue !== undefined ? { value: numericValue } : {}),
+    value: numericValue,
     ...(note ? { note } : {}),
   };
 };
@@ -811,12 +889,19 @@ const normalizeHabitCandidate = (value: unknown): AIAssistantHabitCandidate | nu
     return null;
   }
 
-  const days = Array.isArray(frequencyValue?.days)
-    ? frequencyValue.days
-      .map((item) => normalizeNumber(item))
-      .filter((item): item is number => item !== undefined)
-    : undefined;
-  const interval = normalizePositiveNumber(frequencyValue?.interval);
+  const days = frequencyType === 'weekly'
+    ? normalizeWeekdayArray(frequencyValue?.days)
+    : frequencyType === 'monthly'
+      ? normalizeMonthdayArray(frequencyValue?.days)
+      : undefined;
+  const interval = normalizePositiveInteger(frequencyValue?.interval);
+  if (
+    (frequencyType === 'weekly' && !days)
+    || (frequencyType === 'monthly' && !days)
+    || (frequencyType === 'custom' && interval === undefined)
+  ) {
+    return null;
+  }
   const timeOfDay = normalizeHabitTimeOfDay(value.timeOfDay);
   const initialRecord = value.initialRecord === null
     ? null
@@ -832,7 +917,7 @@ const normalizeHabitCandidate = (value: unknown): AIAssistantHabitCandidate | nu
     unit,
     frequency: {
       type: frequencyType,
-      ...(days && days.length > 0 ? { days } : {}),
+      ...(days ? { days } : {}),
       ...(interval !== undefined ? { interval } : {}),
     },
     ...(timeOfDay ? { timeOfDay } : {}),
@@ -1055,7 +1140,6 @@ export const createEmptyAIAssistantParsePayload = (): AIAssistantParsePayload =>
   tasks: [],
   taskUpdates: [],
   dailySummaryDraft: null,
-  tomorrowPlanDraft: null,
   weeklyReviewDraft: null,
   sleepCandidate: null,
   focusCandidates: [],
@@ -1111,7 +1195,6 @@ export const normalizeAIAssistantParsePayload = (
         .filter((item): item is AIAssistantTaskUpdateCandidate => Boolean(item))
       : [],
     dailySummaryDraft: normalizeTextAppendDraft(value.dailySummaryDraft),
-    tomorrowPlanDraft: normalizeTextAppendDraft(value.tomorrowPlanDraft),
     weeklyReviewDraft: normalizeWeeklyReviewDraft(value.weeklyReviewDraft),
     sleepCandidate: normalizeSleepCandidate(value.sleepCandidate),
     focusCandidates: Array.isArray(value.focusCandidates)

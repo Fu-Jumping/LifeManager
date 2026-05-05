@@ -149,7 +149,6 @@ export interface Countdown {
 export interface DailyJournal {
   date: string;
   lifeLog: string;
-  tomorrowPlan: string;
   showInLibrary?: boolean;
   updatedAt?: string;
 }
@@ -330,7 +329,7 @@ export interface DailySummarySections {
   tasks: boolean;
   projectProgress: boolean;
   habits: boolean;
-  tomorrowPlan: boolean;
+  tomorrowTasks: boolean;
 }
 
 export type ResolvedThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'mist' | 'sky';
@@ -450,7 +449,7 @@ export type UserSettingsPath =
   | 'dailySummary.sections.tasks'
   | 'dailySummary.sections.projectProgress'
   | 'dailySummary.sections.habits'
-  | 'dailySummary.sections.tomorrowPlan';
+  | 'dailySummary.sections.tomorrowTasks';
 
 export type UserSettingsPathUpdatedAt = Record<UserSettingsPath, string | null>;
 export type UserSettingsPathOperation = 'upsert' | 'delete';

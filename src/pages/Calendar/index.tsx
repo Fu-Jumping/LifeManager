@@ -21,7 +21,10 @@ import {
 } from '../../shared/ai/entrySourceUi';
 import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
 import { buildPendingMemoryReminder } from '../../services/aiPendingMemoryReminder';
-import type { AIAssistantLaunchRequest } from '../../types/ai';
+import type {
+  AIAssistantCalendarSourceState,
+  AIAssistantLaunchRequest,
+} from '../../types/ai';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -40,6 +43,8 @@ const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'
 
 interface CalendarPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  restoreState?: AIAssistantCalendarSourceState | null;
+  onRestoreStateApplied?: () => void;
 }
 
 const ACADEMIC_DEADLINE_KEYWORD = /(考试|测验|作业|实验|论文|quiz|exam|deadline|ddl)/i;
@@ -48,12 +53,16 @@ const buildAcademicDeadlineLabel = (task: Task): string => {
     return taskDate ? `${task.title}（${taskDate}）` : task.title;
 };
 
-const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
+const CalendarPage: React.FC<CalendarPageProps> = ({
+  onOpenAIAssistant,
+  restoreState,
+  onRestoreStateApplied,
+}) => {
   const calendarSourceUi = getAIAssistantEntrySourceUi('calendar');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
-  const [currentDate, setCurrentDate] = useState(dayjs());
-  const [weeklyReviewDate, setWeeklyReviewDate] = useState(dayjs());
+  const [currentDate, setCurrentDate] = useState(() => dayjs(restoreState?.viewedDate));
+  const [weeklyReviewDate, setWeeklyReviewDate] = useState(() => dayjs(restoreState?.viewedDate));
   
   // Task Modals
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -79,6 +88,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
   const [isSemesterConfigModalVisible, setIsSemesterConfigModalVisible] = useState(false);
   
   const { message } = App.useApp();
+
+  useEffect(() => {
+    if (!restoreState?.viewedDate) {
+      return;
+    }
+
+    const restoredDate = dayjs(restoreState.viewedDate);
+    setCurrentDate(restoredDate);
+    setWeeklyReviewDate(restoredDate);
+    onRestoreStateApplied?.();
+  }, [onRestoreStateApplied, restoreState]);
 
   // Fetch Data
   const fetchData = async () => {
@@ -319,6 +339,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
             initialIntent: mode === 'coach' ? 'coach' : undefined,
             suggestedInput,
             contextSummary,
+            activeDate: currentDate.format('YYYY-MM-DD'),
+            sourceState: {
+                viewedDate: currentDate.format('YYYY-MM-DD'),
+            },
         }));
     };
 
@@ -377,6 +401,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({ onOpenAIAssistant }) => {
                     课程管理
                 </Button>
                 <Button 
+                    data-testid="calendar-open-weekly-review"
                     onClick={() => {
                         if (!data) {
                             setIsWeeklyReviewModalVisible(true);

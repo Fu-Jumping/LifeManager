@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   DatePicker,
   FloatButton,
@@ -17,7 +17,10 @@ import {
   buildAIAssistantLaunchRequest,
   getAIAssistantEntrySourceUi,
 } from '../../shared/ai/entrySourceUi';
-import type { AIAssistantLaunchRequest } from '../../types/ai';
+import type {
+  AIAssistantDietRecordSourceState,
+  AIAssistantLaunchRequest,
+} from '../../types/ai';
 
 const DietEntryModal = lazy(() => import('./components/DietEntryModal'));
 
@@ -26,14 +29,29 @@ const dialogFallback = null;
 
 interface DietRecordPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  restoreState?: AIAssistantDietRecordSourceState | null;
+  onRestoreStateApplied?: () => void;
 }
 
-const DietRecordPage: React.FC<DietRecordPageProps> = ({ onOpenAIAssistant }) => {
-  const [selectedDate, setSelectedDate] = useState(dayjs());
+const DietRecordPage: React.FC<DietRecordPageProps> = ({
+  onOpenAIAssistant,
+  restoreState,
+  onRestoreStateApplied,
+}) => {
+  const [selectedDate, setSelectedDate] = useState(() => dayjs(restoreState?.selectedDate));
   const [isModalVisible, setIsModalVisible] = useState(false);
   const { token } = theme.useToken();
   const dietRecordSourceUi = getAIAssistantEntrySourceUi('diet-record');
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
+
+  useEffect(() => {
+    if (!restoreState?.selectedDate) {
+      return;
+    }
+
+    setSelectedDate(dayjs(restoreState.selectedDate));
+    onRestoreStateApplied?.();
+  }, [onRestoreStateApplied, restoreState]);
 
   const handleDateChange = (date: dayjs.Dayjs | null) => {
     if (date) {
@@ -64,6 +82,9 @@ const DietRecordPage: React.FC<DietRecordPageProps> = ({ onOpenAIAssistant }) =>
       suggestedInput,
       contextSummary,
       activeDate: selectedDateText,
+      sourceState: {
+        selectedDate: selectedDateText,
+      },
     }));
   };
 

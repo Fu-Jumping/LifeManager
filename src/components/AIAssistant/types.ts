@@ -43,7 +43,6 @@ export type AssistantParseResultViewModel = {
   clarifications: string[];
   tasks: AssistantTaskCandidate[];
   dailySummaryDraft: AssistantDraftBlock | null;
-  tomorrowPlanDraft: AssistantDraftBlock | null;
   weeklyReviewDraft: AssistantWeeklyReviewDraft | null;
   sleepCandidate: AssistantSleepCandidate | null;
   dietCandidates: AssistantDietCandidate[];

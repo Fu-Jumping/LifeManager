@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
 import { setupAICoach } from './ai/coach';
+import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
 import { getMainDB, setupDB } from './db';
@@ -284,6 +285,7 @@ if (acquiredSingleInstanceLock) {
   await setupDB();
   await setupAuthSession();
   setupAiSecretStore();
+  setupAIModelDiscovery();
   setupAIProviderValidation();
   setupAIInputParsing();
   setupAICoach();

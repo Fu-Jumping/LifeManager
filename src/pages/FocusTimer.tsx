@@ -254,6 +254,47 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const elapsedMsRef = useRef(0);
   const didCompleteRef = useRef(false);
 
+  const syncDisplayedTimeFromElapsed = React.useCallback((elapsedMs: number) => {
+    const { timeSeconds } = computeFocusTimerState({
+      mode,
+      initialTimeSeconds: initialTime,
+      elapsedMs,
+    });
+    setTime(timeSeconds);
+  }, [initialTime, mode]);
+
+  const startFreshSession = React.useCallback((options?: { playSound?: boolean }) => {
+    const now = dayjs();
+    elapsedMsRef.current = 0;
+    runningSinceMsRef.current = Date.now();
+    didCompleteRef.current = false;
+    startDateRef.current = now.format('YYYY-MM-DD');
+    startTimeRef.current = now.format('HH:mm');
+    setHasStarted(true);
+    setIsActive(true);
+    if (options?.playSound !== false) {
+      playSfx('start');
+    }
+  }, [playSfx]);
+
+  const pauseSession = React.useCallback(() => {
+    if (runningSinceMsRef.current !== null) {
+      elapsedMsRef.current += Math.max(0, Date.now() - runningSinceMsRef.current);
+      runningSinceMsRef.current = null;
+    }
+    didCompleteRef.current = false;
+    syncDisplayedTimeFromElapsed(elapsedMsRef.current);
+    setIsActive(false);
+  }, [syncDisplayedTimeFromElapsed]);
+
+  const resumeSession = React.useCallback(() => {
+    if (!hasStarted || isActive) return;
+    runningSinceMsRef.current = Date.now();
+    didCompleteRef.current = false;
+    syncDisplayedTimeFromElapsed(elapsedMsRef.current);
+    setIsActive(true);
+  }, [hasStarted, isActive, syncDisplayedTimeFromElapsed]);
+
   const resolveCustomMediaUrl = React.useCallback((p: unknown) => {
     if (typeof p !== 'string') return p as any;
     return resolveLocalMediaDisplayUrl(p);
@@ -723,14 +764,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
       
       if (!isActive && !hasStarted) {
-          elapsedMsRef.current = 0;
-          runningSinceMsRef.current = Date.now();
-          didCompleteRef.current = false;
-          startDateRef.current = dayjs().format('YYYY-MM-DD');
-          startTimeRef.current = dayjs().format('HH:mm');
-          setHasStarted(true);
-          setIsActive(true);
-          playSfx('start');
+          startFreshSession();
       }
   }
 
@@ -751,14 +785,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
       
       if (!isActive && !hasStarted) {
-          elapsedMsRef.current = 0;
-          runningSinceMsRef.current = Date.now();
-          didCompleteRef.current = false;
-          startDateRef.current = dayjs().format('YYYY-MM-DD');
-          startTimeRef.current = dayjs().format('HH:mm');
-          setHasStarted(true);
-          setIsActive(true);
-          playSfx('start');
+          startFreshSession();
       }
   }
 
@@ -1042,26 +1069,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         return;
     }
 
-    if (!startTimeRef.current) {
-        startDateRef.current = dayjs().format('YYYY-MM-DD');
-        startTimeRef.current = dayjs().format('HH:mm');
-        setHasStarted(true);
-        elapsedMsRef.current = 0;
+    if (!hasStarted && !startTimeRef.current) {
+      startFreshSession();
+      return;
     }
-    playSfx('start');
-    if (runningSinceMsRef.current === null) {
-      runningSinceMsRef.current = Date.now();
-    }
-    didCompleteRef.current = false;
-    setIsActive(true);
+
+    resumeSession();
   };
 
   const handlePause = () => {
-    if (runningSinceMsRef.current !== null) {
-      elapsedMsRef.current += Math.max(0, Date.now() - runningSinceMsRef.current);
-      runningSinceMsRef.current = null;
-    }
-    setIsActive(false);
+    pauseSession();
   };
 
   const handleStop = () => {
@@ -2001,7 +2018,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 max={180} 
                                 value={customMinutes} 
                                 onChange={v => setCustomMinutes(v || 25)} 
-                                bordered={false}
+                                variant="borderless"
                                 style={{ background: isFullScreen ? 'rgba(255,255,255,0.2)' : 'var(--color-bg-container)', borderRadius: 6, width: 60, color: isFullScreen ? 'white' : 'var(--color-text-main)' }}
                             />
                         </div>
@@ -2145,8 +2162,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                     } else if (isActive) {
                                         handlePause();
                                     } else {
-                                        // Resume
-                                        setIsActive(true);
+                                        resumeSession();
                                     }
                                 }} 
                                 disabled={!focusType}

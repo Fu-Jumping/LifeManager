@@ -53,7 +53,6 @@ describe('DailySummary lazy export loading', () => {
         [todayStr]: {
           date: todayStr,
           lifeLog: '',
-          tomorrowPlan: '',
         },
       },
       dailyStats: [],

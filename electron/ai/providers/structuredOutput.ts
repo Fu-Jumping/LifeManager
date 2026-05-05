@@ -23,6 +23,90 @@ const parseJsonPayload = (text: string, surface: AIValidationSurface): unknown =
   }
 };
 
+const extractFirstJsonObject = (text: string): string | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedMatch?.[1]) {
+    const fencedCandidate = fencedMatch[1].trim();
+    if (fencedCandidate) {
+      return fencedCandidate;
+    }
+  }
+
+  const firstBraceIndex = trimmed.indexOf('{');
+  if (firstBraceIndex < 0) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = firstBraceIndex; index < trimmed.length; index += 1) {
+    const char = trimmed[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return trimmed.slice(firstBraceIndex, index + 1);
+      }
+    }
+  }
+
+  return null;
+};
+
+const parseStructuredJsonText = (
+  text: string,
+  surface: AIValidationSurface,
+): unknown => {
+  try {
+    return parseJsonPayload(text, surface);
+  } catch (error) {
+    if (!(error instanceof ProviderValidationHttpError)) {
+      throw error;
+    }
+
+    const embeddedJson = extractFirstJsonObject(text);
+    if (!embeddedJson || embeddedJson === text.trim()) {
+      throw error;
+    }
+
+    return parseJsonPayload(embeddedJson, surface);
+  }
+};
+
 const parseSseEvents = (text: string): ParsedSseEvent[] => {
   const normalized = text.replace(/\r\n/g, '\n');
   const blocks = normalized.split('\n\n');
@@ -274,7 +358,7 @@ export const parseResponsesStructuredBody = (text: string): unknown => {
       );
     }
 
-    return parseJsonPayload(outputText, 'responses');
+    return parseStructuredJsonText(outputText, 'responses');
   }
 
   return parseStructuredOutputFromSse(text, 'responses', {
@@ -298,7 +382,7 @@ export const parseChatCompletionsStructuredBody = (text: string): unknown => {
       );
     }
 
-    return parseJsonPayload(outputText, 'chat-completions');
+    return parseStructuredJsonText(outputText, 'chat-completions');
   }
 
   return parseStructuredOutputFromSse(text, 'chat-completions', {

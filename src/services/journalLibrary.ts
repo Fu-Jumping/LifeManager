@@ -4,7 +4,6 @@ import type { JournalLibraryAPI, JournalUpsertPayload } from '../global';
 const buildFallbackJournal = (payload: JournalUpsertPayload): DailyJournal => ({
   date: payload.date,
   lifeLog: payload.lifeLog,
-  tomorrowPlan: payload.tomorrowPlan ?? '',
   showInLibrary: payload.showInLibrary,
   updatedAt: new Date().toISOString(),
 });

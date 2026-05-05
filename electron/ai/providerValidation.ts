@@ -1,16 +1,18 @@
 import * as electron from 'electron';
-import {
-  getAIProviderPreset,
-} from '../../src/shared/ai/providerPresets';
+import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../src/shared/ai/endpointProfile';
+import {
+  getProviderPrimarySurface,
+  isProviderFallbackSurface,
+} from '../../src/shared/ai/surfacePolicy';
 import type {
   AIConnectionValidationError,
   AIConnectionValidationErrorCode,
   AIConnectionValidationInput,
-  AIProviderCapabilityCheck,
   AIConnectionValidationResult,
-  AIProviderCapabilityChecks,
   AIProviderCapabilities,
+  AIProviderCapabilityCheck,
+  AIProviderCapabilityChecks,
 } from '../../src/shared/ai/providerTypes';
 import { getAiSecretStore } from './secretStore';
 import {
@@ -23,6 +25,19 @@ import {
 const { ipcMain } = electron;
 
 const VALIDATION_TIMEOUT_MS = 10_000;
+const CHAT_PRIMARY_PARSE_PROBE_TIMEOUT_MS = 20_000;
+const GATEWAY_RESTRICTION_WARNING =
+  '当前属于网关/兼容渠道，只有已验证的能力建议直接依赖，其余能力按受限处理。';
+
+type ProbedOfficialCapabilityKey =
+  | 'toolCalling'
+  | 'streaming'
+  | 'chineseStable';
+
+type OfficialCapabilityProbeChecks = Record<
+  ProbedOfficialCapabilityKey,
+  AIProviderCapabilityCheck
+>;
 
 const normalizeOptionalString = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -44,24 +59,11 @@ const cloneCapabilities = (
   capabilities: AIProviderCapabilities,
 ): AIProviderCapabilities => ({ ...capabilities });
 
-const GATEWAY_RESTRICTION_WARNING =
-  '当前属于网关/兼容渠道，只有已验证的能力建议直接依赖，其余能力按受限处理。';
-
-type ProbedOfficialCapabilityKey =
-  | 'toolCalling'
-  | 'streaming'
-  | 'chineseStable';
-
-type OfficialCapabilityProbeChecks = Record<
-  ProbedOfficialCapabilityKey,
-  AIProviderCapabilityCheck
->;
-
 const createCapabilityCheck = (
   available: boolean,
   level: AIProviderCapabilityCheck['level'],
   detail: string,
-) => ({
+): AIProviderCapabilityCheck => ({
   available,
   level,
   detail,
@@ -77,13 +79,13 @@ const buildDefaultCapabilityChecks = (
     ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试尚未验证工具调用')
     : createCapabilityCheck(false, 'unsupported', '当前 provider preset 不宣称支持工具调用'),
   streaming: capabilities.streaming
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
+    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试尚未单独拉起流式响应')
     : createCapabilityCheck(false, 'unsupported', '当前 provider preset 不宣称支持流式输出'),
   multiTurn: capabilities.multiTurn
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独验证多轮会话')
+    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试尚未单独验证多轮会话')
     : createCapabilityCheck(false, 'unsupported', '当前 provider preset 不宣称支持多轮上下文'),
   chineseStable: capabilities.chineseStable
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性')
+    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试尚未单独验证中文稳定性')
     : createCapabilityCheck(false, 'unsupported', '当前 provider preset 不宣称支持中文稳定性'),
 });
 
@@ -143,12 +145,8 @@ const buildAuthHeaders = (
   apiKey: string,
 ): Record<string, string> =>
   providerKind === 'azure-openai'
-    ? {
-        'api-key': apiKey,
-      }
-    : {
-        Authorization: `Bearer ${apiKey}`,
-      };
+    ? { 'api-key': apiKey }
+    : { Authorization: `Bearer ${apiKey}` };
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -160,6 +158,21 @@ const toString = (value: unknown): string =>
 
 const containsChineseText = (value: string): boolean =>
   /[\u3400-\u9fff]/u.test(value);
+
+const supportsResponsesTooling = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
+): boolean => getProviderPrimarySurface(providerPreset) === 'responses';
+
+const getParseProbeTimeoutMs = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
+): number => {
+  const preset = getAIProviderPreset(providerPreset);
+  if (preset?.endpointTier === 'official' && preset.primarySurface === 'chat-completions') {
+    return CHAT_PRIMARY_PARSE_PROBE_TIMEOUT_MS;
+  }
+
+  return VALIDATION_TIMEOUT_MS;
+};
 
 const buildUnsupportedProbeCheck = (
   label: string,
@@ -359,69 +372,95 @@ const runOfficialCapabilityProbes = async (
 });
 
 const buildCapabilityChecks = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
   capabilities: AIProviderCapabilities,
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
   officialProbeChecks?: OfficialCapabilityProbeChecks,
-): AIProviderCapabilityChecks => ({
-  structuredOutputs: surface === 'responses' && capabilities.structuredOutputs
-    ? createCapabilityCheck(
-      true,
-      'verified',
-      endpointTier === 'official'
-        ? '已通过最小结构化解析探测'
-        : '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道',
-    )
-    : createCapabilityCheck(false, 'limited', '当前使用兼容回退链路，严格结构化输出按受限处理'),
-  toolCalling: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
-    ? officialProbeChecks.toolCalling
-    : createCapabilityCheck(
-      false,
-      'limited',
-      endpointTier === 'official'
-        ? '当前使用兼容回退链路，工具调用按受限处理'
-        : GATEWAY_RESTRICTION_WARNING,
-    ),
-  streaming: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
-    ? officialProbeChecks.streaming
-    : capabilities.streaming
-      ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
+): AIProviderCapabilityChecks => {
+  const officialResponsesSurface =
+    supportsResponsesTooling(providerPreset)
+    && surface === 'responses'
+    && endpointTier === 'official';
+
+  return {
+    structuredOutputs: capabilities.structuredOutputs
+      ? createCapabilityCheck(
+        true,
+        surface === 'responses' ? 'verified' : 'preset',
+        endpointTier === 'official'
+          ? (
+            surface === 'responses'
+              ? '已通过最小结构化解析探测'
+              : '当前 provider 在官方渠道上使用 chat completions 主链'
+          )
+          : (
+            surface === 'responses'
+              ? '已通过最小结构化解析探测，但当前仍属于网关/兼容渠道'
+              : GATEWAY_RESTRICTION_WARNING
+          ),
+      )
+      : createCapabilityCheck(false, 'limited', '当前 provider 不具备结构化输出保证'),
+    toolCalling: officialResponsesSurface && officialProbeChecks
+      ? officialProbeChecks.toolCalling
+      : createCapabilityCheck(
+        false,
+        supportsResponsesTooling(providerPreset) ? 'limited' : 'unsupported',
+        supportsResponsesTooling(providerPreset)
+          ? (
+            endpointTier === 'official'
+              ? '当前使用兼容回退链路，工具调用按受限处理'
+              : GATEWAY_RESTRICTION_WARNING
+          )
+          : '当前 provider 在这条接入链路上不支持 Responses 工具调用探测',
+      ),
+    streaming: officialResponsesSurface && officialProbeChecks
+      ? officialProbeChecks.streaming
+      : capabilities.streaming
+        ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力处理，连接测试未单独拉起流式响应')
+        : createCapabilityCheck(
+          false,
+          endpointTier === 'official' ? 'unsupported' : 'limited',
+          endpointTier === 'official'
+            ? '当前 provider preset 不宣称支持流式输出'
+            : GATEWAY_RESTRICTION_WARNING,
+        ),
+    multiTurn: capabilities.multiTurn
+      ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力展示，不参与运行时 gate')
       : createCapabilityCheck(
         false,
         endpointTier === 'official' ? 'unsupported' : 'limited',
         endpointTier === 'official'
-          ? '当前 provider preset 不宣称支持流式输出'
+          ? '当前 provider preset 不宣称支持多轮上下文'
           : GATEWAY_RESTRICTION_WARNING,
       ),
-  multiTurn: capabilities.multiTurn
-    ? createCapabilityCheck(true, 'preset', '当前按 provider preset 能力展示，不参与运行时 gate')
-    : createCapabilityCheck(
-      false,
-      endpointTier === 'official' ? 'unsupported' : 'limited',
-      endpointTier === 'official'
-        ? '当前 provider preset 不宣称支持多轮上下文'
-        : GATEWAY_RESTRICTION_WARNING,
-    ),
-  chineseStable: surface === 'responses' && endpointTier === 'official' && officialProbeChecks
-    ? officialProbeChecks.chineseStable
-    : createCapabilityCheck(
-      capabilities.chineseStable,
-      capabilities.chineseStable ? 'preset' : endpointTier === 'official' ? 'unsupported' : 'limited',
-      capabilities.chineseStable
-        ? '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性'
-        : endpointTier === 'official'
-          ? '当前 provider preset 不宣称支持中文稳定性'
-          : GATEWAY_RESTRICTION_WARNING,
-    ),
-});
+    chineseStable: officialResponsesSurface && officialProbeChecks
+      ? officialProbeChecks.chineseStable
+      : createCapabilityCheck(
+        capabilities.chineseStable,
+        capabilities.chineseStable ? 'preset' : endpointTier === 'official' ? 'unsupported' : 'limited',
+        capabilities.chineseStable
+          ? '当前按 provider preset 能力处理，连接测试未单独验证中文稳定性'
+          : endpointTier === 'official'
+            ? '当前 provider preset 不宣称支持中文稳定性'
+            : GATEWAY_RESTRICTION_WARNING,
+      ),
+  };
+};
 
 const buildEffectiveCapabilities = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
   presetCapabilities: AIProviderCapabilities,
   surface: AIConnectionValidationResult['surface'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
   officialProbeChecks?: OfficialCapabilityProbeChecks,
 ): AIProviderCapabilities => {
-  if (surface === 'responses' && endpointTier === 'official' && officialProbeChecks) {
+  if (
+    supportsResponsesTooling(providerPreset)
+    && surface === 'responses'
+    && endpointTier === 'official'
+    && officialProbeChecks
+  ) {
     return {
       structuredOutputs: true,
       toolCalling: officialProbeChecks.toolCalling.available,
@@ -431,14 +470,24 @@ const buildEffectiveCapabilities = (
     };
   }
 
+  if (endpointTier !== 'official') {
+    return {
+      structuredOutputs: surface === 'responses',
+      toolCalling: false,
+      streaming: false,
+      multiTurn: false,
+      chineseStable: false,
+    };
+  }
+
   return {
-    structuredOutputs: surface === 'responses',
-    toolCalling: surface === 'responses' && endpointTier === 'official'
+    structuredOutputs: presetCapabilities.structuredOutputs,
+    toolCalling: supportsResponsesTooling(providerPreset) && surface === 'responses'
       ? presetCapabilities.toolCalling
       : false,
-    streaming: endpointTier === 'official' ? presetCapabilities.streaming : false,
-    multiTurn: endpointTier === 'official' ? presetCapabilities.multiTurn : false,
-    chineseStable: endpointTier === 'official' ? presetCapabilities.chineseStable : false,
+    streaming: presetCapabilities.streaming,
+    multiTurn: presetCapabilities.multiTurn,
+    chineseStable: presetCapabilities.chineseStable,
   };
 };
 
@@ -454,6 +503,7 @@ const buildProbeFailureCapabilities = (
 });
 
 const buildValidationWarnings = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
   endpointTier: NonNullable<AIConnectionValidationResult['endpointTier']>,
   surface: AIConnectionValidationResult['surface'],
   baseWarnings: string[] = [],
@@ -470,7 +520,7 @@ const buildValidationWarnings = (
     warnings.push(GATEWAY_RESTRICTION_WARNING);
   }
 
-  if (surface === 'chat-completions') {
+  if (isProviderFallbackSurface(providerPreset, surface)) {
     warnings.push('当前使用兼容回退链路，严格结构化输出和工具调用按受限处理。');
   }
 
@@ -546,11 +596,12 @@ const buildFailureResult = (
           multiTurn: false,
           chineseStable: false,
         },
-    ),
+      ),
     testedAt: overrides.testedAt ?? new Date().toISOString(),
     latencyMs: overrides.latencyMs ?? 0,
     message: overrides.message ?? '连接失败',
     warnings: overrides.warnings ?? buildValidationWarnings(
+      input.providerPreset,
       overrides.endpointTier ?? endpointProfile.endpointTier,
       overrides.surface ?? 'responses',
       endpointProfile.warnings,
@@ -713,7 +764,7 @@ export const validateAIConnection = async (
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
         apiKey,
-        timeoutMs: VALIDATION_TIMEOUT_MS,
+        timeoutMs: getParseProbeTimeoutMs(input.providerPreset),
         enableStreaming: false,
         systemPrompt: 'Return JSON that strictly matches the provided schema.',
         userPrompt: 'Return {"ok":true}.',
@@ -753,12 +804,14 @@ export const validateAIConnection = async (
         endpointTier: endpointProfile.endpointTier,
         capabilities: probeFailureCapabilities,
         capabilityChecks: buildCapabilityChecks(
+          input.providerPreset,
           probeFailureCapabilities,
           probeFailure.surface,
           endpointProfile.endpointTier,
         ),
         message: '结构化解析探测失败',
         warnings: buildValidationWarnings(
+          input.providerPreset,
           endpointProfile.endpointTier,
           probeFailure.surface,
           endpointProfile.warnings,
@@ -766,9 +819,14 @@ export const validateAIConnection = async (
       };
     }
 
-    const isFallbackSurface = parseSurface === 'chat-completions';
+    const isFallbackSurface = isProviderFallbackSurface(
+      input.providerPreset,
+      parseSurface,
+    );
     const officialProbeChecks =
-      parseSurface === 'responses' && endpointProfile.endpointTier === 'official'
+      supportsResponsesTooling(input.providerPreset)
+      && parseSurface === 'responses'
+      && endpointProfile.endpointTier === 'official'
         ? await runOfficialCapabilityProbes(adapter, {
           providerPreset: input.providerPreset,
           providerKind: preset.kind,
@@ -779,6 +837,7 @@ export const validateAIConnection = async (
         })
         : undefined;
     const capabilities = buildEffectiveCapabilities(
+      input.providerPreset,
       cloneCapabilities(preset.capabilities),
       parseSurface,
       endpointProfile.endpointTier,
@@ -796,6 +855,7 @@ export const validateAIConnection = async (
       ? '连接成功，但当前只有部分能力通过验证'
       : providerResult.message;
     const warnings = buildValidationWarnings(
+      input.providerPreset,
       endpointProfile.endpointTier,
       parseSurface,
       endpointProfile.warnings,
@@ -817,6 +877,7 @@ export const validateAIConnection = async (
       readiness,
       capabilities,
       capabilityChecks: buildCapabilityChecks(
+        input.providerPreset,
         capabilities,
         parseSurface,
         endpointProfile.endpointTier,

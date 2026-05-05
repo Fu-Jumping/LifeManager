@@ -117,7 +117,7 @@ describe('UserOptionsModal lazy antd controls bootstrap', () => {
             tasks: true,
             projectProgress: true,
             habits: true,
-            tomorrowPlan: true,
+            tomorrowTasks: true,
           },
         },
         sync: { serverBaseUrl: undefined },

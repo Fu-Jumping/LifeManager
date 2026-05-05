@@ -73,7 +73,6 @@ describe('DailySummary export path persistence', () => {
         '2026-03-20': {
           date: '2026-03-20',
           lifeLog: '',
-          tomorrowPlan: '',
         },
       },
       dailyStats: [],
@@ -115,7 +114,7 @@ describe('DailySummary export path persistence', () => {
             tasks: true,
             projectProgress: true,
             habits: true,
-            tomorrowPlan: false,
+            tomorrowTasks: false,
           },
         },
       },
@@ -151,7 +150,7 @@ describe('DailySummary export path persistence', () => {
       expect.objectContaining({
         focus: false,
         journal: false,
-        tomorrowPlan: false,
+        tomorrowTasks: false,
         sleep: true,
       }),
     );

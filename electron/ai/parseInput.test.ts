@@ -29,7 +29,6 @@ const createRegistry = (adapterOverrides: Partial<{
         dailySummaryDraft: {
           appendText: '今天把统计页导出问题处理掉了。',
         },
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -102,7 +101,6 @@ describe('parseAIInput', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -145,7 +143,6 @@ describe('parseAIInput', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -205,7 +202,6 @@ describe('parseAIInput', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -226,21 +222,16 @@ describe('parseAIInput', () => {
       }),
     });
 
-    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('focusCandidates'),
+    const request = parseInputMock.mock.calls[0]?.[0];
+
+    expect(request).toEqual(expect.objectContaining({
+      systemPrompt: expect.any(String),
     }));
-    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('habitRecordCandidates'),
-    }));
-    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('habitCandidates'),
-    }));
-    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('一段输入同时产出'),
-    }));
-    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('优先生成 dailySummaryDraft'),
-    }));
+    expect(request?.systemPrompt).toContain('focusCandidates');
+    expect(request?.systemPrompt).toContain('habitRecordCandidates');
+    expect(request?.systemPrompt).toContain('habitCandidates');
+    expect(request?.systemPrompt).toContain('一段输入可以同时产出');
+    expect(request?.systemPrompt).toContain('优先生成 dailySummaryDraft');
   });
 
   it('normalizes focus and habit candidates returned by the provider adapter', async () => {
@@ -258,9 +249,6 @@ describe('parseAIInput', () => {
             taskUpdates: [],
             dailySummaryDraft: {
               appendText: '今天推进一般，但还是有进展。',
-            },
-            tomorrowPlanDraft: {
-              appendText: '明天先补高数。',
             },
             weeklyReviewDraft: null,
             sleepCandidate: null,
@@ -313,9 +301,6 @@ describe('parseAIInput', () => {
       dailySummaryDraft: {
         appendText: '今天推进一般，但还是有进展。',
       },
-      tomorrowPlanDraft: {
-        appendText: '明天先补高数。',
-      },
       focusCandidates: [
         {
           date: '2026-04-17',
@@ -346,7 +331,7 @@ describe('parseAIInput', () => {
     });
   });
 
-  it('keeps tasks, daily summary, tomorrow plan, and focus/habit candidates together from one payload', async () => {
+  it('keeps tasks, daily summary, and focus/habit candidates together from one payload', async () => {
     const result = await parseAIInput(baseInput, {
       apiKey: 'sk-openai',
       now: () => '2026-04-17T12:00:00.000Z',
@@ -367,9 +352,6 @@ describe('parseAIInput', () => {
             taskUpdates: [],
             dailySummaryDraft: {
               appendText: '今天已经把导师沟通和统计页问题一起收口。',
-            },
-            tomorrowPlanDraft: {
-              appendText: '明天先补高数，再整理周会纪要。',
             },
             weeklyReviewDraft: null,
             sleepCandidate: null,
@@ -421,9 +403,6 @@ describe('parseAIInput', () => {
       dailySummaryDraft: {
         appendText: '今天已经把导师沟通和统计页问题一起收口。',
       },
-      tomorrowPlanDraft: {
-        appendText: '明天先补高数，再整理周会纪要。',
-      },
       focusCandidates: [
         {
           date: '2026-04-17',
@@ -451,6 +430,166 @@ describe('parseAIInput', () => {
     });
   });
 
+  it('backfills explicit daily-summary and tomorrow-task sections when the provider only extracts today tasks', async () => {
+    const sectionedInput = [
+      '【学习情况】',
+      '继续看形式化方法，似乎真学了才发现没有那么难，推进 Lifemanager 的迭代得加速了，争取尽早又用回这个软件',
+      '[今日生活】',
+      '·上午把百合和几盆花都种了过去',
+      '【今日计划】',
+      '形式化方法看尽可能多并开始解决作业题',
+      '用掉剩下的即梦积分',
+      '【明日计划】',
+      '将选修课微电影的所有视频源素材上传网盘备份',
+      '上午看完所有形式化方法笔记',
+      '下午写完形式化方法最后一次作业',
+      '白天整理完所有数据库笔记',
+    ].join('\n');
+
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: sectionedInput,
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-05',
+          activeDate: '2026-05-05',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-05T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '瑙ｆ瀽瀹屾垚',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [
+                {
+                  title: '形式化方法看尽可能多并开始解决作业题',
+                  isDailyPlan: false,
+                },
+                {
+                  title: '用掉剩下的即梦积分',
+                  isDailyPlan: false,
+                },
+              ],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('继续看形式化方法'),
+    });
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('把百合和几盆花都种了过去'),
+    });
+    expect(result.parsed.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        title: '形式化方法看尽可能多并开始解决作业题',
+        isDailyPlan: false,
+        planDate: '2026-05-05',
+      }),
+      expect.objectContaining({
+        title: '用掉剩下的即梦积分',
+        isDailyPlan: false,
+        planDate: '2026-05-05',
+      }),
+      expect.objectContaining({
+        title: '将选修课微电影的所有视频源素材上传网盘备份',
+        isDailyPlan: true,
+        planDate: '2026-05-06',
+      }),
+      expect.objectContaining({
+        title: '上午看完所有形式化方法笔记',
+        isDailyPlan: true,
+        planDate: '2026-05-06',
+      }),
+      expect.objectContaining({
+        title: '下午写完形式化方法最后一次作业',
+        isDailyPlan: true,
+        planDate: '2026-05-06',
+      }),
+      expect.objectContaining({
+        title: '白天整理完所有数据库笔记',
+        isDailyPlan: true,
+        planDate: '2026-05-06',
+      }),
+    ]));
+  });
+
+  it('adds explicit section guidance to the prompt for learning-life-today-tomorrow inputs', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '瑙ｆ瀽瀹屾垚',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        input: [
+          '【学习情况】',
+          '继续看形式化方法',
+          '【今日生活】',
+          '上午种花',
+          '【今日计划】',
+          '解决作业题',
+          '【明日计划】',
+          '整理数据库笔记',
+        ].join('\n'),
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-05T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('显式分段标题'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('明日计划'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('不要漏掉任何一个显式分段'),
+    }));
+  });
+
   it('asks the model to prefer structured clarification questions when ambiguity can be represented as options', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,
@@ -461,7 +600,6 @@ describe('parseAIInput', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -528,7 +666,6 @@ describe('parseAIInput', () => {
             tasks: [],
             taskUpdates: [],
             dailySummaryDraft: null,
-            tomorrowPlanDraft: null,
             weeklyReviewDraft: null,
             sleepCandidate: null,
             focusCandidates: [],
@@ -582,6 +719,29 @@ describe('parseAIInput', () => {
     expect(result.parsed.tasks).toEqual([]);
   });
 
+  it('normalizes timeout-like adapter errors into the stable timeout parse result', async () => {
+    const timeoutError = new Error('The operation was aborted due to timeout');
+    timeoutError.name = 'TimeoutError';
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => {
+          throw timeoutError;
+        }),
+      }),
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('解析失败');
+    expect(result.error).toMatchObject({
+      code: 'timeout',
+      retryable: true,
+      message: '解析超时',
+    });
+  });
+
   it('normalizes invalid JSON responses into a stable parse error', async () => {
     const result = await parseAIInput(baseInput, {
       apiKey: 'sk-openai',
@@ -606,7 +766,6 @@ describe('parseAIInput', () => {
             tasks: [],
             taskUpdates: [],
             dailySummaryDraft: null,
-            tomorrowPlanDraft: null,
             weeklyReviewDraft: null,
             sleepCandidate: null,
             focusCandidates: [],
@@ -638,8 +797,7 @@ describe('parseAIInput', () => {
               tasks: [],
               taskUpdates: [],
               dailySummaryDraft: null,
-              tomorrowPlanDraft: null,
-              weeklyReviewDraft: null,
+            weeklyReviewDraft: null,
               sleepCandidate: null,
               focusCandidates: [],
               dietCandidates: [],
@@ -658,5 +816,48 @@ describe('parseAIInput', () => {
     expect(result.readiness).toBe('yellow');
     expect(result.surface).toBe('chat-completions');
     expect(result.warnings).toContain('当前 provider 使用兼容回退链路，结构化稳定性较弱。');
+  });
+
+  it('uses a longer timeout budget for official chat-primary providers', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'chat-completions' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+            weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-v4-pro',
+      },
+      {
+        apiKey: 'sk-deepseek',
+        now: () => '2026-05-05T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      timeoutMs: 45_000,
+    }));
   });
 });

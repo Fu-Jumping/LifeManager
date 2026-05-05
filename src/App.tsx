@@ -22,7 +22,14 @@ import SidebarMenuStatic from './components/SidebarMenuStatic';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
-import type { AIAssistantEntryContext, AIAssistantLaunchRequest } from './types/ai';
+import type {
+  AIAssistantDailySummarySourceState,
+  AIAssistantDietRecordSourceState,
+  AIAssistantEntryContext,
+  AIAssistantLaunchRequest,
+  AIAssistantTaskManagerSourceState,
+  AIAssistantCalendarSourceState,
+} from './types/ai';
 import { DEFAULT_AVATAR } from './constants/assets';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
@@ -212,6 +219,10 @@ const AppInner: React.FC = () => {
 
   const [currentKey, setCurrentKey] = useState('1');
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
+  const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
+  const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
+  const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(null);
+  const [dietRecordRestoreState, setDietRecordRestoreState] = useState<AIAssistantDietRecordSourceState | null>(null);
   const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(undefined);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
@@ -481,27 +492,56 @@ const AppInner: React.FC = () => {
     setCurrentKey('11');
   };
 
-  const handleReturnFromAIAssistant = (currentPage?: string) => {
-    if (currentPage === 'daily-summary') {
-      setAiAssistantEntry(null);
+  const clearRestoreStates = () => {
+    setDailySummaryRestoreState(null);
+    setTaskManagerRestoreState(null);
+    setCalendarRestoreState(null);
+    setDietRecordRestoreState(null);
+  };
+
+  const handleReturnFromAIAssistant = (entryContext?: AIAssistantEntryContext | null) => {
+    const sourcePage = entryContext?.currentPage;
+    clearRestoreStates();
+    setAiAssistantEntry(null);
+
+    if (sourcePage === 'daily-summary') {
+      if (entryContext?.source === 'daily-summary' && entryContext.sourceState) {
+        setDailySummaryRestoreState(entryContext.sourceState);
+      }
       setCurrentKey('1');
       return;
     }
 
-    if (currentPage === 'task-manager') {
-      setAiAssistantEntry(null);
+    if (sourcePage === 'task-manager') {
+      if (entryContext?.source === 'task-manager' && entryContext.sourceState) {
+        setTaskManagerRestoreState(entryContext.sourceState);
+      }
       setCurrentKey('2');
       return;
     }
 
-    if (currentPage === 'calendar' || currentPage === 'weekly-review') {
-      setAiAssistantEntry(null);
+    if (sourcePage === 'calendar') {
+      if (entryContext?.source === 'calendar' && entryContext.sourceState) {
+        setCalendarRestoreState(entryContext.sourceState);
+      }
       setCurrentKey('7');
       return;
     }
 
-    if (currentPage === 'diet-record') {
-      setAiAssistantEntry(null);
+    if (sourcePage === 'weekly-review') {
+      if (entryContext?.source === 'weekly-review' && entryContext.sourceState) {
+        setCalendarRestoreState({
+          viewedDate: entryContext.sourceState.weekStartDate,
+        });
+      }
+      setCurrentKey('7');
+      return;
+    }
+
+    if (sourcePage === 'diet-record') {
+      if (entryContext?.source === 'diet-record' && entryContext.sourceState) {
+        setDietRecordRestoreState(entryContext.sourceState);
+      }
       setCurrentKey('8');
       return;
     }
@@ -518,18 +558,38 @@ const AppInner: React.FC = () => {
         <DailySummary
           onNavigate={handleNavigate}
           onOpenAIAssistant={handleOpenAIAssistant}
+          restoreState={dailySummaryRestoreState}
+          onRestoreStateApplied={() => setDailySummaryRestoreState(null)}
         />
       );
     }
     if (currentKey === '2') {
-      return <TaskManager onOpenAIAssistant={handleOpenAIAssistant} />;
+      return (
+        <TaskManager
+          onOpenAIAssistant={handleOpenAIAssistant}
+          restoreState={taskManagerRestoreState}
+          onRestoreStateApplied={() => setTaskManagerRestoreState(null)}
+        />
+      );
     }
     if (currentKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
     if (currentKey === '7') {
-      return <CalendarPage onOpenAIAssistant={handleOpenAIAssistant} />;
+      return (
+        <CalendarPage
+          onOpenAIAssistant={handleOpenAIAssistant}
+          restoreState={calendarRestoreState}
+          onRestoreStateApplied={() => setCalendarRestoreState(null)}
+        />
+      );
     }
     if (currentKey === '8') {
-      return <DietRecordPage onOpenAIAssistant={handleOpenAIAssistant} />;
+      return (
+        <DietRecordPage
+          onOpenAIAssistant={handleOpenAIAssistant}
+          restoreState={dietRecordRestoreState}
+          onRestoreStateApplied={() => setDietRecordRestoreState(null)}
+        />
+      );
     }
     if (currentKey === '11') {
       return (

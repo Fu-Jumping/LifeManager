@@ -4,7 +4,6 @@ export interface DailySummaryAIContextSummaryInput {
   todayTaskCompleted: number;
   tomorrowTaskCount: number;
   lifeLogText?: string | null;
-  tomorrowPlanText?: string | null;
 }
 
 export interface TaskManagerAIContextSummaryInput {
@@ -45,9 +44,6 @@ export const buildDailySummaryAIContextSummary = (
     getTrimmedLength(input.lifeLogText) > 0
       ? `今日记录已写 ${getTrimmedLength(input.lifeLogText)} 字`
       : '今日记录仍为空',
-    getTrimmedLength(input.tomorrowPlanText) > 0
-      ? `明日计划草稿已写 ${getTrimmedLength(input.tomorrowPlanText)} 字`
-      : '明日计划草稿仍为空',
   ];
 
   return parts.join('；');

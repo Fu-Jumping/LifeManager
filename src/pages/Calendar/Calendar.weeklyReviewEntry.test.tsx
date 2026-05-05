@@ -32,6 +32,8 @@ vi.mock('./components/WeeklyReviewModal', () => ({
       description: string;
       suggestedInput?: string;
       contextSummary?: string;
+      activeDate?: string;
+      sourceState?: unknown;
     }) => void;
   }) =>
     visible ? (
@@ -45,10 +47,31 @@ vi.mock('./components/WeeklyReviewModal', () => ({
             sourceLabel: '周回顾',
             description: '整理本周回顾',
             suggestedInput: '整理本周回顾',
+            activeDate: startDate.format('YYYY-MM-DD'),
+            sourceState: {
+              weekStartDate: startDate.format('YYYY-MM-DD'),
+            },
             contextSummary: `${startDate.format('YYYY-MM-DD')}|${endDate.format('YYYY-MM-DD')}`,
           })}
         >
           WeeklyReviewAIOpen
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenAIAssistant?.({
+            source: 'weekly-review',
+            currentPage: 'weekly-review',
+            sourceLabel: 'weekly-review',
+            description: 'weekly review pending memory',
+            suggestedInput: 'pending memory weekly review',
+            activeDate: startDate.format('YYYY-MM-DD'),
+            sourceState: {
+              weekStartDate: startDate.format('YYYY-MM-DD'),
+            },
+            contextSummary: `${startDate.format('YYYY-MM-DD')}|${endDate.format('YYYY-MM-DD')}|pending`,
+          })}
+        >
+          WeeklyReviewPendingMemoryAIOpen
         </button>
       </div>
     ) : null,
@@ -179,6 +202,10 @@ describe('CalendarPage weekly review entry', () => {
       expect.objectContaining({
         source: 'weekly-review',
         currentPage: 'weekly-review',
+        activeDate: '2026-03-09',
+        sourceState: {
+          weekStartDate: '2026-03-09',
+        },
       }),
     );
   });
@@ -193,6 +220,17 @@ describe('CalendarPage weekly review entry', () => {
     );
 
     fireEvent.click(await screen.findByTestId('calendar-ai-entry'));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'calendar',
+        currentPage: 'calendar',
+        activeDate: '2026-03-16',
+        sourceState: {
+          viewedDate: '2026-03-16',
+        },
+      }),
+    );
 
     expect(onOpenAIAssistant).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -296,11 +334,44 @@ describe('CalendarPage weekly review entry', () => {
     expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
       source: 'calendar',
       currentPage: 'calendar',
+      activeDate: '2026-03-16',
+      sourceState: {
+        viewedDate: '2026-03-16',
+      },
+    }));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'calendar',
+      currentPage: 'calendar',
       contextSummary: expect.stringContaining('当前入口：待确认记忆补全'),
       suggestedInput: expect.stringContaining('待确认记忆线索'),
     }));
     expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
       suggestedInput: expect.stringContaining('周中课程切换后要先补一轮预习'),
     }));
+  });
+
+  it('anchors weekly-review pending-memory AI entry to the reviewed week start date with a stable launcher selector', async () => {
+    const onOpenAIAssistant = vi.fn();
+
+    render(
+      <AntdApp>
+        <CalendarPage onOpenAIAssistant={onOpenAIAssistant} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-open-weekly-review'));
+    fireEvent.click(await screen.findByRole('button', { name: 'WeeklyReviewPendingMemoryAIOpen' }));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'weekly-review',
+        currentPage: 'weekly-review',
+        activeDate: '2026-03-09',
+        sourceState: {
+          weekStartDate: '2026-03-09',
+        },
+      }),
+    );
   });
 });

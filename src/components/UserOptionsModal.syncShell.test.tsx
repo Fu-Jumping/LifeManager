@@ -176,7 +176,7 @@ vi.mock('../services/db', () => {
         tasks: true,
         projectProgress: true,
         habits: true,
-        tomorrowPlan: true,
+        tomorrowTasks: true,
       },
     },
     sync: { serverBaseUrl: 'https://sync.example.com/api' },

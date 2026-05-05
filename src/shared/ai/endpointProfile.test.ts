@@ -17,4 +17,20 @@ describe('resolveAIEndpointProfile', () => {
       normalizedBaseUrl: 'https://relay.example.com/v1',
     });
   });
+
+  it('keeps official tier for siliconflow official endpoints', () => {
+    expect(resolveAIEndpointProfile('siliconflow', 'https://api.siliconflow.com/v1')).toEqual({
+      endpointTier: 'official',
+      warnings: [],
+      normalizedBaseUrl: 'https://api.siliconflow.com/v1',
+    });
+  });
+
+  it('keeps official tier for zhipu official endpoints', () => {
+    expect(resolveAIEndpointProfile('zhipu', 'https://open.bigmodel.cn/api/paas/v4')).toEqual({
+      endpointTier: 'official',
+      warnings: [],
+      normalizedBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    });
+  });
 });

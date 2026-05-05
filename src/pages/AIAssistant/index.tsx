@@ -5,8 +5,10 @@ import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import ProviderStatusBanner from '../../components/AIAssistant/ProviderStatusBanner';
 import {
   appendDailySummaryDraft,
-  appendTomorrowPlanDraft,
   confirmDietCandidate,
+  confirmFocusCandidate,
+  confirmHabitCandidate,
+  confirmHabitRecordCandidate,
   confirmSleepCandidate,
   confirmTaskCandidate,
   confirmTaskUpdateCandidate,
@@ -48,6 +50,7 @@ import {
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import {
   clearLocalAIAssistantDraft,
+  getLocalAIAssistantDraftScopeKey,
   readLocalAIAssistantDraft,
   writeLocalAIAssistantDraft,
   type AIAssistantLocalDraftSnapshot,
@@ -62,13 +65,14 @@ import type {
   AIAssistantRecallResult,
   AIMemoryCard,
 } from '../../types/ai';
-import type { AppSettings, Task } from '../../types';
+import type { AppSettings, Habit, Task } from '../../types';
+import { isActiveHabit } from '../../utils/syncFilters';
 
 const { Paragraph, Text, Title } = Typography;
 
 export interface AIAssistantPageProps {
   onOpenSettings?: () => void;
-  onReturnToSource?: (currentPage?: string) => void;
+  onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
 }
 
@@ -80,7 +84,10 @@ interface ClarificationThreadState {
 interface CandidateUiMeta {
   taskIds: string[];
   taskUpdateIds: string[];
+  focusIds: string[];
   dietIds: string[];
+  habitRecordIds: string[];
+  habitIds: string[];
   waterIntakeIds: string[];
 }
 
@@ -97,7 +104,10 @@ const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
 const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
   taskIds: [],
   taskUpdateIds: [],
+  focusIds: [],
   dietIds: [],
+  habitRecordIds: [],
+  habitIds: [],
   waterIntakeIds: [],
 };
 
@@ -174,12 +184,20 @@ const isWorkingDraftEmpty = (draft: {
   clarificationThread: ClarificationThreadState;
   clarificationSelections: ClarificationSelectionState;
   parseResult: AIAssistantParseResult | null;
+  recallQuery?: string;
+  recallResult?: AIAssistantRecallResult | null;
+  coachInput?: string;
+  coachResult?: AIAssistantCoachResponse | null;
 }): boolean =>
   !draft.input.trim()
   && !draft.followUpInput.trim()
   && isClarificationThreadEmpty(draft.clarificationThread)
   && isClarificationSelectionEmpty(draft.clarificationSelections)
-  && draft.parseResult === null;
+  && draft.parseResult === null
+  && !(draft.recallQuery?.trim())
+  && draft.recallResult === null
+  && !(draft.coachInput?.trim())
+  && draft.coachResult === null;
 
 const formatDate = (date: Date): string => {
   const year = date.getFullYear();
@@ -240,6 +258,70 @@ const getWeekRange = (date: Date): { start: string; end: string } => {
   return {
     start: formatDate(start),
     end: formatDate(end),
+  };
+};
+
+const normalizeParsedPayload = (
+  payload: Partial<AIAssistantParsePayload>,
+): AIAssistantParsePayload => {
+  const base = createEmptyAIAssistantParsePayload();
+
+  return {
+    ...base,
+    ...payload,
+    clarifications: payload.clarifications ?? base.clarifications,
+    clarificationQuestions: payload.clarificationQuestions ?? base.clarificationQuestions,
+    tasks: payload.tasks ?? base.tasks,
+    taskUpdates: payload.taskUpdates ?? base.taskUpdates,
+    focusCandidates: payload.focusCandidates ?? base.focusCandidates,
+    dietCandidates: payload.dietCandidates ?? base.dietCandidates,
+    habitRecordCandidates: payload.habitRecordCandidates ?? base.habitRecordCandidates,
+    habitCandidates: payload.habitCandidates ?? base.habitCandidates,
+    waterCandidate: payload.waterCandidate
+      ? {
+        ...payload.waterCandidate,
+        intakes: payload.waterCandidate.intakes ?? [],
+      }
+      : base.waterCandidate,
+    memoryDrafts: payload.memoryDrafts ?? base.memoryDrafts,
+  };
+};
+
+const normalizeParseResult = (
+  result: AIAssistantParseResult,
+): AIAssistantParseResult => ({
+  ...result,
+  parsed: normalizeParsedPayload(result.parsed),
+});
+
+const normalizeTaskCandidateText = (value?: string): string =>
+  (value ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLocaleLowerCase();
+
+const createTaskCandidateFingerprint = (
+  candidate: AIAssistantParsePayload['tasks'][number],
+): string => [
+  normalizeTaskCandidateText(candidate.title),
+  normalizeTaskCandidateText(candidate.planDate),
+  candidate.scene ?? '',
+  candidate.isDailyPlan ? 'daily' : 'normal',
+].join('|');
+
+const filterConfirmedTaskCandidates = (
+  payload: AIAssistantParsePayload,
+  confirmedTaskFingerprints: ReadonlySet<string>,
+): AIAssistantParsePayload => {
+  if (confirmedTaskFingerprints.size === 0 || payload.tasks.length === 0) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    tasks: payload.tasks.filter(
+      (candidate) => !confirmedTaskFingerprints.has(createTaskCandidateFingerprint(candidate)),
+    ),
   };
 };
 
@@ -318,6 +400,10 @@ const buildStructuredClarificationFollowUp = (
   return sections.join('\n\n');
 };
 
+const cloneEntryContext = (
+  value?: AIAssistantEntryContext | null,
+): AIAssistantEntryContext | null => (value ? { ...value } : null);
+
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onOpenSettings,
   onReturnToSource,
@@ -327,6 +413,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [availableTasks, setAvailableTasks] = useState<Task[]>([]);
+  const [availableHabits, setAvailableHabits] = useState<Habit[]>([]);
   const [input, setInput] = useState('');
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
@@ -347,8 +434,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [workingEntryContext, setWorkingEntryContext] = useState<AIAssistantEntryContext | null>(
+    () => cloneEntryContext(entryContext),
+  );
   const [recoverableDraft, setRecoverableDraft] = useState<AIAssistantLocalDraftSnapshot | null>(
-    () => readLocalAIAssistantDraft(),
+    () => readLocalAIAssistantDraft(entryContext),
   );
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [memoryEdits, setMemoryEdits] = useState<Record<string, {
@@ -362,20 +452,22 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [isRecalling, setIsRecalling] = useState(false);
   const parseInFlightRef = useRef(false);
   const coachInFlightRef = useRef(false);
-  const actionInFlightRef = useRef(false);
   const nextUiIdRef = useRef(0);
   const appliedEntryRequestIdRef = useRef<string | null>(null);
+  const draftScopeKeyRef = useRef(getLocalAIAssistantDraftScopeKey(entryContext));
+  const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
 
     const loadState = async () => {
       try {
-        const [nextSettings, nextSecretStatus, nextTasks, nextMemoryCards] = await Promise.all([
+        const [nextSettings, nextSecretStatus, nextTasks, nextMemoryCards, nextSnapshot] = await Promise.all([
           readSettingsSnapshot(),
           aiSecretStore.readStatus(),
           taskRepository.readAll(),
           aiMemoryRepository.readAll(),
+          getDB(),
         ]);
 
         if (cancelled) {
@@ -384,11 +476,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
         setSettings(nextSettings);
         setSecretStatus(nextSecretStatus);
-        setAvailableTasks(
-          nextTasks
-            .filter((task) => !task.deletedAt)
-            .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
-        );
+        applyAvailableTasks(nextTasks);
+        applyAvailableHabits(nextSnapshot.habits ?? []);
         setMemoryCards(sortMemoryCards(nextMemoryCards));
         setStatusError(null);
       } catch (error) {
@@ -434,6 +523,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (
         detail?.key === 'settings'
         || detail?.key === 'tasks'
+        || detail?.key === 'habits'
         || detail?.key === 'aiMemoryCards'
       ) {
         void loadState();
@@ -498,22 +588,30 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     && normalizedModel,
   );
   const parseGateHint = !configured
-    ? '需要先在设置里补齐 provider、Base URL、模型和本机 API Key。'
+    ? '先配置 provider、Base URL、模型和 API Key。'
     : !lastValidation
-      ? '需要先在设置里完成连接测试，当前配置通过验证后才会开放解析。'
+      ? '先完成连接测试。'
       : !validationMatchesCurrentConfig
-        ? '你已经改过 provider、Base URL、模型或本机 API Key，需要重新测试连接。'
+        ? '配置已变更，请重新测试连接。'
         : !lastValidation.ok
-          ? '最近一次连接测试失败，修正配置后重新测试连接，解析才会重新开放。'
+          ? '最近一次连接测试失败，请修正后重试。'
           : null;
   const parseReady = parseGateHint === null;
   const interactionBusy = isParsing || isCoaching || pendingActionKey !== null;
   const allowWellnessWrites = aiSettings?.allowWellnessWrites ?? true;
-  const sourcePage = entryContext?.currentPage ?? 'ai-assistant';
-  const sourceLabel = entryContext?.sourceLabel;
-  const sourceIntent = entryContext?.description;
-  const contextSummary = entryContext?.contextSummary;
-  const sourceUi = getAIAssistantEntrySourceUi(entryContext?.source ?? 'ai-assistant');
+  const activeEntryContext = workingEntryContext ?? entryContext;
+  const sourcePage = activeEntryContext?.currentPage ?? 'ai-assistant';
+  const sourceLabel = activeEntryContext?.sourceLabel;
+  const sourceIntent = activeEntryContext?.description;
+  const contextSummary = activeEntryContext?.contextSummary;
+  const sourceUi = getAIAssistantEntrySourceUi(activeEntryContext?.source ?? 'ai-assistant');
+  const activeDraftScopeKey = getLocalAIAssistantDraftScopeKey(activeEntryContext);
+  const incomingEntryDraftScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
+  const effectiveActiveDate = resolveWellnessActiveDate(
+    activeEntryContext?.activeDate,
+    formatDate(new Date()),
+  );
+  const effectiveWeekRange = getWeekRange(createDateFromDateString(effectiveActiveDate));
   const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
   const activeMemoryCards = visibleMemoryCards.filter((card) => card.status === 'active');
   const pendingMemoryCards = visibleMemoryCards.filter((card) => card.status === 'pending');
@@ -549,7 +647,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         return current;
       }
 
-      return updater(current);
+      return normalizeParseResult(updater(current));
     });
   };
 
@@ -570,14 +668,36 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const createUiId = (prefix: string): string => `${prefix}:${nextUiIdRef.current++}`;
 
   const createCandidateUiMeta = (payload: AIAssistantParsePayload): CandidateUiMeta => ({
-    taskIds: payload.tasks.map(() => createUiId('task')),
+    taskIds: (payload.tasks ?? []).map(() => createUiId('task')),
     taskUpdateIds: (payload.taskUpdates ?? []).map(() => createUiId('task-update')),
-    dietIds: payload.dietCandidates.map(() => createUiId('diet')),
+    focusIds: (payload.focusCandidates ?? []).map(() => createUiId('focus')),
+    dietIds: (payload.dietCandidates ?? []).map(() => createUiId('diet')),
+    habitRecordIds: (payload.habitRecordCandidates ?? []).map(() => createUiId('habit-record')),
+    habitIds: (payload.habitCandidates ?? []).map(() => createUiId('habit')),
     waterIntakeIds: payload.waterCandidate?.intakes.map(() => createUiId('water-intake')) ?? [],
   });
 
   const sortMemoryCards = (cards: AIMemoryCard[]): AIMemoryCard[] =>
     [...cards].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+
+  const applyAvailableTasks = (tasks: Task[] | undefined | null) => {
+    setAvailableTasks(
+      (tasks ?? [])
+        .filter((task) => !task.deletedAt)
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+    );
+  };
+
+  const applyAvailableHabits = (habits: Habit[] | undefined | null) => {
+    setAvailableHabits(
+      (habits ?? [])
+        .filter(isActiveHabit)
+        .sort((left, right) => (
+          (right.updatedAt ?? right.createdAt).localeCompare(left.updatedAt ?? left.createdAt)
+          || right.title.localeCompare(left.title, 'zh-CN')
+        )),
+    );
+  };
 
   const upsertMemoryCard = (nextCard: AIMemoryCard) => {
     setMemoryCards((current) => sortMemoryCards([
@@ -616,6 +736,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   useEffect(() => {
+    setRecoverableDraft(readLocalAIAssistantDraft(activeDraftScopeKey));
+  }, [activeDraftScopeKey]);
+
+  useEffect(() => {
     const snapshot: AIAssistantLocalDraftSnapshot = {
       savedAt: new Date().toISOString(),
       input,
@@ -623,33 +747,61 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       clarificationThread,
       clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
       parseResult,
+      recallQuery,
+      recallResult,
+      coachInput,
+      coachResult,
     };
 
+    const snapshotScopeKey = draftScopeKeyRef.current;
     if (recoverableDraft && isWorkingDraftEmpty(snapshot)) {
       return;
     }
 
     if (isWorkingDraftEmpty(snapshot)) {
-      clearLocalAIAssistantDraft();
+      clearLocalAIAssistantDraft(snapshotScopeKey);
       return;
     }
 
-    writeLocalAIAssistantDraft(snapshot);
+    writeLocalAIAssistantDraft(snapshot, snapshotScopeKey);
     if (recoverableDraft) {
       setRecoverableDraft(null);
     }
   }, [
+    coachInput,
+    coachResult,
     clarificationSelections,
     clarificationThread,
+    entryContext,
     followUpInput,
     input,
     parseResult,
+    recallQuery,
+    recallResult,
     recoverableDraft,
   ]);
 
   useEffect(() => {
     if (!entryContext) {
+      if (!isWorkingDraftEmpty({
+        input,
+        followUpInput,
+        clarificationThread,
+        clarificationSelections,
+        parseResult,
+        recallQuery,
+        recallResult,
+        coachInput,
+        coachResult,
+      })) {
+        return;
+      }
+
       appliedEntryRequestIdRef.current = null;
+      draftScopeKeyRef.current = getLocalAIAssistantDraftScopeKey(null);
+      if (workingEntryContext) {
+        setWorkingEntryContext(null);
+      }
       return;
     }
 
@@ -667,11 +819,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       clarificationThread,
       clarificationSelections,
       parseResult,
+      recallQuery,
+      recallResult,
+      coachInput,
+      coachResult,
     })) {
       return;
     }
 
     appliedEntryRequestIdRef.current = entryContext.requestId;
+    setWorkingEntryContext(cloneEntryContext(entryContext));
+    draftScopeKeyRef.current = incomingEntryDraftScopeKey;
+    confirmedTaskFingerprintsRef.current.clear();
     const nextSuggestedInput = entryContext.suggestedInput ?? '';
 
     setInput('');
@@ -702,26 +861,32 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   }, [
     clarificationThread,
     clarificationSelections,
+    coachInput,
+    coachResult,
     entryContext,
     followUpInput,
+    incomingEntryDraftScopeKey,
     input,
     parseResult,
+    recallQuery,
+    recallResult,
     recoverableDraft,
+    workingEntryContext,
   ]);
 
   const beginConfirmAction = (actionKey: string): boolean => {
-    if (parseInFlightRef.current || actionInFlightRef.current) {
+    if (parseInFlightRef.current || pendingActionKey !== null) {
       return false;
     }
 
-    actionInFlightRef.current = true;
-    setPendingActionKey(actionKey);
+    queueMicrotask(() => {
+      setPendingActionKey((current) => current ?? actionKey);
+    });
     setWriteFeedback(null);
     return true;
   };
 
   const finishConfirmAction = () => {
-    actionInFlightRef.current = false;
     setPendingActionKey(null);
   };
 
@@ -730,19 +895,31 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
+    confirmedTaskFingerprintsRef.current.clear();
+    const normalizedParseResult = recoverableDraft.parseResult
+      ? normalizeParseResult(recoverableDraft.parseResult)
+      : null;
+
+    draftScopeKeyRef.current = activeDraftScopeKey;
     setInput(recoverableDraft.input);
-    setParseResult(recoverableDraft.parseResult);
+    setParseResult(normalizedParseResult);
     setClarificationThread(recoverableDraft.clarificationThread);
     setClarificationSelections(
       filterClarificationSelections(
-        recoverableDraft.parseResult,
+        normalizedParseResult,
         recoverableDraft.clarificationSelections,
       ),
     );
     setFollowUpInput(recoverableDraft.followUpInput);
+    setRecallQuery(recoverableDraft.recallQuery ?? '');
+    setRecallResult(recoverableDraft.recallResult ?? null);
+    setRecallError(null);
+    setCoachInput(recoverableDraft.coachInput ?? '');
+    setCoachResult(recoverableDraft.coachResult ?? null);
+    setCoachError(null);
     setCandidateUiMeta(
-      recoverableDraft.parseResult
-        ? createCandidateUiMeta(recoverableDraft.parseResult.parsed)
+      normalizedParseResult
+        ? createCandidateUiMeta(normalizedParseResult.parsed)
         : EMPTY_CANDIDATE_UI_META,
     );
     setWriteFeedback(null);
@@ -750,7 +927,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   const handleDiscardDraft = () => {
-    clearLocalAIAssistantDraft();
+    clearLocalAIAssistantDraft(activeDraftScopeKey);
+    confirmedTaskFingerprintsRef.current.clear();
     setRecoverableDraft(null);
   };
 
@@ -758,7 +936,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     submittedInput: string,
     nextClarificationThread: ClarificationThreadState,
   ) => {
-    if (parseInFlightRef.current || actionInFlightRef.current) {
+    if (parseInFlightRef.current || pendingActionKey !== null) {
       return;
     }
 
@@ -775,8 +953,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const now = new Date();
-    const activeDate = resolveWellnessActiveDate(entryContext?.activeDate, formatDate(now));
-    const weekRange = getWeekRange(createDateFromDateString(activeDate));
 
     parseInFlightRef.current = true;
     setIsParsing(true);
@@ -784,7 +960,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setClarificationThread(nextClarificationThread);
     try {
       const recentWellnessDigest = sourcePage === 'diet-record'
-        ? buildRecentWellnessDigest(await getDB(), activeDate, formatDate(now))
+        ? buildRecentWellnessDigest(await getDB(), effectiveActiveDate, formatDate(now))
         : undefined;
       const result = await aiClientService.parseInput({
         providerPreset: providerPresetId,
@@ -793,11 +969,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         enableStreaming: streamingEnabled && streamingAvailable,
         input: submittedInput,
         context: {
-          currentDate: activeDate,
+          currentDate: effectiveActiveDate,
           timezone,
-          weekStartDate: weekRange.start,
-          weekEndDate: weekRange.end,
-          activeDate,
+          weekStartDate: effectiveWeekRange.start,
+          weekEndDate: effectiveWeekRange.end,
+          activeDate: effectiveActiveDate,
           dailyWaterGoal: settings.diet.dailyWaterGoal,
           currentPage: sourcePage,
           sourceLabel,
@@ -806,11 +982,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           recentWellnessDigest,
         },
       });
+      const normalizedResult = normalizeParseResult(result);
+      const filteredResult = {
+        ...normalizedResult,
+        parsed: filterConfirmedTaskCandidates(
+          normalizedResult.parsed,
+          confirmedTaskFingerprintsRef.current,
+        ),
+      };
 
       startTransition(() => {
-        setParseResult(result);
+        setParseResult(filteredResult);
         setClarificationSelections({});
-        setCandidateUiMeta(createCandidateUiMeta(result.parsed));
+        setCandidateUiMeta(createCandidateUiMeta(filteredResult.parsed));
         setFollowUpInput('');
       });
     } catch (error) {
@@ -850,6 +1034,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const handleParse = async () => {
     const trimmedInput = input.trim();
+    confirmedTaskFingerprintsRef.current.clear();
     await runParse(trimmedInput, {
       baseInput: trimmedInput,
       followUps: [],
@@ -925,9 +1110,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     try {
-      await confirmTaskCandidate(candidate, {
-        defaultPlanDate: formatDate(addDays(new Date(), 1)),
+      const result = await confirmTaskCandidate(candidate, {
+        defaultPlanDate: effectiveActiveDate,
       });
+      confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
+      applyAvailableTasks(result.tasks);
       updateParsedPayload((current) => ({
         ...current,
         tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
@@ -963,9 +1150,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     try {
-      await confirmTaskUpdateCandidate(candidate, {
+      const result = await confirmTaskUpdateCandidate(candidate, {
         taskId,
       });
+      applyAvailableTasks(result.tasks);
       updateParsedPayload((current) => ({
         ...current,
         taskUpdates: (current.taskUpdates ?? []).filter((_, candidateIndex) => candidateIndex !== index),
@@ -1001,7 +1189,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     try {
       await appendDailySummaryDraft({
-        date: formatDate(new Date()),
+        date: effectiveActiveDate,
         appendText,
       });
       updateParsedPayload((current) => ({
@@ -1025,41 +1213,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
-  const handleConfirmTomorrowPlan = async () => {
-    const appendText = parseResult?.parsed.tomorrowPlanDraft?.appendText?.trim();
-    if (!appendText) {
-      return;
-    }
-
-    if (!beginConfirmAction('tomorrow-plan')) {
-      return;
-    }
-    try {
-      await appendTomorrowPlanDraft({
-        date: formatDate(new Date()),
-        appendText,
-      });
-      updateParsedPayload((current) => ({
-        ...current,
-        tomorrowPlanDraft: null,
-      }));
-      setWriteFeedback({
-        type: 'success',
-        text: '明日计划草稿已写入每日总结页面。',
-      });
-    } catch (error) {
-      setWriteFeedback({
-        type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '明日计划写入失败',
-      });
-    } finally {
-      finishConfirmAction();
-    }
-  };
-
   const handleConfirmWeeklyReview = async () => {
     const draft = parseResult?.parsed.weeklyReviewDraft;
     const normalizedDraft = draft
@@ -1072,15 +1225,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    const weekRange = getWeekRange(new Date());
-
     if (!beginConfirmAction('weekly-review')) {
       return;
     }
     try {
       await confirmWeeklyReviewDraft({
-        startDate: weekRange.start,
-        endDate: weekRange.end,
+        startDate: effectiveWeekRange.start,
+        endDate: effectiveWeekRange.end,
         draft: normalizedDraft,
       });
       updateParsedPayload((current) => ({
@@ -1104,6 +1255,45 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
+  const handleConfirmFocus = async (index: number) => {
+    const candidate = parseResult?.parsed.focusCandidates[index];
+    if (!candidate) {
+      return;
+    }
+
+    if (!beginConfirmAction(`focus:${index}`)) {
+      return;
+    }
+    try {
+      const result = await confirmFocusCandidate(candidate, {
+        defaultDate: effectiveActiveDate,
+      });
+      applyAvailableTasks(result.tasks);
+      applyAvailableHabits(result.habits);
+      updateParsedPayload((current) => ({
+        ...current,
+        focusCandidates: current.focusCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '专注补记候选已写入专注记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '专注记录写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
   const handleConfirmSleep = async () => {
     if (!allowWellnessWrites) {
       return;
@@ -1119,7 +1309,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     try {
       await confirmSleepCandidate(candidate, {
-        defaultDate: formatDate(new Date()),
+        defaultDate: effectiveActiveDate,
       });
       updateParsedPayload((current) => ({
         ...current,
@@ -1142,6 +1332,83 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
+  const handleConfirmHabitRecord = async (index: number) => {
+    const candidate = parseResult?.parsed.habitRecordCandidates[index];
+    if (!candidate) {
+      return;
+    }
+
+    if (!beginConfirmAction(`habit-record:${index}`)) {
+      return;
+    }
+    try {
+      await confirmHabitRecordCandidate(candidate, {
+        defaultDate: effectiveActiveDate,
+      });
+      updateParsedPayload((current) => ({
+        ...current,
+        habitRecordCandidates: current.habitRecordCandidates.filter(
+          (_, itemIndex) => itemIndex !== index,
+        ),
+      }), (current) => ({
+        ...current,
+        habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: '习惯打卡候选已写入习惯记录。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '习惯打卡写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  const handleConfirmHabit = async (index: number) => {
+    const candidate = parseResult?.parsed.habitCandidates[index];
+    if (!candidate) {
+      return;
+    }
+
+    if (!beginConfirmAction(`habit:${index}`)) {
+      return;
+    }
+    try {
+      const result = await confirmHabitCandidate(candidate, {
+        defaultDate: effectiveActiveDate,
+      });
+      applyAvailableHabits(result.habits);
+      updateParsedPayload((current) => ({
+        ...current,
+        habitCandidates: current.habitCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: candidate.initialRecord ? '新习惯候选已创建并完成首条打卡。' : '新习惯候选已创建。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '习惯创建失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
   const handleConfirmDiet = async (index: number) => {
     if (!allowWellnessWrites) {
       return;
@@ -1157,7 +1424,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     try {
       await confirmDietCandidate(candidate, {
-        defaultDate: formatDate(new Date()),
+        defaultDate: effectiveActiveDate,
       });
       updateParsedPayload((current) => ({
         ...current,
@@ -1198,7 +1465,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     try {
       await confirmWaterCandidate(candidate, {
-        defaultDate: formatDate(new Date()),
+        defaultDate: effectiveActiveDate,
         defaultGoal: settings?.diet.dailyWaterGoal,
       });
       updateParsedPayload((current) => ({
@@ -1511,15 +1778,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setRecallError(null);
 
     try {
-      const activeDate = resolveWellnessActiveDate(
-        entryContext?.activeDate,
-        formatDate(new Date()),
-      );
       const snapshot = await getDB();
       const result = searchAIAssistantContextPack(
         buildAIAssistantContextPack(snapshot, {
-          source: entryContext?.source ?? 'ai-assistant',
-          activeDate,
+          source: activeEntryContext?.source ?? 'ai-assistant',
+          activeDate: effectiveActiveDate,
           memories: memoryCards,
         }),
         normalizedQuery,
@@ -1562,7 +1825,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (
       coachInFlightRef.current
       || parseInFlightRef.current
-      || actionInFlightRef.current
+      || pendingActionKey !== null
       || !settings
       || !configured
       || !parseReady
@@ -1574,8 +1837,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
-    const now = new Date();
-    const activeDate = resolveWellnessActiveDate(entryContext?.activeDate, formatDate(now));
     coachInFlightRef.current = true;
     setIsCoaching(true);
     setCoachError(null);
@@ -1584,8 +1845,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     try {
       const snapshot = await getDB();
       const contextPack = buildAIAssistantContextPack(snapshot, {
-        source: entryContext?.source ?? 'ai-assistant',
-        activeDate,
+        source: activeEntryContext?.source ?? 'ai-assistant',
+        activeDate: effectiveActiveDate,
         memories: memoryCards,
       });
       const result = await aiClientService.runCoach({
@@ -1595,7 +1856,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         enableStreaming: streamingEnabled && streamingAvailable,
         input: normalizedCoachInput,
         context: {
-          currentDate: activeDate,
+          currentDate: effectiveActiveDate,
           timezone,
           currentPage: sourcePage,
           sourceLabel,
@@ -1731,17 +1992,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }));
   };
 
-  const handleDismissTomorrowPlan = () => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      tomorrowPlanDraft: null,
-    }));
-  };
-
   const handleDismissWeeklyReview = () => {
     if (interactionBusy) {
       return;
@@ -1760,7 +2010,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     updateParsedPayload((current) => ({
       ...current,
-      sleepCandidate: null,
+        sleepCandidate: null,
+      }));
+  };
+
+  const handleDismissFocus = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      focusCandidates: current.focusCandidates.filter((_, itemIndex) => itemIndex !== index),
+    }), (current) => ({
+      ...current,
+      focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
     }));
   };
 
@@ -1786,6 +2050,34 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     updateParsedPayload((current) => ({
       ...current,
       waterCandidate: null,
+    }));
+  };
+
+  const handleDismissHabitRecord = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      habitRecordCandidates: current.habitRecordCandidates.filter((_, itemIndex) => itemIndex !== index),
+    }), (current) => ({
+      ...current,
+      habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  };
+
+  const handleDismissHabit = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      habitCandidates: current.habitCandidates.filter((_, itemIndex) => itemIndex !== index),
+    }), (current) => ({
+      ...current,
+      habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
     }));
   };
 
@@ -1818,13 +2110,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }));
   };
 
-  const handleTomorrowPlanChange = (appendText: string) => {
-    updateParsedPayload((current) => ({
-      ...current,
-      tomorrowPlanDraft: { appendText },
-    }));
-  };
-
   const handleWeeklyReviewChange = (
     patch: Partial<NonNullable<AIAssistantParsePayload['weeklyReviewDraft']>>,
   ) => {
@@ -1846,6 +2131,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...(current.sleepCandidate ?? {}),
         ...patch,
       },
+    }));
+  };
+
+  const handleFocusChange = (
+    index: number,
+    patch: Partial<AIAssistantParsePayload['focusCandidates'][number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      focusCandidates: current.focusCandidates.map((candidate, itemIndex) => (
+        itemIndex === index ? { ...candidate, ...patch } : candidate
+      )),
     }));
   };
 
@@ -1892,6 +2189,50 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         },
       };
     });
+  };
+
+  const handleHabitRecordChange = (
+    index: number,
+    patch: Partial<AIAssistantParsePayload['habitRecordCandidates'][number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      habitRecordCandidates: current.habitRecordCandidates.map((candidate, itemIndex) => (
+        itemIndex === index ? { ...candidate, ...patch } : candidate
+      )),
+    }));
+  };
+
+  const handleHabitChange = (
+    index: number,
+    patch: Partial<AIAssistantParsePayload['habitCandidates'][number]>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      habitCandidates: current.habitCandidates.map((candidate, itemIndex) => (
+        itemIndex === index ? { ...candidate, ...patch } : candidate
+      )),
+    }));
+  };
+
+  const handleHabitInitialRecordChange = (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantParsePayload['habitCandidates'][number]['initialRecord']>>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      habitCandidates: current.habitCandidates.map((candidate, itemIndex) => (
+        itemIndex === index
+          ? {
+            ...candidate,
+            initialRecord: {
+              ...(candidate.initialRecord ?? {}),
+              ...patch,
+            },
+          }
+          : candidate
+      )),
+    }));
   };
 
   const handleAddWaterIntake = () => {
@@ -1942,33 +2283,33 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           AI 助手
         </Title>
         <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          先把大白话拆成任务、总结、明日计划、周回顾和健康候选，再由你确认。
+          先整理成候选，再确认写入。
         </Paragraph>
       </div>
 
-      {entryContext ? (
+      {activeEntryContext ? (
         <Alert
           data-testid="ai-entry-context-banner"
           type="info"
           showIcon
-          title={`当前从「${entryContext.sourceLabel}」进入`}
+          title={`当前从「${activeEntryContext.sourceLabel}」进入`}
           description={(
             <Space orientation="vertical" size={8} style={{ width: '100%' }}>
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                {entryContext.description}
+                {activeEntryContext.description}
               </Paragraph>
-              {entryContext.contextSummary ? (
+              {activeEntryContext.contextSummary ? (
                 <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  {entryContext.contextSummary}
+                  {activeEntryContext.contextSummary}
                 </Paragraph>
               ) : null}
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                已按这个场景带入解析上下文。你可以直接补充、改写或清空输入后重新组织。
+                已带入当前场景，可直接改写输入。
               </Paragraph>
-              {entryContext ? (
+              {activeEntryContext ? (
                 <Space wrap>
                   {sourceUi.returnLabel ? (
-                    <Button onClick={() => onReturnToSource?.(entryContext.currentPage)}>
+                    <Button onClick={() => onReturnToSource?.(activeEntryContext)}>
                       {sourceUi.returnLabel}
                     </Button>
                   ) : null}
@@ -2021,7 +2362,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           description={(
             <Space orientation="vertical" size={8} style={{ width: '100%' }}>
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                上次草稿保存在本机。你可以恢复后继续编辑和确认写入，也可以直接丢弃，重新开始这一轮整理。
+                可恢复继续编辑，也可直接丢弃。
               </Paragraph>
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
                 保存时间：{recoverableDraft.savedAt}
@@ -2061,11 +2402,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         <Col xs={24} lg={14}>
           <CandidateCards
             result={parseResult}
-            entrySource={entryContext?.source}
+            entrySource={activeEntryContext?.source}
             availableTasks={availableTasks}
+            availableHabits={availableHabits}
             taskIds={candidateUiMeta.taskIds}
             taskUpdateIds={candidateUiMeta.taskUpdateIds}
+            focusIds={candidateUiMeta.focusIds}
             dietIds={candidateUiMeta.dietIds}
+            habitRecordIds={candidateUiMeta.habitRecordIds}
+            habitIds={candidateUiMeta.habitIds}
             waterIntakeIds={candidateUiMeta.waterIntakeIds}
             busy={interactionBusy}
             parsing={isParsing}
@@ -2086,21 +2431,28 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onConfirmDailySummary={handleConfirmDailySummary}
             onDailySummaryChange={handleDailySummaryChange}
             onDismissDailySummary={handleDismissDailySummary}
-            onConfirmTomorrowPlan={handleConfirmTomorrowPlan}
-            onTomorrowPlanChange={handleTomorrowPlanChange}
-            onDismissTomorrowPlan={handleDismissTomorrowPlan}
             onConfirmWeeklyReview={handleConfirmWeeklyReview}
             onWeeklyReviewChange={handleWeeklyReviewChange}
             onDismissWeeklyReview={handleDismissWeeklyReview}
             onSaveMemoryDraftAsPending={handleSaveMemoryDraftAsPending}
             onConfirmMemoryDraft={handleConfirmMemoryDraft}
             onDismissMemoryDraft={handleDismissMemoryDraft}
+            onConfirmFocus={handleConfirmFocus}
+            onFocusChange={handleFocusChange}
+            onDismissFocus={handleDismissFocus}
             onConfirmSleep={handleConfirmSleep}
             onSleepChange={handleSleepChange}
             onDismissSleep={handleDismissSleep}
             onConfirmDiet={handleConfirmDiet}
             onDietChange={handleDietChange}
             onDismissDiet={handleDismissDiet}
+            onConfirmHabitRecord={handleConfirmHabitRecord}
+            onHabitRecordChange={handleHabitRecordChange}
+            onDismissHabitRecord={handleDismissHabitRecord}
+            onConfirmHabit={handleConfirmHabit}
+            onHabitChange={handleHabitChange}
+            onHabitInitialRecordChange={handleHabitInitialRecordChange}
+            onDismissHabit={handleDismissHabit}
             onConfirmWater={handleConfirmWater}
             onWaterChange={handleWaterChange}
             onWaterIntakeChange={handleWaterIntakeChange}
@@ -2125,7 +2477,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           >
             <Space orientation="vertical" size={16} style={{ width: '100%' }}>
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                围绕课程、学习任务、周回顾和已确认记忆，生成更贴近当前现实的学习推进建议。
+                结合课程、任务、周回顾和已确认记忆生成建议。
               </Paragraph>
               {settings && secretStatus ? (
                 <>
@@ -2158,7 +2510,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 </>
               ) : (
                 <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  正在读取当前设备的 AI 配置，学业陪跑输入区会在状态就绪后出现。
+                  正在读取 AI 配置，稍后即可输入。
                 </Paragraph>
               )}
 
@@ -2248,7 +2600,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             <Space orientation="vertical" size={16} style={{ width: '100%' }}>
               {visibleMemoryCards.length === 0 ? (
                 <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  这里会沉淀你确认过或待确认的长期记忆，方便后续回看和陪跑。
+                  这里会显示已确认和待确认的长期记忆。
                 </Paragraph>
               ) : null}
 
@@ -2257,7 +2609,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   type="warning"
                   showIcon
                   title={PENDING_MEMORY_HINT}
-                  description="待确认内容只用于追问和提醒；只有明确确认后，才会进入正式回看和建议。"
+                  description="待确认内容只参与提醒，确认后才进入正式回看。"
                 />
               ) : null}
 
@@ -2450,7 +2802,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <Card title="回看">
             <Space orientation="vertical" size={16} style={{ width: '100%' }}>
               <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                先基于已确认记忆和近期历史记录做本地回看，回答会区分记忆与历史来源。
+                基于已确认记忆和近期记录做本地回看。
               </Paragraph>
               <Space.Compact style={{ width: '100%' }}>
                 <Input

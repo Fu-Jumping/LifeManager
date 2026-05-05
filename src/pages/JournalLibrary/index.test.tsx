@@ -380,7 +380,6 @@ describe('JournalLibraryPage', () => {
       journal: {
         date: '2026-03-18',
         lifeLog: '# Today\n\nTemplate body',
-        tomorrowPlan: '',
         showInLibrary: true,
       },
     });
@@ -432,7 +431,6 @@ describe('JournalLibraryPage', () => {
       journal: {
         date: '2026-03-18',
         lifeLog: '',
-        tomorrowPlan: '',
         showInLibrary: true,
       },
     });

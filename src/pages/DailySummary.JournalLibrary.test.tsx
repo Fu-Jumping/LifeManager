@@ -74,7 +74,6 @@ const buildDB = (overrides: Record<string, unknown> = {}) => ({
     '2026-03-18': {
       date: '2026-03-18',
       lifeLog: '已有内容',
-      tomorrowPlan: '保留明日计划',
     },
   },
   dailyStats: [],
@@ -131,7 +130,6 @@ describe('DailySummary journal library integration', () => {
       journal: {
         date: '2026-03-18',
         lifeLog: '已有内容',
-        tomorrowPlan: '保留明日计划',
       },
       journals: buildDB().journals,
       filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
@@ -233,28 +231,6 @@ describe('DailySummary journal library integration', () => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
         date: '2026-03-18',
         lifeLog: '新的今日记录',
-        tomorrowPlan: '保留明日计划',
-      });
-    });
-
-    expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
-  });
-
-  it('persists tomorrowPlan text through journalLibraryAPI.upsertEntry', async () => {
-    render(
-      <AntdApp>
-        <DailySummary />
-      </AntdApp>,
-    );
-
-    const tomorrowPlanInput = await screen.findByTestId('daily-summary-tomorrow-plan-input');
-    fireEvent.change(tomorrowPlanInput, { target: { value: '- [ ] 跑步\n自由想法' } });
-
-    await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
-        date: '2026-03-18',
-        lifeLog: '已有内容',
-        tomorrowPlan: '- [ ] 跑步\n自由想法',
       });
     });
 
@@ -277,7 +253,6 @@ describe('DailySummary journal library integration', () => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
         date: '2026-03-18',
         lifeLog: '模板内容',
-        tomorrowPlan: '',
       });
     });
 
@@ -303,7 +278,6 @@ describe('DailySummary journal library integration', () => {
               '2026-03-18': {
                 date: '2026-03-18',
                 lifeLog: '来自日记库的新内容',
-                tomorrowPlan: '保留明日计划',
               },
             },
           },
@@ -386,6 +360,10 @@ describe('DailySummary journal library integration', () => {
     expect(firstRequest).toEqual(expect.objectContaining({
       source: 'daily-summary',
       currentPage: 'daily-summary',
+      activeDate: '2026-03-18',
+      sourceState: {
+        activeDate: '2026-03-18',
+      },
     }));
     expect(firstRequest.suggestedInput).toContain('待确认记忆');
     expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');

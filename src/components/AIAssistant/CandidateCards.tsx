@@ -17,6 +17,9 @@ import type {
   AIAssistantClarificationQuestion,
   AIAssistantDietCandidate,
   AIAssistantEntrySource,
+  AIAssistantFocusCandidate,
+  AIAssistantHabitCandidate,
+  AIAssistantHabitRecordCandidate,
   AIMemoryDraft,
   AIMemoryKind,
   AIMemoryRiskLevel,
@@ -28,8 +31,13 @@ import type {
   AIAssistantWaterIntakeCandidate,
   AIAssistantWeeklyReviewDraft,
 } from '../../types/ai';
-import type { Task } from '../../types';
+import type { Habit, Task } from '../../types';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
+import {
+  rankFocusHabitTargets,
+  rankFocusTaskTargets,
+  rankHabitRecordTargets,
+} from './candidateTargetSuggestions';
 
 const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
@@ -38,9 +46,13 @@ interface CandidateCardsProps {
   result: AIAssistantParseResult | null;
   entrySource?: AIAssistantEntrySource;
   availableTasks?: Task[];
+  availableHabits?: Habit[];
   taskIds?: string[];
   taskUpdateIds?: string[];
+  focusIds?: string[];
   dietIds?: string[];
+  habitRecordIds?: string[];
+  habitIds?: string[];
   waterIntakeIds?: string[];
   busy?: boolean;
   parsing?: boolean;
@@ -61,21 +73,34 @@ interface CandidateCardsProps {
   onConfirmDailySummary?: () => void;
   onDailySummaryChange?: (value: string) => void;
   onDismissDailySummary?: () => void;
-  onConfirmTomorrowPlan?: () => void;
-  onTomorrowPlanChange?: (value: string) => void;
-  onDismissTomorrowPlan?: () => void;
   onConfirmWeeklyReview?: () => void;
   onWeeklyReviewChange?: (patch: Partial<AIAssistantWeeklyReviewDraft>) => void;
   onDismissWeeklyReview?: () => void;
   onSaveMemoryDraftAsPending?: (index: number) => void;
   onConfirmMemoryDraft?: (index: number) => void;
   onDismissMemoryDraft?: (index: number) => void;
+  onConfirmFocus?: (index: number) => void;
+  onFocusChange?: (index: number, patch: Partial<AIAssistantFocusCandidate>) => void;
+  onDismissFocus?: (index: number) => void;
   onConfirmSleep?: () => void;
   onSleepChange?: (patch: Partial<AIAssistantSleepCandidate>) => void;
   onDismissSleep?: () => void;
   onConfirmDiet?: (index: number) => void;
   onDietChange?: (index: number, patch: Partial<AIAssistantDietCandidate>) => void;
   onDismissDiet?: (index: number) => void;
+  onConfirmHabitRecord?: (index: number) => void;
+  onHabitRecordChange?: (
+    index: number,
+    patch: Partial<AIAssistantHabitRecordCandidate>,
+  ) => void;
+  onDismissHabitRecord?: (index: number) => void;
+  onConfirmHabit?: (index: number) => void;
+  onHabitChange?: (index: number, patch: Partial<AIAssistantHabitCandidate>) => void;
+  onHabitInitialRecordChange?: (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantHabitCandidate['initialRecord']>>,
+  ) => void;
+  onDismissHabit?: (index: number) => void;
   onConfirmWater?: () => void;
   onWaterChange?: (patch: Partial<AIAssistantWaterCandidate>) => void;
   onWaterIntakeChange?: (
@@ -108,6 +133,35 @@ const MEAL_TYPE_OPTIONS: Array<{
   { label: '午餐', value: 'lunch' },
   { label: '晚餐', value: 'dinner' },
   { label: '加餐', value: 'snack' },
+];
+
+const HABIT_TYPE_OPTIONS: Array<{
+  label: string;
+  value: NonNullable<AIAssistantHabitCandidate['type']>;
+}> = [
+  { label: '打钩', value: 'boolean' },
+  { label: '计数', value: 'count' },
+  { label: '计时', value: 'time' },
+];
+
+const HABIT_FREQUENCY_OPTIONS: Array<{
+  label: string;
+  value: NonNullable<AIAssistantHabitCandidate['frequency']>['type'];
+}> = [
+  { label: '每天', value: 'daily' },
+  { label: '每周', value: 'weekly' },
+  { label: '每月', value: 'monthly' },
+  { label: '自定义', value: 'custom' },
+];
+
+const HABIT_TIME_OF_DAY_OPTIONS: Array<{
+  label: string;
+  value: NonNullable<AIAssistantHabitCandidate['timeOfDay']>;
+}> = [
+  { label: '任意', value: 'any' },
+  { label: '早上', value: 'morning' },
+  { label: '下午', value: 'afternoon' },
+  { label: '晚上', value: 'evening' },
 ];
 
 const MEMORY_KIND_LABELS: Record<AIMemoryKind, string> = {
@@ -166,6 +220,26 @@ const hasExplicitTime = (value: string | undefined): boolean => {
   );
 };
 
+const parseMinuteOfDay = (value: string | undefined): number | null => {
+  if (!hasExplicitTime(value)) {
+    return null;
+  }
+
+  const normalizedValue = value?.trim();
+  if (!normalizedValue) {
+    return null;
+  }
+
+  const match = EXPLICIT_TIME_PATTERN.exec(normalizedValue);
+  if (!match) {
+    return null;
+  }
+
+  const hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  return hour * 60 + minute;
+};
+
 const hasWeeklyReviewContent = (
   draft: AIAssistantWeeklyReviewDraft | null,
 ): boolean => Boolean(draft && ((draft.contentAppend?.trim() ?? '') || (draft.nextWeekPlanAppend?.trim() ?? '')));
@@ -186,6 +260,115 @@ const hasTaskUpdateContent = (candidate: AIAssistantTaskUpdateCandidate): boolea
   || candidate.estimatedMinutes !== undefined
   || candidate.scene,
 );
+
+const hasPositiveFocusTimeRange = (candidate: AIAssistantFocusCandidate): boolean => {
+  const startMinute = parseMinuteOfDay(candidate.startTime);
+  const endMinute = parseMinuteOfDay(candidate.endTime);
+
+  if (startMinute === null || endMinute === null) {
+    return false;
+  }
+
+  return startMinute !== endMinute;
+};
+
+const hasFocusCandidateContent = (candidate: AIAssistantFocusCandidate): boolean => {
+  const hasDuration = typeof candidate.duration === 'number' && candidate.duration > 0;
+  const hasStartTime = hasExplicitTime(candidate.startTime);
+  const hasEndTime = hasExplicitTime(candidate.endTime);
+
+  if (hasStartTime || hasEndTime) {
+    return hasStartTime && hasEndTime && hasPositiveFocusTimeRange(candidate);
+  }
+
+  return hasDuration;
+};
+
+const hasHabitCandidateContent = (candidate: AIAssistantHabitCandidate): boolean => {
+  const customInterval = candidate.frequency.type === 'custom'
+    ? candidate.frequency.interval
+    : undefined;
+
+  return Boolean(
+    candidate.title.trim()
+    && Number.isFinite(candidate.goal)
+    && candidate.goal > 0
+    && candidate.unit.trim()
+    && (
+      candidate.frequency.type === 'daily'
+      || (
+        candidate.frequency.type === 'weekly'
+        && Array.isArray(candidate.frequency.days)
+        && candidate.frequency.days.length > 0
+      )
+      || (
+        candidate.frequency.type === 'monthly'
+        && Array.isArray(candidate.frequency.days)
+        && candidate.frequency.days.length > 0
+      )
+      || (
+        candidate.frequency.type === 'custom'
+        && typeof customInterval === 'number'
+        && Number.isInteger(customInterval)
+        && customInterval > 0
+      )
+    )
+    && (
+      !candidate.initialRecord
+      || (
+        typeof candidate.initialRecord.value === 'number'
+        && Number.isFinite(candidate.initialRecord.value)
+        && candidate.initialRecord.value >= 0
+      )
+    ),
+  );
+};
+
+const parseNumericList = (
+  value: string,
+  options: {
+    min: number;
+    max: number;
+  },
+): number[] | undefined => {
+  const numbers = value
+    .split(/[\s,，]+/u)
+    .map((item) => Number.parseInt(item, 10))
+    .filter((item) => Number.isInteger(item) && item >= options.min && item <= options.max);
+
+  return numbers.length > 0
+    ? Array.from(new Set(numbers))
+    : undefined;
+};
+
+const formatHabitFrequency = (candidate: AIAssistantHabitCandidate): string => {
+  const { frequency } = candidate;
+  switch (frequency.type) {
+    case 'daily':
+      return '每天';
+    case 'weekly':
+      return frequency.days && frequency.days.length > 0
+        ? `每周 ${frequency.days.join('、')}`
+        : '每周';
+    case 'monthly':
+      return frequency.days && frequency.days.length > 0
+        ? `每月 ${frequency.days.join('、')} 日`
+        : '每月';
+    case 'custom':
+      return frequency.interval ? `每隔 ${frequency.interval} 天` : '自定义频率';
+    default:
+      return frequency.type;
+  }
+};
+
+const formatTimeOfDayLabel = (value: AIAssistantHabitCandidate['timeOfDay']): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  const matched = HABIT_TIME_OF_DAY_OPTIONS.find((item) => item.value === value);
+  return matched?.label ?? value;
+};
 
 const formatMemorySourceRefs = (draft: AIMemoryDraft): string =>
   draft.sourceRefs
@@ -264,8 +447,10 @@ const DraftBlock: React.FC<{
 type CandidateSectionKey =
   | 'tasks'
   | 'taskUpdates'
+  | 'focus'
+  | 'habitRecord'
+  | 'habit'
   | 'dailySummary'
-  | 'tomorrowPlan'
   | 'weeklyReview'
   | 'memoryDrafts'
   | 'sleep'
@@ -276,8 +461,10 @@ type CandidateSectionKey =
 const DEFAULT_SECTION_ORDER: CandidateSectionKey[] = [
   'tasks',
   'taskUpdates',
+  'focus',
+  'habitRecord',
+  'habit',
   'dailySummary',
-  'tomorrowPlan',
   'weeklyReview',
   'memoryDrafts',
   'sleep',
@@ -290,9 +477,11 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
   'ai-assistant': DEFAULT_SECTION_ORDER,
   'daily-summary': [
     'dailySummary',
-    'tomorrowPlan',
     'tasks',
     'taskUpdates',
+    'focus',
+    'habitRecord',
+    'habit',
     'weeklyReview',
     'memoryDrafts',
     'sleep',
@@ -303,8 +492,10 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
   'task-manager': [
     'tasks',
     'taskUpdates',
+    'focus',
+    'habitRecord',
+    'habit',
     'dailySummary',
-    'tomorrowPlan',
     'weeklyReview',
     'memoryDrafts',
     'sleep',
@@ -316,7 +507,9 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'weeklyReview',
     'tasks',
     'taskUpdates',
-    'tomorrowPlan',
+    'focus',
+    'habitRecord',
+    'habit',
     'dailySummary',
     'memoryDrafts',
     'sleep',
@@ -329,7 +522,9 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'memoryDrafts',
     'tasks',
     'taskUpdates',
-    'tomorrowPlan',
+    'focus',
+    'habitRecord',
+    'habit',
     'dailySummary',
     'sleep',
     'diet',
@@ -340,11 +535,13 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'diet',
     'water',
     'sleep',
+    'focus',
+    'habitRecord',
+    'habit',
     'memoryDrafts',
     'tasks',
     'taskUpdates',
     'dailySummary',
-    'tomorrowPlan',
     'weeklyReview',
     'unclassified',
   ],
@@ -359,9 +556,13 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   result,
   entrySource = 'ai-assistant',
   availableTasks = [],
+  availableHabits = [],
   taskIds = [],
   taskUpdateIds = [],
+  focusIds = [],
   dietIds = [],
+  habitRecordIds = [],
+  habitIds = [],
   waterIntakeIds = [],
   busy = false,
   parsing = false,
@@ -382,21 +583,28 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   onConfirmDailySummary,
   onDailySummaryChange,
   onDismissDailySummary,
-  onConfirmTomorrowPlan,
-  onTomorrowPlanChange,
-  onDismissTomorrowPlan,
   onConfirmWeeklyReview,
   onWeeklyReviewChange,
   onDismissWeeklyReview,
   onSaveMemoryDraftAsPending,
   onConfirmMemoryDraft,
   onDismissMemoryDraft,
+  onConfirmFocus,
+  onFocusChange,
+  onDismissFocus,
   onConfirmSleep,
   onSleepChange,
   onDismissSleep,
   onConfirmDiet,
   onDietChange,
   onDismissDiet,
+  onConfirmHabitRecord,
+  onHabitRecordChange,
+  onDismissHabitRecord,
+  onConfirmHabit,
+  onHabitChange,
+  onHabitInitialRecordChange,
+  onDismissHabit,
   onConfirmWater,
   onWaterChange,
   onWaterIntakeChange,
@@ -415,7 +623,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       <Card title="候选结果" variant="borderless">
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="这里会按任务、总结、明日计划、周回顾和健康候选展示 AI 的拆分结果。"
+          description="这里会按任务、总结、周回顾和健康候选展示 AI 的拆分结果。"
         />
       </Card>
     );
@@ -435,14 +643,19 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const clarificationQuestions = parsed.clarificationQuestions ?? [];
   const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
   const isFollowUpSubmitDisabled = followUpSubmitDisabled ?? !followUpValue.trim();
+  const focusCandidates = parsed.focusCandidates ?? [];
+  const habitRecordCandidates = parsed.habitRecordCandidates ?? [];
+  const habitCandidates = parsed.habitCandidates ?? [];
 
   const hasContent = Boolean(
     parsed.clarifications.length
     || hasStructuredClarificationQuestions
     || parsed.tasks.length
     || (parsed.taskUpdates?.length ?? 0)
+    || focusCandidates.length
+    || habitRecordCandidates.length
+    || habitCandidates.length
     || parsed.dailySummaryDraft
-    || parsed.tomorrowPlanDraft
     || parsed.weeklyReviewDraft
     || (parsed.memoryDrafts?.length ?? 0)
     || parsed.sleepCandidate
@@ -705,7 +918,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           disabled={busy}
                           onChange={(event) => onTaskChange?.(index, { isDailyPlan: event.target.checked })}
                         >
-                          作为明日计划
+                          安排到明天
                         </Checkbox>
                       </Space>
                     ) : (
@@ -948,6 +1161,594 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
         </Card>
       )) : null}
 
+      {focusCandidates.length > 0 ? renderSection('focus', (
+        <Card title="专注补记候选" variant="borderless">
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {focusCandidates.map((candidate, index) => {
+              const candidateId = focusIds[index] ?? `focus:${index}`;
+              const editingKey = `focus:${candidateId}`;
+              const editing = isEditing(editingKey);
+              const selectedTask = availableTasks.find((task) => task.id === candidate.selectedTaskId);
+              const selectedHabit = availableHabits.find((habit) => habit.id === candidate.selectedHabitId);
+              const recommendedTasks = rankFocusTaskTargets(candidate, availableTasks)
+                .filter((item) => item.score > 0)
+                .slice(0, 3);
+              const recommendedHabits = rankFocusHabitTargets(candidate, availableHabits)
+                .filter((item) => item.score > 0)
+                .slice(0, 3);
+
+              return (
+                <div key={candidateId}>
+                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {editing ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Space wrap>
+                          <Input
+                            value={candidate.date ?? ''}
+                            onChange={(event) => onFocusChange?.(
+                              index,
+                              { date: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="日期 YYYY-MM-DD"
+                            disabled={busy}
+                            style={{ width: 180 }}
+                          />
+                          <Input
+                            value={candidate.startTime ?? ''}
+                            onChange={(event) => onFocusChange?.(
+                              index,
+                              { startTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="开始 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            value={candidate.endTime ?? ''}
+                            onChange={(event) => onFocusChange?.(
+                              index,
+                              { endTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="结束 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <InputNumber
+                            value={candidate.duration}
+                            onChange={(value) => onFocusChange?.(
+                              index,
+                              {
+                                duration: typeof value === 'number' && value > 0 ? value : undefined,
+                              },
+                            )}
+                            placeholder="分钟"
+                            disabled={busy}
+                            min={1}
+                            style={{ width: 120 }}
+                          />
+                        </Space>
+                        <Input
+                          value={candidate.tag ?? ''}
+                          onChange={(event) => onFocusChange?.(
+                            index,
+                            { tag: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="专注标签"
+                          disabled={busy}
+                        />
+                        <TextArea
+                          value={candidate.content ?? ''}
+                          onChange={(event) => onFocusChange?.(
+                            index,
+                            { content: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="内容说明（可选）"
+                          disabled={busy}
+                          rows={3}
+                        />
+                        <Input
+                          value={candidate.taskTargetHint ?? ''}
+                          onChange={(event) => onFocusChange?.(
+                            index,
+                            { taskTargetHint: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="任务线索（可选）"
+                          disabled={busy}
+                        />
+                        <Select
+                          value={candidate.selectedTaskId}
+                          onChange={(value) => onFocusChange?.(index, { selectedTaskId: value })}
+                          allowClear
+                          placeholder="关联已有任务（可选）"
+                          disabled={busy}
+                          options={availableTasks.map((task) => ({
+                            label: task.title,
+                            value: task.id,
+                          }))}
+                        />
+                        <Input
+                          value={candidate.habitTargetHint ?? ''}
+                          onChange={(event) => onFocusChange?.(
+                            index,
+                            { habitTargetHint: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="习惯线索（可选）"
+                          disabled={busy}
+                        />
+                        <Select
+                          value={candidate.selectedHabitId}
+                          onChange={(value) => onFocusChange?.(index, { selectedHabitId: value })}
+                          allowClear
+                          placeholder="关联已有习惯（可选）"
+                          disabled={busy}
+                          options={availableHabits.map((habit) => ({
+                            label: habit.title,
+                            value: habit.id,
+                          }))}
+                        />
+                        <Checkbox
+                          checked={candidate.isConcurrent ?? false}
+                          disabled={busy}
+                          onChange={(event) => onFocusChange?.(index, { isConcurrent: event.target.checked })}
+                        >
+                          允许与已有专注记录重叠
+                        </Checkbox>
+                      </Space>
+                    ) : (
+                      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                        <Space wrap>
+                          {candidate.date ? <Tag>{candidate.date}</Tag> : null}
+                          {candidate.startTime ? <Tag>{candidate.startTime}</Tag> : null}
+                          {candidate.endTime ? <Tag>{candidate.endTime}</Tag> : null}
+                          {candidate.duration ? <Tag>{candidate.duration} 分钟</Tag> : null}
+                          {candidate.tag ? <Tag color="blue">{candidate.tag}</Tag> : null}
+                          {candidate.isConcurrent ? <Tag color="orange">允许重叠</Tag> : null}
+                          {selectedTask ? <Tag color="gold">任务: {selectedTask.title}</Tag> : null}
+                          {selectedHabit ? <Tag color="green">习惯: {selectedHabit.title}</Tag> : null}
+                        </Space>
+                        {candidate.content ? (
+                          <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                            {candidate.content}
+                          </Paragraph>
+                        ) : null}
+                        {candidate.taskTargetHint ? (
+                          <Text type="secondary">任务线索: {candidate.taskTargetHint}</Text>
+                        ) : null}
+                        {candidate.habitTargetHint ? (
+                          <Text type="secondary">习惯线索: {candidate.habitTargetHint}</Text>
+                        ) : null}
+                      </Space>
+                    )}
+                    {recommendedTasks.length > 0 ? (
+                      <div>
+                        <Space wrap>
+                          <Text type="secondary">推荐任务:</Text>
+                          {recommendedTasks.map(({ task }) => (
+                            <Button
+                              key={task.id}
+                              size="small"
+                              onClick={() => onFocusChange?.(index, { selectedTaskId: task.id })}
+                              disabled={busy}
+                            >
+                              {task.title}
+                            </Button>
+                          ))}
+                        </Space>
+                      </div>
+                    ) : null}
+                    {recommendedHabits.length > 0 ? (
+                      <div>
+                        <Space wrap>
+                          <Text type="secondary">推荐习惯:</Text>
+                          {recommendedHabits.map(({ habit }) => (
+                            <Button
+                              key={habit.id}
+                              size="small"
+                              onClick={() => onFocusChange?.(index, { selectedHabitId: habit.id })}
+                              disabled={busy}
+                            >
+                              {habit.title}
+                            </Button>
+                          ))}
+                        </Space>
+                      </div>
+                    ) : null}
+                    {onConfirmFocus ? (
+                      <div>
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            onClick={() => onConfirmFocus(index)}
+                            disabled={busy || !hasFocusCandidateContent(candidate)}
+                            loading={pendingActionKey === `focus:${index}`}
+                          >
+                            补记专注
+                          </Button>
+                          {onDismissFocus ? (
+                            <Button onClick={() => onDismissFocus(index)} disabled={busy}>
+                              忽略专注补记
+                            </Button>
+                          ) : null}
+                          {onFocusChange ? (
+                            <Button onClick={() => toggleEditing(editingKey)} disabled={busy}>
+                              {editing ? '收起编辑' : '调整后再补记'}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </div>
+                    ) : null}
+                  </Space>
+                </div>
+              );
+            })}
+          </Space>
+        </Card>
+      )) : null}
+
+      {habitRecordCandidates.length > 0 ? renderSection('habitRecord', (
+        <Card title="习惯打卡候选" variant="borderless">
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {habitRecordCandidates.map((candidate, index) => {
+              const candidateId = habitRecordIds[index] ?? `habit-record:${index}`;
+              const editingKey = `habit-record:${candidateId}`;
+              const editing = isEditing(editingKey);
+              const selectedHabit = availableHabits.find((habit) => habit.id === candidate.selectedHabitId);
+              const recommendedHabits = rankHabitRecordTargets(candidate, availableHabits)
+                .filter((item) => item.score > 0)
+                .slice(0, 3);
+
+              return (
+                <div key={candidateId}>
+                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {editing ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Input
+                          value={candidate.habitTargetHint}
+                          onChange={(event) => onHabitRecordChange?.(
+                            index,
+                            { habitTargetHint: event.target.value },
+                          )}
+                          placeholder="习惯线索"
+                          disabled={busy}
+                        />
+                        <Select
+                          value={candidate.selectedHabitId}
+                          onChange={(value) => onHabitRecordChange?.(index, { selectedHabitId: value })}
+                          allowClear
+                          placeholder="选择已有习惯"
+                          disabled={busy}
+                          options={availableHabits.map((habit) => ({
+                            label: habit.title,
+                            value: habit.id,
+                          }))}
+                        />
+                        <Space wrap>
+                          <Input
+                            value={candidate.date ?? ''}
+                            onChange={(event) => onHabitRecordChange?.(
+                              index,
+                              { date: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="日期 YYYY-MM-DD"
+                            disabled={busy}
+                            style={{ width: 180 }}
+                          />
+                          <InputNumber
+                            value={candidate.value}
+                            onChange={(value) => onHabitRecordChange?.(
+                              index,
+                              {
+                                value: typeof value === 'number' && value >= 0 ? value : undefined,
+                              },
+                            )}
+                            placeholder="打卡值"
+                            disabled={busy}
+                            min={0}
+                            style={{ width: 140 }}
+                          />
+                        </Space>
+                        <TextArea
+                          value={candidate.note ?? ''}
+                          onChange={(event) => onHabitRecordChange?.(
+                            index,
+                            { note: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="备注（可选）"
+                          disabled={busy}
+                          rows={3}
+                        />
+                      </Space>
+                    ) : (
+                      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                        <Space wrap>
+                          <Tag color="blue">线索: {candidate.habitTargetHint}</Tag>
+                          {selectedHabit ? <Tag color="green">习惯: {selectedHabit.title}</Tag> : null}
+                          {candidate.date ? <Tag>{candidate.date}</Tag> : null}
+                          {candidate.value !== undefined ? <Tag>{candidate.value}</Tag> : null}
+                        </Space>
+                        {candidate.note ? (
+                          <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                            {candidate.note}
+                          </Paragraph>
+                        ) : null}
+                      </Space>
+                    )}
+                    {recommendedHabits.length > 0 ? (
+                      <div>
+                        <Space wrap>
+                          <Text type="secondary">推荐习惯:</Text>
+                          {recommendedHabits.map(({ habit }) => (
+                            <Button
+                              key={habit.id}
+                              size="small"
+                              onClick={() => onHabitRecordChange?.(index, { selectedHabitId: habit.id })}
+                              disabled={busy}
+                            >
+                              {habit.title}
+                            </Button>
+                          ))}
+                        </Space>
+                      </div>
+                    ) : null}
+                    {onConfirmHabitRecord ? (
+                      <div>
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            onClick={() => onConfirmHabitRecord(index)}
+                            disabled={
+                              busy
+                              || !candidate.selectedHabitId
+                              || typeof candidate.value !== 'number'
+                              || !Number.isFinite(candidate.value)
+                              || candidate.value < 0
+                            }
+                            loading={pendingActionKey === `habit-record:${index}`}
+                          >
+                            记录习惯打卡
+                          </Button>
+                          {onDismissHabitRecord ? (
+                            <Button onClick={() => onDismissHabitRecord(index)} disabled={busy}>
+                              忽略习惯打卡
+                            </Button>
+                          ) : null}
+                          {onHabitRecordChange ? (
+                            <Button onClick={() => toggleEditing(editingKey)} disabled={busy}>
+                              {editing ? '收起编辑' : '调整后再记录'}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </div>
+                    ) : null}
+                  </Space>
+                </div>
+              );
+            })}
+          </Space>
+        </Card>
+      )) : null}
+
+      {habitCandidates.length > 0 ? renderSection('habit', (
+        <Card title="新习惯候选" variant="borderless">
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {habitCandidates.map((candidate, index) => {
+              const candidateId = habitIds[index] ?? `habit:${index}`;
+              const editingKey = `habit:${candidateId}`;
+              const editing = isEditing(editingKey);
+              const frequencyDaysText = candidate.frequency.days?.join(', ') ?? '';
+
+              return (
+                <div key={candidateId}>
+                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {editing ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Input
+                          value={candidate.title}
+                          onChange={(event) => onHabitChange?.(index, { title: event.target.value })}
+                          placeholder="习惯标题"
+                          disabled={busy}
+                        />
+                        <Space wrap>
+                          <Select
+                            value={candidate.type}
+                            onChange={(value) => onHabitChange?.(index, { type: value })}
+                            disabled={busy}
+                            style={{ width: 140 }}
+                            options={HABIT_TYPE_OPTIONS}
+                          />
+                          <InputNumber
+                            value={candidate.goal}
+                            onChange={(value) => onHabitChange?.(
+                              index,
+                              {
+                                goal: typeof value === 'number' && value > 0 ? value : candidate.goal,
+                              },
+                            )}
+                            min={1}
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            value={candidate.unit}
+                            onChange={(event) => onHabitChange?.(index, { unit: event.target.value })}
+                            placeholder="单位"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                        </Space>
+                        <Space wrap>
+                          <Select
+                            value={candidate.frequency.type}
+                            onChange={(value) => onHabitChange?.(
+                              index,
+                              {
+                                frequency: {
+                                  type: value,
+                                  ...(value === 'weekly' || value === 'monthly'
+                                    ? { days: candidate.frequency.days }
+                                    : {}),
+                                  ...(value === 'custom'
+                                    ? { interval: candidate.frequency.interval }
+                                    : {}),
+                                },
+                              },
+                            )}
+                            disabled={busy}
+                            style={{ width: 160 }}
+                            options={HABIT_FREQUENCY_OPTIONS}
+                          />
+                          <Select
+                            value={candidate.timeOfDay}
+                            onChange={(value) => onHabitChange?.(index, { timeOfDay: value })}
+                            allowClear
+                            disabled={busy}
+                            placeholder="建议时段"
+                            style={{ width: 160 }}
+                            options={HABIT_TIME_OF_DAY_OPTIONS}
+                          />
+                        </Space>
+                        {(candidate.frequency.type === 'weekly' || candidate.frequency.type === 'monthly') ? (
+                          <Input
+                            value={frequencyDaysText}
+                            onChange={(event) => onHabitChange?.(
+                              index,
+                              {
+                                frequency: {
+                                  ...candidate.frequency,
+                                  days: parseNumericList(event.target.value, {
+                                    min: candidate.frequency.type === 'weekly' ? 0 : 1,
+                                    max: candidate.frequency.type === 'weekly' ? 6 : 31,
+                                  }),
+                                },
+                              },
+                            )}
+                            placeholder={candidate.frequency.type === 'weekly' ? '周几，如 1,3,5' : '每月几号，如 1,15,30'}
+                            disabled={busy}
+                          />
+                        ) : null}
+                        {candidate.frequency.type === 'custom' ? (
+                          <InputNumber
+                            value={candidate.frequency.interval}
+                            onChange={(value) => onHabitChange?.(
+                              index,
+                              {
+                                frequency: {
+                                  ...candidate.frequency,
+                                  interval: typeof value === 'number' && value > 0 ? value : undefined,
+                                },
+                              },
+                            )}
+                            placeholder="每隔几天"
+                            disabled={busy}
+                            min={1}
+                            style={{ width: 180 }}
+                          />
+                        ) : null}
+                        <Checkbox
+                          checked={candidate.initialRecord !== null && candidate.initialRecord !== undefined}
+                          disabled={busy}
+                          onChange={(event) => onHabitChange?.(
+                            index,
+                            {
+                              initialRecord: event.target.checked
+                                ? (candidate.initialRecord ?? {})
+                                : null,
+                            },
+                          )}
+                        >
+                          创建后顺带补一条首条打卡
+                        </Checkbox>
+                        {candidate.initialRecord ? (
+                          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                            <Space wrap>
+                              <Input
+                                value={candidate.initialRecord.date ?? ''}
+                                onChange={(event) => onHabitInitialRecordChange?.(
+                                  index,
+                                  { date: event.target.value.trim() ? event.target.value : undefined },
+                                )}
+                                placeholder="首条打卡日期 YYYY-MM-DD"
+                                disabled={busy}
+                                style={{ width: 220 }}
+                              />
+                              <InputNumber
+                                value={candidate.initialRecord.value}
+                                onChange={(value) => onHabitInitialRecordChange?.(
+                                  index,
+                                  {
+                                    value: typeof value === 'number' && value >= 0 ? value : undefined,
+                                  },
+                                )}
+                                placeholder="首条打卡值"
+                                disabled={busy}
+                                min={0}
+                                style={{ width: 160 }}
+                              />
+                            </Space>
+                            <TextArea
+                              value={candidate.initialRecord.note ?? ''}
+                              onChange={(event) => onHabitInitialRecordChange?.(
+                                index,
+                                { note: event.target.value.trim() ? event.target.value : undefined },
+                              )}
+                              placeholder="首条打卡备注（可选）"
+                              disabled={busy}
+                              rows={3}
+                            />
+                          </Space>
+                        ) : null}
+                      </Space>
+                    ) : (
+                      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                        <Space wrap>
+                          <Text strong>{candidate.title}</Text>
+                          <Tag>{candidate.type}</Tag>
+                          <Tag>{candidate.goal} {candidate.unit}</Tag>
+                          <Tag>{formatHabitFrequency(candidate)}</Tag>
+                          {candidate.timeOfDay ? <Tag>{formatTimeOfDayLabel(candidate.timeOfDay)}</Tag> : null}
+                          {candidate.initialRecord ? <Tag color="gold">含首条打卡</Tag> : null}
+                        </Space>
+                        {candidate.initialRecord ? (
+                          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                            首条打卡: {candidate.initialRecord.date ?? '使用当前日期'}
+                            {candidate.initialRecord.value !== undefined ? `，值 ${candidate.initialRecord.value}` : ''}
+                            {candidate.initialRecord.note ? `，备注 ${candidate.initialRecord.note}` : ''}
+                          </Paragraph>
+                        ) : null}
+                      </Space>
+                    )}
+                    {onConfirmHabit ? (
+                      <div>
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            onClick={() => onConfirmHabit(index)}
+                            disabled={busy || !hasHabitCandidateContent(candidate)}
+                            loading={pendingActionKey === `habit:${index}`}
+                          >
+                            {candidate.initialRecord ? '创建并打卡' : '创建习惯'}
+                          </Button>
+                          {onDismissHabit ? (
+                            <Button onClick={() => onDismissHabit(index)} disabled={busy}>
+                              忽略新习惯
+                            </Button>
+                          ) : null}
+                          {onHabitChange ? (
+                            <Button onClick={() => toggleEditing(editingKey)} disabled={busy}>
+                              {editing ? '收起编辑' : '调整后再创建'}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </div>
+                    ) : null}
+                  </Space>
+                </div>
+              );
+            })}
+          </Space>
+        </Card>
+      )) : null}
+
       {parsed.dailySummaryDraft?.appendText ? renderSection('dailySummary', (
         <DraftBlock
           title="今日总结草稿"
@@ -972,33 +1773,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
           editActionLabel={onDailySummaryChange ? (isEditing('daily-summary') ? '收起编辑' : '调整后再写入') : undefined}
           onEditAction={onDailySummaryChange ? () => toggleEditing('daily-summary') : undefined}
           confirmDisabled={!parsed.dailySummaryDraft.appendText.trim()}
-        />
-      )) : null}
-
-      {parsed.tomorrowPlanDraft?.appendText ? renderSection('tomorrowPlan', (
-        <DraftBlock
-          title="明日计划草稿"
-          text={parsed.tomorrowPlanDraft.appendText}
-          editor={(
-            <TextArea
-              data-testid="ai-tomorrow-plan-edit"
-              value={parsed.tomorrowPlanDraft.appendText}
-              onChange={(event) => onTomorrowPlanChange?.(event.target.value)}
-              disabled={busy}
-              rows={5}
-              placeholder="先调整草稿，再写入明日计划"
-            />
-          )}
-          editing={isEditing('tomorrow-plan')}
-          actionLabel="写入明日计划"
-          actionDisabled={busy}
-          actionLoading={pendingActionKey === 'tomorrow-plan'}
-          onConfirm={onConfirmTomorrowPlan}
-          secondaryActionLabel="忽略明日计划"
-          onSecondaryAction={onDismissTomorrowPlan}
-          editActionLabel={onTomorrowPlanChange ? (isEditing('tomorrow-plan') ? '收起编辑' : '调整后再写入') : undefined}
-          onEditAction={onTomorrowPlanChange ? () => toggleEditing('tomorrow-plan') : undefined}
-          confirmDisabled={!parsed.tomorrowPlanDraft.appendText.trim()}
         />
       )) : null}
 

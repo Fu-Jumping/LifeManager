@@ -57,7 +57,7 @@ vi.mock('../services/db', async (importOriginal) => {
         tasks: true,
         projectProgress: true,
         habits: true,
-        tomorrowPlan: true,
+        tomorrowTasks: true,
       },
     },
     sync: { serverBaseUrl: undefined },

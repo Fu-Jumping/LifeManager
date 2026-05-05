@@ -10,9 +10,93 @@ const createEventStreamResponse = (chunks: string[]) =>
     },
   });
 
-const STREAM_JSON = '{"clarifications":[],"tasks":[],"dailySummaryDraft":null,"tomorrowPlanDraft":null,"weeklyReviewDraft":null,"sleepCandidate":null,"dietCandidates":[],"waterCandidate":null,"unclassifiedText":"stream"}';
+const createJsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json',
+    },
+  });
+
+const STREAM_JSON = '{"clarifications":[],"clarificationQuestions":[],"tasks":[],"taskUpdates":[],"dailySummaryDraft":null,"weeklyReviewDraft":null,"sleepCandidate":null,"focusCandidates":[],"dietCandidates":[],"habitRecordCandidates":[],"habitCandidates":[],"waterCandidate":null,"memoryDrafts":[],"unclassifiedText":"stream"}';
 
 describe('openai-compatible provider streaming', () => {
+  it('lists models from the OpenAI-compatible models endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.openai.com/v1/models');
+      expect(init?.method).toBe('GET');
+      expect(init?.headers).toMatchObject({
+        Authorization: 'Bearer sk-openai',
+      });
+
+      return new Response(JSON.stringify({
+        data: [
+          { id: 'gpt-4.1-mini' },
+          { id: 'gpt-4.1' },
+        ],
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.listModels({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+    });
+
+    expect(result).toEqual([
+      { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+      { id: 'gpt-4.1', label: 'gpt-4.1' },
+    ]);
+  });
+
+  it('treats malformed models payloads as bad-response', async () => {
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => new Response('{', {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('bad-response');
+  });
+
+  it('treats models payloads without valid ids as bad-response', async () => {
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({
+        data: [{ foo: 'bar' }],
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+    })).rejects.toThrow('bad-response');
+  });
+
   it('parses a Responses API event stream when streaming is enabled', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -120,6 +204,352 @@ describe('openai-compatible provider streaming', () => {
     expect(result).toMatchObject({
       surface: 'chat-completions',
       message: '解析完成，但当前 endpoint 使用兼容回退链路',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('uses chat completions as the official primary surface for DeepSeek', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe('https://api.deepseek.com/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        expect(body).toMatchObject({
+          model: 'deepseek-chat',
+          messages: [{ role: 'user', content: 'ping' }],
+          max_tokens: 1,
+        });
+
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_validate',
+          choices: [],
+        });
+      }
+
+      expect(body).toMatchObject({
+        model: 'deepseek-chat',
+        messages: [
+          { role: 'system', content: 'system' },
+          { role: 'user', content: 'user' },
+        ],
+        response_format: {
+          type: 'json_object',
+        },
+      });
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_deepseek_parse',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const validateResult = await provider.validateConnection({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+    });
+
+    const parseResult = await provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(validateResult).toMatchObject({
+      surface: 'chat-completions',
+      message: '连接成功',
+    });
+    expect(parseResult).toMatchObject({
+      surface: 'chat-completions',
+      message: '解析完成',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('normalizes response-body timeout errors for DeepSeek chat completions', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe('https://api.deepseek.com/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_validate',
+          choices: [],
+        });
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          'content-type': 'application/json',
+        }),
+        text: async () => {
+          const error = new Error('The operation was aborted due to timeout');
+          error.name = 'TimeoutError';
+          throw error;
+        },
+      } as Response;
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.validateConnection({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+    });
+
+    await expect(provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    })).rejects.toThrow('timeout');
+  });
+
+  it('disables thinking mode for DeepSeek V4 parse requests', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe('https://api.deepseek.com/v1/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_deepseek_validate',
+          choices: [],
+        });
+      }
+
+      expect(body).toMatchObject({
+        model: 'deepseek-v4-pro',
+        response_format: {
+          type: 'json_object',
+        },
+        thinking: {
+          type: 'disabled',
+        },
+      });
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_deepseek_parse',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.validateConnection({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('disables thinking mode for Kimi parse requests', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe('https://api.moonshot.ai/v1/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_kimi_validate',
+          choices: [],
+        });
+      }
+
+      expect(body).toMatchObject({
+        model: 'kimi-k2-0905-preview',
+        response_format: {
+          type: 'json_object',
+        },
+        thinking: {
+          type: 'disabled',
+        },
+      });
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_kimi_parse',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.validateConnection({
+      providerPreset: 'moonshot-kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      model: 'kimi-k2-0905-preview',
+      apiKey: 'sk-kimi',
+      timeoutMs: 10_000,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'moonshot-kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      model: 'kimi-k2-0905-preview',
+      apiKey: 'sk-kimi',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('extracts JSON payloads from siliconflow chat completion wrappers', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe('https://api.siliconflow.com/v1/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      if (Array.isArray(body.messages) && body.messages.length === 1) {
+        return createJsonResponse(200, {
+          id: 'chatcmpl_siliconflow_validate',
+          choices: [],
+        });
+      }
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_siliconflow_parse',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: `这里是整理结果：\n\`\`\`json\n${STREAM_JSON}\n\`\`\``,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.validateConnection({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'Qwen/Qwen3-8B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'Qwen/Qwen3-8B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
       rawResult: {
         unclassifiedText: 'stream',
       },

@@ -267,7 +267,7 @@ describe('shared settings sync metadata', () => {
   it('keeps AI settings fully local and outside the user settings envelope', () => {
     const validation = createValidationResult({
       providerPreset: 'deepseek',
-      normalizedBaseUrl: 'https://api.deepseek.com/v1',
+      normalizedBaseUrl: 'https://api.deepseek.com',
       normalizedModel: 'deepseek-chat',
       testedAt: '2026-03-23T12:30:00.000Z',
     });
@@ -282,7 +282,7 @@ describe('shared settings sync metadata', () => {
       {
         ai: {
           providerPreset: 'deepseek',
-          baseUrl: ' https://api.deepseek.com/v1/ ',
+          baseUrl: ' https://api.deepseek.com/ ',
           model: 'deepseek-chat',
           enableStreaming: false,
           allowWellnessWrites: false,
@@ -297,7 +297,7 @@ describe('shared settings sync metadata', () => {
 
     expect(normalized.deviceSettings.ai).toEqual({
       providerPreset: 'deepseek',
-      baseUrl: 'https://api.deepseek.com/v1',
+      baseUrl: 'https://api.deepseek.com',
       model: 'deepseek-chat',
       enableStreaming: false,
       allowWellnessWrites: false,

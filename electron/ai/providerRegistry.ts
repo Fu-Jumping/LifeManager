@@ -1,4 +1,6 @@
 import type {
+  AIModelDiscoveryInput,
+  AIModelOption,
   AIConnectionValidationInput,
   AIProviderKind,
   AIValidationSurface,
@@ -10,6 +12,13 @@ export interface ProviderValidationRequest
   extends Omit<AIConnectionValidationInput, 'baseUrl' | 'model'> {
   baseUrl: string;
   model: string;
+  apiKey: string;
+  timeoutMs: number;
+}
+
+export interface ProviderListModelsRequest
+  extends Omit<AIModelDiscoveryInput, 'baseUrl'> {
+  baseUrl: string;
   apiKey: string;
   timeoutMs: number;
 }
@@ -51,6 +60,9 @@ export class ProviderValidationHttpError extends Error {
 
 export interface AIProviderAdapter {
   kind: AIProviderKind;
+  listModels: (
+    request: ProviderListModelsRequest,
+  ) => Promise<AIModelOption[]>;
   validateConnection: (
     request: ProviderValidationRequest,
   ) => Promise<ProviderValidationSuccess>;

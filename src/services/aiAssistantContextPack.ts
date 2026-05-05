@@ -692,17 +692,6 @@ export const buildAIAssistantContextPack = (
         });
       }
 
-      if (journal.tomorrowPlan?.trim()) {
-        evidence.push({
-          id: `journal:${journal.date}:tomorrowPlan`,
-          sourceType: 'journal',
-          sourceId: `${journal.date}:tomorrowPlan`,
-          title: `${journal.date} tomorrow plan`,
-          summary: journal.tomorrowPlan.trim(),
-          date: journal.date,
-          excerpt: journal.tomorrowPlan.trim().slice(0, 200),
-        });
-      }
     });
 
   snapshot.weeklyReviews

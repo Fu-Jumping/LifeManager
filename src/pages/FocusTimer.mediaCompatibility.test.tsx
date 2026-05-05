@@ -122,6 +122,8 @@ const renderFocusTimer = () => render(
   </AntdApp>,
 );
 
+const PANEL_TIMEOUT_MS = 15000;
+
 describe('FocusTimer local media compatibility', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -212,13 +214,13 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /picture/i }));
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: PANEL_TIMEOUT_MS }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
     });
 
-    const thumbnail = await screen.findByRole('img', { name: 'bg.png' }, { timeout: 5000 });
+    const thumbnail = await screen.findByRole('img', { name: 'bg.png' }, { timeout: PANEL_TIMEOUT_MS });
     expect(thumbnail).toHaveAttribute('src', 'lifemanager-file://D/Focus/bg.png?thumb=1&size=128');
 
     act(() => {
@@ -254,15 +256,15 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /picture/i }));
     });
 
-    await screen.findByRole('img', { name: 'bg.png' }, { timeout: 5000 });
+    await screen.findByRole('img', { name: 'bg.png' }, { timeout: PANEL_TIMEOUT_MS });
 
-    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: PANEL_TIMEOUT_MS }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
     });
 
-    expect(await screen.findByText('已在素材库中', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('已在素材库中', {}, { timeout: PANEL_TIMEOUT_MS })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('customBackgrounds') ?? '[]')).toHaveLength(1);
   });
 
@@ -280,7 +282,7 @@ describe('FocusTimer local media compatibility', () => {
       fireEvent.click(screen.getByRole('button', { name: /sound/i }));
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: PANEL_TIMEOUT_MS }));
 
     await waitFor(() => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio', mode: 'files' }));

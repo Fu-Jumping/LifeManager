@@ -77,7 +77,6 @@ describe('DailySummary focus session display', () => {
         '2026-03-20': {
           date: '2026-03-20',
           lifeLog: '',
-          tomorrowPlan: '',
         },
       },
       dailyStats: [],

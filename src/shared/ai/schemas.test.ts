@@ -85,9 +85,6 @@ describe('normalizeAIAssistantParsePayload', () => {
       dailySummaryDraft: {
         appendText: ' Wrapped sync and AI assistant today. ',
       },
-      tomorrowPlanDraft: {
-        appendText: ' ',
-      },
       weeklyReviewDraft: {
         contentAppend: ' This week moved faster than expected. ',
       },
@@ -246,7 +243,6 @@ describe('normalizeAIAssistantParsePayload', () => {
       dailySummaryDraft: {
         appendText: 'Wrapped sync and AI assistant today.',
       },
-      tomorrowPlanDraft: null,
       weeklyReviewDraft: {
         contentAppend: 'This week moved faster than expected.',
       },
@@ -337,7 +333,6 @@ describe('normalizeAIAssistantParsePayload', () => {
       tasks: [],
       taskUpdates: [],
       dailySummaryDraft: null,
-      tomorrowPlanDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
       focusCandidates: [],
@@ -357,7 +352,6 @@ describe('normalizeAIAssistantParsePayload', () => {
       'tasks',
       'taskUpdates',
       'dailySummaryDraft',
-      'tomorrowPlanDraft',
       'weeklyReviewDraft',
       'sleepCandidate',
       'focusCandidates',
@@ -395,7 +389,6 @@ describe('normalizeAIAssistantParsePayload', () => {
         },
       ],
       dailySummaryDraft: null,
-      tomorrowPlanDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
       focusCandidates: [],
@@ -411,14 +404,188 @@ describe('normalizeAIAssistantParsePayload', () => {
     expect(normalized.taskUpdates[0]?.scene).toBe('habit');
   });
 
-  it('keeps partial habit record candidates so they can be edited before confirm', () => {
+  it('normalizes habit candidate frequency days by frequency type', () => {
     const normalized = normalizeAIAssistantParsePayload({
       clarifications: [],
       clarificationQuestions: [],
       tasks: [],
       taskUpdates: [],
       dailySummaryDraft: null,
-      tomorrowPlanDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [
+        {
+          title: 'Monthly review',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'monthly',
+            days: [1, 15, 31, 32],
+          },
+        },
+        {
+          title: 'Weekly cleanup',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'weekly',
+            days: [0, 3, 6, 7],
+          },
+        },
+      ],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.habitCandidates).toEqual([
+      {
+        title: 'Monthly review',
+        type: 'boolean',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'monthly',
+          days: [1, 15, 31],
+        },
+      },
+      {
+        title: 'Weekly cleanup',
+        type: 'boolean',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'weekly',
+          days: [0, 3, 6],
+        },
+      },
+    ]);
+  });
+
+  it('drops incomplete weekly monthly and custom habit frequencies while keeping complete ones', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [
+        {
+          title: 'Invalid weekly',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'weekly',
+          },
+        },
+        {
+          title: 'Valid weekly',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'weekly',
+            days: [1, 7],
+          },
+        },
+        {
+          title: 'Invalid monthly',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'monthly',
+            days: [32],
+          },
+        },
+        {
+          title: 'Valid monthly',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'monthly',
+            days: [1, 32],
+          },
+        },
+        {
+          title: 'Invalid custom',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'custom',
+            interval: 0,
+          },
+        },
+        {
+          title: 'Valid custom',
+          type: 'boolean',
+          goal: 1,
+          unit: 'time',
+          frequency: {
+            type: 'custom',
+            interval: 3,
+          },
+        },
+      ],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.habitCandidates).toEqual([
+      {
+        title: 'Valid weekly',
+        type: 'boolean',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'weekly',
+          days: [1],
+        },
+      },
+      {
+        title: 'Valid monthly',
+        type: 'boolean',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'monthly',
+          days: [1],
+        },
+      },
+      {
+        title: 'Valid custom',
+        type: 'boolean',
+        goal: 1,
+        unit: 'time',
+        frequency: {
+          type: 'custom',
+          interval: 3,
+        },
+      },
+    ]);
+  });
+
+  it('drops habit record candidates without value', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
       focusCandidates: [],
@@ -442,10 +609,6 @@ describe('normalizeAIAssistantParsePayload', () => {
 
     expect(normalized.habitRecordCandidates).toEqual([
       {
-        habitTargetHint: 'Read',
-        date: '2026-05-04',
-      },
-      {
         habitTargetHint: 'Stretch',
         value: 1,
         date: '2026-05-04',
@@ -453,14 +616,13 @@ describe('normalizeAIAssistantParsePayload', () => {
     ]);
   });
 
-  it('keeps partial habit candidates so the UI can complete them later', () => {
+  it('drops habit candidates with initialRecord missing value', () => {
     const normalized = normalizeAIAssistantParsePayload({
       clarifications: [],
       clarificationQuestions: [],
       tasks: [],
       taskUpdates: [],
       dailySummaryDraft: null,
-      tomorrowPlanDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
       focusCandidates: [],
@@ -468,12 +630,12 @@ describe('normalizeAIAssistantParsePayload', () => {
       habitRecordCandidates: [],
       habitCandidates: [
         {
-          title: 'Partial habit candidate',
+          title: 'Bad habit candidate',
           type: 'count',
           goal: 1,
           unit: 'time',
           frequency: {
-            type: 'weekly',
+            type: 'daily',
           },
           initialRecord: {
             date: '2026-05-04',
@@ -501,19 +663,6 @@ describe('normalizeAIAssistantParsePayload', () => {
 
     expect(normalized.habitCandidates).toEqual([
       {
-        title: 'Partial habit candidate',
-        type: 'count',
-        goal: 1,
-        unit: 'time',
-        frequency: {
-          type: 'weekly',
-        },
-        initialRecord: {
-          date: '2026-05-04',
-          note: 'missing value',
-        },
-      },
-      {
         title: 'Valid habit candidate',
         type: 'count',
         goal: 1,
@@ -536,7 +685,6 @@ describe('normalizeAIAssistantParsePayload', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -576,7 +724,6 @@ describe('normalizeAIAssistantParsePayload', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],
@@ -626,7 +773,6 @@ describe('normalizeAIAssistantParsePayload', () => {
         tasks: [],
         taskUpdates: [],
         dailySummaryDraft: null,
-        tomorrowPlanDraft: null,
         weeklyReviewDraft: null,
         sleepCandidate: null,
         focusCandidates: [],

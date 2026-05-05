@@ -21,7 +21,7 @@ describe('daily summary section settings', () => {
       tasks: true,
       projectProgress: true,
       habits: true,
-      tomorrowPlan: true,
+      tomorrowTasks: true,
     });
     expect(normalized.userSettings.dailySummary.sections).toEqual({
       sleep: true,
@@ -31,7 +31,7 @@ describe('daily summary section settings', () => {
       tasks: true,
       projectProgress: true,
       habits: true,
-      tomorrowPlan: true,
+      tomorrowTasks: true,
     });
   });
 
@@ -50,7 +50,7 @@ describe('daily summary section settings', () => {
     );
 
     expect(USER_SETTINGS_PATHS).toContain('dailySummary.sections.focus');
-    expect(USER_SETTINGS_PATHS).toContain('dailySummary.sections.tomorrowPlan');
+    expect(USER_SETTINGS_PATHS).toContain('dailySummary.sections.tomorrowTasks');
     expect(after.dailySummary.sections.focus).toBe(false);
     expect(
       after.syncMetadata?.userSettingsPathUpdatedAt?.['dailySummary.sections.focus'],

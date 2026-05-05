@@ -142,6 +142,7 @@ describe('electron db replace-all helpers', () => {
         updatedAt: expect.any(String),
       }),
     );
+    expect(restored.journals['2026-03-19']).not.toHaveProperty('tomorrowPlan');
     expect(restored.sleepRecords).toHaveLength(1);
     expect(restored.sleepRecords[0]).toMatchObject({
       deletedAt: null,

@@ -1,7 +1,17 @@
 import { getAIProviderPreset } from '../../../src/shared/ai/providerPresets';
-import type { AIProviderKind, AIValidationSurface } from '../../../src/shared/ai/providerTypes';
+import {
+  getProviderFallbackSurface,
+  getProviderPrimarySurface,
+  isProviderFallbackSurface,
+} from '../../../src/shared/ai/surfacePolicy';
+import type {
+  AIModelOption,
+  AIProviderKind,
+  AIValidationSurface,
+} from '../../../src/shared/ai/providerTypes';
 import type {
   AIProviderAdapter,
+  ProviderListModelsRequest,
   ProviderParseRequest,
   ProviderParseSuccess,
   ProviderValidationRequest,
@@ -57,16 +67,187 @@ const postJson = async (
       signal: createAbortSignal(timeoutMs),
     });
   } catch (error) {
-    if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new Error('timeout');
-    }
-
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
 
     throw new Error(`network:${surface}`);
   }
+};
+
+const getJson = async (
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  surface: AIValidationSurface,
+): Promise<Response> => {
+  try {
+    return await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal: createAbortSignal(timeoutMs),
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+
+    throw new Error(`network:${surface}`);
+  }
+};
+
+const normalizeModelOptions = (value: unknown): AIModelOption[] => {
+  if (!value || typeof value !== 'object' || !Array.isArray((value as { data?: unknown }).data)) {
+    throw new Error('bad-response');
+  }
+
+  const seen = new Set<string>();
+  const models: AIModelOption[] = [];
+
+  for (const item of (value as { data: unknown[] }).data) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+
+    const id = typeof (item as { id?: unknown }).id === 'string'
+      ? (item as { id: string }).id.trim()
+      : '';
+
+    if (!id || seen.has(id)) {
+      continue;
+    }
+
+    seen.add(id);
+    models.push({
+      id,
+      label: id,
+    });
+  }
+
+  if (models.length === 0) {
+    throw new Error('bad-response');
+  }
+
+  return models;
+};
+
+const getSurfacePath = (
+  surface: AIValidationSurface,
+): string => surface === 'responses' ? '/responses' : '/chat/completions';
+
+const buildValidationBody = (
+  surface: AIValidationSurface,
+  model: string,
+): Record<string, unknown> => (
+  surface === 'responses'
+    ? {
+        model,
+        input: 'ping',
+        max_output_tokens: 1,
+      }
+    : {
+        model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+      }
+);
+
+const shouldDisableThinking = (
+  providerPreset: ProviderParseRequest['providerPreset'],
+  model: string,
+): boolean => {
+  const normalizedModel = model.trim().toLowerCase();
+
+  if (providerPreset === 'deepseek' || providerPreset === 'moonshot-kimi') {
+    return true;
+  }
+
+  if (providerPreset === 'siliconflow') {
+    return /deepseek|r1|reason/i.test(normalizedModel);
+  }
+
+  if (providerPreset === 'zhipu') {
+    return /glm-4\.5|reason/i.test(normalizedModel);
+  }
+
+  return false;
+};
+
+const buildParseBody = (
+  surface: AIValidationSurface,
+  request: ProviderParseRequest,
+): Record<string, unknown> => (
+  surface === 'responses'
+    ? {
+        model: request.model,
+        input: [
+          {
+            role: 'system',
+            content: [{ type: 'input_text', text: request.systemPrompt }],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'input_text', text: request.userPrompt }],
+          },
+        ],
+        max_output_tokens: 900,
+        ...(request.enableStreaming ? { stream: true } : {}),
+        text: {
+          format: {
+            type: 'json_schema',
+            name: request.schemaName,
+            schema: request.schema,
+            strict: true,
+          },
+        },
+      }
+    : {
+        model: request.model,
+        messages: [
+          { role: 'system', content: request.systemPrompt },
+          { role: 'user', content: request.userPrompt },
+        ],
+        ...(request.enableStreaming ? { stream: true } : {}),
+        response_format: {
+          type: 'json_object',
+        },
+        ...(
+          shouldDisableThinking(request.providerPreset, request.model)
+            ? {
+                thinking: {
+                  type: 'disabled',
+                },
+              }
+            : {}
+        ),
+        temperature: 0.2,
+        max_tokens: 900,
+      }
+);
+
+const getSuccessMessage = (
+  providerPreset: ProviderValidationRequest['providerPreset'],
+  surface: AIValidationSurface,
+  action: 'validate' | 'parse',
+): string => {
+  if (!isProviderFallbackSurface(providerPreset, surface)) {
+    return action === 'validate' ? '连接成功' : '解析完成';
+  }
+
+  return action === 'validate'
+    ? '连接成功，但当前 endpoint 使用兼容回退链路'
+    : '解析完成，但当前 endpoint 使用兼容回退链路';
+};
+
+const parseStructuredResult = async (
+  surface: AIValidationSurface,
+  response: Response,
+): Promise<unknown> => {
+  const text = await response.text();
+  return surface === 'responses'
+    ? parseResponsesStructuredBody(text)
+    : parseChatCompletionsStructuredBody(text);
 };
 
 export const createOpenAICompatibleProvider = (deps: {
@@ -76,171 +257,162 @@ export const createOpenAICompatibleProvider = (deps: {
 
   return {
     kind: 'openai-compatible' satisfies AIProviderKind,
-    validateConnection: async (
-      request: ProviderValidationRequest,
-    ): Promise<ProviderValidationSuccess> => {
-      const preset = getAIProviderPreset(request.providerPreset);
-      const responsesUrl = `${request.baseUrl}/responses`;
-      const authHeaders = {
-        Authorization: `Bearer ${request.apiKey}`,
-      };
-
-      const responsesResponse = await postJson(
+    listModels: async (
+      request: ProviderListModelsRequest,
+    ) => {
+      const response = await getJson(
         fetchImpl,
-        responsesUrl,
-        authHeaders,
+        `${request.baseUrl}/models`,
         {
-          model: request.model,
-          input: 'ping',
-          max_output_tokens: 1,
+          Authorization: `Bearer ${request.apiKey}`,
         },
         request.timeoutMs,
         'responses',
       );
 
-      if (responsesResponse.ok) {
-        return {
-          surface: 'responses',
-          message: '连接成功',
-        };
-      }
-
-      const responsesErrorMessage = await parseErrorMessage(responsesResponse);
-      const allowFallback = Boolean(preset?.allowChatCompletionsFallback);
-      const canFallback =
-        allowFallback
-        && [400, 404, 405, 422, 501].includes(responsesResponse.status);
-
-      if (!canFallback) {
+      if (!response.ok) {
         throw new ProviderValidationHttpError(
-          responsesResponse.status,
-          responsesErrorMessage,
+          response.status,
+          await parseErrorMessage(response),
           'responses',
         );
       }
 
-      const chatResponse = await postJson(
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error('bad-response');
+      }
+
+      return normalizeModelOptions(payload);
+    },
+    validateConnection: async (
+      request: ProviderValidationRequest,
+    ): Promise<ProviderValidationSuccess> => {
+      getAIProviderPreset(request.providerPreset);
+      const primarySurface = getProviderPrimarySurface(request.providerPreset);
+      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const authHeaders = {
+        Authorization: `Bearer ${request.apiKey}`,
+      };
+
+      const primaryResponse = await postJson(
         fetchImpl,
-        `${request.baseUrl}/chat/completions`,
+        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
         authHeaders,
-        {
-          model: request.model,
-          messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: 1,
-        },
+        buildValidationBody(primarySurface, request.model),
         request.timeoutMs,
-        'chat-completions',
+        primarySurface,
       );
 
-      if (!chatResponse.ok) {
-        const chatErrorMessage = await parseErrorMessage(chatResponse);
+      if (primaryResponse.ok) {
+        return {
+          surface: primarySurface,
+          message: getSuccessMessage(request.providerPreset, primarySurface, 'validate'),
+        };
+      }
+
+      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
+      const canFallback =
+        Boolean(fallbackSurface)
+        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
+
+      if (!canFallback) {
         throw new ProviderValidationHttpError(
-          chatResponse.status,
-          chatErrorMessage,
-          'chat-completions',
+          primaryResponse.status,
+          primaryErrorMessage,
+          primarySurface,
+        );
+      }
+
+      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
+      const fallbackResponse = await postJson(
+        fetchImpl,
+        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
+        authHeaders,
+        buildValidationBody(resolvedFallbackSurface, request.model),
+        request.timeoutMs,
+        resolvedFallbackSurface,
+      );
+
+      if (!fallbackResponse.ok) {
+        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
+        throw new ProviderValidationHttpError(
+          fallbackResponse.status,
+          fallbackErrorMessage,
+          resolvedFallbackSurface,
         );
       }
 
       return {
-        surface: 'chat-completions',
-        message: '连接成功，但当前 endpoint 使用兼容回退链路',
+        surface: resolvedFallbackSurface,
+        message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'validate'),
       };
     },
     parseInput: async (
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
-      const preset = getAIProviderPreset(request.providerPreset);
+      getAIProviderPreset(request.providerPreset);
+      const primarySurface = getProviderPrimarySurface(request.providerPreset);
+      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
 
-      const responsesResponse = await postJson(
+      const primaryResponse = await postJson(
         fetchImpl,
-        `${request.baseUrl}/responses`,
+        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
         authHeaders,
-        {
-          model: request.model,
-          input: [
-            {
-              role: 'system',
-              content: [{ type: 'input_text', text: request.systemPrompt }],
-            },
-            {
-              role: 'user',
-              content: [{ type: 'input_text', text: request.userPrompt }],
-            },
-          ],
-          max_output_tokens: 900,
-          ...(request.enableStreaming ? { stream: true } : {}),
-          text: {
-            format: {
-              type: 'json_schema',
-              name: request.schemaName,
-              schema: request.schema,
-              strict: true,
-            },
-          },
-        },
+        buildParseBody(primarySurface, request),
         request.timeoutMs,
-        'responses',
+        primarySurface,
       );
 
-      if (responsesResponse.ok) {
+      if (primaryResponse.ok) {
         return {
-          surface: 'responses',
-          message: '解析完成',
-          rawResult: parseResponsesStructuredBody(await responsesResponse.text()),
+          surface: primarySurface,
+          message: getSuccessMessage(request.providerPreset, primarySurface, 'parse'),
+          rawResult: await parseStructuredResult(primarySurface, primaryResponse),
         };
       }
 
-      const responsesErrorMessage = await parseErrorMessage(responsesResponse);
-      const allowFallback = Boolean(preset?.allowChatCompletionsFallback);
+      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
       const canFallback =
-        allowFallback
-        && [400, 404, 405, 422, 501].includes(responsesResponse.status);
+        Boolean(fallbackSurface)
+        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
 
       if (!canFallback) {
         throw new ProviderValidationHttpError(
-          responsesResponse.status,
-          responsesErrorMessage,
-          'responses',
+          primaryResponse.status,
+          primaryErrorMessage,
+          primarySurface,
         );
       }
 
-      const chatResponse = await postJson(
+      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
+      const fallbackResponse = await postJson(
         fetchImpl,
-        `${request.baseUrl}/chat/completions`,
+        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
         authHeaders,
-        {
-          model: request.model,
-          messages: [
-            { role: 'system', content: request.systemPrompt },
-            { role: 'user', content: request.userPrompt },
-          ],
-          ...(request.enableStreaming ? { stream: true } : {}),
-          response_format: {
-            type: 'json_object',
-          },
-          temperature: 0.2,
-          max_tokens: 900,
-        },
+        buildParseBody(resolvedFallbackSurface, request),
         request.timeoutMs,
-        'chat-completions',
+        resolvedFallbackSurface,
       );
 
-      if (!chatResponse.ok) {
-        const chatErrorMessage = await parseErrorMessage(chatResponse);
+      if (!fallbackResponse.ok) {
+        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
         throw new ProviderValidationHttpError(
-          chatResponse.status,
-          chatErrorMessage,
-          'chat-completions',
+          fallbackResponse.status,
+          fallbackErrorMessage,
+          resolvedFallbackSurface,
         );
       }
 
       return {
-        surface: 'chat-completions',
-        message: '解析完成，但当前 endpoint 使用兼容回退链路',
-        rawResult: parseChatCompletionsStructuredBody(await chatResponse.text()),
+        surface: resolvedFallbackSurface,
+        message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'parse'),
+        rawResult: await parseStructuredResult(resolvedFallbackSurface, fallbackResponse),
       };
     },
   };

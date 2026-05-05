@@ -108,7 +108,6 @@ describe('Statistics export media authorization', () => {
         '2026-04-14': {
           date: '2026-04-14',
           lifeLog: '![本地图片](file:///D:/Exports/journal.png)',
-          tomorrowPlan: '',
         },
       },
       dailyStats: [],
@@ -185,7 +184,6 @@ describe('Statistics export media authorization', () => {
         '2026-04-14': {
           date: '2026-04-14',
           lifeLog: '![远程图片](https://example.com/cover.png)',
-          tomorrowPlan: '',
         },
       },
     };

@@ -10,6 +10,7 @@ import {
   normalizeAIAssistantCoachResult,
 } from '../../src/shared/ai/schemas';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
+import { isProviderFallbackSurface } from '../../src/shared/ai/surfacePolicy';
 import type {
   AIAssistantCoachError,
   AIAssistantCoachErrorCode,
@@ -25,7 +26,19 @@ import {
 
 const { ipcMain } = electron;
 
-const COACH_TIMEOUT_MS = 20_000;
+const DEFAULT_COACH_TIMEOUT_MS = 20_000;
+const OFFICIAL_CHAT_PRIMARY_COACH_TIMEOUT_MS = 45_000;
+
+const getCoachTimeoutMs = (
+  providerPreset: AIAssistantCoachInput['providerPreset'],
+): number => {
+  const preset = getAIProviderPreset(providerPreset);
+  if (preset?.endpointTier === 'official' && preset.primarySurface === 'chat-completions') {
+    return OFFICIAL_CHAT_PRIMARY_COACH_TIMEOUT_MS;
+  }
+
+  return DEFAULT_COACH_TIMEOUT_MS;
+};
 
 const normalizeOptionalString = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -232,6 +245,7 @@ export const coachWithAI = async (
 
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
+  const timeoutMs = getCoachTimeoutMs(input.providerPreset);
 
   try {
     const providerResult = await registry.get(preset.kind).parseInput({
@@ -239,7 +253,7 @@ export const coachWithAI = async (
       baseUrl: normalizedBaseUrl,
       model: normalizedModel,
       apiKey,
-      timeoutMs: COACH_TIMEOUT_MS,
+      timeoutMs,
       enableStreaming,
       systemPrompt: buildAIAssistantCoachSystemPrompt(),
       userPrompt: buildAIAssistantCoachUserPrompt(
@@ -254,7 +268,10 @@ export const coachWithAI = async (
     const normalizedPayload = normalizeAIAssistantCoachResult(
       normalizeProviderRawResult(providerResult.rawResult),
     );
-    const usedFallbackSurface = providerResult.surface === 'chat-completions';
+    const usedFallbackSurface = isProviderFallbackSurface(
+      input.providerPreset,
+      providerResult.surface,
+    );
     const warnings = usedFallbackSurface
       ? ['当前 provider 使用兼容回退链路，陪跑建议的结构化稳定性较弱。']
       : [];

@@ -16,7 +16,6 @@ type TaskFixturePayload = {
 type JournalFixturePayload = {
   date: string;
   lifeLog: string;
-  tomorrowPlan: string;
   showInLibrary: boolean;
 };
 
@@ -76,7 +75,6 @@ export const journalRecord = {
   payload: {
     date: '2026-03-23',
     lifeLog: '梳理同步契约边界',
-    tomorrowPlan: '补完 contract test 与 fixture',
     showInLibrary: true,
   },
   updatedAt: '2026-03-23T11:00:00.000Z',
