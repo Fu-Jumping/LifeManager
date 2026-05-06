@@ -1,12 +1,6 @@
 import React from 'react';
 import { AutoComplete, Button, Form, Input, Select, Space, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
-import {
-  ApiOutlined,
-  CloudOutlined,
-  ExperimentOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -41,19 +35,6 @@ interface UserOptionsAiTabProps {
   onAiKeyPressEnter: () => void;
 }
 
-const PROVIDER_ICON_MAP: Partial<Record<AIProviderPreset, React.ReactNode>> = {
-  openai: <ApiOutlined />,
-  'azure-openai': <CloudOutlined />,
-  deepseek: <ExperimentOutlined />,
-  'dashscope-qwen': <ThunderboltOutlined />,
-  'gemini-openai': <ApiOutlined />,
-  'moonshot-kimi': <ExperimentOutlined />,
-  siliconflow: <ThunderboltOutlined />,
-  zhipu: <ExperimentOutlined />,
-  'new-api': <CloudOutlined />,
-  'custom-openai-compatible': <ApiOutlined />,
-};
-
 const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; secondary: string }> = {
   openai: { primary: 'OpenAI', secondary: 'OpenAI' },
   'azure-openai': { primary: 'Azure OpenAI', secondary: 'Azure OpenAI' },
@@ -69,11 +50,42 @@ const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; seconda
 
 const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
   const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
+  const preset = getAIProviderPreset(providerPreset);
   return (
-    <Space size={8}>
-      <span aria-hidden="true">{PROVIDER_ICON_MAP[providerPreset] ?? <ApiOutlined />}</span>
-      <span>{displayMeta.primary}</span>
-      <Text type="secondary">{displayMeta.secondary}</Text>
+    <Space size={10} align="center">
+      {preset?.logoSrc ? (
+        <img
+          src={preset.logoSrc}
+          alt={preset.logoAlt ?? `${displayMeta.primary} logo`}
+          width={20}
+          height={20}
+          style={{ display: 'block', flexShrink: 0, borderRadius: 6 }}
+        />
+      ) : (
+        <span
+          aria-label={preset?.logoAlt ?? `${displayMeta.primary} text badge`}
+          style={{
+            width: 20,
+            height: 20,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 6,
+            background: 'var(--color-item-hover)',
+            color: 'var(--color-text-secondary)',
+            fontSize: 9,
+            fontWeight: 600,
+            flexShrink: 0,
+            letterSpacing: 0.2,
+          }}
+        >
+          {preset?.logoText ?? displayMeta.primary.slice(0, 2).toUpperCase()}
+        </span>
+      )}
+      <Space orientation="vertical" size={0} style={{ lineHeight: 1.15 }}>
+        <span>{displayMeta.primary}</span>
+        <Text type="secondary">{displayMeta.secondary}</Text>
+      </Space>
     </Space>
   );
 };

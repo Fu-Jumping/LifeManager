@@ -3,6 +3,15 @@ import type {
   AIProviderPreset,
   AIProviderPresetDefinition,
 } from './providerTypes';
+import openAiLogo from '../../assets/ai-providers/openai.svg';
+import azureOpenAiLogo from '../../assets/ai-providers/azure-openai.ico';
+import deepSeekLogo from '../../assets/ai-providers/deepseek.svg';
+import dashScopeQwenLogo from '../../assets/ai-providers/dashscope-qwen.svg';
+import geminiLogo from '../../assets/ai-providers/gemini-logo.svg';
+import moonshotKimiLogo from '../../assets/ai-providers/moonshot-kimi.ico';
+import newApiLogo from '../../assets/ai-providers/new-api-icon.ico';
+import siliconFlowLogo from '../../assets/ai-providers/siliconflow-icon.ico';
+import zhipuLogo from '../../assets/ai-providers/zhipu.png';
 
 const GREEN_CAPABILITIES: AIProviderCapabilities = {
   structuredOutputs: true,
@@ -35,6 +44,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'OpenAI',
     description: 'Official OpenAI endpoint with the most complete capability baseline.',
+    logoSrc: openAiLogo,
+    logoAlt: 'OpenAI logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://api.openai.com/v1',
     modelPlaceholder: 'gpt-4.1-mini',
     readiness: 'green',
@@ -47,6 +59,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Azure OpenAI',
     description: 'Azure-hosted OpenAI endpoint using api-key authentication.',
+    logoSrc: azureOpenAiLogo,
+    logoAlt: 'Azure OpenAI logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://your-resource.openai.azure.com/openai/v1',
     defaultBaseUrlIsPlaceholder: true,
     modelPlaceholder: 'your-deployment-name',
@@ -60,6 +75,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'DeepSeek',
     description: 'DeepSeek official endpoint through the OpenAI-compatible adapter.',
+    logoSrc: deepSeekLogo,
+    logoAlt: 'DeepSeek logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     modelPlaceholder: 'deepseek-v4-flash',
     readiness: 'green',
@@ -72,6 +90,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Qwen / DashScope',
     description: 'DashScope OpenAI-compatible endpoint for Qwen models.',
+    logoSrc: dashScopeQwenLogo,
+    logoAlt: 'Qwen DashScope logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     modelPlaceholder: 'qwen-plus',
     readiness: 'green',
@@ -85,6 +106,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Gemini OpenAI Compatible',
     description: 'Gemini endpoint exposed through the OpenAI compatibility surface.',
+    logoSrc: geminiLogo,
+    logoAlt: 'Gemini logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     modelPlaceholder: 'gemini-2.5-flash',
     readiness: 'green',
@@ -97,6 +121,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Kimi / Moonshot',
     description: 'Moonshot endpoint through the OpenAI-compatible adapter.',
+    logoSrc: moonshotKimiLogo,
+    logoAlt: 'Kimi Moonshot logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://api.moonshot.ai/v1',
     modelPlaceholder: 'kimi-k2-0905-preview',
     readiness: 'green',
@@ -109,6 +136,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'SiliconFlow',
     description: 'SiliconFlow official OpenAI-compatible endpoint.',
+    logoSrc: siliconFlowLogo,
+    logoAlt: 'SiliconFlow logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://api.siliconflow.com/v1',
     modelPlaceholder: 'Qwen/Qwen3-8B',
     readiness: 'green',
@@ -121,6 +151,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'official',
     label: 'Zhipu / GLM',
     description: 'Zhipu official OpenAI-compatible endpoint for GLM models.',
+    logoSrc: zhipuLogo,
+    logoAlt: 'Zhipu logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     modelPlaceholder: 'glm-4.5-flash',
     readiness: 'green',
@@ -133,6 +166,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'gateway',
     label: 'New API',
     description: 'Relay or aggregated OpenAI-compatible gateway with limited guarantees.',
+    logoSrc: newApiLogo,
+    logoAlt: 'New API logo',
+    logoKind: 'image',
     defaultBaseUrl: 'https://your-newapi-host/v1',
     defaultBaseUrlIsPlaceholder: true,
     modelPlaceholder: 'gpt-4.1-mini',
@@ -147,6 +183,9 @@ export const AI_PROVIDER_PRESETS: AIProviderPresetDefinition[] = [
     endpointTier: 'custom',
     label: 'Custom OpenAI Compatible',
     description: 'Bring your own OpenAI-compatible endpoint and model name.',
+    logoKind: 'text-badge',
+    logoText: 'BYO',
+    logoAlt: 'Custom OpenAI Compatible text badge',
     modelPlaceholder: 'your-model-name',
     readiness: 'yellow',
     capabilities: YELLOW_CAPABILITIES,

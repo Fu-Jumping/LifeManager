@@ -958,6 +958,49 @@ describe('UserOptionsModal AI settings', () => {
     expect(await screen.findByText('智谱')).toBeInTheDocument();
   });
 
+  it('renders provider presets with brand logo assets instead of generic icon-only entries', async () => {
+    await renderAiSettingsModal();
+
+    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+
+    expect((await screen.findAllByAltText('OpenAI logo')).length).toBeGreaterThan(0);
+    expect(screen.getAllByAltText('DeepSeek logo').length).toBeGreaterThan(0);
+    expect(screen.getAllByAltText('Gemini logo').length).toBeGreaterThan(0);
+  });
+
+  it('uses a dedicated Gemini brand mark asset instead of the previous promo image resource', async () => {
+    await renderAiSettingsModal();
+
+    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+
+    const [geminiLogo] = await screen.findAllByAltText('Gemini logo');
+    expect(geminiLogo).toHaveAttribute('src', expect.stringContaining('gemini-logo.'));
+    expect(geminiLogo).not.toHaveAttribute('src', expect.stringContaining('gemini-openai.'));
+  });
+
+  it('uses an icon-only SiliconFlow asset instead of the previous wordmark logo', async () => {
+    await renderAiSettingsModal();
+
+    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+
+    const [siliconFlowLogo] = await screen.findAllByAltText('SiliconFlow logo');
+    expect(siliconFlowLogo).toHaveAttribute('src', expect.stringContaining('siliconflow-icon.'));
+    expect(siliconFlowLogo).not.toHaveAttribute('src', expect.stringContaining('siliconflow.svg'));
+  });
+
+  it('uses the official New API project logo while keeping only the custom compatible preset as a text badge', async () => {
+    await renderAiSettingsModal();
+
+    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+
+    const newApiLogo = await screen.findByAltText('New API logo');
+    expect(newApiLogo).toHaveAttribute('src', expect.stringContaining('new-api-icon.'));
+    expect(newApiLogo).not.toHaveAttribute('src', expect.stringContaining('new-api-logo.'));
+    expect(screen.getByLabelText('Custom OpenAI Compatible text badge')).toBeInTheDocument();
+    expect(screen.queryByLabelText('New API text badge')).not.toBeInTheDocument();
+    expect(screen.queryByAltText('Custom OpenAI Compatible logo')).not.toBeInTheDocument();
+  });
+
   it('uses updated official preset base URLs for deepseek, kimi, and siliconflow', async () => {
     await renderAiSettingsModal();
 

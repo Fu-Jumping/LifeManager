@@ -29,6 +29,10 @@ export interface AIProviderPresetDefinition {
   endpointTier: AIProviderEndpointTier;
   label: string;
   description: string;
+  logoSrc?: string;
+  logoAlt?: string;
+  logoKind?: 'image' | 'text-badge';
+  logoText?: string;
   defaultBaseUrl?: string;
   defaultBaseUrlIsPlaceholder?: boolean;
   modelPlaceholder?: string;
