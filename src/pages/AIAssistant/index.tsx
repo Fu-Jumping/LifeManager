@@ -54,6 +54,10 @@ import {
 } from '../../services/aiSecretStore';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import {
+  getDefaultTaskColorFromSettings,
+  getFallbackTaskScene,
+} from '../../shared/taskDefaults';
+import {
   clearLocalAIAssistantDraft,
   getLocalAIAssistantDraftScopeKey,
   readLocalAIAssistantDraft,
@@ -377,9 +381,10 @@ const normalizeParsedPayload = (
 
 const normalizeParseResult = (
   result: AIAssistantParseResult,
+  settings: Pick<AppSettings, 'general'> | null,
 ): AIAssistantParseResult => ({
   ...result,
-  parsed: normalizeParsedPayload(result.parsed),
+  parsed: applyTaskDefaultsToPayload(normalizeParsedPayload(result.parsed), settings),
 });
 
 const normalizeTaskCandidateText = (value?: string): string =>
@@ -387,6 +392,36 @@ const normalizeTaskCandidateText = (value?: string): string =>
     .trim()
     .replace(/\s+/g, ' ')
     .toLocaleLowerCase();
+
+const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|实验|论文|课堂|导师|老师|quiz|exam|homework|assignment|course|lecture|review|notes|lab|paper|thesis|study/i;
+
+const inferFallbackTaskScene = (
+  candidate: Pick<AIAssistantParsePayload['tasks'][number], 'title' | 'description' | 'scene'>,
+): NonNullable<AIAssistantParsePayload['tasks'][number]['scene']> => {
+  if (candidate.scene) {
+    return candidate.scene;
+  }
+
+  const academicText = `${candidate.title} ${candidate.description ?? ''}`;
+  return ACADEMIC_TASK_HINT_PATTERN.test(academicText) ? 'study' : getFallbackTaskScene();
+};
+
+const applyTaskCandidateDefaults = (
+  candidate: AIAssistantParsePayload['tasks'][number],
+  settings: Pick<AppSettings, 'general'> | null,
+): AIAssistantParsePayload['tasks'][number] => ({
+  ...candidate,
+  scene: inferFallbackTaskScene(candidate),
+  color: candidate.color?.trim() || getDefaultTaskColorFromSettings(settings),
+});
+
+const applyTaskDefaultsToPayload = (
+  payload: AIAssistantParsePayload,
+  settings: Pick<AppSettings, 'general'> | null,
+): AIAssistantParsePayload => ({
+  ...payload,
+  tasks: payload.tasks.map((candidate) => applyTaskCandidateDefaults(candidate, settings)),
+});
 
 const createTaskCandidateFingerprint = (
   candidate: AIAssistantParsePayload['tasks'][number],
@@ -738,7 +773,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         return current;
       }
 
-      return normalizeParseResult(updater(current));
+      return normalizeParseResult(updater(current), settings);
     });
   };
 
@@ -1023,7 +1058,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     confirmedTaskFingerprintsRef.current.clear();
     const normalizedParseResult = recoverableDraft.parseResult
-      ? normalizeParseResult(recoverableDraft.parseResult)
+      ? normalizeParseResult(recoverableDraft.parseResult, settings)
       : null;
 
     draftScopeKeyRef.current = activeDraftScopeKey;
@@ -1108,12 +1143,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           recentWellnessDigest,
         },
       });
-      const normalizedResult = normalizeParseResult(result);
+      const normalizedResult = normalizeParseResult(result, settings);
       const filteredResult = {
         ...normalizedResult,
-        parsed: filterConfirmedTaskCandidates(
-          normalizedResult.parsed,
-          confirmedTaskFingerprintsRef.current,
+        parsed: applyTaskDefaultsToPayload(
+          filterConfirmedTaskCandidates(
+            normalizedResult.parsed,
+            confirmedTaskFingerprintsRef.current,
+          ),
+          settings,
         ),
       };
       const autoActionPlan = isDrawerSurface

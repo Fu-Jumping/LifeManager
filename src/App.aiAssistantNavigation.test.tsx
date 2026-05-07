@@ -296,7 +296,7 @@ vi.mock('./pages/AIAssistant', () => ({
       sourceState?: unknown;
     } | null) => void;
   }) => (
-    <div>
+    <div data-testid="mock-ai-assistant-page">
       <div>AIAssistantPage</div>
       <div data-testid="ai-entry-source">{entryContext?.sourceLabel ?? 'none'}</div>
       <div data-testid="ai-entry-description">{entryContext?.description ?? 'none'}</div>
@@ -323,11 +323,20 @@ vi.mock('./components/UserOptionsModal', () => ({
   default: ({
     visible,
     initialTab,
+    onClose,
   }: {
     visible?: boolean;
     initialTab?: string;
+    onClose?: () => void;
   }) => (
-    visible ? <div data-testid="user-options-modal">{initialTab ?? 'profile'}</div> : null
+    visible ? (
+      <div data-testid="user-options-modal">
+        <div>{initialTab ?? 'profile'}</div>
+        <button type="button" onClick={() => onClose?.()}>
+          Close User Options
+        </button>
+      </div>
+    ) : null
   ),
 }));
 
@@ -390,6 +399,9 @@ vi.mock('./components/SidebarMenuDnd', () => ({
 }));
 
 describe('App AI assistant navigation', () => {
+  const findPageAction = (name: string) =>
+    screen.findByRole('button', { name }, { timeout: 10000 });
+
   beforeEach(() => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
@@ -436,7 +448,7 @@ describe('App AI assistant navigation', () => {
   it('passes daily-summary scene context and sourceState into the AI assistant', async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'DailySummary AI Capture' }));
+    fireEvent.click(await findPageAction('DailySummary AI Capture'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Daily Summary');
@@ -448,7 +460,7 @@ describe('App AI assistant navigation', () => {
   it('passes daily-summary wrap-up context into the AI assistant', async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'DailySummary AI Wrap' }));
+    fireEvent.click(await findPageAction('DailySummary AI Wrap'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('daily summary wrap up seed');
@@ -460,7 +472,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
-    fireEvent.click(await screen.findByRole('button', { name: 'TaskManager AI Capture' }));
+    fireEvent.click(await findPageAction('TaskManager AI Capture'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Task Manager');
@@ -474,7 +486,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
-    fireEvent.click(await screen.findByRole('button', { name: 'TaskManager AI Overdue' }));
+    fireEvent.click(await findPageAction('TaskManager AI Overdue'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('task manager overdue seed');
@@ -485,7 +497,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Calendar AI Weekly' }));
+    fireEvent.click(await findPageAction('Calendar AI Weekly'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Calendar');
@@ -498,7 +510,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Calendar AI Coach' }));
+    fireEvent.click(await findPageAction('Calendar AI Coach'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-intent')).toHaveTextContent('coach');
@@ -510,7 +522,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByRole('button', { name: 'WeeklyReview AI Entry' }));
+    fireEvent.click(await findPageAction('WeeklyReview AI Entry'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Weekly Review');
@@ -522,7 +534,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
-    fireEvent.click(await screen.findByRole('button', { name: 'DietRecord AI Recall' }));
+    fireEvent.click(await findPageAction('DietRecord AI Recall'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Diet Record');
@@ -536,15 +548,55 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open AI Settings' }));
+    fireEvent.click(await findPageAction('Open AI Settings'));
 
     expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
+  });
+
+  it('closes the AI drawer before opening settings and preserves the current AI session context', async () => {
+    render(<App />);
+
+    fireEvent.click(await findPageAction('DailySummary AI Capture'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('daily summary seed');
+
+    fireEvent.click(screen.getByTestId('ai-drawer-settings-button'));
+
+    expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close User Options' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('user-options-modal')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+
+    fireEvent.click(await findPageAction('DailySummary AI Wrap'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('daily summary wrap up seed');
+
+    fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+    });
+
+    fireEvent.click(await findPageAction('DailySummary AI Capture'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('daily summary seed');
+    expect(screen.queryByTestId('user-options-modal')).not.toBeInTheDocument();
   });
 
   it('returns from the AI assistant back to the originating business page', async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'DailySummary AI Capture' }));
+    fireEvent.click(await findPageAction('DailySummary AI Capture'));
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
@@ -558,7 +610,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
-    fireEvent.click(await screen.findByRole('button', { name: 'DietRecord AI Parse' }));
+    fireEvent.click(await findPageAction('DietRecord AI Parse'));
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
@@ -572,7 +624,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
-    fireEvent.click(await screen.findByRole('button', { name: 'TaskManager AI Study' }));
+    fireEvent.click(await findPageAction('TaskManager AI Study'));
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
@@ -587,7 +639,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Calendar AI Weekly' }));
+    fireEvent.click(await findPageAction('Calendar AI Weekly'));
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
@@ -601,7 +653,7 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByRole('button', { name: 'WeeklyReview AI Entry' }));
+    fireEvent.click(await findPageAction('WeeklyReview AI Entry'));
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));

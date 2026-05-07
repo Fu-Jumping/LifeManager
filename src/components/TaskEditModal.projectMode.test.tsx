@@ -120,4 +120,28 @@ describe('TaskEditModal project mode', () => {
     expect(savedTask.dateMode).toBe('single');
     expect(savedTask.projectMeta).toBeUndefined();
   });
+  it('editing an AI-created task keeps scene and color non-empty', () => {
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        task={{
+          id: 'ai-task-1',
+          title: 'AI created task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-05-07',
+          scene: 'life',
+          color: '#10b981',
+          createdAt: '2026-05-07T08:00:00.000Z',
+          updatedAt: '2026-05-07T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/翠叶绿|#10b981/)).toBeInTheDocument();
+    expect(screen.getByText('场景')).toBeInTheDocument();
+  });
 });

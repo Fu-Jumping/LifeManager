@@ -1676,4 +1676,102 @@ describe('ai assistant commands', () => {
     });
   });
 
+  it('defaults uncategorized task candidates onto the life scene when the AI omits scene', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-life-default-1',
+      readSettings: vi.fn(async () => ({
+        general: {
+          username: 'User',
+          theme: 'emerald',
+        },
+      })),
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '把百合和几盆花种过去',
+        isDailyPlan: false,
+      },
+      {
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-life-default-1',
+        title: '把百合和几盆花种过去',
+        scene: 'life',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
+  it('defaults task candidate color from the resolved theme when the AI omits color', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-color-default-1',
+      readSettings: vi.fn(async () => ({
+        general: {
+          username: 'User',
+          theme: 'sky',
+        },
+      })),
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '整理今日内容',
+        isDailyPlan: false,
+      },
+      {
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-color-default-1',
+        title: '整理今日内容',
+        color: '#0EA5E9',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
 });

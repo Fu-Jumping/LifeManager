@@ -650,6 +650,7 @@ const AppInner: React.FC = () => {
   };
 
   const handleOpenAIDrawerSettings = () => {
+    setIsAIDrawerOpen(false);
     openUserOptions('ai');
   };
 

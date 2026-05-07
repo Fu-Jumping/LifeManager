@@ -590,6 +590,61 @@ describe('parseAIInput', () => {
     }));
   });
 
+  it('asks the model to split today and tomorrow plan anchors into different planDate values even without explicit section titles', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        input: '今天把形式化方法作业推进一部分，明天整理数据库笔记并联系导师。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-05',
+          activeDate: '2026-05-05',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-05T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('当输入包含“今天的计划”“明天的计划”或“今天…明天…”这类时间锚点时'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('即使没有显式分段标题，也要拆成不同 planDate 的任务候选'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('如果同一段纯文本里同时出现今天和明天的计划时间锚点'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('今天对应 activeDate/currentDate，明天对应下一天'),
+    }));
+  });
+
   it('adds current structured daily-summary field guidance to the parse prompts', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,

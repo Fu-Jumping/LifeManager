@@ -13,6 +13,7 @@ import type {
   AIAssistantWeeklyReviewDraft,
 } from '../types/ai';
 import type {
+  AppSettings,
   DBData,
   DietRecord,
   DietFeeling,
@@ -80,6 +81,11 @@ import {
   isFocusLogDraftInFuture,
 } from '../utils/focusLogForm';
 import { isProjectTask } from '../services/projectRules';
+import { readSettingsSnapshot } from '../services/settingsSnapshot';
+import {
+  getDefaultTaskColorFromSettings,
+  getFallbackTaskScene,
+} from '../shared/taskDefaults';
 
 export interface AppendJournalDraftInput {
   date: string;
@@ -227,6 +233,7 @@ interface AIAssistantCommandDeps {
   journalRepo?: JournalRepository;
   weeklyReviewRepo?: WeeklyReviewRepository;
   readSnapshot?: () => Promise<DBData>;
+  readSettings?: typeof readSettingsSnapshot;
   createId?: () => string;
 }
 
@@ -416,6 +423,15 @@ const inferTaskScene = (
   return ACADEMIC_TASK_HINT_PATTERN.test(academicText) ? 'study' : undefined;
 };
 
+const resolveTaskSceneForWrite = (
+  candidate: Pick<AIAssistantTaskCandidate, 'title' | 'description' | 'scene'>,
+): TaskScene => inferTaskScene(candidate) ?? getFallbackTaskScene();
+
+const resolveTaskColorForWrite = (
+  candidateColor: string | undefined,
+  settings?: Pick<AppSettings, 'general'> | null,
+): string => candidateColor?.trim() || getDefaultTaskColorFromSettings(settings);
+
 const hasTaskUpdatePatch = (
   candidate: AIAssistantTaskUpdateCandidate,
 ): boolean => Boolean(
@@ -514,6 +530,7 @@ export const createAIAssistantCommands = (
   const journalRepo = deps.journalRepo ?? journalRepository;
   const weeklyReviewRepo = deps.weeklyReviewRepo ?? weeklyReviewRepository;
   const readSnapshot = deps.readSnapshot ?? getDB;
+  const readSettings = deps.readSettings ?? readSettingsSnapshot;
   const createId = deps.createId ?? uuidv4;
 
   return {
@@ -521,6 +538,7 @@ export const createAIAssistantCommands = (
       candidate,
       options,
     ) => {
+      const settings = await readSettings();
       const nowIso = options.nowIso ?? new Date().toISOString();
       const planDate = normalizeCandidateText(candidate.planDate)
         ? candidate.planDate?.trim()
@@ -532,14 +550,14 @@ export const createAIAssistantCommands = (
           title: candidate.title,
           description: candidate.description,
           status: candidate.status ?? 'todo',
-          scene: inferTaskScene(candidate),
+          scene: resolveTaskSceneForWrite(candidate),
           quadrant: candidate.quadrant,
           planDate,
           isDailyPlan: candidate.isDailyPlan,
           estimatedTime: candidate.estimatedMinutes,
           ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
           ...(candidate.endTime?.trim() ? { endTime: candidate.endTime.trim() } : {}),
-          ...(candidate.color?.trim() ? { color: candidate.color.trim() } : {}),
+          color: resolveTaskColorForWrite(candidate.color, settings),
           timeSpent: 0,
           createdAt: nowIso,
           updatedAt: nowIso,

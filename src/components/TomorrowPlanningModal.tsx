@@ -11,6 +11,7 @@ import { saveTask, setTaskPlanDate } from '../commands/tasks';
 import TaskDatePicker from './TaskDatePicker';
 
 import { useTheme } from '../context/ThemeContext';
+import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -30,18 +31,6 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
   const { currentTheme } = useTheme();
   
   const tomorrow = useMemo(() => dayjs().add(1, 'day').format('YYYY-MM-DD'), []);
-
-  const getDefaultColor = () => {
-    switch (currentTheme) {
-      case 'mist': return '#64748b'; // Mist Gray
-      case 'sunrise': return '#faad14'; // Sunrise Yellow
-      case 'emerald': return '#10b981'; // Emerald Green
-      case 'sky': return '#0EA5E9'; // Sky Blue
-      case 'sunset': return '#722ed1'; // Twilight Purple
-      case 'soil': return '#374151'; // Soil Black
-      default: return '#10b981';
-    }
-  };
 
   const fetchTasks = async () => {
     const dbData = await getDB();
@@ -349,7 +338,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 addTaskForm.resetFields();
             }}
         >
-            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: getDefaultColor() }}>
+            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
                 <div style={{ display: 'flex', gap: 16 }}>
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />

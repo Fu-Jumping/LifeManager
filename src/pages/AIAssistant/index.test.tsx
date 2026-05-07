@@ -741,6 +741,33 @@ describe('AIAssistantPage', () => {
     });
   });
 
+  it('passes non-empty default scene and color when confirming an unedited AI task candidate', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+
+    await parseIntoWorkbench({
+      tasks: [
+        {
+          title: '把百合和几盆花种过去',
+          isDailyPlan: false,
+        },
+      ],
+    });
+
+    expect(await screen.findByText('把百合和几盆花种过去')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /创建任务/ }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '把百合和几盆花种过去',
+          scene: expect.any(String),
+          color: expect.any(String),
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
   it('passes edited numeric project progress candidates through the confirmation boundary', async () => {
     await parseIntoWorkbench({
       projectProgressCandidates: [

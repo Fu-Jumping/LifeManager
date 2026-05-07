@@ -11,6 +11,7 @@ import TaskDatePicker from './TaskDatePicker';
 import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
 import { useTheme } from '../context/ThemeContext';
+import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -40,25 +41,6 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const { currentTheme } = useTheme();
 
-  const getDefaultColor = () => {
-    switch (currentTheme) {
-      case 'mist':
-        return '#64748b';
-      case 'sunrise':
-        return '#faad14';
-      case 'emerald':
-        return '#10b981';
-      case 'sky':
-        return '#0EA5E9';
-      case 'sunset':
-        return '#722ed1';
-      case 'soil':
-        return '#374151';
-      default:
-        return '#10b981';
-    }
-  };
-
   useEffect(() => {
     if (visible) {
       if (task) {
@@ -84,7 +66,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         setDescription('');
         setTimeMode(initialStartTime ? 'time' : 'all_day');
         form.setFieldsValue({
-          color: getDefaultColor(),
+          color: getDefaultTaskColorForTheme(currentTheme),
           status: 'todo',
           quadrant: 'q2',
           scene: 'study',

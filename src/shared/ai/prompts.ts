@@ -17,6 +17,8 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '如果输入里出现显式分段标题，要把每个分段分别理解，不要把整段内容只压缩成其中一个字段。',
     '显式分段标题常见于：学习情况、今日生活、今日计划、明日计划；不要漏掉任何一个显式分段。',
     '学习情况、今日生活优先汇入 dailySummaryDraft.appendText；今日计划优先拆成今天的 tasks；明日计划只拆成明天的 tasks。',
+    '当输入包含“今天的计划”“明天的计划”或“今天…明天…”这类时间锚点时，即使没有显式分段标题，也要拆成不同 planDate 的任务候选。',
+    '今天类任务默认对应 activeDate；如果 activeDate 缺失，则对应 currentDate。明天类任务默认对应下一天；不要把今天和明天的任务合并到同一个 planDate。',
     '当歧义可以通过离散选项澄清时，优先产出 clarificationQuestions，不要只塞进 clarifications。',
     '每轮最多产出 2 个澄清问题，每题 2 到 4 个选项。',
     '每个选项都必须包含展示文案 label 和供下一轮解析使用的 contextAppend。',
@@ -84,6 +86,8 @@ export const buildAIAssistantUserPrompt = (
     '显式分段输入规则：',
     '- 如果用户输入含有学习情况、今日生活、今日计划、明日计划等显式分段标题，不要漏掉任何一个显式分段。',
     '- 学习情况、今日生活优先进入 dailySummaryDraft；今日计划优先进入今天的 tasks；明日计划优先提取为明天的 tasks。',
+    '- 如果同一段纯文本里同时出现今天和明天的计划时间锚点，即使没有分段标题，也要拆成至少两组任务候选。',
+    '- 今天对应 activeDate/currentDate，明天对应下一天；不要把两者写到同一个 planDate。',
   ];
 
   const structuredCoverageRules = [
