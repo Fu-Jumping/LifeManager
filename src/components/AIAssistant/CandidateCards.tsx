@@ -2787,7 +2787,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
 
   return (
     <Card
-      title="鍊欓€夌粨鏋?"
+      title="候选结果"
       variant="borderless"
     >
       {content}

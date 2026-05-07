@@ -87,6 +87,8 @@ import {
   getFallbackTaskQuadrant,
   getFallbackTaskScene,
   getFallbackTaskStatus,
+  inferTaskSceneFromText,
+  normalizeAIAssistantTaskScene,
 } from '../shared/taskDefaults';
 
 export interface AppendJournalDraftInput {
@@ -401,28 +403,15 @@ const normalizeCandidateText = (value: string | undefined): string =>
     .replace(/\s+/g, ' ')
     .toLocaleLowerCase();
 
-const normalizeTaskScene = (
-  scene: AIAssistantTaskCandidate['scene'],
-): TaskScene | undefined => {
-  if (scene === 'habit') {
-    return 'self_growth';
-  }
-
-  return scene;
-};
-
-const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|实验|论文|课堂|导师|老师|quiz|exam|homework|assignment|course|lecture|review|notes|lab|paper|thesis|study/i;
-
 const inferTaskScene = (
   candidate: Pick<AIAssistantTaskCandidate, 'title' | 'description' | 'scene'>,
 ): TaskScene | undefined => {
-  const explicitScene = normalizeTaskScene(candidate.scene);
+  const explicitScene = normalizeAIAssistantTaskScene(candidate.scene);
   if (explicitScene) {
     return explicitScene;
   }
 
-  const academicText = `${candidate.title} ${candidate.description ?? ''}`;
-  return ACADEMIC_TASK_HINT_PATTERN.test(academicText) ? 'study' : undefined;
+  return inferTaskSceneFromText(candidate.title, candidate.description);
 };
 
 const resolveTaskSceneForWrite = (
@@ -605,7 +594,7 @@ export const createAIAssistantCommands = (
           ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
           ...(candidate.endTime?.trim() ? { endTime: candidate.endTime.trim() } : {}),
           ...(candidate.color?.trim() ? { color: candidate.color.trim() } : {}),
-          ...(candidate.scene ? { scene: normalizeTaskScene(candidate.scene) } : {}),
+          ...(candidate.scene ? { scene: normalizeAIAssistantTaskScene(candidate.scene) } : {}),
           ...(candidate.quadrant ? { quadrant: candidate.quadrant } : {}),
           ...(candidate.status ? { status: candidate.status } : {}),
         },

@@ -788,7 +788,7 @@ const TaskGanttResolved: React.FC<{
     };
 
     if (rows.length === 0) {
-        return <Empty description="鏆傛棤甯︽湁鏃ユ湡鐨勪换鍔? image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+        return <Empty description="暂无带有日期的任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
     }
 
     const gridWidth = 200 + allDates.length * cellWidth;
@@ -797,9 +797,9 @@ const TaskGanttResolved: React.FC<{
     return (
         <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column' }}>
             <div style={{ marginBottom: 16, display: 'flex', gap: 16, alignItems: 'center' }}>
-                <Button onClick={handlePrevRange} icon={<LeftOutlined />}>鍓?0澶?/Button>
-                <Button onClick={handleResetRange}>鍥炲埌浠婂ぉ</Button>
-                <Button onClick={handleNextRange} icon={<RightOutlined />}>鍚?0澶?/Button>
+                <Button onClick={handlePrevRange} icon={<LeftOutlined />}>前30天</Button>
+                <Button onClick={handleResetRange}>回到今天</Button>
+                <Button onClick={handleNextRange} icon={<RightOutlined />}>后30天</Button>
                 <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
             </div>
             <div style={{ display: 'flex', overflowX: 'auto', flex: 1, position: 'relative' }}>
@@ -855,7 +855,7 @@ const TaskGanttResolved: React.FC<{
                     </div>
 
                     <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
-                        <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>浠诲姟</div>
+                        <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>任务</div>
                         {allDates.map(d => {
                             const isWeekend = d.day() === 0 || d.day() === 6;
                             const isFirstDay = d.date() === 1;
@@ -875,7 +875,7 @@ const TaskGanttResolved: React.FC<{
                                 }}>
                                     {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: 'var(--color-primary)' }} />}
                                     <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? 'var(--color-primary)' : (isWeekend ? 'var(--color-primary)' : (isFirstDay ? 'var(--color-primary)' : 'var(--color-text-main)')) }}>{d.format('DD')}</div>
-                                    <div style={{ color: isWeekend ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 10 }}>{['鍛ㄦ棩','鍛ㄤ竴','鍛ㄤ簩','鍛ㄤ笁','鍛ㄥ洓','鍛ㄤ簲','鍛ㄥ叚'][d.day()]}</div>
+                                    <div style={{ color: isWeekend ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 10 }}>{['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.day()]}</div>
                                 </div>
                             );
                         })}
@@ -911,7 +911,7 @@ const TaskGanttResolved: React.FC<{
                                             {row.task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: row.task.color, flexShrink: 0 }} />}
                                             {row.isRecurring && (
                                                 <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
-                                                    閲嶅
+                                                    重复
                                                 </Tag>
                                             )}
                                             <span
@@ -942,11 +942,11 @@ const TaskGanttResolved: React.FC<{
                                             )}
                                             {onDelete && (
                                                 <Popconfirm
-                                                    title="纭畾鍒犻櫎姝や换鍔″悧锛?
+                                                    title="确定删除此任务吗？"
                                                     onConfirm={(e) => { e?.stopPropagation(); onDelete(row.task); }}
                                                     onCancel={(e) => e?.stopPropagation()}
-                                                    okText="鍒犻櫎"
-                                                    cancelText="鍙栨秷"
+                                                    okText="删除"
+                                                    cancelText="取消"
                                                     okButtonProps={{ danger: true }}
                                                 >
                                                     <Button

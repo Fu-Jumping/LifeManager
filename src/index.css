@@ -21,6 +21,89 @@ body {
   z-index: 1;
 }
 
+:root {
+  --lm-floating-bubble-bg: color-mix(in srgb, var(--color-bg-elevated), var(--color-bg-container) 28%);
+  --lm-floating-bubble-border: color-mix(in srgb, var(--color-border), #fff 14%);
+  --lm-floating-bubble-text: var(--color-text-main);
+  --lm-floating-bubble-radius: 18px;
+  --lm-floating-bubble-shadow: 0 16px 36px color-mix(in srgb, #000, transparent 86%);
+  --lm-floating-bubble-outline-shadow: inset 0 0 0 1px var(--lm-floating-bubble-border);
+  --lm-floating-panel-bg: color-mix(in srgb, var(--color-bg-elevated), var(--color-bg-container) 20%);
+  --lm-floating-panel-border: color-mix(in srgb, var(--color-border), #fff 12%);
+  --lm-floating-panel-text: var(--color-text-main);
+  --lm-floating-panel-radius: 20px;
+  --lm-floating-panel-shadow: 0 18px 42px color-mix(in srgb, #000, transparent 84%);
+  --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-floating-panel-border);
+}
+
+[data-theme='soil'] {
+  --lm-floating-bubble-bg: color-mix(in srgb, var(--color-bg-elevated), #000 12%);
+  --lm-floating-bubble-border: color-mix(in srgb, var(--color-border), #fff 12%);
+  --lm-floating-bubble-text: var(--color-text-main);
+  --lm-floating-bubble-shadow: 0 18px 40px color-mix(in srgb, #000, transparent 70%);
+  --lm-floating-panel-bg: color-mix(in srgb, var(--color-bg-elevated), #000 10%);
+  --lm-floating-panel-border: color-mix(in srgb, var(--color-border), #fff 10%);
+  --lm-floating-panel-text: var(--color-text-main);
+  --lm-floating-panel-shadow: 0 20px 44px color-mix(in srgb, #000, transparent 66%);
+}
+
+.ant-tooltip,
+.ant-popover:not(.ant-popconfirm) {
+  --antd-arrow-background-color: var(--lm-floating-bubble-bg);
+}
+
+.ant-tooltip .ant-tooltip-inner,
+.ant-popover:not(.ant-popconfirm) .ant-popover-inner {
+  background: var(--lm-floating-bubble-bg) !important;
+  color: var(--lm-floating-bubble-text) !important;
+  border: 1px solid var(--lm-floating-bubble-border) !important;
+  border-radius: var(--lm-floating-bubble-radius) !important;
+  box-shadow: var(--lm-floating-bubble-shadow), var(--lm-floating-bubble-outline-shadow) !important;
+}
+
+.ant-tooltip .ant-tooltip-arrow::before,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before {
+  background: var(--lm-floating-bubble-bg) !important;
+}
+
+.ant-tooltip .ant-tooltip-arrow,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow {
+  filter: drop-shadow(0 0 0 var(--lm-floating-bubble-border));
+}
+
+.ant-popover:not(.ant-popconfirm) .ant-popover-inner-content,
+.ant-tooltip .ant-tooltip-inner {
+  line-height: 1.4;
+}
+
+.ant-popconfirm {
+  --antd-arrow-background-color: var(--lm-floating-panel-bg);
+}
+
+.ant-popconfirm .ant-popover-inner {
+  background: var(--lm-floating-panel-bg) !important;
+  color: var(--lm-floating-panel-text) !important;
+  border: 1px solid var(--lm-floating-panel-border) !important;
+  border-radius: var(--lm-floating-panel-radius) !important;
+  box-shadow: var(--lm-floating-panel-shadow), var(--lm-floating-panel-outline-shadow) !important;
+}
+
+.ant-popconfirm .ant-popover-inner-content {
+  padding: 14px 16px 16px !important;
+}
+
+.ant-popconfirm .ant-popconfirm-message {
+  color: var(--lm-floating-panel-text);
+}
+
+.ant-popconfirm .ant-popover-arrow::before {
+  background: var(--lm-floating-panel-bg) !important;
+}
+
+.ant-popconfirm .ant-popover-arrow {
+  filter: drop-shadow(0 0 0 var(--lm-floating-panel-border));
+}
+
 /* Micro-texture Noise Overlay - Moved to App.tsx component for better lifecycle management,
    but keeping the CSS class here for reference/fallback if needed. 
    The overlay is now a div with class 'app-texture-overlay' */

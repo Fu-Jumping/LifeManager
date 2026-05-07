@@ -58,6 +58,8 @@ import {
   getFallbackTaskQuadrant,
   getFallbackTaskScene,
   getFallbackTaskStatus,
+  inferTaskSceneFromText,
+  normalizeAIAssistantTaskScene,
 } from '../../shared/taskDefaults';
 import {
   clearLocalAIAssistantDraft,
@@ -395,17 +397,12 @@ const normalizeTaskCandidateText = (value?: string): string =>
     .replace(/\s+/g, ' ')
     .toLocaleLowerCase();
 
-const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|实验|论文|课堂|导师|老师|quiz|exam|homework|assignment|course|lecture|review|notes|lab|paper|thesis|study/i;
-
 const inferFallbackTaskScene = (
   candidate: Pick<AIAssistantParsePayload['tasks'][number], 'title' | 'description' | 'scene'>,
 ): NonNullable<AIAssistantParsePayload['tasks'][number]['scene']> => {
-  if (candidate.scene) {
-    return candidate.scene;
-  }
-
-  const academicText = `${candidate.title} ${candidate.description ?? ''}`;
-  return ACADEMIC_TASK_HINT_PATTERN.test(academicText) ? 'study' : getFallbackTaskScene();
+  return normalizeAIAssistantTaskScene(candidate.scene)
+    ?? inferTaskSceneFromText(candidate.title, candidate.description)
+    ?? getFallbackTaskScene();
 };
 
 const applyTaskCandidateDefaults = (

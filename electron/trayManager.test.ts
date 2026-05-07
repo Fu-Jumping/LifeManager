@@ -1,12 +1,34 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const trayMock = {
+type TrayMenuItem = {
+  label: string;
+  click?: () => void;
+};
+
+type TrayMock = {
+  setToolTip: ReturnType<typeof vi.fn>;
+  setContextMenu: ReturnType<typeof vi.fn>;
+  on: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+  handlers: Record<string, (() => void) | undefined>;
+  menuTemplate: TrayMenuItem[];
+};
+
+const trayInstances: TrayMock[] = [];
+const createTrayMock = (): TrayMock => ({
   setToolTip: vi.fn(),
   setContextMenu: vi.fn(),
-  on: vi.fn(),
+  on: vi.fn((event: string, handler: () => void) => {
+    const currentTray = trayInstances[trayInstances.length - 1];
+    if (currentTray) {
+      currentTray.handlers[event] = handler;
+    }
+  }),
   destroy: vi.fn(),
-};
+  handlers: {},
+  menuTemplate: [],
+});
 
 const buildMenuMock = vi.fn((template: unknown) => template);
 const trayCtorMock = vi.fn();
@@ -19,6 +41,8 @@ vi.mock('electron', () => {
     Tray: class MockTray {
       constructor (iconPath: string) {
         trayCtorMock(iconPath);
+        const trayMock = createTrayMock();
+        trayInstances.push(trayMock);
         return trayMock;
       }
     },
@@ -32,10 +56,7 @@ vi.mock('electron', () => {
 
 describe('tray manager close behavior', () => {
   beforeEach(() => {
-    trayMock.setToolTip.mockClear();
-    trayMock.setContextMenu.mockClear();
-    trayMock.on.mockClear();
-    trayMock.destroy.mockClear();
+    trayInstances.length = 0;
     buildMenuMock.mockClear();
     trayCtorMock.mockClear();
   });
@@ -63,6 +84,7 @@ describe('tray manager close behavior', () => {
 
     expect(event.preventDefault).toHaveBeenCalled();
     expect(trayCtorMock).toHaveBeenCalledWith('build/icon.ico');
+    expect(trayInstances).toHaveLength(1);
     expect(hideMock).toHaveBeenCalledTimes(1);
   });
 
@@ -91,5 +113,161 @@ describe('tray manager close behavior', () => {
     expect(event.preventDefault).toHaveBeenCalled();
     expect(saveCloseAction).toHaveBeenCalledWith('quit');
     expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses the same tray instance across repeated hides until the app is restored', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const hideMock = vi.fn();
+    const win = {
+      hide: hideMock,
+      isDestroyed: () => false,
+    } as any;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp: vi.fn(),
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+    manager.hideToTray();
+
+    expect(trayCtorMock).toHaveBeenCalledTimes(1);
+    expect(hideMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('destroys the current tray before restoring from the tray menu and recreates it on the next hide', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const restoreMainWindow = vi.fn();
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp: vi.fn(),
+      restoreMainWindow,
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+
+    const firstTray = trayInstances[0];
+    const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
+    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 LifeManager');
+
+    openMenuItem?.click?.();
+
+    expect(restoreMainWindow).toHaveBeenCalledTimes(1);
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+
+    manager.hideToTray();
+
+    expect(trayCtorMock).toHaveBeenCalledTimes(2);
+    expect(trayInstances).toHaveLength(2);
+  });
+
+  it('destroys the tray before restoring on tray double-click so the next hide can rebuild it cleanly', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const restoreMainWindow = vi.fn();
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp: vi.fn(),
+      restoreMainWindow,
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+
+    const firstTray = trayInstances[0];
+    firstTray?.handlers['double-click']?.();
+
+    expect(restoreMainWindow).toHaveBeenCalledTimes(1);
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+
+    manager.hideToTray();
+
+    expect(trayCtorMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('destroys the tray before quitting from the tray menu', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const quitApp = vi.fn();
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp,
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+
+    const firstTray = trayInstances[0];
+    const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
+    const quitMenuItem = menuTemplate?.find((item) => item.label === '退出');
+
+    quitMenuItem?.click?.();
+
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+    expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows dispose to be called repeatedly and rebuilds a fresh tray afterward', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp: vi.fn(),
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+
+    const firstTray = trayInstances[0];
+    manager.dispose();
+    manager.dispose();
+
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+
+    manager.hideToTray();
+
+    expect(trayCtorMock).toHaveBeenCalledTimes(2);
   });
 });

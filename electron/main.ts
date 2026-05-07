@@ -68,6 +68,15 @@ const restoreMainWindow = () => {
   mainWindow.focus();
 };
 
+const revealMainWindow = () => {
+  if (trayManager) {
+    trayManager.showMainWindow();
+    return;
+  }
+
+  restoreMainWindow();
+};
+
 const getAppIconPath = () => (
   app.isPackaged
     ? path.join(process.resourcesPath, 'icon.ico')
@@ -279,7 +288,7 @@ function createWindow () {
   return win;
 }
 
-const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, restoreMainWindow);
+const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, revealMainWindow);
 
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
@@ -303,7 +312,7 @@ if (acquiredSingleInstanceLock) {
 
   notificationManager = createNotificationManager({
     getSettings: () => getMainDB().data.settings,
-    restoreMainWindow,
+    restoreMainWindow: revealMainWindow,
     openPage: (page) => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       mainWindow.webContents.send('lifemanager:open-page', page);

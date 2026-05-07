@@ -33,8 +33,19 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   let attachedWindow: BrowserWindowLike | null = null;
   let isQuitting = false;
 
+  const disposeTray = () => {
+    tray?.destroy();
+    tray = null;
+  };
+
+  const restoreAndDisposeTray = () => {
+    disposeTray();
+    options.restoreMainWindow();
+  };
+
   const quitApp = () => {
     isQuitting = true;
+    disposeTray();
     options.quitApp();
   };
 
@@ -47,14 +58,14 @@ export const createTrayManager = (options: TrayManagerOptions) => {
       tray.setContextMenu(Menu.buildFromTemplate([
         {
           label: '打开 LifeManager',
-          click: () => options.restoreMainWindow(),
+          click: () => restoreAndDisposeTray(),
         },
         {
           label: '退出',
           click: () => quitApp(),
         },
       ]));
-      tray.on('double-click', () => options.restoreMainWindow());
+      tray.on('double-click', () => restoreAndDisposeTray());
       return tray;
     } catch {
       return null;
@@ -111,7 +122,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const showMainWindow = () => {
-    options.restoreMainWindow();
+    restoreAndDisposeTray();
   };
 
   const markQuitting = () => {
@@ -119,8 +130,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const dispose = () => {
-    tray?.destroy();
-    tray = null;
+    disposeTray();
   };
 
   return {

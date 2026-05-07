@@ -2,12 +2,38 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const browserWindowInstances: BrowserWindowMock[] = [];
+let capturedSecondInstanceHandler: (() => void) | null = null;
+
+const trayManagerInstance = {
+  attachWindow: vi.fn(),
+  handleWindowClose: vi.fn(async () => {}),
+  showMainWindow: vi.fn(() => {
+    const win = browserWindowInstances[0];
+    if (!win) return;
+    if (win.isMinimized()) {
+      win.restore();
+    }
+    if (!win.isVisible()) {
+      win.show();
+    }
+    win.focus();
+  }),
+  markQuitting: vi.fn(),
+  dispose: vi.fn(),
+};
+
+const createTrayManagerMock = vi.fn(() => trayManagerInstance);
+const registerSingleInstanceGuardMock = vi.fn((_app: unknown, restoreMainWindow: () => void) => {
+  capturedSecondInstanceHandler = restoreMainWindow;
+  return true;
+});
 
 const appMock = {
   whenReady: vi.fn(() => Promise.resolve()),
   on: vi.fn(),
   quit: vi.fn(),
   setAppUserModelId: vi.fn(),
+  requestSingleInstanceLock: vi.fn(() => true),
   getPath: vi.fn((name: string) => {
     if (name === 'userData') return 'C:\\UserData';
     return 'C:\\Documents';
@@ -170,12 +196,7 @@ vi.mock('./notifications', () => ({
 }));
 
 vi.mock('./trayManager', () => ({
-  createTrayManager: vi.fn(() => ({
-    attachWindow: vi.fn(),
-    handleWindowClose: vi.fn(async () => {}),
-    markQuitting: vi.fn(),
-    dispose: vi.fn(),
-  })),
+  createTrayManager: createTrayManagerMock,
 }));
 
 vi.mock('./safeMainProcessLogging', () => ({
@@ -183,7 +204,7 @@ vi.mock('./safeMainProcessLogging', () => ({
 }));
 
 vi.mock('./singleInstance', () => ({
-  registerSingleInstanceGuard: vi.fn(() => true),
+  registerSingleInstanceGuard: registerSingleInstanceGuardMock,
 }));
 
 vi.mock('../src/shared/startupTheme', () => ({
@@ -216,6 +237,7 @@ describe('main window bootstrap', () => {
     browserWindowInstances.length = 0;
     vi.clearAllMocks();
     vi.resetModules();
+    capturedSecondInstanceHandler = null;
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173';
   });
 
@@ -232,5 +254,57 @@ describe('main window bootstrap', () => {
       frame: false,
       titleBarStyle: 'hidden',
     }));
+  });
+
+  it('attaches the created window to the tray manager and delegates window close handling', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    const closeListener = win?.on.mock.calls.find(([eventName]) => eventName === 'close')?.[1] as
+      | ((event: unknown) => void)
+      | undefined;
+    const closeEvent = { preventDefault: vi.fn() };
+
+    expect(createTrayManagerMock).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.attachWindow).toHaveBeenCalledWith(win);
+
+    closeListener?.(closeEvent);
+
+    expect(trayManagerInstance.handleWindowClose).toHaveBeenCalledWith(closeEvent, win);
+  });
+
+  it('marks quitting and disposes the tray manager during before-quit', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | (() => void)
+      | undefined;
+
+    beforeQuitListener?.();
+
+    expect(trayManagerInstance.markQuitting).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores a minimized and hidden main window when the second instance callback fires', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    win?.isMinimized.mockReturnValue(true);
+    win?.isVisible.mockReturnValue(false);
+
+    capturedSecondInstanceHandler?.();
+
+    expect(registerSingleInstanceGuardMock).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.showMainWindow).toHaveBeenCalledTimes(1);
+    expect(win?.restore).toHaveBeenCalledTimes(1);
+    expect(win?.show).toHaveBeenCalledTimes(1);
+    expect(win?.focus).toHaveBeenCalledTimes(1);
   });
 });

@@ -243,6 +243,114 @@ describe('ai assistant commands', () => {
     );
   });
 
+  it('treats note-oriented academic tasks as study when the AI omits scene', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-study-notes-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '上午看完所有形式化方法笔记',
+        description: '白天整理完所有数据库笔记',
+        isDailyPlan: false,
+      },
+      {
+        defaultPlanDate: '2026-04-18',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-study-notes-1',
+        title: '上午看完所有形式化方法笔记',
+        scene: 'study',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
+  it.each([
+    {
+      title: '白天整理完所有数据库资料并上传网盘备份',
+      description: '顺手把课程材料归档',
+      expectedScene: 'study',
+      id: 'ai-task-study-materials-1',
+    },
+    {
+      title: '梳理埋点方案并跟进发布回归',
+      description: '顺手排查线上告警',
+      expectedScene: 'internship',
+      id: 'ai-task-internship-release-1',
+    },
+  ] as const)('reuses shared scene inference for %s when the AI omits scene', async ({
+    title,
+    description,
+    expectedScene,
+    id,
+  }) => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => id,
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title,
+        description,
+        isDailyPlan: false,
+      },
+      {
+        defaultPlanDate: '2026-04-18',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id,
+        title,
+        scene: expectedScene,
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
   it('updates an existing task candidate through the existing task command boundary', async () => {
     const existingTask = {
       id: 'task-existing-1',

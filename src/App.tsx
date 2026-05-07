@@ -1012,11 +1012,11 @@ const AppInner: React.FC = () => {
               icon={<SettingOutlined />}
               onClick={handleOpenAIDrawerSettings}
             >
-              璁剧疆
+              设置
             </Button>
             <Button
               data-testid="ai-drawer-close-button"
-              aria-label="鍏抽棴 AI 鍔╂墜"
+              aria-label="关闭 AI 助手"
               icon={<CloseOutlined />}
               onClick={handleCloseAIDrawer}
             />

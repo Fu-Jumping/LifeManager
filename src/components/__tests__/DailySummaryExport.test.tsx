@@ -121,8 +121,8 @@ describe('DailySummaryExport', () => {
   it('does not render the journal-library entry button inside export output', () => {
     render(<DailySummaryExport {...mockProps} />);
 
-    expect(screen.queryByRole('button', { name: '鏌ョ湅鏃ヨ搴?' })).not.toBeInTheDocument();
-    expect(screen.queryByText('鏌ョ湅鏃ヨ搴?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看日记库' })).not.toBeInTheDocument();
+    expect(screen.queryByText('查看日记库')).not.toBeInTheDocument();
   });
 
   it('disables chart animation in export mode', () => {

@@ -913,7 +913,7 @@
   color: var(--notes-editor-tooltip-text) !important;
   border: 1px solid var(--notes-editor-tooltip-border) !important;
   border-radius: 999px;
-  box-shadow: var(--notes-editor-tooltip-shadow);
+  box-shadow: var(--notes-editor-tooltip-shadow), inset 0 0 0 1px var(--notes-editor-tooltip-border);
   padding: 6px 10px;
   min-height: auto;
 }
@@ -923,6 +923,7 @@
   --notes-editor-tooltip-text: var(--color-text-main);
   --notes-editor-tooltip-border: var(--color-border);
   --notes-editor-tooltip-shadow: 0 8px 20px color-mix(in srgb, #000, transparent 88%);
+  --antd-arrow-background-color: var(--notes-editor-tooltip-bg);
 }
 
 body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
@@ -934,6 +935,10 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 
 .notes-toolbar-tooltip .ant-tooltip-arrow::before {
   background: var(--notes-editor-tooltip-bg) !important;
+}
+
+.notes-toolbar-tooltip .ant-tooltip-arrow {
+  filter: drop-shadow(0 0 0 var(--notes-editor-tooltip-border));
 }
 
 .notes-toolbar-tooltip-anchor {
