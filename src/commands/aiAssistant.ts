@@ -84,7 +84,9 @@ import { isProjectTask } from '../services/projectRules';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import {
   getDefaultTaskColorFromSettings,
+  getFallbackTaskQuadrant,
   getFallbackTaskScene,
+  getFallbackTaskStatus,
 } from '../shared/taskDefaults';
 
 export interface AppendJournalDraftInput {
@@ -549,9 +551,9 @@ export const createAIAssistantCommands = (
           id: createId(),
           title: candidate.title,
           description: candidate.description,
-          status: candidate.status ?? 'todo',
+          status: candidate.status ?? getFallbackTaskStatus(),
           scene: resolveTaskSceneForWrite(candidate),
-          quadrant: candidate.quadrant,
+          quadrant: candidate.quadrant ?? getFallbackTaskQuadrant(),
           planDate,
           isDailyPlan: candidate.isDailyPlan,
           estimatedTime: candidate.estimatedMinutes,

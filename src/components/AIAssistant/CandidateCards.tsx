@@ -1112,7 +1112,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {task.planDate ? <Tag>{task.planDate}</Tag> : null}
                           {task.startTime ? <Tag>开始 {task.startTime}</Tag> : null}
                           {task.endTime ? <Tag>结束 {task.endTime}</Tag> : null}
-                          {task.color ? <Tag color={task.color}>颜色 {task.color}</Tag> : null}
                         </Space>
                         {task.description ? (
                           <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>

@@ -55,7 +55,9 @@ import {
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import {
   getDefaultTaskColorFromSettings,
+  getFallbackTaskQuadrant,
   getFallbackTaskScene,
+  getFallbackTaskStatus,
 } from '../../shared/taskDefaults';
 import {
   clearLocalAIAssistantDraft,
@@ -412,6 +414,8 @@ const applyTaskCandidateDefaults = (
 ): AIAssistantParsePayload['tasks'][number] => ({
   ...candidate,
   scene: inferFallbackTaskScene(candidate),
+  quadrant: candidate.quadrant ?? getFallbackTaskQuadrant(),
+  status: candidate.status ?? getFallbackTaskStatus(),
   color: candidate.color?.trim() || getDefaultTaskColorFromSettings(settings),
 });
 

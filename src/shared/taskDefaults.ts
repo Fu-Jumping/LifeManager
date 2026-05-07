@@ -1,4 +1,4 @@
-import type { AppSettings, ResolvedThemeMode, TaskScene } from '../types';
+import type { AppSettings, ResolvedThemeMode, TaskQuadrant, TaskScene, TaskStatus } from '../types';
 import { resolveConfiguredTheme } from './startupTheme';
 
 export const getDefaultTaskColorForTheme = (theme: ResolvedThemeMode): string => {
@@ -25,3 +25,7 @@ export const getDefaultTaskColorFromSettings = (
 ): string => getDefaultTaskColorForTheme(resolveConfiguredTheme(settings?.general?.theme));
 
 export const getFallbackTaskScene = (): TaskScene => 'life';
+
+export const getFallbackTaskQuadrant = (): TaskQuadrant => 'q2';
+
+export const getFallbackTaskStatus = (): TaskStatus => 'todo';

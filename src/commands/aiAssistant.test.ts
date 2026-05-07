@@ -96,6 +96,8 @@ describe('ai assistant commands', () => {
         id: 'ai-task-active-date-1',
         title: '处理统计页导出问题',
         scene: 'study',
+        status: 'todo',
+        quadrant: 'q2',
         isDailyPlan: false,
         planDate: '2026-04-18',
       }),

@@ -741,7 +741,7 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('passes non-empty default scene and color when confirming an unedited AI task candidate', async () => {
+  it('shows non-empty default task metadata and passes it when confirming an unedited AI task candidate', async () => {
     confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
 
     await parseIntoWorkbench({
@@ -754,6 +754,9 @@ describe('AIAssistantPage', () => {
     });
 
     expect(await screen.findByText('把百合和几盆花种过去')).toBeInTheDocument();
+    expect(screen.getByText('待办')).toBeInTheDocument();
+    expect(screen.getByText('重要不紧急')).toBeInTheDocument();
+    expect(screen.queryByText(/颜色\s+#/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /创建任务/ }));
 
     await waitFor(() => {
@@ -762,6 +765,8 @@ describe('AIAssistantPage', () => {
           title: '把百合和几盆花种过去',
           scene: expect.any(String),
           color: expect.any(String),
+          status: 'todo',
+          quadrant: 'q2',
         }),
         expect.any(Object),
       );
