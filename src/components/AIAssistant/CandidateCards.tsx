@@ -631,6 +631,39 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     setEditingKeys({});
   }, [result?.parsedAt]);
 
+  const emptyState = !result ? (
+    <Card
+      title="候选结果"
+      variant="borderless"
+      style={{ height: '100%' }}
+      styles={{
+        body: {
+          height: '100%',
+          minHeight: 0,
+        },
+      }}
+    >
+      <div
+        style={{
+          height: '100%',
+          minHeight: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="这里会按任务、总结、周回顾和健康候选展示 AI 的拆分结果。"
+        />
+      </div>
+    </Card>
+  ) : null;
+
+  if (emptyState) {
+    return emptyState;
+  }
+
   if (!result) {
     return (
       <Card title="候选结果" variant="borderless">
@@ -763,7 +796,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     </Card>
   );
 
-  return (
+  const content = (
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       {!result.ok ? (
         <Alert
@@ -2317,6 +2350,24 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
         ) : null;
       })}
     </Space>
+  );
+
+  return (
+    <Card
+      title="鍊欓€夌粨鏋?"
+      variant="borderless"
+      style={{ height: '100%' }}
+      styles={{
+        body: {
+          height: '100%',
+          minHeight: 0,
+        },
+      }}
+    >
+      <div style={{ height: '100%', minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
+        {content}
+      </div>
+    </Card>
   );
 };
 

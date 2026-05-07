@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { Alert, App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Input, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, RobotOutlined } from '@ant-design/icons';
+import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Input, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -8,7 +8,7 @@ import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
-import { saveTask } from '../commands/tasks';
+import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import CustomLoading from '../components/CustomLoading';
 import TaskEmptyState from '../components/TaskEmptyState';
@@ -17,7 +17,7 @@ import SleepCard from '../components/Sleep/SleepCard';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
-import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
+import { resolveTasksForDate } from '../services/recurringTasks';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
@@ -28,11 +28,6 @@ import { captureElementToPngDataUrl } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
-import {
-  buildAIAssistantLaunchRequest,
-  getAIAssistantEntrySourceUi,
-} from '../shared/ai/entrySourceUi';
-import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -104,7 +99,6 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
 
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
-  onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
 }) => {
@@ -314,6 +308,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
       }
+      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        setData((prev) => (
+          prev
+            ? {
+                ...prev,
+                taskOccurrences: detail.value as NonNullable<DBData['taskOccurrences']>,
+              }
+            : prev
+        ));
+      }
       if (detail.key === 'journals' && detail.value) {
         const nextJournals = detail.value as DBData['journals'];
         setData((prev) => (prev ? { ...prev, journals: nextJournals } : prev));
@@ -445,22 +449,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
-    const dbData = await getDB();
-    const latestTasks = dbData.tasks || [];
-    const latestTask = latestTasks.find(t => t.id === taskId);
+    await setTaskCompleted(taskId, checked);
 
-    if (!latestTask || latestTask.deletedAt) {
-      setData((prev) => (prev ? { ...prev, tasks: latestTasks } : prev));
-      if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: latestTasks };
-      return;
-    }
-
-    const saveResult = await saveTask({
-      ...latestTask,
-      status: checked ? 'completed' : 'todo',
-    });
-    setData((prev) => (prev ? { ...prev, tasks: saveResult.tasks } : prev));
-    if (dataRef.current) dataRef.current = { ...dataRef.current, tasks: saveResult.tasks };
+    const latestSnapshot = await getDB();
+    setData((prev) => (prev ? { ...prev, ...latestSnapshot } : latestSnapshot));
+    dataRef.current = latestSnapshot;
   };
 
   const ensureExportTargetReady = React.useCallback(async () => {
@@ -535,7 +528,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   // Derived Data - must be before early return to maintain Hooks order
   const displayRegularTasks = useMemo(() => {
     if (!data) return [];
-    return data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, currentDate));
+    return [
+      ...data.tasks.filter(
+        (task) =>
+          task.dateMode !== 'recurring'
+          && isRegularTaskVisibleOnDate(task, currentDate),
+      ),
+      ...resolveTasksForDate(data, currentDate),
+    ];
   }, [data, currentDate]);
 
   const displayProjects = useMemo(() => {
@@ -551,10 +551,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const tomorrowTasks = useMemo(() => {
     if (!data) return [];
     const tomorrow = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
-    return data.tasks.filter(t => {
-      if (t.deletedAt) return false;
-      return t.planDate === tomorrow;
-    });
+    return [
+      ...data.tasks.filter((task) => {
+        if (task.deletedAt || task.dateMode === 'recurring') return false;
+        return task.planDate === tomorrow;
+      }),
+      ...resolveTasksForDate(data, tomorrow),
+    ];
   }, [data, currentDate]);
 
   const DailySummaryExportComponent = dailySummaryExportComponentRef.current;
@@ -637,13 +640,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     () => (data ? buildDailySummaryExportData(data, currentDate) : null),
     [currentDate, data],
   );
-  const dailySummaryMemoryReminder = useMemo(() => buildPendingMemoryReminder(
-    data?.aiMemoryCards,
-    {
-      surface: 'daily-summary',
-      activeDate: currentDate,
-    },
-  ), [currentDate, data?.aiMemoryCards]);
 
   if (loading || !data) {
     return (
@@ -657,77 +653,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...data.settings?.dailySummary?.sections,
   };
-  const dailySummarySourceUi = getAIAssistantEntrySourceUi('daily-summary');
   const currentJournal = data.journals[currentDate];
-  const openTodayTasks = displayRegularTasks.filter((task) => task.status !== 'completed');
-  const dailySummaryBaseContextSummary = buildDailySummaryAIContextSummary({
-    currentDate,
-    todayTaskTotal: displayRegularTasks.length,
-    todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
-    tomorrowTaskCount: tomorrowTasks.length,
-    lifeLogText: currentJournal?.lifeLog,
-  });
-
-  const handleOpenDailySummaryAI = (
-    mode: 'capture' | 'pending-memory' = 'capture',
-  ) => {
-    const sections: string[] = [];
-    const openTaskTitles = openTodayTasks.slice(0, 5).map((task) => task.title);
-    const pendingReminderItems = dailySummaryMemoryReminder?.items ?? [];
-
-    if (currentJournal?.lifeLog?.trim()) {
-      sections.push(`今日记录：\n${currentJournal.lifeLog.trim()}`);
-    }
-
-    const suggestedInput = sections.length > 0
-      ? `${sections.join('\n\n')}\n\n请帮我整理成任务和今日总结补充；如果有明天的事，请直接整理成明天任务。`
-      : dailySummarySourceUi.defaultSuggestedInput;
-    const pendingMemoryInput = [
-      pendingReminderItems.length > 0
-        ? [
-          '待确认记忆线索：',
-          pendingReminderItems.map((item) => {
-            const sourceSuffix = item.sourceLabel
-              ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
-              : '';
-            return `- ${item.title}：${item.summary}${sourceSuffix}`;
-          }).join('\n'),
-        ].join('\n')
-        : '当前有待确认记忆，但线索信息暂不完整，请先补全可确认内容。',
-      openTaskTitles.length > 0
-        ? `今天仍在推进的任务：\n${openTaskTitles.map((item) => `- ${item}`).join('\n')}`
-        : null,
-      currentJournal?.lifeLog?.trim()
-        ? `今日记录片段：\n${currentJournal.lifeLog.trim()}`
-        : '今日记录还比较空，请优先帮我补充能支撑记忆确认的事实线索。',
-      '请先给出需要追问的关键问题，再整理可确认的记忆草稿和对应任务候选。',
-    ].filter(Boolean).join('\n\n');
-
-    const nextSuggestedInput = mode === 'pending-memory'
-      ? pendingMemoryInput
-      : suggestedInput;
-    const nextContextSummary = mode === 'pending-memory'
-      ? [
-        dailySummaryBaseContextSummary,
-        dailySummaryMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
-        '当前入口：待确认记忆补全',
-      ].join('；')
-      : [
-        dailySummaryBaseContextSummary,
-        openTaskTitles.length > 0
-          ? `今日未完成重点：${openTaskTitles.join(' / ')}`
-          : '今日未完成重点为空',
-      ].join('；');
-
-    onOpenAIAssistant?.(buildAIAssistantLaunchRequest('daily-summary', {
-      suggestedInput: nextSuggestedInput,
-      contextSummary: nextContextSummary,
-      activeDate: currentDate,
-      sourceState: {
-        activeDate: currentDate,
-      },
-    }));
-  };
   const visibleColumnCount = Math.max(
     [
       sectionVisibility.sleep || sectionVisibility.focus,
@@ -1049,17 +975,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     >
                         查看日记库
                     </Button>
-                    <Button
-                        data-testid="daily-summary-topbar-ai-button"
-                        type="default"
-                        size="large"
-                        shape="round"
-                        icon={<RobotOutlined />}
-                        style={topBarJournalLibraryEntryButtonStyle}
-                        onClick={() => handleOpenDailySummaryAI('capture')}
-                    >
-                        {dailySummarySourceUi.entryButtonLabel}
-                    </Button>
                 </div>
                 <Button 
                     data-testid="daily-summary-export-button"
@@ -1083,48 +998,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             </div>
         </div>
       </Card>
-      {dailySummaryMemoryReminder ? (
-        <Alert
-          data-testid="daily-summary-pending-memory-reminder"
-          type="info"
-          showIcon
-          style={{ marginTop: 12, marginBottom: 12, borderRadius: 12 }}
-          title={dailySummaryMemoryReminder.headline}
-          description={(
-            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-              <Text type="secondary">
-                {dailySummaryMemoryReminder.detail}
-              </Text>
-              {dailySummaryMemoryReminder.items.map((item) => (
-                <div key={item.id}>
-                  <Text strong>{item.title}</Text>
-                  <Text type="secondary">{`：${item.summary}`}</Text>
-                  {item.sourceLabel ? (
-                    <div>
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.sourceDate
-                          ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
-                          : `最近线索：${item.sourceLabel}`}
-                      </Text>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-              <div>
-                <Button
-                  data-testid="daily-summary-pending-memory-ai-button"
-                  size="small"
-                  icon={<RobotOutlined />}
-                  onClick={() => handleOpenDailySummaryAI('pending-memory')}
-                >
-                  带着这些线索去 AI
-                </Button>
-              </div>
-            </Space>
-          )}
-        />
-      ) : null}
-
       <Row gutter={[24, 24]} style={{ flex: 1, minHeight: 0 }}>
         {/* Column 1: 今日学习 & 专注 */}
         {(sectionVisibility.sleep || sectionVisibility.focus) && (

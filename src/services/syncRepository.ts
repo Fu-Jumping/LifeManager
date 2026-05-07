@@ -369,6 +369,9 @@ export const createSyncRepository = (
       const snapshot = await appRepo.readSnapshot();
       const items = [
         ...snapshot.tasks.map((task) => serializeEntity('tasks', task, deviceId)),
+        ...(snapshot.taskOccurrences ?? []).map((record) =>
+          serializeEntity('taskOccurrences', record, deviceId),
+        ),
         ...snapshot.sleepRecords.map((record) =>
           serializeEntity('sleepRecords', record, deviceId),
         ),

@@ -101,6 +101,55 @@ describe('aiAssistantContextPack', () => {
     expect(pack.evidence.some((item) => item.id === 'weekly-review:review-1')).toBe(true);
   });
 
+  it('uses resolved recurring occurrences as task evidence instead of exposing the recurring rule task as a dated task', () => {
+    const snapshot = createSnapshot();
+    snapshot.tasks = [
+      {
+        id: 'recurring-study',
+        title: 'Daily course review',
+        status: 'todo',
+        scene: 'study',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-16T09:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+        dateMode: 'recurring',
+        startDate: '2026-04-16',
+        recurringRule: {
+          frequency: 'daily',
+          interval: 1,
+        },
+      },
+    ];
+    snapshot.taskOccurrences = [
+      {
+        id: 'recurring-study:2026-04-18',
+        taskId: 'recurring-study',
+        occurrenceDate: '2026-04-18',
+        statusOverride: 'completed',
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-04-18',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'task:recurring-study:2026-04-18',
+        sourceType: 'task',
+        title: 'Daily course review',
+        summary: expect.stringContaining('completed'),
+        date: '2026-04-18',
+      }),
+    ]));
+    expect(pack.evidence.some((item) => item.id === 'task:recurring-study')).toBe(false);
+  });
+
   it('prefers active memory evidence when searching recall context', () => {
     const pack = buildAIAssistantContextPack(createSnapshot(), {
       source: 'task-manager',
@@ -332,7 +381,7 @@ describe('aiAssistantContextPack', () => {
 
     const pack = buildAIAssistantContextPack(snapshot, {
       source: 'task-manager',
-      activeDate: '2026-04-18',
+      activeDate: '2026-04-14',
       memories: [],
     });
 

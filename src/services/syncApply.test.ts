@@ -10,6 +10,7 @@ import type {
   DietRecord,
   Semester,
   SleepRecord,
+  TaskOccurrenceRecord,
   WeeklyReview,
 } from '../types';
 import type { SyncRecordEnvelope } from '../types/sync';
@@ -17,6 +18,7 @@ import { applySyncRecordsToSnapshot } from './syncApply';
 
 const createSnapshot = (): DBData => ({
   tasks: [],
+  taskOccurrences: [],
   habits: [],
   habitRecords: [],
   focusLogs: [],
@@ -69,6 +71,48 @@ const createSnapshot = (): DBData => ({
 });
 
 describe('syncApply expanded domains', () => {
+  it('applies taskOccurrence records with last-write-wins semantics', () => {
+    const occurrence: TaskOccurrenceRecord = {
+      id: 'task-1:2026-03-24',
+      taskId: 'task-1',
+      occurrenceDate: '2026-03-24',
+      statusOverride: 'completed',
+      createdAt: '2026-03-24T08:00:00.000Z',
+      updatedAt: '2026-03-24T10:00:00.000Z',
+    };
+
+    const result = applySyncRecordsToSnapshot(createSnapshot(), [
+      {
+        domain: 'taskOccurrences',
+        recordId: occurrence.id,
+        operation: 'upsert',
+        payload: occurrence,
+        updatedAt: occurrence.updatedAt,
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-task-occurrence-1',
+      },
+      {
+        domain: 'taskOccurrences',
+        recordId: occurrence.id,
+        operation: 'delete',
+        payload: null,
+        updatedAt: '2026-03-24T11:00:00.000Z',
+        deletedAt: '2026-03-24T11:00:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-task-occurrence-delete-1',
+      },
+    ] as SyncRecordEnvelope[]);
+
+    expect(result.appliedCount).toBe(2);
+    expect(result.snapshot.taskOccurrences).toEqual([
+      expect.objectContaining({
+        id: 'task-1:2026-03-24',
+        deletedAt: '2026-03-24T11:00:00.000Z',
+        updatedAt: '2026-03-24T11:00:00.000Z',
+      }),
+    ]);
+  });
+
   it('does not apply identical water record echoes back onto the same snapshot', () => {
     const localWaterRecord = normalizeDailyWaterRecord({
       id: 'water:2026-03-23',

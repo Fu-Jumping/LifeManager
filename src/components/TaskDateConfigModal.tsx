@@ -24,6 +24,8 @@ type FormValues = {
   recurringStart?: dayjs.Dayjs;
   recurringFrequency?: NonNullable<Task['recurringRule']>['frequency'];
   recurringInterval?: number;
+  recurringByDay?: number[];
+  recurringUntil?: dayjs.Dayjs;
   projectKind?: 'stage' | 'continuous';
   projectStatus?: ProjectStatus;
   progressType?: NonNullable<Task['progressConfig']>['type'];
@@ -115,6 +117,8 @@ function toFormValues(value?: TaskDateValue): FormValues {
     recurringStart: value?.startDate ? dayjs(value.startDate) : mode === 'recurring' ? today : undefined,
     recurringFrequency: value?.recurringRule?.frequency || 'daily',
     recurringInterval: value?.recurringRule?.interval || 1,
+    recurringByDay: value?.recurringRule?.byDay || [],
+    recurringUntil: value?.recurringRule?.until ? dayjs(value.recurringRule.until) : undefined,
     projectKind,
     projectStatus,
     progressType,
@@ -153,6 +157,10 @@ function fromFormValues(values: FormValues): TaskDateValue {
       recurringRule: {
         frequency: values.recurringFrequency || 'daily',
         interval: values.recurringInterval || 1,
+        ...(values.recurringFrequency === 'weekly' && values.recurringByDay?.length
+          ? { byDay: values.recurringByDay }
+          : {}),
+        ...(values.recurringUntil ? { until: dateStr(values.recurringUntil) } : {}),
       },
     };
   }
@@ -208,6 +216,8 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
     value?.endDate,
     value?.recurringRule?.frequency,
     value?.recurringRule?.interval,
+    value?.recurringRule?.byDay?.join(','),
+    value?.recurringRule?.until,
     value?.progressConfig?.type,
     value?.progressConfig?.total,
     value?.progressConfig?.unit,
@@ -265,7 +275,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
           </Radio.Group>
         </Form.Item>
 
-        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType}>
+        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType || prev.recurringFrequency !== curr.recurringFrequency}>
           {({ getFieldValue, setFieldValue }) => {
             const mode = getFieldValue('dateMode') as DateMode;
 
@@ -297,6 +307,9 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             }
 
             if (mode === 'recurring') {
+              const recurringFrequency =
+                (getFieldValue('recurringFrequency') as FormValues['recurringFrequency']) || 'daily';
+
               return (
                 <>
                   <div style={{ display: 'flex', gap: 12 }}>
@@ -313,6 +326,25 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     </Form.Item>
                   </div>
                   <Form.Item name="recurringStart" label="开始于" rules={[{ required: true }]}>
+                    <DatePicker style={{ width: '100%' }} />
+                  </Form.Item>
+                  {recurringFrequency === 'weekly' && (
+                    <Form.Item name="recurringByDay" label="Weekdays">
+                      <Select
+                        mode="multiple"
+                        options={[
+                          { label: 'Sun', value: 0 },
+                          { label: 'Mon', value: 1 },
+                          { label: 'Tue', value: 2 },
+                          { label: 'Wed', value: 3 },
+                          { label: 'Thu', value: 4 },
+                          { label: 'Fri', value: 5 },
+                          { label: 'Sat', value: 6 },
+                        ]}
+                      />
+                    </Form.Item>
+                  )}
+                  <Form.Item name="recurringUntil" label="Until">
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                 </>

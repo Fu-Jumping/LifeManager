@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 
 import type { DBData, FocusLog } from '../types';
 import { getDailyProjectCollections } from '../services/projectCollections';
+import { resolveTasksForDate } from '../services/recurringTasks';
 import { isActiveFocusLog } from './syncFilters';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
@@ -72,14 +73,24 @@ export function buildDailySummaryDisplayFocusLogs(focusLogs: FocusLog[], targetD
 }
 
 export function buildDailySummaryExportData(data: DBData, targetDate: string) {
-  const displayRegularTasks = data.tasks.filter((task) => isRegularTaskVisibleOnDate(task, targetDate));
+  const displayRegularTasks = [
+    ...data.tasks.filter(
+      (task) =>
+        task.dateMode !== 'recurring'
+        && isRegularTaskVisibleOnDate(task, targetDate),
+    ),
+    ...resolveTasksForDate(data, targetDate),
+  ];
   const displayProjects = getDailyProjectCollections(data.tasks, targetDate);
   const displayTasks = [...displayRegularTasks, ...displayProjects];
   const tomorrow = dayjs(targetDate).add(1, 'day').format('YYYY-MM-DD');
-  const tomorrowTasks = data.tasks.filter((task) => {
-    if (task.deletedAt) return false;
-    return task.planDate === tomorrow;
-  });
+  const tomorrowTasks = [
+    ...data.tasks.filter((task) => {
+      if (task.deletedAt || task.dateMode === 'recurring') return false;
+      return task.planDate === tomorrow;
+    }),
+    ...resolveTasksForDate(data, tomorrow),
+  ];
 
   const activeTodayFocusLogs = data.focusLogs.filter((log) => log.date === targetDate && isActiveFocusLog(log));
   const totalFocusTime = activeTodayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);

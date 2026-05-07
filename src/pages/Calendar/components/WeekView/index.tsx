@@ -10,6 +10,7 @@ import CourseBlock from './CourseBlock';
 import TaskBlock from './TaskBlock';
 import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR } from '../../utils';
 import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
+import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 
 interface WeekViewProps {
     date: dayjs.Dayjs;
@@ -64,9 +65,10 @@ const WeekView: React.FC<WeekViewProps> = ({
     const weekTasks = useMemo(() => {
         const startStr = startOfWeek.format('YYYY-MM-DD');
         const endStr = startOfWeek.endOf(weekStartDay === 1 ? 'isoWeek' : 'week').format('YYYY-MM-DD');
-        
-        return data.tasks.filter(t => {
+
+        const datedBaseTasks = data.tasks.filter(t => {
              if (t.deletedAt) return false;
+             if (t.dateMode === 'recurring') return false;
              // Check overlap with week
              const tStart = t.startDate || t.planDate;
              if (!tStart) return false;
@@ -81,7 +83,13 @@ const WeekView: React.FC<WeekViewProps> = ({
              
              return false;
         });
-    }, [data.tasks, startOfWeek, weekStartDay]);
+        const recurringTasks = resolveTasksForDateRange(data, {
+            startDate: startStr,
+            endDate: endStr,
+        });
+
+        return [...datedBaseTasks, ...recurringTasks];
+    }, [data, startOfWeek, weekStartDay]);
 
     const timedTasks = weekTasks.filter(t => t.startTime);
     const allDayTasks = weekTasks.filter(t => !t.startTime);
@@ -155,7 +163,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                 const timeStr = parts[3]; // "09:00"
                 const targetDate = weekDays[dayIndex].format('YYYY-MM-DD');
                 
-                const task = data.tasks.find(t => t.id === draggableId);
+                const task = weekTasks.find(t => t.id === draggableId);
                 if (!task) return;
 
                 const originDate = task.startDate || task.planDate;

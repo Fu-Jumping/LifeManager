@@ -19,8 +19,8 @@ import {
   RiseOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
-import type { Task, FocusLog, Habit, HabitRecord } from "../../../../types";
-import { isProjectTask } from "../../../../services/projectRules";
+import type { Task, FocusLog, Habit, HabitRecord, TaskOccurrenceRecord } from "../../../../types";
+import { buildNonProjectTaskRangeSummary } from "../../../../services/recurringTaskRangeSummary";
 import LegendPieChart from "../../../../components/LegendPieChart";
 import {
   findActiveHabitRecord,
@@ -30,6 +30,7 @@ import {
 
 interface FocusStatisticsProps {
   tasks: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
   focusLogs: FocusLog[];
   habits: Habit[];
   habitRecords: HabitRecord[];
@@ -39,6 +40,7 @@ interface FocusStatisticsProps {
 
 const FocusStatistics: React.FC<FocusStatisticsProps> = ({
   tasks,
+  taskOccurrences = [],
   focusLogs,
   habits,
   habitRecords,
@@ -91,24 +93,19 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
 
   const taskStats = useMemo(() => {
     const [start, end] = dateRange;
+    const summary = buildNonProjectTaskRangeSummary(
+      {
+        tasks,
+        taskOccurrences,
+      },
+      {
+        startDate: start.format("YYYY-MM-DD"),
+        endDate: end.format("YYYY-MM-DD"),
+      },
+    );
 
-    const relevantTasks = tasks.filter((t) => {
-      if (isProjectTask(t)) return false;
-      const targetDate = t.startDate || t.planDate || t.updatedAt.split("T")[0];
-      const d = dayjs(targetDate);
-      return (
-        (d.isSame(start, "day") || d.isAfter(start)) &&
-        (d.isSame(end, "day") || d.isBefore(end))
-      );
-    });
-
-    const completed = relevantTasks.filter(
-      (t) => t.status === "completed",
-    ).length;
-    const validTotal = relevantTasks.length;
-
-    return { completed, total: validTotal };
-  }, [tasks, dateRange]);
+    return { completed: summary.completed, total: summary.total };
+  }, [dateRange, taskOccurrences, tasks]);
 
   const habitData = useMemo(() => {
     return datesInView.map((date) => {
@@ -160,11 +157,16 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
   const todayTaskDistribution = useMemo(() => {
     if (rangeType !== "today") return [];
     const todayStr = dateRange[0].format("YYYY-MM-DD");
-    const relevantTasks = tasks.filter((t) => {
-      if (isProjectTask(t)) return false;
-      const d = t.startDate || t.planDate;
-      return d === todayStr;
-    });
+    const relevantTasks = buildNonProjectTaskRangeSummary(
+      {
+        tasks,
+        taskOccurrences,
+      },
+      {
+        startDate: todayStr,
+        endDate: todayStr,
+      },
+    ).tasks;
 
     const dist = { completed: 0, todo: 0 };
     relevantTasks.forEach((t) => {
@@ -176,7 +178,7 @@ const FocusStatistics: React.FC<FocusStatisticsProps> = ({
       { name: "已完成", value: dist.completed, color: "#10b981" },
       { name: "待办", value: dist.todo, color: "#e5e7eb" },
     ].filter((d) => d.value > 0);
-  }, [tasks, rangeType, dateRange]);
+  }, [dateRange, rangeType, taskOccurrences, tasks]);
 
   const cardStyle = {
     borderRadius: 16,

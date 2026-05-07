@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Alert,
   Tabs,
   Table,
   Button,
@@ -40,7 +39,6 @@ import {
   DashboardOutlined,
   LeftOutlined,
   RightOutlined,
-  RobotOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import { v4 as uuidv4 } from 'uuid';
@@ -66,6 +64,7 @@ import {
   PROJECT_STATUS_META,
   syncProjectTask,
 } from '../services/projectRules';
+import { resolveTasksForDate, resolveTasksForDateRange } from '../services/recurringTasks';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { fromMinutes } from '../utils/progressTime';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
@@ -73,11 +72,6 @@ import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/dateFormatting';
 import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
-import {
-  buildAIAssistantLaunchRequest,
-} from '../shared/ai/entrySourceUi';
-import { buildTaskManagerAIContextSummary } from '../shared/ai/entryContextSummary';
-import { buildPendingMemoryReminder } from '../services/aiPendingMemoryReminder';
 import type {
   AIAssistantLaunchRequest,
   AIAssistantTaskManagerSourceState,
@@ -88,7 +82,6 @@ const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
 const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
 const RecycleBinModal = lazy(() => import('../components/RecycleBinModal'));
-const ACADEMIC_DEADLINE_KEYWORD = /(考试|测验|作业|实验|论文|quiz|exam|deadline|ddl)/i;
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -215,7 +208,13 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                               {TASK_SCENES[task.scene]?.label}
                             </Tag>
                           )}
+                          {task.dateMode === 'recurring' && (
+                            <Tag color="processing" style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
+                              Recurring
+                            </Tag>
+                          )}
                         </Space>
+                        {task.dateMode !== 'recurring' && (
                         <Button
                           type="text"
                           size="small"
@@ -232,6 +231,7 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                           }}
                           style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto', marginRight: 4 }}
                         />
+                        )}
                         <Button
                           type="text"
                           size="small"
@@ -377,10 +377,18 @@ const TaskTable: React.FC<TaskTableProps> = React.memo(({ tasks, columns, onTask
   );
 });
 
-const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = ({ tasks, settings, onView, onTaskUpdate, onDelete }) => {
+const TaskGantt: React.FC<{ tasks: Task[], taskOccurrences?: NonNullable<DBData['taskOccurrences']>, settings?: AppSettings | null, onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = (props) => <TaskGanttResolved {...props} />;
+/*
+const TaskGanttLegacy: React.FC<{ tasks: Task[], taskOccurrences?: NonNullable<DBData['taskOccurrences']>, settings?: AppSettings | null, onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = ({ tasks, taskOccurrences = [], settings, onView, onTaskUpdate, onDelete }) => {
     // Default range: Yesterday to 30 days after
     const [startDate, setStartDate] = useState(dayjs().subtract(1, 'day').startOf('day'));
     const [daysToShow] = useState(30);
+    const cellWidth = 40;
+    const headerHeight = 40;
+    const baseRowHeight = 48;
+    const segmentHeight = 18;
+    const segmentGap = 4;
+    const rowPaddingY = 12;
 
     const allDates = useMemo(() => {
         const dates = [];
@@ -408,7 +416,7 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
 
     const sortedTasks = useMemo(() => {
         return [...tasks]
-            .filter(t => t.startDate || t.endDate) // Show tasks that have at least one date
+            .filter(t => t.startDate || t.endDate)
             .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
     }, [tasks]);
 
@@ -453,7 +461,6 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                         flexShrink: 0
                     }}
                 >
-                    {/* Grid Background */}
                     <div
                         data-testid="task-gantt-grid-background"
                         style={{
@@ -491,7 +498,6 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                         })}
                     </div>
 
-                    {/* Header */}
                     <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
                         <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>任务</div>
                         {allDates.map(d => {
@@ -518,8 +524,6 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
                             );
                         })}
                     </div>
-                    
-                    {/* Rows */}
                     <div>
                         {visibleTasks.map(task => {
                             // Calculate position and width
@@ -618,8 +622,761 @@ const TaskGantt: React.FC<{ tasks: Task[], settings?: AppSettings | null, onView
         </div>
     );
 };
+*/
 
-import ProgressTaskItem from '../components/ProgressTaskItem';
+/*
+const TaskGanttResolved: React.FC<{
+  tasks: Task[];
+  taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
+  settings?: AppSettings | null;
+  onView: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+}> = ({ tasks, taskOccurrences = [], settings, onView, onTaskUpdate, onDelete }) => {
+    const [startDate, setStartDate] = useState(dayjs().subtract(1, 'day').startOf('day'));
+    const [daysToShow] = useState(30);
+    const cellWidth = 40;
+    const headerHeight = 40;
+    const baseRowHeight = 48;
+    const segmentHeight = 18;
+    const segmentGap = 4;
+    const rowPaddingY = 12;
+
+    const allDates = useMemo(() => {
+        const dates = [];
+        let curr = startDate.clone();
+        const endDate = startDate.add(daysToShow, 'day');
+
+        while (curr.isBefore(endDate) || curr.isSame(endDate, 'day')) {
+            dates.push(curr);
+            curr = curr.add(1, 'day');
+        }
+        return dates;
+    }, [startDate, daysToShow]);
+
+    const viewEnd = useMemo(() => startDate.add(daysToShow, 'day'), [startDate, daysToShow]);
+
+    const rows = useMemo(() => {
+        const recurringOccurrences = resolveTasksForDateRange(
+            {
+                tasks,
+                taskOccurrences,
+            },
+            {
+                startDate: startDate.format('YYYY-MM-DD'),
+                endDate: viewEnd.format('YYYY-MM-DD'),
+            },
+        );
+
+        const recurringByTaskId = recurringOccurrences.reduce<Map<string, Task[]>>((map, occurrenceTask) => {
+            const taskId = occurrenceTask.occurrenceMeta?.taskId;
+            if (!taskId) {
+                return map;
+            }
+
+            const items = map.get(taskId) ?? [];
+            items.push(occurrenceTask);
+            map.set(taskId, items);
+            return map;
+        }, new Map());
+
+        const buildSegment = (task: Task) => {
+            const startValue = task.startDate || task.planDate || task.endDate;
+            const endValue = task.endDate || task.startDate || task.planDate;
+            if (!startValue || !endValue) {
+                return null;
+            }
+
+            const taskStart = dayjs(startValue);
+            const taskEnd = dayjs(endValue);
+
+            if (taskEnd.isBefore(startDate, 'day') || taskStart.isAfter(viewEnd, 'day')) {
+                return null;
+            }
+
+            const visibleStart = taskStart.isBefore(startDate, 'day') ? startDate : taskStart;
+            const visibleEnd = taskEnd.isAfter(viewEnd, 'day') ? viewEnd : taskEnd;
+            const startOffset = visibleStart.diff(startDate, 'day');
+            const durationDays = visibleEnd.diff(visibleStart, 'day') + 1;
+
+            return {
+                id: task.id,
+                task,
+                startValue,
+                startOffset,
+                endOffset: startOffset + durationDays - 1,
+                left: 200 + startOffset * cellWidth + 4,
+                width: Math.max(durationDays * cellWidth - 8, 12),
+            };
+        };
+
+        const buildRowLayout = (segmentTasks: Task[]) => {
+            const segments = segmentTasks
+                .map(buildSegment)
+                .filter((segment): segment is NonNullable<ReturnType<typeof buildSegment>> => Boolean(segment))
+                .sort((left, right) => (
+                    left.startValue.localeCompare(right.startValue)
+                    || (left.task.startTime ?? '').localeCompare(right.task.startTime ?? '')
+                    || left.task.id.localeCompare(right.task.id)
+                ));
+
+            const laneEndOffsets: number[] = [];
+            const layeredSegments = segments.map((segment) => {
+                let lane = laneEndOffsets.findIndex((endOffset) => segment.startOffset > endOffset);
+                if (lane < 0) {
+                    lane = laneEndOffsets.length;
+                    laneEndOffsets.push(segment.endOffset);
+                } else {
+                    laneEndOffsets[lane] = segment.endOffset;
+                }
+
+                return {
+                    ...segment,
+                    lane,
+                };
+            });
+
+            const laneCount = Math.max(laneEndOffsets.length, 1);
+            const blockHeight = laneCount * segmentHeight + Math.max(laneCount - 1, 0) * segmentGap;
+
+            return {
+                segments: layeredSegments,
+                blockHeight,
+                rowHeight: Math.max(baseRowHeight, rowPaddingY * 2 + blockHeight),
+            };
+        };
+
+        return tasks
+            .filter((task) => !task.deletedAt)
+            .map((task) => {
+                const segmentTasks = task.dateMode === 'recurring'
+                    ? (recurringByTaskId.get(task.id) ?? [])
+                    : [task];
+
+                const layout = buildRowLayout(segmentTasks);
+                if (layout.segments.length === 0) {
+                    return null;
+                }
+
+                return {
+                    id: task.id,
+                    task,
+                    isRecurring: task.dateMode === 'recurring',
+                    sortValue: layout.segments[0]?.startValue ?? task.startDate ?? '',
+                    ...layout,
+                };
+            })
+            .filter((row): row is NonNullable<typeof row> => Boolean(row))
+            .sort((left, right) => (
+                left.sortValue.localeCompare(right.sortValue)
+                || left.task.title.localeCompare(right.task.title)
+                || left.task.id.localeCompare(right.task.id)
+            ));
+    }, [baseRowHeight, cellWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
+
+    const handlePrevRange = () => {
+        setStartDate(prev => prev.subtract(30, 'day').startOf('day'));
+    };
+
+    const handleNextRange = () => {
+        setStartDate(prev => prev.add(30, 'day').startOf('day'));
+    };
+
+    const handleResetRange = () => {
+        setStartDate(dayjs().subtract(1, 'day').startOf('day'));
+    };
+
+    if (rows.length === 0) {
+        return <Empty description="鏆傛棤甯︽湁鏃ユ湡鐨勪换鍔? image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+    }
+
+    const gridWidth = 200 + allDates.length * cellWidth;
+    const contentHeight = headerHeight + rows.reduce((sum, row) => sum + row.rowHeight, 0);
+
+    return (
+        <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ marginBottom: 16, display: 'flex', gap: 16, alignItems: 'center' }}>
+                <Button onClick={handlePrevRange} icon={<LeftOutlined />}>鍓?0澶?/Button>
+                <Button onClick={handleResetRange}>鍥炲埌浠婂ぉ</Button>
+                <Button onClick={handleNextRange} icon={<RightOutlined />}>鍚?0澶?/Button>
+                <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
+            </div>
+            <div style={{ display: 'flex', overflowX: 'auto', flex: 1, position: 'relative' }}>
+                <div
+                    data-testid="task-gantt-content"
+                    style={{
+                        minWidth: '100%',
+                        minHeight: '100%',
+                        width: gridWidth,
+                        height: contentHeight,
+                        position: 'relative',
+                        flexShrink: 0,
+                    }}
+                >
+                    <div
+                        data-testid="task-gantt-grid-background"
+                        style={{
+                            position: 'absolute',
+                            top: headerHeight,
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            display: 'flex',
+                            pointerEvents: 'none',
+                            zIndex: 0,
+                        }}
+                    >
+                        <div style={{
+                            width: 200,
+                            flexShrink: 0,
+                            borderRight: '1px solid var(--color-border-light)',
+                            background: 'var(--color-bg-container)',
+                            position: 'sticky',
+                            left: 0,
+                            zIndex: 2,
+                            height: '100%',
+                        }} />
+                        {allDates.map(d => {
+                            const isWeekend = d.day() === 0 || d.day() === 6;
+                            const isToday = d.isSame(dayjs(), 'day');
+                            return (
+                                <div
+                                    key={d.format('YYYY-MM-DD')}
+                                    style={{
+                                        width: cellWidth,
+                                        flexShrink: 0,
+                                        borderRight: '1px solid var(--color-border-light)',
+                                        background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'transparent'),
+                                    }}
+                                />
+                            );
+                        })}
+                    </div>
+
+                    <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
+                        <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>浠诲姟</div>
+                        {allDates.map(d => {
+                            const isWeekend = d.day() === 0 || d.day() === 6;
+                            const isFirstDay = d.date() === 1;
+                            const isToday = d.isSame(dayjs(), 'day');
+                            return (
+                                <div key={d.format('YYYY-MM-DD')} style={{
+                                    width: cellWidth,
+                                    flexShrink: 0,
+                                    textAlign: 'center',
+                                    borderRight: isFirstDay ? '2px solid var(--color-primary)' : '1px solid var(--color-border-light)',
+                                    fontSize: 12,
+                                    background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'var(--color-bg-container)'),
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    justifyContent: 'center',
+                                    position: 'relative',
+                                }}>
+                                    {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: 'var(--color-primary)' }} />}
+                                    <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? 'var(--color-primary)' : (isWeekend ? 'var(--color-primary)' : (isFirstDay ? 'var(--color-primary)' : 'var(--color-text-main)')) }}>{d.format('DD')}</div>
+                                    <div style={{ color: isWeekend ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 10 }}>{['鍛ㄦ棩','鍛ㄤ竴','鍛ㄤ簩','鍛ㄤ笁','鍛ㄥ洓','鍛ㄤ簲','鍛ㄥ叚'][d.day()]}</div>
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <div>
+                        {rows.map((row) => {
+                            const segmentTopBase = (row.rowHeight - row.blockHeight) / 2;
+
+                            return (
+                                <div key={row.id} style={{ display: 'flex', height: row.rowHeight, borderBottom: '1px solid var(--color-border-light)', alignItems: 'center', position: 'relative' }}>
+                                    <div
+                                        data-testid={`task-gantt-row-label-${row.task.id}`}
+                                        style={{
+                                            width: 200,
+                                            flexShrink: 0,
+                                            padding: '0 16px',
+                                            borderRight: '1px solid var(--color-border-light)',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            position: 'sticky',
+                                            left: 0,
+                                            background: 'var(--color-bg-container)',
+                                            zIndex: 15,
+                                            height: '100%',
+                                        }}
+                                    >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden', flex: 1 }}>
+                                            {row.task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: row.task.color, flexShrink: 0 }} />}
+                                            {row.isRecurring && (
+                                                <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
+                                                    閲嶅
+                                                </Tag>
+                                            )}
+                                            <span
+                                                style={{ cursor: 'pointer', color: row.task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)', textDecoration: row.task.status === 'completed' ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                                                onClick={() => onView(row.task)}
+                                                title={row.task.title}
+                                            >
+                                                {row.task.title}
+                                            </span>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                                            {!row.isRecurring && (
+                                                <Button
+                                                    type="text"
+                                                    size="small"
+                                                    icon={<CheckCircleOutlined style={{ color: row.task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
+                                                    onClick={async (e) => {
+                                                        e.stopPropagation();
+                                                        const newStatus = row.task.status === 'completed' ? 'todo' : 'completed';
+                                                        if (onTaskUpdate) {
+                                                            onTaskUpdate({ ...row.task, status: newStatus });
+                                                        } else {
+                                                            await saveTask({ ...row.task, status: newStatus });
+                                                        }
+                                                    }}
+                                                    style={{ color: 'var(--color-text-secondary)' }}
+                                                />
+                                            )}
+                                            {onDelete && (
+                                                <Popconfirm
+                                                    title="纭畾鍒犻櫎姝や换鍔″悧锛?
+                                                    onConfirm={(e) => { e?.stopPropagation(); onDelete(row.task); }}
+                                                    onCancel={(e) => e?.stopPropagation()}
+                                                    okText="鍒犻櫎"
+                                                    cancelText="鍙栨秷"
+                                                    okButtonProps={{ danger: true }}
+                                                >
+                                                    <Button
+                                                        type="text"
+                                                        size="small"
+                                                        icon={<DeleteOutlined />}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        style={{ color: '#ff4d4f', marginLeft: 4 }}
+                                                    />
+                                                </Popconfirm>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {row.segments.map((segment) => (
+                                        <div
+                                            key={segment.id}
+                                            data-testid={`task-gantt-segment-${row.task.id}`}
+                                            style={{
+                                                position: 'absolute',
+                                                left: segment.left,
+                                                top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
+                                                width: segment.width,
+                                                height: segmentHeight,
+                                                background: segment.task.status === 'completed' ? '#52c41a' : (segment.task.color || row.task.color || '#10b981'),
+                                                borderRadius: 4,
+                                                opacity: 0.85,
+                                                cursor: 'pointer',
+                                                overflow: 'hidden',
+                                            }}
+                                            onClick={() => onView(segment.task)}
+                                            title={segment.task.title}
+                                        >
+                                            <div style={{ padding: '0 8px', color: 'var(--color-text-inverse)', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: `${segmentHeight}px` }}>
+                                                {segment.task.title}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+*/
+
+const TaskGanttResolved: React.FC<{
+  tasks: Task[];
+  taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
+  settings?: AppSettings | null;
+  onView: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+}> = ({ tasks, taskOccurrences = [], settings, onView, onTaskUpdate, onDelete }) => {
+  const [startDate, setStartDate] = useState(dayjs().subtract(1, 'day').startOf('day'));
+  const daysToShow = 30;
+  const cellWidth = 40;
+  const headerHeight = 40;
+  const baseRowHeight = 48;
+  const segmentHeight = 18;
+  const segmentGap = 4;
+  const rowPaddingY = 12;
+  const weekDayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  const allDates = useMemo(() => {
+    const dates: dayjs.Dayjs[] = [];
+    let cursor = startDate.clone();
+    const endDate = startDate.add(daysToShow, 'day');
+
+    while (cursor.isBefore(endDate, 'day') || cursor.isSame(endDate, 'day')) {
+      dates.push(cursor);
+      cursor = cursor.add(1, 'day');
+    }
+
+    return dates;
+  }, [daysToShow, startDate]);
+
+  const viewEnd = useMemo(() => startDate.add(daysToShow, 'day'), [daysToShow, startDate]);
+
+  const rows = useMemo(() => {
+    const recurringOccurrences = resolveTasksForDateRange(
+      {
+        tasks,
+        taskOccurrences,
+      },
+      {
+        startDate: startDate.format('YYYY-MM-DD'),
+        endDate: viewEnd.format('YYYY-MM-DD'),
+      },
+    );
+
+    const recurringByTaskId = recurringOccurrences.reduce<Map<string, Task[]>>((map, occurrenceTask) => {
+      const taskId = occurrenceTask.occurrenceMeta?.taskId;
+      if (!taskId) {
+        return map;
+      }
+
+      const current = map.get(taskId) ?? [];
+      current.push(occurrenceTask);
+      map.set(taskId, current);
+      return map;
+    }, new Map());
+
+    const buildSegment = (task: Task) => {
+      const startValue = task.startDate || task.planDate || task.endDate;
+      const endValue = task.endDate || task.startDate || task.planDate;
+      if (!startValue || !endValue) {
+        return null;
+      }
+
+      const taskStart = dayjs(startValue);
+      const taskEnd = dayjs(endValue);
+      if (taskEnd.isBefore(startDate, 'day') || taskStart.isAfter(viewEnd, 'day')) {
+        return null;
+      }
+
+      const visibleStart = taskStart.isBefore(startDate, 'day') ? startDate : taskStart;
+      const visibleEnd = taskEnd.isAfter(viewEnd, 'day') ? viewEnd : taskEnd;
+      const startOffset = visibleStart.diff(startDate, 'day');
+      const durationDays = visibleEnd.diff(visibleStart, 'day') + 1;
+
+      return {
+        id: task.id,
+        task,
+        startValue,
+        startOffset,
+        endOffset: startOffset + durationDays - 1,
+        left: 200 + startOffset * cellWidth + 4,
+        width: Math.max(durationDays * cellWidth - 8, 12),
+      };
+    };
+
+    const buildRowLayout = (segmentTasks: Task[]) => {
+      const segments = segmentTasks
+        .map(buildSegment)
+        .filter((segment): segment is NonNullable<ReturnType<typeof buildSegment>> => Boolean(segment))
+        .sort((left, right) => (
+          left.startValue.localeCompare(right.startValue)
+          || (left.task.startTime ?? '').localeCompare(right.task.startTime ?? '')
+          || left.task.id.localeCompare(right.task.id)
+        ));
+
+      const laneEndOffsets: number[] = [];
+      const layeredSegments = segments.map((segment) => {
+        let lane = laneEndOffsets.findIndex((endOffset) => segment.startOffset > endOffset);
+        if (lane < 0) {
+          lane = laneEndOffsets.length;
+          laneEndOffsets.push(segment.endOffset);
+        } else {
+          laneEndOffsets[lane] = segment.endOffset;
+        }
+
+        return {
+          ...segment,
+          lane,
+        };
+      });
+
+      const laneCount = Math.max(laneEndOffsets.length, 1);
+      const blockHeight = laneCount * segmentHeight + Math.max(laneCount - 1, 0) * segmentGap;
+
+      return {
+        segments: layeredSegments,
+        blockHeight,
+        rowHeight: Math.max(baseRowHeight, rowPaddingY * 2 + blockHeight),
+      };
+    };
+
+    return tasks
+      .filter((task) => !task.deletedAt)
+      .map((task) => {
+        const segmentTasks = task.dateMode === 'recurring'
+          ? (recurringByTaskId.get(task.id) ?? [])
+          : [task];
+        const layout = buildRowLayout(segmentTasks);
+
+        if (layout.segments.length === 0) {
+          return null;
+        }
+
+        return {
+          id: task.id,
+          task,
+          isRecurring: task.dateMode === 'recurring',
+          sortValue: layout.segments[0]?.startValue ?? task.startDate ?? '',
+          ...layout,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => Boolean(row))
+      .sort((left, right) => (
+        left.sortValue.localeCompare(right.sortValue)
+        || left.task.title.localeCompare(right.task.title)
+        || left.task.id.localeCompare(right.task.id)
+      ));
+  }, [baseRowHeight, cellWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
+
+  const handlePrevRange = () => {
+    setStartDate((prev) => prev.subtract(30, 'day').startOf('day'));
+  };
+
+  const handleNextRange = () => {
+    setStartDate((prev) => prev.add(30, 'day').startOf('day'));
+  };
+
+  const handleResetRange = () => {
+    setStartDate(dayjs().subtract(1, 'day').startOf('day'));
+  };
+
+  if (rows.length === 0) {
+    return <Empty description="No dated tasks" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+  }
+
+  const gridWidth = 200 + allDates.length * cellWidth;
+  const contentHeight = headerHeight + rows.reduce((sum, row) => sum + row.rowHeight, 0);
+
+  return (
+    <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ marginBottom: 16, display: 'flex', gap: 16, alignItems: 'center' }}>
+        <Button onClick={handlePrevRange} icon={<LeftOutlined />}>Prev 30d</Button>
+        <Button onClick={handleResetRange}>Today</Button>
+        <Button onClick={handleNextRange} icon={<RightOutlined />}>Next 30d</Button>
+        <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
+      </div>
+      <div style={{ display: 'flex', overflowX: 'auto', flex: 1, position: 'relative' }}>
+        <div
+          data-testid="task-gantt-content"
+          style={{
+            minWidth: '100%',
+            minHeight: '100%',
+            width: gridWidth,
+            height: contentHeight,
+            position: 'relative',
+            flexShrink: 0,
+          }}
+        >
+          <div
+            data-testid="task-gantt-grid-background"
+            style={{
+              position: 'absolute',
+              top: headerHeight,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              display: 'flex',
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          >
+            <div
+              style={{
+                width: 200,
+                flexShrink: 0,
+                borderRight: '1px solid var(--color-border-light)',
+                background: 'var(--color-bg-container)',
+                position: 'sticky',
+                left: 0,
+                zIndex: 2,
+                height: '100%',
+              }}
+            />
+            {allDates.map((d) => {
+              const isWeekend = d.day() === 0 || d.day() === 6;
+              const isToday = d.isSame(dayjs(), 'day');
+              return (
+                <div
+                  key={d.format('YYYY-MM-DD')}
+                  style={{
+                    width: cellWidth,
+                    flexShrink: 0,
+                    borderRight: '1px solid var(--color-border-light)',
+                    background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'transparent'),
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
+            <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>Task</div>
+            {allDates.map((d) => {
+              const isWeekend = d.day() === 0 || d.day() === 6;
+              const isFirstDay = d.date() === 1;
+              const isToday = d.isSame(dayjs(), 'day');
+
+              return (
+                <div
+                  key={d.format('YYYY-MM-DD')}
+                  style={{
+                    width: cellWidth,
+                    flexShrink: 0,
+                    textAlign: 'center',
+                    borderRight: isFirstDay ? '2px solid var(--color-primary)' : '1px solid var(--color-border-light)',
+                    fontSize: 12,
+                    background: isToday ? 'var(--color-item-hover)' : (isWeekend ? 'var(--color-bg-weekend)' : 'var(--color-bg-container)'),
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    position: 'relative',
+                  }}
+                >
+                  {isFirstDay && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 4, background: 'var(--color-primary)' }} />}
+                  <div style={{ fontWeight: isWeekend || isFirstDay || isToday ? 600 : 400, color: isToday ? 'var(--color-primary)' : (isWeekend ? 'var(--color-primary)' : (isFirstDay ? 'var(--color-primary)' : 'var(--color-text-main)')) }}>{d.format('DD')}</div>
+                  <div style={{ color: isWeekend ? 'var(--color-primary)' : 'var(--color-text-tertiary)', fontSize: 10 }}>{weekDayLabels[d.day()]}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div>
+            {rows.map((row) => {
+              const segmentTopBase = (row.rowHeight - row.blockHeight) / 2;
+
+              return (
+                <div key={row.id} style={{ display: 'flex', height: row.rowHeight, borderBottom: '1px solid var(--color-border-light)', alignItems: 'center', position: 'relative' }}>
+                  <div
+                    data-testid={`task-gantt-row-label-${row.task.id}`}
+                    style={{
+                      width: 200,
+                      flexShrink: 0,
+                      padding: '0 16px',
+                      borderRight: '1px solid var(--color-border-light)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      position: 'sticky',
+                      left: 0,
+                      background: 'var(--color-bg-container)',
+                      zIndex: 15,
+                      height: '100%',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden', flex: 1 }}>
+                      {row.task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: row.task.color, flexShrink: 0 }} />}
+                      {row.isRecurring && (
+                        <Tag color="processing" style={{ margin: 0, flexShrink: 0 }}>
+                          Recurring
+                        </Tag>
+                      )}
+                      <span
+                        style={{
+                          cursor: 'pointer',
+                          color: row.task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
+                          textDecoration: row.task.status === 'completed' ? 'line-through' : 'none',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                        onClick={() => onView(row.task)}
+                        title={row.task.title}
+                      >
+                        {row.task.title}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      {!row.isRecurring && (
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<CheckCircleOutlined style={{ color: row.task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            const newStatus = row.task.status === 'completed' ? 'todo' : 'completed';
+                            if (onTaskUpdate) {
+                              onTaskUpdate({ ...row.task, status: newStatus });
+                            } else {
+                              await saveTask({ ...row.task, status: newStatus });
+                            }
+                          }}
+                          style={{ color: 'var(--color-text-secondary)' }}
+                        />
+                      )}
+                      {onDelete && (
+                        <Popconfirm
+                          title="Delete this task?"
+                          onConfirm={(e) => { e?.stopPropagation(); onDelete(row.task); }}
+                          onCancel={(e) => e?.stopPropagation()}
+                          okText="Delete"
+                          cancelText="Cancel"
+                          okButtonProps={{ danger: true }}
+                        >
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<DeleteOutlined />}
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ color: '#ff4d4f', marginLeft: 4 }}
+                          />
+                        </Popconfirm>
+                      )}
+                    </div>
+                  </div>
+
+                  {row.segments.map((segment) => (
+                    <div
+                      key={segment.id}
+                      data-testid={`task-gantt-segment-${row.task.id}`}
+                      style={{
+                        position: 'absolute',
+                        left: segment.left,
+                        top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
+                        width: segment.width,
+                        height: segmentHeight,
+                        background: segment.task.status === 'completed' ? '#52c41a' : (segment.task.color || row.task.color || '#10b981'),
+                        borderRadius: 4,
+                        opacity: 0.85,
+                        cursor: 'pointer',
+                        overflow: 'hidden',
+                      }}
+                      onClick={() => onView(segment.task)}
+                      title={segment.task.title}
+                    >
+                      <div style={{ padding: '0 8px', color: 'var(--color-text-inverse)', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap', lineHeight: `${segmentHeight}px` }}>
+                        {segment.task.title}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 // ... (existing imports)
 
@@ -700,7 +1457,6 @@ const isAIAssistantTaskManagerView = (value: string): value is AIAssistantTaskMa
   TASK_MANAGER_VIEW_KEYS.includes(value as AIAssistantTaskManagerView);
 
 const TaskManager: React.FC<TaskManagerProps> = ({
-  onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
 }) => {
@@ -709,8 +1465,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     () => restoreState?.activeView ?? 'table',
   );
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
-  const [aiMemoryCards, setAiMemoryCards] = useState<NonNullable<DBData['aiMemoryCards']>>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
@@ -780,8 +1536,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       if (dbData && dbData.tasks) {
         setTasks(dbData.tasks);
       }
+      setTaskOccurrences(dbData.taskOccurrences || []);
       setProgressRecords(dbData.progressRecords || []);
-      setAiMemoryCards(dbData.aiMemoryCards || []);
       if (dbData && dbData.settings) {
           setSettings(dbData.settings);
       }
@@ -813,10 +1569,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       if (!detail?.key) return;
       if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
       if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
-      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) setProgressRecords(detail.value as ProgressRecord[]);
-      if (detail.key === 'aiMemoryCards' && Array.isArray(detail.value)) {
-        setAiMemoryCards(detail.value as NonNullable<DBData['aiMemoryCards']>);
+      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
       }
+      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) setProgressRecords(detail.value as ProgressRecord[]);
     };
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
@@ -837,14 +1593,31 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             quadrantFilter: quadrantFilter as TaskQuadrant | null,
         });
     }, [tasks, activeTab, kanbanGroupBy, logicalDate, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
-  const taskManagerMemoryReminder = useMemo(() => buildPendingMemoryReminder(
-    aiMemoryCards,
-    {
-      surface: 'task-manager',
-      activeDate: logicalDate,
-    },
-  ), [aiMemoryCards, logicalDate]);
+  const calendarViewTasks = useMemo(() => {
+    const singleAndRangeTasks = filteredTasks.filter((task) => {
+      if (task.dateMode === 'recurring') {
+        return false;
+      }
+      if (task.dateMode === 'single') return Boolean(task.startDate);
+      if (task.dateMode === 'range') return Boolean(task.startDate && task.endDate);
+      return false;
+    });
 
+    const rangeStart = dayjs().startOf('month').subtract(1, 'month').startOf('month').format('YYYY-MM-DD');
+    const rangeEnd = dayjs().endOf('month').add(1, 'month').endOf('month').format('YYYY-MM-DD');
+    const recurringOccurrences = resolveTasksForDateRange(
+      {
+        tasks: filteredTasks,
+        taskOccurrences,
+      },
+      {
+        startDate: rangeStart,
+        endDate: rangeEnd,
+      },
+    );
+
+    return [...singleAndRangeTasks, ...recurringOccurrences];
+  }, [filteredTasks, taskOccurrences]);
   const handleAdd = useCallback(() => {
     setEditingTask(null);
     setIsTaskEditModalVisible(true);
@@ -860,6 +1633,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   }, []);
 
   const handleTaskUpdate = useCallback(async (task: Task) => {
+    if (task.dateMode === 'recurring') {
+      return;
+    }
+
     const originalTask = tasks.find((item) => item.id === task.id);
     let nextTask = task;
 
@@ -886,81 +1663,6 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     }
     message?.success?.('任务已移至回收站');
   }, []);
-
-  const handleOpenTaskManagerReminderAI = useCallback(() => {
-    const today = logicalDate;
-    const openTasks = tasks.filter((task) => !task.deletedAt && task.status !== 'completed');
-    const overdueTasks = openTasks.filter((task) => {
-      const taskDate = task.planDate ?? task.startDate;
-      return Boolean(taskDate && taskDate < today);
-    });
-    const overdueTaskCount = overdueTasks.length;
-    const highlightedTaskTitles = filteredTasks
-      .filter((task) => !task.deletedAt && task.status !== 'completed')
-      .slice(0, 3)
-      .map((task) => task.title);
-    const studyTasks = filteredTasks
-      .filter((task) => !task.deletedAt && task.status !== 'completed' && task.scene === 'study');
-    const studyTaskTitles = studyTasks
-      .slice(0, 5)
-      .map((task) => task.title);
-    const upcomingAcademicDeadlineTitles = openTasks
-      .filter((task) => task.scene === 'study')
-      .filter((task) => ACADEMIC_DEADLINE_KEYWORD.test(`${task.title} ${task.description ?? ''}`))
-      .slice()
-      .sort((left, right) => {
-        const leftDate = left.planDate ?? left.startDate ?? '9999-99-99';
-        const rightDate = right.planDate ?? right.startDate ?? '9999-99-99';
-        return leftDate.localeCompare(rightDate);
-      })
-      .slice(0, 4)
-      .map((task) => {
-        const taskDate = task.planDate ?? task.startDate;
-        return taskDate ? `${task.title}（${taskDate}）` : task.title;
-      });
-    const pendingReminderItems = taskManagerMemoryReminder?.items ?? [];
-    const overdueTaskTitles = overdueTasks.slice(0, 5).map((task) => task.title);
-    const baseContextSummary = buildTaskManagerAIContextSummary({
-      activeViewLabel: TASK_MANAGER_VIEW_LABELS[activeTab] ?? activeTab,
-      visibleTaskCount: filteredTasks.length,
-      openTaskCount: openTasks.length,
-      overdueTaskCount,
-      studyTaskCount: studyTasks.length,
-      upcomingAcademicDeadlines: upcomingAcademicDeadlineTitles,
-      highlightedTaskTitles,
-    });
-    const nextSuggestedInput = [
-      pendingReminderItems.length > 0
-        ? [
-          '待确认记忆线索：',
-          pendingReminderItems.map((item) => {
-            const sourceSuffix = item.sourceLabel
-              ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
-              : '';
-            return `- ${item.title}：${item.summary}${sourceSuffix}`;
-          }).join('\n'),
-        ].join('\n')
-        : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
-      highlightedTaskTitles.length > 0
-        ? `当前任务盘子重点：\n${highlightedTaskTitles.map((item) => `- ${item}`).join('\n')}`
-        : null,
-      '请先给我追问清单，再生成可确认的记忆草稿和任务更新候选。',
-    ].filter(Boolean).join('\n\n');
-    const nextContextSummary = [
-      baseContextSummary,
-      taskManagerMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
-      '当前入口：待确认记忆补全',
-    ].join('；');
-
-    onOpenAIAssistant?.(buildAIAssistantLaunchRequest('task-manager', {
-      suggestedInput: nextSuggestedInput,
-      contextSummary: nextContextSummary,
-      sourceState: {
-        activeView: activeTab as AIAssistantTaskManagerView,
-        activeDate: today,
-      },
-    }));
-  }, [activeTab, filteredTasks, logicalDate, onOpenAIAssistant, taskManagerMemoryReminder, tasks]);
 
   // --- Kanban Logic ---
   const onDragEnd = useCallback(async (result: DropResult) => {
@@ -1024,6 +1726,9 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             >
                 {text}
             </span>
+            {record.dateMode === 'recurring' && (
+                <Tag color="processing" style={{ margin: 0 }}>重复规则</Tag>
+            )}
         </div>
       )
     },
@@ -1157,7 +1862,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   // --- Calendar Logic ---
   const dateCellRender = (value: dayjs.Dayjs) => {
     const dateStr = value.format('YYYY-MM-DD');
-    const dayTasks = tasks.filter(task => {
+    const dayTasks = calendarViewTasks.filter(task => {
         // Show all tasks, including completed ones, maybe differentiate visually
         if (task.dateMode === 'single') return task.startDate === dateStr;
         if (task.dateMode === 'range') {
@@ -1383,48 +2088,6 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             </Button>
         </Space>
       </div>
-      {taskManagerMemoryReminder ? (
-        <Alert
-          data-testid="task-manager-pending-memory-reminder"
-          type="info"
-          showIcon
-          style={{ marginBottom: 16, borderRadius: 12 }}
-          title={taskManagerMemoryReminder.headline}
-          description={(
-            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-              <Text type="secondary">
-                {taskManagerMemoryReminder.detail}
-              </Text>
-              {taskManagerMemoryReminder.items.map((item) => (
-                <div key={item.id}>
-                  <Text strong>{item.title}</Text>
-                  <Text type="secondary">{`：${item.summary}`}</Text>
-                  {item.sourceLabel ? (
-                    <div>
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.sourceDate
-                          ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
-                          : `最近线索：${item.sourceLabel}`}
-                      </Text>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-              <div>
-                <Button
-                  data-testid="task-manager-pending-memory-ai-button"
-                  size="small"
-                  icon={<RobotOutlined />}
-                  onClick={handleOpenTaskManagerReminderAI}
-                >
-                  带着这些线索去 AI
-                </Button>
-              </div>
-            </Space>
-          )}
-        />
-      ) : null}
-      
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {activeTab === 'table' && (
             <div style={{ flex: 1, overflow: 'hidden' }}>
@@ -1513,7 +2176,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         )}
         {activeTab === 'gantt' && (
             <Card style={{ height: '100%', display: 'flex', flexDirection: 'column' }} styles={{ body: { padding: 0, flex: 1, overflow: 'hidden' } }}>
-                <TaskGantt tasks={filteredTasks} settings={settings} onView={handleViewDetail} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />
+                <TaskGanttResolved tasks={filteredTasks} taskOccurrences={taskOccurrences} settings={settings} onView={handleViewDetail} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />
             </Card>
         )}
         {activeTab === 'progress' && (

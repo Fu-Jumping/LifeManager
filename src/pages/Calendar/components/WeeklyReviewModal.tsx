@@ -1,7 +1,7 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
 import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react';
-import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divider, Tooltip, Checkbox, Popconfirm, App, Input, Alert } from 'antd';
-import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined, RobotOutlined } from '@ant-design/icons';
+import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divider, Tooltip, Checkbox, Popconfirm, App, Input } from 'antd';
+import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import { getDB } from '../../../services/db';
@@ -12,6 +12,7 @@ import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../../services/recurringTaskRangeSummary';
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import { useTheme } from '../../../context/ThemeContext';
@@ -20,11 +21,6 @@ import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
-import {
-    buildAIAssistantLaunchRequest,
-    getAIAssistantEntrySourceUi,
-} from '../../../shared/ai/entrySourceUi';
-import { buildPendingMemoryReminder } from '../../../services/aiPendingMemoryReminder';
 
 const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
@@ -129,11 +125,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     onCancel,
     startDate,
     endDate,
-    onOpenAIAssistant,
 }) => {
     const { currentTheme } = useTheme();
     const { message, modal } = App.useApp();
-    const weeklyReviewSourceUi = getAIAssistantEntrySourceUi('weekly-review');
     const [data, setData] = useState<DBData | null>(null);
     const [content, setContent] = useState('');
     const [nextWeekPlanNotes, setNextWeekPlanNotes] = useState('');
@@ -279,14 +273,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         // Filter tasks that were completed/updated in this week OR planDate is in this week
         // A simplified approach: count tasks with planDate in this week that are completed
         // OR tasks completed this week (using updatedAt as proxy if status is completed)
-        const weekTasks = data.tasks.filter(t => {
-            if (t.deletedAt || isProjectTask(t)) return false;
-            const date = t.startDate || t.planDate;
-            if (!date) return false;
-            return date >= startStr && date <= endStr;
+        const weekTaskSummary = buildNonProjectTaskRangeSummary(data, {
+            startDate: startStr,
+            endDate: endStr,
         });
-        const completedTasks = weekTasks.filter(t => t.status === 'completed').length;
-        const totalTasks = weekTasks.length;
+        const completedTasks = weekTaskSummary.completed;
+        const totalTasks = weekTaskSummary.total;
         const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
         // 3. Habits
@@ -358,21 +350,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const nextWeekTasks = useMemo(() => {
         if (!data?.tasks) return [];
-        return data.tasks.filter(t => {
-            if (t.deletedAt) return false;
-            // Filter tasks for next week
-            // Logic: planDate or startDate falls within next week range
-            const d = t.planDate || t.startDate;
-            if (!d) return false;
-            return d >= nextWeekStart.format('YYYY-MM-DD') && d <= nextWeekEnd.format('YYYY-MM-DD');
-        }).sort((a, b) => {
-            // Sort by date then status
+        return getTaskDateRangeViews(data, {
+            startDate: nextWeekStart.format('YYYY-MM-DD'),
+            endDate: nextWeekEnd.format('YYYY-MM-DD'),
+        }).filter((task) => !task.deletedAt).sort((a, b) => {
             const dateA = a.planDate || a.startDate || '';
             const dateB = b.planDate || b.startDate || '';
             if (dateA !== dateB) return dateA.localeCompare(dateB);
             return a.status === 'completed' ? 1 : -1;
         });
-    }, [data?.tasks, nextWeekStart, nextWeekEnd]);
+    }, [data, nextWeekEnd, nextWeekStart]);
 
     const nextWeekPlanDocument = useMemo(
         () => buildNextWeekPlanDocument(nextWeekTasks, nextWeekPlanNotes),
@@ -507,13 +494,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             .sort((a, b) => b.value - a.value);
             
         // Tasks
-        const tasks = data.tasks.filter(t => {
-            if (t.deletedAt || isProjectTask(t)) return false;
-            const d = t.startDate || t.planDate;
-            return d && d >= lastWeekStartStr && d <= lastWeekEndStr;
+        const taskSummary = buildNonProjectTaskRangeSummary(data, {
+            startDate: lastWeekStartStr,
+            endDate: lastWeekEndStr,
         });
-        const completedTasks = tasks.filter(t => t.status === 'completed').length;
-        const completionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
+        const completedTasks = taskSummary.completed;
+        const completionRate = taskSummary.total > 0 ? Math.round((completedTasks / taskSummary.total) * 100) : 0;
         
         // Habits
         const habits = data.habits.filter(isActiveHabit).map(h => {
@@ -672,79 +658,6 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return '导出上周总结';
     }, [isReadOnly, isEndOfWeek]);
     const weekTitle = isCurrentWeek ? '本周总结' : '该周总结';
-    const weeklyReviewContextSummary = useMemo(() => {
-        const parts = [
-            `当前周：${startStr} ~ ${endStr}`,
-            `本周相关项目 ${weeklyProjects.length} 个`,
-            `下周已排任务 ${nextWeekTasks.length} 个`,
-        ];
-
-        if (content.trim()) {
-            parts.push(`已写复盘 ${content.trim().length} 字`);
-        }
-
-        if (nextWeekPlanNotes.trim()) {
-            parts.push('已有下周文字补充');
-        }
-
-        return parts.join('；');
-    }, [
-        content,
-        endStr,
-        nextWeekPlanNotes,
-        nextWeekTasks.length,
-        startStr,
-        weeklyProjects.length,
-    ]);
-    const weeklyReviewSuggestedInput = useMemo(() => {
-        const parts = [
-            `请围绕 ${startStr} 到 ${endStr} 这一周，帮我整理周回顾、下周计划和可能需要记住的内容。`,
-        ];
-
-        if (content.trim()) {
-            parts.push(`当前复盘草稿：\n${content.trim()}`);
-        }
-
-        if (nextWeekTasks.length > 0) {
-            parts.push(
-                `下周已排任务：\n${nextWeekTasks
-                    .slice(0, 6)
-                    .map((task) => `- ${task.planDate || task.startDate} ${task.title}`)
-                    .join('\n')}`,
-            );
-        }
-
-        if (nextWeekPlanNotes.trim()) {
-            parts.push(`下周补充说明：\n${nextWeekPlanNotes.trim()}`);
-        }
-
-        return `${parts.join('\n\n')}\n\n`;
-    }, [content, endStr, nextWeekPlanNotes, nextWeekTasks, startStr]);
-    const weeklyReviewMemoryReminder = useMemo(() => buildPendingMemoryReminder(
-        data?.aiMemoryCards,
-        {
-            surface: 'weekly-review',
-            weekStart: startStr,
-            weekEnd: endStr,
-        },
-    ), [data?.aiMemoryCards, endStr, startStr]);
-    const weeklyReviewReminderSuggestedInput = useMemo(() => {
-        if (!weeklyReviewMemoryReminder) {
-            return weeklyReviewSuggestedInput;
-        }
-
-        return [
-            weeklyReviewSuggestedInput.trim(),
-            '待确认记忆线索：',
-            weeklyReviewMemoryReminder.items.map((item) => {
-                const sourceSuffix = item.sourceLabel
-                    ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
-                    : '';
-                return `- ${item.title}：${item.summary}${sourceSuffix}`;
-            }).join('\n'),
-            '请帮我判断哪些线索适合写进本周回顾、哪些还需要继续保持待确认，并补充对应的总结或任务候选。',
-        ].join('\n\n');
-    }, [weeklyReviewMemoryReminder, weeklyReviewSuggestedInput]);
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
 
@@ -787,21 +700,6 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             <Text style={{ color: 'var(--color-text-secondary)' }}>{startStr} - {endStr}</Text>
                         </div>
                         <Space>
-                            {onOpenAIAssistant ? (
-                                <Button
-                                    icon={<RobotOutlined />}
-                                    onClick={() => onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
-                                        activeDate: startStr,
-                                        suggestedInput: weeklyReviewSuggestedInput,
-                                        contextSummary: weeklyReviewContextSummary,
-                                        sourceState: {
-                                            weekStartDate: startStr,
-                                        },
-                                    }))}
-                                >
-                                    {weeklyReviewSourceUi.entryButtonLabel}
-                                </Button>
-                            ) : null}
                             {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
                             <Tooltip title={exportButtonText}>
                                 <span>
@@ -810,57 +708,6 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             </Tooltip>
                         </Space>
                     </div>
-
-                    {weeklyReviewMemoryReminder ? (
-                        <Alert
-                            data-testid="weekly-review-memory-reminder"
-                            type="info"
-                            showIcon
-                            title={weeklyReviewMemoryReminder.headline}
-                            description={(
-                                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                                    <Text type="secondary">
-                                        {weeklyReviewMemoryReminder.detail}
-                                    </Text>
-                                    {weeklyReviewMemoryReminder.items.map((item) => (
-                                        <div key={item.id}>
-                                            <Text strong>{item.title}</Text>
-                                            <Text type="secondary">{`：${item.summary}`}</Text>
-                                            {item.sourceLabel ? (
-                                                <div>
-                                                    <Text type="secondary" style={{ fontSize: 12 }}>
-                                                        {item.sourceDate
-                                                            ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
-                                                            : `最近线索：${item.sourceLabel}`}
-                                                    </Text>
-                                                </div>
-                                            ) : null}
-                                        </div>
-                                    ))}
-                                    {onOpenAIAssistant ? (
-                                        <div>
-                                            <Button
-                                                size="small"
-                                                icon={<RobotOutlined />}
-                                                data-testid="weekly-review-memory-reminder-ai"
-                                                onClick={() => onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
-                                                    activeDate: startStr,
-                                                    suggestedInput: weeklyReviewReminderSuggestedInput,
-                                                    contextSummary: `${weeklyReviewContextSummary}；${weeklyReviewMemoryReminder.headline}`,
-                                                    sourceState: {
-                                                        weekStartDate: startStr,
-                                                    },
-                                                }))}
-                                            >
-                                                带着这些线索去 AI
-                                            </Button>
-                                        </div>
-                                    ) : null}
-                                </Space>
-                            )}
-                            style={{ marginBottom: 16 }}
-                        />
-                    ) : null}
 
                     <Tabs
                         animated={false}

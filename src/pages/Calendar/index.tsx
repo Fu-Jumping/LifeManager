@@ -1,7 +1,7 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect } from 'react';
-import { Layout, App, Typography, Button, Space, Modal, List, Tag, Alert } from 'antd';
-import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined, RobotOutlined } from '@ant-design/icons';
+import { Layout, App, Typography, Button, Space, Modal, List, Tag } from 'antd';
+import { LeftOutlined, RightOutlined, CalendarOutlined, PlusOutlined, SettingOutlined, EditOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
@@ -11,16 +11,11 @@ import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import { saveTask, setTaskCompleted } from '../../commands/tasks';
 import { isProjectTask } from '../../services/projectRules';
 import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from '../../types';
+import { resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
 import WeekView from './components/WeekView';
 import { getSemesterWeek, getWeekRange } from './utils';
 import CustomLoading from '../../components/CustomLoading';
 import { formatMonthDay, formatMonthTitle } from '../../utils/dateFormatting';
-import {
-    buildAIAssistantLaunchRequest,
-    getAIAssistantEntrySourceUi,
-} from '../../shared/ai/entrySourceUi';
-import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
-import { buildPendingMemoryReminder } from '../../services/aiPendingMemoryReminder';
 import type {
   AIAssistantCalendarSourceState,
   AIAssistantLaunchRequest,
@@ -47,18 +42,11 @@ interface CalendarPageProps {
   onRestoreStateApplied?: () => void;
 }
 
-const ACADEMIC_DEADLINE_KEYWORD = /(考试|测验|作业|实验|论文|quiz|exam|deadline|ddl)/i;
-const buildAcademicDeadlineLabel = (task: Task): string => {
-    const taskDate = task.planDate ?? task.startDate;
-    return taskDate ? `${task.title}（${taskDate}）` : task.title;
-};
-
 const CalendarPage: React.FC<CalendarPageProps> = ({
   onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
 }) => {
-  const calendarSourceUi = getAIAssistantEntrySourceUi('calendar');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
   const [currentDate, setCurrentDate] = useState(() => dayjs(restoreState?.viewedDate));
@@ -128,6 +116,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
       }
+      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        setData((prev) => (
+          prev
+            ? {
+                ...prev,
+                taskOccurrences: detail.value as NonNullable<DBData['taskOccurrences']>,
+              }
+            : prev
+        ));
+      }
       if (detail.key === 'courses' && Array.isArray(detail.value)) {
         setData((prev) => (prev ? { ...prev, courses: detail.value as Course[] } : prev));
       }
@@ -168,9 +166,26 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         window.dispatchEvent(event);
     };
 
+    const resolveCalendarTask = (taskId: string): Task | undefined => {
+        if (!data) {
+            return undefined;
+        }
+
+        if (taskId.includes(':')) {
+            const [baseTaskId, occurrenceDate] = taskId.split(':');
+            if (!baseTaskId || !occurrenceDate) {
+                return undefined;
+            }
+
+            return resolveRecurringOccurrenceTask(data, baseTaskId, occurrenceDate);
+        }
+
+        return data.tasks.find((task) => task.id === taskId);
+    };
+
     const handleTaskResize = async (taskId: string, newStartTime: string, newEndTime: string) => {
         if (!data) return;
-        const updatedTask = data.tasks.find((t) => t.id === taskId);
+        const updatedTask = resolveCalendarTask(taskId);
         if (!updatedTask) return;
         const nextTask = {
             ...updatedTask,
@@ -178,10 +193,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             endTime: newEndTime,
             updatedAt: new Date().toISOString(),
         };
-        const newTasks = data.tasks.map(t => 
-            t.id === taskId ? nextTask : t
-        );
-        setData({ ...data, tasks: newTasks });
         await saveTask(nextTask);
         message.success('任务时间已更新');
     };
@@ -197,154 +208,29 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const currentWeekNum = getSemesterWeek(startOfWeek, currentSemester);
     const startOfWeekStr = startOfWeek.format('YYYY-MM-DD');
     const endOfWeekStr = endOfWeek.format('YYYY-MM-DD');
+    const recurringWeekTasks = resolveTasksForDateRange(data, {
+        startDate: startOfWeekStr,
+        endDate: endOfWeekStr,
+    });
     const currentWeekCourseCount = data.courses.filter((course) =>
         !course.deletedAt && (!currentSemester || course.semesterId === currentSemester.id)).length;
-    const currentWeekTaskCount = data.tasks.filter((task) => {
+    const currentWeekTaskCount = (
+        data.tasks.filter((task) => {
         if (task.deletedAt) {
+            return false;
+        }
+
+        if (task.dateMode === 'recurring') {
             return false;
         }
 
         const taskDate = task.planDate ?? task.startDate;
         return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
-    }).length;
+    }).length + recurringWeekTasks.length);
     const hasWeeklyReview = data.weeklyReviews.some((review) =>
         !review.deletedAt
         && review.startDate === startOfWeekStr
         && review.endDate === endOfWeekStr);
-    const currentWeekCourseNames = data.courses
-        .filter((course) => !course.deletedAt && (!currentSemester || course.semesterId === currentSemester.id))
-        .slice(0, 5)
-        .map((course) => course.name);
-    const currentWeekTaskTitles = data.tasks
-        .filter((task) => {
-            if (task.deletedAt) {
-                return false;
-            }
-
-            const taskDate = task.planDate ?? task.startDate;
-            return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
-        })
-        .slice(0, 5)
-        .map((task) => task.title);
-    const currentWeekStudyTasks = data.tasks
-        .filter((task) => {
-            if (task.deletedAt || task.scene !== 'study') {
-                return false;
-            }
-
-            const taskDate = task.planDate ?? task.startDate;
-            return Boolean(taskDate && taskDate >= startOfWeekStr && taskDate <= endOfWeekStr);
-        })
-        .slice(0, 8);
-    const currentWeekStudyTaskTitles = currentWeekStudyTasks
-        .slice(0, 5)
-        .map((task) => task.title);
-    const currentWeekAcademicDeadlineTitles = currentWeekStudyTasks
-        .filter((task) => ACADEMIC_DEADLINE_KEYWORD.test(`${task.title} ${task.description ?? ''}`))
-        .slice(0, 4)
-        .map((task) => buildAcademicDeadlineLabel(task));
-    const calendarBaseContextSummary = buildCalendarAIContextSummary({
-        weekStart: startOfWeekStr,
-        weekEnd: endOfWeekStr,
-        semesterName: currentSemester?.name,
-        currentWeekNumber: currentWeekNum,
-        weeklyCourseCount: currentWeekCourseCount,
-        weeklyTaskCount: currentWeekTaskCount,
-        studyTaskCount: currentWeekStudyTasks.length,
-        upcomingAcademicDeadlines: currentWeekAcademicDeadlineTitles,
-        hasWeeklyReview,
-    });
-    const calendarMemoryReminder = buildPendingMemoryReminder(
-        data.aiMemoryCards,
-        {
-            surface: 'calendar',
-            activeDate: currentDate.format('YYYY-MM-DD'),
-            weekStart: startOfWeekStr,
-            weekEnd: endOfWeekStr,
-        },
-    );
-    const handleOpenCalendarAI = (
-        mode: 'weekly' | 'coach' | 'pending-memory' = 'weekly',
-    ) => {
-        const pendingReminderItems = calendarMemoryReminder?.items ?? [];
-        const suggestedInput = mode === 'coach'
-            ? [
-                currentWeekCourseNames.length > 0
-                    ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
-                    : '本周课程还没整理完整，请按现有周历信息帮我给出学习推进建议。',
-                currentWeekStudyTaskTitles.length > 0
-                    ? `本周学习任务：\n${currentWeekStudyTaskTitles.map((item) => `- ${item}`).join('\n')}`
-                    : null,
-                currentWeekAcademicDeadlineTitles.length > 0
-                    ? `近期考试/作业提醒：\n${currentWeekAcademicDeadlineTitles.map((item) => `- ${item}`).join('\n')}`
-                    : '近期考试/作业提醒：暂无明确提醒，请按课程进度补齐可能的考试或作业节点。',
-                '请基于以上信息给出三部分结果：1) 课程推进建议；2) 可导入任务区的复习拆解候选；3) 考试/作业提醒草稿（若日期不确定请明确追问）。',
-            ].filter(Boolean).join('\n\n')
-            : mode === 'pending-memory'
-                ? [
-                    pendingReminderItems.length > 0
-                        ? [
-                            '待确认记忆线索：',
-                            pendingReminderItems.map((item) => {
-                                const sourceSuffix = item.sourceLabel
-                                    ? `（来源：${item.sourceLabel}${item.sourceDate ? `，${item.sourceDate}` : ''}）`
-                                    : '';
-                                return `- ${item.title}：${item.summary}${sourceSuffix}`;
-                            }).join('\n'),
-                        ].join('\n')
-                        : '当前有待确认记忆，但线索信息不足，请先补全可确认内容。',
-                    currentWeekCourseNames.length > 0
-                        ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
-                        : null,
-                    currentWeekTaskTitles.length > 0
-                        ? `本周任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
-                        : null,
-                    '请先给我追问清单，再生成可确认的记忆草稿，并补上本周整理和学业推进建议。',
-                ].filter(Boolean).join('\n\n')
-            : [
-                currentWeekCourseNames.length > 0
-                    ? `本周课程：\n${currentWeekCourseNames.map((item) => `- ${item}`).join('\n')}`
-                    : null,
-                currentWeekTaskTitles.length > 0
-                    ? `本周任务：\n${currentWeekTaskTitles.map((item) => `- ${item}`).join('\n')}`
-                    : null,
-                calendarSourceUi.defaultSuggestedInput.trim(),
-            ].filter(Boolean).join('\n\n');
-        const contextSummary = mode === 'coach'
-            ? [
-                calendarBaseContextSummary,
-                currentWeekStudyTaskTitles.length > 0
-                    ? `学业任务重点：${currentWeekStudyTaskTitles.join(' / ')}`
-                    : '学业任务重点为空',
-                currentWeekAcademicDeadlineTitles.length > 0
-                    ? `考试/作业提醒：${currentWeekAcademicDeadlineTitles.join(' / ')}`
-                    : '考试/作业提醒：暂无明确提醒',
-                '当前入口：学业陪跑',
-            ].join('；')
-            : mode === 'pending-memory'
-                ? [
-                    calendarBaseContextSummary,
-                    calendarMemoryReminder?.headline ?? '当前待确认记忆线索需要补全',
-                    '当前入口：待确认记忆补全',
-                ].join('；')
-            : [
-                calendarBaseContextSummary,
-                currentWeekTaskTitles.length > 0
-                    ? `本周任务重点：${currentWeekTaskTitles.join(' / ')}`
-                    : '本周任务重点为空',
-                '当前入口：本周整理',
-            ].join('；');
-
-        onOpenAIAssistant?.(buildAIAssistantLaunchRequest('calendar', {
-            initialIntent: mode === 'coach' ? 'coach' : undefined,
-            suggestedInput,
-            contextSummary,
-            activeDate: currentDate.format('YYYY-MM-DD'),
-            sourceState: {
-                viewedDate: currentDate.format('YYYY-MM-DD'),
-            },
-        }));
-    };
 
     return (
         <Layout style={{ height: '100%', background: 'transparent', borderRadius: 16, overflow: 'hidden' }}>
@@ -400,7 +286,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                 >
                     课程管理
                 </Button>
-                <Button 
+                <Button
                     data-testid="calendar-open-weekly-review"
                     onClick={() => {
                         if (!data) {
@@ -423,68 +309,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     本周总结
                 </Button>
                 <Button
-                    icon={<RobotOutlined />}
-                    onClick={() => handleOpenCalendarAI('weekly')}
-                    data-testid="calendar-ai-entry"
-                >
-                    {calendarSourceUi.entryButtonLabel}
-                </Button>
-                <Button
-                    icon={<RobotOutlined />}
-                    onClick={() => handleOpenCalendarAI('coach')}
-                    data-testid="calendar-ai-coach-entry"
-                >
-                    AI 学业陪跑
-                </Button>
-                <Button
                     icon={<SettingOutlined />}
                     onClick={() => setIsSemesterConfigModalVisible(true)}
                     title="学期设置"
                 />
             </Space>
         </div>
-
-        {calendarMemoryReminder ? (
-            <Alert
-                data-testid="calendar-pending-memory-reminder"
-                type="info"
-                showIcon
-                style={{ margin: '12px 16px 0', borderRadius: 12 }}
-                title={calendarMemoryReminder.headline}
-                description={(
-                    <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                        <Text type="secondary">
-                            {calendarMemoryReminder.detail}
-                        </Text>
-                        {calendarMemoryReminder.items.map((item) => (
-                            <div key={item.id}>
-                                <Text strong>{item.title}</Text>
-                                <Text type="secondary">{`：${item.summary}`}</Text>
-                                {item.sourceLabel ? (
-                                    <div>
-                                        <Text type="secondary" style={{ fontSize: 12 }}>
-                                            {item.sourceDate
-                                                ? `最近线索：${item.sourceLabel} · ${item.sourceDate}`
-                                                : `最近线索：${item.sourceLabel}`}
-                                        </Text>
-                                    </div>
-                                ) : null}
-                            </div>
-                        ))}
-                        <div>
-                            <Button
-                                data-testid="calendar-pending-memory-ai-button"
-                                size="small"
-                                icon={<RobotOutlined />}
-                                onClick={() => handleOpenCalendarAI('pending-memory')}
-                            >
-                                带着这些线索去 AI
-                            </Button>
-                        </div>
-                    </Space>
-                )}
-            />
-        ) : null}
 
         {/* Calendar Body */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--color-bg-container)' }}>
@@ -514,7 +344,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                 }}
                 onTaskDrop={async (taskId, date, time) => {
                     if (!data) return;
-                    const task = data.tasks.find(t => t.id === taskId);
+                    const task = resolveCalendarTask(taskId);
                     if (!task) return;
                     
                     const updatedTask = { ...task, updatedAt: new Date().toISOString() };
@@ -543,14 +373,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                         updatedTask.endTime = toTime(toMinutes(time) + durationMin);
                     }
                     
-                    const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
-                    setData({ ...data, tasks: newTasks });
                     await saveTask(updatedTask);
                     message.success('任务已更新');
                 }}
                 onTaskMove={async (taskId, date, startTime, endTime) => {
                     if (!data) return;
-                    const task = data.tasks.find(t => t.id === taskId);
+                    const task = resolveCalendarTask(taskId);
                     if (!task) return;
 
                     const updatedTask = { 
@@ -563,8 +391,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                         updatedAt: new Date().toISOString() 
                     } as Task;
 
-                    const newTasks = data.tasks.map(t => t.id === taskId ? updatedTask : t);
-                    setData({ ...data, tasks: newTasks });
                     await saveTask(updatedTask);
                     message.success('任务已移动');
                 }}

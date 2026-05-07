@@ -9,6 +9,7 @@ datasource db {
 
 enum SyncDomain {
   TASKS         @map("tasks")
+  TASK_OCCURRENCES @map("taskOccurrences")
   JOURNALS      @map("journals")
   HABITS        @map("habits")
   HABIT_RECORDS @map("habitRecords")

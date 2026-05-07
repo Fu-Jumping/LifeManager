@@ -1,5 +1,10 @@
-import type { Task } from '../types';
+import type { DBData, Task, TaskOccurrenceRecord } from '../types';
+import { appRepository, type AppRepository } from '../repositories/appRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
+import {
+  buildTaskOccurrenceRecordId,
+  resolveRecurringOccurrenceTask,
+} from '../services/recurringTasks';
 
 export interface SetTaskCompletedResult {
   changed: boolean;
@@ -60,9 +65,125 @@ export interface TaskCommands {
 }
 
 export const createTaskCommands = (
-  deps: { taskRepo?: TaskRepository } = {},
+  deps: { taskRepo?: TaskRepository; appRepo?: AppRepository } = {},
 ): TaskCommands => {
   const taskRepo = deps.taskRepo ?? taskRepository;
+  const appRepo = deps.appRepo ?? appRepository;
+
+  const isResolvedRecurringOccurrenceTask = (task: Task): boolean =>
+    task.occurrenceMeta?.source === 'resolved-recurring-occurrence'
+    && task.id === buildTaskOccurrenceRecordId(
+      task.occurrenceMeta.taskId,
+      task.occurrenceMeta.occurrenceDate,
+    );
+
+  const resolveOccurrenceFromSnapshot = (
+    snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'>,
+    taskId: string,
+  ): Task | undefined => {
+    const [baseTaskId, occurrenceDate] = taskId.split(':');
+    if (!baseTaskId || !occurrenceDate) {
+      return undefined;
+    }
+
+    return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate);
+  };
+
+  const upsertTaskOccurrenceRecord = async (
+    record: TaskOccurrenceRecord,
+  ): Promise<TaskOccurrenceRecord[]> => {
+    const existingRecords =
+      typeof appRepo.readCollection === 'function'
+        ? ((await appRepo.readCollection('taskOccurrences')) ?? [])
+        : ((await appRepo.readSnapshot()).taskOccurrences ?? []);
+    const existingIndex = existingRecords.findIndex((item) => item.id === record.id);
+    const nextRecords = [...existingRecords];
+
+    if (existingIndex >= 0) {
+      nextRecords[existingIndex] = {
+        ...nextRecords[existingIndex],
+        ...record,
+      };
+    } else {
+      nextRecords.push(record);
+    }
+
+    await appRepo.writeCollection('taskOccurrences', nextRecords);
+    return nextRecords;
+  };
+
+  const buildOccurrenceRecordBase = (
+    occurrenceTask: Task,
+    nowIso: string,
+    existingRecord?: TaskOccurrenceRecord,
+  ): TaskOccurrenceRecord => ({
+    id: occurrenceTask.id,
+    taskId: occurrenceTask.occurrenceMeta!.taskId,
+    occurrenceDate: occurrenceTask.occurrenceMeta!.occurrenceDate,
+    createdAt: existingRecord?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    ...(existingRecord?.deletedAt ? { deletedAt: existingRecord.deletedAt } : {}),
+  });
+
+  const findBaseRecurringTask = (
+    tasks: Task[],
+    taskId: string,
+  ): Task | undefined => tasks.find(
+    (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+  );
+
+  const updateRecurringOccurrence = async (
+    occurrenceTaskId: string,
+    updater: (
+      baseTask: Task,
+      currentOccurrenceTask: Task,
+      existingRecord?: TaskOccurrenceRecord,
+    ) => TaskOccurrenceRecord,
+    nowIso: string,
+  ): Promise<UpdateTaskResult> => {
+    const snapshot = await appRepo.readSnapshot();
+    const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, occurrenceTaskId);
+    if (!currentOccurrenceTask?.occurrenceMeta) {
+      return {
+        changed: false,
+        task: undefined,
+        tasks: snapshot.tasks,
+      };
+    }
+
+    const baseTask = findBaseRecurringTask(snapshot.tasks, currentOccurrenceTask.occurrenceMeta.taskId);
+    if (!baseTask) {
+      return {
+        changed: false,
+        task: undefined,
+        tasks: snapshot.tasks,
+      };
+    }
+
+    const existingRecord = (snapshot.taskOccurrences ?? []).find(
+      (item) => item.id === currentOccurrenceTask.id,
+    );
+    const nextRecord = updater(baseTask, currentOccurrenceTask, existingRecord);
+    const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+    const nextResolvedTask = resolveRecurringOccurrenceTask(
+      {
+        tasks: snapshot.tasks,
+        taskOccurrences: nextRecords,
+      },
+      currentOccurrenceTask.occurrenceMeta.taskId,
+      currentOccurrenceTask.occurrenceMeta.occurrenceDate,
+    )
+      ?? {
+        ...currentOccurrenceTask,
+        updatedAt: nowIso,
+      };
+
+    return {
+      changed: true,
+      task: nextResolvedTask,
+      tasks: snapshot.tasks,
+    };
+  };
 
   const normalizeTaskForSave = (
     task: Task,
@@ -90,6 +211,21 @@ export const createTaskCommands = (
     completed: boolean,
     nowIso = new Date().toISOString(),
   ): Promise<SetTaskCompletedResult> => {
+    if (taskId.includes(':')) {
+      const result = await updateRecurringOccurrence(
+        taskId,
+        (_baseTask, occurrenceTask, existingRecord) => ({
+          ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
+          statusOverride: completed ? 'completed' : 'todo',
+        }),
+        nowIso,
+      );
+      return {
+        changed: result.changed,
+        task: result.task,
+      };
+    }
+
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;
@@ -129,6 +265,68 @@ export const createTaskCommands = (
     task: Task,
     nowIso = new Date().toISOString(),
   ): Promise<SaveTaskResult> => {
+    if (isResolvedRecurringOccurrenceTask(task)) {
+      const snapshot = await appRepo.readSnapshot();
+      const baseTask = findBaseRecurringTask(snapshot.tasks, task.occurrenceMeta!.taskId);
+      if (!baseTask) {
+        return {
+          task,
+          tasks: snapshot.tasks,
+          created: false,
+        };
+      }
+
+      const existingRecord = (snapshot.taskOccurrences ?? []).find(
+        (item) => item.id === task.id,
+      );
+      const effectiveDate =
+        task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
+      const nextRecord: TaskOccurrenceRecord = {
+        ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
+        ...(effectiveDate ? { effectiveDate } : {}),
+        ...(task.title !== baseTask.title ? { titleOverride: task.title } : {}),
+        ...((task.description ?? '') !== (baseTask.description ?? '')
+          ? { descriptionOverride: task.description?.length ? task.description : null }
+          : {}),
+        ...((task.startTime ?? '') !== (baseTask.startTime ?? '')
+          ? { startTimeOverride: task.startTime ?? null }
+          : {}),
+        ...((task.endTime ?? '') !== (baseTask.endTime ?? '')
+          ? { endTimeOverride: task.endTime ?? null }
+          : {}),
+        ...((task.scene ?? null) !== (baseTask.scene ?? null)
+          ? { sceneOverride: task.scene ?? null }
+          : {}),
+        ...((task.quadrant ?? null) !== (baseTask.quadrant ?? null)
+          ? { quadrantOverride: task.quadrant ?? null }
+          : {}),
+        ...((task.estimatedTime ?? null) !== (baseTask.estimatedTime ?? null)
+          ? { estimatedTimeOverride: task.estimatedTime ?? null }
+          : {}),
+        ...((task.color ?? null) !== (baseTask.color ?? null)
+          ? { colorOverride: task.color ?? null }
+          : {}),
+        ...((task.status ?? baseTask.status) !== baseTask.status
+          ? { statusOverride: task.status }
+          : {}),
+      };
+      const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+      const resolvedTask = resolveRecurringOccurrenceTask(
+        {
+          tasks: snapshot.tasks,
+          taskOccurrences: nextRecords,
+        },
+        task.occurrenceMeta!.taskId,
+        task.occurrenceMeta!.occurrenceDate,
+      ) ?? task;
+
+      return {
+        task: resolvedTask,
+        tasks: snapshot.tasks,
+        created: false,
+      };
+    }
+
     const tasks = await taskRepo.readAll();
     const existingTask = tasks.find((item) => item.id === task.id);
     const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
@@ -238,6 +436,17 @@ export const createTaskCommands = (
     taskId: string,
     nowIso = new Date().toISOString(),
   ): Promise<SoftDeleteTaskResult> => {
+    if (taskId.includes(':')) {
+      return updateRecurringOccurrence(
+        taskId,
+        (_baseTask, occurrenceTask, existingRecord) => ({
+          ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
+          statusOverride: 'skipped',
+        }),
+        nowIso,
+      );
+    }
+
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;
@@ -275,6 +484,17 @@ export const createTaskCommands = (
     planDate?: string,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => {
+    if (taskId.includes(':')) {
+      return updateRecurringOccurrence(
+        taskId,
+        (_baseTask, occurrenceTask, existingRecord) => ({
+          ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
+          ...(planDate ? { effectiveDate: planDate } : {}),
+        }),
+        nowIso,
+      );
+    }
+
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;

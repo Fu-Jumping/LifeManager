@@ -1,0 +1,234 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import type { ReactNode } from 'react';
+import App from './App';
+
+vi.mock('./pages/DailySummary', () => ({
+  default: () => <div>DailySummary</div>,
+}));
+
+vi.mock('./pages/TaskManager', () => ({
+  default: () => <div>TaskManager</div>,
+}));
+
+vi.mock('./pages/Statistics', () => ({
+  default: () => <div>Statistics</div>,
+}));
+
+vi.mock('./pages/HabitTracker', () => ({
+  default: () => <div>HabitTracker</div>,
+}));
+
+vi.mock('./pages/CountdownTimer', () => ({
+  default: () => <div>CountdownTimer</div>,
+}));
+
+vi.mock('./pages/Calendar', () => ({
+  default: () => <div>Calendar</div>,
+}));
+
+vi.mock('./pages/DietRecord', () => ({
+  default: () => <div>DietRecord</div>,
+}));
+
+vi.mock('./pages/Notes', () => ({
+  default: () => <div>Notes</div>,
+}));
+
+vi.mock('./pages/JournalLibrary', () => ({
+  default: () => <div>JournalLibrary</div>,
+}));
+
+vi.mock('./pages/FocusTimer', () => ({
+  default: ({
+    onFullscreenChange,
+  }: {
+    onFullscreenChange?: (next: boolean) => void;
+  }) => (
+    <div>
+      <div>FocusTimer</div>
+      <button type="button" onClick={() => onFullscreenChange?.(true)}>
+        Enter Focus Fullscreen
+      </button>
+      <button type="button" onClick={() => onFullscreenChange?.(false)}>
+        Exit Focus Fullscreen
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('./pages/AIAssistant', () => ({
+  default: ({
+    surfaceMode,
+    entryContext,
+  }: {
+    surfaceMode?: string;
+    entryContext?: { sourceLabel?: string } | null;
+  }) => (
+    <div>
+      <div>AIAssistantPage</div>
+      <div data-testid="ai-surface-mode">{surfaceMode ?? 'workbench'}</div>
+      <div data-testid="ai-entry-source">{entryContext?.sourceLabel ?? 'none'}</div>
+    </div>
+  ),
+}));
+
+vi.mock('./components/SplashScreen', () => ({
+  default: () => null,
+}));
+
+vi.mock('./components/UserOptionsModal', () => ({
+  default: ({
+    visible,
+    initialTab,
+  }: {
+    visible?: boolean;
+    initialTab?: string;
+  }) => (
+    visible ? <div data-testid="user-options-modal">{initialTab ?? 'profile'}</div> : null
+  ),
+}));
+
+vi.mock('./components/UpdateNotification', () => ({
+  default: () => null,
+}));
+
+vi.mock('./components/TitlebarDate', () => ({
+  default: () => <div>TitlebarDate</div>,
+}));
+
+vi.mock('./services/taskScheduler', () => ({
+  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('./components/SidebarMenuStatic', () => ({
+  default: ({
+    items,
+    onNavigate,
+  }: {
+    items: Array<{ key: string; label: ReactNode }>;
+    onNavigate: (key: string) => void;
+  }) => (
+    <div>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          data-testid={`sidebar-nav-${item.key}`}
+          type="button"
+          onClick={() => onNavigate(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
+vi.mock('./components/SidebarMenuDnd', () => ({
+  default: ({
+    items,
+    onNavigate,
+  }: {
+    items: Array<{ key: string; label: ReactNode }>;
+    onNavigate: (key: string) => void;
+  }) => (
+    <div>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          data-testid={`sidebar-nav-${item.key}`}
+          type="button"
+          onClick={() => onNavigate(item.key)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
+describe('App AI assistant surface', () => {
+  beforeEach(() => {
+    sessionStorage.setItem('splashShown', 'true');
+    localStorage.setItem('sidebarCollapsed', 'false');
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => ({
+        settings: {
+          general: {
+            username: 'User',
+            theme: 'sunset',
+          },
+          interface: {
+            showSplashScreen: false,
+            closeAction: 'ask',
+            buttonSfxEnabled: true,
+          },
+          focus: {
+            sounds: {
+              volume: 50,
+            },
+          },
+        },
+      })),
+      minimize: vi.fn(),
+      toggleMaximize: vi.fn(),
+      close: vi.fn(),
+      onUpdateAvailable: vi.fn(() => () => {}),
+      onUpdateDownloaded: vi.fn(() => () => {}),
+      onUpdateError: vi.fn(() => () => {}),
+      onMaximizedChange: vi.fn(() => () => {}),
+      onZoomChanged: vi.fn(() => () => {}),
+      onOpenPage: vi.fn(() => () => {}),
+    };
+  });
+
+  it('opens the AI drawer from the global float entry without leaving the current page', async () => {
+    render(<App />);
+
+    expect(await screen.findByText('DailySummary')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('global-ai-float-button'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-surface-mode')).toHaveTextContent('drawer');
+    expect(screen.getByText('DailySummary')).toBeInTheDocument();
+  });
+
+  it('opens AI settings from the drawer header and closes the drawer from the custom header action', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('global-ai-float-button'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-drawer-settings-button'));
+    expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
+
+    fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-open')).toBeNull();
+    });
+  });
+
+  it('opens the dedicated AI workbench from the sidebar', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-surface-mode')).toHaveTextContent('workbench');
+  });
+
+  it('hides the global AI float button while the focus timer is fullscreen', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enter Focus Fullscreen' }));
+
+    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Focus Fullscreen' }));
+
+    expect(await screen.findByTestId('global-ai-float-button')).toBeInTheDocument();
+  });
+});

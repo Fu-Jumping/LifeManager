@@ -15,6 +15,7 @@ import {
 import { normalizeExportDir } from '../utils/exportPath';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
+import { migrateLegacyRecurringTaskInstances } from './recurringTasks';
 import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
 
 export {
@@ -74,6 +75,7 @@ export const getDB = async (): Promise<DBData> => {
     console.warn('Electron API not found, using mock data');
     data = {
       tasks: [],
+      taskOccurrences: [],
       habits: [],
       habitRecords: [],
       focusLogs: [],
@@ -109,6 +111,9 @@ export const getDB = async (): Promise<DBData> => {
   }
   if (!data.progressRecords) {
     data.progressRecords = [];
+  }
+  if (!data.taskOccurrences) {
+    data.taskOccurrences = [];
   }
   if (!data.dailyStats) {
     data.dailyStats = [];
@@ -171,6 +176,21 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
+  const migratedRecurringTasks = migrateLegacyRecurringTaskInstances(data);
+  if (migratedRecurringTasks.changed) {
+    data = {
+      ...data,
+      tasks: migratedRecurringTasks.tasks,
+      taskOccurrences: migratedRecurringTasks.taskOccurrences,
+    };
+    if (canPersistUpdates) {
+      await window.electronAPI.dbUpdate('tasks', data.tasks);
+      dispatchDBUpdated('tasks', data.tasks);
+      await window.electronAPI.dbUpdate('taskOccurrences', data.taskOccurrences);
+      dispatchDBUpdated('taskOccurrences', data.taskOccurrences);
+    }
+  }
+
   if (data.settings?.general) {
     // exportPath points to a local filesystem directory and must remain device-local.
     const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
@@ -195,6 +215,7 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
   dispatchDBUpdated(key, value);
   return {
     tasks: [],
+    taskOccurrences: [],
     habits: [],
     habitRecords: [],
     focusLogs: [],
@@ -248,6 +269,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
 
   const empty: DBData = {
     tasks: [],
+    taskOccurrences: [],
     habits: [],
     habitRecords: [],
     focusLogs: [],

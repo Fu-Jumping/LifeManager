@@ -290,7 +290,7 @@ describe('DailySummary journal library integration', () => {
     });
   });
 
-  it('shows pending-memory reminder in daily summary when pending memory cards exist', async () => {
+  it('does not render legacy AI entries in daily summary even when pending memory cards exist', async () => {
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
       buildDB({
         aiMemoryCards: [
@@ -319,54 +319,10 @@ describe('DailySummary journal library integration', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('daily-summary-pending-memory-reminder')).toBeInTheDocument();
-    expect(screen.getByTestId('daily-summary-pending-memory-ai-button')).toBeInTheDocument();
-  });
+    await screen.findByTestId('daily-summary-export-button');
 
-  it('opens AI with pending-memory context from the daily summary reminder', async () => {
-    const onOpenAIAssistant = vi.fn();
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
-      buildDB({
-        aiMemoryCards: [
-          {
-            id: 'memory-2',
-            status: 'pending',
-            title: '晚间只安排轻任务',
-            summary: '避免高强度任务拖延',
-            kind: 'stable_constraint',
-            confidence: 0.8,
-            riskLevel: 'low',
-            sourceRefs: [],
-            createdAt: '2026-03-18T08:00:00.000Z',
-            updatedAt: '2026-03-18T08:00:00.000Z',
-            deletedAt: null,
-            lastConfirmedAt: null,
-            lastUsedAt: null,
-          },
-        ],
-      }),
-    );
-
-    render(
-      <AntdApp>
-        <DailySummary onOpenAIAssistant={onOpenAIAssistant} />
-      </AntdApp>,
-    );
-
-    fireEvent.click(await screen.findByTestId('daily-summary-pending-memory-ai-button'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
-    const firstRequest = onOpenAIAssistant.mock.calls[0][0];
-    expect(firstRequest).toEqual(expect.objectContaining({
-      source: 'daily-summary',
-      currentPage: 'daily-summary',
-      activeDate: '2026-03-18',
-      sourceState: {
-        activeDate: '2026-03-18',
-      },
-    }));
-    expect(firstRequest.suggestedInput).toContain('待确认记忆');
-    expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');
-    expect(firstRequest.contextSummary).toContain('待确认记忆');
+    expect(screen.queryByTestId('daily-summary-topbar-ai-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-pending-memory-reminder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-pending-memory-ai-button')).not.toBeInTheDocument();
   });
 });

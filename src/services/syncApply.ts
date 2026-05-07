@@ -21,6 +21,7 @@ import type {
   HabitRecord,
   Semester,
   SleepRecord,
+  TaskOccurrenceRecord,
   Task,
   UserSettingsPath,
   UserSettingsPathOperations,
@@ -650,6 +651,17 @@ export const applySyncRecordsToSnapshot = (
             record as SyncRecordEnvelope<Task>,
           );
           nextSnapshot.tasks = result.list;
+          if (result.applied) {
+            appliedCount += 1;
+          }
+          return;
+        }
+        case 'taskOccurrences': {
+          const result = applyToEntityList<TaskOccurrenceRecord>(
+            nextSnapshot.taskOccurrences ?? [],
+            record as SyncRecordEnvelope<TaskOccurrenceRecord>,
+          );
+          nextSnapshot.taskOccurrences = result.list;
           if (result.applied) {
             appliedCount += 1;
           }

@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CalendarPage from './index';
+import { buildTaskOccurrenceRecordId } from '../../services/recurringTasks';
 
 const { setTaskCompletedMock, saveTaskMock } = vi.hoisted(() => ({
   setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
@@ -21,6 +22,18 @@ vi.mock('./components/WeekView', () => ({
       <button data-testid="calendar-resize-task" onClick={() => props.onTaskResize('task-1', '09:00', '10:00')} />
       <button data-testid="calendar-drop-task" onClick={() => props.onTaskDrop('task-1', '2026-03-16', '08:00')} />
       <button data-testid="calendar-move-task" onClick={() => props.onTaskMove('task-1', '2026-03-17', '10:00', '11:00')} />
+      <button
+        data-testid="calendar-resize-occurrence"
+        onClick={() => props.onTaskResize(buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'), '12:00', '13:00')}
+      />
+      <button
+        data-testid="calendar-drop-occurrence"
+        onClick={() => props.onTaskDrop(buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'), '2026-03-16', '14:00')}
+      />
+      <button
+        data-testid="calendar-move-occurrence"
+        onClick={() => props.onTaskMove(buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'), '2026-03-17', '15:00', '16:00')}
+      />
     </div>
   ),
 }));
@@ -54,7 +67,25 @@ describe('CalendarPage task command wiring', () => {
             createdAt: '2026-03-15T00:00:00.000Z',
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
+          {
+            id: 'recurring-task',
+            title: 'Recurring task',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'recurring',
+            startDate: '2026-03-15',
+            recurringRule: {
+              frequency: 'daily',
+              interval: 1,
+            },
+            startTime: '06:00',
+            endTime: '07:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
         ],
+        taskOccurrences: [],
         habits: [],
         habitRecords: [],
         focusLogs: [],
@@ -178,6 +209,66 @@ describe('CalendarPage task command wiring', () => {
         startTime: '10:00',
         endTime: '11:00',
         dateMode: 'single',
+      }),
+    );
+  });
+
+  it('routes recurring occurrence resize and move through saveTask using occurrence ids', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-resize-occurrence'));
+    fireEvent.click(await screen.findByTestId('calendar-drop-occurrence'));
+    fireEvent.click(await screen.findByTestId('calendar-move-occurrence'));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledTimes(3);
+    });
+
+    expect(saveTaskMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        id: buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'),
+        startTime: '12:00',
+        endTime: '13:00',
+        occurrenceMeta: expect.objectContaining({
+          taskId: 'recurring-task',
+          occurrenceDate: '2026-03-15',
+          effectiveDate: '2026-03-15',
+        }),
+      }),
+    );
+
+    expect(saveTaskMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        id: buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'),
+        startDate: '2026-03-16',
+        planDate: '2026-03-16',
+        startTime: '14:00',
+        endTime: '15:00',
+        occurrenceMeta: expect.objectContaining({
+          taskId: 'recurring-task',
+          occurrenceDate: '2026-03-15',
+        }),
+      }),
+    );
+
+    expect(saveTaskMock).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        id: buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'),
+        startDate: '2026-03-17',
+        planDate: '2026-03-17',
+        startTime: '15:00',
+        endTime: '16:00',
+        occurrenceMeta: expect.objectContaining({
+          taskId: 'recurring-task',
+          occurrenceDate: '2026-03-15',
+        }),
       }),
     );
   });

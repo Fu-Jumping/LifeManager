@@ -110,18 +110,20 @@ const TaskQuadrants: React.FC<TaskQuadrantsProps> = ({ tasks, onEdit, onView, on
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                                                     <Text style={{ fontWeight: 500, flex: 1, marginRight: 8 }} ellipsis>{task.title}</Text>
                                                     <div style={{ display: 'flex' }}>
-                                                        <Button 
-                                                            type="text" 
-                                                            size="small" 
-                                                            icon={<CheckCircleOutlined />} 
-                                                            style={{ color: '#d9d9d9' }}
-                                                            onClick={(e) => { 
-                                                                e.stopPropagation(); 
-                                                                if (onTaskUpdate) {
-                                                                    onTaskUpdate({ ...task, status: 'completed' });
-                                                                }
-                                                            }}
-                                                        />
+                                                        {task.dateMode !== 'recurring' && (
+                                                            <Button
+                                                                type="text"
+                                                                size="small"
+                                                                icon={<CheckCircleOutlined />}
+                                                                style={{ color: '#d9d9d9' }}
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (onTaskUpdate) {
+                                                                        onTaskUpdate({ ...task, status: 'completed' });
+                                                                    }
+                                                                }}
+                                                            />
+                                                        )}
                                                         <Button 
                                                             type="text" 
                                                             size="small" 
@@ -155,6 +157,11 @@ const TaskQuadrants: React.FC<TaskQuadrantsProps> = ({ tasks, onEdit, onView, on
                                                         style={{ margin: '4px 0 0 0', fontSize: 10, border: 'none' }}
                                                     >
                                                         {TASK_SCENES[task.scene]?.emoji} {TASK_SCENES[task.scene]?.label}
+                                                    </Tag>
+                                                )}
+                                                {task.dateMode === 'recurring' && (
+                                                    <Tag color="processing" style={{ margin: '4px 0 0 6px', fontSize: 10, border: 'none' }}>
+                                                        重复规则
                                                     </Tag>
                                                 )}
                                             </Card>

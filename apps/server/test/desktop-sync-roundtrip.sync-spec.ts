@@ -24,6 +24,7 @@ import type {
   HabitRecord,
   Semester,
   SleepRecord,
+  TaskOccurrenceRecord,
   Task,
   WeeklyReview,
 } from '../../../src/types';
@@ -280,6 +281,7 @@ const cloneDefaultSettings = (): NonNullable<DBData['settings']> =>
 
 const createBlankSnapshot = (): DBData => ({
   tasks: [],
+  taskOccurrences: [],
   habits: [],
   habitRecords: [],
   focusLogs: [],
@@ -300,6 +302,18 @@ const createBlankSnapshot = (): DBData => ({
 const createSnapshot = (): DBData => ({
   ...createBlankSnapshot(),
   tasks: [createTask()],
+});
+
+const createTaskOccurrence = (
+  overrides: Partial<TaskOccurrenceRecord> = {},
+): TaskOccurrenceRecord => ({
+  id: 'task-1:2026-03-24',
+  taskId: 'task-1',
+  occurrenceDate: '2026-03-24',
+  statusOverride: 'completed',
+  createdAt: '2026-03-24T08:00:00.000Z',
+  updatedAt: '2026-03-24T08:00:00.000Z',
+  ...overrides,
 });
 
 const createJournal = (
@@ -1297,6 +1311,7 @@ describe('desktop sync roundtrip (e2e)', () => {
     });
 
     const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.taskOccurrences = [createTaskOccurrence()];
     deviceALocalSnapshot.current.sleepRecords = [createSleepRecord()];
     deviceALocalSnapshot.current.dietRecords = [createDietRecord()];
     deviceALocalSnapshot.current.waterRecords = [createWaterRecord()];
@@ -1336,21 +1351,22 @@ describe('desktop sync roundtrip (e2e)', () => {
       appliedCount: 0,
     });
     expect(deviceAResult).toMatchObject({
-      pushedCount: 7,
-      pulledCount: 7,
+      pushedCount: 8,
+      pulledCount: 8,
       appliedCount: 0,
     });
     expect(secondDeviceBResult).toMatchObject({
       pushedCount: 0,
-      pulledCount: 7,
-      appliedCount: 7,
+      pulledCount: 8,
+      appliedCount: 8,
     });
 
     expect(
       syncRecords.map(
         (record) => `${record.deviceId}:${record.domain}:${record.recordId}`,
-      ),
+      ).slice().sort(),
     ).toEqual([
+      'device-a:TASK_OCCURRENCES:task-1:2026-03-24',
       'device-a:SLEEP_RECORDS:sleep-1',
       'device-a:DIET_RECORDS:diet-1',
       'device-a:WATER_RECORDS:water:2026-03-23',
@@ -1358,12 +1374,19 @@ describe('desktop sync roundtrip (e2e)', () => {
       'device-a:COURSE_EXCEPTIONS:course-exception-1',
       'device-a:SEMESTERS:semester-1',
       'device-a:WEEKLY_REVIEWS:review-1',
-    ]);
+    ].slice().sort());
 
     expect(deviceBLocalSnapshot.current.sleepRecords).toEqual([
       expect.objectContaining({
         id: 'sleep-1',
         duration: 480,
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.taskOccurrences).toEqual([
+      expect.objectContaining({
+        id: 'task-1:2026-03-24',
+        taskId: 'task-1',
+        occurrenceDate: '2026-03-24',
       }),
     ]);
     expect(deviceBLocalSnapshot.current.dietRecords).toEqual([
@@ -1406,6 +1429,93 @@ describe('desktop sync roundtrip (e2e)', () => {
       expect.objectContaining({
         id: 'review-1',
         content: 'Weekly wrap-up',
+      }),
+    ]);
+    expect(deviceBState.current.pendingOutboxCount).toBe(0);
+  });
+
+  it('propagates taskOccurrence records across two desktop devices', async () => {
+    const users: MemoryUser[] = [
+      {
+        id: 'server-user-1',
+        authIssuer: jwksServer.issuer,
+        authSubject: 'managed-user-1',
+      },
+    ];
+    const devices: MemoryDevice[] = [];
+    const syncRecords: MemorySyncRecord[] = [];
+
+    process.env = createServerEnv(originalEnv, jwksServer);
+    const prismaMock = createMemoryPrismaMock(users, devices, syncRecords);
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(prismaMock)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    await app.listen(0, '127.0.0.1');
+
+    const baseUrl = resolveBaseUrl(app);
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    const deviceALocalSnapshot = { current: createBlankSnapshot() };
+    deviceALocalSnapshot.current.taskOccurrences = [createTaskOccurrence()];
+
+    const deviceBLocalSnapshot = { current: createBlankSnapshot() };
+    const deviceAState = {
+      current: createSyncState('device-a'),
+    };
+    const deviceBState = {
+      current: createSyncState('device-b'),
+    };
+
+    const deviceAManager = createTestSyncManager({
+      snapshotRef: deviceALocalSnapshot,
+      stateRef: deviceAState,
+      baseUrl,
+      token,
+    });
+    const deviceBManager = createTestSyncManager({
+      snapshotRef: deviceBLocalSnapshot,
+      stateRef: deviceBState,
+      baseUrl,
+      token,
+    });
+
+    const firstDeviceAResult = await deviceAManager.syncNow();
+    const firstDeviceBResult = await deviceBManager.syncNow();
+
+    expect(firstDeviceAResult).toMatchObject({
+      pushedCount: 1,
+      appliedCount: 0,
+    });
+    expect(firstDeviceBResult).toMatchObject({
+      pushedCount: 0,
+      pulledCount: 1,
+      appliedCount: 1,
+    });
+
+    expect(
+      syncRecords.map(
+        (record) =>
+          `${record.deviceId}:${record.domain}:${record.recordId}:${record.operation}`,
+      ),
+    ).toEqual([
+      'device-a:TASK_OCCURRENCES:task-1:2026-03-24:UPSERT',
+    ]);
+
+    expect(deviceBLocalSnapshot.current.taskOccurrences).toEqual([
+      expect.objectContaining({
+        id: 'task-1:2026-03-24',
+        taskId: 'task-1',
+        occurrenceDate: '2026-03-24',
+        statusOverride: 'completed',
       }),
     ]);
     expect(deviceBState.current.pendingOutboxCount).toBe(0);

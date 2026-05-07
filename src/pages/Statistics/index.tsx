@@ -23,6 +23,7 @@ import { buildDailySummaryExportData, resolveDailySummaryLogicalDate } from '../
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import { extractMarkdownImageSources } from '../../utils/markdownUtils';
 import { localMediaSourceToFilePath } from '../../utils/urlUtils';
+import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
 
 import FocusStatistics from './components/Focus/FocusStatistics';
 import {
@@ -449,6 +450,7 @@ const Statistics: React.FC = () => {
                       <FocusStatistics 
                           {...commonProps}
                           tasks={data.tasks}
+                          taskOccurrences={data.taskOccurrences || []}
                           focusLogs={data.focusLogs}
                           habits={data.habits}
                           habitRecords={data.habitRecords}
@@ -569,13 +571,12 @@ const HiddenExportArea: React.FC<{
         const daysDiff = rangeEnd.diff(rangeStart, 'day') + 1;
         const avgFocus = Math.round(focusTime / daysDiff);
 
-        const rangeTasks = data.tasks.filter((task) => {
-            if (task.deletedAt || isProjectTask(task)) return false;
-            const taskDate = task.startDate || task.planDate;
-            return taskDate && taskDate >= startStr && taskDate <= endStr;
+        const taskSummary = buildNonProjectTaskRangeSummary(data, {
+            startDate: startStr,
+            endDate: endStr,
         });
-        const completedTasks = rangeTasks.filter((task) => task.status === 'completed').length;
-        const completionRate = rangeTasks.length > 0 ? Math.round((completedTasks / rangeTasks.length) * 100) : 0;
+        const completedTasks = taskSummary.completed;
+        const completionRate = taskSummary.total > 0 ? Math.round((completedTasks / taskSummary.total) * 100) : 0;
 
         const habitStats = data.habits
             .filter(isActiveHabit)

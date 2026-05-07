@@ -67,6 +67,13 @@ export interface Task {
       timestamp: number;
     }[];
   };
+  occurrenceMeta?: {
+    taskId: string;
+    occurrenceDate: string;
+    effectiveDate: string;
+    source: 'resolved-recurring-occurrence';
+  };
+  // Legacy generated child-task field, retained for migration reads only.
   parentTaskId?: string;
   isDailyPlan: boolean;
   estimatedTime?: number;
@@ -78,6 +85,27 @@ export interface Task {
   color?: string;
   deletedAt?: string;
   archived?: boolean;
+}
+
+export type TaskOccurrenceStatusOverride = TaskStatus | 'skipped' | null;
+
+export interface TaskOccurrenceRecord {
+  id: string;
+  taskId: string;
+  occurrenceDate: string;
+  effectiveDate?: string;
+  statusOverride?: TaskOccurrenceStatusOverride;
+  titleOverride?: string | null;
+  descriptionOverride?: string | null;
+  startTimeOverride?: string | null;
+  endTimeOverride?: string | null;
+  sceneOverride?: TaskScene | null;
+  quadrantOverride?: TaskQuadrant | null;
+  estimatedTimeOverride?: number | null;
+  colorOverride?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
 }
 
 export type ProjectTask = Task & {
@@ -242,6 +270,7 @@ export interface SleepRecord {
 
 export interface DBData {
   tasks: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
   habits: Habit[];
   habitRecords: HabitRecord[];
   focusLogs: FocusLog[];

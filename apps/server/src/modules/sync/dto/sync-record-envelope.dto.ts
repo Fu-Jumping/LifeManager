@@ -13,6 +13,7 @@ import {
 
 export const SYNC_DOMAINS = [
   'tasks',
+  'taskOccurrences',
   'journals',
   'habits',
   'habitRecords',

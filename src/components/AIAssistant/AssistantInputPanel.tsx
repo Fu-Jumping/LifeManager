@@ -31,8 +31,17 @@ const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
   onChange,
   onSubmit,
 }) => (
-  <Card title={title} variant="borderless">
-    <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+  <Card
+    title={title}
+    variant="borderless"
+    style={{ height: '100%' }}
+    styles={{
+      body: {
+        height: '100%',
+      },
+    }}
+  >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, height: '100%' }}>
       <Paragraph type="secondary" style={{ marginBottom: 0 }}>
         {intro}
       </Paragraph>
@@ -48,7 +57,7 @@ const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
           {helperText}
         </Text>
       ) : null}
-      <div>
+      <div style={{ marginTop: 'auto' }}>
         <Button
           type="primary"
           loading={loading}
@@ -58,7 +67,7 @@ const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
           {submitLabel}
         </Button>
       </div>
-    </Space>
+    </div>
   </Card>
 );
 

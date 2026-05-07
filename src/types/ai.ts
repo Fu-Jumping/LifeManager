@@ -326,6 +326,8 @@ export type AIAssistantEntryContext<T extends AIAssistantEntrySource = AIAssista
   requestId: string;
 };
 
+export type AIAssistantSurfaceMode = 'drawer' | 'workbench';
+
 export interface AIAssistantParsePayload {
   clarifications: string[];
   clarificationQuestions: AIAssistantClarificationQuestion[];

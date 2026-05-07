@@ -190,4 +190,70 @@ describe('TaskDatePicker project input', () => {
       projectMeta: { kind: 'continuous' },
     });
   });
+  it('supports weekly recurring byDay multi-select and until date', async () => {
+    (window as any).electronAPI = {
+      dbRead: async () => dbStub,
+      dbUpdate: async () => ({}),
+    };
+    const onChange = vi.fn();
+
+    render(
+      <TaskDatePicker
+        value={{
+          dateMode: 'recurring',
+          startDate: '2026-03-09',
+          recurringRule: {
+            frequency: 'weekly',
+            interval: 2,
+            byDay: [1, 3],
+            until: '2026-04-30',
+          },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    const dialog = await openConfigDialog();
+    expect(within(dialog).getByDisplayValue('2')).toBeInTheDocument();
+
+    const comboBoxes = within(dialog).getAllByRole('combobox');
+    fireEvent.mouseDown(comboBoxes[1]);
+    await waitFor(() => {
+      expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
+    });
+    const visibleFriOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+      (node) => node.textContent?.includes('Fri'),
+    ) as HTMLElement | undefined;
+    if (visibleFriOption) {
+      fireEvent.click(visibleFriOption);
+    }
+
+    const untilInput = within(dialog)
+      .getAllByRole('textbox')
+      .find((input) => (input as HTMLInputElement).value.includes('2026-04-30')) as
+      | HTMLInputElement
+      | undefined;
+
+    if (untilInput) {
+      fireEvent.change(untilInput, { target: { value: '2026-05-31' } });
+      fireEvent.keyDown(untilInput, { key: 'Enter', code: 'Enter' });
+    }
+
+    await clickProjectConfigSave();
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalled();
+    });
+
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      dateMode: 'recurring',
+      startDate: '2026-03-09',
+      recurringRule: {
+        frequency: 'weekly',
+        interval: 2,
+        byDay: expect.arrayContaining([1, 3, 5]),
+      },
+    });
+    expect(onChange.mock.lastCall?.[0].recurringRule?.until).toBeDefined();
+  });
 });

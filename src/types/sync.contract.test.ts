@@ -7,6 +7,7 @@ describe('sync contract shared types', () => {
 
     expect(sync.SYNC_DOMAINS).toEqual([
       'tasks',
+      'taskOccurrences',
       'journals',
       'habits',
       'habitRecords',
@@ -25,6 +26,7 @@ describe('sync contract shared types', () => {
 
     expect(sync.SYNC_RECORD_ID_RULES).toEqual({
       tasks: 'entity-id',
+      taskOccurrences: 'entity-id',
       journals: 'journal-date',
       habits: 'entity-id',
       habitRecords: 'entity-id',
@@ -45,6 +47,11 @@ describe('sync contract shared types', () => {
 
     expect(sync.SYNC_CONFLICT_RULES).toEqual({
       tasks: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      taskOccurrences: {
         scope: 'record',
         resolution: 'last-write-wins',
         deleteWinsWhenNewer: true,

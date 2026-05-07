@@ -13,6 +13,9 @@
     "<rootDir>/.trae/",
     "<rootDir>/.codex/"
   ],
+  "moduleNameMapper": {
+    "\\.(svg|png|jpe?g|gif|webp|ico)$": "<rootDir>/apps/server/test/support/fileMock.js"
+  },
   "transform": {
     "^.+\\.(t|j)s$": [
       "<rootDir>/apps/server/node_modules/ts-jest",

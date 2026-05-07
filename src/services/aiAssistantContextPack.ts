@@ -15,6 +15,7 @@ import {
   summarizeSleepTrend,
   summarizeWaterTrend,
 } from './wellnessTrends';
+import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
 
 const takeNonDeletedMemories = (cards: AIMemoryCard[]): AIMemoryCard[] =>
   cards.filter((card) => !card.deletedAt);
@@ -648,8 +649,28 @@ export const buildAIAssistantContextPack = (
     });
   });
 
-  snapshot.tasks
-    .filter((task) => !task.deletedAt)
+  const datedTaskEvidenceSource = options.activeDate
+    ? getTaskDateRangeViews(snapshot, {
+      startDate: options.activeDate,
+      endDate: options.activeDate,
+    })
+    : [];
+  const recentTaskEvidenceSource = snapshot.tasks.filter(
+    (task) => !task.deletedAt && task.dateMode !== 'recurring',
+  );
+  const taskEvidenceSource = [...datedTaskEvidenceSource, ...recentTaskEvidenceSource].reduce<Task[]>(
+    (items, task) => {
+      if (items.some((existing) => existing.id === task.id)) {
+        return items;
+      }
+
+      items.push(task);
+      return items;
+    },
+    [],
+  );
+
+  taskEvidenceSource
     .slice()
     .sort((left, right) => {
       const studyDiff = Number(isStudyTask(right)) - Number(isStudyTask(left));
@@ -661,6 +682,7 @@ export const buildAIAssistantContextPack = (
     })
     .slice(0, 12)
     .forEach((task) => {
+      const taskDate = task.startDate || task.planDate;
       evidence.push({
         id: `task:${task.id}`,
         sourceType: 'task',
@@ -669,9 +691,9 @@ export const buildAIAssistantContextPack = (
         summary: [
           task.description,
           task.status,
-          task.planDate ? `plan ${task.planDate}` : '',
+          taskDate ? `plan ${taskDate}` : '',
         ].filter(Boolean).join(' | '),
-        ...(task.planDate ? { date: task.planDate } : {}),
+        ...(taskDate ? { date: taskDate } : {}),
       });
     });
 

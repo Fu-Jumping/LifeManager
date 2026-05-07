@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TaskManager from './TaskManager';
@@ -72,12 +72,12 @@ const buildDB = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-describe('TaskManager pending-memory reminder', () => {
+describe('TaskManager legacy AI entry cleanup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('renders pending-memory reminder in task manager when pending memory cards exist', async () => {
+  it('does not render pending-memory reminder in task manager when pending memory cards exist', async () => {
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
       buildDB({
         aiMemoryCards: [
@@ -106,55 +106,10 @@ describe('TaskManager pending-memory reminder', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('task-manager-pending-memory-reminder')).toBeInTheDocument();
-    expect(screen.getByTestId('task-manager-pending-memory-ai-button')).toBeInTheDocument();
-  });
+    await screen.findByRole('button', { name: /新建任务/ });
 
-  it('opens AI with pending-memory context from task manager reminder', async () => {
-    const onOpenAIAssistant = vi.fn();
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
-      buildDB({
-        aiMemoryCards: [
-          {
-            id: 'memory-2',
-            status: 'pending',
-            title: '早课前至少预留20分钟',
-            summary: '避免卡着时间出门',
-            kind: 'routine',
-            confidence: 0.72,
-            riskLevel: 'medium',
-            sourceRefs: [],
-            createdAt: '2026-04-19T08:00:00.000Z',
-            updatedAt: '2026-04-19T08:00:00.000Z',
-            deletedAt: null,
-            lastConfirmedAt: null,
-            lastUsedAt: null,
-          },
-        ],
-      }),
-    );
-
-    render(
-      <AntdApp>
-        <TaskManager onOpenAIAssistant={onOpenAIAssistant} />
-      </AntdApp>,
-    );
-
-    fireEvent.click(await screen.findByTestId('task-manager-pending-memory-ai-button'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
-    const firstRequest = onOpenAIAssistant.mock.calls[0][0];
-    expect(firstRequest).toEqual(expect.objectContaining({
-      source: 'task-manager',
-      currentPage: 'task-manager',
-      sourceState: expect.objectContaining({
-        activeView: 'table',
-        activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      }),
-    }));
-    expect(firstRequest.suggestedInput).toContain('待确认记忆');
-    expect(firstRequest.contextSummary).toContain('当前入口：待确认记忆补全');
-    expect(firstRequest.contextSummary).toContain('待确认记忆');
+    expect(screen.queryByTestId('task-manager-pending-memory-reminder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-pending-memory-ai-button')).not.toBeInTheDocument();
   });
 
   it('does not render legacy AI toolbar entries even when study tasks exist', async () => {

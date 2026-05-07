@@ -31,6 +31,13 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from '../../services/aiAssistantContextPack';
+import {
+  buildAIAssistantAutoActionPlan,
+  executeAIAssistantAutoActionPlan,
+  undoAIAssistantAutoAction,
+  type AIAssistantAutoActionExecutionHistoryItem,
+  type AIAssistantUndoableAutoAction,
+} from '../../services/aiAssistantAutoActions';
 import { aiClientService } from '../../services/aiClient';
 import {
   buildRecentWellnessDigest,
@@ -59,6 +66,7 @@ import type {
   AIAssistantParsePayload,
   AIAssistantParseResult,
   AIAssistantRecallResult,
+  AIAssistantSurfaceMode,
   AIMemoryCard,
 } from '../../types/ai';
 import type { AppSettings, Habit, Task } from '../../types';
@@ -67,6 +75,7 @@ import { isActiveHabit } from '../../utils/syncFilters';
 const { Paragraph, Text, Title } = Typography;
 
 export interface AIAssistantPageProps {
+  surfaceMode?: AIAssistantSurfaceMode;
   onOpenSettings?: () => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
@@ -403,8 +412,8 @@ const cloneEntryContext = (
 ): AIAssistantEntryContext | null => (value ? { ...value } : null);
 
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
+  surfaceMode = 'workbench',
   onOpenSettings,
-  onReturnToSource,
   entryContext = null,
 }) => {
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -432,6 +441,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [autoActionHistory, setAutoActionHistory] = useState<AIAssistantAutoActionExecutionHistoryItem[]>([]);
+  const [latestUndoableAction, setLatestUndoableAction] = useState<AIAssistantUndoableAutoAction | null>(null);
   const [workingEntryContext, setWorkingEntryContext] = useState<AIAssistantEntryContext | null>(
     () => cloneEntryContext(entryContext),
   );
@@ -622,6 +633,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       + coachResult.coached.taskUpdates.length
       + coachResult.coached.memoryDrafts.length
     : 0;
+  const isDrawerSurface = surfaceMode === 'drawer';
+  const showWorkbenchPanels = !isDrawerSurface;
+  const showLegacyWorkbenchPanels = false;
   const clarificationQuestions = parseResult?.parsed.clarificationQuestions ?? [];
   const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
   const hasStructuredClarificationSelection = !isClarificationSelectionEmpty(
@@ -882,6 +896,39 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setPendingActionKey(null);
   };
 
+  const handleUndoLatestAutoAction = async () => {
+    if (!latestUndoableAction) {
+      return;
+    }
+
+    if (!beginConfirmAction(`undo:auto:${latestUndoableAction.id}`)) {
+      return;
+    }
+
+    try {
+      await undoAIAssistantAutoAction(latestUndoableAction);
+      if (latestUndoableAction.kind === 'task-status-update') {
+        const nextTasks = await taskRepository.readAll();
+        applyAvailableTasks(nextTasks);
+      }
+      setLatestUndoableAction(null);
+      setWriteFeedback({
+        type: 'success',
+        text: '已撤销刚才的自动执行。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '撤销自动执行失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
   const handleRestoreDraft = () => {
     if (!recoverableDraft || interactionBusy) {
       return;
@@ -982,12 +1029,68 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           confirmedTaskFingerprintsRef.current,
         ),
       };
+      const autoActionPlan = isDrawerSurface
+        ? buildAIAssistantAutoActionPlan({
+          payload: filteredResult.parsed,
+          availableTasks,
+          source: activeEntryContext?.source ?? 'ai-assistant',
+        })
+        : null;
+      const autoActionExecution = (
+        autoActionPlan
+        && (
+          autoActionPlan.taskStatusUpdates.length > 0
+          || autoActionPlan.dailySummaryAppend
+          || autoActionPlan.weeklyReviewAppend
+        )
+      )
+        ? await executeAIAssistantAutoActionPlan({
+          plan: autoActionPlan,
+          activeDate: effectiveActiveDate,
+          weekRange: effectiveWeekRange,
+        })
+        : null;
+      const nextParsedPayload = autoActionExecution
+        ? {
+          ...filteredResult.parsed,
+          taskUpdates: (filteredResult.parsed.taskUpdates ?? []).filter(
+            (_, candidateIndex) => !autoActionExecution.consumedTaskUpdateIndexes.includes(candidateIndex),
+          ),
+          dailySummaryDraft: autoActionExecution.consumedDailySummaryDraft
+            ? null
+            : filteredResult.parsed.dailySummaryDraft,
+          weeklyReviewDraft: autoActionExecution.consumedWeeklyReviewDraft
+            ? null
+            : filteredResult.parsed.weeklyReviewDraft,
+        }
+        : filteredResult.parsed;
 
       startTransition(() => {
-        setParseResult(filteredResult);
+        setParseResult({
+          ...filteredResult,
+          parsed: nextParsedPayload,
+        });
         setClarificationSelections({});
-        setCandidateUiMeta(createCandidateUiMeta(filteredResult.parsed));
+        setCandidateUiMeta(createCandidateUiMeta(nextParsedPayload));
         setFollowUpInput('');
+        if (autoActionExecution?.updatedTasks) {
+          applyAvailableTasks(autoActionExecution.updatedTasks);
+        }
+        if (autoActionExecution?.history.length) {
+          setAutoActionHistory((current) => [
+            ...autoActionExecution.history,
+            ...current,
+          ].slice(0, 20));
+        }
+        if (autoActionExecution?.undoableActions.length) {
+          setLatestUndoableAction(
+            autoActionExecution.undoableActions[autoActionExecution.undoableActions.length - 1] ?? null,
+          );
+          setWriteFeedback({
+            type: 'success',
+            text: '已自动执行低风险动作，可立即撤销。',
+          });
+        }
       });
     } catch (error) {
       const message =
@@ -2278,40 +2381,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           先整理成候选，再确认写入。
         </Paragraph>
       </div>
-
-      {activeEntryContext ? (
-        <Alert
-          data-testid="ai-entry-context-banner"
-          type="info"
-          showIcon
-          title={`当前从「${activeEntryContext.sourceLabel}」进入`}
-          description={(
-            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                {activeEntryContext.description}
-              </Paragraph>
-              {activeEntryContext.contextSummary ? (
-                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  {activeEntryContext.contextSummary}
-                </Paragraph>
-              ) : null}
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                已带入当前场景，可直接改写输入。
-              </Paragraph>
-              {activeEntryContext ? (
-                <Space wrap>
-                  {sourceUi.returnLabel ? (
-                    <Button onClick={() => onReturnToSource?.(activeEntryContext)}>
-                      {sourceUi.returnLabel}
-                    </Button>
-                  ) : null}
-                </Space>
-              ) : null}
-            </Space>
-          )}
-        />
-      ) : null}
-
       {statusError ? (
         <Alert
           type="error"
@@ -2326,6 +2395,26 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           type={writeFeedback.type}
           showIcon
           title={writeFeedback.text}
+        />
+      ) : null}
+
+      {latestUndoableAction ? (
+        <Alert
+          type="success"
+          showIcon
+          title={latestUndoableAction.label}
+          description={(
+            <Space wrap>
+              <Text type="secondary">刚刚已自动执行低风险动作。</Text>
+              <Button
+                type="primary"
+                onClick={handleUndoLatestAutoAction}
+                loading={pendingActionKey === `undo:auto:${latestUndoableAction.id}`}
+              >
+                立即撤销
+              </Button>
+            </Space>
+          )}
         />
       ) : null}
 
@@ -2355,8 +2444,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         />
       ) : null}
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={10}>
+      <Row gutter={[16, 16]} align="stretch">
+        <Col xs={24} lg={isDrawerSurface ? 24 : 10} style={{ display: 'flex' }}>
           <AssistantInputPanel
             value={input}
             title={sourceUi.inputTitle}
@@ -2371,7 +2460,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onSubmit={handleParse}
           />
         </Col>
-        <Col xs={24} lg={14}>
+        <Col xs={24} lg={isDrawerSurface ? 24 : 14} style={{ display: 'flex' }}>
           <CandidateCards
             result={parseResult}
             entrySource={activeEntryContext?.source}
@@ -2435,7 +2524,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         </Col>
       </Row>
 
-      <Row gutter={[16, 16]}>
+      {showWorkbenchPanels && autoActionHistory.length > 0 ? (
+        <Card title="执行记录" size="small">
+          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+            {autoActionHistory.map((item) => (
+              <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
+                <Text>{item.label}</Text>
+                <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
+              </Space>
+            ))}
+          </Space>
+        </Card>
+      ) : null}
+
+      {showLegacyWorkbenchPanels ? (
+        <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
           <Card
             title="学业陪跑"
@@ -2912,7 +3015,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             </Space>
           </Card>
         </Col>
-      </Row>
+        </Row>
+      ) : null}
     </Space>
   );
 };

@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DietRecordPage from './index';
@@ -40,50 +40,17 @@ vi.mock('./components/DietEntryModal', () => ({
   default: () => null,
 }));
 
-describe('DietRecordPage AI entry', () => {
-  it('opens AI parse from the diet-record page with a parse intent', () => {
-    const onOpenAIAssistant = vi.fn();
-
+describe('DietRecordPage legacy AI entry cleanup', () => {
+  it('does not render page-level AI parse or recall entries', () => {
     render(
       <AntdApp>
-        <DietRecordPage onOpenAIAssistant={onOpenAIAssistant} />
+        <DietRecordPage />
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByTestId('diet-record-ai-parse-entry'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'diet-record',
-      currentPage: 'diet-record',
-      initialIntent: 'parse',
-      activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      sourceState: {
-        selectedDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      },
-    }));
-    expect(onOpenAIAssistant.mock.calls[0]?.[0]?.contextSummary).toContain('所选日期：');
-  });
-
-  it('opens AI recall from the diet-record page with a recall intent', () => {
-    const onOpenAIAssistant = vi.fn();
-
-    render(
-      <AntdApp>
-        <DietRecordPage onOpenAIAssistant={onOpenAIAssistant} />
-      </AntdApp>,
-    );
-
-    fireEvent.click(screen.getByTestId('diet-record-ai-recall-entry'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'diet-record',
-      currentPage: 'diet-record',
-      initialIntent: 'recall',
-      activeDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      sourceState: {
-        selectedDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-      },
-    }));
-    expect(onOpenAIAssistant.mock.calls[0]?.[0]?.contextSummary).toContain('所选日期：');
+    expect(screen.queryByTestId('diet-record-ai-parse-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('diet-record-ai-recall-entry')).not.toBeInTheDocument();
+    expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
   });
 });

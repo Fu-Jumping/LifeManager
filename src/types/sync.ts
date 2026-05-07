@@ -2,6 +2,7 @@ import type { DBData } from './index';
 
 export const SYNC_DOMAINS = [
   'tasks',
+  'taskOccurrences',
   'journals',
   'habits',
   'habitRecords',
@@ -26,6 +27,7 @@ export type SyncRecordIdRule = 'entity-id' | 'journal-date' | 'settings-path';
 
 export const SYNC_RECORD_ID_RULES = {
   tasks: 'entity-id',
+  taskOccurrences: 'entity-id',
   journals: 'journal-date',
   habits: 'entity-id',
   habitRecords: 'entity-id',
@@ -54,6 +56,11 @@ export interface SyncConflictRule {
 
 export const SYNC_CONFLICT_RULES = {
   tasks: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  taskOccurrences: {
     scope: 'record',
     resolution: 'last-write-wins',
     deleteWinsWhenNewer: true,

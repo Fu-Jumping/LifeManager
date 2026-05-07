@@ -12,6 +12,7 @@ import type {
   HabitRecord,
   Semester,
   SleepRecord,
+  TaskOccurrenceRecord,
   Task,
   WeeklyReview,
 } from '../types';
@@ -24,6 +25,18 @@ const createTask = (overrides: Partial<Task> = {}): Task => ({
   timeSpent: 0,
   createdAt: '2026-03-23T08:00:00.000Z',
   updatedAt: '2026-03-23T08:00:00.000Z',
+  ...overrides,
+});
+
+const createTaskOccurrence = (
+  overrides: Partial<TaskOccurrenceRecord> = {},
+): TaskOccurrenceRecord => ({
+  id: 'task-1:2026-03-24',
+  taskId: 'task-1',
+  occurrenceDate: '2026-03-24',
+  statusOverride: 'completed',
+  createdAt: '2026-03-24T08:00:00.000Z',
+  updatedAt: '2026-03-24T08:00:00.000Z',
   ...overrides,
 });
 
@@ -209,6 +222,11 @@ const createSnapshot = (): DBData => ({
       deletedAt: '2026-03-23T10:30:00.000Z',
     }),
   ],
+  taskOccurrences: [
+    createTaskOccurrence({
+      updatedAt: '2026-03-23T09:35:00.000Z',
+    }),
+  ],
   habits: [
     createHabit({
       id: 'habit-1',
@@ -302,6 +320,7 @@ describe('syncRepository', () => {
       'habit-record-1',
       'focus-1',
       'task-1',
+      'task-1:2026-03-24',
       '2026-03-23',
       'general.username',
       'notifications.dailySummary.time',
@@ -342,6 +361,14 @@ describe('syncRepository', () => {
 
     const snapshot = createSnapshot();
     snapshot.tasks = [];
+    snapshot.taskOccurrences = [
+      createTaskOccurrence({
+        id: 'task-2:2026-03-25',
+        taskId: 'task-2',
+        occurrenceDate: '2026-03-25',
+        updatedAt: '2026-03-23T10:00:30.000Z',
+      }),
+    ];
     snapshot.habits = [];
     snapshot.habitRecords = [];
     snapshot.focusLogs = [];
@@ -396,6 +423,7 @@ describe('syncRepository', () => {
     });
 
     expect(items.map((item: any) => item.envelope.domain)).toEqual([
+      'taskOccurrences',
       'sleepRecords',
       'dietRecords',
       'waterRecords',
@@ -404,6 +432,21 @@ describe('syncRepository', () => {
       'semesters',
       'weeklyReviews',
     ]);
+
+    expect(
+      items.find((item: any) => item.envelope.domain === 'taskOccurrences'),
+    ).toMatchObject({
+      envelope: {
+        domain: 'taskOccurrences',
+        recordId: 'task-2:2026-03-25',
+        operation: 'upsert',
+        payload: expect.objectContaining({
+          id: 'task-2:2026-03-25',
+          taskId: 'task-2',
+          occurrenceDate: '2026-03-25',
+        }),
+      },
+    });
 
     expect(
       items.find((item: any) => item.envelope.domain === 'waterRecords'),
@@ -449,6 +492,7 @@ describe('syncRepository', () => {
         updatedAt: '2026-03-23T10:00:00.000Z',
       }),
     ];
+    snapshot.taskOccurrences = [];
     snapshot.habits = [
       createHabit({
         id: 'zzz-shared',
@@ -498,6 +542,7 @@ describe('syncRepository', () => {
         updatedAt: '2026-03-23T10:05:00.000Z',
       }),
     ];
+    snapshot.taskOccurrences = [];
     snapshot.habits = [];
     snapshot.habitRecords = [];
     snapshot.focusLogs = [];

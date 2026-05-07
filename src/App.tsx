@@ -1,6 +1,15 @@
 // src/App.tsx
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { Layout, Avatar, Typography, Space, App as AntdApp } from 'antd';
+import {
+  Layout,
+  Avatar,
+  Typography,
+  Space,
+  App as AntdApp,
+  Drawer,
+  FloatButton,
+  Button,
+} from 'antd';
 import {
   CalendarOutlined,
   CheckSquareOutlined,
@@ -13,6 +22,8 @@ import {
   BookOutlined,
   ProfileOutlined,
   RobotOutlined,
+  SettingOutlined,
+  CloseOutlined,
 } from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -28,10 +39,15 @@ import type {
   AIAssistantDietRecordSourceState,
   AIAssistantEntryContext,
   AIAssistantLaunchRequest,
+  AIAssistantSurfaceMode,
   AIAssistantTaskManagerSourceState,
   AIAssistantCalendarSourceState,
 } from './types/ai';
 import { DEFAULT_AVATAR } from './constants/assets';
+import {
+  buildAIAssistantLaunchRequest,
+  getAIAssistantEntrySourceUi,
+} from './shared/ai/entrySourceUi';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 
@@ -211,6 +227,14 @@ const pageLoadingFallback = (
   </div>
 );
 
+const AI_DRAWER_WIDTH = 560;
+const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
+  activeView: 'table',
+  activeDate: '',
+};
+
+const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
+
 const AppInner: React.FC = () => {
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(() => {
@@ -220,6 +244,8 @@ const AppInner: React.FC = () => {
 
   const [currentKey, setCurrentKey] = useState('1');
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
+  const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
+  const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
   const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(null);
@@ -333,20 +359,6 @@ const AppInner: React.FC = () => {
     };
     window.addEventListener('focus-timer-status', handleFocusStatus);
     return () => window.removeEventListener('focus-timer-status', handleFocusStatus);
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void import('./services/taskScheduler')
-        .then(({ checkRecurringTasks }) => checkRecurringTasks())
-        .catch((e) => {
-          console.error('checkRecurringTasks failed', e);
-        });
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
   }, []);
 
   useEffect(() => {
@@ -479,18 +491,20 @@ const AppInner: React.FC = () => {
     }
 
     if (key === '11') {
-      setAiAssistantEntry(null);
+      if (!aiAssistantEntry) {
+        setAiAssistantEntry(buildAutomaticAIAssistantEntry());
+      }
+      setAiSurfaceMode('workbench');
+      setIsAIDrawerOpen(false);
     }
 
     setCurrentKey(key);
   };
 
   const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
-    setAiAssistantEntry({
-      ...request,
-      requestId: `ai-entry:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-    });
-    setCurrentKey('11');
+    setAiAssistantEntry(createAIAssistantEntryContext(request));
+    setAiSurfaceMode('drawer');
+    setIsAIDrawerOpen(true);
   };
 
   const clearRestoreStates = () => {
@@ -504,6 +518,7 @@ const AppInner: React.FC = () => {
     const sourcePage = entryContext?.currentPage;
     clearRestoreStates();
     setAiAssistantEntry(null);
+    setIsAIDrawerOpen(false);
 
     if (sourcePage === 'daily-summary') {
       if (entryContext?.source === 'daily-summary' && entryContext.sourceState) {
@@ -553,6 +568,91 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   };
 
+  const createAIAssistantEntryContext = (
+    request: AIAssistantLaunchRequest,
+  ): AIAssistantEntryContext => ({
+    ...request,
+    requestId: `ai-entry:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+  });
+
+  const buildAutomaticAIAssistantEntry = (): AIAssistantEntryContext => {
+    const activeDate = formatCurrentDate();
+
+    if (currentKey === '1') {
+      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('daily-summary', {
+        activeDate,
+        contextSummary: '已自动注入当前每日总结页面上下文。',
+        sourceState: {
+          activeDate: dailySummaryRestoreState?.activeDate ?? activeDate,
+        },
+      }));
+    }
+
+    if (currentKey === '2') {
+      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('task-manager', {
+        activeDate,
+        contextSummary: '已自动注入当前任务管理页面上下文。',
+        sourceState: {
+          ...DEFAULT_TASK_MANAGER_AI_SOURCE_STATE,
+          activeDate,
+        },
+      }));
+    }
+
+    if (currentKey === '7') {
+      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('calendar', {
+        activeDate,
+        contextSummary: '已自动注入当前周历页面上下文。',
+        sourceState: {
+          viewedDate: calendarRestoreState?.viewedDate ?? activeDate,
+        },
+      }));
+    }
+
+    if (currentKey === '8') {
+      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('diet-record', {
+        activeDate,
+        contextSummary: '已自动注入当前饮食记录页面上下文。',
+        sourceState: {
+          selectedDate: dietRecordRestoreState?.selectedDate ?? activeDate,
+        },
+      }));
+    }
+
+    const currentMenuItem = menuItems.find((item) => item.key === currentKey);
+    const sourceLabel = typeof currentMenuItem?.label === 'string'
+      ? currentMenuItem.label
+      : '当前页面';
+
+    return {
+      source: 'ai-assistant',
+      currentPage: currentKey,
+      sourceLabel,
+      description: '已自动注入当前页面上下文，可直接开始对话。',
+      contextSummary: `当前页面：${sourceLabel}`,
+      suggestedInput: '',
+      requestId: `ai-entry:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    };
+  };
+
+  const ensureAIAssistantEntry = (): AIAssistantEntryContext =>
+    aiAssistantEntry ?? buildAutomaticAIAssistantEntry();
+
+  const handleOpenGlobalAIDrawer = () => {
+    const nextEntry = ensureAIAssistantEntry();
+    setAiAssistantEntry(nextEntry);
+    setAiSurfaceMode('drawer');
+    setIsAIDrawerOpen(true);
+  };
+
+  const handleCloseAIDrawer = () => {
+    setIsAIDrawerOpen(false);
+  };
+
+  const handleOpenAIDrawerSettings = () => {
+    openUserOptions('ai');
+  };
+
   const renderContent = () => {
     if (currentKey === '1') {
       return (
@@ -595,6 +695,7 @@ const AppInner: React.FC = () => {
     if (currentKey === '11') {
       return (
         <AIAssistantPage
+          surfaceMode={aiSurfaceMode}
           entryContext={aiAssistantEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onReturnToSource={handleReturnFromAIAssistant}
@@ -615,6 +716,8 @@ const AppInner: React.FC = () => {
   const currentItem = menuItems.find(i => i.key === currentKey);
   const currentTitle = currentItem?.label || 'LifeManager';
   const showFocus = currentKey === '3' || isFocusFullscreen;
+  const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
+  const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
   const sidebarMenuFallback = (
     <SidebarMenuStatic
       items={menuItems}
@@ -884,6 +987,55 @@ const AppInner: React.FC = () => {
           initialTab={userOptionsInitialTab}
         />
       </Suspense>
+      {showGlobalAIFloat ? (
+        <FloatButton
+          data-testid="global-ai-float-button"
+          icon={<RobotOutlined />}
+          tooltip="打开 AI 助手"
+          onClick={handleOpenGlobalAIDrawer}
+          style={{ right: 32, bottom: 32 }}
+        />
+      ) : null}
+      <Drawer
+        title={aiSurfaceSourceUi.sourceLabel || 'AI 助手'}
+        placement="right"
+        size={AI_DRAWER_WIDTH}
+        open={isAIDrawerOpen}
+        onClose={handleCloseAIDrawer}
+        closable={false}
+        destroyOnClose={false}
+        extra={(
+          <Space size={8}>
+            <Button
+              data-testid="ai-drawer-settings-button"
+              icon={<SettingOutlined />}
+              onClick={handleOpenAIDrawerSettings}
+            >
+              璁剧疆
+            </Button>
+            <Button
+              data-testid="ai-drawer-close-button"
+              aria-label="鍏抽棴 AI 鍔╂墜"
+              icon={<CloseOutlined />}
+              onClick={handleCloseAIDrawer}
+            />
+          </Space>
+        )}
+        styles={{
+          body: {
+            padding: 16,
+          },
+        }}
+      >
+        <Suspense fallback={pageLoadingFallback}>
+          <AIAssistantPage
+            surfaceMode="drawer"
+            entryContext={aiAssistantEntry}
+            onOpenSettings={() => openUserOptions('ai')}
+            onReturnToSource={handleReturnFromAIAssistant}
+          />
+        </Suspense>
+      </Drawer>
       </>
   );
 };

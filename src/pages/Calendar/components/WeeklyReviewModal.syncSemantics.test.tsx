@@ -187,6 +187,79 @@ describe('WeeklyReviewModal sync semantics', () => {
     });
   });
 
+  it('counts recurring occurrences in weekly stats and next-week plan lists', async () => {
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'recurring-next-week',
+          title: 'Daily recurring next week',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring',
+          startDate: '2026-03-16',
+          recurringRule: {
+            frequency: 'daily',
+            interval: 1,
+          },
+          createdAt: '2026-03-09T00:00:00.000Z',
+          updatedAt: '2026-03-09T00:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [
+        {
+          id: 'recurring-next-week:2026-03-16',
+          taskId: 'recurring-next-week',
+          occurrenceDate: '2026-03-16',
+          statusOverride: 'completed',
+          createdAt: '2026-03-16T08:00:00.000Z',
+          updatedAt: '2026-03-16T08:00:00.000Z',
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined,
+    });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+
+    expect((await screen.findAllByText('Daily recurring next week')).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nextWeekPlan: expect.stringContaining('Daily recurring next week'),
+        }),
+        expect.any(String),
+      );
+    });
+  });
+
   it('saves next-week notes together with the system-generated task draft', async () => {
     render(
       <AntdApp>

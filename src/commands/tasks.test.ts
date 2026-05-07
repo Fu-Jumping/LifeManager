@@ -398,4 +398,277 @@ describe('task commands', () => {
     expect(result.removedCount).toBe(1);
     expect(result.tasks).toEqual([keepTask]);
   });
+
+  it('marks a recurring occurrence as completed through taskOccurrences instead of creating a task clone', async () => {
+    const recurringTask: Task = {
+      id: 'series-1',
+      title: 'Daily review',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: {
+        frequency: 'daily',
+        interval: 1,
+      },
+      createdAt: '2026-05-01T09:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+    };
+    const writeCollection = vi.fn(async (_key, value) => value);
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [recurringTask],
+        writeAll: async (tasks) => tasks,
+        findById: async () => undefined,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: [],
+        }),
+        writeCollection,
+      },
+    } as any);
+
+    const result = await commands.completeTask(
+      'series-1:2026-05-12',
+      '2026-05-12T10:00:00.000Z',
+    );
+
+    expect(writeCollection).toHaveBeenCalledWith(
+      'taskOccurrences',
+      [
+        expect.objectContaining({
+          id: 'series-1:2026-05-12',
+          taskId: 'series-1',
+          occurrenceDate: '2026-05-12',
+          statusOverride: 'completed',
+          updatedAt: '2026-05-12T10:00:00.000Z',
+        }),
+      ],
+    );
+    expect(result).toMatchObject({
+      changed: true,
+      task: expect.objectContaining({
+        id: 'series-1:2026-05-12',
+        status: 'completed',
+        occurrenceMeta: {
+          taskId: 'series-1',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-05-12',
+          source: 'resolved-recurring-occurrence',
+        },
+      }),
+    });
+  });
+
+  it('postpones a recurring occurrence by writing effectiveDate to taskOccurrences', async () => {
+    const recurringTask: Task = {
+      id: 'series-2',
+      title: 'Stretching',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: {
+        frequency: 'daily',
+        interval: 1,
+      },
+      createdAt: '2026-05-01T09:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+    };
+    const writeCollection = vi.fn(async (_key, value) => value);
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [recurringTask],
+        writeAll: async (tasks) => tasks,
+        findById: async () => undefined,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: [],
+        }),
+        writeCollection,
+      },
+    } as any);
+
+    const result = await commands.setTaskPlanDate(
+      'series-2:2026-05-12',
+      '2026-05-14',
+      '2026-05-12T10:00:00.000Z',
+    );
+
+    expect(writeCollection).toHaveBeenCalledWith(
+      'taskOccurrences',
+      [
+        expect.objectContaining({
+          id: 'series-2:2026-05-12',
+          taskId: 'series-2',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-05-14',
+          updatedAt: '2026-05-12T10:00:00.000Z',
+        }),
+      ],
+    );
+    expect(result.task).toMatchObject({
+      id: 'series-2:2026-05-12',
+      planDate: '2026-05-14',
+      startDate: '2026-05-14',
+    });
+  });
+
+  it('saves recurring occurrence field overrides into taskOccurrences instead of tasks', async () => {
+    const recurringTask: Task = {
+      id: 'series-3',
+      title: 'Read',
+      description: 'Read default chapter',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      scene: 'study',
+      quadrant: 'q2',
+      estimatedTime: 20,
+      color: '#10b981',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: {
+        frequency: 'daily',
+        interval: 1,
+      },
+      createdAt: '2026-05-01T09:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+    };
+    const writeCollection = vi.fn(async (_key, value) => value);
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [recurringTask],
+        writeAll: async (tasks) => tasks,
+        findById: async () => undefined,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: [],
+        }),
+        writeCollection,
+      },
+    } as any);
+
+    const result = await commands.saveTask(
+      {
+        ...recurringTask,
+        id: 'series-3:2026-05-12',
+        title: 'Read chapter 5',
+        description: '',
+        startDate: '2026-05-13',
+        planDate: '2026-05-13',
+        startTime: '21:00',
+        endTime: '21:30',
+        scene: undefined,
+        quadrant: 'q1',
+        estimatedTime: 30,
+        occurrenceMeta: {
+          taskId: 'series-3',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-05-12',
+          source: 'resolved-recurring-occurrence',
+        },
+      },
+      '2026-05-12T10:00:00.000Z',
+    );
+
+    expect(writeCollection).toHaveBeenCalledWith(
+      'taskOccurrences',
+      [
+        expect.objectContaining({
+          id: 'series-3:2026-05-12',
+          taskId: 'series-3',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-05-13',
+          titleOverride: 'Read chapter 5',
+          descriptionOverride: null,
+          startTimeOverride: '21:00',
+          endTimeOverride: '21:30',
+          sceneOverride: null,
+          quadrantOverride: 'q1',
+          estimatedTimeOverride: 30,
+          updatedAt: '2026-05-12T10:00:00.000Z',
+        }),
+      ],
+    );
+    expect(result.task).toMatchObject({
+      id: 'series-3:2026-05-12',
+      title: 'Read chapter 5',
+      description: '',
+      planDate: '2026-05-13',
+      startDate: '2026-05-13',
+      startTime: '21:00',
+      endTime: '21:30',
+      quadrant: 'q1',
+      estimatedTime: 30,
+    });
+  });
+
+  it('treats deleting a recurring occurrence as skipping that occurrence only', async () => {
+    const recurringTask: Task = {
+      id: 'series-4',
+      title: 'Meditate',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: {
+        frequency: 'daily',
+        interval: 1,
+      },
+      createdAt: '2026-05-01T09:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+    };
+    const writeCollection = vi.fn(async (_key, value) => value);
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [recurringTask],
+        writeAll: async (tasks) => tasks,
+        findById: async () => undefined,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: [],
+        }),
+        writeCollection,
+      },
+    } as any);
+
+    const result = await commands.softDeleteTask(
+      'series-4:2026-05-12',
+      '2026-05-12T10:00:00.000Z',
+    );
+
+    expect(writeCollection).toHaveBeenCalledWith(
+      'taskOccurrences',
+      [
+        expect.objectContaining({
+          id: 'series-4:2026-05-12',
+          taskId: 'series-4',
+          occurrenceDate: '2026-05-12',
+          statusOverride: 'skipped',
+          updatedAt: '2026-05-12T10:00:00.000Z',
+        }),
+      ],
+    );
+    expect(result.task).toMatchObject({
+      id: 'series-4:2026-05-12',
+      occurrenceMeta: {
+        taskId: 'series-4',
+        occurrenceDate: '2026-05-12',
+        effectiveDate: '2026-05-12',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+  });
 });

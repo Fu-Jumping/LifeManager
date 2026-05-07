@@ -56,6 +56,7 @@ describe('TaskManager gantt grid regression', () => {
       habits: [],
       habitRecords: [],
       focusLogs: [],
+      taskOccurrences: [],
       journals: {},
     });
   });
@@ -76,5 +77,42 @@ describe('TaskManager gantt grid regression', () => {
     });
 
     expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
+  });
+
+  it('renders recurring occurrences as one row with multiple visible segments', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'recurring-task',
+          title: 'Daily recurring',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring',
+          startDate: dayjs().format('YYYY-MM-DD'),
+          recurringRule: {
+            frequency: 'daily',
+            interval: 1,
+          },
+          createdAt: dayjs().toISOString(),
+          updatedAt: dayjs().toISOString(),
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      journals: {},
+    });
+
+    render(<TaskManager />);
+
+    await screen.findByText('Daily recurring');
+
+    const tabs = screen.getAllByRole('tab');
+    fireEvent.click(tabs[4] as Element);
+
+    expect(await screen.findByTestId('task-gantt-row-label-recurring-task')).toBeInTheDocument();
+    expect(screen.getAllByTestId('task-gantt-segment-recurring-task').length).toBeGreaterThan(3);
   });
 });

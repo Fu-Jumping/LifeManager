@@ -1,0 +1,327 @@
+import { appendDailySummaryDraft, confirmWeeklyReviewDraft } from '../commands/aiAssistant';
+import { upsertJournalEntry } from '../commands/journals';
+import { updateTaskFields } from '../commands/tasks';
+import { saveWeeklyReview, softDeleteWeeklyReview } from '../commands/weeklyReviews';
+import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
+import { journalRepository } from '../repositories/journalRepository';
+import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
+import type { Task, TaskStatus, WeeklyReview } from '../types';
+import type {
+  AIAssistantEntrySource,
+  AIAssistantParsePayload,
+  AIAssistantTaskUpdateCandidate,
+  AIAssistantTextAppendDraft,
+  AIAssistantWeeklyReviewDraft,
+} from '../types/ai';
+
+export interface ResolvedAIAssistantTaskStatusUpdate {
+  candidateIndex: number;
+  taskId: string;
+  taskTitle: string;
+  previousStatus: TaskStatus;
+  nextStatus: TaskStatus;
+  candidate: AIAssistantTaskUpdateCandidate;
+}
+
+export interface AIAssistantAutoActionPlan {
+  taskStatusUpdates: ResolvedAIAssistantTaskStatusUpdate[];
+  dailySummaryAppend: boolean;
+  weeklyReviewAppend: boolean;
+  dailySummaryDraft: AIAssistantTextAppendDraft | null;
+  weeklyReviewDraft: AIAssistantWeeklyReviewDraft | null;
+}
+
+export interface BuildAIAssistantAutoActionPlanInput {
+  payload: AIAssistantParsePayload;
+  availableTasks: Task[];
+  source: AIAssistantEntrySource;
+}
+
+export interface ExecuteAIAssistantAutoActionPlanInput {
+  plan: AIAssistantAutoActionPlan;
+  activeDate: string;
+  weekRange: {
+    start: string;
+    end: string;
+  };
+}
+
+export type AIAssistantUndoableAutoAction =
+  | {
+      id: string;
+      kind: 'task-status-update';
+      label: string;
+      taskId: string;
+      previousStatus: TaskStatus;
+      nextStatus: TaskStatus;
+      executedAt: string;
+    }
+  | {
+      id: string;
+      kind: 'daily-summary-append';
+      label: string;
+      date: string;
+      previousLifeLog: string;
+      executedAt: string;
+    }
+  | {
+      id: string;
+      kind: 'weekly-review-append';
+      label: string;
+      startDate: string;
+      endDate: string;
+      previousReview: WeeklyReview | null;
+      createdReviewId: string;
+      executedAt: string;
+    };
+
+export interface AIAssistantAutoActionExecutionHistoryItem {
+  id: string;
+  kind: AIAssistantUndoableAutoAction['kind'];
+  label: string;
+  executedAt: string;
+  mode: 'auto-execute' | 'confirm-required';
+}
+
+export interface ExecuteAIAssistantAutoActionPlanResult {
+  consumedTaskUpdateIndexes: number[];
+  consumedDailySummaryDraft: boolean;
+  consumedWeeklyReviewDraft: boolean;
+  undoableActions: AIAssistantUndoableAutoAction[];
+  history: AIAssistantAutoActionExecutionHistoryItem[];
+  updatedTasks: Task[] | null;
+}
+
+const TRIMMABLE_STATUS_SET = new Set<TaskStatus>(['completed', 'todo']);
+
+const hasTrimmedText = (value: string | undefined | null): boolean =>
+  Boolean(value?.trim());
+
+export const isLowRiskTaskStatusUpdateCandidate = (
+  candidate: AIAssistantTaskUpdateCandidate,
+): boolean =>
+  TRIMMABLE_STATUS_SET.has(candidate.status ?? 'todo')
+  && !hasTrimmedText(candidate.title)
+  && !hasTrimmedText(candidate.description)
+  && !hasTrimmedText(candidate.planDate)
+  && candidate.estimatedMinutes === undefined
+  && candidate.scene === undefined
+  && candidate.quadrant === undefined;
+
+const resolveTaskStatusUpdate = (
+  candidate: AIAssistantTaskUpdateCandidate,
+  candidateIndex: number,
+  tasks: Task[],
+): ResolvedAIAssistantTaskStatusUpdate | null => {
+  if (!isLowRiskTaskStatusUpdateCandidate(candidate) || !candidate.status) {
+    return null;
+  }
+
+  const activeTasks = tasks.filter((task) => !task.deletedAt);
+  const selectedTaskId = candidate.selectedTaskId?.trim();
+  const selectedTask = selectedTaskId
+    ? activeTasks.find((task) => task.id === selectedTaskId)
+    : undefined;
+  const rankedTask = selectedTask
+    ? { task: selectedTask, score: Number.MAX_SAFE_INTEGER }
+    : rankTaskUpdateTargets(candidate, activeTasks)[0];
+
+  if (!rankedTask || rankedTask.score <= 0) {
+    return null;
+  }
+
+  if (rankedTask.task.status === candidate.status) {
+    return null;
+  }
+
+  return {
+    candidateIndex,
+    taskId: rankedTask.task.id,
+    taskTitle: rankedTask.task.title,
+    previousStatus: rankedTask.task.status,
+    nextStatus: candidate.status,
+    candidate,
+  };
+};
+
+export const buildAIAssistantAutoActionPlan = ({
+  payload,
+  availableTasks,
+}: BuildAIAssistantAutoActionPlanInput): AIAssistantAutoActionPlan => {
+  const taskStatusUpdates = (payload.taskUpdates ?? [])
+    .map((candidate, candidateIndex) => resolveTaskStatusUpdate(candidate, candidateIndex, availableTasks))
+    .filter((item): item is ResolvedAIAssistantTaskStatusUpdate => Boolean(item));
+  const dailySummaryDraft = hasTrimmedText(payload.dailySummaryDraft?.appendText)
+    ? payload.dailySummaryDraft
+    : null;
+  const weeklyReviewDraft = (
+    hasTrimmedText(payload.weeklyReviewDraft?.contentAppend)
+    || hasTrimmedText(payload.weeklyReviewDraft?.nextWeekPlanAppend)
+  )
+    ? payload.weeklyReviewDraft
+    : null;
+
+  return {
+    taskStatusUpdates,
+    dailySummaryAppend: Boolean(dailySummaryDraft),
+    weeklyReviewAppend: Boolean(weeklyReviewDraft),
+    dailySummaryDraft,
+    weeklyReviewDraft,
+  };
+};
+
+const createAutoActionId = (prefix: string): string =>
+  `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
+export const executeAIAssistantAutoActionPlan = async ({
+  plan,
+  activeDate,
+  weekRange,
+}: ExecuteAIAssistantAutoActionPlanInput): Promise<ExecuteAIAssistantAutoActionPlanResult> => {
+  let updatedTasks: Task[] | null = null;
+  const consumedTaskUpdateIndexes: number[] = [];
+  const undoableActions: AIAssistantUndoableAutoAction[] = [];
+  const history: AIAssistantAutoActionExecutionHistoryItem[] = [];
+
+  for (const item of plan.taskStatusUpdates) {
+    const result = await updateTaskFields(item.taskId, {
+      status: item.nextStatus,
+    });
+
+    if (!result.changed) {
+      continue;
+    }
+
+    updatedTasks = result.tasks ?? updatedTasks;
+    const executedAt = new Date().toISOString();
+    const actionId = createAutoActionId('task-status');
+    consumedTaskUpdateIndexes.push(item.candidateIndex);
+    undoableActions.push({
+      id: actionId,
+      kind: 'task-status-update',
+      label: `已更新任务状态：${item.taskTitle}`,
+      taskId: item.taskId,
+      previousStatus: item.previousStatus,
+      nextStatus: item.nextStatus,
+      executedAt,
+    });
+    history.push({
+      id: actionId,
+      kind: 'task-status-update',
+      label: `自动执行任务状态更新：${item.taskTitle}`,
+      executedAt,
+      mode: 'auto-execute',
+    });
+  }
+
+  let consumedDailySummaryDraft = false;
+  if (plan.dailySummaryDraft?.appendText.trim()) {
+    const previousJournals = await journalRepository.readAll();
+    const previousLifeLog = previousJournals[activeDate]?.lifeLog ?? '';
+    await appendDailySummaryDraft({
+      date: activeDate,
+      appendText: plan.dailySummaryDraft.appendText,
+    });
+    const executedAt = new Date().toISOString();
+    const actionId = createAutoActionId('daily-summary');
+    consumedDailySummaryDraft = true;
+    undoableActions.push({
+      id: actionId,
+      kind: 'daily-summary-append',
+      label: '已追加到今日总结',
+      date: activeDate,
+      previousLifeLog,
+      executedAt,
+    });
+    history.push({
+      id: actionId,
+      kind: 'daily-summary-append',
+      label: '自动追加今日总结',
+      executedAt,
+      mode: 'auto-execute',
+    });
+  }
+
+  let consumedWeeklyReviewDraft = false;
+  if (
+    plan.weeklyReviewDraft
+    && (
+      hasTrimmedText(plan.weeklyReviewDraft.contentAppend)
+      || hasTrimmedText(plan.weeklyReviewDraft.nextWeekPlanAppend)
+    )
+  ) {
+    const existingReviews = await weeklyReviewRepository.readAll();
+    const previousReview = existingReviews.find((review) => (
+      !review.deletedAt
+      && review.startDate === weekRange.start
+      && review.endDate === weekRange.end
+    )) ?? null;
+    const result = await confirmWeeklyReviewDraft({
+      startDate: weekRange.start,
+      endDate: weekRange.end,
+      draft: plan.weeklyReviewDraft,
+    });
+    const executedAt = new Date().toISOString();
+    const actionId = createAutoActionId('weekly-review');
+    consumedWeeklyReviewDraft = true;
+    undoableActions.push({
+      id: actionId,
+      kind: 'weekly-review-append',
+      label: '已追加到周回顾',
+      startDate: weekRange.start,
+      endDate: weekRange.end,
+      previousReview,
+      createdReviewId: result.review.id,
+      executedAt,
+    });
+    history.push({
+      id: actionId,
+      kind: 'weekly-review-append',
+      label: '自动追加周回顾',
+      executedAt,
+      mode: 'auto-execute',
+    });
+  }
+
+  return {
+    consumedTaskUpdateIndexes,
+    consumedDailySummaryDraft,
+    consumedWeeklyReviewDraft,
+    undoableActions,
+    history,
+    updatedTasks,
+  };
+};
+
+export const undoAIAssistantAutoAction = async (
+  action: AIAssistantUndoableAutoAction,
+): Promise<void> => {
+  if (action.kind === 'task-status-update') {
+    await updateTaskFields(action.taskId, {
+      status: action.previousStatus,
+    });
+    return;
+  }
+
+  if (action.kind === 'daily-summary-append') {
+    await upsertJournalEntry({
+      date: action.date,
+      lifeLog: action.previousLifeLog,
+    });
+    return;
+  }
+
+  if (action.previousReview) {
+    await saveWeeklyReview({
+      id: action.previousReview.id,
+      startDate: action.previousReview.startDate,
+      endDate: action.previousReview.endDate,
+      content: action.previousReview.content,
+      nextWeekPlan: action.previousReview.nextWeekPlan,
+      statsSnapshot: action.previousReview.statsSnapshot,
+    });
+    return;
+  }
+
+  await softDeleteWeeklyReview(action.createdReviewId);
+};

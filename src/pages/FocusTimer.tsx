@@ -10,10 +10,21 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { updateDeviceSettings } from '../commands/settings';
-import type { DBData, FocusLog, Task, TaskStatus, TaskScene, TaskQuadrant, Habit, HabitRecord, AppSettings } from '../types';
+import type {
+  DBData,
+  FocusLog,
+  Task,
+  TaskStatus,
+  TaskScene,
+  TaskQuadrant,
+  Habit,
+  HabitRecord,
+  AppSettings,
+} from '../types';
 import FocusQuote from '../components/FocusQuote';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../services/projectRules';
+import { resolveTasksForDate } from '../services/recurringTasks';
 import { addFocusSession } from '../commands/focus';
 import { upsertHabitRecord } from '../commands/habits';
 import { saveTask } from '../commands/tasks';
@@ -499,6 +510,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   
   // Tasks & Habits Data
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = useState<HabitRecord[]>([]);
   const [dbLoaded, setDbLoaded] = useState(false);
@@ -508,6 +520,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const dbData = await getDB();
     if (dbData) {
         setTasks(dbData.tasks || []);
+        setTaskOccurrences(dbData.taskOccurrences || []);
         setHabits(dbData.habits || []);
         setHabitRecords(dbData.habitRecords || []);
     }
@@ -525,6 +538,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         setTasks(detail.value as Task[]);
+      }
+      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
       }
       if (detail.key === 'habits' && Array.isArray(detail.value)) {
         setHabits(detail.value as Habit[]);
@@ -690,10 +706,17 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   const todayTasks = useMemo(() => {
-    const regularTasks = tasks.filter((task) => isRegularTaskVisibleOnDate(task, currentDate));
+    const regularTasks = [
+      ...tasks.filter(
+        (task) =>
+          task.dateMode !== 'recurring'
+          && isRegularTaskVisibleOnDate(task, currentDate),
+      ),
+      ...resolveTasksForDate({ tasks, taskOccurrences }, currentDate),
+    ];
     const projects = getDailyProjectCollections(tasks, currentDate);
     return [...regularTasks, ...projects];
-  }, [currentDate, tasks]);
+  }, [currentDate, taskOccurrences, tasks]);
 
   const handleTaskComplete = async (task: Task, e: React.MouseEvent) => {
       e.stopPropagation();

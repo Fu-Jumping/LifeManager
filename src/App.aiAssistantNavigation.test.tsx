@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import App from './App';
@@ -430,7 +430,7 @@ describe('App AI assistant navigation', () => {
     fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('none');
+    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('每日总结');
   });
 
   it('passes daily-summary scene context and sourceState into the AI assistant', async () => {
@@ -549,8 +549,9 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
 
-    expect(await screen.findByText('DailySummary')).toBeInTheDocument();
-    expect(screen.getByTestId('daily-summary-restore-active-date')).toHaveTextContent('2026-04-18');
+    await waitFor(() => {
+      expect(screen.getByTestId('daily-summary-restore-active-date')).toHaveTextContent('2026-04-18');
+    });
   });
 
   it('returns from the AI assistant back to the diet-record page', async () => {
@@ -562,8 +563,9 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
 
-    expect(await screen.findByText('DietRecord')).toBeInTheDocument();
-    expect(screen.getByTestId('diet-record-restore-selected-date')).toHaveTextContent('2026-04-19');
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-record-restore-selected-date')).toHaveTextContent('2026-04-19');
+    });
   });
 
   it('returns from the AI assistant back to the task-manager page with its source state', async () => {
@@ -575,9 +577,10 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
 
-    expect(await screen.findByText('TaskManager')).toBeInTheDocument();
-    expect(screen.getByTestId('task-manager-restore-view')).toHaveTextContent('table');
-    expect(screen.getByTestId('task-manager-restore-date')).toHaveTextContent('2026-04-18');
+    await waitFor(() => {
+      expect(screen.getByTestId('task-manager-restore-view')).toHaveTextContent('table');
+      expect(screen.getByTestId('task-manager-restore-date')).toHaveTextContent('2026-04-18');
+    });
   });
 
   it('returns from the AI assistant back to the calendar page with the viewed date restored', async () => {
@@ -589,8 +592,9 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
 
-    expect(await screen.findByText('Calendar')).toBeInTheDocument();
-    expect(screen.getByTestId('calendar-restore-viewed-date')).toHaveTextContent('2026-04-13');
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-restore-viewed-date')).toHaveTextContent('2026-04-13');
+    });
   });
 
   it('returns from the AI assistant back to the calendar page after weekly-review entry with the reviewed week restored', async () => {
@@ -602,7 +606,8 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Return To Source' }));
 
-    expect(await screen.findByText('Calendar')).toBeInTheDocument();
-    expect(screen.getByTestId('calendar-restore-viewed-date')).toHaveTextContent('2026-04-13');
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-restore-viewed-date')).toHaveTextContent('2026-04-13');
+    });
   });
 });

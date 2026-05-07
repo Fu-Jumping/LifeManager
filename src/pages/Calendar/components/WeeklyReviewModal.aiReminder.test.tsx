@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ vi.mock('../../../components/MarkdownEditor', () => ({
   ),
 }));
 
-describe('WeeklyReviewModal AI memory reminder', () => {
+describe('WeeklyReviewModal legacy AI reminder cleanup', () => {
   beforeEach(() => {
     const db: any = {
       tasks: [
@@ -91,9 +91,7 @@ describe('WeeklyReviewModal AI memory reminder', () => {
     };
   });
 
-  it('shows a pending-memory reminder and forwards it into the weekly-review AI entry', async () => {
-    const onOpenAIAssistant = vi.fn();
-
+  it('does not render the pending-memory reminder even when weekly-review memory exists', async () => {
     render(
       <AntdApp>
         <WeeklyReviewModal
@@ -101,26 +99,14 @@ describe('WeeklyReviewModal AI memory reminder', () => {
           onCancel={() => undefined}
           startDate={dayjs('2026-04-13')}
           endDate={dayjs('2026-04-19')}
-          onOpenAIAssistant={onOpenAIAssistant}
         />
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('weekly-review-memory-reminder')).toHaveTextContent(
-      '有 1 条待确认记忆，适合结合本周回顾一起确认',
-    );
-    expect(screen.getByText('早课前需要 20 分钟缓冲')).toBeInTheDocument();
+    await screen.findByTestId('weekly-review-editor');
 
-    fireEvent.click(screen.getByTestId('weekly-review-memory-reminder-ai'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'weekly-review',
-      currentPage: 'weekly-review',
-      contextSummary: expect.stringContaining('有 1 条待确认记忆，适合结合本周回顾一起确认'),
-      suggestedInput: expect.stringContaining('待确认记忆线索'),
-    }));
-    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
-      suggestedInput: expect.stringContaining('早课前需要 20 分钟缓冲'),
-    }));
+    expect(screen.queryByTestId('weekly-review-memory-reminder')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('weekly-review-memory-reminder-ai')).not.toBeInTheDocument();
+    expect(screen.queryByText('早课前需要 20 分钟缓冲')).not.toBeInTheDocument();
   });
 });

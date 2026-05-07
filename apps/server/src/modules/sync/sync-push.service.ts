@@ -17,6 +17,7 @@ import {
 
 const SYNC_DOMAIN_MAP = {
   tasks: PrismaSyncDomain.TASKS,
+  taskOccurrences: PrismaSyncDomain.TASK_OCCURRENCES,
   journals: PrismaSyncDomain.JOURNALS,
   habits: PrismaSyncDomain.HABITS,
   habitRecords: PrismaSyncDomain.HABIT_RECORDS,

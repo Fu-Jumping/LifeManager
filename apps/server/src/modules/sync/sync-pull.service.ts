@@ -17,6 +17,7 @@ const MAX_PULL_LIMIT = 500;
 
 type ContractSyncDomain =
   | 'tasks'
+  | 'taskOccurrences'
   | 'journals'
   | 'habits'
   | 'habitRecords'
@@ -43,6 +44,9 @@ const toContractDomain = (value: PrismaSyncDomain | ContractSyncDomain) => {
     case PrismaSyncDomain.TASKS:
     case 'tasks':
       return 'tasks';
+    case PrismaSyncDomain.TASK_OCCURRENCES:
+    case 'taskOccurrences':
+      return 'taskOccurrences';
     case PrismaSyncDomain.JOURNALS:
     case 'journals':
       return 'journals';
