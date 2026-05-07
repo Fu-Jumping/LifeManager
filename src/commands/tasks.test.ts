@@ -195,6 +195,61 @@ describe('task commands', () => {
     });
   });
 
+  it('updates task timing and color through the targeted update command', async () => {
+    const existingTask: Task = {
+      id: 'task-2',
+      title: 'Afternoon task',
+      status: 'todo',
+      startDate: '2026-04-18',
+      planDate: '2026-04-18',
+      isDailyPlan: false,
+      estimatedTime: 30,
+      timeSpent: 0,
+      createdAt: '2026-03-23T09:00:00.000Z',
+      updatedAt: '2026-03-23T09:05:00.000Z',
+    };
+    const writeAll = vi.fn();
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [existingTask],
+        writeAll: async (tasks) => {
+          writeAll(tasks);
+          return tasks;
+        },
+        findById: async (taskId) => (taskId === existingTask.id ? existingTask : undefined),
+      },
+    });
+
+    const result = await commands.updateTaskFields(
+      'task-2',
+      {
+        startTime: '15:00',
+        endTime: '15:30',
+        color: '#52c41a',
+      },
+      '2026-03-23T10:30:00.000Z',
+    );
+
+    expect(writeAll).toHaveBeenCalledWith([
+      {
+        ...existingTask,
+        startTime: '15:00',
+        endTime: '15:30',
+        color: '#52c41a',
+        updatedAt: '2026-03-23T10:30:00.000Z',
+      },
+    ]);
+    expect(result).toMatchObject({
+      changed: true,
+      task: {
+        id: 'task-2',
+        startTime: '15:00',
+        endTime: '15:30',
+        color: '#52c41a',
+      },
+    });
+  });
+
   it('soft deletes a task with deletedAt tombstone metadata', async () => {
     const existingTask: Task = {
       id: 'task-1',

@@ -8,7 +8,7 @@ import type {
   AIAssistantRecallResult,
   AIMemoryCard,
 } from '../types/ai';
-import type { DBData } from '../types';
+import type { DBData, Task } from '../types';
 import {
   buildWellnessTrendWindow,
   summarizeDietTrend,

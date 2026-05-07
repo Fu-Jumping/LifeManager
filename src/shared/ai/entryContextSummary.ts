@@ -3,6 +3,36 @@ export interface DailySummaryAIContextSummaryInput {
   todayTaskTotal: number;
   todayTaskCompleted: number;
   tomorrowTaskCount: number;
+  sleepSummary?: {
+    bedTime?: string | null;
+    wakeTime?: string | null;
+    durationMinutes?: number | null;
+    qualityLabel?: string | null;
+  } | null;
+  dietSummary?: {
+    mealCount?: number | null;
+    highlights?: string[];
+  } | null;
+  waterSummary?: {
+    totalAmount?: number | null;
+    goalAmount?: number | null;
+    intakeCount?: number | null;
+  } | null;
+  focusSummary?: {
+    totalMinutes?: number | null;
+    sessionCount?: number | null;
+    highlights?: string[];
+  } | null;
+  habitSummary?: {
+    completedCount?: number | null;
+    dueCount?: number | null;
+    pendingTitles?: string[];
+  } | null;
+  projectProgressSummary?: {
+    activeCount?: number | null;
+    completedCount?: number | null;
+    highlights?: string[];
+  } | null;
   lifeLogText?: string | null;
 }
 
@@ -29,10 +59,150 @@ export interface CalendarAIContextSummaryInput {
 }
 
 const getTrimmedLength = (value?: string | null): number => value?.trim().length ?? 0;
+const isPositiveNumber = (value?: number | null): value is number => typeof value === 'number' && value > 0;
+const isNonNegativeNumber = (value?: number | null): value is number => typeof value === 'number' && value >= 0;
 const normalizeSummaryItems = (items?: string[]): string[] =>
   (items ?? [])
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+
+const buildDailySummarySleepPart = (
+  sleepSummary?: DailySummaryAIContextSummaryInput['sleepSummary'],
+): string => {
+  if (!sleepSummary) {
+    return '睡眠暂无记录';
+  }
+
+  const fragments = [];
+  const hasTimeRange = sleepSummary.bedTime?.trim() && sleepSummary.wakeTime?.trim();
+
+  if (hasTimeRange) {
+    fragments.push(`${sleepSummary.bedTime!.trim()}-${sleepSummary.wakeTime!.trim()}`);
+  }
+  if (isPositiveNumber(sleepSummary.durationMinutes)) {
+    fragments.push(`${sleepSummary.durationMinutes} 分钟`);
+  }
+  if (sleepSummary.qualityLabel?.trim()) {
+    fragments.push(`质量${sleepSummary.qualityLabel.trim()}`);
+  }
+
+  return fragments.length > 0 ? `睡眠：${fragments.join('，')}` : '睡眠暂无记录';
+};
+
+const buildDailySummaryDietPart = (
+  dietSummary?: DailySummaryAIContextSummaryInput['dietSummary'],
+): string => {
+  if (!dietSummary) {
+    return '饮食暂无记录';
+  }
+
+  const highlights = normalizeSummaryItems(dietSummary.highlights);
+  const fragments = [];
+
+  if (isPositiveNumber(dietSummary.mealCount)) {
+    fragments.push(`已记录 ${dietSummary.mealCount} 餐`);
+  }
+  if (highlights.length > 0) {
+    fragments.push(`重点：${highlights.join(' / ')}`);
+  }
+
+  return fragments.length > 0 ? `饮食：${fragments.join('，')}` : '饮食暂无记录';
+};
+
+const buildDailySummaryWaterPart = (
+  waterSummary?: DailySummaryAIContextSummaryInput['waterSummary'],
+): string => {
+  if (!waterSummary) {
+    return '饮水暂无记录';
+  }
+
+  const hasTotal = isPositiveNumber(waterSummary.totalAmount);
+  const hasGoal = isPositiveNumber(waterSummary.goalAmount);
+  const hasCount = isPositiveNumber(waterSummary.intakeCount);
+  const fragments = [];
+
+  if (hasTotal && hasGoal) {
+    fragments.push(`${waterSummary.totalAmount}/${waterSummary.goalAmount} ml`);
+  } else if (hasTotal) {
+    fragments.push(`${waterSummary.totalAmount} ml`);
+  } else if (hasGoal) {
+    fragments.push(`目标 ${waterSummary.goalAmount} ml`);
+  }
+
+  if (hasCount) {
+    fragments.push(`已记录 ${waterSummary.intakeCount} 次`);
+  }
+
+  return fragments.length > 0 ? `饮水：${fragments.join('，')}` : '饮水暂无记录';
+};
+
+const buildDailySummaryFocusPart = (
+  focusSummary?: DailySummaryAIContextSummaryInput['focusSummary'],
+): string => {
+  if (!focusSummary) {
+    return '专注暂无记录';
+  }
+
+  const highlights = normalizeSummaryItems(focusSummary.highlights);
+  const fragments = [];
+
+  if (isPositiveNumber(focusSummary.sessionCount)) {
+    fragments.push(`${focusSummary.sessionCount} 次`);
+  }
+  if (isPositiveNumber(focusSummary.totalMinutes)) {
+    fragments.push(`共 ${focusSummary.totalMinutes} 分钟`);
+  }
+  if (highlights.length > 0) {
+    fragments.push(`重点：${highlights.join(' / ')}`);
+  }
+
+  return fragments.length > 0 ? `专注：${fragments.join('，')}` : '专注暂无记录';
+};
+
+const buildDailySummaryHabitPart = (
+  habitSummary?: DailySummaryAIContextSummaryInput['habitSummary'],
+): string => {
+  if (!habitSummary) {
+    return '习惯暂无打卡';
+  }
+
+  const pendingTitles = normalizeSummaryItems(habitSummary.pendingTitles);
+  const fragments = [];
+
+  if (isNonNegativeNumber(habitSummary.completedCount) && isPositiveNumber(habitSummary.dueCount)) {
+    fragments.push(`完成 ${habitSummary.completedCount}/${habitSummary.dueCount} 项`);
+  } else if (isPositiveNumber(habitSummary.completedCount)) {
+    fragments.push(`已完成 ${habitSummary.completedCount} 项`);
+  }
+  if (pendingTitles.length > 0) {
+    fragments.push(`待完成：${pendingTitles.join(' / ')}`);
+  }
+
+  return fragments.length > 0 ? `习惯：${fragments.join('，')}` : '习惯暂无打卡';
+};
+
+const buildDailySummaryProjectProgressPart = (
+  projectProgressSummary?: DailySummaryAIContextSummaryInput['projectProgressSummary'],
+): string => {
+  if (!projectProgressSummary) {
+    return '项目进度暂无进行中项目';
+  }
+
+  const highlights = normalizeSummaryItems(projectProgressSummary.highlights);
+  const fragments = [];
+
+  if (isPositiveNumber(projectProgressSummary.activeCount)) {
+    fragments.push(`进行中 ${projectProgressSummary.activeCount} 项`);
+  }
+  if (isPositiveNumber(projectProgressSummary.completedCount)) {
+    fragments.push(`已完成 ${projectProgressSummary.completedCount} 项`);
+  }
+  if (highlights.length > 0) {
+    fragments.push(`重点：${highlights.join(' / ')}`);
+  }
+
+  return fragments.length > 0 ? `项目进度：${fragments.join('，')}` : '项目进度暂无进行中项目';
+};
 
 export const buildDailySummaryAIContextSummary = (
   input: DailySummaryAIContextSummaryInput,
@@ -41,6 +211,12 @@ export const buildDailySummaryAIContextSummary = (
     `当前日期：${input.currentDate}`,
     `今日任务完成 ${input.todayTaskCompleted}/${input.todayTaskTotal}`,
     `明日已排任务 ${input.tomorrowTaskCount} 项`,
+    buildDailySummarySleepPart(input.sleepSummary),
+    buildDailySummaryDietPart(input.dietSummary),
+    buildDailySummaryWaterPart(input.waterSummary),
+    buildDailySummaryFocusPart(input.focusSummary),
+    buildDailySummaryHabitPart(input.habitSummary),
+    buildDailySummaryProjectProgressPart(input.projectProgressSummary),
     getTrimmedLength(input.lifeLogText) > 0
       ? `今日记录已写 ${getTrimmedLength(input.lifeLogText)} 字`
       : '今日记录仍为空',

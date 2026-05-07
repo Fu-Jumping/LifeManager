@@ -590,6 +590,53 @@ describe('parseAIInput', () => {
     }));
   });
 
+  it('adds current structured daily-summary field guidance to the parse prompts', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-05-07T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: parseInputMock,
+      }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('sleepCandidate may include quality'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('dietCandidates may include tags, feeling, cost, and healthScore'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('Current structured coverage reminders:'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
+    }));
+  });
+
   it('asks the model to prefer structured clarification questions when ambiguity can be represented as options', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,

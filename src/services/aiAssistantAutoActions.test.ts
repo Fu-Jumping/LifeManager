@@ -1,9 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIAssistantTaskUpdateCandidate } from '../types/ai';
 import type { Task } from '../types';
+const { upsertJournalEntryMock } = vi.hoisted(() => ({
+  upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
+}));
+
+vi.mock('../commands/journals', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../commands/journals')>();
+  return {
+    ...actual,
+    upsertJournalEntry: upsertJournalEntryMock,
+  };
+});
+
 import {
   buildAIAssistantAutoActionPlan,
   isLowRiskTaskStatusUpdateCandidate,
+  undoAIAssistantAutoAction,
 } from './aiAssistantAutoActions';
 
 const buildTask = (overrides: Partial<Task> = {}): Task => ({
@@ -19,6 +32,10 @@ const buildTask = (overrides: Partial<Task> = {}): Task => ({
 });
 
 describe('aiAssistantAutoActions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('treats a status-only task update as low risk', () => {
     const candidate: AIAssistantTaskUpdateCandidate = {
       targetHint: '统计页导出问题',
@@ -76,5 +93,100 @@ describe('aiAssistantAutoActions', () => {
     });
     expect(plan.dailySummaryAppend).toBe(true);
     expect(plan.weeklyReviewAppend).toBe(true);
+  });
+
+  it('retains daily summary visibility metadata inside the auto-action plan', () => {
+    const plan = buildAIAssistantAutoActionPlan({
+      payload: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: {
+          appendText: 'Auto summary line',
+          showInLibrary: false,
+        },
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+      availableTasks: [],
+      source: 'daily-summary',
+    });
+
+    expect(plan.dailySummaryDraft).toEqual({
+      appendText: 'Auto summary line',
+      showInLibrary: false,
+    });
+    expect(plan.dailySummaryAppend).toBe(true);
+  });
+
+  it('does not auto-execute project task status candidates through the legacy task update path', () => {
+    const plan = buildAIAssistantAutoActionPlan({
+      payload: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [
+          {
+            targetHint: 'sync beta',
+            selectedTaskId: 'task-project-1',
+            status: 'completed',
+          },
+        ],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+      availableTasks: [buildTask({
+        id: 'task-project-1',
+        title: 'sync beta',
+        dateMode: 'progress',
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 4,
+        },
+        projectMeta: {
+          kind: 'continuous',
+          status: 'in_progress',
+        },
+      })],
+      source: 'daily-summary',
+    });
+
+    expect(plan.taskStatusUpdates).toHaveLength(0);
+  });
+
+  it('restores daily summary visibility metadata when undoing an auto append', async () => {
+    await undoAIAssistantAutoAction({
+      id: 'undo-1',
+      kind: 'daily-summary-append',
+      label: 'undo daily summary append',
+      date: '2026-05-07',
+      previousLifeLog: 'existing text',
+      previousShowInLibrary: false,
+      executedAt: '2026-05-07T08:00:00.000Z',
+    });
+
+    expect(upsertJournalEntryMock).toHaveBeenCalledWith({
+      date: '2026-05-07',
+      lifeLog: 'existing text',
+      showInLibrary: false,
+    });
   });
 });

@@ -160,4 +160,126 @@ describe('task progress commands', () => {
     expect(result.record).toBeUndefined();
     expect(result.progressRecords).toEqual([existingRecord]);
   });
+
+  it('updates manual project status through the dedicated command seam', async () => {
+    const task: Task = {
+      id: 'task-3',
+      title: 'Stage project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      endDate: '2026-04-30',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 4,
+      },
+      projectMeta: {
+        kind: 'stage',
+        status: 'in_progress',
+      },
+    };
+    const writeTasks = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => records,
+      },
+    });
+
+    const result = await commands.setProjectTaskStatus(
+      {
+        taskId: 'task-3',
+        date: '2026-04-18',
+        status: 'paused',
+      },
+      '2026-04-18T12:00:00.000Z',
+    );
+
+    expect(writeTasks).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-3',
+        status: 'todo',
+        updatedAt: '2026-04-18T12:00:00.000Z',
+        projectMeta: expect.objectContaining({
+          status: 'paused',
+          manualStatus: 'paused',
+        }),
+      }),
+    ]);
+    expect(result.changed).toBe(true);
+    expect(result.task).toEqual(expect.objectContaining({
+      id: 'task-3',
+      projectMeta: expect.objectContaining({
+        status: 'paused',
+      }),
+    }));
+  });
+
+  it('does not reopen a completed project when its current progress still resolves to completed', async () => {
+    const task: Task = {
+      id: 'task-4',
+      title: 'Completed milestone',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 10,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        completedAt: '2026-04-17',
+        completionSource: 'manual',
+      },
+    };
+    const writeTasks = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => records,
+      },
+    });
+
+    const result = await commands.setProjectTaskStatus(
+      {
+        taskId: 'task-4',
+        date: '2026-04-18',
+        status: 'in_progress',
+      },
+      '2026-04-18T12:00:00.000Z',
+    );
+
+    expect(writeTasks).not.toHaveBeenCalled();
+    expect(result.changed).toBe(false);
+    expect(result.task).toEqual(task);
+  });
 });

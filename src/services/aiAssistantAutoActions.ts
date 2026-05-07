@@ -5,6 +5,7 @@ import { saveWeeklyReview, softDeleteWeeklyReview } from '../commands/weeklyRevi
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { journalRepository } from '../repositories/journalRepository';
 import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
+import { isProjectTask } from './projectRules';
 import type { Task, TaskStatus, WeeklyReview } from '../types';
 import type {
   AIAssistantEntrySource,
@@ -62,6 +63,7 @@ export type AIAssistantUndoableAutoAction =
       label: string;
       date: string;
       previousLifeLog: string;
+      previousShowInLibrary?: boolean;
       executedAt: string;
     }
   | {
@@ -127,6 +129,10 @@ const resolveTaskStatusUpdate = (
     : rankTaskUpdateTargets(candidate, activeTasks)[0];
 
   if (!rankedTask || rankedTask.score <= 0) {
+    return null;
+  }
+
+  if (isProjectTask(rankedTask.task)) {
     return null;
   }
 
@@ -218,9 +224,11 @@ export const executeAIAssistantAutoActionPlan = async ({
   if (plan.dailySummaryDraft?.appendText.trim()) {
     const previousJournals = await journalRepository.readAll();
     const previousLifeLog = previousJournals[activeDate]?.lifeLog ?? '';
+    const previousShowInLibrary = previousJournals[activeDate]?.showInLibrary;
     await appendDailySummaryDraft({
       date: activeDate,
       appendText: plan.dailySummaryDraft.appendText,
+      showInLibrary: plan.dailySummaryDraft.showInLibrary,
     });
     const executedAt = new Date().toISOString();
     const actionId = createAutoActionId('daily-summary');
@@ -231,6 +239,7 @@ export const executeAIAssistantAutoActionPlan = async ({
       label: '已追加到今日总结',
       date: activeDate,
       previousLifeLog,
+      previousShowInLibrary,
       executedAt,
     });
     history.push({
@@ -307,6 +316,7 @@ export const undoAIAssistantAutoAction = async (
     await upsertJournalEntry({
       date: action.date,
       lifeLog: action.previousLifeLog,
+      showInLibrary: action.previousShowInLibrary,
     });
     return;
   }

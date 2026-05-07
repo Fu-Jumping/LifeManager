@@ -70,6 +70,7 @@ import { fromMinutes } from '../utils/progressTime';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 
 import TaskQuadrants from '../components/TaskQuadrants'; // To be implemented
+import ProgressTaskItem from '../components/ProgressTaskItem';
 import { formatDateRange, formatMonthDay, formatTime } from '../utils/dateFormatting';
 import { filterTaskManagerTasks, type TaskManagerObjectFilter } from './taskManagerFilters';
 import type {
@@ -1398,7 +1399,7 @@ const TaskProgressView: React.FC<{ tasks: Task[], progressRecords: ProgressRecor
                         <ProgressTaskItem 
                             task={task} 
                             onUpdate={onTaskRefresh} 
-                            onStartFocus={(t) => {
+                            onStartFocus={(t: Task) => {
                                 window.dispatchEvent(new CustomEvent('start-focus-task', { detail: t }));
                             }}
                         />

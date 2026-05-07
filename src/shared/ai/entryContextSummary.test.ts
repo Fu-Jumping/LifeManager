@@ -6,15 +6,57 @@ import {
 } from './entryContextSummary';
 
 describe('entryContextSummary', () => {
-  it('summarizes daily-summary context with task progress and journal state', () => {
+  it('summarizes daily-summary context with wellness, focus, habits, project progress, and journal state', () => {
     expect(buildDailySummaryAIContextSummary({
       currentDate: '2026-04-19',
       todayTaskTotal: 5,
       todayTaskCompleted: 3,
       tomorrowTaskCount: 2,
+      sleepSummary: {
+        bedTime: '23:40',
+        wakeTime: '07:10',
+        durationMinutes: 450,
+        qualityLabel: '良好',
+      },
+      dietSummary: {
+        mealCount: 3,
+        highlights: ['早餐', '午餐轻食', '晚餐高蛋白'],
+      },
+      waterSummary: {
+        totalAmount: 1800,
+        goalAmount: 2200,
+        intakeCount: 5,
+      },
+      focusSummary: {
+        totalMinutes: 150,
+        sessionCount: 3,
+        highlights: ['同步联调', '英文精读'],
+      },
+      habitSummary: {
+        completedCount: 2,
+        dueCount: 3,
+        pendingTitles: ['拉伸'],
+      },
+      projectProgressSummary: {
+        activeCount: 2,
+        completedCount: 1,
+        highlights: ['同步 Beta 收尾', '统计页导出'],
+      },
       lifeLogText: '今天把统计导出和同步入口都收掉了。',
     })).toBe(
-      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；今日记录已写 17 字',
+      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；睡眠：23:40-07:10，450 分钟，质量良好；饮食：已记录 3 餐，重点：早餐 / 午餐轻食 / 晚餐高蛋白；饮水：1800/2200 ml，已记录 5 次；专注：3 次，共 150 分钟，重点：同步联调 / 英文精读；习惯：完成 2/3 项，待完成：拉伸；项目进度：进行中 2 项，已完成 1 项，重点：同步 Beta 收尾 / 统计页导出；今日记录已写 17 字',
+    );
+  });
+
+  it('summarizes daily-summary context with empty-state coverage for missing daily-summary domains', () => {
+    expect(buildDailySummaryAIContextSummary({
+      currentDate: '2026-04-20',
+      todayTaskTotal: 0,
+      todayTaskCompleted: 0,
+      tomorrowTaskCount: 0,
+      lifeLogText: '   ',
+    })).toBe(
+      '当前日期：2026-04-20；今日任务完成 0/0；明日已排任务 0 项；睡眠暂无记录；饮食暂无记录；饮水暂无记录；专注暂无记录；习惯暂无打卡；项目进度暂无进行中项目；今日记录仍为空',
     );
   });
 

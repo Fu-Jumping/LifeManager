@@ -6,10 +6,13 @@ import type {
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
 import type {
+  DietFeeling,
+  FoodSource,
+  SleepQuality,
   TaskQuadrant,
   TaskScene,
   TaskStatus,
-} from '../utils/constants';
+} from '../types';
 
 export type AIAssistantTaskScene = TaskScene | 'habit';
 
@@ -18,6 +21,9 @@ export interface AIAssistantTaskCandidate {
   description?: string;
   planDate?: string;
   estimatedMinutes?: number;
+  startTime?: string;
+  endTime?: string;
+  color?: string;
   scene?: AIAssistantTaskScene;
   quadrant?: TaskQuadrant;
   status?: TaskStatus;
@@ -31,13 +37,32 @@ export interface AIAssistantTaskUpdateCandidate {
   description?: string;
   planDate?: string;
   estimatedMinutes?: number;
+  startTime?: string;
+  endTime?: string;
+  color?: string;
   scene?: AIAssistantTaskScene;
   quadrant?: TaskQuadrant;
   status?: TaskStatus;
 }
 
+export type AIAssistantProjectProgressMode =
+  | 'delta'
+  | 'absolute'
+  | 'pause'
+  | 'complete'
+  | 'resume';
+
+export interface AIAssistantProjectProgressCandidate {
+  targetHint: string;
+  selectedTaskId?: string;
+  mode: AIAssistantProjectProgressMode;
+  value?: number;
+  note?: string;
+}
+
 export interface AIAssistantTextAppendDraft {
   appendText: string;
+  showInLibrary?: boolean;
 }
 
 export interface AIAssistantWeeklyReviewDraft {
@@ -50,6 +75,8 @@ export interface AIAssistantSleepCandidate {
   bedtime?: string;
   wakeTime?: string;
   note?: string;
+  quality?: SleepQuality;
+  tags?: string[];
 }
 
 export interface AIAssistantFocusCandidate {
@@ -71,6 +98,10 @@ export interface AIAssistantDietCandidate {
   time?: string;
   mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   itemsText: string;
+  tags?: FoodSource[];
+  feeling?: DietFeeling;
+  cost?: number;
+  healthScore?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface AIAssistantHabitRecordCandidate {
@@ -333,6 +364,7 @@ export interface AIAssistantParsePayload {
   clarificationQuestions: AIAssistantClarificationQuestion[];
   tasks: AIAssistantTaskCandidate[];
   taskUpdates: AIAssistantTaskUpdateCandidate[];
+  projectProgressCandidates?: AIAssistantProjectProgressCandidate[];
   dailySummaryDraft: AIAssistantTextAppendDraft | null;
   weeklyReviewDraft: AIAssistantWeeklyReviewDraft | null;
   sleepCandidate: AIAssistantSleepCandidate | null;

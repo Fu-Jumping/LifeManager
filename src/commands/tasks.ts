@@ -27,6 +27,9 @@ export interface UpdateTaskFieldsPatch {
   description?: string;
   planDate?: string;
   estimatedTime?: number;
+  startTime?: string;
+  endTime?: string;
+  color?: string;
   scene?: Task['scene'];
   quadrant?: Task['quadrant'];
   status?: Task['status'];
@@ -396,6 +399,9 @@ export const createTaskCommands = (
       description: patch.description ?? existingTask.description,
       planDate: nextPlanDate,
       estimatedTime: patch.estimatedTime ?? existingTask.estimatedTime,
+      startTime: patch.startTime ?? existingTask.startTime,
+      endTime: patch.endTime ?? existingTask.endTime,
+      color: patch.color ?? existingTask.color,
       scene: patch.scene ?? existingTask.scene,
       quadrant: patch.quadrant ?? existingTask.quadrant,
       status: patch.status ?? existingTask.status,
@@ -409,6 +415,9 @@ export const createTaskCommands = (
       || nextTask.description !== existingTask.description
       || nextTask.planDate !== existingTask.planDate
       || nextTask.estimatedTime !== existingTask.estimatedTime
+      || nextTask.startTime !== existingTask.startTime
+      || nextTask.endTime !== existingTask.endTime
+      || nextTask.color !== existingTask.color
       || nextTask.scene !== existingTask.scene
       || nextTask.quadrant !== existingTask.quadrant
       || nextTask.status !== existingTask.status

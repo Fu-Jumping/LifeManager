@@ -66,6 +66,9 @@ describe('normalizeAIAssistantParsePayload', () => {
           scene: 'study',
           isDailyPlan: true,
           estimatedMinutes: 45,
+          startTime: ' 09:00 ',
+          endTime: ' 09:45 ',
+          color: ' #1677ff ',
         },
         {
           title: '   ',
@@ -76,20 +79,43 @@ describe('normalizeAIAssistantParsePayload', () => {
         {
           targetHint: ' mentor follow-up ',
           planDate: ' 2026-04-19 ',
+          startTime: ' 15:00 ',
+          endTime: ' 15:30 ',
+          color: ' #52c41a ',
         },
         {
           targetHint: ' ',
           description: 'bad',
         },
       ],
+      projectProgressCandidates: [
+        {
+          targetHint: ' graduation project ',
+          selectedTaskId: ' task-progress-1 ',
+          mode: 'delta',
+          value: 2,
+          note: ' wrapped another chapter ',
+        },
+        {
+          targetHint: ' paused project ',
+          mode: 'pause',
+        },
+        {
+          targetHint: ' missing number ',
+          mode: 'absolute',
+        },
+      ],
       dailySummaryDraft: {
         appendText: ' Wrapped sync and AI assistant today. ',
+        showInLibrary: false,
       },
       weeklyReviewDraft: {
         contentAppend: ' This week moved faster than expected. ',
       },
       sleepCandidate: {
         bedtime: '01:00',
+        quality: 4,
+        tags: [' late ', ' light ', ''],
       },
       focusCandidates: [
         {
@@ -113,6 +139,10 @@ describe('normalizeAIAssistantParsePayload', () => {
         {
           itemsText: ' noodles and eggs ',
           mealType: 'lunch',
+          tags: [' homemade ', ' high-protein ', 'unknown'],
+          feeling: 'perfect',
+          cost: 18,
+          healthScore: 4,
         },
         {
           itemsText: '',
@@ -232,22 +262,44 @@ describe('normalizeAIAssistantParsePayload', () => {
           scene: 'study',
           isDailyPlan: true,
           estimatedMinutes: 45,
+          startTime: '09:00',
+          endTime: '09:45',
+          color: '#1677ff',
         },
       ],
       taskUpdates: [
         {
           targetHint: 'mentor follow-up',
           planDate: '2026-04-19',
+          startTime: '15:00',
+          endTime: '15:30',
+          color: '#52c41a',
+        },
+      ],
+      projectProgressCandidates: [
+        {
+          targetHint: 'graduation project',
+          selectedTaskId: 'task-progress-1',
+          mode: 'delta',
+          value: 2,
+          note: 'wrapped another chapter',
+        },
+        {
+          targetHint: 'paused project',
+          mode: 'pause',
         },
       ],
       dailySummaryDraft: {
         appendText: 'Wrapped sync and AI assistant today.',
+        showInLibrary: false,
       },
       weeklyReviewDraft: {
         contentAppend: 'This week moved faster than expected.',
       },
       sleepCandidate: {
         bedtime: '01:00',
+        quality: 4,
+        tags: ['late', 'light'],
       },
       focusCandidates: [
         {
@@ -268,6 +320,10 @@ describe('normalizeAIAssistantParsePayload', () => {
         {
           itemsText: 'noodles and eggs',
           mealType: 'lunch',
+          tags: ['homemade', 'high-protein'],
+          feeling: 'perfect',
+          cost: 18,
+          healthScore: 4,
         },
       ],
       habitRecordCandidates: [
@@ -332,6 +388,7 @@ describe('normalizeAIAssistantParsePayload', () => {
       clarificationQuestions: [],
       tasks: [],
       taskUpdates: [],
+      projectProgressCandidates: [],
       dailySummaryDraft: null,
       weeklyReviewDraft: null,
       sleepCandidate: null,
@@ -351,6 +408,7 @@ describe('normalizeAIAssistantParsePayload', () => {
       'clarificationQuestions',
       'tasks',
       'taskUpdates',
+      'projectProgressCandidates',
       'dailySummaryDraft',
       'weeklyReviewDraft',
       'sleepCandidate',

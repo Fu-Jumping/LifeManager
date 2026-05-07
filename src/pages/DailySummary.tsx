@@ -14,6 +14,7 @@ import CustomLoading from '../components/CustomLoading';
 import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
+import { QUALITY_OPTIONS } from '../components/Sleep/constants';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
@@ -27,6 +28,11 @@ import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { captureElementToPngDataUrl } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
+import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
+import {
+  buildAIAssistantLaunchRequest,
+  getAIAssistantEntrySourceUi,
+} from '../shared/ai/entrySourceUi';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import type {
   AIAssistantDailySummarySourceState,
@@ -52,6 +58,27 @@ interface DailySummaryProps {
     restoreState?: AIAssistantDailySummarySourceState | null;
     onRestoreStateApplied?: () => void;
 }
+
+const normalizeDailySummarySnapshot = (snapshot: DBData): DBData => ({
+  ...snapshot,
+  tasks: snapshot.tasks ?? [],
+  taskOccurrences: snapshot.taskOccurrences ?? [],
+  habits: snapshot.habits ?? [],
+  habitRecords: snapshot.habitRecords ?? [],
+  focusLogs: snapshot.focusLogs ?? [],
+  progressRecords: snapshot.progressRecords ?? [],
+  countdowns: snapshot.countdowns ?? [],
+  journals: snapshot.journals ?? {},
+  dailyStats: snapshot.dailyStats ?? [],
+  courses: snapshot.courses ?? [],
+  courseExceptions: snapshot.courseExceptions ?? [],
+  semesters: snapshot.semesters ?? [],
+  weeklyReviews: snapshot.weeklyReviews ?? [],
+  sleepRecords: snapshot.sleepRecords ?? [],
+  dietRecords: snapshot.dietRecords ?? [],
+  waterRecords: snapshot.waterRecords ?? [],
+  aiMemoryCards: snapshot.aiMemoryCards ?? [],
+});
 
 const resolveDailySummaryViewMode = (
   activeDate: string | undefined,
@@ -97,8 +124,37 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
   };
 }
 
+function isHabitDueOnDate(habit: Habit, date: string) {
+  if (!isActiveHabit(habit)) {
+    return false;
+  }
+
+  const { type, days, interval } = habit.frequency;
+  const targetDate = dayjs(date);
+
+  if (type === 'daily') {
+    return true;
+  }
+  if (type === 'weekly') {
+    return days?.includes(targetDate.day()) ?? false;
+  }
+  if (type === 'monthly') {
+    return days?.includes(targetDate.date()) ?? false;
+  }
+  if (type === 'custom' && interval) {
+    const created = dayjs(habit.createdAt);
+    const diff = targetDate.diff(created, 'day');
+    return diff % interval === 0;
+  }
+
+  return false;
+}
+
+const dailySummaryAiEntryUi = getAIAssistantEntrySourceUi('daily-summary');
+
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
+  onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
 }) => {
@@ -243,7 +299,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const fetchData = React.useCallback(async () => {
     try {
       setLoading(true);
-      const dbData = await getDB();
+      const dbData = normalizeDailySummarySnapshot(await getDB());
 
       const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
       const now = dayjs();
@@ -451,7 +507,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     await setTaskCompleted(taskId, checked);
 
-    const latestSnapshot = await getDB();
+    const latestSnapshot = normalizeDailySummarySnapshot(await getDB());
     setData((prev) => (prev ? { ...prev, ...latestSnapshot } : latestSnapshot));
     dataRef.current = latestSnapshot;
   };
@@ -611,6 +667,50 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const totalFocusTime = useMemo(() => {
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
   }, [todayFocusLogs]);
+
+  const todaySleepRecord = useMemo(() => {
+    if (!data) return null;
+    return data.sleepRecords.find((record) => record.date === currentDate && isActiveSyncEntity(record)) ?? null;
+  }, [currentDate, data]);
+
+  const todayDietRecords = useMemo(() => {
+    if (!data) return [];
+    return data.dietRecords
+      .filter((record) => record.date === currentDate && isActiveSyncEntity(record))
+      .sort((a, b) => a.time.localeCompare(b.time));
+  }, [currentDate, data]);
+
+  const todayWaterRecord = useMemo(() => {
+    if (!data) return null;
+    return data.waterRecords.find((record) => record.date === currentDate && isActiveSyncEntity(record)) ?? null;
+  }, [currentDate, data]);
+
+  const todayHabitSummary = useMemo(() => {
+    if (!data) {
+      return {
+        completedCount: 0,
+        dueCount: 0,
+        pendingTitles: [] as string[],
+      };
+    }
+
+    const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate));
+    const completedCount = dueHabits.filter((habit) => {
+      const record = findActiveHabitRecord(data.habitRecords, habit.id, currentDate);
+      return record?.completed ?? false;
+    }).length;
+
+    return {
+      completedCount,
+      dueCount: dueHabits.length,
+      pendingTitles: dueHabits
+        .filter((habit) => {
+          const record = findActiveHabitRecord(data.habitRecords, habit.id, currentDate);
+          return !(record?.completed ?? false);
+        })
+        .map((habit) => habit.title),
+    };
+  }, [currentDate, data]);
   
   const formatDurationText = (minutes: number) => {
     const d = formatDuration(minutes);
@@ -636,6 +736,93 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     
     return { focus, words, completion, tomorrow: tomorrowCount };
   }, [data, currentDate, totalFocusTime, displayRegularTasks, tomorrowTasks]);
+
+  const dailySummaryAIContextSummary = useMemo(() => {
+    if (!data) return '';
+
+    const sleepQualityLabel = todaySleepRecord
+      ? QUALITY_OPTIONS.find((option) => option.value === todaySleepRecord.quality)?.label ?? null
+      : null;
+
+    return buildDailySummaryAIContextSummary({
+      currentDate,
+      todayTaskTotal: displayRegularTasks.length,
+      todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
+      tomorrowTaskCount: tomorrowTasks.length,
+      sleepSummary: todaySleepRecord
+        ? {
+          bedTime: todaySleepRecord.bedTime,
+          wakeTime: todaySleepRecord.wakeTime,
+          durationMinutes: todaySleepRecord.duration,
+          qualityLabel: sleepQualityLabel,
+        }
+        : null,
+      dietSummary: todayDietRecords.length > 0
+        ? {
+          mealCount: todayDietRecords.length,
+          highlights: todayDietRecords.slice(0, 3).map((record) => record.name),
+        }
+        : null,
+      waterSummary: todayWaterRecord || data.settings?.diet?.dailyWaterGoal
+        ? {
+          totalAmount: todayWaterRecord?.amount ?? null,
+          goalAmount: todayWaterRecord?.goal ?? data.settings?.diet?.dailyWaterGoal ?? null,
+          intakeCount: todayWaterRecord?.intakes.filter((intake) => !intake.deletedAt).length ?? null,
+        }
+        : null,
+      focusSummary: todayFocusDisplayLogs.length > 0
+        ? {
+          totalMinutes: totalFocusTime,
+          sessionCount: todayFocusDisplayLogs.length,
+          highlights: todayFocusDisplayLogs
+            .slice(0, 3)
+            .map((log) => log.tag?.trim())
+            .filter((tag): tag is string => Boolean(tag)),
+        }
+        : null,
+      habitSummary: todayHabitSummary.dueCount > 0
+        ? {
+          completedCount: todayHabitSummary.completedCount,
+          dueCount: todayHabitSummary.dueCount,
+          pendingTitles: todayHabitSummary.pendingTitles,
+        }
+        : null,
+      projectProgressSummary: displayProjects.length > 0
+        ? {
+          activeCount: displayProjects.length,
+          highlights: displayProjects.slice(0, 3).map((project) => project.title),
+        }
+        : null,
+      lifeLogText: data.journals[currentDate]?.lifeLog ?? '',
+    });
+  }, [
+    currentDate,
+    data,
+    displayProjects,
+    displayRegularTasks,
+    todayDietRecords,
+    todayFocusDisplayLogs,
+    todayHabitSummary,
+    todaySleepRecord,
+    todayWaterRecord,
+    tomorrowTasks,
+    totalFocusTime,
+  ]);
+
+  const handleOpenDailySummaryAIAssistant = () => {
+    if (!onOpenAIAssistant) {
+      return;
+    }
+
+    onOpenAIAssistant(buildAIAssistantLaunchRequest('daily-summary', {
+      activeDate: currentDate,
+      contextSummary: dailySummaryAIContextSummary,
+      sourceState: {
+        activeDate: currentDate,
+      },
+    }));
+  };
+
   const dailySummaryExportData = useMemo(
     () => (data ? buildDailySummaryExportData(data, currentDate) : null),
     [currentDate, data],
@@ -741,6 +928,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     fontWeight: 600,
     boxShadow: '0 8px 20px -12px rgba(0,0,0,0.45)',
     backdropFilter: 'blur(4px)',
+  } satisfies React.CSSProperties;
+
+  const topBarAIAssistantEntryButtonStyle = {
+    height: 40,
+    paddingInline: 16,
+    borderRadius: 999,
+    border: '1px solid rgba(255,255,255,0.85)',
+    background: '#ffffff',
+    color: 'var(--color-primary)',
+    fontWeight: 700,
+    boxShadow: '0 8px 20px -12px rgba(0,0,0,0.45)',
   } satisfies React.CSSProperties;
 
   const journalLibraryEntryButtonStyle = {
@@ -966,6 +1164,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     </style>
                     </div>
                     <Button
+                        data-testid="daily-summary-topbar-ai-button"
+                        type="default"
+                        size="large"
+                        shape="round"
+                        icon={<SmileOutlined />}
+                        disabled={!onOpenAIAssistant}
+                        style={topBarAIAssistantEntryButtonStyle}
+                        onClick={handleOpenDailySummaryAIAssistant}
+                    >
+                        {dailySummaryAiEntryUi.entryButtonLabel}
+                    </Button>
+                    <Button
                         data-testid="daily-summary-topbar-journal-button"
                         type="default"
                         size="large"
@@ -1115,10 +1325,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           {sectionVisibility.diet && <DailyDietOverview 
             date={currentDate}
-            dietRecords={data.dietRecords || []}
-            waterRecord={(data.waterRecords || []).find(
-              (r) => r.date === currentDate && isActiveSyncEntity(r),
-            )}
+            dietRecords={todayDietRecords}
+            waterRecord={todayWaterRecord ?? undefined}
             onNavigate={() => onNavigate?.('8')}
           />}
           {sectionVisibility.journal && <Card 
@@ -1364,22 +1572,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                         const current = todayRecord?.value || 0;
                         const isCompleted = todayRecord?.completed || false;
                         const percent = Math.min(100, Math.round((current / item.goal) * 100));
-                        
-                        // Check if habit is due today
-                        const isDue = (() => {
-                            if (!isActiveHabit(item)) return false;
-                            const { type, days, interval } = item.frequency;
-                            const date = dayjs(currentDate);
-                            if (type === 'daily') return true;
-                            if (type === 'weekly') return days?.includes(date.day());
-                            if (type === 'monthly') return days?.includes(date.date());
-                            if (type === 'custom' && interval) {
-                                const created = dayjs(item.createdAt);
-                                const diff = date.diff(created, 'day');
-                                return diff % interval === 0;
-                            }
-                            return false;
-                        })();
+                        const isDue = isHabitDueOnDate(item, currentDate);
 
                         if (!isDue) return null;
 

@@ -20,10 +20,12 @@ import type {
   AIAssistantFocusCandidate,
   AIAssistantHabitCandidate,
   AIAssistantHabitRecordCandidate,
+  AIAssistantParsePayload,
   AIMemoryDraft,
   AIMemoryKind,
   AIMemoryRiskLevel,
   AIAssistantParseResult,
+  AIAssistantProjectProgressCandidate,
   AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
   AIAssistantTaskUpdateCandidate,
@@ -33,6 +35,8 @@ import type {
 } from '../../types/ai';
 import type { Habit, Task } from '../../types';
 import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
+import { FEELING_LABELS, TAG_LABELS } from '../../constants/diet';
+import { QUALITY_OPTIONS, SLEEP_TAGS } from '../Sleep/constants';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 import {
   rankFocusHabitTargets,
@@ -50,6 +54,7 @@ interface CandidateCardsProps {
   availableHabits?: Habit[];
   taskIds?: string[];
   taskUpdateIds?: string[];
+  projectProgressIds?: string[];
   focusIds?: string[];
   dietIds?: string[];
   habitRecordIds?: string[];
@@ -71,8 +76,14 @@ interface CandidateCardsProps {
   onConfirmTaskUpdate?: (index: number) => void;
   onTaskUpdateChange?: (index: number, patch: Partial<AIAssistantTaskUpdateCandidate>) => void;
   onDismissTaskUpdate?: (index: number) => void;
+  onConfirmProjectProgress?: (index: number) => void;
+  onProjectProgressChange?: (
+    index: number,
+    patch: Partial<AIAssistantProjectProgressCandidate>,
+  ) => void;
+  onDismissProjectProgress?: (index: number) => void;
   onConfirmDailySummary?: () => void;
-  onDailySummaryChange?: (value: string) => void;
+  onDailySummaryChange?: (patch: Partial<NonNullable<AIAssistantParsePayload['dailySummaryDraft']>>) => void;
   onDismissDailySummary?: () => void;
   onConfirmWeeklyReview?: () => void;
   onWeeklyReviewChange?: (patch: Partial<AIAssistantWeeklyReviewDraft>) => void;
@@ -144,6 +155,32 @@ const MEAL_TYPE_OPTIONS: Array<{
   { label: '午餐', value: 'lunch' },
   { label: '晚餐', value: 'dinner' },
   { label: '加餐', value: 'snack' },
+];
+
+const DIET_FEELING_OPTIONS = Object.entries(FEELING_LABELS).map(([value, label]) => ({
+  value: value as NonNullable<AIAssistantDietCandidate['feeling']>,
+  label,
+}));
+
+const DIET_TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
+  value,
+  label,
+}));
+
+const SLEEP_QUALITY_OPTIONS = QUALITY_OPTIONS.map((item) => ({
+  value: item.value,
+  label: `${item.emoji} ${item.label}`,
+}));
+
+const PROJECT_PROGRESS_MODE_OPTIONS: Array<{
+  label: string;
+  value: AIAssistantProjectProgressCandidate['mode'];
+}> = [
+  { label: '追加进度', value: 'delta' },
+  { label: '直接改当前值', value: 'absolute' },
+  { label: '暂停项目', value: 'pause' },
+  { label: '标记完成', value: 'complete' },
+  { label: '重开项目', value: 'resume' },
 ];
 
 const HABIT_TYPE_OPTIONS: Array<{
@@ -269,6 +306,9 @@ const hasTaskUpdateContent = (candidate: AIAssistantTaskUpdateCandidate): boolea
   || candidate.description?.trim()
   || candidate.planDate?.trim()
   || candidate.estimatedMinutes !== undefined
+  || candidate.startTime?.trim()
+  || candidate.endTime?.trim()
+  || candidate.color?.trim()
   || candidate.scene
   || candidate.quadrant
   || candidate.status,
@@ -389,6 +429,39 @@ const formatMemorySourceRefs = (draft: AIMemoryDraft): string =>
     .filter(Boolean)
     .join('；');
 
+const parseStringList = (value: string): string[] | undefined => {
+  const items = value
+    .split(/[\s,，]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  return items.length > 0 ? Array.from(new Set(items)) : undefined;
+};
+
+const formatSleepQualityLabel = (value: AIAssistantSleepCandidate['quality']): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  const matched = QUALITY_OPTIONS.find((item) => item.value === value);
+  return matched ? `${matched.emoji} ${matched.label}` : String(value);
+};
+
+const formatDietFeelingLabel = (value: AIAssistantDietCandidate['feeling']): string | null =>
+  value ? (FEELING_LABELS[value] ?? value) : null;
+
+const formatDietTagLabel = (value: string): string => TAG_LABELS[value] ?? value;
+
+const projectProgressModeRequiresValue = (
+  mode: AIAssistantProjectProgressCandidate['mode'],
+): boolean => mode === 'delta' || mode === 'absolute';
+
+const getProjectProgressModeLabel = (
+  mode: AIAssistantProjectProgressCandidate['mode'],
+): string => (
+  PROJECT_PROGRESS_MODE_OPTIONS.find((item) => item.value === mode)?.label ?? mode
+);
+
 const DraftBlock: React.FC<{
   title: string;
   text?: string | null;
@@ -460,6 +533,7 @@ const DraftBlock: React.FC<{
 type CandidateSectionKey =
   | 'tasks'
   | 'taskUpdates'
+  | 'projectProgress'
   | 'focus'
   | 'habitRecord'
   | 'habit'
@@ -474,6 +548,7 @@ type CandidateSectionKey =
 const DEFAULT_SECTION_ORDER: CandidateSectionKey[] = [
   'tasks',
   'taskUpdates',
+  'projectProgress',
   'focus',
   'habitRecord',
   'habit',
@@ -492,6 +567,7 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'dailySummary',
     'tasks',
     'taskUpdates',
+    'projectProgress',
     'focus',
     'habitRecord',
     'habit',
@@ -505,6 +581,7 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
   'task-manager': [
     'tasks',
     'taskUpdates',
+    'projectProgress',
     'focus',
     'habitRecord',
     'habit',
@@ -520,6 +597,7 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'weeklyReview',
     'tasks',
     'taskUpdates',
+    'projectProgress',
     'focus',
     'habitRecord',
     'habit',
@@ -535,6 +613,7 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'memoryDrafts',
     'tasks',
     'taskUpdates',
+    'projectProgress',
     'focus',
     'habitRecord',
     'habit',
@@ -554,6 +633,7 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'memoryDrafts',
     'tasks',
     'taskUpdates',
+    'projectProgress',
     'dailySummary',
     'weeklyReview',
     'unclassified',
@@ -572,6 +652,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   availableHabits = [],
   taskIds = [],
   taskUpdateIds = [],
+  projectProgressIds = [],
   focusIds = [],
   dietIds = [],
   habitRecordIds = [],
@@ -593,6 +674,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   onConfirmTaskUpdate,
   onTaskUpdateChange,
   onDismissTaskUpdate,
+  onConfirmProjectProgress,
+  onProjectProgressChange,
+  onDismissProjectProgress,
   onConfirmDailySummary,
   onDailySummaryChange,
   onDismissDailySummary,
@@ -635,18 +719,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     <Card
       title="候选结果"
       variant="borderless"
-      style={{ height: '100%' }}
-      styles={{
-        body: {
-          height: '100%',
-          minHeight: 0,
-        },
-      }}
     >
       <div
         style={{
-          height: '100%',
-          minHeight: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -690,14 +765,19 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
   const isFollowUpSubmitDisabled = followUpSubmitDisabled ?? !followUpValue.trim();
   const focusCandidates = parsed.focusCandidates ?? [];
+  const projectProgressCandidates = parsed.projectProgressCandidates ?? [];
   const habitRecordCandidates = parsed.habitRecordCandidates ?? [];
   const habitCandidates = parsed.habitCandidates ?? [];
+  const projectTasks = availableTasks.filter((task) => (
+    !task.deletedAt && task.dateMode === 'progress' && !!task.progressConfig
+  ));
 
   const hasContent = Boolean(
     parsed.clarifications.length
     || hasStructuredClarificationQuestions
     || parsed.tasks.length
     || (parsed.taskUpdates?.length ?? 0)
+    || projectProgressCandidates.length
     || focusCandidates.length
     || habitRecordCandidates.length
     || habitCandidates.length
@@ -948,6 +1028,39 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             min={0}
                             style={{ width: 140 }}
                           />
+                          <Input
+                            data-testid={`ai-task-start-time-${index}`}
+                            value={task.startTime ?? ''}
+                            onChange={(event) => onTaskChange?.(
+                              index,
+                              { startTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="开始时间 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            data-testid={`ai-task-end-time-${index}`}
+                            value={task.endTime ?? ''}
+                            onChange={(event) => onTaskChange?.(
+                              index,
+                              { endTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="结束时间 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            data-testid={`ai-task-color-${index}`}
+                            value={task.color ?? ''}
+                            onChange={(event) => onTaskChange?.(
+                              index,
+                              { color: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="颜色 #1677ff"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
                           <Select
                             data-testid={`ai-task-scene-${index}`}
                             value={task.scene}
@@ -997,6 +1110,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {task.isDailyPlan ? <Tag color="gold">明日计划</Tag> : null}
                           {task.estimatedMinutes ? <Tag>{task.estimatedMinutes} 分钟</Tag> : null}
                           {task.planDate ? <Tag>{task.planDate}</Tag> : null}
+                          {task.startTime ? <Tag>开始 {task.startTime}</Tag> : null}
+                          {task.endTime ? <Tag>结束 {task.endTime}</Tag> : null}
+                          {task.color ? <Tag color={task.color}>颜色 {task.color}</Tag> : null}
                         </Space>
                         {task.description ? (
                           <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
@@ -1164,6 +1280,39 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             min={0}
                             style={{ width: 140 }}
                           />
+                          <Input
+                            data-testid={`ai-task-update-start-time-${index}`}
+                            value={candidate.startTime ?? ''}
+                            onChange={(event) => onTaskUpdateChange?.(
+                              index,
+                              { startTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="新开始时间 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            data-testid={`ai-task-update-end-time-${index}`}
+                            value={candidate.endTime ?? ''}
+                            onChange={(event) => onTaskUpdateChange?.(
+                              index,
+                              { endTime: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="新结束时间 HH:mm"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
+                          <Input
+                            data-testid={`ai-task-update-color-${index}`}
+                            value={candidate.color ?? ''}
+                            onChange={(event) => onTaskUpdateChange?.(
+                              index,
+                              { color: event.target.value.trim() ? event.target.value : undefined },
+                            )}
+                            placeholder="新颜色 #1677ff"
+                            disabled={busy}
+                            style={{ width: 140 }}
+                          />
                           <Select
                             data-testid={`ai-task-update-scene-${index}`}
                             value={candidate.scene}
@@ -1203,6 +1352,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {selectedTask ? <Tag color="gold">目标: {selectedTask.title}</Tag> : null}
                           {candidate.planDate ? <Tag>{candidate.planDate}</Tag> : null}
                           {candidate.estimatedMinutes ? <Tag>{candidate.estimatedMinutes} 分钟</Tag> : null}
+                          {candidate.startTime ? <Tag>开始 {candidate.startTime}</Tag> : null}
+                          {candidate.endTime ? <Tag>结束 {candidate.endTime}</Tag> : null}
+                          {candidate.color ? <Tag color={candidate.color}>颜色 {candidate.color}</Tag> : null}
                           {candidate.scene ? <Tag>{TASK_SCENE_OPTIONS.find((item) => item.value === candidate.scene)?.label ?? candidate.scene}</Tag> : null}
                           {candidate.quadrant ? <Tag>{TASK_QUADRANTS[candidate.quadrant].label}</Tag> : null}
                           {candidate.status ? <Tag>{TASK_STATUSES[candidate.status].label}</Tag> : null}
@@ -1238,6 +1390,173 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               disabled={busy}
                             >
                               {editing ? '收起编辑' : '调整后再应用'}
+                            </Button>
+                          ) : null}
+                        </Space>
+                      </div>
+                    ) : null}
+                  </Space>
+                </div>
+              );
+            })}
+          </Space>
+        </Card>
+      )) : null}
+
+      {projectProgressCandidates.length > 0 ? renderSection('projectProgress', (
+        <Card title="项目进度候选" variant="borderless">
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {projectProgressCandidates.map((candidate, index) => {
+              const candidateId = projectProgressIds[index] ?? `project-progress:${index}`;
+              const editingKey = `project-progress:${candidateId}`;
+              const editing = isEditing(editingKey);
+              const selectedTask = projectTasks.find((task) => task.id === candidate.selectedTaskId);
+              const rankedTargets = rankTaskUpdateTargets(
+                { targetHint: candidate.targetHint },
+                projectTasks,
+              );
+              const recommendedTargets = rankedTargets
+                .filter((item) => item.score > 0)
+                .slice(0, 3);
+              const requiresValue = projectProgressModeRequiresValue(candidate.mode);
+
+              return (
+                <div key={candidateId}>
+                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {editing ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Input
+                          data-testid={`ai-project-progress-hint-${index}`}
+                          value={candidate.targetHint}
+                          onChange={(event) => onProjectProgressChange?.(index, { targetHint: event.target.value })}
+                          placeholder="AI 识别到的项目线索"
+                          disabled={busy}
+                        />
+                        <div data-testid={`ai-project-progress-target-select-${index}`}>
+                          <Select
+                            value={candidate.selectedTaskId}
+                            onChange={(value) => onProjectProgressChange?.(index, { selectedTaskId: value })}
+                            placeholder="选择要写入的项目任务"
+                            disabled={busy}
+                            showSearch
+                            style={{ width: '100%' }}
+                            filterOption={(inputValue, option) => (
+                              typeof option?.label === 'string'
+                                ? option.label.toLocaleLowerCase().includes(inputValue.toLocaleLowerCase())
+                                : false
+                            )}
+                            options={rankedTargets.map(({ task }) => ({
+                              value: task.id,
+                              label: task.title,
+                            }))}
+                          />
+                        </div>
+                        {recommendedTargets.length > 0 ? (
+                          <div>
+                            <Text strong>推荐项目</Text>
+                            <Space wrap style={{ width: '100%', marginTop: 8 }}>
+                              {recommendedTargets.map(({ task }) => (
+                                <Button
+                                  key={task.id}
+                                  size="small"
+                                  type={candidate.selectedTaskId === task.id ? 'primary' : 'default'}
+                                  onClick={() => onProjectProgressChange?.(index, { selectedTaskId: task.id })}
+                                  disabled={busy}
+                                >
+                                  直接选这个项目：{task.title}
+                                </Button>
+                              ))}
+                            </Space>
+                          </div>
+                        ) : null}
+                        {selectedTask ? (
+                          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+                            当前已选项目：{selectedTask.title}
+                          </Paragraph>
+                        ) : null}
+                        <Space wrap>
+                          <Select
+                            data-testid={`ai-project-progress-mode-${index}`}
+                            value={candidate.mode}
+                            onChange={(value) => onProjectProgressChange?.(
+                              index,
+                              {
+                                mode: value,
+                                ...(projectProgressModeRequiresValue(value) ? {} : { value: undefined }),
+                              },
+                            )}
+                            disabled={busy}
+                            style={{ width: 180 }}
+                            options={PROJECT_PROGRESS_MODE_OPTIONS}
+                          />
+                          {requiresValue ? (
+                            <InputNumber
+                              data-testid={`ai-project-progress-value-${index}`}
+                              value={candidate.value}
+                              onChange={(value) => onProjectProgressChange?.(
+                                index,
+                                {
+                                  value: typeof value === 'number' && Number.isFinite(value)
+                                    ? value
+                                    : undefined,
+                                },
+                              )}
+                              placeholder={candidate.mode === 'delta' ? '进度增量' : '当前进度值'}
+                              disabled={busy}
+                              style={{ width: 180 }}
+                            />
+                          ) : null}
+                        </Space>
+                        <TextArea
+                          data-testid={`ai-project-progress-note-${index}`}
+                          value={candidate.note ?? ''}
+                          onChange={(event) => onProjectProgressChange?.(
+                            index,
+                            { note: event.target.value.trim() ? event.target.value : undefined },
+                          )}
+                          placeholder="备注（可选）"
+                          disabled={busy}
+                          rows={2}
+                        />
+                      </Space>
+                    ) : (
+                      <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                        <Space wrap>
+                          <Tag color="blue">线索: {candidate.targetHint}</Tag>
+                          <Tag color="purple">{getProjectProgressModeLabel(candidate.mode)}</Tag>
+                          {selectedTask ? <Tag color="gold">项目: {selectedTask.title}</Tag> : null}
+                          {requiresValue && candidate.value !== undefined ? <Tag>数值 {candidate.value}</Tag> : null}
+                        </Space>
+                        {candidate.note ? (
+                          <Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                            {candidate.note}
+                          </Paragraph>
+                        ) : null}
+                      </Space>
+                    )}
+                    {onConfirmProjectProgress ? (
+                      <div>
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            onClick={() => onConfirmProjectProgress(index)}
+                            disabled={busy || !candidate.selectedTaskId || (requiresValue && candidate.value === undefined)}
+                            loading={pendingActionKey === `project-progress:${index}`}
+                          >
+                            确认项目进度
+                          </Button>
+                          {onDismissProjectProgress ? (
+                            <Button onClick={() => onDismissProjectProgress(index)} disabled={busy}>
+                              忽略项目进度
+                            </Button>
+                          ) : null}
+                          {onProjectProgressChange ? (
+                            <Button
+                              data-testid={`ai-project-progress-toggle-edit-${index}`}
+                              onClick={() => toggleEditing(editingKey)}
+                              disabled={busy}
+                            >
+                              {editing ? '收起编辑' : '调整后再确认'}
                             </Button>
                           ) : null}
                         </Space>
@@ -1839,19 +2158,34 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
         </Card>
       )) : null}
 
-      {parsed.dailySummaryDraft?.appendText ? renderSection('dailySummary', (
+      {parsed.dailySummaryDraft ? renderSection('dailySummary', (
         <DraftBlock
-          title="今日总结草稿"
+          title={parsed.dailySummaryDraft.showInLibrary === false ? '今日总结草稿（不展示到日记库）' : '今日总结草稿'}
           text={parsed.dailySummaryDraft.appendText}
           editor={(
-            <TextArea
-              data-testid="ai-daily-summary-edit"
-              value={parsed.dailySummaryDraft.appendText}
-              onChange={(event) => onDailySummaryChange?.(event.target.value)}
-              disabled={busy}
-              rows={5}
-              placeholder="先调整草稿，再写入今日总结"
-            />
+            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+              <TextArea
+                data-testid="ai-daily-summary-edit"
+                value={parsed.dailySummaryDraft.appendText}
+                onChange={(event) => onDailySummaryChange?.({ appendText: event.target.value })}
+                disabled={busy}
+                rows={5}
+                placeholder="先调整草稿，再写入今日总结"
+              />
+              <Checkbox
+                data-testid="ai-daily-summary-show-in-library"
+                checked={parsed.dailySummaryDraft.showInLibrary !== false}
+                onChange={(event) => onDailySummaryChange?.({ showInLibrary: event.target.checked })}
+                disabled={busy}
+              >
+                展示到日记库
+              </Checkbox>
+              <Text type="secondary">
+                {parsed.dailySummaryDraft.showInLibrary === false
+                  ? '当前建议：不展示到日记库。'
+                  : '当前建议：展示到日记库，或沿用现有可见性。'}
+              </Text>
+            </Space>
           )}
           editing={isEditing('daily-summary')}
           actionLabel="写入今日总结"
@@ -1862,7 +2196,10 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
           onSecondaryAction={onDismissDailySummary}
           editActionLabel={onDailySummaryChange ? (isEditing('daily-summary') ? '收起编辑' : '调整后再写入') : undefined}
           onEditAction={onDailySummaryChange ? () => toggleEditing('daily-summary') : undefined}
-          confirmDisabled={!parsed.dailySummaryDraft.appendText.trim()}
+          confirmDisabled={
+            !parsed.dailySummaryDraft.appendText.trim()
+            && parsed.dailySummaryDraft.showInLibrary === undefined
+          }
         />
       )) : null}
 
@@ -2047,6 +2384,31 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   disabled={busy}
                   rows={3}
                 />
+                <InputNumber
+                  data-testid="ai-sleep-quality-edit"
+                  value={parsed.sleepCandidate.quality}
+                  onChange={(value) => onSleepChange?.(
+                    {
+                      quality: typeof value === 'number' && value >= 1 && value <= 5
+                        ? value as NonNullable<AIAssistantSleepCandidate['quality']>
+                        : undefined,
+                    },
+                  )}
+                  placeholder="睡眠质量 1-5"
+                  disabled={busy}
+                  min={1}
+                  max={5}
+                  style={{ width: 180 }}
+                />
+                <Input
+                  data-testid="ai-sleep-tags-edit"
+                  value={(parsed.sleepCandidate.tags ?? []).join(', ')}
+                  onChange={(event) => onSleepChange?.(
+                    { tags: parseStringList(event.target.value) },
+                  )}
+                  placeholder="影响标签，用逗号分隔"
+                  disabled={busy}
+                />
               </Space>
             ) : (
               <>
@@ -2054,7 +2416,15 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   {parsed.sleepCandidate.date ? <Tag>{parsed.sleepCandidate.date}</Tag> : null}
                   {parsed.sleepCandidate.bedtime ? <Tag>入睡 {parsed.sleepCandidate.bedtime}</Tag> : null}
                   {parsed.sleepCandidate.wakeTime ? <Tag>起床 {parsed.sleepCandidate.wakeTime}</Tag> : null}
+                  {parsed.sleepCandidate.quality ? <Tag>{formatSleepQualityLabel(parsed.sleepCandidate.quality)}</Tag> : null}
                 </Space>
+                {parsed.sleepCandidate.tags && parsed.sleepCandidate.tags.length > 0 ? (
+                  <Space wrap>
+                    {parsed.sleepCandidate.tags.map((tag) => (
+                      <Tag key={tag}>{SLEEP_TAGS.find((item) => item.value === tag)?.label ?? tag}</Tag>
+                    ))}
+                  </Space>
+                ) : null}
                 {parsed.sleepCandidate.note ? (
                   <Paragraph style={{ marginBottom: 0 }}>
                     {parsed.sleepCandidate.note}
@@ -2153,6 +2523,60 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           disabled={busy}
                           rows={3}
                         />
+                        <Input
+                          data-testid={`ai-diet-tags-${index}`}
+                          value={(item.tags ?? []).join(',')}
+                          onChange={(event) => onDietChange?.(
+                            index,
+                            { tags: parseStringList(event.target.value) as AIAssistantDietCandidate['tags'] },
+                          )}
+                          placeholder="标签，用逗号分隔"
+                          disabled={busy}
+                        />
+                        <Space wrap>
+                          <Select
+                            data-testid={`ai-diet-feeling-${index}`}
+                            value={item.feeling}
+                            onChange={(value) => onDietChange?.(index, { feeling: value })}
+                            allowClear
+                            placeholder="吃完感觉"
+                            disabled={busy}
+                            style={{ width: 180 }}
+                            options={DIET_FEELING_OPTIONS}
+                          />
+                          <InputNumber
+                            data-testid={`ai-diet-cost-${index}`}
+                            value={item.cost}
+                            onChange={(value) => onDietChange?.(
+                              index,
+                              {
+                                cost: typeof value === 'number' && value >= 0 ? value : undefined,
+                              },
+                            )}
+                            placeholder="花费"
+                            disabled={busy}
+                            min={0}
+                            precision={2}
+                            style={{ width: 140 }}
+                          />
+                          <InputNumber
+                            data-testid={`ai-diet-health-score-${index}`}
+                            value={item.healthScore}
+                            onChange={(value) => onDietChange?.(
+                              index,
+                              {
+                                healthScore: typeof value === 'number' && value >= 1 && value <= 5
+                                  ? value as NonNullable<AIAssistantDietCandidate['healthScore']>
+                                  : undefined,
+                              },
+                            )}
+                            placeholder="健康分 1-5"
+                            disabled={busy}
+                            min={1}
+                            max={5}
+                            style={{ width: 160 }}
+                          />
+                        </Space>
                       </Space>
                     ) : (
                       <>
@@ -2160,7 +2584,17 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {item.date ? <Tag>{item.date}</Tag> : null}
                           {item.time ? <Tag>{item.time}</Tag> : null}
                           {item.mealType ? <Tag>{item.mealType}</Tag> : null}
+                          {item.feeling ? <Tag>{formatDietFeelingLabel(item.feeling)}</Tag> : null}
+                          {item.cost !== undefined ? <Tag>{`￥${item.cost}`}</Tag> : null}
+                          {item.healthScore ? <Tag>{`健康分 ${item.healthScore}`}</Tag> : null}
                         </Space>
+                        {item.tags && item.tags.length > 0 ? (
+                          <Space wrap>
+                            {item.tags.map((tag) => (
+                              <Tag key={tag}>{formatDietTagLabel(tag)}</Tag>
+                            ))}
+                          </Space>
+                        ) : null}
                         <Text>{item.itemsText}</Text>
                       </>
                     )}
@@ -2356,17 +2790,8 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     <Card
       title="鍊欓€夌粨鏋?"
       variant="borderless"
-      style={{ height: '100%' }}
-      styles={{
-        body: {
-          height: '100%',
-          minHeight: 0,
-        },
-      }}
     >
-      <div style={{ height: '100%', minHeight: 0, overflowY: 'auto', paddingRight: 4 }}>
-        {content}
-      </div>
+      {content}
     </Card>
   );
 };

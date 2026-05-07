@@ -11,6 +11,7 @@ import type {
   AIAssistantHabitCandidate,
   AIAssistantHabitRecordCandidate,
   AIAssistantParsePayload,
+  AIAssistantProjectProgressCandidate,
   AIAssistantTaskScene,
   AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
@@ -23,6 +24,9 @@ import type {
 import type {
   TaskQuadrant,
   TaskStatus,
+  DietFeeling,
+  FoodSource,
+  SleepQuality,
 } from '../../types';
 
 export const AI_ASSISTANT_PARSE_SCHEMA_NAME = 'life_manager_ai_assistant_parse';
@@ -36,6 +40,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
     'clarificationQuestions',
     'tasks',
     'taskUpdates',
+    'projectProgressCandidates',
     'dailySummaryDraft',
     'weeklyReviewDraft',
     'sleepCandidate',
@@ -92,6 +97,9 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           description: { type: 'string' },
           planDate: { type: 'string' },
           estimatedMinutes: { type: 'number' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          color: { type: 'string' },
           scene: {
             type: 'string',
             enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
@@ -120,6 +128,9 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           description: { type: 'string' },
           planDate: { type: 'string' },
           estimatedMinutes: { type: 'number' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          color: { type: 'string' },
           scene: {
             type: 'string',
             enum: ['life', 'study', 'internship', 'club', 'self_growth', 'finance', 'habit'],
@@ -135,6 +146,24 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
         },
       },
     },
+    projectProgressCandidates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['targetHint', 'mode'],
+        properties: {
+          targetHint: { type: 'string' },
+          selectedTaskId: { type: 'string' },
+          mode: {
+            type: 'string',
+            enum: ['delta', 'absolute', 'pause', 'complete', 'resume'],
+          },
+          value: { type: 'number' },
+          note: { type: 'string' },
+        },
+      },
+    },
     dailySummaryDraft: {
       anyOf: [
         {
@@ -143,6 +172,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           required: ['appendText'],
           properties: {
             appendText: { type: 'string' },
+            showInLibrary: { type: 'boolean' },
           },
         },
         { type: 'null' },
@@ -171,6 +201,11 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             bedtime: { type: 'string' },
             wakeTime: { type: 'string' },
             note: { type: 'string' },
+            quality: { type: 'number', enum: [1, 2, 3, 4, 5] },
+            tags: {
+              type: 'array',
+              items: { type: 'string' },
+            },
           },
         },
         { type: 'null' },
@@ -210,6 +245,16 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             enum: ['breakfast', 'lunch', 'dinner', 'snack'],
           },
           itemsText: { type: 'string' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          feeling: {
+            type: 'string',
+            enum: ['hungry', 'perfect', 'full', 'stuffed', 'greasy', 'light'],
+          },
+          cost: { type: 'number' },
+          healthScore: { type: 'number', enum: [1, 2, 3, 4, 5] },
         },
       },
     },
@@ -611,6 +656,81 @@ const normalizeTaskStatus = (
   return undefined;
 };
 
+const normalizeSleepQuality = (value: unknown): SleepQuality | undefined => {
+  if (value === 1 || value === 2 || value === 3 || value === 4 || value === 5) {
+    return value;
+  }
+
+  return undefined;
+};
+
+const normalizeFoodSource = (value: unknown): FoodSource | undefined => {
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  if (
+    normalized === 'canteen'
+    || normalized === 'takeout'
+    || normalized === 'homemade'
+    || normalized === 'restaurant'
+    || normalized === 'fruit'
+    || normalized === 'snack'
+    || normalized === 'drink'
+    || normalized === 'other'
+    || normalized === 'healthy'
+    || normalized === 'unhealthy'
+    || normalized === 'high-protein'
+    || normalized === 'low-carb'
+    || normalized === 'vegan'
+    || normalized === 'spicy'
+    || normalized === 'sweet'
+    || normalized === 'salty'
+    || normalized === 'greasy'
+    || normalized === 'light'
+  ) {
+    return normalized;
+  }
+
+  return undefined;
+};
+
+const normalizeFoodSourceArray = (value: unknown): FoodSource[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const seen = new Set<FoodSource>();
+  const normalized = value
+    .map((item) => normalizeFoodSource(item))
+    .filter((item): item is FoodSource => Boolean(item))
+    .filter((item) => {
+      if (seen.has(item)) {
+        return false;
+      }
+      seen.add(item);
+      return true;
+    });
+
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const normalizeDietFeeling = (value: unknown): DietFeeling | undefined => {
+  if (
+    value === 'hungry'
+    || value === 'perfect'
+    || value === 'full'
+    || value === 'stuffed'
+    || value === 'greasy'
+    || value === 'light'
+  ) {
+    return value;
+  }
+
+  return undefined;
+};
+
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
   if (value === 'breakfast' || value === 'lunch' || value === 'dinner' || value === 'snack') {
     return value;
@@ -700,16 +820,22 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   const description = normalizeOptionalString(value.description);
   const planDate = normalizeOptionalString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
+  const startTime = normalizeOptionalString(value.startTime);
+  const endTime = normalizeOptionalString(value.endTime);
+  const color = normalizeOptionalString(value.color);
   const scene = normalizeTaskScene(value.scene);
   const quadrant = normalizeTaskQuadrant(value.quadrant);
   const status = normalizeTaskStatus(value.status);
 
   return {
     title,
-    description,
-    planDate,
-    estimatedMinutes,
-    scene,
+    ...(description ? { description } : {}),
+    ...(planDate ? { planDate } : {}),
+    ...(estimatedMinutes !== undefined ? { estimatedMinutes } : {}),
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(color ? { color } : {}),
+    ...(scene ? { scene } : {}),
     ...(quadrant ? { quadrant } : {}),
     ...(status ? { status } : {}),
     isDailyPlan: normalizeBoolean(value.isDailyPlan),
@@ -730,6 +856,9 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
   const description = normalizeOptionalString(value.description);
   const planDate = normalizeOptionalString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
+  const startTime = normalizeOptionalString(value.startTime);
+  const endTime = normalizeOptionalString(value.endTime);
+  const color = normalizeOptionalString(value.color);
   const scene = normalizeTaskScene(value.scene);
   const quadrant = normalizeTaskQuadrant(value.quadrant);
   const status = normalizeTaskStatus(value.status);
@@ -740,6 +869,9 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
     && !description
     && !planDate
     && estimatedMinutes === undefined
+    && !startTime
+    && !endTime
+    && !color
     && !scene
     && !quadrant
     && !status
@@ -755,6 +887,9 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
     ...(description ? { description } : {}),
     ...(planDate ? { planDate } : {}),
     ...(estimatedMinutes !== undefined ? { estimatedMinutes } : {}),
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(color ? { color } : {}),
     ...(scene ? { scene } : {}),
     ...(quadrant ? { quadrant } : {}),
     ...(status ? { status } : {}),
@@ -767,12 +902,57 @@ const normalizeTextAppendDraft = (value: unknown): AIAssistantTextAppendDraft | 
   }
 
   const appendText = normalizeOptionalString(value.appendText);
-  if (!appendText) {
+  const showInLibrary =
+    value.showInLibrary === true || value.showInLibrary === false
+      ? value.showInLibrary
+      : undefined;
+  if (!appendText && showInLibrary === undefined) {
     return null;
   }
 
   return {
-    appendText,
+    appendText: appendText ?? '',
+    ...(showInLibrary !== undefined ? { showInLibrary } : {}),
+  };
+};
+
+const normalizeProjectProgressCandidate = (
+  value: unknown,
+): AIAssistantProjectProgressCandidate | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const targetHint = normalizeOptionalString(value.targetHint);
+  const selectedTaskId = normalizeOptionalString(value.selectedTaskId);
+  const note = normalizeOptionalString(value.note);
+  const mode = (
+    value.mode === 'delta'
+    || value.mode === 'absolute'
+    || value.mode === 'pause'
+    || value.mode === 'complete'
+    || value.mode === 'resume'
+  )
+    ? value.mode
+    : undefined;
+  const rawValue = typeof value.value === 'number' && Number.isFinite(value.value)
+    ? value.value
+    : undefined;
+
+  if (!targetHint || !mode) {
+    return null;
+  }
+
+  if ((mode === 'delta' || mode === 'absolute') && rawValue === undefined) {
+    return null;
+  }
+
+  return {
+    targetHint,
+    mode,
+    ...(selectedTaskId ? { selectedTaskId } : {}),
+    ...(rawValue !== undefined ? { value: rawValue } : {}),
+    ...(note ? { note } : {}),
   };
 };
 
@@ -802,7 +982,9 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
   const bedtime = normalizeOptionalString(value.bedtime);
   const wakeTime = normalizeOptionalString(value.wakeTime);
   const note = normalizeOptionalString(value.note);
-  if (!date && !bedtime && !wakeTime && !note) {
+  const quality = normalizeSleepQuality(value.quality);
+  const tags = normalizeStringArray(value.tags);
+  if (!date && !bedtime && !wakeTime && !note && quality === undefined && tags.length === 0) {
     return null;
   }
 
@@ -811,6 +993,8 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
     ...(bedtime ? { bedtime } : {}),
     ...(wakeTime ? { wakeTime } : {}),
     ...(note ? { note } : {}),
+    ...(quality !== undefined ? { quality } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
   };
 };
 
@@ -875,12 +1059,20 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
   const date = normalizeOptionalString(value.date);
   const time = normalizeOptionalString(value.time);
   const mealType = normalizeMealType(value.mealType);
+  const tags = normalizeFoodSourceArray(value.tags);
+  const feeling = normalizeDietFeeling(value.feeling);
+  const cost = normalizePositiveNumber(value.cost);
+  const healthScore = normalizeSleepQuality(value.healthScore);
 
   return {
-    date,
-    time,
-    mealType,
+    ...(date ? { date } : {}),
+    ...(time ? { time } : {}),
+    ...(mealType ? { mealType } : {}),
     itemsText,
+    ...(tags ? { tags } : {}),
+    ...(feeling ? { feeling } : {}),
+    ...(cost !== undefined ? { cost } : {}),
+    ...(healthScore !== undefined ? { healthScore } : {}),
   };
 };
 
@@ -1200,6 +1392,7 @@ export const createEmptyAIAssistantParsePayload = (): AIAssistantParsePayload =>
   clarificationQuestions: [],
   tasks: [],
   taskUpdates: [],
+  projectProgressCandidates: [],
   dailySummaryDraft: null,
   weeklyReviewDraft: null,
   sleepCandidate: null,
@@ -1254,6 +1447,11 @@ export const normalizeAIAssistantParsePayload = (
       ? value.taskUpdates
         .map((item) => normalizeTaskUpdate(item))
         .filter((item): item is AIAssistantTaskUpdateCandidate => Boolean(item))
+      : [],
+    projectProgressCandidates: Array.isArray(value.projectProgressCandidates)
+      ? value.projectProgressCandidates
+        .map((item) => normalizeProjectProgressCandidate(item))
+        .filter((item): item is AIAssistantProjectProgressCandidate => Boolean(item))
       : [],
     dailySummaryDraft: normalizeTextAppendDraft(value.dailySummaryDraft),
     weeklyReviewDraft: normalizeWeeklyReviewDraft(value.weeklyReviewDraft),

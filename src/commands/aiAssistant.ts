@@ -5,6 +5,7 @@ import type {
   AIAssistantFocusCandidate,
   AIAssistantHabitCandidate,
   AIAssistantHabitRecordCandidate,
+  AIAssistantProjectProgressCandidate,
   AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
   AIAssistantTaskUpdateCandidate,
@@ -14,10 +15,14 @@ import type {
 import type {
   DBData,
   DietRecord,
+  DietFeeling,
+  FoodSource,
   Habit,
   FocusLog,
   MealType,
+  ProgressRecord,
   SleepQuality,
+  Task,
   TaskScene,
 } from '../types';
 import {
@@ -53,6 +58,10 @@ import {
   type WellnessCommands,
 } from './wellness';
 import {
+  createTaskProgressCommands,
+  type TaskProgressCommands,
+} from './taskProgress';
+import {
   journalRepository,
   type JournalRepository,
 } from '../repositories/journalRepository';
@@ -70,10 +79,12 @@ import {
   findFocusLogConflicts,
   isFocusLogDraftInFuture,
 } from '../utils/focusLogForm';
+import { isProjectTask } from '../services/projectRules';
 
 export interface AppendJournalDraftInput {
   date: string;
   appendText: string;
+  showInLibrary?: boolean;
 }
 
 export interface ConfirmWeeklyReviewDraftInput {
@@ -96,6 +107,13 @@ export interface ConfirmDietCandidateOptions {
 
 export interface ConfirmFocusCandidateOptions {
   defaultDate: string;
+  nowIso?: string;
+}
+
+export interface ConfirmProjectProgressCandidateOptions {
+  taskId: string;
+  defaultDate: string;
+  source: NonNullable<ProgressRecord['source']>;
   nowIso?: string;
 }
 
@@ -137,6 +155,13 @@ export interface ConfirmWaterCandidateResult {
   intakeResults: AddWaterIntakeResult[];
 }
 
+export interface ConfirmProjectProgressCandidateResult {
+  changed: boolean;
+  task?: Task;
+  tasks: Task[];
+  reopened: boolean;
+}
+
 export interface AIAssistantCommands {
   confirmTaskCandidate: (
     candidate: AIAssistantTaskCandidate,
@@ -152,6 +177,10 @@ export interface AIAssistantCommands {
       nowIso?: string;
     },
   ) => Promise<SaveTaskResult>;
+  confirmProjectProgressCandidate: (
+    candidate: AIAssistantProjectProgressCandidate,
+    options: ConfirmProjectProgressCandidateOptions,
+  ) => Promise<ConfirmProjectProgressCandidateResult>;
   appendDailySummaryDraft: (
     input: AppendJournalDraftInput,
     nowIso?: string,
@@ -193,6 +222,7 @@ interface AIAssistantCommandDeps {
   focusCommands?: FocusCommands;
   habitCommands?: HabitCommands;
   wellnessCommands?: WellnessCommands;
+  taskProgressCommands?: TaskProgressCommands;
   wellnessRepo?: WellnessRepository;
   journalRepo?: JournalRepository;
   weeklyReviewRepo?: WeeklyReviewRepository;
@@ -393,10 +423,49 @@ const hasTaskUpdatePatch = (
   || candidate.description?.trim()
   || candidate.planDate?.trim()
   || candidate.estimatedMinutes !== undefined
+  || candidate.startTime?.trim()
+  || candidate.endTime?.trim()
+  || candidate.color?.trim()
   || candidate.scene
   || candidate.quadrant
   || candidate.status,
 );
+
+const isNumericProjectProgressMode = (
+  mode: AIAssistantProjectProgressCandidate['mode'],
+): mode is 'delta' | 'absolute' => mode === 'delta' || mode === 'absolute';
+
+const mapProjectProgressModeToStatus = (
+  mode: Exclude<AIAssistantProjectProgressCandidate['mode'], 'delta' | 'absolute'>,
+): 'paused' | 'completed' | 'in_progress' => {
+  if (mode === 'pause') {
+    return 'paused';
+  }
+
+  if (mode === 'complete') {
+    return 'completed';
+  }
+
+  return 'in_progress';
+};
+
+const normalizeCandidateTags = (tags: string[] | undefined): string[] =>
+  (tags ?? [])
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0);
+
+const normalizeCandidateFoodSources = (
+  tags: FoodSource[] | undefined,
+): FoodSource[] => normalizeCandidateTags(tags) as FoodSource[];
+
+const normalizeCandidateSleepQuality = (
+  quality: SleepQuality | undefined,
+  fallback: SleepQuality,
+): SleepQuality => quality ?? fallback;
+
+const normalizeCandidateDietFeeling = (
+  feeling: DietFeeling | undefined,
+): DietFeeling | undefined => feeling;
 
 const requireCandidateHabitValue = (value: number | undefined, errorMessage: string): number => {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
@@ -440,6 +509,7 @@ export const createAIAssistantCommands = (
   const focusCommands = deps.focusCommands ?? createFocusCommands();
   const habitCommands = deps.habitCommands ?? createHabitCommands();
   const wellnessCommands = deps.wellnessCommands ?? createWellnessCommands();
+  const taskProgressCommands = deps.taskProgressCommands ?? createTaskProgressCommands();
   const wellnessRepo = deps.wellnessRepo ?? wellnessRepository;
   const journalRepo = deps.journalRepo ?? journalRepository;
   const weeklyReviewRepo = deps.weeklyReviewRepo ?? weeklyReviewRepository;
@@ -456,17 +526,20 @@ export const createAIAssistantCommands = (
         ? candidate.planDate?.trim()
         : options.defaultPlanDate;
 
-        return taskCommands.saveTask(
-          {
-            id: createId(),
-            title: candidate.title,
-            description: candidate.description,
-            status: candidate.status ?? 'todo',
-            scene: inferTaskScene(candidate),
-            quadrant: candidate.quadrant,
-            planDate,
-            isDailyPlan: candidate.isDailyPlan,
-            estimatedTime: candidate.estimatedMinutes,
+      return taskCommands.saveTask(
+        {
+          id: createId(),
+          title: candidate.title,
+          description: candidate.description,
+          status: candidate.status ?? 'todo',
+          scene: inferTaskScene(candidate),
+          quadrant: candidate.quadrant,
+          planDate,
+          isDailyPlan: candidate.isDailyPlan,
+          estimatedTime: candidate.estimatedMinutes,
+          ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
+          ...(candidate.endTime?.trim() ? { endTime: candidate.endTime.trim() } : {}),
+          ...(candidate.color?.trim() ? { color: candidate.color.trim() } : {}),
           timeSpent: 0,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -486,6 +559,19 @@ export const createAIAssistantCommands = (
       if (!hasTaskUpdatePatch(candidate)) {
         throw new Error('任务调整候选没有可应用的变更');
       }
+      if (candidate.status) {
+        const snapshot = await readSnapshot();
+        const targetTask = snapshot.tasks.find((task) => task.id === taskId && !task.deletedAt);
+
+        if (!targetTask) {
+          throw new Error('\u672a\u627e\u5230\u53ef\u4ee5\u66f4\u65b0\u7684\u76ee\u6807\u4efb\u52a1');
+        }
+
+        if (isProjectTask(targetTask)) {
+          throw new Error('\u9879\u76ee\u4efb\u52a1\u7684\u72b6\u6001\u8c03\u6574\u6539\u7528\u9879\u76ee\u8fdb\u5ea6\u5019\u9009');
+        }
+      }
+
       const nowIso = options.nowIso ?? new Date().toISOString();
       const result = await taskCommands.updateTaskFields(
         taskId,
@@ -496,6 +582,9 @@ export const createAIAssistantCommands = (
           ...(candidate.estimatedMinutes !== undefined
             ? { estimatedTime: candidate.estimatedMinutes }
             : {}),
+          ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
+          ...(candidate.endTime?.trim() ? { endTime: candidate.endTime.trim() } : {}),
+          ...(candidate.color?.trim() ? { color: candidate.color.trim() } : {}),
           ...(candidate.scene ? { scene: normalizeTaskScene(candidate.scene) } : {}),
           ...(candidate.quadrant ? { quadrant: candidate.quadrant } : {}),
           ...(candidate.status ? { status: candidate.status } : {}),
@@ -513,6 +602,60 @@ export const createAIAssistantCommands = (
         created: false,
       };
     },
+    confirmProjectProgressCandidate: async (
+      candidate,
+      options,
+    ) => {
+      const taskId = options.taskId.trim();
+      if (!taskId) {
+        throw new Error('请选择要更新的目标项目');
+      }
+
+      const nowIso = options.nowIso ?? new Date().toISOString();
+      const note = candidate.note?.trim() || undefined;
+
+      if (isNumericProjectProgressMode(candidate.mode)) {
+        if (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value)) {
+          throw new Error('项目进度候选缺少有效数值');
+        }
+
+        const result = await taskProgressCommands.applyTaskProgress(
+          {
+            taskId,
+            date: options.defaultDate,
+            mode: candidate.mode,
+            value: candidate.value,
+            source: options.source,
+            absoluteNote: note,
+            deltaNote: note,
+          },
+          nowIso,
+        );
+
+        return {
+          changed: result.changed,
+          task: result.task,
+          tasks: result.tasks,
+          reopened: result.reopened,
+        };
+      }
+
+      const result = await taskProgressCommands.setProjectTaskStatus(
+        {
+          taskId,
+          date: options.defaultDate,
+          status: mapProjectProgressModeToStatus(candidate.mode),
+        },
+        nowIso,
+      );
+
+      return {
+        changed: result.changed,
+        task: result.task,
+        tasks: result.tasks,
+        reopened: false,
+      };
+    },
     appendDailySummaryDraft: async (
       input,
     ) => {
@@ -522,7 +665,7 @@ export const createAIAssistantCommands = (
       return journalCommands.upsertJournalEntry({
         date: input.date,
         lifeLog: appendTextBlock(existingJournal?.lifeLog, input.appendText),
-        showInLibrary: existingJournal?.showInLibrary,
+        showInLibrary: input.showInLibrary ?? existingJournal?.showInLibrary,
       });
     },
     confirmWeeklyReviewDraft: async (
@@ -616,8 +759,8 @@ export const createAIAssistantCommands = (
           bedTime,
           wakeTime,
           duration: resolveDurationMinutes(bedTime, wakeTime),
-          quality: options.defaultQuality ?? 3,
-          tags: [],
+          quality: normalizeCandidateSleepQuality(candidate.quality, options.defaultQuality ?? 3),
+          tags: normalizeCandidateTags(candidate.tags),
           memo: candidate.note?.trim() || undefined,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -728,7 +871,10 @@ export const createAIAssistantCommands = (
           time,
           type: mealType,
           name: candidate.itemsText.trim(),
-          tags: [],
+          tags: normalizeCandidateFoodSources(candidate.tags),
+          feeling: normalizeCandidateDietFeeling(candidate.feeling),
+          ...(candidate.cost !== undefined ? { cost: candidate.cost } : {}),
+          ...(candidate.healthScore !== undefined ? { healthScore: candidate.healthScore } : {}),
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,
@@ -799,6 +945,7 @@ const defaultAIAssistantCommands = createAIAssistantCommands();
 
 export const confirmTaskCandidate = defaultAIAssistantCommands.confirmTaskCandidate;
 export const confirmTaskUpdateCandidate = defaultAIAssistantCommands.confirmTaskUpdateCandidate;
+export const confirmProjectProgressCandidate = defaultAIAssistantCommands.confirmProjectProgressCandidate;
 export const appendDailySummaryDraft = defaultAIAssistantCommands.appendDailySummaryDraft;
 export const confirmWeeklyReviewDraft = defaultAIAssistantCommands.confirmWeeklyReviewDraft;
 export const confirmFocusCandidate = defaultAIAssistantCommands.confirmFocusCandidate;

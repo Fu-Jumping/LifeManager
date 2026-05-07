@@ -8,6 +8,7 @@ import {
   confirmFocusCandidate,
   confirmHabitCandidate,
   confirmHabitRecordCandidate,
+  confirmProjectProgressCandidate,
   confirmSleepCandidate,
   confirmTaskCandidate,
   confirmTaskUpdateCandidate,
@@ -63,13 +64,14 @@ import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantCoachResponse,
   AIAssistantEntryContext,
+  AIAssistantLaunchIntent,
   AIAssistantParsePayload,
   AIAssistantParseResult,
   AIAssistantRecallResult,
   AIAssistantSurfaceMode,
   AIMemoryCard,
 } from '../../types/ai';
-import type { AppSettings, Habit, Task } from '../../types';
+import type { AppSettings, Habit, ProgressRecord, Task } from '../../types';
 import { isActiveHabit } from '../../utils/syncFilters';
 
 const { Paragraph, Text, Title } = Typography;
@@ -89,6 +91,7 @@ interface ClarificationThreadState {
 interface CandidateUiMeta {
   taskIds: string[];
   taskUpdateIds: string[];
+  projectProgressIds: string[];
   focusIds: string[];
   dietIds: string[];
   habitRecordIds: string[];
@@ -100,6 +103,18 @@ type ClarificationSelectionState = Record<string, string[]>;
 
 type MemorySectionKey = 'active' | 'pending' | 'archived';
 type MemoryFilterKey = 'all' | MemorySectionKey;
+type WorkingDraftSnapshot = Pick<
+  AIAssistantLocalDraftSnapshot,
+  | 'input'
+  | 'followUpInput'
+  | 'clarificationThread'
+  | 'clarificationSelections'
+  | 'parseResult'
+  | 'recallQuery'
+  | 'recallResult'
+  | 'coachInput'
+  | 'coachResult'
+>;
 
 const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
   baseInput: '',
@@ -109,6 +124,7 @@ const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
 const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
   taskIds: [],
   taskUpdateIds: [],
+  projectProgressIds: [],
   focusIds: [],
   dietIds: [],
   habitRecordIds: [],
@@ -183,26 +199,92 @@ const isClarificationSelectionEmpty = (
   selections: ClarificationSelectionState,
 ): boolean => Object.values(selections).every((selectedOptionIds) => selectedOptionIds.length === 0);
 
-const isWorkingDraftEmpty = (draft: {
-  input: string;
-  followUpInput: string;
-  clarificationThread: ClarificationThreadState;
-  clarificationSelections: ClarificationSelectionState;
-  parseResult: AIAssistantParseResult | null;
-  recallQuery?: string;
-  recallResult?: AIAssistantRecallResult | null;
-  coachInput?: string;
-  coachResult?: AIAssistantCoachResponse | null;
-}): boolean =>
-  !draft.input.trim()
-  && !draft.followUpInput.trim()
-  && isClarificationThreadEmpty(draft.clarificationThread)
-  && isClarificationSelectionEmpty(draft.clarificationSelections)
-  && draft.parseResult === null
-  && !(draft.recallQuery?.trim())
-  && draft.recallResult === null
-  && !(draft.coachInput?.trim())
-  && draft.coachResult === null;
+const normalizeDraftText = (value?: string | null): string => value?.trim() ?? '';
+
+const resolveEntryDraftBaseline = (
+  entryContext?: AIAssistantEntryContext | null,
+): { intent: AIAssistantLaunchIntent; text: string } | null => {
+  if (!entryContext || entryContext.source === 'ai-assistant') {
+    return null;
+  }
+
+  const normalizedSuggestedInput = normalizeDraftText(entryContext.suggestedInput);
+  if (!normalizedSuggestedInput) {
+    return null;
+  }
+
+  return {
+    intent: entryContext.initialIntent ?? 'parse',
+    text: normalizedSuggestedInput,
+  };
+};
+
+const hasClarificationThreadDraftContent = (
+  thread: ClarificationThreadState,
+  entryContext?: AIAssistantEntryContext | null,
+): boolean => {
+  if (thread.followUps.length > 0) {
+    return true;
+  }
+
+  const normalizedBaseInput = normalizeDraftText(thread.baseInput);
+  if (!normalizedBaseInput) {
+    return false;
+  }
+
+  const baseline = resolveEntryDraftBaseline(entryContext);
+  return !(baseline?.intent === 'parse' && normalizedBaseInput === baseline.text);
+};
+
+const hasMeaningfulWorkingDraftContent = (
+  draft: WorkingDraftSnapshot,
+  entryContext?: AIAssistantEntryContext | null,
+): boolean => {
+  const baseline = resolveEntryDraftBaseline(entryContext);
+  const normalizedInput = normalizeDraftText(draft.input);
+  const normalizedRecallQuery = normalizeDraftText(draft.recallQuery);
+  const normalizedCoachInput = normalizeDraftText(draft.coachInput);
+  const hasParseInput = Boolean(
+    normalizedInput
+    && !(baseline?.intent === 'parse' && normalizedInput === baseline.text),
+  );
+  const hasRecallInput = Boolean(
+    normalizedRecallQuery
+    && !(baseline?.intent === 'recall' && normalizedRecallQuery === baseline.text),
+  );
+  const hasCoachInput = Boolean(
+    normalizedCoachInput
+    && !(baseline?.intent === 'coach' && normalizedCoachInput === baseline.text),
+  );
+
+  return (
+    hasParseInput
+    || Boolean(normalizeDraftText(draft.followUpInput))
+    || hasClarificationThreadDraftContent(draft.clarificationThread, entryContext)
+    || !isClarificationSelectionEmpty(draft.clarificationSelections)
+    || Boolean(draft.parseResult)
+    || hasRecallInput
+    || Boolean(draft.recallResult)
+    || hasCoachInput
+    || Boolean(draft.coachResult)
+  );
+};
+
+const readMeaningfulRecoverableDraft = (
+  entryContext?: AIAssistantEntryContext | null,
+): AIAssistantLocalDraftSnapshot | null => {
+  const snapshot = readLocalAIAssistantDraft(entryContext);
+  if (!snapshot) {
+    return null;
+  }
+
+  if (hasMeaningfulWorkingDraftContent(snapshot, entryContext)) {
+    return snapshot;
+  }
+
+  clearLocalAIAssistantDraft(entryContext);
+  return null;
+};
 
 const formatDate = (date: Date): string => {
   const year = date.getFullYear();
@@ -278,6 +360,7 @@ const normalizeParsedPayload = (
     clarificationQuestions: payload.clarificationQuestions ?? base.clarificationQuestions,
     tasks: payload.tasks ?? base.tasks,
     taskUpdates: payload.taskUpdates ?? base.taskUpdates,
+    projectProgressCandidates: payload.projectProgressCandidates ?? base.projectProgressCandidates,
     focusCandidates: payload.focusCandidates ?? base.focusCandidates,
     dietCandidates: payload.dietCandidates ?? base.dietCandidates,
     habitRecordCandidates: payload.habitRecordCandidates ?? base.habitRecordCandidates,
@@ -447,7 +530,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     () => cloneEntryContext(entryContext),
   );
   const [recoverableDraft, setRecoverableDraft] = useState<AIAssistantLocalDraftSnapshot | null>(
-    () => readLocalAIAssistantDraft(entryContext),
+    () => readMeaningfulRecoverableDraft(entryContext),
   );
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [memoryEdits, setMemoryEdits] = useState<Record<string, {
@@ -615,6 +698,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     formatDate(new Date()),
   );
   const effectiveWeekRange = getWeekRange(createDateFromDateString(effectiveActiveDate));
+  const projectProgressWriteSource: NonNullable<ProgressRecord['source']> =
+    activeEntryContext?.source === 'task-manager' ? 'manager' : 'daily';
   const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
   const activeMemoryCards = visibleMemoryCards.filter((card) => card.status === 'active');
   const pendingMemoryCards = visibleMemoryCards.filter((card) => card.status === 'pending');
@@ -676,6 +761,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const createCandidateUiMeta = (payload: AIAssistantParsePayload): CandidateUiMeta => ({
     taskIds: (payload.tasks ?? []).map(() => createUiId('task')),
     taskUpdateIds: (payload.taskUpdates ?? []).map(() => createUiId('task-update')),
+    projectProgressIds: (payload.projectProgressCandidates ?? []).map(() => createUiId('project-progress')),
     focusIds: (payload.focusCandidates ?? []).map(() => createUiId('focus')),
     dietIds: (payload.dietCandidates ?? []).map(() => createUiId('diet')),
     habitRecordIds: (payload.habitRecordCandidates ?? []).map(() => createUiId('habit-record')),
@@ -742,8 +828,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   useEffect(() => {
-    setRecoverableDraft(readLocalAIAssistantDraft(activeDraftScopeKey));
-  }, [activeDraftScopeKey]);
+    setRecoverableDraft(readMeaningfulRecoverableDraft(activeEntryContext));
+  }, [activeDraftScopeKey, activeEntryContext]);
 
   useEffect(() => {
     const snapshot: AIAssistantLocalDraftSnapshot = {
@@ -760,11 +846,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
 
     const snapshotScopeKey = draftScopeKeyRef.current;
-    if (recoverableDraft && isWorkingDraftEmpty(snapshot)) {
+    if (recoverableDraft && !hasMeaningfulWorkingDraftContent(snapshot, activeEntryContext)) {
       return;
     }
 
-    if (isWorkingDraftEmpty(snapshot)) {
+    if (!hasMeaningfulWorkingDraftContent(snapshot, activeEntryContext)) {
       clearLocalAIAssistantDraft(snapshotScopeKey);
       return;
     }
@@ -778,18 +864,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     coachResult,
     clarificationSelections,
     clarificationThread,
-    entryContext,
     followUpInput,
     input,
     parseResult,
     recallQuery,
     recallResult,
     recoverableDraft,
+    activeEntryContext,
   ]);
 
   useEffect(() => {
     if (!entryContext) {
-      if (!isWorkingDraftEmpty({
+      if (hasMeaningfulWorkingDraftContent({
         input,
         followUpInput,
         clarificationThread,
@@ -799,7 +885,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         recallResult,
         coachInput,
         coachResult,
-      })) {
+      }, activeEntryContext)) {
         return;
       }
 
@@ -819,7 +905,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    if (!isWorkingDraftEmpty({
+    if (hasMeaningfulWorkingDraftContent({
       input,
       followUpInput,
       clarificationThread,
@@ -829,7 +915,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       recallResult,
       coachInput,
       coachResult,
-    })) {
+    }, activeEntryContext)) {
       return;
     }
 
@@ -878,6 +964,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     recallResult,
     recoverableDraft,
     workingEntryContext,
+    activeEntryContext,
   ]);
 
   const beginConfirmAction = (actionKey: string): boolean => {
@@ -1273,9 +1360,63 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
+  const handleConfirmProjectProgress = async (index: number) => {
+    const candidate = parseResult?.parsed.projectProgressCandidates?.[index];
+    const taskId = candidate?.selectedTaskId?.trim();
+    const requiresValue = candidate?.mode === 'delta' || candidate?.mode === 'absolute';
+
+    if (
+      !candidate
+      || !taskId
+      || (requiresValue && (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value)))
+    ) {
+      return;
+    }
+
+    if (!beginConfirmAction(`project-progress:${index}`)) {
+      return;
+    }
+
+    try {
+      const result = await confirmProjectProgressCandidate(candidate, {
+        taskId,
+        defaultDate: effectiveActiveDate,
+        source: projectProgressWriteSource,
+      });
+      applyAvailableTasks(result.tasks);
+      updateParsedPayload((current) => ({
+        ...current,
+        projectProgressCandidates: (current.projectProgressCandidates ?? []).filter(
+          (_, candidateIndex) => candidateIndex !== index,
+        ),
+      }), (current) => ({
+        ...current,
+        projectProgressIds: current.projectProgressIds.filter(
+          (_, candidateIndex) => candidateIndex !== index,
+        ),
+      }));
+      setWriteFeedback({
+        type: 'success',
+        text: result.reopened ? '项目进度已写入，项目已重新打开。' : '项目进度候选已写入项目进度。',
+      });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text:
+          error instanceof Error && error.message.trim()
+            ? error.message
+            : '项目进度写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
   const handleConfirmDailySummary = async () => {
-    const appendText = parseResult?.parsed.dailySummaryDraft?.appendText?.trim();
-    if (!appendText) {
+    const draft = parseResult?.parsed.dailySummaryDraft;
+    const appendText = draft?.appendText?.trim() ?? '';
+    const hasVisibilityChange = draft?.showInLibrary === true || draft?.showInLibrary === false;
+    if (!draft || (!appendText && !hasVisibilityChange)) {
       return;
     }
 
@@ -1286,6 +1427,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       await appendDailySummaryDraft({
         date: effectiveActiveDate,
         appendText,
+        showInLibrary: draft.showInLibrary,
       });
       updateParsedPayload((current) => ({
         ...current,
@@ -2198,10 +2340,45 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }));
   };
 
-  const handleDailySummaryChange = (appendText: string) => {
+  const handleProjectProgressChange = (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantParsePayload['projectProgressCandidates']>[number]>,
+  ) => {
     updateParsedPayload((current) => ({
       ...current,
-      dailySummaryDraft: { appendText },
+      projectProgressCandidates: (current.projectProgressCandidates ?? []).map(
+        (candidate, candidateIndex) => (
+          candidateIndex === index ? { ...candidate, ...patch } : candidate
+        ),
+      ),
+    }));
+  };
+
+  const handleDismissProjectProgress = (index: number) => {
+    if (interactionBusy) {
+      return;
+    }
+
+    updateParsedPayload((current) => ({
+      ...current,
+      projectProgressCandidates: (current.projectProgressCandidates ?? []).filter(
+        (_, candidateIndex) => candidateIndex !== index,
+      ),
+    }), (current) => ({
+      ...current,
+      projectProgressIds: current.projectProgressIds.filter((_, candidateIndex) => candidateIndex !== index),
+    }));
+  };
+
+  const handleDailySummaryChange = (
+    patch: Partial<NonNullable<AIAssistantParsePayload['dailySummaryDraft']>>,
+  ) => {
+    updateParsedPayload((current) => ({
+      ...current,
+      dailySummaryDraft: {
+        ...(current.dailySummaryDraft ?? { appendText: '' }),
+        ...patch,
+      },
     }));
   };
 
@@ -2445,7 +2622,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ) : null}
 
       <Row gutter={[16, 16]} align="stretch">
-        <Col xs={24} lg={isDrawerSurface ? 24 : 10} style={{ display: 'flex' }}>
+        <Col xs={24} lg={isDrawerSurface ? 24 : 10}>
           <AssistantInputPanel
             value={input}
             title={sourceUi.inputTitle}
@@ -2460,7 +2637,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onSubmit={handleParse}
           />
         </Col>
-        <Col xs={24} lg={isDrawerSurface ? 24 : 14} style={{ display: 'flex' }}>
+        <Col xs={24} lg={isDrawerSurface ? 24 : 14}>
           <CandidateCards
             result={parseResult}
             entrySource={activeEntryContext?.source}
@@ -2468,6 +2645,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             availableHabits={availableHabits}
             taskIds={candidateUiMeta.taskIds}
             taskUpdateIds={candidateUiMeta.taskUpdateIds}
+            projectProgressIds={candidateUiMeta.projectProgressIds}
             focusIds={candidateUiMeta.focusIds}
             dietIds={candidateUiMeta.dietIds}
             habitRecordIds={candidateUiMeta.habitRecordIds}
@@ -2489,6 +2667,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onConfirmTaskUpdate={handleConfirmTaskUpdate}
             onTaskUpdateChange={handleTaskUpdateChange}
             onDismissTaskUpdate={handleDismissTaskUpdate}
+            onConfirmProjectProgress={handleConfirmProjectProgress}
+            onProjectProgressChange={handleProjectProgressChange}
+            onDismissProjectProgress={handleDismissProjectProgress}
             onConfirmDailySummary={handleConfirmDailySummary}
             onDailySummaryChange={handleDailySummaryChange}
             onDismissDailySummary={handleDismissDailySummary}

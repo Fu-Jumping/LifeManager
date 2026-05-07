@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
+import { AI_ASSISTANT_DRAFT_STORAGE_KEY } from '../../services/aiAssistantDraftStorage';
 import AIAssistantPage from './index';
 
 const {
@@ -18,6 +19,7 @@ const {
   softDeleteWeeklyReviewMock,
   confirmTaskCandidateMock,
   confirmTaskUpdateCandidateMock,
+  confirmProjectProgressCandidateMock,
   confirmFocusCandidateMock,
   confirmHabitRecordCandidateMock,
   confirmHabitCandidateMock,
@@ -49,6 +51,7 @@ const {
   softDeleteWeeklyReviewMock: vi.fn(async () => ({ changed: true })),
   confirmTaskCandidateMock: vi.fn(async () => ({})),
   confirmTaskUpdateCandidateMock: vi.fn(async () => ({})),
+  confirmProjectProgressCandidateMock: vi.fn(async () => ({ changed: true, tasks: [], reopened: false })),
   confirmFocusCandidateMock: vi.fn(async () => ({})),
   confirmHabitRecordCandidateMock: vi.fn(async () => ({})),
   confirmHabitCandidateMock: vi.fn(async () => ({})),
@@ -120,6 +123,7 @@ vi.mock('../../commands/weeklyReviews', () => ({
 vi.mock('../../commands/aiAssistant', () => ({
   confirmTaskCandidate: confirmTaskCandidateMock,
   confirmTaskUpdateCandidate: confirmTaskUpdateCandidateMock,
+  confirmProjectProgressCandidate: confirmProjectProgressCandidateMock,
   confirmFocusCandidate: confirmFocusCandidateMock,
   confirmHabitRecordCandidate: confirmHabitRecordCandidateMock,
   confirmHabitCandidate: confirmHabitCandidateMock,
@@ -339,6 +343,45 @@ const renderPage = (props: Record<string, unknown> = {}) => render(
   />,
 );
 
+const getNestedInput = (container: HTMLElement): HTMLInputElement => {
+  if (container.tagName === 'INPUT') {
+    return container as HTMLInputElement;
+  }
+
+  const input = container.querySelector('input');
+  if (!input) {
+    throw new Error('Expected nested input element');
+  }
+  return input as HTMLInputElement;
+};
+
+const getSelectTrigger = (container: HTMLElement): HTMLElement =>
+  (container.querySelector('.ant-select-selector') as HTMLElement | null) ?? container;
+
+const parseIntoWorkbench = async (
+  parsedOverrides: Record<string, unknown>,
+  props: Record<string, unknown> = {},
+) => {
+  parseInputMock.mockResolvedValue(createParseSuccessResult(parsedOverrides));
+  renderPage(props);
+
+  const input = (await screen.findAllByRole('textbox'))[0];
+  const parseButton = await findMainParseActionButton();
+
+  fireEvent.change(input, {
+    target: {
+      value: 'parse this input',
+    },
+  });
+  fireEvent.click(parseButton);
+
+  await waitFor(() => {
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      input: 'parse this input',
+    }));
+  });
+};
+
 describe('AIAssistantPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -447,5 +490,458 @@ describe('AIAssistantPage', () => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalled();
     });
     expect(await screen.findByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+  });
+
+  it('does not persist a recoverable draft when the page only contains the entry seed input', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    renderPage({
+      surfaceMode: 'workbench',
+      entryContext: {
+        requestId: 'entry-seed-1',
+        source: 'daily-summary',
+        currentPage: 'daily-summary',
+        sourceLabel: '每日总结',
+        description: 'seeded parse entry',
+        initialIntent: 'parse',
+        suggestedInput: '请帮我整理今天的内容\n\n',
+        activeDate: '2026-05-07',
+        sourceState: {
+          activeDate: '2026-05-07',
+        },
+      },
+    });
+
+    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalledWith(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      expect.any(String),
+    );
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('still persists a recoverable draft after the user edits the seeded input', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    renderPage({
+      surfaceMode: 'workbench',
+      entryContext: {
+        requestId: 'entry-seed-2',
+        source: 'daily-summary',
+        currentPage: 'daily-summary',
+        sourceLabel: '每日总结',
+        description: 'seeded parse entry',
+        initialIntent: 'parse',
+        suggestedInput: '请帮我整理今天的内容\n\n',
+        activeDate: '2026-05-07',
+        sourceState: {
+          activeDate: '2026-05-07',
+        },
+      },
+    });
+
+    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+    });
+
+    fireEvent.change(input, {
+      target: {
+        value: '请帮我整理今天的内容\n\n另外补一句新的总结',
+      },
+    });
+
+    await waitFor(() => {
+      expect(setItemSpy).toHaveBeenCalledWith(
+        AI_ASSISTANT_DRAFT_STORAGE_KEY,
+        expect.any(String),
+      );
+    });
+  });
+
+  it('does not persist a recoverable draft when recall entry only contains the entry seed query', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    renderPage({
+      surfaceMode: 'workbench',
+      entryContext: {
+        requestId: 'entry-seed-recall-1',
+        source: 'calendar',
+        currentPage: 'calendar',
+        sourceLabel: '周历面板',
+        description: 'seeded recall entry',
+        initialIntent: 'recall',
+        suggestedInput: '我上周是怎么安排复习的？\n\n',
+        activeDate: '2026-05-07',
+        sourceState: {
+          viewedDate: '2026-05-07',
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalledWith(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      expect.any(String),
+    );
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('does not persist a recoverable draft when coach entry only contains the entry seed input', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    renderPage({
+      surfaceMode: 'workbench',
+      entryContext: {
+        requestId: 'entry-seed-coach-1',
+        source: 'weekly-review',
+        currentPage: 'weekly-review',
+        sourceLabel: '周回顾',
+        description: 'seeded coach entry',
+        initialIntent: 'coach',
+        suggestedInput: '请围绕下周课程和任务，帮我排一下推进顺序。\n\n',
+        activeDate: '2026-05-07',
+        sourceState: {
+          weekStartDate: '2026-05-04',
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+    });
+
+    expect(setItemSpy).not.toHaveBeenCalledWith(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      expect.any(String),
+    );
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('renders the two main workbench cards without fixed full-height inline styles', async () => {
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+    const cards = Array.from(document.querySelectorAll('.ant-card'));
+    const inputCard = input.closest('.ant-card');
+    const candidateCard = cards.find((card) => card !== inputCard);
+    const inputCol = inputCard?.closest('.ant-col');
+    const candidateCol = candidateCard?.closest('.ant-col');
+
+    expect(inputCard).not.toBeNull();
+    expect(candidateCard).toBeTruthy();
+    expect(inputCard).toContainElement(parseButton);
+    expect(inputCol?.getAttribute('style') ?? '').not.toContain('display: flex');
+    expect(candidateCol?.getAttribute('style') ?? '').not.toContain('display: flex');
+    expect(inputCard?.getAttribute('style') ?? '').not.toContain('height: 100%');
+    expect(
+      inputCard?.querySelector('.ant-card-body')?.getAttribute('style') ?? '',
+    ).not.toContain('height: 100%');
+    expect(candidateCard?.getAttribute('style') ?? '').not.toContain('height: 100%');
+    expect(
+      candidateCard?.querySelector('.ant-card-body')?.getAttribute('style') ?? '',
+    ).not.toContain('height: 100%');
+  });
+
+  it('passes edited task candidate timing and color fields to task confirmation', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+
+    await parseIntoWorkbench({
+      tasks: [
+        {
+          title: 'Candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    });
+
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-toggle-edit-0'));
+    fireEvent.change(screen.getByTestId('ai-task-start-time-0'), {
+      target: { value: '09:30' },
+    });
+    fireEvent.change(screen.getByTestId('ai-task-end-time-0'), {
+      target: { value: '11:00' },
+    });
+    fireEvent.change(screen.getByTestId('ai-task-color-0'), {
+      target: { value: '#52c41a' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Candidate task',
+          startTime: '09:30',
+          endTime: '11:00',
+          color: '#52c41a',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('passes edited task update timing and color fields to task update confirmation', async () => {
+    readAllTasksMock.mockResolvedValue([
+      {
+        id: 'task-1',
+        title: 'Existing task',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-18T08:00:00.000Z',
+        updatedAt: '2026-04-18T08:00:00.000Z',
+      },
+    ]);
+    confirmTaskUpdateCandidateMock.mockResolvedValue({ tasks: [] });
+
+    await parseIntoWorkbench({
+      taskUpdates: [
+        {
+          targetHint: 'existing task',
+          selectedTaskId: 'task-1',
+        },
+      ],
+    });
+
+    expect(await screen.findByText(/线索: existing task/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-task-update-toggle-edit-0'));
+    fireEvent.change(screen.getByTestId('ai-task-update-start-time-0'), {
+      target: { value: '14:00' },
+    });
+    fireEvent.change(screen.getByTestId('ai-task-update-end-time-0'), {
+      target: { value: '15:15' },
+    });
+    fireEvent.change(screen.getByTestId('ai-task-update-color-0'), {
+      target: { value: '#1677ff' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '应用到已有任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskUpdateCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetHint: 'existing task',
+          selectedTaskId: 'task-1',
+          startTime: '14:00',
+          endTime: '15:15',
+          color: '#1677ff',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('passes edited numeric project progress candidates through the confirmation boundary', async () => {
+    await parseIntoWorkbench({
+      projectProgressCandidates: [
+        {
+          targetHint: 'graduation project',
+          selectedTaskId: 'task-progress-1',
+          mode: 'delta',
+          value: 2,
+          note: 'wrapped another chapter',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('项目进度候选')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-project-progress-toggle-edit-0'));
+    fireEvent.change(getNestedInput(screen.getByTestId('ai-project-progress-value-0')), {
+      target: { value: '3' },
+    });
+    fireEvent.change(screen.getByTestId('ai-project-progress-note-0'), {
+      target: { value: 'wrapped another chapter and fixed tests' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认项目进度' }));
+
+    await waitFor(() => {
+      expect(confirmProjectProgressCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetHint: 'graduation project',
+          selectedTaskId: 'task-progress-1',
+          mode: 'delta',
+          value: 3,
+          note: 'wrapped another chapter and fixed tests',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('passes project pause candidates through the confirmation boundary', async () => {
+    await parseIntoWorkbench({
+      projectProgressCandidates: [
+        {
+          targetHint: 'sync beta',
+          selectedTaskId: 'task-progress-2',
+          mode: 'pause',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('项目进度候选')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认项目进度' }));
+
+    await waitFor(() => {
+      expect(confirmProjectProgressCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetHint: 'sync beta',
+          selectedTaskId: 'task-progress-2',
+          mode: 'pause',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('passes edited sleep quality and tags to sleep confirmation', async () => {
+    await parseIntoWorkbench({
+      sleepCandidate: {
+        date: '2026-04-18',
+        bedtime: '23:30',
+        wakeTime: '07:30',
+      },
+    });
+
+    expect(await screen.findByText('睡眠候选')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-sleep-toggle-edit'));
+    fireEvent.change(getNestedInput(screen.getByTestId('ai-sleep-quality-edit')), {
+      target: { value: '5' },
+    });
+    fireEvent.change(screen.getByTestId('ai-sleep-tags-edit'), {
+      target: { value: 'reading, meditation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+
+    await waitFor(() => {
+      expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          date: '2026-04-18',
+          bedtime: '23:30',
+          wakeTime: '07:30',
+          quality: 5,
+          tags: ['reading', 'meditation'],
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('shows daily summary library visibility and passes edited diet metadata fields to confirmation', async () => {
+    await parseIntoWorkbench({
+      dailySummaryDraft: {
+        appendText: 'Summary line',
+        showInLibrary: false,
+      },
+      dietCandidates: [
+        {
+          date: '2026-04-18',
+          time: '12:00',
+          mealType: 'lunch',
+          itemsText: 'Chicken salad',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('今日总结草稿（不展示到日记库）')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-diet-toggle-edit-0'));
+    fireEvent.change(screen.getByTestId('ai-diet-tags-0'), {
+      target: { value: 'healthy,high-protein' },
+    });
+    fireEvent.change(getNestedInput(screen.getByTestId('ai-diet-cost-0')), {
+      target: { value: '25.5' },
+    });
+    fireEvent.change(getNestedInput(screen.getByTestId('ai-diet-health-score-0')), {
+      target: { value: '4' },
+    });
+    fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-feeling-0')));
+    fireEvent.click(await screen.findByText('正好'));
+    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+
+    await waitFor(() => {
+      expect(confirmDietCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          date: '2026-04-18',
+          time: '12:00',
+          mealType: 'lunch',
+          itemsText: 'Chicken salad',
+          tags: ['healthy', 'high-protein'],
+          feeling: 'perfect',
+          cost: 25.5,
+          healthScore: 4,
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('passes visibility-only daily summary confirmation through the command boundary', async () => {
+    await parseIntoWorkbench({
+      dailySummaryDraft: {
+        appendText: '',
+        showInLibrary: false,
+      },
+    });
+
+    await screen.findByText('今日总结草稿（不展示到日记库）');
+
+    const confirmButton = document
+      .querySelector('.ant-card-bordered.ant-card-small')
+      ?.querySelector('button.ant-btn-primary') as HTMLButtonElement | null;
+    expect(confirmButton).not.toBeNull();
+    expect(confirmButton).toBeEnabled();
+
+    fireEvent.click(confirmButton!);
+
+    await waitFor(() => {
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
+        date: expect.any(String),
+        appendText: '',
+        showInLibrary: false,
+      });
+    });
+  });
+
+  it('preserves daily summary visibility metadata during drawer auto-execution', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      dailySummaryDraft: {
+        appendText: 'Auto summary line',
+        showInLibrary: false,
+      },
+    }));
+
+    renderPage({ surfaceMode: 'drawer' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    fireEvent.change(input, {
+      target: {
+        value: 'append this to today summary but keep it hidden',
+      },
+    });
+    fireEvent.click(parseButton);
+
+    await waitFor(() => {
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
+        date: expect.any(String),
+        appendText: 'Auto summary line',
+        showInLibrary: false,
+      });
+    });
   });
 });

@@ -2,7 +2,12 @@ import { v4 as uuidv4 } from 'uuid';
 import type { ProgressRecord, Task } from '../types';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
-import { isProjectTask, syncProjectTask } from '../services/projectRules';
+import {
+  applyManualProjectStatus,
+  getProjectStatus,
+  isProjectTask,
+  syncProjectTask,
+} from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { toMinutes } from '../utils/progressTime';
 
@@ -29,11 +34,27 @@ export interface ApplyTaskProgressResult {
   reopened: boolean;
 }
 
+export interface SetProjectTaskStatusInput {
+  taskId: string;
+  date: string;
+  status: 'not_started' | 'in_progress' | 'paused' | 'completed';
+}
+
+export interface SetProjectTaskStatusResult {
+  changed: boolean;
+  task?: Task;
+  tasks: Task[];
+}
+
 export interface TaskProgressCommands {
   applyTaskProgress: (
     input: ApplyTaskProgressInput,
     nowIso?: string,
   ) => Promise<ApplyTaskProgressResult>;
+  setProjectTaskStatus: (
+    input: SetProjectTaskStatusInput,
+    nowIso?: string,
+  ) => Promise<SetProjectTaskStatusResult>;
 }
 
 type TaskProgressSnapshot = {
@@ -230,9 +251,68 @@ export const createTaskProgressCommands = (
         reopened,
       };
     },
+    setProjectTaskStatus: async (input, nowIso = new Date().toISOString()) => {
+      const tasks = await taskRepo.readAll();
+      const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
+
+      if (!task || !isProjectTask(task)) {
+        return {
+          changed: false,
+          task,
+          tasks,
+        };
+      }
+
+      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, input.date);
+
+      if (input.status === 'in_progress') {
+        const effectiveResumedStatus = getProjectStatus(
+          {
+            ...manuallyUpdatedTask,
+            updatedAt: task.updatedAt,
+          },
+          input.date,
+        );
+
+        if (effectiveResumedStatus !== 'in_progress') {
+          return {
+            changed: false,
+            task,
+            tasks,
+          };
+        }
+      }
+
+      const nextTask = {
+        ...manuallyUpdatedTask,
+        updatedAt: nowIso,
+      };
+      const changed = JSON.stringify({
+        ...nextTask,
+        updatedAt: task.updatedAt,
+      }) !== JSON.stringify(task);
+
+      if (!changed) {
+        return {
+          changed: false,
+          task,
+          tasks,
+        };
+      }
+
+      const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
+      await taskRepo.writeAll(nextTasks);
+
+      return {
+        changed: true,
+        task: nextTask,
+        tasks: nextTasks,
+      };
+    },
   };
 };
 
 const defaultTaskProgressCommands = createTaskProgressCommands();
 
 export const applyTaskProgress = defaultTaskProgressCommands.applyTaskProgress;
+export const setProjectTaskStatus = defaultTaskProgressCommands.setProjectTaskStatus;

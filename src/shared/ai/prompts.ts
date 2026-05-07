@@ -36,6 +36,15 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '不要编造日期、时间、摄入量或睡眠时长；无法确定时留空并在 clarifications 中说明。',
     '如果有无法归类的残余内容，把它保留在 unclassifiedText。',
   ];
+  lines.push(
+    'Supported structured fields for the current daily-summary AI chain:',
+    '- dailySummaryDraft.appendText and dailySummaryDraft.showInLibrary when the user explicitly mentions journal-library visibility.',
+    '- sleepCandidate may include quality (1-5) and tags.',
+    '- dietCandidates may include tags, feeling, cost, and healthScore (1-5).',
+    '- tasks and taskUpdates may include startTime, endTime, and color when the input gives explicit values.',
+    '- projectProgressCandidates may express delta, absolute, pause, complete, or resume actions with targetHint, selectedTaskId, value, and note.',
+    '- When the input mixes daily-summary sections such as sleep, diet, focus, habits, today tasks, and tomorrow tasks, split them into the matching candidate blocks instead of collapsing everything into dailySummaryDraft.',
+  );
   return lines.join('\n');
 };
 
@@ -77,11 +86,21 @@ export const buildAIAssistantUserPrompt = (
     '- 学习情况、今日生活优先进入 dailySummaryDraft；今日计划优先进入今天的 tasks；明日计划优先提取为明天的 tasks。',
   ];
 
+  const structuredCoverageRules = [
+    '',
+    'Current structured coverage reminders:',
+    '- 睡眠、饮食、专注、习惯、今日任务、明日任务可以并行拆成独立候选，不要全部压进 dailySummaryDraft。',
+    '- 如果输入是在补项目进度、直接改当前值、暂停项目、完成项目、或重开项目，可以填写 projectProgressCandidates。',
+    '- 如果用户明确写了是否展示到日记库，可以填写 dailySummaryDraft.showInLibrary。',
+    '- 如果用户明确给出睡眠质量、睡眠标签、饮食标签、饮食感受、花费、健康分、任务开始时间、结束时间、颜色，就保留到对应字段。',
+  ];
+
   return [
     '请基于以下上下文解析用户输入，并且只返回 JSON。',
     ...contextLines,
     ...dietRecordRules,
     ...explicitSectionRules,
+    ...structuredCoverageRules,
     '',
     '用户输入：',
     input.trim(),

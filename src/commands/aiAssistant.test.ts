@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAIAssistantCommands } from './aiAssistant';
-import type { WeeklyReview } from '../types';
+import type { DBData, WeeklyReview } from '../types';
 
 describe('ai assistant commands', () => {
   it('creates a task candidate through the existing task command boundary', async () => {
@@ -98,6 +98,56 @@ describe('ai assistant commands', () => {
         scene: 'study',
         isDailyPlan: false,
         planDate: '2026-04-18',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
+  it('passes task timing and color fields through the existing task command boundary', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-styled-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '晨间处理导出回归',
+        scene: 'study',
+        isDailyPlan: false,
+        startTime: '09:00',
+        endTime: '09:45',
+        color: '#1677ff',
+      },
+      {
+        defaultPlanDate: '2026-04-18',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-styled-1',
+        title: '晨间处理导出回归',
+        startTime: '09:00',
+        endTime: '09:45',
+        color: '#1677ff',
       }),
       '2026-04-17T10:00:00.000Z',
     );
@@ -231,6 +281,9 @@ describe('ai assistant commands', () => {
         permanentlyDeleteTask: vi.fn(),
         clearDeletedTasks: vi.fn(),
       },
+      readSnapshot: async () => ({
+        tasks: [existingTask],
+      } as unknown as DBData),
     });
 
     await commands.confirmTaskUpdateCandidate(
@@ -259,6 +312,203 @@ describe('ai assistant commands', () => {
       }),
       '2026-04-18T09:00:00.000Z',
     );
+  });
+
+  it('passes task timing and color updates through the existing task update boundary', async () => {
+    const updateTaskFields = vi.fn(async (_taskId, patch) => ({
+      changed: true,
+      task: {
+        id: 'task-existing-2',
+        title: '改下午任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-04-16T08:00:00.000Z',
+        updatedAt: '2026-04-18T09:00:00.000Z',
+        ...patch,
+      },
+      tasks: [],
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask: vi.fn(),
+        saveTasks: vi.fn(),
+        updateTaskFields,
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+    });
+
+    await commands.confirmTaskUpdateCandidate(
+      {
+        targetHint: '改下午任务',
+        selectedTaskId: 'task-existing-2',
+        startTime: '15:00',
+        endTime: '15:30',
+        color: '#52c41a',
+      },
+      {
+        taskId: 'task-existing-2',
+        nowIso: '2026-04-18T09:00:00.000Z',
+      },
+    );
+
+    expect(updateTaskFields).toHaveBeenCalledWith(
+      'task-existing-2',
+      expect.objectContaining({
+        startTime: '15:00',
+        endTime: '15:30',
+        color: '#52c41a',
+      }),
+      '2026-04-18T09:00:00.000Z',
+    );
+  });
+
+  it('rejects project task status edits through the legacy task update boundary', async () => {
+    const updateTaskFields = vi.fn(async () => ({
+      changed: true,
+      task: undefined,
+      tasks: [],
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask: vi.fn(),
+        saveTasks: vi.fn(),
+        updateTaskFields,
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      readSnapshot: async () => ({
+        tasks: [
+          {
+            id: 'task-project-1',
+            title: 'Sync beta',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            createdAt: '2026-04-16T08:00:00.000Z',
+            updatedAt: '2026-04-16T08:00:00.000Z',
+            progressConfig: {
+              type: 'count',
+              total: 10,
+              unit: '次',
+              currentCount: 4,
+            },
+            projectMeta: {
+              kind: 'continuous',
+              status: 'in_progress',
+            },
+          },
+        ],
+      } as unknown as DBData),
+    });
+
+    await expect(commands.confirmTaskUpdateCandidate(
+      {
+        targetHint: 'sync beta',
+        selectedTaskId: 'task-project-1',
+        status: 'completed',
+      },
+      {
+        taskId: 'task-project-1',
+        nowIso: '2026-04-18T09:00:00.000Z',
+      },
+    )).rejects.toThrow('项目任务的状态调整改用项目进度候选');
+
+    expect(updateTaskFields).not.toHaveBeenCalled();
+  });
+
+  it('routes numeric project progress candidates through the task progress command boundary', async () => {
+    const applyTaskProgress = vi.fn(async () => ({
+      changed: true,
+      task: { id: 'task-progress-1' },
+      tasks: [{ id: 'task-progress-1' }],
+      progressRecords: [],
+      record: { id: 'record-1' },
+      reopened: true,
+    }));
+    const setProjectTaskStatus = vi.fn();
+    const commands = createAIAssistantCommands({
+      taskProgressCommands: {
+        applyTaskProgress,
+        setProjectTaskStatus,
+      },
+    });
+
+    const result = await commands.confirmProjectProgressCandidate(
+      {
+        targetHint: 'graduation project',
+        mode: 'delta',
+        value: 2,
+        note: 'wrapped another chapter',
+      },
+      {
+        taskId: 'task-progress-1',
+        defaultDate: '2026-04-18',
+        source: 'daily',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(applyTaskProgress).toHaveBeenCalledWith({
+      taskId: 'task-progress-1',
+      date: '2026-04-18',
+      mode: 'delta',
+      value: 2,
+      source: 'daily',
+      absoluteNote: 'wrapped another chapter',
+      deltaNote: 'wrapped another chapter',
+    }, '2026-04-17T10:00:00.000Z');
+    expect(setProjectTaskStatus).not.toHaveBeenCalled();
+    expect(result.reopened).toBe(true);
+  });
+
+  it('routes project pause candidates through the manual status boundary', async () => {
+    const applyTaskProgress = vi.fn();
+    const setProjectTaskStatus = vi.fn(async () => ({
+      changed: true,
+      task: { id: 'task-progress-2' },
+      tasks: [{ id: 'task-progress-2' }],
+    }));
+    const commands = createAIAssistantCommands({
+      taskProgressCommands: {
+        applyTaskProgress,
+        setProjectTaskStatus,
+      },
+    });
+
+    await commands.confirmProjectProgressCandidate(
+      {
+        targetHint: 'sync beta',
+        mode: 'pause',
+      },
+      {
+        taskId: 'task-progress-2',
+        defaultDate: '2026-04-18',
+        source: 'manager',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(setProjectTaskStatus).toHaveBeenCalledWith({
+      taskId: 'task-progress-2',
+      date: '2026-04-18',
+      status: 'paused',
+    }, '2026-04-17T10:00:00.000Z');
+    expect(applyTaskProgress).not.toHaveBeenCalled();
   });
 
   it('appends daily summary text onto the existing life log', async () => {
@@ -293,6 +543,44 @@ describe('ai assistant commands', () => {
       date: '2026-04-17',
       lifeLog: '上午推进同步。\n\n下午开始搭 AI 助手页面。',
       showInLibrary: undefined,
+    });
+  });
+
+  it('can update daily summary journal visibility without requiring new text', async () => {
+    const upsertJournalEntry = vi.fn(async (payload) => ({
+      success: true,
+      journal: {
+        date: payload.date,
+        lifeLog: payload.lifeLog,
+        showInLibrary: payload.showInLibrary,
+      },
+    }));
+    const commands = createAIAssistantCommands({
+      journalRepo: {
+        readAll: async () => ({
+          '2026-04-17': {
+            date: '2026-04-17',
+            lifeLog: '上午推进同步。',
+            showInLibrary: false,
+          },
+        }),
+        upsertEntry: upsertJournalEntry,
+      },
+      journalCommands: {
+        upsertJournalEntry,
+      },
+    });
+
+    await commands.appendDailySummaryDraft({
+      date: '2026-04-17',
+      appendText: '',
+      showInLibrary: true,
+    });
+
+    expect(upsertJournalEntry).toHaveBeenCalledWith({
+      date: '2026-04-17',
+      lifeLog: '上午推进同步。',
+      showInLibrary: true,
     });
   });
 
@@ -885,6 +1173,49 @@ describe('ai assistant commands', () => {
     );
   });
 
+  it('passes explicit sleep quality and tags through the wellness command boundary', async () => {
+    const saveSleepRecord = vi.fn(async (record) => ({
+      record,
+      records: [record],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord,
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord: vi.fn(),
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake: vi.fn(),
+        setWaterGoal: vi.fn(),
+        softDeleteWaterIntake: vi.fn(),
+      },
+      createId: () => 'sleep-ai-2',
+    });
+
+    await commands.confirmSleepCandidate(
+      {
+        date: '2026-04-17',
+        bedtime: '23:30',
+        wakeTime: '07:15',
+        quality: 5,
+        tags: ['late', 'deep'],
+      },
+      {
+        defaultDate: '2026-04-17',
+        nowIso: '2026-04-17T12:00:00.000Z',
+      },
+    );
+
+    expect(saveSleepRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'sleep-ai-2',
+        quality: 5,
+        tags: ['late', 'deep'],
+      }),
+      '2026-04-17T12:00:00.000Z',
+    );
+  });
+
   it('confirms a diet candidate with fallback meal defaults through wellness commands', async () => {
     const saveDietRecord = vi.fn(async (record) => ({
       record,
@@ -926,6 +1257,55 @@ describe('ai assistant commands', () => {
         tags: [],
       }),
       '2026-04-17T12:00:00.000Z',
+    );
+  });
+
+  it('passes structured diet attributes through the wellness command boundary', async () => {
+    const saveDietRecord = vi.fn(async (record) => ({
+      record,
+      records: [record],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord: vi.fn(),
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord,
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake: vi.fn(),
+        setWaterGoal: vi.fn(),
+        softDeleteWaterIntake: vi.fn(),
+      },
+      createId: () => 'diet-ai-structured-1',
+    });
+
+    await commands.confirmDietCandidate(
+      {
+        date: '2026-04-17',
+        mealType: 'dinner',
+        itemsText: '鸡胸肉沙拉',
+        tags: ['homemade', 'high-protein'],
+        feeling: 'light',
+        cost: 26,
+        healthScore: 5,
+      },
+      {
+        defaultDate: '2026-04-17',
+        nowIso: '2026-04-17T18:00:00.000Z',
+      },
+    );
+
+    expect(saveDietRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'diet-ai-structured-1',
+        type: 'dinner',
+        name: '鸡胸肉沙拉',
+        tags: ['homemade', 'high-protein'],
+        feeling: 'light',
+        cost: 26,
+        healthScore: 5,
+      }),
+      '2026-04-17T18:00:00.000Z',
     );
   });
 
