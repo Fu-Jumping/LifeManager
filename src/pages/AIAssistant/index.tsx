@@ -1,5 +1,5 @@
 import React, { startTransition, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
+import { Alert, App, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
 import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import {
@@ -535,6 +535,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onOpenSettings,
   entryContext = null,
 }) => {
+  const { message } = App.useApp();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -584,6 +585,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const appliedEntryRequestIdRef = useRef<string | null>(null);
   const draftScopeKeyRef = useRef(getLocalAIAssistantDraftScopeKey(entryContext));
   const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
+
+  const showWriteSuccess = (text: string) => {
+    setWriteFeedback(null);
+    message.success(text);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -720,6 +726,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           : null;
   const parseReady = parseGateHint === null;
   const interactionBusy = isParsing || isCoaching || pendingActionKey !== null;
+  const inputPanelBusy = isParsing || isCoaching;
   const allowWellnessWrites = aiSettings?.allowWellnessWrites ?? true;
   const activeEntryContext = workingEntryContext ?? entryContext;
   const sourcePage = activeEntryContext?.currentPage ?? 'ai-assistant';
@@ -1035,10 +1042,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         applyAvailableTasks(nextTasks);
       }
       setLatestUndoableAction(null);
-      setWriteFeedback({
-        type: 'success',
-        text: '已撤销刚才的自动执行。',
-      });
+      showWriteSuccess('已撤销刚才的自动执行。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1212,10 +1216,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           setLatestUndoableAction(
             autoActionExecution.undoableActions[autoActionExecution.undoableActions.length - 1] ?? null,
           );
-          setWriteFeedback({
-            type: 'success',
-            text: '已自动执行低风险动作，可立即撤销。',
-          });
+          showWriteSuccess('已自动执行低风险动作，可立即撤销。');
         }
       });
     } catch (error) {
@@ -1343,10 +1344,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '任务候选已写入任务管理。',
-      });
+      showWriteSuccess('任务候选已写入任务管理。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1382,10 +1380,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '已把调整候选应用到已有任务。',
-      });
+      showWriteSuccess('已把调整候选应用到已有任务。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1434,10 +1429,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           (_, candidateIndex) => candidateIndex !== index,
         ),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: result.reopened ? '项目进度已写入，项目已重新打开。' : '项目进度候选已写入项目进度。',
-      });
+      showWriteSuccess(
+        result.reopened ? '项目进度已写入，项目已重新打开。' : '项目进度候选已写入项目进度。',
+      );
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1472,10 +1466,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         dailySummaryDraft: null,
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '今日总结草稿已写入每日总结。',
-      });
+      showWriteSuccess('今日总结草稿已写入每日总结。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1514,10 +1505,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         weeklyReviewDraft: null,
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '周回顾草稿已写入当前周记录。',
-      });
+      showWriteSuccess('周回顾草稿已写入当前周记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1553,10 +1541,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '专注补记候选已写入专注记录。',
-      });
+      showWriteSuccess('专注补记候选已写入专注记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1591,10 +1576,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         sleepCandidate: null,
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '睡眠候选已写入睡眠记录。',
-      });
+      showWriteSuccess('睡眠候选已写入睡眠记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1630,10 +1612,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '习惯打卡候选已写入习惯记录。',
-      });
+      showWriteSuccess('习惯打卡候选已写入习惯记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1668,10 +1647,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: candidate.initialRecord ? '新习惯候选已创建并完成首条打卡。' : '新习惯候选已创建。',
-      });
+      showWriteSuccess(candidate.initialRecord ? '新习惯候选已创建并完成首条打卡。' : '新习惯候选已创建。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1709,10 +1685,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '饮食候选已写入饮食记录。',
-      });
+      showWriteSuccess('饮食候选已写入饮食记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1748,10 +1721,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         waterCandidate: null,
       }));
-      setWriteFeedback({
-        type: 'success',
-        text: '饮水候选已写入饮水记录。',
-      });
+      showWriteSuccess('饮水候选已写入饮水记录。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1786,10 +1756,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const nextCard = await saveMemoryDraftAsPending(draft);
       maybeUpsertMemoryCard(nextCard);
       removeMemoryDraft(index);
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆草稿已加入记忆中心。',
-      });
+      showWriteSuccess('记忆草稿已加入记忆中心。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1817,10 +1784,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const nextCard = await confirmMemoryDraft(draft);
       maybeUpsertMemoryCard(nextCard);
       removeMemoryDraft(index);
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆草稿已转成已确认记忆。',
-      });
+      showWriteSuccess('记忆草稿已转成已确认记忆。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1865,10 +1829,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           lastConfirmedAt: new Date().toISOString(),
         });
       }
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆已标记为已确认。',
-      });
+      showWriteSuccess('记忆已标记为已确认。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1904,10 +1865,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           updatedAt: new Date().toISOString(),
         });
       }
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆已归档。',
-      });
+      showWriteSuccess('记忆已归档。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1945,10 +1903,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       }
       removeMemoryEdit(id);
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆已删除。',
-      });
+      showWriteSuccess('记忆已删除。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -2027,10 +1982,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       }
       removeMemoryEdit(id);
-      setWriteFeedback({
-        type: 'success',
-        text: '记忆已更新。',
-      });
+      showWriteSuccess('记忆已更新。');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -2606,7 +2558,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         />
       ) : null}
 
-      {writeFeedback ? (
+      {writeFeedback?.type === 'error' ? (
         <Alert
           type={writeFeedback.type}
           showIcon
@@ -2668,8 +2620,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             intro={sourceUi.intro}
             placeholder={sourceUi.placeholder}
             submitLabel={sourceUi.submitLabel}
-            inputDisabled={!configured || interactionBusy}
-            submitDisabled={!parseReady || interactionBusy}
+            inputDisabled={!configured || inputPanelBusy}
+            submitDisabled={!parseReady || inputPanelBusy}
             loading={isParsing}
             helperText={parseGateHint}
             onChange={setInput}

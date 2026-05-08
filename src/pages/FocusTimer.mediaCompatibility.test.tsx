@@ -123,6 +123,7 @@ const renderFocusTimer = () => render(
 );
 
 const PANEL_TIMEOUT_MS = 15000;
+const DEFAULT_BG_ID = 'default-focus-background';
 
 describe('FocusTimer local media compatibility', () => {
   beforeEach(() => {
@@ -198,6 +199,84 @@ describe('FocusTimer local media compatibility', () => {
         'E:/Audio/rain.mp3',
       ]);
     });
+  });
+
+  it('uses the bundled default background on first launch before any custom upload', async () => {
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+    });
+
+    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+
+    await waitFor(() => {
+      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
+        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
+      );
+      expect(backgroundLayers.length).toBeGreaterThan(0);
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBe(DEFAULT_BG_ID);
+  });
+
+  it('keeps a manually cleared background empty instead of restoring the bundled default', async () => {
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        lastBgId: null,
+        backgroundCleared: true,
+      }),
+    );
+
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+    });
+
+    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+
+    await waitFor(() => {
+      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
+        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
+      );
+      expect(backgroundLayers).toHaveLength(0);
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBeNull();
+  });
+
+  it('migrates legacy null background selection to the bundled default when the old cache has no explicit cleared flag', async () => {
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        lastBgId: null,
+      }),
+    );
+
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+    });
+
+    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+
+    await waitFor(() => {
+      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
+        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
+      );
+      expect(backgroundLayers.length).toBeGreaterThan(0);
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBe(DEFAULT_BG_ID);
   });
 
   it('imports a new background, shows its thumbnail, and applies the canonical full background url when selected', async () => {

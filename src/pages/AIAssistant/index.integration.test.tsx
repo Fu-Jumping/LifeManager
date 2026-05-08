@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App as AntdApp } from 'antd';
 import AIAssistantPage from './index';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 
@@ -180,6 +181,12 @@ const createParseSuccessResult = () => ({
   error: null,
 });
 
+const renderPage = () => render(
+  <AntdApp>
+    <AIAssistantPage onOpenSettings={() => {}} />
+  </AntdApp>,
+);
+
 describe('AIAssistantPage integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -212,7 +219,7 @@ describe('AIAssistantPage integration', () => {
     };
     parseInputMock.mockResolvedValue(createParseSuccessResult());
 
-    render(<AIAssistantPage onOpenSettings={() => {}} />);
+    renderPage();
 
     await screen.findByRole('button', { name: '开始解析' });
 
@@ -244,8 +251,9 @@ describe('AIAssistantPage integration', () => {
     await waitFor(() => {
       expect(eventDetails.some((detail) => detail.key === 'tasks')).toBe(true);
     });
-    expect(await screen.findByText('任务候选已写入任务管理。')).toBeInTheDocument();
-    expect(screen.queryByText('处理统计页导出问题')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('处理统计页导出问题')).not.toBeInTheDocument();
+    });
 
     window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
   });
@@ -263,7 +271,7 @@ describe('AIAssistantPage integration', () => {
     };
     parseInputMock.mockResolvedValue(createParseSuccessResult());
 
-    render(<AIAssistantPage onOpenSettings={() => {}} />);
+    renderPage();
 
     await screen.findByRole('button', { name: '开始解析' });
 

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App as AntdApp } from 'antd';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
 import { AI_ASSISTANT_DRAFT_STORAGE_KEY } from '../../services/aiAssistantDraftStorage';
 import AIAssistantPage from './index';
@@ -337,10 +338,12 @@ const findMainParseActionButton = async () => {
 };
 
 const renderPage = (props: Record<string, unknown> = {}) => render(
-  <AIAssistantPage
-    onOpenSettings={() => {}}
-    {...props}
-  />,
+  <AntdApp>
+    <AIAssistantPage
+      onOpenSettings={() => {}}
+      {...props}
+    />
+  </AntdApp>,
 );
 
 const getNestedInput = (container: HTMLElement): HTMLInputElement => {
@@ -687,6 +690,92 @@ describe('AIAssistantPage', () => {
         }),
         expect.any(Object),
       );
+    });
+  });
+
+  it('keeps the workbench layout stable after confirming a task candidate', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    const { container } = renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    fireEvent.change(input, {
+      target: {
+        value: 'turn this note into a task',
+      },
+    });
+    fireEvent.click(parseButton);
+
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+    const mainRow = container.querySelector('.ant-row');
+
+    expect(mainRow).not.toBeNull();
+    expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
+    });
+
+    expect(container.querySelector('.ant-row')).toBe(mainRow);
+    expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
+  });
+
+  it('keeps the parse input interactive while confirming a task candidate', async () => {
+    let resolveConfirmation: ((value: { tasks: [] }) => void) | undefined;
+    confirmTaskCandidateMock.mockImplementation(
+      () => new Promise((resolve) => {
+        resolveConfirmation = resolve as typeof resolveConfirmation;
+      }),
+    );
+
+    await parseIntoWorkbench({
+      tasks: [
+        {
+          title: 'Candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    });
+
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+
+    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
+    const parseButton = await findMainParseActionButton();
+    const createButton = screen.getByRole('button', { name: '创建任务' });
+
+    expect(input).not.toBeDisabled();
+    expect(parseButton).not.toBeDisabled();
+
+    fireEvent.click(createButton);
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+      expect(createButton).toBeDisabled();
+    });
+
+    expect(input).not.toBeDisabled();
+    expect(parseButton).not.toBeDisabled();
+
+    resolveConfirmation?.({ tasks: [] });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
     });
   });
 

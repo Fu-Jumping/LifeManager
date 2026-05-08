@@ -24,7 +24,6 @@ import {
     ClockCircleOutlined,
     BellOutlined,
     BgColorsOutlined,
-    CloudSyncOutlined,
     RobotOutlined,
 } from '@ant-design/icons';
 import type { UploadProps } from 'antd';
@@ -62,7 +61,6 @@ import {
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
 
-const UserOptionsSyncTab = lazy(() => import('./settings/UserOptionsSyncTab'));
 const UserOptionsDataTab = lazy(() => import('./settings/UserOptionsDataTab'));
 const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'));
 const UserOptionsDisplayTab = lazy(() => import('./settings/UserOptionsDisplayTab'));
@@ -296,7 +294,7 @@ const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
 };
 
 const normalizeUserOptionsTab = (tab?: string): string => {
-    if (tab === 'companion' || tab === 'appearance' || tab === 'daily-summary') {
+    if (tab === 'companion' || tab === 'appearance' || tab === 'daily-summary' || tab === 'sync') {
         return 'display';
     }
 
@@ -311,7 +309,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
-    const [appVersion, setAppVersion] = useState<string>('2.2.0');
+    const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
     const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
     const [deviceDiagnosticsLoading, setDeviceDiagnosticsLoading] = useState(false);
@@ -1615,50 +1613,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         />
                     </Suspense>
                 </div>
-            ) : null,
-        },
-        {
-            key: 'sync',
-            label: (
-                <span>
-                    <CloudSyncOutlined />
-                    同步与账号
-                </span>
-            ),
-            children: activeTab === 'sync' ? (
-                <Suspense fallback={null}>
-                    <UserOptionsSyncTab
-                        form={form}
-                        syncShellState={syncShellState}
-                        syncing={syncing}
-                        authActionLoading={authActionLoading}
-                        authSessionDraft={authSessionDraft}
-                        deviceDiagnosticsLoading={deviceDiagnosticsLoading}
-                        deviceDiagnosticsError={deviceDiagnosticsError}
-                        registeredDevices={registeredDevices}
-                        removingDeviceId={removingDeviceId}
-                        canLoadDeviceDiagnostics={canLoadDeviceDiagnostics(syncShellState)}
-                        currentDeviceMissingFromRegisteredList={currentDeviceMissingFromRegisteredList}
-                        currentDeviceWithoutCursor={currentDeviceWithoutCursor}
-                        remoteDeviceAheadOfCurrent={remoteDeviceAheadOfCurrent}
-                        remoteDevicesWithoutCursor={remoteDevicesWithoutCursor}
-                        devicesWithStaleHeartbeat={devicesWithStaleHeartbeat}
-                        formatAuthPhaseLabel={formatAuthPhaseLabel}
-                        formatSyncTime={formatSyncTime}
-                        formatDeviceCursorSummary={formatDeviceCursorSummary}
-                        formatDeviceNames={formatDeviceNames}
-                        onToggleSyncEnabled={(checked) => {
-                            void handleToggleSyncEnabled(checked);
-                        }}
-                        onManualSync={handleManualSync}
-                        onAuthSessionDraftChange={setAuthSessionDraft}
-                        onImportAuthSession={handleImportAuthSession}
-                        onClearAuthSession={handleClearAuthSession}
-                        onRefreshDeviceDiagnostics={handleRefreshDeviceDiagnostics}
-                        onResetCurrentDeviceRegistration={handleResetCurrentDeviceRegistration}
-                        onRemoveDevice={handleRemoveDevice}
-                    />
-                </Suspense>
             ) : null,
         },
         {

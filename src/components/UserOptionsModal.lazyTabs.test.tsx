@@ -150,15 +150,15 @@ describe('UserOptionsModal lazy tab loading', () => {
     expect(await screen.findByTestId('user-options-about-tab')).toBeInTheDocument();
   });
 
-  it('renders the sync tab without importing about or data tab modules', async () => {
+  it('falls back to the display tab when the hidden sync entry is requested', async () => {
     vi.doMock('./settings/UserOptionsAboutTab', () => {
       throw new Error('UserOptionsAboutTab should not be imported for the sync tab');
     });
     vi.doMock('./settings/UserOptionsDataTab', () => {
       throw new Error('UserOptionsDataTab should not be imported for the sync tab');
     });
-    vi.doMock('./settings/UserOptionsSyncTab', () => ({
-      default: () => <div data-testid="user-options-sync-tab" />,
+    vi.doMock('./settings/UserOptionsDisplayTab', () => ({
+      default: () => <div data-testid="user-options-display-tab" />,
     }));
 
     vi.doMock('../services/syncManager', () => ({
@@ -266,6 +266,6 @@ describe('UserOptionsModal lazy tab loading', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('user-options-sync-tab')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-options-display-tab')).toBeInTheDocument();
   });
 });

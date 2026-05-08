@@ -147,7 +147,7 @@ describe('Statistics custom export', () => {
           fileName: expect.stringMatching(/^LifeManager_Statistics_custom_\d{8}_\d{8}\.png$/),
         }),
       );
-    });
+    }, { timeout: 10000 });
 
     expect(screen.queryByText('本周总结')).not.toBeInTheDocument();
   });

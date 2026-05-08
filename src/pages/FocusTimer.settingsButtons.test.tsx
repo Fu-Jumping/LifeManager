@@ -6,6 +6,39 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FocusTimer from './FocusTimer';
 
+vi.mock('antd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd')>();
+  return {
+    ...actual,
+    Popover: ({
+      children,
+      content,
+      onOpenChange,
+    }: {
+      children: React.ReactNode;
+      content: React.ReactNode;
+      onOpenChange?: (open: boolean) => void;
+    }) => {
+      const [open, setOpen] = React.useState(false);
+
+      return (
+        <div>
+          <div
+            onClick={() => {
+              const next = !open;
+              setOpen(next);
+              onOpenChange?.(next);
+            }}
+          >
+            {children}
+          </div>
+          {open ? content : null}
+        </div>
+      );
+    },
+  };
+});
+
 vi.mock('../components/FocusQuote', () => ({
   default: () => null,
 }));

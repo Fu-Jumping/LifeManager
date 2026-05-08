@@ -37,10 +37,10 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
         style={{ width: '100%' }}
       >
         <Radio.Button value="timer" style={{ width: '33%', textAlign: 'center' }}>
-          Timer
+          计时器
         </Radio.Button>
         <Radio.Button value="clock" style={{ width: '33%', textAlign: 'center' }}>
-          Clock
+          时钟
         </Radio.Button>
         <Radio.Button value="both" style={{ width: '33%', textAlign: 'center' }}>
           全部
@@ -71,9 +71,9 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
         style={{ width: '100%' }}
         size="small"
         options={[
-          { label: 'Monospace', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
-          { label: 'Modern Sans', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },
-          { label: 'Classic Serif', value: "'Georgia', 'Times New Roman', serif" },
+          { label: '等宽字体', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
+          { label: '现代无衬线', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },
+          { label: '经典衬线', value: "'Georgia', 'Times New Roman', serif" },
         ]}
       />
     </div>

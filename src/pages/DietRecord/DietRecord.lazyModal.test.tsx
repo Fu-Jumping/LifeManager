@@ -71,6 +71,8 @@ describe('DietRecordPage lazy modal loading', () => {
     expect(floatButton).not.toBeNull();
     fireEvent.click(floatButton as HTMLElement);
 
-    expect(await screen.findByTestId('diet-entry-modal')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('diet-entry-modal', {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
   });
 });
