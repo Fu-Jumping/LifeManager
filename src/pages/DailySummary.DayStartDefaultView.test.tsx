@@ -68,9 +68,10 @@ describe('DailySummary dayStartHour 默认视图', () => {
       </AntdApp>,
     );
 
-    const yesterdayLabel = await screen.findByText('昨日', {}, { timeout: 10000 });
-    const yesterdayItem = yesterdayLabel.closest('.ant-segmented-item');
-    expect(yesterdayItem).toHaveClass('ant-segmented-item-selected');
+    const yesterdayButton = await screen.findByTestId('daily-summary-view-yesterday');
+    expect(yesterdayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
 
     expect(updateDB).not.toHaveBeenCalled();
   });

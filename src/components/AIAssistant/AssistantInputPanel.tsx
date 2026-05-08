@@ -14,8 +14,14 @@ interface AssistantInputPanelProps {
   submitDisabled?: boolean;
   loading?: boolean;
   helperText?: string | null;
+  canRestoreLastDraft?: boolean;
+  lastDraftSavedAt?: string | null;
+  clearDisabled?: boolean;
+  restoreDisabled?: boolean;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  onClear?: () => void;
+  onRestoreLastDraft?: () => void;
 }
 
 const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
@@ -28,8 +34,14 @@ const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
   submitDisabled,
   loading,
   helperText,
+  canRestoreLastDraft = false,
+  lastDraftSavedAt,
+  clearDisabled,
+  restoreDisabled,
   onChange,
   onSubmit,
+  onClear,
+  onRestoreLastDraft,
 }) => (
   <Card title={title} variant="borderless">
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -48,16 +60,36 @@ const AssistantInputPanel: React.FC<AssistantInputPanelProps> = ({
           {helperText}
         </Text>
       ) : null}
-      <div>
+      {canRestoreLastDraft && lastDraftSavedAt ? (
+        <Text type="secondary">
+          上次草稿保存于 {lastDraftSavedAt}
+        </Text>
+      ) : null}
+      <Space wrap>
         <Button
           type="primary"
           loading={loading}
+          aria-label={submitLabel}
           disabled={submitDisabled || !value.trim()}
           onClick={onSubmit}
         >
           {submitLabel}
         </Button>
-      </div>
+        <Button
+          aria-label="恢复上次草稿"
+          disabled={!canRestoreLastDraft || restoreDisabled}
+          onClick={onRestoreLastDraft}
+        >
+          恢复上次草稿
+        </Button>
+        <Button
+          aria-label="删除"
+          disabled={clearDisabled}
+          onClick={onClear}
+        >
+          删除
+        </Button>
+      </Space>
     </div>
   </Card>
 );

@@ -2,6 +2,7 @@ import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
+import userOptionsModalContentSource from './UserOptionsModalContent.tsx?raw';
 
 const { saveSettingsMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
@@ -122,6 +123,7 @@ describe('UserOptionsModal closeAction setting', () => {
     );
 
     expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /基础设置/ }));
     const closeActionLabel = await screen.findByText('关闭窗口时');
     const formItem = closeActionLabel.closest('.ant-form-item');
     expect(formItem).not.toBeNull();
@@ -143,5 +145,11 @@ describe('UserOptionsModal closeAction setting', () => {
         }),
       );
     });
+  });
+
+  it('declares theme-aware avatar badge colors in basic settings', () => {
+    expect(userOptionsModalContentSource).toContain("background: 'var(--color-bg-container)'");
+    expect(userOptionsModalContentSource).toContain("border: '1px solid var(--color-border-light)'");
+    expect(userOptionsModalContentSource).toContain("color: 'var(--color-text-secondary)'");
   });
 });

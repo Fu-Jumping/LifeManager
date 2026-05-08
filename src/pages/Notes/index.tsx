@@ -1,7 +1,9 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Suspense } from 'react';
+import { useCallback } from 'react';
 import { Button, Dropdown, Form, Input, Modal, Tooltip, message } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
+import { createPortal } from 'react-dom';
 import {
   Copy,
   FilePlus2,
@@ -31,6 +33,7 @@ import {
   normalizeNoteFileName,
 } from './utils/path';
 import './notes.css';
+import PageLoadingState from '../../components/PageLoadingState';
 
 const JournalLibraryWorkspace = React.lazy(() => import('../JournalLibrary/JournalLibraryWorkspace'));
 const MdxEditorWrapper = React.lazy(() => import('./components/Editor/MdxEditorWrapper'));
@@ -70,9 +73,7 @@ const notesEditorLoadingFallback = (
 );
 
 const journalWorkspaceLoadingFallback = (
-  <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
-    <CustomLoading size={48} />
-  </div>
+  <PageLoadingState size={48} />
 );
 
 const stripMarkdownExtension = (name: string): string => {
@@ -161,9 +162,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [sidebarWidth, setSidebarWidth] = useState(() => readStoredSidebarWidth());
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readStoredSidebarCollapsed());
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
+  const [workspacePanelStyle, setWorkspacePanelStyle] = useState<React.CSSProperties | null>(null);
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<InputRef | null>(null);
+  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
   const searchRequestIdRef = useRef(0);
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -184,17 +187,49 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
   }, [isSidebarCollapsed]);
 
-  useEffect(() => {
-    if (!isWorkspacePanelOpen) {
+  const updateWorkspacePanelPosition = useCallback(() => {
+    const anchor = workspaceMenuRef.current;
+    if (!anchor) {
       return;
     }
+
+    const anchorRect = anchor.getBoundingClientRect();
+    const panelWidth = Math.max(220, Math.min(320, window.innerWidth - 48));
+    const panelHeight = workspacePanelRef.current?.offsetHeight ?? 220;
+
+    let left = anchorRect.right - panelWidth;
+    left = Math.min(Math.max(left, 24), window.innerWidth - panelWidth - 24);
+
+    let top = anchorRect.bottom + 10;
+    if (top + panelHeight > window.innerHeight - 24) {
+      top = Math.max(24, anchorRect.top - panelHeight - 10);
+    }
+
+    setWorkspacePanelStyle({
+      position: 'fixed',
+      top,
+      left,
+      right: 'auto',
+      width: panelWidth,
+      maxWidth: 'calc(100vw - 48px)',
+      zIndex: 1200,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isWorkspacePanelOpen) {
+      setWorkspacePanelStyle(null);
+      return;
+    }
+
+    updateWorkspacePanelPosition();
 
     const handlePointerDown = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) {
         return;
       }
 
-      if (workspacePanelRef.current?.contains(event.target)) {
+      if (workspaceMenuRef.current?.contains(event.target) || workspacePanelRef.current?.contains(event.target)) {
         return;
       }
 
@@ -207,14 +242,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       }
     };
 
+    const handleViewportChange = () => {
+      updateWorkspacePanelPosition();
+    };
+
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
 
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
     };
-  }, [isWorkspacePanelOpen]);
+  }, [isWorkspacePanelOpen, updateWorkspacePanelPosition]);
 
   useEffect(() => {
     if (!trimmedSearchQuery) {
@@ -721,7 +764,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     </div>
                   </div>
                   <div className="notes-sidebar-heading-actions">
-                    <div className="notes-workspace-menu" ref={workspacePanelRef}>
+                    <div className="notes-workspace-menu" ref={workspaceMenuRef}>
                       <Button
                         className="notes-sidebar-info-btn"
                         type="text"
@@ -731,28 +774,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                         icon={<MoreHorizontal size={18} strokeWidth={1.7} />}
                         onClick={() => setIsWorkspacePanelOpen((open) => !open)}
                       />
-                      {isWorkspacePanelOpen ? (
-                        <div className="notes-workspace-panel" role="dialog" aria-label="工作区详情">
-                          <div className="notes-workspace-panel-label">完整路径</div>
-                          <Input
-                            value={rootPath || ''}
-                            readOnly
-                            aria-label="工作区完整路径"
-                            className="notes-workspace-panel-path"
-                          />
-                          <div className="notes-workspace-panel-actions">
-                            <Button onClick={() => void handleCopyRootPath()} disabled={!rootPath}>
-                              复制路径
-                            </Button>
-                            <Button onClick={() => void handleOpenRoot()} disabled={!rootPath}>
-                              在资源管理器中打开
-                            </Button>
-                            <Button type="primary" onClick={() => void handleSwitchWorkspace()}>
-                              切换工作区
-                            </Button>
-                          </div>
-                        </div>
-                      ) : null}
                     </div>
                     <Button
                       className="notes-sidebar-toggle"
@@ -886,6 +907,38 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           )}
         </div>
       </div>
+
+      {isWorkspacePanelOpen && workspacePanelStyle
+        ? createPortal(
+            <div
+              ref={workspacePanelRef}
+              className="notes-workspace-panel"
+              role="dialog"
+              aria-label="工作区详情"
+              style={workspacePanelStyle}
+            >
+              <div className="notes-workspace-panel-label">完整路径</div>
+              <Input
+                value={rootPath || ''}
+                readOnly
+                aria-label="工作区完整路径"
+                className="notes-workspace-panel-path"
+              />
+              <div className="notes-workspace-panel-actions">
+                <Button onClick={() => void handleCopyRootPath()} disabled={!rootPath}>
+                  复制路径
+                </Button>
+                <Button onClick={() => void handleOpenRoot()} disabled={!rootPath}>
+                  在资源管理器中打开
+                </Button>
+                <Button type="primary" onClick={() => void handleSwitchWorkspace()}>
+                  切换工作区
+                </Button>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       <Modal
         title="重命名"

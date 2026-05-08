@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 
@@ -61,6 +61,10 @@ describe('TaskManager gantt grid regression', () => {
     });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('sizes the gantt content layer to cover all date columns and task rows', async () => {
     render(<TaskManager />);
 
@@ -114,5 +118,108 @@ describe('TaskManager gantt grid regression', () => {
 
     expect(await screen.findByTestId('task-gantt-row-label-recurring-task')).toBeInTheDocument();
     expect(screen.getAllByTestId('task-gantt-segment-recurring-task').length).toBeGreaterThan(3);
+  });
+
+  it('uses Chinese gantt controls and headers in the active gantt view', async () => {
+    render(<TaskManager />);
+
+    await screen.findByText('Grid Task 1');
+
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+    await screen.findByTestId('task-gantt-content');
+
+    expect(await screen.findByText('前30天')).toBeInTheDocument();
+    expect(screen.getByText('后30天')).toBeInTheDocument();
+    expect(screen.getByText('任务')).toBeInTheDocument();
+    expect(screen.queryByText('Prev 30d')).not.toBeInTheDocument();
+    expect(screen.queryByText('Today')).not.toBeInTheDocument();
+    expect(screen.queryByText('Next 30d')).not.toBeInTheDocument();
+    expect(screen.queryByText('Task')).not.toBeInTheDocument();
+  });
+
+  it('shows transient scrollbar state on the default task list container', async () => {
+    render(<TaskManager />);
+
+    const scrollContainer = await screen.findByTestId('task-manager-scroll-container');
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.scroll(scrollContainer, { target: { scrollTop: 96 } });
+      expect(scrollContainer).toHaveClass('is-scrolling');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(scrollContainer).not.toHaveClass('is-scrolling');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders Chinese recurring and empty-state labels in the active gantt implementation', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'recurring-task',
+          title: 'Daily recurring',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring',
+          startDate: dayjs().format('YYYY-MM-DD'),
+          recurringRule: {
+            frequency: 'daily',
+            interval: 1,
+          },
+          createdAt: dayjs().toISOString(),
+          updatedAt: dayjs().toISOString(),
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      journals: {},
+    });
+
+    render(<TaskManager />);
+
+    await screen.findByText('Daily recurring');
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+
+    expect(await screen.findByText('重复')).toBeInTheDocument();
+    expect(screen.queryByText('Recurring')).not.toBeInTheDocument();
+  });
+
+  it('uses Chinese empty state when gantt has no dated tasks', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'undated-task',
+          title: 'Undated task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: dayjs().toISOString(),
+          updatedAt: dayjs().toISOString(),
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      journals: {},
+    });
+
+    render(<TaskManager />);
+
+    await screen.findByText('Undated task');
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+
+    expect(await screen.findByText('暂无带日期的任务')).toBeInTheDocument();
+    expect(screen.queryByText('No dated tasks')).not.toBeInTheDocument();
   });
 });

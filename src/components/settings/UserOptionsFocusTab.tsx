@@ -15,7 +15,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
 }) => {
   return (
     <Form form={form} layout="vertical">
-      <Title level={4} style={sectionTitleStyle}>专注与声音</Title>
+      <Title level={4} style={sectionTitleStyle}>专注设置</Title>
       <Form.Item name="defaultFocusDuration" label="默认专注时长（分钟）">
         <Radio.Group buttonStyle="solid">
           <Radio.Button value={25}>25</Radio.Button>
@@ -35,9 +35,6 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
         <Slider min={0} max={100} />
       </Form.Item>
       <Form.Item name="focusSfxEnabled" label="专注计时提示音" valuePropName="checked">
-        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-      </Form.Item>
-      <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
         <Switch checkedChildren="开启" unCheckedChildren="关闭" />
       </Form.Item>
     </Form>

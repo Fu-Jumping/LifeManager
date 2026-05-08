@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import indexCssSnapshot from './index.css.snapshot.txt?raw';
 
 const mockAppDependencies = (options?: { suspendDailySummary?: boolean }) => {
   if (options?.suspendDailySummary) {
@@ -105,5 +106,21 @@ describe('App page loading fallback', () => {
     render(<App />);
 
     expect(await screen.findByTestId('custom-loading')).toBeInTheDocument();
+    expect(screen.getByTestId('page-loading-state')).toHaveStyle({
+      display: 'grid',
+      placeItems: 'center',
+    });
+  });
+
+  it('defines unified passive bubble and transient scrollbar global styles', () => {
+    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-bg:\s*#000/i);
+    expect(indexCssSnapshot).toMatch(/\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{/);
+    expect(indexCssSnapshot).toMatch(/border:\s*none\s*!important\s*;/);
+    expect(indexCssSnapshot).toMatch(/\.transient-scrollbars\s*\{/);
+    expect(indexCssSnapshot).toMatch(/scrollbar-color:\s*transparent transparent\s*;/);
+    expect(indexCssSnapshot).toMatch(/::-webkit-scrollbar-track-piece/);
+    expect(indexCssSnapshot).toMatch(/::-webkit-scrollbar-button:single-button/);
+    expect(indexCssSnapshot).toMatch(/background-clip:\s*content-box\s*;/);
+    expect(indexCssSnapshot).toMatch(/\.transient-scrollbars\.is-scrolling/);
   });
 });

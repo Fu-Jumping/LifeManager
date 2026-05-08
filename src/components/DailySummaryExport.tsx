@@ -543,7 +543,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           {visibleSections.tasks && <div style={cardStyle}>
              <div style={sectionHeaderStyle}>
               <CheckCircleOutlined style={{ color: 'var(--color-primary)' }} />
-              完成任务
+              待办清单
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {regularTasks.filter(t => t.status === 'completed').length > 0 ? (
@@ -560,7 +560,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                   </div>
                 ))
               ) : (
-                <Text type="secondary" style={{ fontSize: '13px' }}>今日无完成任务</Text>
+                <Text type="secondary" style={{ fontSize: '13px' }}>暂无待办清单</Text>
               )}
             </div>
           </div>}
@@ -569,7 +569,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           {visibleSections.tomorrowTasks && <div style={cardStyle}>
             <div style={sectionHeaderStyle}>
               <CalendarOutlined style={{ color: 'var(--color-primary)' }} />
-              明天任务
+              明日计划
             </div>
             <div style={{ 
               backgroundColor: 'var(--color-bg-container)',
@@ -584,7 +584,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                   </div>
                 ))
               ) : (
-                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无明天任务</Text>
+                 <Text type="secondary" style={{ fontSize: '13px', textAlign: 'center', display: 'block' }}>暂无明日计划</Text>
               )}
             </div>
           </div>}

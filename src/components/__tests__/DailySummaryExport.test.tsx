@@ -159,7 +159,7 @@ describe('DailySummaryExport', () => {
     expect(screen.queryByText('时段分布')).not.toBeInTheDocument();
     expect(screen.queryByText('专注记录')).not.toBeInTheDocument();
     expect(screen.queryByText('今日记录')).not.toBeInTheDocument();
-    expect(screen.queryByText('明天任务')).not.toBeInTheDocument();
+    expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
     expect(screen.getByText('每日总结')).toBeInTheDocument();
   });
 
@@ -203,6 +203,6 @@ describe('DailySummaryExport', () => {
     );
 
     expect(screen.getAllByTestId('daily-summary-export-column')).toHaveLength(1);
-    expect(screen.getByText('完成任务')).toBeInTheDocument();
+    expect(screen.getByText('待办清单')).toBeInTheDocument();
   });
 });

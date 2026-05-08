@@ -205,21 +205,21 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       </div>
 
       <Space orientation="vertical" style={{ width: '100%' }} size={16}>
-        <div style={{ display: 'flex', gap: 24 }}>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
           <Space>
-            <ClockCircleOutlined style={{ color: '#999' }} />
+            <ClockCircleOutlined style={{ color: 'var(--color-text-tertiary)' }} />
             <Text>
               {schedule.startTime} - {schedule.endTime}
             </Text>
           </Space>
           <Space>
-            <EnvironmentOutlined style={{ color: '#999' }} />
+            <EnvironmentOutlined style={{ color: 'var(--color-text-tertiary)' }} />
             <Text>{schedule.location || course.defaultLocation || '未设置地点'}</Text>
           </Space>
         </div>
         {course.teacher ? (
           <Space>
-            <UserOutlined style={{ color: '#999' }} />
+            <UserOutlined style={{ color: 'var(--color-text-tertiary)' }} />
             <Text>{course.teacher}</Text>
           </Space>
         ) : null}
@@ -278,12 +278,13 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
           ) : (
             <div
               style={{
-                background: '#f9fafb',
+                background: 'var(--color-bg-subtle)',
                 padding: 12,
                 borderRadius: 8,
                 minHeight: 40,
-                color: currentNote ? 'inherit' : '#9ca3af',
+                color: currentNote ? 'var(--color-text-main)' : 'var(--color-text-tertiary)',
                 fontStyle: currentNote ? 'normal' : 'italic',
+                border: '1px solid var(--color-border-light)',
               }}
             >
               {currentNote?.note || '暂无课程备注'}
@@ -317,7 +318,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                     display: 'flex',
                     alignItems: 'center',
                     padding: '8px 0',
-                    borderBottom: '1px solid #f0f0f0',
+                    borderBottom: '1px solid var(--color-border-light)',
                   }}
                 >
                   <Checkbox
@@ -327,7 +328,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                   />
                   <div style={{ marginLeft: 8, flex: 1 }}>
                     <Text delete={task.status === 'completed'}>{task.title}</Text>
-                    <div style={{ fontSize: 12, color: '#999' }}>
+                    <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
                       {task.startTime} - {task.endTime}
                     </div>
                   </div>

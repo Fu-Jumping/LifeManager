@@ -51,7 +51,7 @@ describe('DietRecordPage lazy modal loading', () => {
     expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
   });
 
-  it('imports DietEntryModal when opening the quick-add button', async () => {
+  it('imports DietEntryModal when opening the header add button', async () => {
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
     }));
@@ -65,11 +65,9 @@ describe('DietRecordPage lazy modal loading', () => {
 
     const { default: DietRecordPage } = await import('./index');
 
-    const { container } = render(<DietRecordPage />);
+    render(<DietRecordPage />);
 
-    const floatButton = container.querySelector('.ant-float-btn');
-    expect(floatButton).not.toBeNull();
-    fireEvent.click(floatButton as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: /添加饮食记录/ }));
 
     expect(
       await screen.findByTestId('diet-entry-modal', {}, { timeout: 10000 }),

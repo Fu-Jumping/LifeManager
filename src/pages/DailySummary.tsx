@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Input, Modal, Popover, Progress, Row, Segmented, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Calendar, Card, Checkbox, Col, Divider, Empty, Input, Modal, Popover, Progress, Row, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
@@ -10,7 +10,7 @@ import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
-import CustomLoading from '../components/CustomLoading';
+import PageLoadingState from '../components/PageLoadingState';
 import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
@@ -23,6 +23,7 @@ import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
+import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { captureElementToPngDataUrl } from '../utils/exportCapture';
@@ -170,7 +171,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate));
   const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
   const [isPastPickerOpen, setIsPastPickerOpen] = useState(false);
-  const [currentDate, setCurrentDate] = useState(() => initialRestoreDate ?? dayjs().format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
@@ -182,6 +182,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const isProcessingRef = useRef(false);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
+  const pageScrollbar = useTransientScrollbar();
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -205,6 +206,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return saved === 'true';
   });
 
+  const currentDate = useMemo(() => {
+    const now = dayjs();
+    if (viewMode === 'today') {
+      return now.format('YYYY-MM-DD');
+    }
+
+    if (viewMode === 'yesterday') {
+      return now.subtract(1, 'day').format('YYYY-MM-DD');
+    }
+
+    return pastDate;
+  }, [pastDate, viewMode]);
+
   useEffect(() => {
       // Load template on mount
       const savedTemplate = localStorage.getItem('dailyJournalTemplate') || '';
@@ -222,7 +236,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       defaultViewModeInitializedRef.current = true;
       setViewMode(resolveDailySummaryViewMode(restoreDate));
       setPastDate(restoreDate);
-      setCurrentDate(restoreDate);
     }
 
     onRestoreStateApplied?.();
@@ -297,61 +310,31 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [applyHabitRecords, currentDate]);
 
   const fetchData = React.useCallback(async () => {
+    const shouldShowPageLoading = !dataRef.current;
     try {
-      setLoading(true);
+      if (shouldShowPageLoading) {
+        setLoading(true);
+      }
       const dbData = normalizeDailySummarySnapshot(await getDB());
 
       const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
-      const now = dayjs();
-
-      let effectiveViewMode: ViewMode = viewMode;
       if (!defaultViewModeInitializedRef.current) {
-        effectiveViewMode = now.hour() < dayStartHour ? 'yesterday' : 'today';
         defaultViewModeInitializedRef.current = true;
-        if (effectiveViewMode !== viewMode) setViewMode(effectiveViewMode);
+        setViewMode(dayjs().hour() < dayStartHour ? 'yesterday' : 'today');
       }
 
-      const todayStr = now.format('YYYY-MM-DD');
-      const yesterdayStr = now.subtract(1, 'day').format('YYYY-MM-DD');
-      const targetDate =
-        effectiveViewMode === 'today'
-          ? todayStr
-          : effectiveViewMode === 'yesterday'
-            ? yesterdayStr
-            : pastDate;
-
-      if (targetDate !== currentDate) {
-        setCurrentDate(targetDate);
-      }
-
-      const updatedData = { ...dbData };
-
-      // 1. Initialize today's journal if not exists (using logicalDate)
-      // Only initialize if viewMode is TODAY. We shouldn't auto-create yesterday's journal if viewing yesterday?
-      // Or maybe we should if it's missing? 
-      // Requirement: "If user forgot to export yesterday... switch to yesterday... display yesterday data".
-      // So we just fetch/display. Initialization usually happens on "Today".
-      
-      if (effectiveViewMode === 'today' && !updatedData.journals[targetDate]) {
-        const template = localStorage.getItem('dailyJournalTemplate') || '';
-        const newJournal: DailyJournal = {
-          date: targetDate,
-          lifeLog: template,
-          updatedAt: new Date().toISOString(),
-        };
-        const persistResult = await persistJournalEntry(newJournal);
-        updatedData.journals = persistResult.journals || { ...updatedData.journals, [targetDate]: newJournal };
-      }
-
-      setData(updatedData);
+      dataRef.current = dbData;
+      setData(dbData);
 
     } catch (error) {
       console.error('Failed to fetch data:', error);
       message.error('数据加载失败');
     } finally {
-      setLoading(false);
+      if (shouldShowPageLoading) {
+        setLoading(false);
+      }
     }
-  }, [currentDate, pastDate, persistJournalEntry, viewMode]);
+  }, [message]);
 
   useEffect(() => {
     fetchData();
@@ -420,6 +403,43 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  useEffect(() => {
+    if (!data || viewMode !== 'today' || data.journals[currentDate]) {
+      return;
+    }
+
+    const template = localStorage.getItem('dailyJournalTemplate') || '';
+    const newJournal: DailyJournal = {
+      date: currentDate,
+      lifeLog: template,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextJournals = {
+      ...data.journals,
+      [currentDate]: newJournal,
+    };
+
+    setData((prev) => (
+      prev
+        ? {
+            ...prev,
+            journals: nextJournals,
+          }
+        : prev
+    ));
+    if (dataRef.current) {
+      dataRef.current = {
+        ...dataRef.current,
+        journals: nextJournals,
+      };
+    }
+
+    void persistJournalEntry(newJournal).catch((error) => {
+      console.error('Failed to initialize today journal', error);
+    });
+  }, [currentDate, data, persistJournalEntry, viewMode]);
 
   // Sync viewingTask with data.tasks
   useEffect(() => {
@@ -829,11 +849,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   );
 
   if (loading || !data) {
-    return (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <CustomLoading size={48} />
-        </div>
-    );
+      return <PageLoadingState size={48} />;
   }
 
   const sectionVisibility = {
@@ -982,6 +998,28 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     whiteSpace: 'normal',
   } satisfies React.CSSProperties;
 
+  const dateControlIndex = viewMode === 'today' ? 0 : viewMode === 'yesterday' ? 1 : 2;
+  const dateControlButtonStyle = (selected: boolean): React.CSSProperties => ({
+    appearance: 'none',
+    position: 'relative',
+    zIndex: 1,
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    padding: '0 14px',
+    border: 'none',
+    borderRadius: 999,
+    background: 'transparent',
+    color: selected ? 'var(--color-primary)' : 'rgba(255,255,255,0.84)',
+    fontWeight: selected ? 600 : 500,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: 14,
+    cursor: 'pointer',
+    transition: 'color 180ms ease',
+  });
+
   const getGreeting = () => {
     const settings = data?.settings;
     const { greeting, icon } = getGreetingMessage(settings?.general.username, settings, {
@@ -1009,7 +1047,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   // So we keep `dayjs().format(...)` for the header.
 
   return (
-    <div ref={pageRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+    <div
+      ref={pageRef}
+      data-testid="daily-summary-scroll-container"
+      className={pageScrollbar.scrollbarClassName}
+      onScroll={pageScrollbar.handleScroll}
+      style={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        padding: '8px 10px 20px',
+        boxSizing: 'border-box',
+      }}
+    >
       <Card
         style={{ 
           marginBottom: 24, 
@@ -1056,112 +1109,95 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     border: '1px solid rgba(255,255,255,0.2)',
                     display: 'flex',
                     alignItems: 'center',
-                    backdropFilter: 'blur(10px)'
+                    gap: 0,
+                    backdropFilter: 'blur(10px)',
+                    position: 'relative',
+                    minWidth: 0,
                         }}
                     >
-                    <Segmented
-                        value={viewMode === 'past' ? null : viewMode}
-                        onChange={(val) => {
-                          setIsPastPickerOpen(false);
-                          setViewMode(val as 'today' | 'yesterday');
-                        }}
-                        options={[
-                            { 
-                                label: (
-                                    <div style={{ padding: '0 12px', fontWeight: viewMode === 'today' ? 600 : 400 }}>今日</div>
-                                ), 
-                                value: 'today' 
-                            },
-                            { 
-                                label: (
-                                    <div style={{ padding: '0 12px', fontWeight: viewMode === 'yesterday' ? 600 : 400 }}>昨日</div>
-                                ), 
-                                value: 'yesterday' 
-                            }
-                        ]}
-                        style={{ 
-                            background: 'transparent', 
-                            color: 'white', 
-                            border: 'none',
-                        }}
-                        className="custom-segmented-capsule"
-                    />
-                    <Popover
-                      open={isPastPickerOpen}
-                      onOpenChange={(open) => setIsPastPickerOpen(open)}
-                      trigger="click"
-                      placement="bottomRight"
-                      styles={{
-                        container: {
-                          background: 'var(--color-bg-module)',
-                          border: '1px solid var(--color-border-light)',
-                          borderRadius: 12,
-                          boxShadow: '0 10px 25px -5px var(--color-shadow)',
-                        },
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        top: 4,
+                        left: 4,
+                        width: 'calc((100% - 8px) / 3)',
+                        height: 'calc(100% - 8px)',
+                        borderRadius: 999,
+                        background: '#ffffff',
+                        boxShadow: '0 8px 20px -12px rgba(0,0,0,0.45)',
+                        transform: `translateX(${dateControlIndex * 100}%)`,
+                        transition: 'transform 220ms ease',
                       }}
-                      content={
-                        <div style={{ width: 320 }}>
-                          <Calendar
-                            fullscreen={false}
-                            value={dayjs(pastDate)}
-                            onSelect={(d) => {
-                              const selected = d;
-                              const today = dayjs();
-                              const yesterday = dayjs().subtract(1, 'day');
-                              
-                              if (selected.isSame(today, 'day')) {
-                                  setViewMode('today');
-                              } else if (selected.isSame(yesterday, 'day')) {
-                                  setViewMode('yesterday');
-                              } else {
-                                  setPastDate(selected.format('YYYY-MM-DD'));
-                                  setViewMode('past');
-                              }
-                              setIsPastPickerOpen(false);
-                            }}
-                          />
-                        </div>
-                      }
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'today'}
+                      data-testid="daily-summary-view-today"
+                      onClick={() => {
+                        setIsPastPickerOpen(false);
+                        setViewMode('today');
+                      }}
+                      style={dateControlButtonStyle(viewMode === 'today')}
                     >
-                      <Button
-                        type="text"
-                        size="small"
-                        onClick={() => {
-                          setViewMode('past');
-                          setIsPastPickerOpen(true);
-                        }}
-                        style={{
-                          height: 32,
-                          padding: '0 12px',
-                          borderRadius: 999,
-                          marginLeft: 4,
-                          color: viewMode === 'past' ? 'var(--color-primary)' : 'rgba(255,255,255,0.8)',
-                          background: viewMode === 'past' ? 'white' : 'transparent',
-                          fontWeight: viewMode === 'past' ? 600 : 400,
-                        }}
+                      今日
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={viewMode === 'yesterday'}
+                      data-testid="daily-summary-view-yesterday"
+                      onClick={() => {
+                        setIsPastPickerOpen(false);
+                        setViewMode('yesterday');
+                      }}
+                      style={dateControlButtonStyle(viewMode === 'yesterday')}
+                    >
+                      昨日
+                    </button>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <Popover
+                        open={isPastPickerOpen}
+                        onOpenChange={(open) => setIsPastPickerOpen(open)}
+                        trigger="click"
+                        placement="bottomRight"
+                        content={
+                          <div style={{ width: 320 }}>
+                            <Calendar
+                              fullscreen={false}
+                              value={dayjs(pastDate)}
+                              onSelect={(d) => {
+                                const selected = d;
+                                const today = dayjs();
+                                const yesterday = dayjs().subtract(1, 'day');
+                                
+                                if (selected.isSame(today, 'day')) {
+                                    setViewMode('today');
+                                } else if (selected.isSame(yesterday, 'day')) {
+                                    setViewMode('yesterday');
+                                } else {
+                                    setPastDate(selected.format('YYYY-MM-DD'));
+                                    setViewMode('past');
+                                }
+                                setIsPastPickerOpen(false);
+                              }}
+                            />
+                          </div>
+                        }
                       >
-                        自选
-                      </Button>
-                    </Popover>
-                    <style>
-                    {`
-                        .custom-segmented-capsule .ant-segmented-item-selected {
-                            background: white !important;
-                            color: var(--color-primary) !important;
-                            border-radius: 999px !important;
-                            box-shadow: 0 2px 8px rgba(0,0,0,0.15) !important;
-                        }
-                        .custom-segmented-capsule .ant-segmented-item {
-                            color: rgba(255,255,255,0.8);
-                            transition: all 0.3s;
-                        }
-                        .custom-segmented-capsule .ant-segmented-item:hover {
-                            color: white;
-                            background: rgba(255,255,255,0.1);
-                            border-radius: 999px;
-                        }
-                    `}
-                    </style>
+                        <button
+                          type="button"
+                          aria-pressed={viewMode === 'past'}
+                          data-testid="daily-summary-view-past"
+                          onClick={() => {
+                            setViewMode('past');
+                            setIsPastPickerOpen(true);
+                          }}
+                          style={{ ...dateControlButtonStyle(viewMode === 'past'), width: '100%' }}
+                        >
+                          自选
+                        </button>
+                      </Popover>
+                    </div>
                     </div>
                     <Button
                         data-testid="daily-summary-topbar-ai-button"
@@ -1428,21 +1464,34 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         {(sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits) && (
         <Col {...sharedColumnProps} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <Card 
-            title={<Space><CheckCircleOutlined style={{ color: 'var(--color-primary)' }} /> 今日目标</Space>} 
-            extra={
-                <Tooltip title="添加任务">
-                    <Button 
-                        type="text" 
-                        icon={<PlusCircleOutlined />} 
-                        onClick={() => {
-                            setEditingTask(null);
-                            setIsTaskEditModalVisible(true);
-                        }}
+            title={
+              <div style={responsiveCardHeaderRowStyle}>
+                <div style={responsiveCardHeaderTitleStyle}>
+                  <Space size={8} style={{ minWidth: 0 }}>
+                    <CheckCircleOutlined style={{ color: 'var(--color-primary)' }} />
+                    <span style={{ minWidth: 0 }}>今日目标</span>
+                  </Space>
+                </div>
+                <div style={responsiveCardHeaderActionsStyle}>
+                  <Tooltip title="添加任务">
+                    <Button
+                      type="text"
+                      icon={<PlusCircleOutlined />}
+                      onClick={() => {
+                        setEditingTask(null);
+                        setIsTaskEditModalVisible(true);
+                      }}
                     />
-                </Tooltip>
+                  </Tooltip>
+                </div>
+              </div>
             }
             style={cardStyle}
-            styles={{ header: headerStyle, body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' } }}
+            styles={{
+              header: headerStyle,
+              title: responsiveCardTitleWrapperStyle,
+              body: { padding: 24, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' },
+            }}
           >
              <div style={{ flex: 1, overflowY: 'auto', paddingRight: 4 }}>
                 {sectionVisibility.tasks && <div>

@@ -8,7 +8,7 @@ import TimeGrid from './TimeGrid';
 import AllDayRow from './AllDayRow';
 import CourseBlock from './CourseBlock';
 import TaskBlock from './TaskBlock';
-import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR } from '../../utils';
+import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR, TIME_COLUMN_WIDTH } from '../../utils';
 import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 
@@ -356,9 +356,17 @@ const WeekView: React.FC<WeekViewProps> = ({
         <DragDropContext onDragEnd={onDragEnd}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
                  {/* Header Row (Days) */}
-                 <div style={{ display: 'flex', paddingLeft: 60, borderBottom: '1px solid var(--color-border-light)', background: 'var(--color-bg-container)' }}>
+                 <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border-light)', background: 'var(--color-bg-container)' }}>
+                     <div
+                        style={{
+                          width: TIME_COLUMN_WIDTH,
+                          flexShrink: 0,
+                          borderRight: '1px solid var(--color-border-light)',
+                          background: 'var(--color-bg-subtle)',
+                        }}
+                     />
                      {weekDays.map((d, i) => (
-                         <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: '1px solid transparent' }}>
+                         <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--color-border-light)', boxSizing: 'border-box' }}>
                              <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{d.format('ddd')}</div>
                              <div style={{ 
                                  fontSize: 18, 

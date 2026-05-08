@@ -45,6 +45,9 @@ const PRESET_COLORS = [
   '#d4380d',
 ];
 
+const DEFAULT_COURSE_START_WEEK = 1;
+const DEFAULT_COURSE_END_WEEK = 16;
+
 const CourseEditModal: React.FC<CourseEditModalProps> = ({
   visible,
   onCancel,
@@ -54,6 +57,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
+  const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
 
   useEffect(() => {
     let alive = true;
@@ -62,6 +66,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       if (!visible) {
         return;
       }
+
+      const currentSemester = await getCurrentSemester();
+      if (!alive) {
+        return;
+      }
+
+      setCurrentSemesterTotalWeeks(currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK);
 
       if (course) {
         setCurrentSemesterId(course.semesterId);
@@ -94,11 +105,6 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }
 
       form.resetFields();
-      const currentSemester = await getCurrentSemester();
-      if (!alive) {
-        return;
-      }
-
       setCurrentSemesterId(currentSemester?.id || 'default');
       form.setFieldsValue({
         color: '#10B981',
@@ -106,8 +112,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           {
             dayOfWeek: 1,
             weekType: 'all',
-            startWeek: 1,
-            endWeek: currentSemester?.totalWeeks || 20,
+            startWeek: DEFAULT_COURSE_START_WEEK,
+            endWeek: currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK,
           },
         ],
       });
@@ -276,7 +282,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                       position: 'relative',
                     }}
                   >
-                    <Space style={{ display: 'flex', marginBottom: 8 }} align="start">
+                    <Space wrap style={{ display: 'flex', marginBottom: 8 }} align="start">
                       <Form.Item
                         {...restField}
                         name={[name, 'dayOfWeek']}
@@ -299,7 +305,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                       >
                         <TimePicker.RangePicker format="HH:mm" />
                       </Form.Item>
-                      <div style={{ width: 240 }}>
+                      <div style={{ width: 240, maxWidth: '100%' }}>
                         <Space.Compact style={{ width: '100%' }}>
                           <Form.Item name={[name, 'locationBuilding']} noStyle>
                             <Input style={{ width: '50%' }} placeholder="教学楼" />
@@ -312,23 +318,23 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                     </Space>
 
                     <Space align="center" style={{ marginTop: 8 }}>
-                      <span style={{ fontSize: 12, color: '#666' }}>周次</span>
+                      <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>周次</span>
                       <Form.Item
                         {...restField}
                         name={[name, 'startWeek']}
-                        initialValue={1}
+                        initialValue={DEFAULT_COURSE_START_WEEK}
                         style={{ marginBottom: 0 }}
                       >
-                        <InputNumber min={1} max={30} size="small" style={{ width: 60 }} />
+                        <InputNumber min={1} max={Math.max(currentSemesterTotalWeeks, DEFAULT_COURSE_END_WEEK)} size="small" style={{ width: 60 }} />
                       </Form.Item>
                       <span>-</span>
                       <Form.Item
                         {...restField}
                         name={[name, 'endWeek']}
-                        initialValue={20}
+                        initialValue={currentSemesterTotalWeeks}
                         style={{ marginBottom: 0 }}
                       >
-                        <InputNumber min={1} max={30} size="small" style={{ width: 60 }} />
+                        <InputNumber min={1} max={Math.max(currentSemesterTotalWeeks, DEFAULT_COURSE_END_WEEK)} size="small" style={{ width: 60 }} />
                       </Form.Item>
                       <Form.Item
                         {...restField}
@@ -355,7 +361,17 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                     ) : null}
                   </div>
                 ))}
-                <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
+                <Button
+                  type="dashed"
+                   onClick={() => add({
+                     dayOfWeek: 1,
+                     weekType: 'all',
+                     startWeek: DEFAULT_COURSE_START_WEEK,
+                     endWeek: currentSemesterTotalWeeks,
+                   })}
+                  block
+                  icon={<PlusOutlined />}
+                >
                   新增上课时间
                 </Button>
               </div>

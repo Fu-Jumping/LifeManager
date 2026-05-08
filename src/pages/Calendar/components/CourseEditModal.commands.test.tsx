@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CourseEditModal from './CourseEditModal';
@@ -160,5 +160,39 @@ describe('CourseEditModal command wiring', () => {
       expect(softDeleteCourseMock).toHaveBeenCalledWith('course-1');
     });
     expect(updateDB).not.toHaveBeenCalled();
+  });
+
+  it('uses the current semester total weeks for new course schedules and appended time slots', async () => {
+    render(
+      <CourseEditModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const weekInputs = await screen.findAllByRole('spinbutton');
+    expect(weekInputs[0]).toHaveValue('1');
+    expect(weekInputs[1]).toHaveValue('20');
+
+    fireEvent.click(screen.getByRole('button', { name: /新增上课时间/ }));
+
+    const appendedWeekInputs = await screen.findAllByRole('spinbutton');
+    expect(appendedWeekInputs[2]).toHaveValue('1');
+    expect(appendedWeekInputs[3]).toHaveValue('20');
+  });
+
+  it('renders week labels with theme-aware text color', async () => {
+    render(
+      <CourseEditModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    const weekLabel = await screen.findByText('周次');
+
+    expect(weekLabel.getAttribute('style')).toContain('var(--color-text-secondary)');
   });
 });

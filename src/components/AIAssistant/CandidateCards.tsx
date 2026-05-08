@@ -38,6 +38,7 @@ import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
 import { FEELING_LABELS, TAG_LABELS } from '../../constants/diet';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from '../Sleep/constants';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
+import { formatAIAssistantTaskPlanDateLabel } from '../../shared/ai/taskDateResolution';
 import {
   rankFocusHabitTargets,
   rankFocusTaskTargets,
@@ -60,6 +61,7 @@ interface CandidateCardsProps {
   habitRecordIds?: string[];
   habitIds?: string[];
   waterIntakeIds?: string[];
+  activeDate?: string;
   busy?: boolean;
   parsing?: boolean;
   wellnessWriteEnabled?: boolean;
@@ -69,6 +71,7 @@ interface CandidateCardsProps {
   followUpSubmitDisabled?: boolean;
   onFollowUpChange?: (value: string) => void;
   onFollowUpSubmit?: () => void;
+  onRetryParse?: () => void;
   onClarificationSelectionChange?: (questionId: string, selectedOptionIds: string[]) => void;
   onConfirmTask?: (index: number) => void;
   onTaskChange?: (index: number, patch: Partial<AIAssistantTaskCandidate>) => void;
@@ -658,6 +661,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   habitRecordIds = [],
   habitIds = [],
   waterIntakeIds = [],
+  activeDate,
   busy = false,
   parsing = false,
   wellnessWriteEnabled = true,
@@ -667,6 +671,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   followUpSubmitDisabled,
   onFollowUpChange,
   onFollowUpSubmit,
+  onRetryParse,
   onClarificationSelectionChange,
   onConfirmTask,
   onTaskChange,
@@ -884,6 +889,11 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
           showIcon
           title={result.message}
           description={result.error.message}
+          action={onRetryParse ? (
+            <Button aria-label="重试" onClick={onRetryParse} disabled={busy} loading={parsing}>
+              重试
+            </Button>
+          ) : null}
         />
       ) : null}
 
@@ -1109,7 +1119,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {task.status ? <Tag>{TASK_STATUSES[task.status].label}</Tag> : null}
                           {task.isDailyPlan ? <Tag color="gold">明日计划</Tag> : null}
                           {task.estimatedMinutes ? <Tag>{task.estimatedMinutes} 分钟</Tag> : null}
-                          {task.planDate ? <Tag>{task.planDate}</Tag> : null}
+                          {formatAIAssistantTaskPlanDateLabel(task, activeDate) ? (
+                            <Tag>{formatAIAssistantTaskPlanDateLabel(task, activeDate)}</Tag>
+                          ) : null}
                           {task.startTime ? <Tag>开始 {task.startTime}</Tag> : null}
                           {task.endTime ? <Tag>结束 {task.endTime}</Tag> : null}
                         </Space>
@@ -1349,7 +1361,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         <Space wrap>
                           <Tag color="blue">线索: {candidate.targetHint}</Tag>
                           {selectedTask ? <Tag color="gold">目标: {selectedTask.title}</Tag> : null}
-                          {candidate.planDate ? <Tag>{candidate.planDate}</Tag> : null}
+                          {candidate.planDate
+                            ? <Tag>{formatAIAssistantTaskPlanDateLabel({ ...candidate, isDailyPlan: false }, activeDate)}</Tag>
+                            : null}
                           {candidate.estimatedMinutes ? <Tag>{candidate.estimatedMinutes} 分钟</Tag> : null}
                           {candidate.startTime ? <Tag>开始 {candidate.startTime}</Tag> : null}
                           {candidate.endTime ? <Tag>结束 {candidate.endTime}</Tag> : null}

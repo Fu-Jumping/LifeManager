@@ -6,16 +6,16 @@ const notesCss = readFileSync(new URL('../src/pages/Notes/notes.css', import.met
 
 describe('global floating overlay styles', () => {
   it('styles tooltip and explanatory popover overlays as rounded bubbles', () => {
-    expect(indexCss).toMatch(/--lm-floating-bubble-bg:\s*color-mix\(/);
-    expect(indexCss).toMatch(/--lm-floating-bubble-radius:\s*18px\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-bg:\s*#000\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-radius:\s*18px\s*;/);
     expect(indexCss).toMatch(
-      /\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-floating-bubble-bg\)\s*;/,
+      /\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-passive-bubble-bg\)\s*;/,
     );
     expect(indexCss).toMatch(
-      /\.ant-tooltip\s+\.ant-tooltip-inner,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-inner\s*\{[\s\S]*border-radius:\s*var\(--lm-floating-bubble-radius\)\s*!important\s*;/,
+      /\.ant-tooltip\s+\.ant-tooltip-inner,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-inner\s*\{[\s\S]*border-radius:\s*var\(--lm-passive-bubble-radius\)\s*!important\s*;/,
     );
     expect(indexCss).toMatch(
-      /\.ant-tooltip\s+\.ant-tooltip-inner,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-inner\s*\{[\s\S]*box-shadow:\s*var\(--lm-floating-bubble-shadow\),\s*var\(--lm-floating-bubble-outline-shadow\)\s*!important\s*;/,
+      /\.ant-tooltip\s+\.ant-tooltip-inner,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-inner\s*\{[\s\S]*box-shadow:\s*var\(--lm-passive-bubble-shadow\)\s*!important\s*;/,
     );
   });
 
@@ -39,19 +39,16 @@ describe('global floating overlay styles', () => {
 
   it('uses shared arrow backgrounds and inset outline shadows to avoid seam lines', () => {
     expect(indexCss).toMatch(
-      /--lm-floating-bubble-outline-shadow:\s*inset 0 0 0 1px var\(--lm-floating-bubble-border\)\s*;/,
-    );
-    expect(indexCss).toMatch(
       /--lm-floating-panel-outline-shadow:\s*inset 0 0 0 1px var\(--lm-floating-panel-border\)\s*;/,
     );
     expect(indexCss).toMatch(
-      /\.ant-tooltip\s+\.ant-tooltip-arrow::before,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-floating-bubble-bg\)\s*!important\s*;/,
+      /\.ant-tooltip\s+\.ant-tooltip-arrow::before,\s*\.ant-tooltip\s+\.ant-tooltip-arrow::after,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::after\s*\{[\s\S]*background:\s*var\(--lm-passive-bubble-bg\)\s*!important\s*;[\s\S]*box-shadow:\s*none\s*!important\s*;/,
     );
     expect(indexCss).toMatch(
       /\.ant-popconfirm\s+\.ant-popover-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-floating-panel-bg\)\s*!important\s*;/,
     );
     expect(notesCss).toMatch(
-      /\.notes-toolbar-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*filter:\s*drop-shadow\(0 0 0 var\(--notes-editor-tooltip-border\)\)\s*;/,
+      /\.notes-toolbar-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*filter:\s*none\s*!important\s*;/,
     );
   });
 });

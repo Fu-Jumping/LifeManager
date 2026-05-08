@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,6 +67,7 @@ describe('Statistics lazy section loading', () => {
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = '';
+    vi.useRealTimers();
   });
 
   it('renders initial statistics shell without importing deferred sections immediately', async () => {
@@ -123,5 +124,46 @@ describe('Statistics lazy section loading', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /进度追踪/ }));
 
     expect(await screen.findByTestId('progress-statistics')).toBeInTheDocument();
+  });
+
+  it('toggles transient scrollbar state on the main statistics scroll container', async () => {
+    vi.doMock('./components/Focus/FocusStatistics', () => ({
+      default: () => <div data-testid="focus-statistics">focus statistics</div>,
+    }));
+    vi.doMock('./components/Progress/ProgressStatistics', () => ({
+      default: () => <div data-testid="progress-statistics">progress statistics</div>,
+    }));
+    vi.doMock('./components/Sleep/SleepStatistics', () => ({
+      default: () => <div data-testid="sleep-statistics">sleep statistics</div>,
+    }));
+    vi.doMock('./components/Diet/DietStatistics', () => ({
+      default: () => <div data-testid="diet-statistics">diet statistics</div>,
+    }));
+
+    const { default: Statistics } = await import('./index');
+
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    const scrollContainer = await screen.findByTestId('statistics-scroll-container');
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.scroll(scrollContainer, { target: { scrollTop: 180 } });
+      expect(scrollContainer).toHaveClass('is-scrolling');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(scrollContainer).not.toHaveClass('is-scrolling');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

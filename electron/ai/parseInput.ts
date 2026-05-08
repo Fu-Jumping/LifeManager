@@ -11,6 +11,7 @@ import {
   createEmptyAIAssistantParsePayload,
   normalizeAIAssistantParsePayload,
 } from '../../src/shared/ai/schemas';
+import { applyAIAssistantTaskPlanDateResolution } from '../../src/shared/ai/taskDateResolution';
 import type {
   AIAssistantParsePayload,
   AIAssistantParseError,
@@ -248,6 +249,12 @@ const backfillExplicitSectionPayload = (
   };
 };
 
+const applyDeterministicTaskDateResolution = (
+  payload: AIAssistantParsePayload,
+  context: AIAssistantParseInput['context'],
+): AIAssistantParsePayload =>
+  applyAIAssistantTaskPlanDateResolution(payload, getEffectiveTodayDate(context));
+
 const mapStatusCodeToErrorCode = (
   statusCode: number,
   message: string,
@@ -336,6 +343,15 @@ const normalizeProviderRawResult = (rawResult: unknown): Record<string, unknown>
 
   throw new Error('invalid-schema');
 };
+
+const isInvalidJsonError = (error: unknown): boolean => (
+  error instanceof Error
+  && (
+    error.message === 'invalid-json'
+    || error.message.includes('invalid JSON')
+    || error.message.includes('invalid JSON content')
+  )
+);
 
 const normalizeThrownError = (
   error: unknown,
@@ -449,24 +465,44 @@ export const parseAIInput = async (
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
   const timeoutMs = getParseTimeoutMs(input.providerPreset);
+  const parseRequestBase = {
+    providerPreset: input.providerPreset,
+    baseUrl: normalizedBaseUrl,
+    model: normalizedModel,
+    apiKey,
+    timeoutMs,
+    systemPrompt: buildAIAssistantSystemPrompt(),
+    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context),
+    schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
+    schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
+  };
 
   try {
-    const providerResult = await registry.get(preset.kind).parseInput({
-      providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
-      model: normalizedModel,
-      apiKey,
-      timeoutMs,
-      enableStreaming,
-      systemPrompt: buildAIAssistantSystemPrompt(),
-      userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context),
-      schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
-      schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
-    });
+    const provider = registry.get(preset.kind);
+    let providerResult;
+
+    try {
+      providerResult = await provider.parseInput({
+        ...parseRequestBase,
+        enableStreaming,
+      });
+    } catch (error) {
+      if (!enableStreaming || !isInvalidJsonError(error)) {
+        throw error;
+      }
+
+      providerResult = await provider.parseInput({
+        ...parseRequestBase,
+        enableStreaming: false,
+      });
+    }
 
     const normalizedPayload = backfillExplicitSectionPayload(
-      normalizeAIAssistantParsePayload(
-      normalizeProviderRawResult(providerResult.rawResult),
+      applyDeterministicTaskDateResolution(
+        normalizeAIAssistantParsePayload(
+          normalizeProviderRawResult(providerResult.rawResult),
+        ),
+        input.context,
       ),
       normalizedInput,
       input.context,

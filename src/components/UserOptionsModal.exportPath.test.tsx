@@ -166,9 +166,10 @@ describe('UserOptionsModal export path settings', () => {
       </AntdApp>,
     );
 
-    await screen.findByText('默认图片导出路径');
+    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+    await screen.findByText('默认导出目录');
 
-    const exportPathItem = screen.getByText('默认图片导出路径').closest('.ant-form-item');
+    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
 
     fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /选择/ }));
@@ -197,9 +198,10 @@ describe('UserOptionsModal export path settings', () => {
       </AntdApp>,
     );
 
-    await screen.findByText('默认图片导出路径');
+    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+    await screen.findByText('默认导出目录');
 
-    const exportPathItem = screen.getByText('默认图片导出路径').closest('.ant-form-item');
+    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
 
     fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /清\s*除/ }));
@@ -228,9 +230,10 @@ describe('UserOptionsModal export path settings', () => {
       </AntdApp>,
     );
 
-    await screen.findByText('默认图片导出路径');
+    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+    await screen.findByText('默认导出目录');
 
-    const exportPathItem = screen.getByText('默认图片导出路径').closest('.ant-form-item');
+    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
 
     fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /选择/ }));
@@ -251,5 +254,21 @@ describe('UserOptionsModal export path settings', () => {
         }),
       );
     });
+  });
+
+  it('renders the danger area with theme-aware text colors', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="data" />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+
+    const dangerTitle = await screen.findByText('危险区域');
+    const dangerDescription = screen.getByText('清除所有本地数据，但保留设置项。');
+
+    expect(dangerTitle.getAttribute('style')).toContain('color-mix(');
+    expect(dangerDescription.getAttribute('style')).toContain('color-mix(');
   });
 });

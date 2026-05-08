@@ -107,8 +107,9 @@ describe('UserOptionsModal 更新模块隐藏', () => {
 
     expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^陪伴与欢迎$/ })).not.toBeInTheDocument();
-    expect(await screen.findByText('陪伴与欢迎')).toBeInTheDocument();
+    expect(await screen.findByText('显示设置')).toBeInTheDocument();
     expect(screen.queryByLabelText('自定义问候语')).toBeNull();
     expect(screen.queryByPlaceholderText(/开启元气满满的一天/)).toBeNull();
+    expect(screen.queryByText('效果预览')).toBeNull();
   });
 });

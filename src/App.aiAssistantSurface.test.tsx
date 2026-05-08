@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
+import indexCssSnapshot from './index.css.snapshot.txt?raw';
 import App from './App';
 
 vi.mock('./pages/DailySummary', () => ({
@@ -230,5 +231,14 @@ describe('App AI assistant surface', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Exit Focus Fullscreen' }));
 
     expect(await screen.findByTestId('global-ai-float-button')).toBeInTheDocument();
+  });
+
+  it('attaches the shared hover motion class to the global AI float button', async () => {
+    render(<App />);
+
+    const floatButton = await screen.findByTestId('global-ai-float-button');
+
+    expect(floatButton.className).toContain('lm-global-ai-float');
+    expect(indexCssSnapshot).toMatch(/\.lm-global-ai-float:hover[\s\S]*transform:\s*translateY\(-4px\)\s*scale\(1\.03\)/);
   });
 });

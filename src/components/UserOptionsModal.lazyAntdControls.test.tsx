@@ -161,6 +161,6 @@ describe('UserOptionsModal lazy antd controls bootstrap', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByLabelText('用户名')).toBeInTheDocument();
+    expect(await screen.findByLabelText('昵称')).toBeInTheDocument();
   });
 });

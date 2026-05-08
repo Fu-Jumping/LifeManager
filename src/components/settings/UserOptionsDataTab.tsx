@@ -12,6 +12,24 @@ const tabContentStyle: React.CSSProperties = {
   overflowY: 'auto',
 };
 
+const settingsCardStyle: React.CSSProperties = {
+  padding: 16,
+  borderRadius: 12,
+};
+
+const settingsCardRowStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 16,
+  flexWrap: 'wrap',
+};
+
+const settingsCardCopyStyle: React.CSSProperties = {
+  flex: '1 1 240px',
+  minWidth: 0,
+};
+
 interface UserOptionsDataTabProps {
   form: FormInstance;
   onSelectExportPath: () => void | Promise<void>;
@@ -31,9 +49,9 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
     <div style={tabContentStyle}>
       <Form form={form} layout="vertical">
         <Title level={4} style={{ color: 'var(--color-text-main)', marginTop: 0, marginBottom: 16 }}>
-          导出与备份
+          数据设置
         </Title>
-        <Form.Item label="默认图片导出路径">
+        <Form.Item label="默认导出目录">
           <Space.Compact style={{ width: '100%' }}>
             <Form.Item name="exportPath" noStyle>
               <Input
@@ -48,9 +66,6 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               清除
             </Button>
           </Space.Compact>
-          <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 6 }}>
-            设置后，每日总结、统计图和周回顾导出会默认保存到这个文件夹，不再反复弹窗。
-          </div>
         </Form.Item>
       </Form>
 
@@ -58,13 +73,12 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
         <div
           style={{
             background: 'var(--color-bg-subtle)',
-            padding: 16,
-            borderRadius: 12,
+            ...settingsCardStyle,
             border: '1px solid var(--color-border-light)',
           }}
         >
-          <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-            <div>
+          <div style={settingsCardRowStyle}>
+            <div style={settingsCardCopyStyle}>
               <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导出备份</div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
                 把当前全部数据保存成 JSON 备份文件。
@@ -73,19 +87,18 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
             <Button icon={<DownloadOutlined />} onClick={() => void onExport()}>
               立即导出
             </Button>
-          </Space>
+          </div>
         </div>
 
         <div
           style={{
             background: 'var(--color-bg-subtle)',
-            padding: 16,
-            borderRadius: 12,
+            ...settingsCardStyle,
             border: '1px solid var(--color-border-light)',
           }}
         >
-          <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-            <div>
+          <div style={settingsCardRowStyle}>
+            <div style={settingsCardCopyStyle}>
               <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导入备份</div>
               <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
                 从备份文件恢复数据，会覆盖当前内容。
@@ -94,7 +107,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
             <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
               <Button icon={<UploadOutlined />}>选择文件</Button>
             </Upload>
-          </Space>
+          </div>
         </div>
 
         <Divider style={{ margin: 0 }} />
@@ -102,20 +115,19 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
         <div
           style={{
             background: 'var(--color-bg-danger-subtle)',
-            padding: 16,
-            borderRadius: 12,
+            ...settingsCardStyle,
             border: '1px solid var(--color-border-danger)',
           }}
         >
-          <Space align="center" style={{ width: '100%', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: 600, color: '#DC2626' }}>危险区域</div>
-              <div style={{ fontSize: 12, color: '#EF4444' }}>清除所有本地数据，但保留设置项。</div>
+          <div style={settingsCardRowStyle}>
+            <div style={settingsCardCopyStyle}>
+              <div style={{ fontWeight: 600, color: 'color-mix(in srgb, #EF4444 72%, var(--color-text-main))' }}>危险区域</div>
+              <div style={{ fontSize: 12, color: 'color-mix(in srgb, #EF4444 56%, var(--color-text-secondary))' }}>清除所有本地数据，但保留设置项。</div>
             </div>
             <Button danger icon={<DeleteOutlined />} onClick={onClearData}>
               清除所有数据
             </Button>
-          </Space>
+          </div>
         </div>
       </Space>
     </div>

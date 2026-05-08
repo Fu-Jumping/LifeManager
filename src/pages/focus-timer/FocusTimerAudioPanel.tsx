@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Popconfirm, Radio, Slider, Space, Switch, Tooltip } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type NoiseItem = {
   id: string;
@@ -39,8 +40,19 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   onVolumeCommit,
   onSelectNoise,
   onRemoveNoise,
-}) => (
-  <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
+}) => {
+  const audioScrollbar = useTransientScrollbar();
+
+  return (
+  <div
+    style={{
+      padding: 16,
+      width: 320,
+      color: 'var(--color-text-main)',
+      background: 'var(--color-bg-container)',
+      borderRadius: 20,
+    }}
+  >
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
@@ -106,7 +118,11 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
       />
     </div>
 
-    <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 4 }}>
+    <div
+      className={audioScrollbar.scrollbarClassName}
+      onScroll={audioScrollbar.handleScroll}
+      style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 14 }}
+    >
       {noises.length === 0 ? (
         <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景音</div>
       ) : (
@@ -167,6 +183,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};
 
 export default FocusTimerAudioPanel;

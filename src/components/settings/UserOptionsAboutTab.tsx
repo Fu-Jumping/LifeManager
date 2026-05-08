@@ -8,6 +8,9 @@ const tabContentStyle: React.CSSProperties = {
   flex: 1,
   minHeight: 0,
   overflowY: 'auto',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 
 interface UserOptionsAboutTabProps {
@@ -28,6 +31,8 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: '100%',
           padding: '24px 0',
         }}
       >

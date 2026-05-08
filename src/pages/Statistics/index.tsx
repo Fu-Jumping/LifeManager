@@ -13,7 +13,9 @@ import {
 } from '../../services/projectCollections';
 import { isProjectTask } from '../../services/projectRules';
 import CustomLoading from '../../components/CustomLoading';
+import PageLoadingState from '../../components/PageLoadingState';
 import { useTheme } from '../../context/ThemeContext';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { captureElementToPngDataUrl } from '../../utils/exportCapture';
 import { waitForExportContainerReady } from '../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
@@ -130,6 +132,7 @@ const Statistics: React.FC = () => {
   const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
+  const mainScrollArea = useTransientScrollbar();
 
   const revealSection = React.useCallback((section: DeferredSectionKey) => {
       setRevealedSections((prev) => {
@@ -323,11 +326,7 @@ const Statistics: React.FC = () => {
   };
 
   if (loading || !data) {
-      return (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-              <CustomLoading size={48} />
-          </div>
-      );
+      return <PageLoadingState size={48} />;
   }
 
   // Common Props
@@ -417,13 +416,18 @@ const Statistics: React.FC = () => {
       </Card>
 
       {/* Navigation & Content */}
-      <div style={{ 
-          flex: 1, 
-          minHeight: 0, 
-          overflowY: 'auto', 
-          overflowX: 'hidden',
-          padding: 4 
-      }}>
+      <div
+          data-testid="statistics-scroll-container"
+          className={mainScrollArea.scrollbarClassName}
+          onScroll={mainScrollArea.handleScroll}
+          style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              padding: 4,
+          }}
+      >
           <Affix offsetTop={0}>
             <div style={{ marginBottom: 16, textAlign: 'center', padding: '8px 0', background: 'transparent' }}>
                <Segmented

@@ -1,5 +1,5 @@
 import React, { startTransition, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
 import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import {
@@ -28,6 +28,7 @@ import { aiMemoryRepository } from '../../repositories/aiMemoryRepository';
 import { taskRepository } from '../../repositories/taskRepository';
 import { getDB } from '../../services/db';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import { showGlobalToast } from '../../services/globalToast';
 import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
@@ -535,7 +536,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   onOpenSettings,
   entryContext = null,
 }) => {
-  const { message } = App.useApp();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [secretStatus, setSecretStatus] = useState<AISecretStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -581,6 +581,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [isRecalling, setIsRecalling] = useState(false);
   const parseInFlightRef = useRef(false);
   const coachInFlightRef = useRef(false);
+  const lastParseAttemptRef = useRef<{
+    input: string;
+    clarificationThread: ClarificationThreadState;
+  } | null>(null);
   const nextUiIdRef = useRef(0);
   const appliedEntryRequestIdRef = useRef<string | null>(null);
   const draftScopeKeyRef = useRef(getLocalAIAssistantDraftScopeKey(entryContext));
@@ -588,7 +592,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const showWriteSuccess = (text: string) => {
     setWriteFeedback(null);
-    message.success(text);
+    showGlobalToast({
+      type: 'success',
+      content: text,
+      duration: 1.5,
+    });
   };
 
   useEffect(() => {
@@ -870,38 +878,37 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     });
   };
 
+  const createWorkingDraftSnapshot = (): WorkingDraftSnapshot => ({
+    input,
+    followUpInput,
+    clarificationThread,
+    clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
+    parseResult,
+    recallQuery,
+    recallResult,
+    coachInput,
+    coachResult,
+  });
+
+  const createLocalDraftSnapshot = (): AIAssistantLocalDraftSnapshot => ({
+    savedAt: new Date().toISOString(),
+    ...createWorkingDraftSnapshot(),
+  });
+
   useEffect(() => {
     setRecoverableDraft(readMeaningfulRecoverableDraft(activeEntryContext));
   }, [activeDraftScopeKey, activeEntryContext]);
 
   useEffect(() => {
-    const snapshot: AIAssistantLocalDraftSnapshot = {
-      savedAt: new Date().toISOString(),
-      input,
-      followUpInput,
-      clarificationThread,
-      clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
-      parseResult,
-      recallQuery,
-      recallResult,
-      coachInput,
-      coachResult,
-    };
-
+    const snapshot = createLocalDraftSnapshot();
     const snapshotScopeKey = draftScopeKeyRef.current;
-    if (recoverableDraft && !hasMeaningfulWorkingDraftContent(snapshot, activeEntryContext)) {
-      return;
-    }
 
     if (!hasMeaningfulWorkingDraftContent(snapshot, activeEntryContext)) {
-      clearLocalAIAssistantDraft(snapshotScopeKey);
       return;
     }
 
     writeLocalAIAssistantDraft(snapshot, snapshotScopeKey);
-    if (recoverableDraft) {
-      setRecoverableDraft(null);
-    }
+    setRecoverableDraft(snapshot);
   }, [
     coachInput,
     coachResult,
@@ -912,7 +919,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     parseResult,
     recallQuery,
     recallResult,
-    recoverableDraft,
     activeEntryContext,
   ]);
 
@@ -941,10 +947,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
 
     if (appliedEntryRequestIdRef.current === entryContext.requestId) {
-      return;
-    }
-
-    if (recoverableDraft) {
       return;
     }
 
@@ -1005,7 +1007,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     parseResult,
     recallQuery,
     recallResult,
-    recoverableDraft,
     workingEntryContext,
     activeEntryContext,
   ]);
@@ -1042,7 +1043,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         applyAvailableTasks(nextTasks);
       }
       setLatestUndoableAction(null);
-      showWriteSuccess('已撤销刚才的自动执行。');
+      showWriteSuccess('已撤销刚才的自动执行');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1089,13 +1090,37 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         : EMPTY_CANDIDATE_UI_META,
     );
     setWriteFeedback(null);
-    setRecoverableDraft(null);
   };
 
-  const handleDiscardDraft = () => {
-    clearLocalAIAssistantDraft(activeDraftScopeKey);
+  const handleClearParseWorkspace = () => {
+    if (interactionBusy) {
+      return;
+    }
+
+    const currentDraftSnapshot = createLocalDraftSnapshot();
+    if (hasMeaningfulWorkingDraftContent(currentDraftSnapshot, activeEntryContext)) {
+      writeLocalAIAssistantDraft(currentDraftSnapshot, activeDraftScopeKey);
+      setRecoverableDraft(currentDraftSnapshot);
+    }
+
     confirmedTaskFingerprintsRef.current.clear();
-    setRecoverableDraft(null);
+    lastParseAttemptRef.current = null;
+    setInput('');
+    setParseResult(null);
+    setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
+    setClarificationSelections({});
+    setFollowUpInput('');
+    setWriteFeedback(null);
+  };
+
+  const handleRetryParse = async () => {
+    const lastParseAttempt = lastParseAttemptRef.current;
+    if (!lastParseAttempt) {
+      return;
+    }
+
+    await runParse(lastParseAttempt.input, lastParseAttempt.clarificationThread);
   };
 
   const runParse = async (
@@ -1119,6 +1144,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const now = new Date();
+    lastParseAttemptRef.current = {
+      input: submittedInput,
+      clarificationThread: nextClarificationThread,
+    };
 
     parseInFlightRef.current = true;
     setIsParsing(true);
@@ -1216,7 +1245,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           setLatestUndoableAction(
             autoActionExecution.undoableActions[autoActionExecution.undoableActions.length - 1] ?? null,
           );
-          showWriteSuccess('已自动执行低风险动作，可立即撤销。');
+          showWriteSuccess('已自动执行低风险动作，可立即撤销');
         }
       });
     } catch (error) {
@@ -1344,7 +1373,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
       }));
-      showWriteSuccess('任务候选已写入任务管理。');
+      showWriteSuccess('任务候选已写入任务管理');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1380,7 +1409,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
       }));
-      showWriteSuccess('已把调整候选应用到已有任务。');
+      showWriteSuccess('已把调整候选应用到已有任务');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1430,7 +1459,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ),
       }));
       showWriteSuccess(
-        result.reopened ? '项目进度已写入，项目已重新打开。' : '项目进度候选已写入项目进度。',
+        result.reopened ? '项目进度已写入，项目已重新打开' : '项目进度候选已写入项目进度',
       );
     } catch (error) {
       setWriteFeedback({
@@ -1466,7 +1495,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         dailySummaryDraft: null,
       }));
-      showWriteSuccess('今日总结草稿已写入每日总结。');
+      showWriteSuccess('今日总结草稿已写入每日总结');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1505,7 +1534,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         weeklyReviewDraft: null,
       }));
-      showWriteSuccess('周回顾草稿已写入当前周记录。');
+      showWriteSuccess('周回顾草稿已写入当前周记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1541,7 +1570,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      showWriteSuccess('专注补记候选已写入专注记录。');
+      showWriteSuccess('专注补记候选已写入专注记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1576,7 +1605,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         sleepCandidate: null,
       }));
-      showWriteSuccess('睡眠候选已写入睡眠记录。');
+      showWriteSuccess('睡眠候选已写入睡眠记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1612,7 +1641,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      showWriteSuccess('习惯打卡候选已写入习惯记录。');
+      showWriteSuccess('习惯打卡候选已写入习惯记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1647,7 +1676,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      showWriteSuccess(candidate.initialRecord ? '新习惯候选已创建并完成首条打卡。' : '新习惯候选已创建。');
+      showWriteSuccess(candidate.initialRecord ? '新习惯候选已创建并完成首条打卡' : '新习惯候选已创建');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1685,7 +1714,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
       }));
-      showWriteSuccess('饮食候选已写入饮食记录。');
+      showWriteSuccess('饮食候选已写入饮食记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1721,7 +1750,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         waterCandidate: null,
       }));
-      showWriteSuccess('饮水候选已写入饮水记录。');
+      showWriteSuccess('饮水候选已写入饮水记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1756,7 +1785,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const nextCard = await saveMemoryDraftAsPending(draft);
       maybeUpsertMemoryCard(nextCard);
       removeMemoryDraft(index);
-      showWriteSuccess('记忆草稿已加入记忆中心。');
+      showWriteSuccess('记忆草稿已加入记忆中心');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1784,7 +1813,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const nextCard = await confirmMemoryDraft(draft);
       maybeUpsertMemoryCard(nextCard);
       removeMemoryDraft(index);
-      showWriteSuccess('记忆草稿已转成已确认记忆。');
+      showWriteSuccess('记忆草稿已转成已确认记忆');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1829,7 +1858,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           lastConfirmedAt: new Date().toISOString(),
         });
       }
-      showWriteSuccess('记忆已标记为已确认。');
+      showWriteSuccess('记忆已标记为已确认');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1865,7 +1894,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           updatedAt: new Date().toISOString(),
         });
       }
-      showWriteSuccess('记忆已归档。');
+      showWriteSuccess('记忆已归档');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1903,7 +1932,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       }
       removeMemoryEdit(id);
-      showWriteSuccess('记忆已删除。');
+      showWriteSuccess('记忆已删除');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -1982,7 +2011,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       }
       removeMemoryEdit(id);
-      showWriteSuccess('记忆已更新。');
+      showWriteSuccess('记忆已更新');
     } catch (error) {
       setWriteFeedback({
         type: 'error',
@@ -2175,10 +2204,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         taskUpdateIds: [...base.taskUpdateIds, ...nextTaskUpdateIds],
       };
     });
-    setWriteFeedback({
-      type: 'success',
-      text: '学业陪跑生成的候选已带入候选区。',
-    });
+    showWriteSuccess('学业陪跑生成的候选已带入候选区');
   };
 
   const handleDismissTask = (index: number) => {
@@ -2586,32 +2612,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         />
       ) : null}
 
-      {recoverableDraft ? (
-        <Alert
-          type="info"
-          showIcon
-          title="检测到最近一次未处理的 AI 解析草稿"
-          description={(
-            <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                可恢复继续编辑，也可直接丢弃。
-              </Paragraph>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                保存时间：{recoverableDraft.savedAt}
-              </Paragraph>
-              <Space wrap>
-                <Button type="primary" onClick={handleRestoreDraft} disabled={interactionBusy}>
-                  恢复草稿
-                </Button>
-                <Button onClick={handleDiscardDraft} disabled={interactionBusy}>
-                  丢弃草稿
-                </Button>
-              </Space>
-            </Space>
-          )}
-        />
-      ) : null}
-
       <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} lg={isDrawerSurface ? 24 : 10}>
           <AssistantInputPanel
@@ -2624,8 +2624,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             submitDisabled={!parseReady || inputPanelBusy}
             loading={isParsing}
             helperText={parseGateHint}
+            canRestoreLastDraft={Boolean(recoverableDraft)}
+            lastDraftSavedAt={recoverableDraft?.savedAt ?? null}
+            clearDisabled={interactionBusy || !hasMeaningfulWorkingDraftContent(
+              createWorkingDraftSnapshot(),
+              activeEntryContext,
+            )}
+            restoreDisabled={interactionBusy}
             onChange={setInput}
             onSubmit={handleParse}
+            onClear={handleClearParseWorkspace}
+            onRestoreLastDraft={handleRestoreDraft}
           />
         </Col>
         <Col xs={24} lg={isDrawerSurface ? 24 : 14}>
@@ -2634,6 +2643,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             entrySource={activeEntryContext?.source}
             availableTasks={availableTasks}
             availableHabits={availableHabits}
+            activeDate={effectiveActiveDate}
             taskIds={candidateUiMeta.taskIds}
             taskUpdateIds={candidateUiMeta.taskUpdateIds}
             projectProgressIds={candidateUiMeta.projectProgressIds}
@@ -2651,6 +2661,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             followUpSubmitDisabled={!canSubmitClarification}
             onFollowUpChange={setFollowUpInput}
             onFollowUpSubmit={handleClarificationParse}
+            onRetryParse={handleRetryParse}
             onClarificationSelectionChange={handleClarificationSelectionChange}
             onConfirmTask={handleConfirmTask}
             onTaskChange={handleTaskChange}

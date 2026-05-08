@@ -686,6 +686,22 @@ describe('UserOptionsModal AI settings', () => {
     expect(await screen.findByText('validated')).toBeInTheDocument();
   });
 
+  it('renders validation feedback as a compact icon-and-text status row', async () => {
+    aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult());
+
+    const { validateConnectionButton } = await renderAiSettingsModal();
+
+    const initialStatus = screen.getByTestId('ai-validation-status');
+    expect(within(initialStatus).getByLabelText('未验证')).toBeInTheDocument();
+    expect(within(initialStatus).getByText('当前配置尚未验证。')).toBeInTheDocument();
+
+    fireEvent.click(validateConnectionButton);
+
+    const successStatus = await screen.findByTestId('ai-validation-status');
+    expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
+    expect(within(successStatus).getByText('validated')).toBeInTheDocument();
+  });
+
   it('shows only compact gateway validation hints without the old capability cards', async () => {
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
       providerPreset: 'openai',

@@ -7,12 +7,13 @@ import {
     Select,
     Switch,
     Button,
+    TimePicker,
+    InputNumber,
     Upload,
     Avatar,
     Space,
     Typography,
     Divider,
-    Alert,
     App,
 } from 'antd';
 import {
@@ -22,7 +23,6 @@ import {
     InfoCircleOutlined,
     SettingOutlined,
     ClockCircleOutlined,
-    BellOutlined,
     BgColorsOutlined,
     RobotOutlined,
 } from '@ant-design/icons';
@@ -57,15 +57,15 @@ import {
     deviceDiagnosticsService,
     type RegisteredDeviceDiagnostics,
 } from '../services/deviceDiagnostics';
+import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 
-const { Title, Text, Paragraph } = Typography;
+const { Title } = Typography;
 const { Option } = Select;
 
 const UserOptionsDataTab = lazy(() => import('./settings/UserOptionsDataTab'));
 const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'));
 const UserOptionsDisplayTab = lazy(() => import('./settings/UserOptionsDisplayTab'));
 const UserOptionsFocusTab = lazy(() => import('./settings/UserOptionsFocusTab'));
-const UserOptionsNotificationsTab = lazy(() => import('./settings/UserOptionsNotificationsTab'));
 const UserOptionsAiTab = lazy(() => import('./settings/UserOptionsAiTab'));
 
 interface UserOptionsModalProps {
@@ -294,6 +294,10 @@ const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
 };
 
 const normalizeUserOptionsTab = (tab?: string): string => {
+    if (tab === 'notifications') {
+        return 'schedule';
+    }
+
     if (tab === 'companion' || tab === 'appearance' || tab === 'daily-summary' || tab === 'sync') {
         return 'display';
     }
@@ -309,6 +313,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
+    const contentScrollbar = useTransientScrollbar();
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
     const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
@@ -1392,13 +1397,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             label: (
                 <span>
                     <UserOutlined />
-                    个人资料
+                    基础设置
                 </span>
             ),
             children: (
-                <div style={tabContentStyle}>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
                     <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>个人资料</Title>
+                        <Title level={4} style={sectionTitleStyle}>基础设置</Title>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24, flexWrap: 'wrap' }}>
                             <Upload
                                 name="avatar"
@@ -1416,28 +1425,81 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         position: 'absolute',
                                         bottom: -2,
                                         right: -2,
-                                        background: '#fff',
+                                        background: 'var(--color-bg-container)',
+                                        border: '1px solid var(--color-border-light)',
                                         borderRadius: '50%',
                                         padding: 4,
-                                        boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+                                        boxShadow: '0 6px 16px var(--color-shadow)',
                                         width: 24,
                                         height: 24,
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                     }}>
-                                        <SettingOutlined style={{ fontSize: 12, color: '#666' }} />
+                                        <SettingOutlined style={{ fontSize: 12, color: 'var(--color-text-secondary)' }} />
                                     </div>
                                 </div>
                             </Upload>
-                            <div style={{ flex: 1, minWidth: 260 }}>
-                                <Form.Item name="username" label="用户名" style={{ marginBottom: 12 }}>
-                                    <Input placeholder="输入你希望被称呼的名字" maxLength={20} />
+                            <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                                <Form.Item name="username" label="昵称" style={{ marginBottom: 12 }}>
+                                    <Input placeholder="你的称呼" maxLength={20} />
                                 </Form.Item>
-                                <Form.Item name="signature" label="个性签名" style={{ marginBottom: 0 }}>
-                                    <Input placeholder="写下一句你想留在侧边栏的小句子" maxLength={40} showCount />
+                                <Form.Item name="signature" label="签名" style={{ marginBottom: 0 }}>
+                                    <Input placeholder="一句短签名" maxLength={40} showCount />
                                 </Form.Item>
                             </div>
+                        </div>
+
+                        <Divider style={{ margin: '8px 0 20px' }} />
+                        <Title level={5} style={{ marginTop: 0 }}>称呼</Title>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                            <Form.Item name="companionTone" label="风格">
+                                <Select>
+                                    <Option value="gentle">温柔</Option>
+                                    <Option value="calm">克制</Option>
+                                    <Option value="light">轻松</Option>
+                                </Select>
+                            </Form.Item>
+                            <Form.Item name="companionNameUsage" label="称呼频率">
+                                <Select>
+                                    <Option value="balanced">自然</Option>
+                                    <Option value="always">经常</Option>
+                                    <Option value="minimal">尽量少</Option>
+                                </Select>
+                            </Form.Item>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
+                            <Form.Item name="companionUseCustomName" label="自定义称呼" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
+                            <Form.Item name="companionLateNightCare" label="深夜提醒" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
+                            <Form.Item name="companionFocusCare" label="专注鼓励" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
+                        </div>
+                        <Form.Item shouldUpdate={(prev, curr) => prev.companionUseCustomName !== curr.companionUseCustomName} noStyle>
+                            {({ getFieldValue }) => getFieldValue('companionUseCustomName') ? (
+                                <Form.Item name="companionCustomName" label="自定义名称" style={{ marginTop: 4 }}>
+                                    <Input placeholder="例如：小满" maxLength={20} />
+                                </Form.Item>
+                            ) : null}
+                        </Form.Item>
+
+                        <Divider style={{ margin: '8px 0 20px' }} />
+                        <Title level={5} style={{ marginTop: 0 }}>界面</Title>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                            <Form.Item name="closeAction" label="关闭窗口时">
+                                <Select>
+                                    <Option value="ask">每次询问</Option>
+                                    <Option value="quit">直接退出</Option>
+                                    <Option value="tray">隐藏到系统托盘</Option>
+                                </Select>
+                            </Form.Item>
+                            <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
                         </div>
                     </Form>
                 </div>
@@ -1452,11 +1514,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: activeTab === 'display' ? (
-                <div style={tabContentStyle}>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
                     <Suspense fallback={null}>
                         <UserOptionsDisplayTab
                             form={form}
-                            buildSettingsFromValues={buildSettingsFromValues}
                             sectionTitleStyle={sectionTitleStyle}
                         />
                     </Suspense>
@@ -1468,29 +1533,28 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             label: (
                 <span>
                     <CalendarOutlined />
-                    日程与时间
+                    时间设置
                 </span>
             ),
             children: (
-                <div style={tabContentStyle}>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
                     <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>日程与时间</Title>
-                        <Alert
-                            description="你可以在这里定义日历视图的时间范围、周起始日，以及 Daily Summary 里“新的一天”从什么时候开始。"
-                            type="info"
-                            showIcon
-                            style={{ marginBottom: 20 }}
-                        />
+                        <Title level={4} style={sectionTitleStyle}>时间设置</Title>
+                        <Title level={5} style={{ marginTop: 0 }}>周历显示范围</Title>
 
                         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                            <Form.Item name="startHour" label="每日开始时间" style={{ flex: '1 1 220px' }}>
+                            <Form.Item name="startHour" label="开始时间" style={{ flex: '1 1 220px' }}>
                                 <Select>
                                     {Array.from({ length: 12 }, (_, i) => (
                                         <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
                                     ))}
                                 </Select>
                             </Form.Item>
-                            <Form.Item name="endHour" label="每日结束时间" style={{ flex: '1 1 220px' }}>
+                            <Form.Item name="endHour" label="结束时间" style={{ flex: '1 1 220px' }}>
                                 <Select>
                                     {Array.from({ length: 13 }, (_, i) => (
                                         <Option key={i + 12} value={i + 12}>{(i + 12).toString().padStart(2, '0')}:00</Option>
@@ -1499,15 +1563,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             </Form.Item>
                         </div>
 
-                        <Form.Item name="startOfWeek" label="每周从哪一天开始">
-                            <Select>
-                                <Option value={1}>周一</Option>
-                                <Option value={0}>周日</Option>
-                            </Select>
-                        </Form.Item>
+                        <Divider style={{ margin: '12px 0 16px' }} />
 
                         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                            <Form.Item name="timeFormat" label="时间格式" style={{ flex: '1 1 220px' }}>
+                            <Form.Item name="startOfWeek" label="周起始" style={{ flex: '1 1 180px' }}>
+                                <Select>
+                                    <Option value={1}>周一</Option>
+                                    <Option value={0}>周日</Option>
+                                </Select>
+                            </Form.Item>
+                            <Form.Item name="dayStartHour" label="新的一天" style={{ flex: '1 1 180px' }}>
+                                <Select>
+                                    {Array.from({ length: 13 }, (_, i) => (
+                                        <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
+                                    ))}
+                                </Select>
+                            </Form.Item>
+                            <Form.Item name="timeFormat" label="时间制" style={{ flex: '1 1 220px' }}>
                                 <Select>
                                     <Option value="24h">24 小时制</Option>
                                     <Option value="12h">12 小时制</Option>
@@ -1531,17 +1603,34 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         </div>
 
                         <Divider style={{ margin: '12px 0 16px' }} />
-                        <Title level={5} style={{ marginTop: 0 }}>Daily Summary 的一天从何时开始</Title>
-                        <Paragraph type="secondary">
-                            如果你习惯熬夜，可以把“新的一天开始于”调到凌晨 3 点或 4 点，这样深夜写总结时，系统不会太早把你推到下一天。
-                        </Paragraph>
-                        <Form.Item name="dayStartHour" label="新的一天开始于">
-                            <Select>
-                                {Array.from({ length: 13 }, (_, i) => (
-                                    <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
-                                ))}
-                            </Select>
-                        </Form.Item>
+                        <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                            <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
+                            <Form.Item shouldUpdate={(prev, curr) => prev.notifyDailySummary !== curr.notifyDailySummary} noStyle>
+                                {({ getFieldValue }) => getFieldValue('notifyDailySummary') ? (
+                                    <Form.Item name="notifyDailySummaryTime" label="提醒时间" style={{ marginBottom: 0 }}>
+                                        <TimePicker format="HH:mm" style={{ width: '100%' }} />
+                                    </Form.Item>
+                                ) : null}
+                            </Form.Item>
+                            <Form.Item name="notifyFocusReminder" label="专注休息提醒" valuePropName="checked">
+                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                            </Form.Item>
+                            <Form.Item shouldUpdate={(prev, curr) => prev.notifyFocusReminder !== curr.notifyFocusReminder} noStyle>
+                                {({ getFieldValue }) => getFieldValue('notifyFocusReminder') ? (
+                                    <Form.Item label="提醒间隔" style={{ marginBottom: 0 }}>
+                                        <Space size={8} align="center">
+                                            <Form.Item name="notifyFocusReminderInterval" noStyle>
+                                                <InputNumber min={60} step={30} style={{ width: 120, height: 32 }} />
+                                            </Form.Item>
+                                            <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>分钟</span>
+                                        </Space>
+                                    </Form.Item>
+                                ) : null}
+                            </Form.Item>
+                        </div>
                     </Form>
                 </div>
             ),
@@ -1551,32 +1640,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             label: (
                 <span>
                     <ClockCircleOutlined />
-                    专注与声音
+                    专注设置
                 </span>
             ),
             children: activeTab === 'focus' ? (
-                <div style={tabContentStyle}>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
                     <Suspense fallback={null}>
                         <UserOptionsFocusTab
-                            form={form}
-                            sectionTitleStyle={sectionTitleStyle}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
-        },
-        {
-            key: 'notifications',
-            label: (
-                <span>
-                    <BellOutlined />
-                    提醒与通知
-                </span>
-            ),
-            children: activeTab === 'notifications' ? (
-                <div style={tabContentStyle}>
-                    <Suspense fallback={null}>
-                        <UserOptionsNotificationsTab
                             form={form}
                             sectionTitleStyle={sectionTitleStyle}
                         />
@@ -1593,7 +1667,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: activeTab === 'ai' ? (
-                <div style={tabContentStyle}>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
                     <Suspense fallback={null}>
                         <UserOptionsAiTab
                             form={form}
@@ -1620,19 +1698,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             label: (
                 <span>
                     <DatabaseOutlined />
-                    数据与备份
+                    数据设置
                 </span>
             ),
             children: activeTab === 'data' ? (
-                <Suspense fallback={null}>
-                    <UserOptionsDataTab
-                        form={form}
-                        onSelectExportPath={handleSelectExportPath}
-                        onExport={handleExport}
-                        onImport={handleImport}
-                        onClearData={handleClearData}
-                    />
-                </Suspense>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
+                    <Suspense fallback={null}>
+                        <UserOptionsDataTab
+                            form={form}
+                            onSelectExportPath={handleSelectExportPath}
+                            onExport={handleExport}
+                            onImport={handleImport}
+                            onClearData={handleClearData}
+                        />
+                    </Suspense>
+                </div>
             ) : null,
         },
         {
@@ -1644,13 +1728,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: activeTab === 'about' ? (
-                <Suspense fallback={null}>
-                    <UserOptionsAboutTab
-                        appIconUrl={appIconUrl}
-                        appVersion={appVersion}
-                        coreSpirit={coreSpirit}
-                    />
-                </Suspense>
+                <div
+                    className={contentScrollbar.scrollbarClassName}
+                    onScroll={contentScrollbar.handleScroll}
+                    style={tabContentStyle}
+                >
+                    <Suspense fallback={null}>
+                        <UserOptionsAboutTab
+                            appIconUrl={appIconUrl}
+                            appVersion={appVersion}
+                            coreSpirit={coreSpirit}
+                        />
+                    </Suspense>
+                </div>
             ) : null,
         },
     ];

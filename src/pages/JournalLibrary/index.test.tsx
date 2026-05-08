@@ -487,6 +487,7 @@ describe('JournalLibraryPage', () => {
     expect(
       await screen.findByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
     ).toBeInTheDocument();
+    expect(screen.getByRole('note').getAttribute('style') ?? '').toContain('var(--color-text-secondary)');
 
     await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });

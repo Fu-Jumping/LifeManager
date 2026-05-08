@@ -8,7 +8,7 @@ import { archiveHabit, saveHabit, upsertHabitRecord } from '../commands/habits';
 import type { DBData, Habit, HabitRecord } from '../types';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
-import CustomLoading from '../components/CustomLoading';
+import PageLoadingState from '../components/PageLoadingState';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
@@ -141,11 +141,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     // Actions
     
     if (loading) {
-        return (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <CustomLoading size={48} />
-            </div>
-        );
+        return <PageLoadingState size={48} />;
     }
 
     const handleCheckIn = async (habit: Habit, value?: number) => {

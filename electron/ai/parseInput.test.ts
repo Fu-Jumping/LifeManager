@@ -645,6 +645,183 @@ describe('parseAIInput', () => {
     }));
   });
 
+  it('adds broader relative date guidance to the parse prompts', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        input: '后天提交实验，下周三找导师，5月12日交作业。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-08',
+          activeDate: '2026-05-08',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-08T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('后天'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('下周'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('5月12日'),
+    }));
+  });
+
+  it('resolves relative and explicit task dates after provider parsing', async () => {
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: '今天整理数据库笔记，明天联系导师，后天提交实验，三天后复盘，下周三找导师，下下周一开组会，5月12日交作业。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-08',
+          activeDate: '2026-05-08',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-08T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '解析完成',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [
+                { title: '今天整理数据库笔记', isDailyPlan: false },
+                { title: '明天联系导师', isDailyPlan: false },
+                { title: '后天提交实验', isDailyPlan: false },
+                { title: '三天后复盘', isDailyPlan: false },
+                { title: '下周三找导师', isDailyPlan: false },
+                { title: '下下周一开组会', isDailyPlan: false },
+                { title: '5月12日交作业', isDailyPlan: false },
+              ],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: '今天整理数据库笔记', planDate: '2026-05-08' }),
+      expect.objectContaining({ title: '明天联系导师', planDate: '2026-05-09' }),
+      expect.objectContaining({ title: '后天提交实验', planDate: '2026-05-10' }),
+      expect.objectContaining({ title: '三天后复盘', planDate: '2026-05-11' }),
+      expect.objectContaining({ title: '下周三找导师', planDate: '2026-05-13' }),
+      expect.objectContaining({ title: '下下周一开组会', planDate: '2026-05-18' }),
+      expect.objectContaining({ title: '5月12日交作业', planDate: '2026-05-12' }),
+    ]));
+  });
+
+  it('overrides default today or tomorrow plan dates when the text contains a later explicit date', async () => {
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: '后天提交实验，把数据库作业改到下周三。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-08',
+          activeDate: '2026-05-08',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-08T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '解析完成',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [
+                {
+                  title: '后天提交实验',
+                  isDailyPlan: false,
+                  planDate: '2026-05-08',
+                },
+              ],
+              taskUpdates: [
+                {
+                  targetHint: '数据库作业',
+                  description: '改到下周三',
+                  planDate: '2026-05-09',
+                },
+              ],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        title: '后天提交实验',
+        planDate: '2026-05-10',
+      }),
+    ]));
+    expect(result.parsed.taskUpdates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        targetHint: '数据库作业',
+        planDate: '2026-05-13',
+      }),
+    ]));
+  });
+
   it('adds current structured daily-summary field guidance to the parse prompts', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,
@@ -878,6 +1055,70 @@ describe('parseAIInput', () => {
       memoryDrafts: [],
       unclassifiedText: '',
     });
+  });
+
+  it('retries once without streaming when the first streaming parse returns invalid JSON', async () => {
+    const parseInputMock = vi.fn()
+      .mockRejectedValueOnce(new Error('invalid-json'))
+      .mockResolvedValueOnce({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            {
+              title: '处理长文本解析',
+              isDailyPlan: false,
+            },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      });
+
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: true,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(parseInputMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        enableStreaming: true,
+      }),
+    );
+    expect(parseInputMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        enableStreaming: false,
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks).toEqual([
+      expect.objectContaining({
+        title: '处理长文本解析',
+      }),
+    ]);
   });
 
   it('downgrades readiness and emits a warning when parsing falls back to chat completions', async () => {

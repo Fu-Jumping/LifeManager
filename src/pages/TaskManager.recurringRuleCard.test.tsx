@@ -110,7 +110,7 @@ describe('TaskManager recurring rule cards', () => {
     const recurringText = await within(todoColumn).findByText('Daily recurring');
     const card = recurringText.closest('.ant-card');
     expect(card).not.toBeNull();
-    expect(card).toHaveTextContent('Recurring');
+    expect(card).toHaveTextContent('重复');
     expect((card as HTMLElement).querySelector('.anticon-check-circle')).toBeNull();
     expect(saveTaskMock).not.toHaveBeenCalled();
   });

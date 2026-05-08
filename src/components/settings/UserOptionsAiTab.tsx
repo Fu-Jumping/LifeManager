@@ -1,6 +1,12 @@
 import React from 'react';
 import { AutoComplete, Button, Form, Input, Select, Space, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
+import {
+  CheckCircleFilled,
+  CloseCircleFilled,
+  ExclamationCircleFilled,
+  QuestionCircleFilled,
+} from '@ant-design/icons';
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -47,6 +53,19 @@ const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; seconda
   'new-api': { primary: '中转接口', secondary: 'New API' },
   'custom-openai-compatible': { primary: '自定义兼容接口', secondary: 'OpenAI Compatible' },
 };
+
+const PROVIDER_OPTION_ORDER: readonly AIProviderPreset[] = [
+  'deepseek',
+  'dashscope-qwen',
+  'moonshot-kimi',
+  'siliconflow',
+  'zhipu',
+  'openai',
+  'azure-openai',
+  'gemini-openai',
+  'new-api',
+  'custom-openai-compatible',
+];
 
 const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
   const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
@@ -153,6 +172,44 @@ const getValidationStatusLine = (
   };
 };
 
+const getValidationStatusMeta = (
+  result: AIConnectionValidationResult | null,
+): { icon: React.ReactNode; label: string; color: string; background: string } => {
+  if (!result) {
+    return {
+      icon: <QuestionCircleFilled />,
+      label: '未验证',
+      color: '#8c8c8c',
+      background: 'rgba(140, 140, 140, 0.12)',
+    };
+  }
+
+  if (!result.ok) {
+    return {
+      icon: <CloseCircleFilled />,
+      label: '连接失败',
+      color: '#ff4d4f',
+      background: 'rgba(255, 77, 79, 0.12)',
+    };
+  }
+
+  if (result.readiness === 'yellow') {
+    return {
+      icon: <ExclamationCircleFilled />,
+      label: '需要注意',
+      color: '#d48806',
+      background: 'rgba(250, 173, 20, 0.14)',
+    };
+  }
+
+  return {
+    icon: <CheckCircleFilled />,
+    label: '连接正常',
+    color: '#52c41a',
+    background: 'rgba(82, 196, 26, 0.12)',
+  };
+};
+
 const getModelDiscoveryLine = (
   loading: boolean,
   result: AIModelDiscoveryResult | null,
@@ -233,6 +290,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   );
   const secretStatusLine = getSecretStatusLine(aiSecretStatus);
   const validationStatusLine = getValidationStatusLine(aiValidationResult);
+  const validationStatusMeta = getValidationStatusMeta(aiValidationResult);
   const modelDiscoveryLine = getModelDiscoveryLine(
     aiModelDiscoveryLoading,
     aiModelDiscoveryResult,
@@ -251,7 +309,13 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     value: item.id,
     label: item.label,
   }));
-  const providerOptions = AI_PROVIDER_PRESETS.map((preset) => ({
+  const providerOptions = PROVIDER_OPTION_ORDER.map((presetId) => ({
+    value: presetId,
+    label: renderProviderLabel(presetId),
+  }));
+  const fallbackProviderOptions = AI_PROVIDER_PRESETS
+    .filter((preset) => !PROVIDER_OPTION_ORDER.includes(preset.id))
+    .map((preset) => ({
     value: preset.id,
     label: renderProviderLabel(preset.id),
   }));
@@ -278,7 +342,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         <Select
           placeholder="选择要接入的模型服务"
           onChange={handleProviderChange}
-          options={providerOptions}
+          options={[...providerOptions, ...fallbackProviderOptions]}
           optionLabelProp="label"
         />
       </Form.Item>
@@ -377,7 +441,38 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         style={{ width: '100%', marginTop: 16 }}
       >
         <Text type={secretStatusLine.type}>{secretStatusLine.text}</Text>
-        <Text type={validationStatusLine.type}>{validationStatusLine.text}</Text>
+        <div
+          data-testid="ai-validation-status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 12px',
+            borderRadius: 10,
+            background: 'var(--color-bg-subtle)',
+          }}
+        >
+          <span
+            aria-label={validationStatusMeta.label}
+            role="img"
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: '50%',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: validationStatusMeta.color,
+              background: validationStatusMeta.background,
+              flexShrink: 0,
+            }}
+          >
+            {validationStatusMeta.icon}
+          </span>
+          <Text type={validationStatusLine.type} style={{ marginBottom: 0 }}>
+            {validationStatusLine.text}
+          </Text>
+        </div>
         {inlineWarnings.map((warning) => (
           <Text key={warning} type="warning">{warning}</Text>
         ))}

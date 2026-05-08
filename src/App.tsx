@@ -28,10 +28,11 @@ import {
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
 import appIconUrl from './assets/logo.ico';
-import CustomLoading from './components/CustomLoading';
+import PageLoadingState from './components/PageLoadingState';
 import TitlebarDate from './components/TitlebarDate';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
+import { registerGlobalToastHandler } from './services/globalToast';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
 import type {
@@ -221,11 +222,7 @@ const sidebarItems: MenuItem[] = initialItems
   .filter((item) => item.key !== '10')
   .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
 
-const pageLoadingFallback = (
-  <div style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
-    <CustomLoading size={48} />
-  </div>
-);
+const pageLoadingFallback = <PageLoadingState size={48} />;
 
 const AI_DRAWER_WIDTH = 560;
 const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
@@ -280,6 +277,17 @@ const AppInner: React.FC = () => {
 
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
+
+  useEffect(() => {
+    return registerGlobalToastHandler((payload) => {
+      void messageApi.open({
+        type: payload.type ?? 'info',
+        content: payload.content,
+        duration: payload.duration,
+        key: payload.key,
+      });
+    });
+  }, [messageApi]);
 
   useEffect(() => {
     // Initial fetch of settings
@@ -990,6 +998,7 @@ const AppInner: React.FC = () => {
       </Suspense>
       {showGlobalAIFloat ? (
         <FloatButton
+          className="lm-global-ai-float"
           data-testid="global-ai-float-button"
           icon={<RobotOutlined />}
           tooltip="打开 AI 助手"

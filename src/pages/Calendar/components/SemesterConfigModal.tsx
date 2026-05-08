@@ -12,6 +12,8 @@ interface SemesterConfigModalProps {
   currentSemester?: Semester;
 }
 
+const DEFAULT_SEMESTER_TOTAL_WEEKS = 16;
+
 const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
   visible,
   onCancel,
@@ -39,7 +41,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     form.setFieldsValue({
       name: '2025-2026 第一学期',
       startDate: dayjs().startOf('week'),
-      totalWeeks: 20,
+      totalWeeks: DEFAULT_SEMESTER_TOTAL_WEEKS,
     });
   }, [visible, currentSemester, form]);
 

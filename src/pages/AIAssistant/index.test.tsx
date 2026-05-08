@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
 import { AI_ASSISTANT_DRAFT_STORAGE_KEY } from '../../services/aiAssistantDraftStorage';
+import * as globalToast from '../../services/globalToast';
 import AIAssistantPage from './index';
 
 const {
@@ -327,7 +328,7 @@ const findMainParseActionButton = async () => {
   for (const label of MAIN_PARSE_ACTION_LABELS) {
     const button = screen.queryByRole('button', { name: label });
     if (button) {
-      return button;
+      return button as HTMLButtonElement;
     }
   }
 
@@ -335,6 +336,24 @@ const findMainParseActionButton = async () => {
     name: (_name, element) => element?.tagName === 'BUTTON'
       && MAIN_PARSE_ACTION_LABELS.includes(element.textContent?.trim() ?? ''),
   });
+};
+
+const submitMainParseInput = async (
+  input: HTMLElement,
+  parseButton: HTMLButtonElement,
+  value: string,
+) => {
+  fireEvent.change(input, {
+    target: {
+      value,
+    },
+  });
+
+  await waitFor(() => {
+    expect(parseButton).not.toBeDisabled();
+  });
+
+  fireEvent.click(parseButton);
 };
 
 const renderPage = (props: Record<string, unknown> = {}) => render(
@@ -361,6 +380,30 @@ const getNestedInput = (container: HTMLElement): HTMLInputElement => {
 const getSelectTrigger = (container: HTMLElement): HTMLElement =>
   (container.querySelector('.ant-select-selector') as HTMLElement | null) ?? container;
 
+const createStoredDraftSnapshot = (overrides: Record<string, unknown> = {}) => ({
+  savedAt: '2026-05-08T09:00:00.000Z',
+  input: 'saved draft input',
+  followUpInput: '',
+  clarificationThread: {
+    baseInput: 'saved draft input',
+    followUps: [],
+  },
+  clarificationSelections: {},
+  parseResult: createParseSuccessResult({
+    tasks: [
+      {
+        title: 'Saved candidate',
+        isDailyPlan: false,
+      },
+    ],
+  }),
+  recallQuery: '',
+  recallResult: null,
+  coachInput: '',
+  coachResult: null,
+  ...overrides,
+});
+
 const parseIntoWorkbench = async (
   parsedOverrides: Record<string, unknown>,
   props: Record<string, unknown> = {},
@@ -371,12 +414,7 @@ const parseIntoWorkbench = async (
   const input = (await screen.findAllByRole('textbox'))[0];
   const parseButton = await findMainParseActionButton();
 
-  fireEvent.change(input, {
-    target: {
-      value: 'parse this input',
-    },
-  });
-  fireEvent.click(parseButton);
+  await submitMainParseInput(input, parseButton as HTMLButtonElement, 'parse this input');
 
   await waitFor(() => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -418,6 +456,251 @@ describe('AIAssistantPage', () => {
     };
   });
 
+  it('uses a global toast instead of an inline success alert after confirming a task candidate', async () => {
+    const showGlobalToastSpy = vi.spyOn(globalToast, 'showGlobalToast').mockImplementation(() => {});
+    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    const { container } = renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
+
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(showGlobalToastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'success',
+          content: '任务候选已写入任务管理',
+          duration: 1.5,
+        }),
+      );
+    });
+
+    expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
+  });
+
+  it('restores a saved draft through the explicit button without showing the legacy draft alert card', async () => {
+    localStorage.setItem(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        scopes: {
+          'source:ai-assistant': createStoredDraftSnapshot(),
+        },
+      }),
+    );
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(screen.queryByText('检测到最近一次未处理的 AI 解析草稿')).not.toBeInTheDocument();
+
+    const restoreButton = await screen.findByRole('button', { name: '恢复上次草稿' });
+    fireEvent.click(restoreButton);
+
+    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('saved draft input');
+    });
+    expect(await screen.findByText('Saved candidate')).toBeInTheDocument();
+  });
+
+  it('clears the current parse workspace and still allows restoring the last saved draft', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
+    const parseButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
+
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+
+    await waitFor(() => {
+      expect(input.value).toBe('');
+      expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
+    });
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '恢复上次草稿' }));
+
+    await waitFor(() => {
+      expect(input.value).toBe('turn this note into a task');
+    });
+    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
+  });
+
+  it('retries the last failed parse from the main input area', async () => {
+    parseInputMock
+      .mockRejectedValueOnce(new Error('Provider returned invalid JSON content'))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: 'Retried task',
+            isDailyPlan: false,
+          },
+        ],
+      }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'retry this parse');
+
+    expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          input: 'retry this parse',
+        }),
+      );
+    });
+    expect(await screen.findByText('Retried task')).toBeInTheDocument();
+  });
+
+  it('retries the last failed clarification parse with the previous follow-up context', async () => {
+    parseInputMock
+      .mockResolvedValueOnce(createParseSuccessResult({
+        clarifications: ['请补充这件事的安排时间'],
+      }))
+      .mockRejectedValueOnce(new Error('Provider returned invalid JSON content'))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: 'Clarified task',
+            isDailyPlan: true,
+          },
+        ],
+      }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, '帮我安排联系导师');
+
+    expect(await screen.findByText('AI 还需要你补充的信息')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId('ai-follow-up-input'), {
+      target: {
+        value: '明天下午三点',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '带着补充重新解析' }));
+
+    expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          input: expect.stringContaining('帮我安排联系导师'),
+        }),
+      );
+    });
+    expect(parseInputMock).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        input: expect.stringContaining('补充信息（回答上一轮追问）'),
+      }),
+    );
+    expect(parseInputMock).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        input: expect.stringContaining('明天下午三点'),
+      }),
+    );
+    expect(await screen.findByText('Clarified task')).toBeInTheDocument();
+  });
+
+  it('shows task date tags as today, tomorrow, or an explicit date based on the active anchor date', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Today task',
+          isDailyPlan: false,
+        },
+        {
+          title: 'Tomorrow task',
+          isDailyPlan: true,
+        },
+        {
+          title: 'Future task',
+          isDailyPlan: false,
+          planDate: '2026-05-12',
+        },
+      ],
+    }));
+
+    const { container } = renderPage({
+      surfaceMode: 'workbench',
+      entryContext: {
+        requestId: 'date-label-1',
+        source: 'daily-summary',
+        currentPage: 'daily-summary',
+        sourceLabel: '每日总结',
+        description: 'date label context',
+        activeDate: '2026-05-10',
+        sourceState: {
+          activeDate: '2026-05-10',
+        },
+      },
+    });
+
+    const input = (await screen.findAllByRole('textbox'))[0];
+    const parseButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'show date labels');
+
+    expect(await screen.findByText('Today task')).toBeInTheDocument();
+
+    const tagTexts = Array.from(container.querySelectorAll('.ant-tag'))
+      .map((tag) => tag.textContent?.trim())
+      .filter((text): text is string => Boolean(text));
+
+    expect(tagTexts).toContain('今天');
+    expect(tagTexts).toContain('明天');
+    expect(tagTexts).toContain('2026-05-12');
+  });
+
   it('hides the entry banner and legacy workbench panels', async () => {
     renderPage({
       surfaceMode: 'workbench',
@@ -455,12 +738,7 @@ describe('AIAssistantPage', () => {
     const input = (await screen.findAllByRole('textbox'))[0];
     const parseButton = await findMainParseActionButton();
 
-    fireEvent.change(input, {
-      target: {
-        value: 'turn this note into a task',
-      },
-    });
-    fireEvent.click(parseButton);
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -482,12 +760,7 @@ describe('AIAssistantPage', () => {
     const input = (await screen.findAllByRole('textbox'))[0];
     const parseButton = await findMainParseActionButton();
 
-    fireEvent.change(input, {
-      target: {
-        value: 'append this to today summary',
-      },
-    });
-    fireEvent.click(parseButton);
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'append this to today summary');
 
     await waitFor(() => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalled();
@@ -710,12 +983,7 @@ describe('AIAssistantPage', () => {
     const input = (await screen.findAllByRole('textbox'))[0];
     const parseButton = await findMainParseActionButton();
 
-    fireEvent.change(input, {
-      target: {
-        value: 'turn this note into a task',
-      },
-    });
-    fireEvent.click(parseButton);
+    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
 
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
     const mainRow = container.querySelector('.ant-row');
@@ -1050,12 +1318,11 @@ describe('AIAssistantPage', () => {
     const input = (await screen.findAllByRole('textbox'))[0];
     const parseButton = await findMainParseActionButton();
 
-    fireEvent.change(input, {
-      target: {
-        value: 'append this to today summary but keep it hidden',
-      },
-    });
-    fireEvent.click(parseButton);
+    await submitMainParseInput(
+      input,
+      parseButton as HTMLButtonElement,
+      'append this to today summary but keep it hidden',
+    );
 
     await waitFor(() => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({

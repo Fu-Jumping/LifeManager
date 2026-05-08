@@ -19,7 +19,15 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
   onClockFormatChange,
   onFontFamilyChange,
 }) => (
-  <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
+  <div
+    style={{
+      padding: 16,
+      width: 320,
+      color: 'var(--color-text-main)',
+      background: 'var(--color-bg-container)',
+      borderRadius: 20,
+    }}
+  >
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>

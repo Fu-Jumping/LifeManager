@@ -193,13 +193,24 @@ describe('UserOptionsModal daily summary sections', () => {
       </AntdApp>,
     );
 
+    expect(await screen.findByRole('tab', { name: /基础设置/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /时间设置/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /数据设置/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /提醒与通知/ })).not.toBeInTheDocument();
+
     const displayTab = await screen.findByRole('tab', { name: /显示设置/ });
     fireEvent.click(displayTab);
 
     expect(screen.queryByRole('tab', { name: /^每日总结$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('效果预览')).not.toBeInTheDocument();
 
     const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible');
     const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
+
+    expect(within(visibleDropzone).getByText('待办清单')).toBeInTheDocument();
+    expect(within(visibleDropzone).getByText('明日计划')).toBeInTheDocument();
+    expect(screen.queryByText('任务板块')).not.toBeInTheDocument();
+    expect(screen.queryByText('明天任务')).not.toBeInTheDocument();
 
     expect(within(visibleDropzone).getByTestId('daily-summary-section-card-tasks')).toBeInTheDocument();
     expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-focus')).toBeInTheDocument();

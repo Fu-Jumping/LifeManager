@@ -31,7 +31,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
             style={{ 
                 display: 'flex', 
                 position: 'relative', 
-                height: hours.length * HOUR_HEIGHT + 24, // Extra padding
+                height: hours.length * HOUR_HEIGHT,
                 minWidth: '100%',
                 userSelect: 'none'
             }}
@@ -52,10 +52,11 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                         style={{ 
                             height: HOUR_HEIGHT, 
                             borderBottom: '1px solid var(--color-border-light)',
-                            position: 'relative',
-                            textAlign: 'right',
-                            paddingRight: 8,
-                            top: -10 // Offset label to align with grid line
+                            display: 'flex',
+                            justifyContent: 'flex-end',
+                            alignItems: 'flex-start',
+                            padding: '2px 8px 0 0',
+                            boxSizing: 'border-box',
                         }}
                     >
                         <Text type="secondary" style={{ fontSize: 12 }}>
@@ -99,10 +100,11 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                             key={dayIndex}
                             style={{ 
                                 flex: 1, 
-                                borderRight: '1px solid var(--color-border-light)',
+                                borderRight: dayIndex === 6 ? 'none' : '1px solid var(--color-border-light)',
                                 position: 'relative',
                                 background: isToday ? 'var(--color-item-hover)' : 'transparent',
-                                zIndex: 1
+                                zIndex: 1,
+                                boxSizing: 'border-box',
                             }}
                         >
                             {slots.map(({ hour, min }) => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SemesterConfigModal from './SemesterConfigModal';
@@ -76,5 +76,17 @@ describe('SemesterConfigModal command wiring', () => {
       );
     });
     expect(updateDB).not.toHaveBeenCalled();
+  });
+
+  it('defaults new semesters to 16 weeks', async () => {
+    render(
+      <SemesterConfigModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByRole('spinbutton')).toHaveValue('16');
   });
 });

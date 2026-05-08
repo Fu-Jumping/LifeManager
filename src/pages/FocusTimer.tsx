@@ -38,6 +38,7 @@ import {
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
+import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
 
 const { Suspense, lazy } = React;
@@ -78,6 +79,34 @@ const FOCUS_FOREGROUND_COLOR = '#fff';
 const FOCUS_FOREGROUND_MUTED = 'rgba(255,255,255,0.88)';
 const FOCUS_FOREGROUND_SUBTLE = 'rgba(255,255,255,0.72)';
 const FOCUS_TEXT_SHADOW = '0 1px 3px rgba(0,0,0,0.8)';
+const FOCUS_ICON_FILTER = 'drop-shadow(0 1px 2px rgba(0,0,0,0.65))';
+const FOCUS_ICON_BUTTON_SURFACE = 'rgba(0,0,0,0.22)';
+const FOCUS_ICON_BUTTON_SHADOW = '0 10px 24px rgba(0,0,0,0.18)';
+const FOCUS_SIDEBAR_CARD_SURFACE = 'rgba(0,0,0,0.28)';
+const FOCUS_SIDEBAR_CARD_SURFACE_ACTIVE = 'rgba(0,0,0,0.34)';
+const FOCUS_SIDEBAR_CARD_BORDER = 'rgba(255,255,255,0.2)';
+const FOCUS_SIDEBAR_CARD_SHADOW = '0 10px 24px rgba(0,0,0,0.18)';
+
+const getFocusIconStyle = (color = FOCUS_FOREGROUND_COLOR): React.CSSProperties => ({
+  color,
+  filter: FOCUS_ICON_FILTER,
+});
+
+const focusOverlayIconButtonStyle: React.CSSProperties = {
+  background: 'transparent',
+  border: 'none',
+  color: FOCUS_FOREGROUND_COLOR,
+  boxShadow: 'none',
+  textShadow: FOCUS_TEXT_SHADOW,
+};
+
+const focusOverlaySurfaceButtonStyle: React.CSSProperties = {
+  background: FOCUS_ICON_BUTTON_SURFACE,
+  border: 'none',
+  color: FOCUS_FOREGROUND_COLOR,
+  boxShadow: FOCUS_ICON_BUTTON_SHADOW,
+  textShadow: FOCUS_TEXT_SHADOW,
+};
 
 const DEFAULT_BACKGROUNDS: BackgroundItem[] = [
   {
@@ -143,6 +172,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [isBackgroundPanelOpen, setIsBackgroundPanelOpen] = useState(false);
   const [isAudioPanelOpen, setIsAudioPanelOpen] = useState(false);
   const [isDisplayPanelOpen, setIsDisplayPanelOpen] = useState(false);
+  const sidebarScrollbar = useTransientScrollbar();
   
   // Ambient State
   const [backgrounds, setBackgrounds] = useState<BackgroundItem[]>(DEFAULT_BACKGROUNDS);
@@ -1616,8 +1646,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     }
                     className="liquid-glass focus-sidebar-card"
                     style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
-                    styles={{ body: { flex: 1, overflowY: 'auto', padding: '0 12px 12px 12px', display: 'flex', flexDirection: 'column' } }}
+                    styles={{ body: { flex: 1, minHeight: 0, padding: '0 12px 12px 12px', display: 'flex', flexDirection: 'column' } }}
                   >
+                      <div
+                        className={sidebarScrollbar.scrollbarClassName}
+                        onScroll={sidebarScrollbar.handleScroll}
+                        style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 2 }}
+                      >
                       <Tabs 
                         className="focus-sidebar-tabs"
                         activeKey={sidebarTab} 
@@ -1634,17 +1669,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 children: (
                     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
                         {todayTasks.length > 0 ? (
-                            <div style={{ flex: 1, overflowY: 'auto' }}>
+                            <div style={{ flex: 1 }}>
                                 {todayTasks.map((item) => (
                                     <div
                                         key={item.id}
                                         className="ant-list-item"
                                         style={{
-                                            background: item.status === 'completed' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)',
+                                            background: item.status === 'completed' ? FOCUS_SIDEBAR_CARD_SURFACE : FOCUS_SIDEBAR_CARD_SURFACE_ACTIVE,
                                             borderRadius: 12,
                                             marginBottom: 8,
                                             padding: '12px 16px',
-                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : '1px solid rgba(255,255,255,0.14)',
+                                            border: item.status === 'completed' ? '1px solid var(--color-primary)' : `1px solid ${FOCUS_SIDEBAR_CARD_BORDER}`,
+                                            boxShadow: FOCUS_SIDEBAR_CARD_SHADOW,
                                             transition: 'all 0.2s',
                                             opacity: item.status === 'completed' ? 0.8 : 1,
                                             display: 'flex',
@@ -1755,7 +1791,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                   </span>
                                 ),
                                 children: (
-                                    <div style={{ height: '100%', overflowY: 'auto' }}>
+                                    <div style={{ height: '100%' }}>
                                         {todayHabits.length > 0 ? (
                                             <div>
                                                 {todayHabits.map((item) => {
@@ -1770,10 +1806,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                             style={{
                                                                 marginBottom: 12,
                                                                 padding: '10px 12px',
-                                                                background: isCompleted ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.14)',
+                                                                background: isCompleted ? FOCUS_SIDEBAR_CARD_SURFACE : FOCUS_SIDEBAR_CARD_SURFACE_ACTIVE,
                                                                 borderRadius: 12,
-                                                                border: isCompleted ? '1px solid var(--color-primary)' : '1px solid rgba(255,255,255,0.14)',
+                                                                border: isCompleted ? '1px solid var(--color-primary)' : `1px solid ${FOCUS_SIDEBAR_CARD_BORDER}`,
                                                                 borderLeft: `4px solid ${item.color || '#1677ff'}`,
+                                                                boxShadow: FOCUS_SIDEBAR_CARD_SHADOW,
                                                                 opacity: isCompleted ? 0.9 : 1
                                                             }}
                                                         >
@@ -1804,14 +1841,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                     {item.type === 'boolean' && (
                                                                         <Tooltip title={isCompleted ? "取消打卡" : "打卡"}>
                                                                             <Button
-                                                                                type={isCompleted ? 'primary' : 'default'}
+                                                                                type="text"
                                                                                 size="small"
                                                                                 shape="circle"
-                                                                                icon={<CheckCircleOutlined />}
+                                                                                icon={<CheckCircleOutlined style={getFocusIconStyle()} />}
                                                                                 onClick={async (e) => {
                                                                                     e.stopPropagation();
                                                                                     const nextValue = isCompleted ? 0 : item.goal;
                                                                                     await persistHabitValue(item, nextValue);
+                                                                                }}
+                                                                                style={{
+                                                                                  ...focusOverlayIconButtonStyle,
+                                                                                  opacity: isCompleted ? 0.82 : 1,
                                                                                 }}
                                                                             />
                                                                         </Tooltip>
@@ -1823,11 +1864,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                                 type="text"
                                                                                 size="small"
                                                                                 shape="circle"
-                                                                                icon={<PlusCircleOutlined />}
+                                                                                icon={<PlusCircleOutlined style={getFocusIconStyle()} />}
                                                                                 onClick={async (e) => {
                                                                                     e.stopPropagation();
                                                                                     await persistHabitValue(item, current + 1);
                                                                                 }}
+                                                                                style={focusOverlayIconButtonStyle}
                                                                             />
                                                                         </Tooltip>
                                                                     )}
@@ -1838,8 +1880,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                                                 type="text"
                                                                                 size="small"
                                                                                 shape="circle"
-                                                                                icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />}
+                                                                                icon={<PlayCircleFilled style={getFocusIconStyle()} />}
                                                                                 onClick={() => handleQuickStartHabit(item)}
+                                                                                style={focusOverlayIconButtonStyle}
                                                                             />
                                                                         </Tooltip>
                                                                     )}
@@ -1864,6 +1907,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             }
                         ]}
                       />
+                      </div>
                   </Card>
               </div>
 
@@ -2271,16 +2315,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             <Tooltip title="切换下一首背景音">
                                 <Button 
                                     shape="circle" 
-                                    icon={<StepForwardOutlined />} 
+                                    icon={<StepForwardOutlined style={getFocusIconStyle()} />} 
                                     size="large" 
                                     onClick={handleNextTrack}
                                     style={{ 
+                                        ...focusOverlaySurfaceButtonStyle,
                                         width: 80, 
                                         height: 80, 
                                         fontSize: 32,
-                                        background: isFullScreen ? 'rgba(255,255,255,0.2)' : 'var(--color-bg-subtle)',
-                                        color: FOCUS_FOREGROUND_COLOR,
-                                        border: 'none',
                                         cursor: 'pointer'
                                     }}
                                 />

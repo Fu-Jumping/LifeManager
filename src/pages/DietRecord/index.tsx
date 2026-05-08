@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   DatePicker,
-  FloatButton,
   Typography,
   Space,
   Divider,
@@ -56,7 +55,7 @@ const DietRecordPage: React.FC<DietRecordPageProps> = ({
   const isToday = selectedDate.isSame(dayjs(), 'day');
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '24px' }}>
+    <div style={{ height: '100%', overflowY: 'auto', padding: 'clamp(16px, 3vw, 24px)' }}>
       <div style={{ maxWidth: 800, margin: '0 auto' }}>
         <div
           style={{
@@ -73,6 +72,14 @@ const DietRecordPage: React.FC<DietRecordPageProps> = ({
             <Text type="secondary">记录每一餐和饮水，把健康线索留在当天。</Text>
           </div>
           <Space wrap>
+            <Button
+              type="primary"
+              shape="round"
+              icon={<PlusOutlined />}
+              onClick={() => setIsModalVisible(true)}
+            >
+              添加饮食记录
+            </Button>
             <Button
               icon={<CalendarOutlined />}
               onClick={() => setSelectedDate(dayjs())}
@@ -101,15 +108,6 @@ const DietRecordPage: React.FC<DietRecordPageProps> = ({
 
         <DietTimeline date={selectedDateText} />
       </div>
-
-      <FloatButton
-        type="primary"
-        icon={<PlusOutlined />}
-        tooltip="记一笔"
-        onClick={() => setIsModalVisible(true)}
-        style={{ right: 48, bottom: 48 }}
-      />
-
       {isModalVisible ? (
         <Suspense fallback={dialogFallback}>
           <DietEntryModal

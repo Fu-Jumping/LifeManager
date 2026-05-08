@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, InputNumber, Popconfirm, Radio, Select } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type BackgroundItem = {
   id: string;
@@ -110,9 +111,14 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
   const containerHeight = 300;
   const itemHeight = 48;
   const gap = 8;
+  const backgroundScrollbar = useTransientScrollbar();
 
   return (
-    <div style={{ height: containerHeight, overflowY: 'auto' }}>
+    <div
+      className={backgroundScrollbar.scrollbarClassName}
+      onScroll={backgroundScrollbar.handleScroll}
+      style={{ height: containerHeight, overflowY: 'auto', borderRadius: 14 }}
+    >
       {backgrounds.length === 0 ? (
         <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景图，请导入</div>
       ) : (
@@ -224,7 +230,15 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
             : 'custom';
 
   return (
-    <div style={{ padding: 16, width: 320, color: 'var(--color-text-main)', background: 'var(--color-bg-container)' }}>
+    <div
+      style={{
+        padding: 16,
+        width: 320,
+        color: 'var(--color-text-main)',
+        background: 'var(--color-bg-container)',
+        borderRadius: 20,
+      }}
+    >
       <div style={{ marginBottom: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>

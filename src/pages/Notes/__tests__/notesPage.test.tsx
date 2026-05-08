@@ -257,6 +257,8 @@ describe('NotesPage UI', () => {
 
     fireEvent.click(within(sidebarHeader as HTMLElement).getByRole('button', { name: '工作区详情' }));
 
+    const workspaceDialog = screen.getByRole('dialog', { name: '工作区详情' });
+    expect(sidebarHeader?.contains(workspaceDialog)).toBe(false);
     expect(screen.getByDisplayValue('C:\\Users\\sky\\Documents\\very-long-notes-workspace')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '复制路径' }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('C:\\Users\\sky\\Documents\\very-long-notes-workspace');

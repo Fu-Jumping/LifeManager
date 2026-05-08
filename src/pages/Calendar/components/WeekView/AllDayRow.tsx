@@ -4,6 +4,7 @@ import { Checkbox } from 'antd';
 import dayjs from 'dayjs';
 import { Droppable, Draggable } from '@hello-pangea/dnd';
 import type { Task } from '../../../../types';
+import { TIME_COLUMN_WIDTH } from '../../utils';
 
 interface AllDayRowProps {
     tasks: Task[]; // Should be filtered for the week
@@ -12,18 +13,29 @@ interface AllDayRowProps {
     onTaskClick?: (task: Task) => void;
 }
 
+const ALL_DAY_ROW_MIN_HEIGHT = 60;
+const ALL_DAY_ROW_MAX_HEIGHT = 132;
+
 const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick }) => {
     return (
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border-light)', minHeight: 60 }}>
+        <div
+            style={{
+                display: 'flex',
+                borderBottom: '1px solid var(--color-border-light)',
+                minHeight: ALL_DAY_ROW_MIN_HEIGHT,
+                maxHeight: ALL_DAY_ROW_MAX_HEIGHT,
+            }}
+        >
             {/* Label Column */}
             <div style={{ 
-                width: 60, 
+                width: TIME_COLUMN_WIDTH, 
                 borderRight: '1px solid var(--color-border-light)', 
                 display: 'flex', 
-                alignItems: 'center', 
+                alignItems: 'flex-start', 
                 justifyContent: 'center', 
                 background: 'var(--color-bg-subtle)',
-                flexShrink: 0
+                flexShrink: 0,
+                paddingTop: 8,
             }}>
                 <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>全天</span>
             </div>
@@ -57,7 +69,14 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                 <div 
                                     ref={provided.innerRef}
                                     {...provided.droppableProps}
-                                    style={{ flex: 1, borderRight: '1px solid var(--color-border-light)', padding: 4, minWidth: 0 }}
+                                    style={{
+                                        flex: 1,
+                                        borderRight: dayIndex === 6 ? 'none' : '1px solid var(--color-border-light)',
+                                        padding: 4,
+                                        minWidth: 0,
+                                        overflowY: 'auto',
+                                        scrollbarGutter: 'stable',
+                                    }}
                                 >
                                     {dayTasks.map((task, index) => (
                                         <Draggable key={task.id} draggableId={task.id} index={index}>

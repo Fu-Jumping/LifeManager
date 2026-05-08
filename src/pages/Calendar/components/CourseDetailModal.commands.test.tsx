@@ -40,6 +40,14 @@ describe('CourseDetailModal command wiring', () => {
     vi.clearAllMocks();
   });
 
+  const findCommonAncestor = (a: HTMLElement, b: HTMLElement) => {
+    let current: HTMLElement | null = a;
+    while (current && !current.contains(b)) {
+      current = current.parentElement;
+    }
+    return current;
+  };
+
   it('updates a course task status through task command', async () => {
     render(
       <CourseDetailModal
@@ -212,5 +220,51 @@ describe('CourseDetailModal command wiring', () => {
       expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exception-1');
     });
     expect(updateDB).not.toHaveBeenCalled();
+  });
+
+  it('uses theme-aware note styles and wraps course meta rows responsively', async () => {
+    render(
+      <CourseDetailModal
+        visible
+        onCancel={() => undefined}
+        course={{
+          id: 'course-1',
+          name: 'Linear Algebra',
+          color: '#1677ff',
+          schedule: [],
+          semesterId: 'semester-1',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+        }}
+        schedule={{
+          id: 'schedule-1',
+          dayOfWeek: 1,
+          startTime: '09:00',
+          endTime: '10:00',
+          weekType: 'all',
+          startWeek: 1,
+          endWeek: 20,
+        }}
+        date="2026-03-16"
+        exceptions={[]}
+        tasks={[]}
+        onEditCourse={() => undefined}
+        onAddTask={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+
+    const timeText = await screen.findByText('09:00 - 10:00');
+    const locationText = screen.getByText('未设置地点');
+    const infoRow = findCommonAncestor(timeText, locationText);
+    const emptyNote = screen
+      .getByText('暂无课程备注')
+      .closest('div[style*="min-height: 40px"]');
+
+    expect(infoRow).not.toBeNull();
+    expect(infoRow).toHaveStyle({ flexWrap: 'wrap' });
+    expect(emptyNote?.getAttribute('style')).toContain('background: var(--color-bg-subtle)');
+    expect(emptyNote?.getAttribute('style')).toContain('color: var(--color-text-tertiary)');
+    expect(emptyNote?.getAttribute('style')).toContain('border: 1px solid var(--color-border-light)');
   });
 });

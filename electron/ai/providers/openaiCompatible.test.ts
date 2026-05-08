@@ -210,6 +210,52 @@ describe('openai-compatible provider streaming', () => {
     });
   });
 
+  it('extracts JSON from responses streaming payloads that include wrapper text', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: 'gpt-4.1-mini',
+        stream: true,
+      });
+
+      return createEventStreamResponse([
+        'event: response.output_text.delta',
+        `data: ${JSON.stringify({
+          delta: `先给你整理结果：\n\`\`\`json\n${STREAM_JSON}\n\`\`\`\n以上是结构化结果。`,
+        })}`,
+        '',
+        'event: response.completed',
+        'data: {"id":"resp_2"}',
+        '',
+      ]);
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'responses',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
   it('uses chat completions as the official primary surface for DeepSeek', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

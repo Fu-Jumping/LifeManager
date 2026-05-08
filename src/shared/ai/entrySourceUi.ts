@@ -40,7 +40,7 @@ const ENTRY_SOURCE_UI: Record<AIAssistantEntrySource, AIAssistantEntrySourceUi> 
     sourceLabel: '每日总结',
     description: '整理今日记录、今日总结和任务安排',
     entryButtonLabel: 'AI 整理今日内容',
-    defaultSuggestedInput: '请帮我把今天想到的内容整理成任务和今日总结补充；如果有明天的事，也请直接整理成明天任务：\n\n',
+    defaultSuggestedInput: '',
     inputTitle: '整理今日内容',
     intro: '直接输入今天的记录和计划想法，AI 会生成候选。',
     placeholder: '例如：今天把统计页导出问题处理掉，再补几句今日总结，并把明天找导师写进计划。',

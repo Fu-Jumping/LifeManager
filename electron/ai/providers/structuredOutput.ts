@@ -328,7 +328,7 @@ const parseStructuredOutputFromSse = (
   });
 
   if (accumulatedText.trim()) {
-    return parseJsonPayload(accumulatedText, surface);
+    return parseStructuredJsonText(accumulatedText, surface);
   }
 
   if (completedPayload && options.extractCompletedText) {

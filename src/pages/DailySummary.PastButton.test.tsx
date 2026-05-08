@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import DailySummary from './DailySummary';
 import dayjs from 'dayjs';
+import { getDB } from '../services/db';
 
 vi.mock('../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
@@ -30,6 +31,9 @@ vi.mock('../services/db', () => ({
 }));
 
 vi.mock('../hooks/useAphorism', () => ({ useDailyQuote: () => 'Test Quote' }));
+vi.mock('../components/PageLoadingState', () => ({
+  default: () => <div data-testid="page-loading-state">loading</div>,
+}));
 
 vi.mock('html2canvas', () => ({
   default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
@@ -51,6 +55,36 @@ vi.mock('antd', async (importOriginal) => {
 });
 
 describe('DailySummary 自选按钮', () => {
+  const createDbSnapshot = () => ({
+    settings: {
+      schedule: { dayStartHour: 0 },
+      general: {},
+      focus: {},
+      notifications: {},
+      interface: {},
+      diet: {},
+    },
+    tasks: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    sleepRecords: [],
+    dietRecords: [],
+    waterRecords: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [],
+  });
+
+  beforeEach(() => {
+    (getDB as any).mockReset();
+    (getDB as any).mockResolvedValue(createDbSnapshot());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('渲染名为“自选”的按钮', async () => {
     render(<DailySummary />);
     expect(await screen.findByRole('button', { name: '自选' })).toBeInTheDocument();
@@ -63,12 +97,14 @@ describe('DailySummary 自选按钮', () => {
     await waitFor(() => {
       expect(screen.getByTestId('select-today')).toBeInTheDocument();
     });
-    
+
     fireEvent.click(screen.getByTestId('select-today'));
-    
-    const todayLabel = await screen.findByText('今日');
+
+    const todayButton = await screen.findByTestId('daily-summary-view-today');
     await waitFor(() => {
-        expect(todayLabel.closest('.ant-segmented-item')).toHaveClass('ant-segmented-item-selected');
+      expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('daily-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
     });
   }, 30000);
 
@@ -81,14 +117,16 @@ describe('DailySummary 自选按钮', () => {
     });
 
     fireEvent.click(screen.getByTestId('select-yesterday'));
-    
-    const yesterdayLabel = await screen.findByText('昨日');
+
+    const yesterdayButton = await screen.findByTestId('daily-summary-view-yesterday');
     await waitFor(() => {
-        expect(yesterdayLabel.closest('.ant-segmented-item')).toHaveClass('ant-segmented-item-selected');
+      expect(yesterdayButton).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
     });
   }, 30000);
 
-  it('选择自选日期时 Segmented 不应有选中项', async () => {
+  it('选择自选日期时切换到自选视图并取消今日和昨日选中态', async () => {
     render(<DailySummary />);
     fireEvent.click(await screen.findByRole('button', { name: '自选' }));
     
@@ -97,13 +135,58 @@ describe('DailySummary 自选按钮', () => {
     });
 
     fireEvent.click(screen.getByTestId('select-past'));
-    
-    const todayLabel = await screen.findByText('今日');
-    const yesterdayLabel = await screen.findByText('昨日');
-    
+
     await waitFor(() => {
-        expect(todayLabel.closest('.ant-segmented-item')).not.toHaveClass('ant-segmented-item-selected');
-        expect(yesterdayLabel.closest('.ant-segmented-item')).not.toHaveClass('ant-segmented-item-selected');
+      expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('daily-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'true');
     });
+  }, 30000);
+
+  it('首屏加载后切换日期不会重新进入全页 loading', async () => {
+    let resolveDeferredFetch: ((value: ReturnType<typeof createDbSnapshot>) => void) | null = null;
+    (getDB as any)
+      .mockResolvedValueOnce(createDbSnapshot())
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveDeferredFetch = resolve;
+      }))
+      .mockResolvedValue(createDbSnapshot());
+
+    render(<DailySummary />);
+
+    expect(await screen.findByRole('button', { name: '自选' })).toBeInTheDocument();
+    expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '自选' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('select-yesterday')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('select-yesterday'));
+
+    expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+    resolveDeferredFetch?.(createDbSnapshot());
+  }, 30000);
+
+  it('主滚动容器只在滚动期间显示滚动条样式', async () => {
+    render(<DailySummary />);
+
+    const scrollContainer = await screen.findByTestId('daily-summary-scroll-container');
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.scroll(scrollContainer, { target: { scrollTop: 120 } });
+      expect(scrollContainer).toHaveClass('is-scrolling');
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(scrollContainer).not.toHaveClass('is-scrolling');
+    } finally {
+      vi.useRealTimers();
+    }
   }, 30000);
 });

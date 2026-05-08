@@ -14,7 +14,7 @@ import type { DBData, Task, TaskStatus, Course, Semester, CourseSchedule } from 
 import { resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
 import WeekView from './components/WeekView';
 import { getSemesterWeek, getWeekRange } from './utils';
-import CustomLoading from '../../components/CustomLoading';
+import PageLoadingState from '../../components/PageLoadingState';
 import { formatMonthDay, formatMonthTitle } from '../../utils/dateFormatting';
 import type {
   AIAssistantCalendarSourceState,
@@ -198,7 +198,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     };
 
     if (loading || !data) {
-        return <CustomLoading size={48} style={{ marginTop: 100 }} />;
+        return <PageLoadingState size={48} />;
     }
 
     const weekStartDay = data.settings?.schedule.startOfWeek ?? 1;
@@ -237,15 +237,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             <Content style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                 {/* Header */}
         <div style={{ 
-            padding: '16px 24px', 
+            padding: '16px clamp(16px, 3vw, 24px)', 
             background: 'var(--color-bg-container)', 
             borderBottom: '1px solid var(--color-border-light)',
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'center',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: 16,
             flexShrink: 0
         }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', minWidth: 0 }}>
                 <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Title level={4} style={{ margin: 0 }}>
@@ -259,14 +261,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                         {currentSemester?.name || '未设置学期'}
                     </Text>
                 </div>
-                <Space>
+                <Space wrap>
                     <Button icon={<LeftOutlined />} onClick={goPrevWeek} />
                     <Button onClick={goToday}>今天</Button>
                     <Button icon={<RightOutlined />} onClick={goNextWeek} />
                 </Space>
             </div>
 
-            <Space>
+            <Space wrap>
                 <Text type="secondary">
                     {formatMonthDay(startOfWeek, data.settings)} - {formatMonthDay(endOfWeek, data.settings)}
                 </Text>

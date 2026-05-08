@@ -1,0 +1,93 @@
+:root {
+  --lm-passive-bubble-bg: #000;
+  --lm-passive-bubble-text: rgba(255, 255, 255, 0.96);
+  --lm-passive-bubble-radius: 18px;
+  --lm-passive-bubble-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+}
+
+.ant-tooltip,
+.ant-popover:not(.ant-popconfirm) {
+  --antd-arrow-background-color: var(--lm-passive-bubble-bg);
+}
+
+.ant-tooltip .ant-tooltip-inner,
+.ant-popover:not(.ant-popconfirm) .ant-popover-inner {
+  background: var(--lm-passive-bubble-bg) !important;
+  color: var(--lm-passive-bubble-text) !important;
+  border: none !important;
+  border-radius: var(--lm-passive-bubble-radius) !important;
+  box-shadow: var(--lm-passive-bubble-shadow) !important;
+  outline: none !important;
+}
+
+.ant-tooltip .ant-tooltip-arrow::before,
+.ant-tooltip .ant-tooltip-arrow::after,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::after {
+  background: var(--lm-passive-bubble-bg) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+.ant-tooltip .ant-tooltip-arrow,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow {
+  filter: none !important;
+}
+
+.ant-popover:not(.ant-popconfirm) .ant-popover-title,
+.ant-popover:not(.ant-popconfirm) .ant-popover-inner-content,
+.ant-tooltip .ant-tooltip-inner {
+  background: transparent !important;
+  color: var(--lm-passive-bubble-text) !important;
+  line-height: 1.4;
+}
+
+.ant-popover:not(.ant-popconfirm) .ant-popover-title {
+  border-bottom: none !important;
+}
+
+.lm-global-ai-float:hover {
+  transform: translateY(-4px) scale(1.03);
+}
+
+.transient-scrollbars {
+  --lm-scrollbar-thumb: transparent;
+  --lm-scrollbar-size: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.transient-scrollbars::-webkit-scrollbar {
+  width: var(--lm-scrollbar-size);
+  height: var(--lm-scrollbar-size);
+  background: transparent;
+}
+
+.transient-scrollbars::-webkit-scrollbar-track,
+.transient-scrollbars::-webkit-scrollbar-track-piece,
+.transient-scrollbars::-webkit-scrollbar-corner,
+.transient-scrollbars::-webkit-scrollbar-button,
+.transient-scrollbars::-webkit-scrollbar-button:single-button,
+.transient-scrollbars::-webkit-scrollbar-button:double-button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  width: 0;
+  height: 0;
+}
+
+.transient-scrollbars::-webkit-scrollbar-thumb {
+  background: var(--lm-scrollbar-thumb);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  min-height: 40px;
+  min-width: 40px;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.transient-scrollbars.is-scrolling {
+  --lm-scrollbar-thumb: rgba(15, 23, 42, 0.34);
+  scrollbar-color: var(--lm-scrollbar-thumb) transparent;
+}

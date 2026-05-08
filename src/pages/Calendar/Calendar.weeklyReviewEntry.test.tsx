@@ -33,6 +33,13 @@ vi.mock('./components/WeeklyReviewModal', () => ({
 
 describe('CalendarPage weekly review entry', () => {
   const RealDate = Date;
+  const findCommonAncestor = (a: HTMLElement, b: HTMLElement) => {
+    let current: HTMLElement | null = a;
+    while (current && !current.contains(b)) {
+      current = current.parentElement;
+    }
+    return current;
+  };
   const buildCalendarDb = (overrides: Record<string, unknown> = {}) => ({
     tasks: [],
     habits: [],
@@ -173,5 +180,20 @@ describe('CalendarPage weekly review entry', () => {
     expect(screen.queryByTestId('calendar-ai-coach-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('calendar-pending-memory-reminder')).not.toBeInTheDocument();
     expect(screen.queryByTestId('calendar-pending-memory-ai-button')).not.toBeInTheDocument();
+  });
+
+  it('wraps the calendar header controls for narrow layouts', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    const todayButton = await screen.findByRole('button', { name: /今\s*天/ });
+    const manageButton = screen.getByRole('button', { name: /课程管理/ });
+    const header = findCommonAncestor(todayButton, manageButton);
+
+    expect(header).not.toBeNull();
+    expect(header).toHaveStyle({ flexWrap: 'wrap' });
   });
 });

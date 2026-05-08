@@ -1,6 +1,6 @@
 import React from 'react';
 import { App as AntdApp } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,6 +83,16 @@ describe('FocusTimer visual contrast and display copy', () => {
           title: '习惯一',
           type: 'boolean',
           goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'h2',
+          title: '计次习惯',
+          type: 'count',
+          goal: 3,
           unit: '次',
           frequency: { type: 'daily' },
           archived: false,
@@ -188,5 +198,43 @@ describe('FocusTimer visual contrast and display copy', () => {
     );
 
     expect(screen.getByText('经典衬线')).toBeInTheDocument();
+  });
+
+  it('keeps quick action controls on focus surfaces readable in light mode', async () => {
+    const { container } = render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: /习惯打卡/ }));
+    await screen.findByText('习惯一');
+    await screen.findByText('计次习惯');
+
+    const booleanHabitRow = screen.getByText('习惯一').closest('div')?.parentElement?.parentElement;
+    const countHabitRow = screen.getByText('计次习惯').closest('div')?.parentElement?.parentElement;
+    const booleanHabitButton = booleanHabitRow?.querySelector('[data-icon="check-circle"]')?.closest('button');
+    const countHabitButton = countHabitRow?.querySelector('[data-icon="plus-circle"]')?.closest('button');
+    const nextTrackButton = container.querySelector('[data-icon="step-forward"]')?.closest('button');
+
+    expect(booleanHabitButton).toHaveStyle({
+      background: 'transparent',
+      color: '#fff',
+    });
+    expect(countHabitButton).toHaveStyle({
+      background: 'transparent',
+      color: '#fff',
+    });
+    expect(nextTrackButton).toHaveStyle({
+      background: 'rgba(0,0,0,0.22)',
+      color: '#fff',
+    });
+
+    expect(booleanHabitButton?.querySelector('[role="img"]')).toHaveStyle({
+      filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.65))',
+    });
+    expect(countHabitButton?.querySelector('[role="img"]')).toHaveStyle({
+      filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.65))',
+    });
   });
 });
