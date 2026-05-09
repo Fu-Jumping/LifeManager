@@ -1349,7 +1349,7 @@ describe('ai assistant commands', () => {
       {
         date: '2026-04-17',
         mealType: 'lunch',
-        itemsText: '鸡蛋面',
+        name: '鸡蛋面',
       },
       {
         defaultDate: '2026-04-17',
@@ -1393,11 +1393,11 @@ describe('ai assistant commands', () => {
       {
         date: '2026-04-17',
         mealType: 'dinner',
-        itemsText: '鸡胸肉沙拉',
+        name: '鸡胸肉沙拉',
+        icons: ['FaLeaf', 'FaDrumstickBite'],
         tags: ['homemade', 'high-protein'],
         feeling: 'light',
         cost: 26,
-        healthScore: 5,
       },
       {
         defaultDate: '2026-04-17',
@@ -1409,11 +1409,13 @@ describe('ai assistant commands', () => {
       expect.objectContaining({
         id: 'diet-ai-structured-1',
         type: 'dinner',
+        time: '17:00',
         name: '鸡胸肉沙拉',
+        icons: ['FaLeaf', 'FaDrumstickBite'],
+        icon: 'FaLeaf',
         tags: ['homemade', 'high-protein'],
         feeling: 'light',
         cost: 26,
-        healthScore: 5,
       }),
       '2026-04-17T18:00:00.000Z',
     );
@@ -1462,7 +1464,7 @@ describe('ai assistant commands', () => {
       {
         date: '2026-04-17',
         mealType: 'lunch',
-        itemsText: 'new lunch',
+        name: 'new lunch',
       },
       {
         defaultDate: '2026-04-17',
@@ -1537,7 +1539,7 @@ describe('ai assistant commands', () => {
         date: '2026-04-17',
         time: '18:00',
         mealType: 'dinner',
-        itemsText: 'new dinner',
+        name: 'new dinner',
       },
       {
         defaultDate: '2026-04-17',

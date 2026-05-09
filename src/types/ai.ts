@@ -97,11 +97,11 @@ export interface AIAssistantDietCandidate {
   date?: string;
   time?: string;
   mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
-  itemsText: string;
+  name: string;
+  icons?: string[];
   tags?: FoodSource[];
   feeling?: DietFeeling;
   cost?: number;
-  healthScore?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface AIAssistantHabitRecordCandidate {

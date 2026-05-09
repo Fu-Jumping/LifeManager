@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it } from 'vitest';
 import type { AIAssistantParseResult } from '../../types/ai';
@@ -57,7 +57,7 @@ const createDietRecordResult = (): AIAssistantParseResult => ({
       {
         date: '2026-04-19',
         mealType: 'lunch',
-        itemsText: '米饭和鸡胸肉',
+        name: '米饭和鸡胸肉',
       },
     ],
     waterCandidate: {
@@ -141,6 +141,38 @@ describe('CandidateCards section ordering', () => {
     expect(
       waterTitle.compareDocumentPosition(sleepTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('renders localized meal labels for diet candidates', () => {
+    render(<CandidateCards result={createDietRecordResult()} entrySource="diet-record" />);
+
+    expect(screen.getByText('午餐')).toBeInTheDocument();
+  });
+
+  it('only exposes the six official diet feeling options when editing diet candidates', async () => {
+    const getSelectTrigger = (container: HTMLElement): HTMLElement =>
+      (container.querySelector('.ant-select-selector') as HTMLElement | null) ?? container;
+
+    render(
+      <CandidateCards
+        result={createDietRecordResult()}
+        onConfirmDiet={() => {}}
+        onDietChange={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('ai-diet-toggle-edit-0'));
+    fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-feeling-0')));
+
+    expect(await screen.findByText('没饱')).toBeInTheDocument();
+    expect(screen.getByText('正好')).toBeInTheDocument();
+    expect(screen.getByText('饱了')).toBeInTheDocument();
+    expect(screen.getByText('吃撑')).toBeInTheDocument();
+    expect(screen.getByText('难吃')).toBeInTheDocument();
+    expect(screen.getByText('好吃')).toBeInTheDocument();
+    expect(screen.queryByText('一般')).not.toBeInTheDocument();
+    expect(screen.queryByText('精力充沛')).not.toBeInTheDocument();
+    expect(screen.queryByText('疲惫')).not.toBeInTheDocument();
   });
 
   it('disables focus confirmation for zero-duration time ranges', () => {

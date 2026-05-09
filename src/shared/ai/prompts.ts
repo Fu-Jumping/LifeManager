@@ -44,7 +44,8 @@ export const buildAIAssistantSystemPrompt = (): string => {
     'Supported structured fields for the current daily-summary AI chain:',
     '- dailySummaryDraft.appendText and dailySummaryDraft.showInLibrary when the user explicitly mentions journal-library visibility.',
     '- sleepCandidate may include quality (1-5) and tags.',
-    '- dietCandidates may include tags, feeling, cost, and healthScore (1-5).',
+    '- dietCandidates should align with the new diet module: name is the primary text field, and candidates may include tags, feeling, cost, and icons.',
+    '- Use only the six current diet feeling values for dietCandidates.feeling: hungry, perfect, full, stuffed, greasy, light.',
     '- tasks and taskUpdates may include startTime, endTime, and color when the input gives explicit values.',
     '- projectProgressCandidates may express delta, absolute, pause, complete, or resume actions with targetHint, selectedTaskId, value, and note.',
     '- When the input mixes daily-summary sections such as sleep, diet, focus, habits, today tasks, and tomorrow tasks, split them into the matching candidate blocks instead of collapsing everything into dailySummaryDraft.',
@@ -77,6 +78,9 @@ export const buildAIAssistantUserPrompt = (
       '饮食记录来源固定规则：',
       '- 未明确日期时，默认落到 activeDate。',
       '- 多餐内容拆成多个 dietCandidates。',
+      '- dietCandidates.name 是主文本字段，不要再使用 itemsText 或 healthScore。',
+      '- 饮食感受只使用 hungry / perfect / full / stuffed / greasy / light，对应文案是 没饱 / 正好 / 饱了 / 吃撑 / 难吃 / 好吃。',
+      '- 如果只明确了餐次但没给时间，默认时间按 早餐 08:00 / 午餐 12:00 / 晚餐 17:00 处理。',
       '- 多次饮水聚合到一个 waterCandidate.intakes。',
       '- 只有同时给出明确入睡/起床时间时才产出 sleepCandidate。',
       '- 纯主观状态不要单独造结构化字段，写进 sleepCandidate.note 或 clarifications。',
@@ -99,7 +103,7 @@ export const buildAIAssistantUserPrompt = (
     '- 睡眠、饮食、专注、习惯、今日任务、明日任务可以并行拆成独立候选，不要全部压进 dailySummaryDraft。',
     '- 如果输入是在补项目进度、直接改当前值、暂停项目、完成项目、或重开项目，可以填写 projectProgressCandidates。',
     '- 如果用户明确写了是否展示到日记库，可以填写 dailySummaryDraft.showInLibrary。',
-    '- 如果用户明确给出睡眠质量、睡眠标签、饮食标签、饮食感受、花费、健康分、任务开始时间、结束时间、颜色，就保留到对应字段。',
+    '- 如果用户明确给出睡眠质量、睡眠标签、饮食标签、饮食感受、花费、餐盘图标、任务开始时间、结束时间、颜色，就保留到对应字段。',
   ];
 
   return [

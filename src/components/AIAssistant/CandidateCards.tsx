@@ -35,7 +35,8 @@ import type {
 } from '../../types/ai';
 import type { Habit, Task } from '../../types';
 import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
-import { FEELING_LABELS, TAG_LABELS } from '../../constants/diet';
+import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../constants/diet';
+import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from '../Sleep/constants';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 import { formatAIAssistantTaskPlanDateLabel } from '../../shared/ai/taskDateResolution';
@@ -44,6 +45,7 @@ import {
   rankFocusTaskTargets,
   rankHabitRecordTargets,
 } from './candidateTargetSuggestions';
+import { ICON_MAP } from '../../utils/icons';
 
 const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
@@ -160,10 +162,17 @@ const MEAL_TYPE_OPTIONS: Array<{
   { label: '加餐', value: 'snack' },
 ];
 
-const DIET_FEELING_OPTIONS = Object.entries(FEELING_LABELS).map(([value, label]) => ({
-  value: value as NonNullable<AIAssistantDietCandidate['feeling']>,
-  label,
-}));
+const DIET_FEELING_OPTIONS: Array<{
+  value: NonNullable<AIAssistantDietCandidate['feeling']>;
+  label: string;
+}> = [
+  { value: 'hungry', label: FEELING_LABELS.hungry },
+  { value: 'perfect', label: FEELING_LABELS.perfect },
+  { value: 'full', label: FEELING_LABELS.full },
+  { value: 'stuffed', label: FEELING_LABELS.stuffed },
+  { value: 'greasy', label: FEELING_LABELS.greasy },
+  { value: 'light', label: FEELING_LABELS.light },
+];
 
 const DIET_TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value,
@@ -453,7 +462,17 @@ const formatSleepQualityLabel = (value: AIAssistantSleepCandidate['quality']): s
 const formatDietFeelingLabel = (value: AIAssistantDietCandidate['feeling']): string | null =>
   value ? (FEELING_LABELS[value] ?? value) : null;
 
+const formatMealTypeLabel = (value: AIAssistantDietCandidate['mealType']): string | null =>
+  value ? (MEAL_LABELS[value] ?? value) : null;
+
 const formatDietTagLabel = (value: string): string => TAG_LABELS[value] ?? value;
+
+const DIET_ICON_OPTIONS = DIET_ICON_CATEGORIES.flatMap((category) =>
+  category.icons.map((icon) => ({
+    value: icon.id,
+    label: icon.label,
+  })),
+);
 
 const projectProgressModeRequiresValue = (
   mode: AIAssistantProjectProgressCandidate['mode'],
@@ -2529,22 +2548,48 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           />
                         </Space>
                         <TextArea
-                          data-testid={`ai-diet-items-${index}`}
-                          value={item.itemsText}
-                          onChange={(event) => onDietChange?.(index, { itemsText: event.target.value })}
-                          placeholder="饮食内容"
+                          data-testid={`ai-diet-name-${index}`}
+                          value={item.name}
+                          onChange={(event) => onDietChange?.(index, { name: event.target.value })}
+                          placeholder="名称"
                           disabled={busy}
-                          rows={3}
+                          rows={2}
                         />
-                        <Input
-                          data-testid={`ai-diet-tags-${index}`}
-                          value={(item.tags ?? []).join(',')}
-                          onChange={(event) => onDietChange?.(
-                            index,
-                            { tags: parseStringList(event.target.value) as AIAssistantDietCandidate['tags'] },
-                          )}
-                          placeholder="标签，用逗号分隔"
+                        <Select
+                          data-testid={`ai-diet-icons-${index}`}
+                          mode="multiple"
+                          value={item.icons ?? []}
+                          onChange={(value) => onDietChange?.(index, { icons: value })}
+                          placeholder="餐盘图标"
                           disabled={busy}
+                          maxTagCount="responsive"
+                          style={{ width: '100%' }}
+                          options={DIET_ICON_OPTIONS}
+                          optionRender={(option) => {
+                            const iconId = String(option.value);
+                            const IconComponent = ICON_MAP[iconId];
+                            return (
+                              <Space size={8}>
+                                {IconComponent ? <IconComponent size={16} /> : null}
+                                <span>{option.label}</span>
+                              </Space>
+                            );
+                          }}
+                        />
+                        <Select
+                          data-testid={`ai-diet-tags-${index}`}
+                          mode="multiple"
+                          value={item.tags ?? []}
+                          onChange={(value) => onDietChange?.(
+                            index,
+                            { tags: value as AIAssistantDietCandidate['tags'] },
+                          )}
+                          allowClear
+                          placeholder="标签"
+                          disabled={busy}
+                          maxTagCount="responsive"
+                          style={{ width: '100%' }}
+                          options={DIET_TAG_OPTIONS}
                         />
                         <Space wrap>
                           <Select
@@ -2572,23 +2617,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             precision={2}
                             style={{ width: 140 }}
                           />
-                          <InputNumber
-                            data-testid={`ai-diet-health-score-${index}`}
-                            value={item.healthScore}
-                            onChange={(value) => onDietChange?.(
-                              index,
-                              {
-                                healthScore: typeof value === 'number' && value >= 1 && value <= 5
-                                  ? value as NonNullable<AIAssistantDietCandidate['healthScore']>
-                                  : undefined,
-                              },
-                            )}
-                            placeholder="健康分 1-5"
-                            disabled={busy}
-                            min={1}
-                            max={5}
-                            style={{ width: 160 }}
-                          />
                         </Space>
                       </Space>
                     ) : (
@@ -2596,11 +2624,25 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         <Space wrap>
                           {item.date ? <Tag>{item.date}</Tag> : null}
                           {item.time ? <Tag>{item.time}</Tag> : null}
-                          {item.mealType ? <Tag>{item.mealType}</Tag> : null}
+                          {item.mealType ? <Tag>{formatMealTypeLabel(item.mealType)}</Tag> : null}
                           {item.feeling ? <Tag>{formatDietFeelingLabel(item.feeling)}</Tag> : null}
                           {item.cost !== undefined ? <Tag>{`￥${item.cost}`}</Tag> : null}
-                          {item.healthScore ? <Tag>{`健康分 ${item.healthScore}`}</Tag> : null}
                         </Space>
+                        {item.icons && item.icons.length > 0 ? (
+                          <Space wrap>
+                            {item.icons.map((iconId) => {
+                              const IconComponent = ICON_MAP[iconId];
+                              return (
+                                <Tag key={iconId}>
+                                  <Space size={4}>
+                                    {IconComponent ? <IconComponent size={12} /> : null}
+                                    <span>{DIET_ICON_OPTIONS.find((option) => option.value === iconId)?.label ?? iconId}</span>
+                                  </Space>
+                                </Tag>
+                              );
+                            })}
+                          </Space>
+                        ) : null}
                         {item.tags && item.tags.length > 0 ? (
                           <Space wrap>
                             {item.tags.map((tag) => (
@@ -2608,7 +2650,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             ))}
                           </Space>
                         ) : null}
-                        <Text>{item.itemsText}</Text>
+                        <Text>{item.name}</Text>
                       </>
                     )}
                     {onConfirmDiet ? (
@@ -2617,7 +2659,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmDiet(index)}
-                            disabled={busy || !wellnessWriteEnabled || !item.itemsText.trim()}
+                            disabled={busy || !wellnessWriteEnabled || !item.name.trim()}
                             loading={pendingActionKey === `diet:${index}`}
                           >
                             {isDietRecordSource ? '补记饮食' : '记录饮食'}

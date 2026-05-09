@@ -27,7 +27,8 @@ export type AssistantDietCandidate = {
   date?: string;
   time?: string;
   mealType?: string;
-  itemsText: string;
+  name: string;
+  icons?: string[];
 };
 
 export type AssistantWaterCandidate = {

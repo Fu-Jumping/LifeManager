@@ -28,6 +28,7 @@ import type {
   FoodSource,
   SleepQuality,
 } from '../../types';
+import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 
 export const AI_ASSISTANT_PARSE_SCHEMA_NAME = 'life_manager_ai_assistant_parse';
 export const AI_ASSISTANT_COACH_SCHEMA_NAME = 'life_manager_ai_assistant_coach';
@@ -236,7 +237,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['itemsText'],
+        required: ['name'],
         properties: {
           date: { type: 'string' },
           time: { type: 'string' },
@@ -244,7 +245,11 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             type: 'string',
             enum: ['breakfast', 'lunch', 'dinner', 'snack'],
           },
-          itemsText: { type: 'string' },
+          name: { type: 'string' },
+          icons: {
+            type: 'array',
+            items: { type: 'string' },
+          },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -254,7 +259,6 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             enum: ['hungry', 'perfect', 'full', 'stuffed', 'greasy', 'light'],
           },
           cost: { type: 'number' },
-          healthScore: { type: 'number', enum: [1, 2, 3, 4, 5] },
         },
       },
     },
@@ -935,6 +939,7 @@ const normalizeDietFeeling = (value: unknown): DietFeeling | undefined => {
 
   const map: Record<string, DietFeeling> = {
     hungry: 'hungry',
+    没饱: 'hungry',
     没吃饱: 'hungry',
     饿: 'hungry',
     perfect: 'perfect',
@@ -944,17 +949,67 @@ const normalizeDietFeeling = (value: unknown): DietFeeling | undefined => {
     饱了: 'full',
     饱: 'full',
     stuffed: 'stuffed',
+    吃撑: 'stuffed',
     太撑了: 'stuffed',
     撑: 'stuffed',
     greasy: 'greasy',
     油腻: 'greasy',
+    难吃: 'greasy',
     不好吃: 'greasy',
     light: 'light',
     清淡: 'light',
+    好吃: 'light',
     真好吃: 'light',
   };
 
   return map[normalized];
+};
+
+const DIET_ICON_ALIASES = DIET_ICON_CATEGORIES.reduce<Record<string, string>>((acc, category) => {
+  category.icons.forEach((icon) => {
+    acc[normalizeEnumToken(icon.id) ?? icon.id] = icon.id;
+    acc[normalizeEnumToken(icon.name) ?? icon.name] = icon.id;
+    acc[normalizeEnumToken(icon.label) ?? icon.label] = icon.id;
+  });
+  return acc;
+}, {});
+
+const normalizeDietIcon = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const normalized = normalizeEnumToken(trimmed);
+  if (!normalized) {
+    return undefined;
+  }
+
+  return DIET_ICON_ALIASES[normalized];
+};
+
+const normalizeDietIconArray = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const seen = new Set<string>();
+  const normalized = value
+    .map((item) => normalizeDietIcon(item))
+    .filter((item): item is string => Boolean(item))
+    .filter((item) => {
+      if (seen.has(item)) {
+        return false;
+      }
+      seen.add(item);
+      return true;
+    });
+
+  return normalized.length > 0 ? normalized : undefined;
 };
 
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
@@ -1336,28 +1391,28 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
     return null;
   }
 
-  const itemsText = normalizeOptionalString(value.itemsText);
-  if (!itemsText) {
+  const name = normalizeOptionalString(value.name) ?? normalizeOptionalString(value.itemsText);
+  if (!name) {
     return null;
   }
 
   const date = normalizeOptionalDateString(value.date);
   const time = normalizeOptionalTimeString(value.time);
   const mealType = normalizeMealType(value.mealType);
+  const icons = normalizeDietIconArray(value.icons);
   const tags = normalizeFoodSourceArray(value.tags);
   const feeling = normalizeDietFeeling(value.feeling);
   const cost = normalizePositiveNumber(value.cost);
-  const healthScore = normalizeSleepQuality(value.healthScore);
 
   return {
     ...(date ? { date } : {}),
     ...(time ? { time } : {}),
     ...(mealType ? { mealType } : {}),
-    itemsText,
+    name,
+    ...(icons ? { icons } : {}),
     ...(tags ? { tags } : {}),
     ...(feeling ? { feeling } : {}),
     ...(cost !== undefined ? { cost } : {}),
-    ...(healthScore !== undefined ? { healthScore } : {}),
   };
 };
 

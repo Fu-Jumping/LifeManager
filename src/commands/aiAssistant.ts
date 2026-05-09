@@ -345,7 +345,7 @@ const resolveFallbackMealTime = (mealType: MealType, nowIso: string): string => 
     case 'lunch':
       return '12:00';
     case 'dinner':
-      return '18:00';
+      return '17:00';
     case 'snack':
     default:
       return normalizeTime(nowIso.slice(11, 16), '15:00');
@@ -872,6 +872,7 @@ export const createAIAssistantCommands = (
       const requestedTime = normalizeTime(candidate.time, fallbackTime);
       const existingDietRecords = await wellnessRepo.readDietRecords();
       const time = resolveAvailableDietTime(existingDietRecords, date, requestedTime);
+      const name = candidate.name.trim();
 
       return wellnessCommands.saveDietRecord(
         {
@@ -879,11 +880,16 @@ export const createAIAssistantCommands = (
           date,
           time,
           type: mealType,
-          name: candidate.itemsText.trim(),
+          name,
+          ...(candidate.icons && candidate.icons.length > 0
+            ? {
+                icons: candidate.icons,
+                icon: candidate.icons[0],
+              }
+            : {}),
           tags: normalizeCandidateFoodSources(candidate.tags),
           feeling: normalizeCandidateDietFeeling(candidate.feeling),
           ...(candidate.cost !== undefined ? { cost: candidate.cost } : {}),
-          ...(candidate.healthScore !== undefined ? { healthScore: candidate.healthScore } : {}),
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,

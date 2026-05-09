@@ -91,6 +91,37 @@ AI 助手当前分三层：
 - 候选编辑后确认：按类型分发到各命令边界
 - 自动动作支持 undo：`undoAIAssistantAutoAction`
 
+### 3.5 饮食候选对齐基线
+
+饮食相关 AI 候选当前必须与新版 `DietRecord` 快速录入卡保持一致：
+
+- 主文本字段使用 `dietCandidates[].name`
+- 不再把 `itemsText` 作为当前主字段；只允许在 schema 归一化里做历史兼容读取
+- AI 主流程不再暴露 `healthScore`
+- 饮食候选可携带：
+  - `date`
+  - `time`
+  - `mealType`
+  - `name`
+  - `icons`
+  - `tags`
+  - `feeling`
+  - `cost`
+- `icons` 词表要与 `src/data/dietIcons.ts` 对齐
+- `feeling` 只使用 6 个正式值：
+  - `hungry`
+  - `perfect`
+  - `full`
+  - `stuffed`
+  - `greasy`
+  - `light`
+- 中文感受文案对应新版饮食模块：
+  - `没饱 / 正好 / 饱了 / 吃撑 / 难吃 / 好吃`
+- 当只明确餐次未明确时间时，默认时间与新版饮食卡一致：
+  - `breakfast -> 08:00`
+  - `lunch -> 12:00`
+  - `dinner -> 17:00`
+
 ## 4. 高频修改场景
 
 ### 4.1 加字段或改候选结构

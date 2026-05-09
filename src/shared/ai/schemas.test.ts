@@ -137,15 +137,15 @@ describe('normalizeAIAssistantParsePayload', () => {
       ],
       dietCandidates: [
         {
-          itemsText: ' noodles and eggs ',
+          name: ' noodles and eggs ',
           mealType: 'lunch',
+          icons: ['Rice', 'FaEgg', '不存在的图标'],
           tags: [' homemade ', ' high-protein ', 'unknown'],
           feeling: 'perfect',
           cost: 18,
-          healthScore: 4,
         },
         {
-          itemsText: '',
+          name: '',
         },
       ],
       habitRecordCandidates: [
@@ -318,12 +318,12 @@ describe('normalizeAIAssistantParsePayload', () => {
       ],
       dietCandidates: [
         {
-          itemsText: 'noodles and eggs',
+          name: 'noodles and eggs',
           mealType: 'lunch',
+          icons: ['FaBowlRice', 'FaEgg'],
           tags: ['homemade', 'high-protein'],
           feeling: 'perfect',
           cost: 18,
-          healthScore: 4,
         },
       ],
       habitRecordCandidates: [
@@ -773,14 +773,14 @@ describe('normalizeAIAssistantParsePayload', () => {
       ],
       dietCandidates: [
         {
-          itemsText: '豆浆鸡蛋',
+          name: '豆浆鸡蛋',
           date: '2026.5.8',
           time: '7点半',
           mealType: '早餐',
+          icons: ['Rice', 'FaEgg', 'unknown-icon'],
           tags: ['食堂', '高蛋白', '清淡', '高蛋白'],
           feeling: '正好',
           cost: '12.5',
-          healthScore: '4',
         },
       ],
       habitRecordCandidates: [
@@ -854,14 +854,14 @@ describe('normalizeAIAssistantParsePayload', () => {
     ]);
     expect(normalized.dietCandidates).toEqual([
       {
-        itemsText: '豆浆鸡蛋',
+        name: '豆浆鸡蛋',
         date: '2026-05-08',
         time: '07:30',
         mealType: 'breakfast',
+        icons: ['FaBowlRice', 'FaEgg'],
         tags: ['canteen', 'high-protein', 'light'],
         feeling: 'perfect',
         cost: 12.5,
-        healthScore: 4,
       },
     ]);
     expect(normalized.habitRecordCandidates).toEqual([

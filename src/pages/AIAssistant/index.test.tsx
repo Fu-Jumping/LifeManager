@@ -1240,7 +1240,7 @@ describe('AIAssistantPage', () => {
           date: '2026-04-18',
           time: '12:00',
           mealType: 'lunch',
-          itemsText: 'Chicken salad',
+          name: 'Chicken salad',
         },
       ],
     });
@@ -1248,18 +1248,18 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('今日总结草稿（不展示到日记库）')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('ai-diet-toggle-edit-0'));
-    fireEvent.change(screen.getByTestId('ai-diet-tags-0'), {
-      target: { value: 'healthy,high-protein' },
-    });
+    fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-tags-0')));
+    fireEvent.click(await screen.findByText('健康'));
     fireEvent.change(getNestedInput(screen.getByTestId('ai-diet-cost-0')), {
       target: { value: '25.5' },
     });
-    fireEvent.change(getNestedInput(screen.getByTestId('ai-diet-health-score-0')), {
-      target: { value: '4' },
-    });
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-feeling-0')));
     fireEvent.click(await screen.findByText('正好'));
+    fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-icons-0')));
+    fireEvent.click(await screen.findByText('蔬菜/根茎'));
     fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+
+    expect(screen.queryByTestId('ai-diet-health-score-0')).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(confirmDietCandidateMock).toHaveBeenCalledWith(
@@ -1267,11 +1267,11 @@ describe('AIAssistantPage', () => {
           date: '2026-04-18',
           time: '12:00',
           mealType: 'lunch',
-          itemsText: 'Chicken salad',
-          tags: ['healthy', 'high-protein'],
+          name: 'Chicken salad',
+          icons: ['FaLeaf'],
+          tags: ['healthy'],
           feeling: 'perfect',
           cost: 25.5,
-          healthScore: 4,
         }),
         expect.any(Object),
       );

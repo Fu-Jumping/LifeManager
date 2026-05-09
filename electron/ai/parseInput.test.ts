@@ -805,7 +805,7 @@ describe('parseAIInput', () => {
               ],
               dietCandidates: [
                 {
-                  itemsText: '鸡胸肉沙拉',
+                  name: '鸡胸肉沙拉',
                   date: '5月12日',
                 },
               ],
@@ -994,13 +994,19 @@ describe('parseAIInput', () => {
       systemPrompt: expect.stringContaining('sleepCandidate may include quality'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('dietCandidates may include tags, feeling, cost, and healthScore'),
+      systemPrompt: expect.stringContaining('dietCandidates may include tags, feeling, cost, and icons'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('Use only the six current diet feeling values'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('Current structured coverage reminders:'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('08:00 / 12:00 / 17:00'),
     }));
   });
 

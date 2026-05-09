@@ -1696,7 +1696,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
 
     const candidate = parseResult?.parsed.dietCandidates[index];
-    if (!candidate || !candidate.itemsText.trim()) {
+    if (!candidate || !candidate.name.trim()) {
       return;
     }
 
