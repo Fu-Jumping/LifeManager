@@ -1,0 +1,144 @@
+# AI 助手模块
+
+适用范围：修改 AI 解析、候选结构、候选确认动作、提示词与 provider 适配
+
+最后更新时间：2026-05-09
+
+## 1. 模块边界
+
+AI 助手当前分三层：
+
+- 渲染层：`src/pages/AIAssistant/*` + `src/components/AIAssistant/*`
+- 共享解析层：`src/shared/ai/*`
+- 主进程 provider 层：`electron/ai/*`
+
+核心原则：
+
+- parse 阶段只产出候选，不直接执行写库
+- 真正落库走 commands / repositories 边界
+- 结构化输出必须匹配 schema，再进入候选卡编辑和确认
+
+## 2. 关键文件
+
+### 页面与候选卡
+
+- `src/pages/AIAssistant/index.tsx`
+- `src/components/AIAssistant/CandidateCards.tsx`
+- `src/components/AIAssistant/candidateTargetSuggestions.ts`
+- `src/components/AIAssistant/taskUpdateTargetSuggestions.ts`
+
+### 解析与 schema
+
+- `electron/ai/parseInput.ts`
+- `src/shared/ai/schemas.ts`
+- `src/shared/ai/prompts.ts`
+- `src/shared/ai/taskDateResolution.ts`
+
+### Provider 与验证
+
+- `electron/ai/providerRegistry.ts`
+- `electron/ai/providers/*`
+- `electron/ai/providerValidation.ts`
+- `src/services/aiConnectionValidation.ts`
+
+### 自动动作
+
+- `src/services/aiAssistantAutoActions.ts`
+- `src/services/aiAssistantContextPack.ts`
+
+## 3. 当前实现心智模型
+
+### 3.1 parseInput 主流程
+
+`electron/ai/parseInput.ts`：
+
+1. 预检参数（key/baseUrl/model/input）
+2. 构建 prompt + schema
+3. 调用 provider `parseInput`
+4. 规范化 payload
+5. 应用确定性日期解析
+6. 显式分段补全（学习情况/今日生活/今日计划/明日计划）
+7. 产出 `AIAssistantParseResult`
+
+关键词：
+
+- `parseAIInput`
+- `backfillExplicitSectionPayload`
+- `applyDeterministicTaskDateResolution`
+- `normalizeThrownError`
+
+### 3.2 schema 与宽容规范化
+
+`src/shared/ai/schemas.ts`：
+
+- 定义 parse/coaching JSON schema
+- 负责多种输入格式规范化（日期、时间、数字、枚举）
+- 提供 empty payload/result
+
+### 3.3 相对日期到绝对日期
+
+`src/shared/ai/taskDateResolution.ts` 负责：
+
+- 今天/明天/后天/大后天
+- `N天后`
+- `下周X` / `下下周X`
+- `M月D日` / `M-D` / `D号`
+
+并把任务候选、任务更新候选、sleep/diet/focus/habit/water 的日期字段做一致化。
+
+### 3.4 候选确认与自动动作
+
+- 候选编辑后确认：按类型分发到各命令边界
+- 自动动作支持 undo：`undoAIAssistantAutoAction`
+
+## 4. 高频修改场景
+
+### 4.1 加字段或改候选结构
+
+先看：
+
+- `src/types/ai.ts`
+- `src/shared/ai/schemas.ts`
+- `src/components/AIAssistant/CandidateCards.tsx`
+- `electron/ai/parseInput.ts`
+
+### 4.2 调整时间解析规则
+
+先看：
+
+- `src/shared/ai/taskDateResolution.ts`
+- `src/shared/ai/taskDateResolution.test.ts`
+- `electron/ai/parseInput.test.ts`
+
+### 4.3 调整提示词策略
+
+先看：
+
+- `src/shared/ai/prompts.ts`
+- `electron/ai/parseInput.ts`（系统/用户 prompt 的注入点）
+
+### 4.4 调整 provider 行为或 fallback
+
+先看：
+
+- `electron/ai/providers/*`
+- `electron/ai/providerRegistry.ts`
+- `electron/ai/providerValidation.ts`
+- `src/shared/ai/surfacePolicy.ts`
+
+## 5. 高频测试入口
+
+- `electron/ai/parseInput.test.ts`
+- `src/shared/ai/schemas.test.ts`
+- `src/shared/ai/taskDateResolution.test.ts`
+- `src/pages/AIAssistant/index.test.tsx`
+- `src/services/aiAssistantAutoActions.test.ts`
+
+## 6. 搜索关键词
+
+- `ai:parse-input`
+- `AI_ASSISTANT_PARSE_JSON_SCHEMA`
+- `parseExplicitSections`
+- `applyAIAssistantTaskPlanDateResolution`
+- `applyAIAssistantCandidateDateResolution`
+- `undoAIAssistantAutoAction`

@@ -242,6 +242,30 @@ describe('TaskManager Color and Recycle Bin', () => {
     expect(await screen.findByRole('button', { name: /\u7b5b\u9009/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /\u56de\u6536\u7ad9/ })).toBeInTheDocument();
   });
+
+  it('renders 12 unique month options in calendar header month selector', async () => {
+    render(<TaskManager />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /日历/ }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('combobox').length).toBeGreaterThanOrEqual(2);
+    });
+
+    const comboboxes = screen.getAllByRole('combobox');
+    fireEvent.mouseDown(comboboxes[1] as HTMLElement);
+
+    let monthItems: Element[] = [];
+    await waitFor(() => {
+      monthItems = Array.from(document.querySelectorAll('.month-item'));
+      expect(monthItems.length).toBeGreaterThanOrEqual(12);
+    });
+
+    const labels = monthItems
+      .map((item) => item.textContent?.trim() || '')
+      .filter((label) => /\d+月/.test(label));
+    expect(new Set(labels).size).toBe(12);
+  });
 });
 
 describe('DailySummary Integration', () => {

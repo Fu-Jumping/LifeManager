@@ -11,12 +11,13 @@ interface AllDayRowProps {
     date: dayjs.Dayjs; // Start of week
     onCheck?: (taskId: string, checked: boolean) => void;
     onTaskClick?: (task: Task) => void;
+    rightPadding?: number;
 }
 
 const ALL_DAY_ROW_MIN_HEIGHT = 60;
 const ALL_DAY_ROW_MAX_HEIGHT = 132;
 
-const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick }) => {
+const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick, rightPadding = 0 }) => {
     return (
         <div
             style={{
@@ -41,7 +42,15 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
             </div>
             
             {/* Days Columns */}
-            <div style={{ flex: 1, display: 'flex' }}>
+            <div
+                data-testid="week-view-all-day-days"
+                style={{
+                    flex: 1,
+                    display: 'flex',
+                    paddingRight: rightPadding,
+                    boxSizing: 'border-box',
+                }}
+            >
                 {Array.from({ length: 7 }).map((_, dayIndex) => {
                     const currentDayStr = date.add(dayIndex, 'day').format('YYYY-MM-DD');
                     const droppableId = `all-day-${dayIndex}`;
@@ -67,17 +76,24 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                         <Droppable key={dayIndex} droppableId={droppableId} isDropDisabled={true}>
                             {(provided) => (
                                 <div 
-                                    ref={provided.innerRef}
-                                    {...provided.droppableProps}
                                     style={{
                                         flex: 1,
                                         borderRight: dayIndex === 6 ? 'none' : '1px solid var(--color-border-light)',
                                         padding: 4,
                                         minWidth: 0,
-                                        overflowY: 'auto',
-                                        scrollbarGutter: 'stable',
+                                        overflow: 'hidden',
+                                        boxSizing: 'border-box',
                                     }}
                                 >
+                                    <div
+                                        ref={provided.innerRef}
+                                        {...provided.droppableProps}
+                                        style={{
+                                            height: '100%',
+                                            minHeight: ALL_DAY_ROW_MIN_HEIGHT - 8,
+                                            overflowY: 'auto',
+                                        }}
+                                    >
                                     {dayTasks.map((task, index) => (
                                         <Draggable key={task.id} draggableId={task.id} index={index}>
                                             {(provided, snapshot) => (
@@ -120,6 +136,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                         </Draggable>
                                     ))}
                                     {provided.placeholder}
+                                    </div>
                                 </div>
                             )}
                         </Droppable>

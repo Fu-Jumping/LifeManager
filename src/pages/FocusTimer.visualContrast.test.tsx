@@ -3,6 +3,7 @@ import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import dayjs from 'dayjs';
 
 import FocusTimer from './FocusTimer';
 import FocusTimerDisplayPanel from './focus-timer/FocusTimerDisplayPanel';
@@ -66,13 +67,15 @@ describe('FocusTimer visual contrast and display copy', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => void 0);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => void 0);
 
+    const today = dayjs().format('YYYY-MM-DD');
+
     const db = {
       tasks: [
         {
           id: 't1',
           title: '任务一',
           status: 'todo',
-          startDate: '2026-05-08',
+          startDate: today,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },

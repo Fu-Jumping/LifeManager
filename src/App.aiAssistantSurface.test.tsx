@@ -241,4 +241,10 @@ describe('App AI assistant surface', () => {
     expect(floatButton.className).toContain('lm-global-ai-float');
     expect(indexCssSnapshot).toMatch(/\.lm-global-ai-float:hover[\s\S]*transform:\s*translateY\(-4px\)\s*scale\(1\.03\)/);
   });
+
+  it('shows a visible hint icon on the sidebar user options entry card', async () => {
+    render(<App />);
+
+    expect(await screen.findByTestId('sidebar-user-options-entry-hint')).toBeInTheDocument();
+  });
 });

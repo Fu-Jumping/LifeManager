@@ -222,4 +222,46 @@ describe('TaskManager gantt grid regression', () => {
     expect(await screen.findByText('暂无带日期的任务')).toBeInTheDocument();
     expect(screen.queryByText('No dated tasks')).not.toBeInTheDocument();
   });
+
+  it('applies transient scrollbar behavior to calendar view container', async () => {
+    render(<TaskManager />);
+
+    await screen.findByText('Grid Task 1');
+    fireEvent.click(screen.getByRole('tab', { name: /日历/ }));
+
+    const scrollContainer = await screen.findByTestId('task-calendar-scroll-container');
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+  });
+
+  it('keeps kanban status columns in a responsive full-width grid without fixed narrow columns', async () => {
+    render(<TaskManager />);
+
+    await screen.findByText('Grid Task 1');
+    fireEvent.click(screen.getByRole('tab', { name: /看板/ }));
+
+    const todoColumn = await screen.findByTestId('task-kanban-column-todo');
+    const style = todoColumn.getAttribute('style') || '';
+    expect(style).toContain('width: 100%');
+    expect(style).not.toContain('width: 320px');
+  });
+
+  it('supports dragging to resize the gantt left label column', async () => {
+    render(<TaskManager />);
+
+    await screen.findByText('Grid Task 1');
+    fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
+    await screen.findByTestId('task-gantt-content');
+
+    const header = screen.getByTestId('task-gantt-header-label');
+    const handle = screen.getByTestId('task-gantt-label-resize-handle');
+    const beforeStyle = header.getAttribute('style') || '';
+    expect(beforeStyle).toContain('width: 200px');
+
+    fireEvent.mouseDown(handle, { clientX: 200 });
+    fireEvent.mouseMove(window, { clientX: 280 });
+    fireEvent.mouseUp(window);
+
+    const afterStyle = header.getAttribute('style') || '';
+    expect(afterStyle).toContain('width: 280px');
+  });
 });

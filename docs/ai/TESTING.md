@@ -1,0 +1,203 @@
+# 测试与验证
+
+适用范围：运行自动化测试、选择定向测试入口、完成前验证
+
+最后更新时间：2026-05-09
+
+## 1. 常用命令
+
+```bash
+npm run lint
+npm run test
+npm run test:renderer
+npm run test:electron
+npm run build
+npm run server:build
+npm run dev
+```
+
+含义：
+
+- `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
+- `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
+- `test`：依次执行 renderer 和 electron 测试
+- `build`：做 TypeScript + Vite 正式构建校验
+- `server:build`：服务端 Prisma 生成 + NestJS 构建校验
+- `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
+
+## 2. 测试目录分布
+
+### 2.1 页面测试
+
+- `src/pages/*.test.tsx`
+- `src/pages/<Feature>/*.test.tsx`
+- `src/e2e/*.e2e.test.tsx`
+
+### 2.2 组件测试
+
+- `src/components/*.test.tsx`
+- `src/components/__tests__/*.test.tsx`
+
+### 2.3 服务与工具测试
+
+- `src/services/*.test.ts`
+- `src/utils/*.test.ts`
+- `electron/*.test.ts`
+
+## 3. 高频验证入口
+
+### 3.1 DailySummary / Journal
+
+优先看：
+
+- `src/pages/DailySummary.PastButton.test.tsx`
+- `src/pages/DailySummary.JournalLibrary.test.tsx`
+- `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
+- `src/pages/DailySummary.FocusEmptyState.test.tsx`
+- `electron/journalLibrary.test.ts`
+
+### 3.2 Notes / JournalLibrary
+
+优先看：
+
+- `src/pages/Notes/__tests__/*`
+- `src/pages/JournalLibrary/index.test.tsx`
+- `src/services/journalLibrary.test.ts`
+
+### 3.3 Task / Progress
+
+优先看：
+
+- `src/pages/TaskManager.*.test.tsx`
+- `src/pages/TaskManager.GanttGridRegression.test.tsx`
+- `src/pages/TaskManager.ColorAndRecycle.test.tsx`
+- `src/services/projectRules.test.ts`
+- `src/services/progressRecords.test.ts`
+- `src/components/ProgressTask*.test.tsx`
+
+### 3.6 WeekView / 课程
+
+优先看：
+
+- `src/pages/Calendar/components/WeekView/WeekView.layout.test.tsx`
+- `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`
+- `src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx`
+
+### 3.4 Theme / Settings
+
+优先看：
+
+- `src/components/UserOptionsModal*.test.tsx`
+- Notes 主题绑定测试
+- 主题相关 snapshot / regression 测试
+
+### 3.5 Sync / Release
+
+优先看：
+
+- `src/services/syncManager.test.ts`
+- `src/services/syncRepository.test.ts`
+- `src/services/syncApply.test.ts`
+- `src/services/db.backfill.test.ts`
+- `electron/db.syncApply.test.ts`
+- `src/types/sync.contract.test.ts`
+- `src/commands/waterModel.test.ts`
+- `src/shared/settings.test.ts`
+- `apps/server/test/desktop-sync-roundtrip.sync-spec.ts`
+- `apps/server/test/devices.register.e2e-spec.ts`
+- `apps/server/test/sync.push.e2e-spec.ts`
+- `apps/server/test/sync.pull.e2e-spec.ts`
+
+## 4. 建议验证策略
+
+### 4.1 改局部功能时
+
+优先跑定向测试，再决定是否补全量：
+
+- 目标模块测试
+- 相邻高风险模块测试
+- 如改到 IPC 或 DB，再补 electron 测试
+
+### 4.2 改跨页面数据流时
+
+推荐至少跑：
+
+- 相关 renderer 测试
+- 对应 electron 测试
+- `npm run lint`
+
+### 4.3 只改文档、忽略规则和清理脚本时
+
+通常不需要跑应用测试，但至少应验证：
+
+- 文件已创建
+- 入口文件互相指向正确
+- legacy 声明清晰
+- `git status --short`
+- `git status --ignored --short`
+- `git ls-files -o --exclude-standard`
+- 如改 `.gitignore`，确认应忽略的残留不再出现在 untracked 中，真正的新源码 / 测试 / 迁移文件仍然可见
+
+如果本轮最终仍要对外声称“已完成”，收尾时依然要按项目规则在最后补跑一次 `npm run dev`。
+
+### 4.4 改同步、服务端或部署说明时
+
+推荐至少跑：
+
+- `npx vitest run src/services/syncManager.test.ts src/services/syncRepository.test.ts src/services/syncApply.test.ts src/services/db.backfill.test.ts electron/db.syncApply.test.ts src/types/sync.contract.test.ts src/commands/waterModel.test.ts src/shared/settings.test.ts --reporter=verbose`
+- `npm --prefix apps/server run test:desktop-sync -- --runTestsByPath test/desktop-sync-roundtrip.sync-spec.ts`
+- `npm --prefix apps/server run test:e2e -- --runTestsByPath test/devices.register.e2e-spec.ts test/sync.push.e2e-spec.ts test/sync.pull.e2e-spec.ts`
+- `npm run server:build`
+
+### 4.5 做最终启动验证时
+
+- `npm run dev` 必须放在本轮所有其它收尾命令之后最后执行
+- 如果 `npm run dev` 红灯，但日志里出现 `Port 5173 is in use` 或 Electron cache move denied，先排查仓库相关残留 `node.exe` / `electron.exe` 进程，再判断是不是代码回归
+- 当前项目在 PowerShell 下可先用下面的命令复查残留开发进程：
+
+```powershell
+Get-CimInstance Win32_Process | Where-Object {
+  ($_.Name -eq 'node.exe' -or $_.Name -eq 'electron.exe') -and $_.CommandLine -like '*LifeManager*'
+}
+```
+
+如果确认只是残留进程占用，先清理现场，再重跑最终一次 `npm run dev`。
+
+## 5. 完成前检查
+
+如果你要声称“任务已完成”“修复已生效”“入口已统一”，至少要提供新鲜证据：
+
+- 跑过的命令
+- 成功或失败的真实结果
+- 若没跑测试，明确说明为什么没跑
+- 若本轮涉及完整收尾，最后一次命令应为 `npm run dev`
+
+当前阶段如要声称“完整收尾已通过”，默认至少应包含：
+
+- `npm run lint`
+- `npm run test`
+- `npm run build`
+- `npm run server:build`
+- 如涉及同步链路，再补对应的桌面端 / 服务端定向同步验证
+- 最后一次命令为 `npm run dev`
+
+不要用“应该没问题”“理论上可以”替代验证。
+
+## 6. 桌面端发版前最小检查
+
+如果本轮目标已经进入“可以发版前收口”的阶段，默认按下面顺序执行：
+
+1. `npm run lint`
+2. `npm run test`
+3. `npm run build`
+4. `npm run server:build`
+5. 如同步链路会一起交付，补跑：
+   `npm --prefix apps/server run test:desktop-sync -- --runTestsByPath test/desktop-sync-roundtrip.sync-spec.ts`
+6. 如同步链路会一起交付，再补跑：
+   `npm --prefix apps/server run test:e2e -- --runTestsByPath test/devices.register.e2e-spec.ts test/sync.push.e2e-spec.ts test/sync.pull.e2e-spec.ts`
+7. 检查 `release/${version}` 产物目录下至少已有桌面端可执行产物与安装包
+8. 当前版本 `2.3.0` 的实际例子是：
+   `release/2.3.0/win-unpacked/LifeManager.exe`
+9. 当前版本 `2.3.0` 的安装包例子是：
+   `release/2.3.0/LifeManager Setup 2.3.0.exe`
+10. 最后清理仓库相关残留开发进程后，再跑一次 `npm run dev`

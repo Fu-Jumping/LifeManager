@@ -977,6 +977,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     alignItems: 'center',
     minWidth: 0,
     flex: '1 1 0',
+    lineHeight: 1,
   } satisfies React.CSSProperties;
 
   const responsiveCardHeaderActionsStyle = {
@@ -1003,7 +1004,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     appearance: 'none',
     position: 'relative',
     zIndex: 1,
-    flex: 1,
+    flex: '1 1 0',
+    width: '100%',
     minWidth: 0,
     height: 36,
     padding: '0 14px',
@@ -1015,10 +1017,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
+    textAlign: 'center',
     fontSize: 14,
+    lineHeight: '36px',
+    whiteSpace: 'nowrap',
     cursor: 'pointer',
     transition: 'color 180ms ease',
   });
+
+  const dateControlItemStyle = {
+    flex: '1 1 0',
+    minWidth: 0,
+    display: 'flex',
+  } satisfies React.CSSProperties;
 
   const getGreeting = () => {
     const settings = data?.settings;
@@ -1059,7 +1070,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         minHeight: 0,
         overflowY: 'auto',
         overflowX: 'hidden',
-        padding: '8px 10px 20px',
+        padding: '16px 16px 28px',
         boxSizing: 'border-box',
       }}
     >
@@ -1113,9 +1124,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     backdropFilter: 'blur(10px)',
                     position: 'relative',
                     minWidth: 0,
+                    width: 252,
+                    maxWidth: '100%',
                         }}
                     >
                     <div
+                      data-testid="daily-summary-date-slider"
                       aria-hidden="true"
                       style={{
                         position: 'absolute',
@@ -1130,31 +1144,35 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                         transition: 'transform 220ms ease',
                       }}
                     />
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === 'today'}
-                      data-testid="daily-summary-view-today"
-                      onClick={() => {
-                        setIsPastPickerOpen(false);
-                        setViewMode('today');
-                      }}
-                      style={dateControlButtonStyle(viewMode === 'today')}
-                    >
-                      今日
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === 'yesterday'}
-                      data-testid="daily-summary-view-yesterday"
-                      onClick={() => {
-                        setIsPastPickerOpen(false);
-                        setViewMode('yesterday');
-                      }}
-                      style={dateControlButtonStyle(viewMode === 'yesterday')}
-                    >
-                      昨日
-                    </button>
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={dateControlItemStyle}>
+                      <button
+                        type="button"
+                        aria-pressed={viewMode === 'today'}
+                        data-testid="daily-summary-view-today"
+                        onClick={() => {
+                          setIsPastPickerOpen(false);
+                          setViewMode('today');
+                        }}
+                        style={dateControlButtonStyle(viewMode === 'today')}
+                      >
+                        今日
+                      </button>
+                    </div>
+                    <div style={dateControlItemStyle}>
+                      <button
+                        type="button"
+                        aria-pressed={viewMode === 'yesterday'}
+                        data-testid="daily-summary-view-yesterday"
+                        onClick={() => {
+                          setIsPastPickerOpen(false);
+                          setViewMode('yesterday');
+                        }}
+                        style={dateControlButtonStyle(viewMode === 'yesterday')}
+                      >
+                        昨日
+                      </button>
+                    </div>
+                    <div style={dateControlItemStyle}>
                       <Popover
                         open={isPastPickerOpen}
                         onOpenChange={(open) => setIsPastPickerOpen(open)}
@@ -1184,18 +1202,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                           </div>
                         }
                       >
-                        <button
-                          type="button"
-                          aria-pressed={viewMode === 'past'}
-                          data-testid="daily-summary-view-past"
-                          onClick={() => {
-                            setViewMode('past');
-                            setIsPastPickerOpen(true);
-                          }}
-                          style={{ ...dateControlButtonStyle(viewMode === 'past'), width: '100%' }}
-                        >
-                          自选
-                        </button>
+                        <span style={{ display: 'flex', width: '100%', minWidth: 0 }}>
+                          <button
+                            type="button"
+                            aria-pressed={viewMode === 'past'}
+                            data-testid="daily-summary-view-past"
+                            onClick={() => {
+                              setViewMode('past');
+                              setIsPastPickerOpen(true);
+                            }}
+                            style={dateControlButtonStyle(viewMode === 'past')}
+                          >
+                            自选
+                          </button>
+                        </span>
                       </Popover>
                     </div>
                     </div>
@@ -1476,6 +1496,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                   <Tooltip title="添加任务">
                     <Button
                       type="text"
+                      size="small"
                       icon={<PlusCircleOutlined />}
                       onClick={() => {
                         setEditingTask(null);

@@ -1,5 +1,5 @@
 // src/pages/Calendar/components/WeekView/index.tsx
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { message, Modal } from 'antd';
 import dayjs from 'dayjs';
 import { DragDropContext } from '@hello-pangea/dnd';
@@ -11,6 +11,7 @@ import TaskBlock from './TaskBlock';
 import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR, TIME_COLUMN_WIDTH } from '../../utils';
 import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
+import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
 
 interface WeekViewProps {
     date: dayjs.Dayjs;
@@ -34,6 +35,17 @@ const WeekView: React.FC<WeekViewProps> = ({
     endHour = DEFAULT_END_HOUR,
     startOfWeek: weekStartDay = 1
 }) => {
+    const timeGridScrollbar = useTransientScrollbar();
+    const [scrollbarCompensation, setScrollbarCompensation] = React.useState(0);
+    const timeGridScrollRef = useRef<HTMLDivElement | null>(null);
+
+    const updateScrollbarCompensation = useCallback((target: HTMLElement | null) => {
+        if (!target) {
+            return;
+        }
+        const width = Math.max(0, target.offsetWidth - target.clientWidth);
+        setScrollbarCompensation((prev) => (prev === width ? prev : width));
+    }, []);
     // 1. Get Week Range
     const startOfWeek = weekStartDay === 1 ? date.startOf('isoWeek') : date.startOf('week');
     const weekDays = Array.from({ length: 7 }).map((_, i) => startOfWeek.add(i, 'day'));
@@ -352,6 +364,27 @@ const WeekView: React.FC<WeekViewProps> = ({
         document.addEventListener('mouseup', handleMouseUp);
     };
 
+    useEffect(() => {
+        const target = timeGridScrollRef.current;
+        if (!target) {
+            return;
+        }
+
+        const syncCompensation = () => updateScrollbarCompensation(target);
+        syncCompensation();
+
+        const resizeObserver = typeof ResizeObserver === 'undefined'
+            ? null
+            : new ResizeObserver(() => syncCompensation());
+        resizeObserver?.observe(target);
+
+        window.addEventListener('resize', syncCompensation);
+        return () => {
+            resizeObserver?.disconnect();
+            window.removeEventListener('resize', syncCompensation);
+        };
+    }, [updateScrollbarCompensation]);
+
     return (
         <DragDropContext onDragEnd={onDragEnd}>
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -365,33 +398,58 @@ const WeekView: React.FC<WeekViewProps> = ({
                           background: 'var(--color-bg-subtle)',
                         }}
                      />
-                     {weekDays.map((d, i) => (
-                         <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--color-border-light)', boxSizing: 'border-box' }}>
-                             <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{d.format('ddd')}</div>
-                             <div style={{ 
-                                 fontSize: 18, 
-                                fontWeight: d.isSame(dayjs(), 'day') ? 600 : 400,
-                                color: d.isSame(dayjs(), 'day') ? 'var(--color-primary)' : 'var(--color-text-main)',
-                                width: 32,
-                                height: 32,
-                                lineHeight: '32px',
-                                borderRadius: '50%',
-                                background: d.isSame(dayjs(), 'day') ? 'var(--color-item-hover)' : 'transparent',
-                                margin: '0 auto'
-                             }}>
-                                 {d.format('D')}
-                             </div>
-                         </div>
-                     ))}
+                     <div
+                        data-testid="week-view-header-days"
+                        style={{
+                            flex: 1,
+                            display: 'flex',
+                            paddingRight: scrollbarCompensation,
+                            boxSizing: 'border-box',
+                        }}
+                     >
+                        {weekDays.map((d, i) => (
+                            <div key={i} style={{ flex: 1, textAlign: 'center', padding: '8px 0', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--color-border-light)', boxSizing: 'border-box' }}>
+                                <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>{d.format('ddd')}</div>
+                                <div style={{
+                                    fontSize: 18,
+                                   fontWeight: d.isSame(dayjs(), 'day') ? 600 : 400,
+                                   color: d.isSame(dayjs(), 'day') ? 'var(--color-primary)' : 'var(--color-text-main)',
+                                   width: 32,
+                                   height: 32,
+                                   lineHeight: '32px',
+                                   borderRadius: '50%',
+                                   background: d.isSame(dayjs(), 'day') ? 'var(--color-item-hover)' : 'transparent',
+                                   margin: '0 auto'
+                                }}>
+                                    {d.format('D')}
+                                </div>
+                            </div>
+                        ))}
+                     </div>
                  </div>
 
                  {/* All Day Row */}
                  <div style={{ flexShrink: 0 }}>
-                     <AllDayRow tasks={allDayTasks} date={startOfWeek} onCheck={onTaskCheck} onTaskClick={onTaskClick} />
+                     <AllDayRow
+                        tasks={allDayTasks}
+                        date={startOfWeek}
+                        onCheck={onTaskCheck}
+                        onTaskClick={onTaskClick}
+                        rightPadding={scrollbarCompensation}
+                     />
                  </div>
 
                  {/* Scrollable Time Grid */}
-                 <div style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
+                 <div
+                    ref={timeGridScrollRef}
+                    data-testid="week-view-time-grid-scroll"
+                    className={timeGridScrollbar.scrollbarClassName}
+                    onScroll={(event) => {
+                        timeGridScrollbar.handleScroll(event);
+                        updateScrollbarCompensation(event.currentTarget);
+                    }}
+                    style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative' }}
+                 >
                      <TimeGrid date={startOfWeek} startHour={startHour} endHour={endHour}>
                          {/* Render Courses */}
                          {activeCourses.map((item, idx) => {

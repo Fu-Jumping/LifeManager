@@ -35,7 +35,6 @@ lifemanager/
 .cursor-plugin/
 .claude/
 .cursorrules
-AGENTS.md
 
 # OS files
 .DS_Store
@@ -48,9 +47,13 @@ Thumbs.db
 
 .vercel/
 
-# Permanently ignore all internal planning/docs content in this repo.
-docs/
+# Ignore docs by default, but keep AI governance docs versioned.
+docs/*
+!docs/ai/
+!docs/ai/**
 
 # Markdown files
 *.md
 !/README.md
+!AGENTS.md
+!docs/ai/**/*.md

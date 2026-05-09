@@ -1,0 +1,304 @@
+# 功能地图
+
+适用范围：按功能定位页面、服务、主进程文件和测试
+
+最后更新时间：2026-05-09
+
+建议先读：`LOCATIONS.md`
+
+## 1. 每日总结 DailySummary
+
+- 页面入口：
+  - `src/pages/DailySummary.tsx`
+- 相关服务：
+  - `src/services/db.ts`
+  - `src/services/journalLibrary.ts`
+  - `src/services/projectCollections.ts`
+  - `src/shared/ai/entryContextSummary.ts`
+- 近期收口点：
+  - 三态日期胶囊（`今日 / 昨日 / 自选`）统一滑块
+  - 首屏后切日期不再回到整页 loading
+  - 页面滚动容器接入 transient scrollbar
+- 典型测试：
+  - `src/pages/DailySummary.PastButton.test.tsx`
+  - `src/pages/DailySummary.JournalLibrary.test.tsx`
+  - `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
+- 适合搜索的关键词：
+  - `daily-summary-date-slider`
+  - `viewMode`
+  - `pastDate`
+  - `useTransientScrollbar`
+  - `buildDailySummaryAIContextSummary`
+
+## 2. 笔记与日记库 Notes / JournalLibrary
+
+- 页面入口：
+  - `src/pages/Notes/index.tsx`
+  - `src/pages/JournalLibrary/index.tsx`
+  - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- 相关服务：
+  - `src/services/notes.ts`
+  - `src/services/journalLibrary.ts`
+- 主进程：
+  - `electron/notes.ts`
+  - `electron/journalLibrary.ts`
+- 典型测试：
+  - `src/pages/Notes/__tests__/*`
+  - `src/pages/JournalLibrary/index.test.tsx`
+  - `electron/journalLibrary.test.ts`
+- 适合搜索的关键词：
+  - `notesAPI`
+  - `journalLibraryAPI`
+  - `requestedLibraryMode`
+  - `showInLibrary`
+
+## 3. 任务与进度 TaskManager / Progress
+
+- 页面入口：
+  - `src/pages/TaskManager.tsx`
+- 相关命令与服务：
+  - `src/commands/taskProgress.ts`
+  - `src/repositories/progressRepository.ts`
+  - `src/services/taskProgressMetrics.ts`
+  - `src/services/projectRules.ts`
+  - `src/services/projectCollections.ts`
+- 近期收口点：
+  - 日历月份下拉按 `value.clone().month(i)` 生成
+  - 甘特图左列宽度会话内可拖拽
+  - 表格/日历/甘特滚动容器接入 transient scrollbar
+- 典型测试：
+  - `src/pages/TaskManager.ColorAndRecycle.test.tsx`
+  - `src/pages/TaskManager.GanttGridRegression.test.tsx`
+  - `src/pages/TaskManager.progressDisplay.test.tsx`
+- 适合搜索的关键词：
+  - `task-calendar-scroll-container`
+  - `TaskGanttResolved`
+  - `task-gantt-label-resize-handle`
+  - `DEFAULT_GANTT_LABEL_COLUMN_WIDTH`
+  - `filterTaskManagerTasks`
+
+## 4. 专注计时 FocusTimer
+
+- 页面入口：
+  - `src/pages/FocusTimer.tsx`
+  - `src/pages/focus-timer/*`
+- 相关服务与工具：
+  - `src/commands/focus.ts`
+  - `src/utils/focusTimer.ts`
+  - `src/hooks/useTransientScrollbar.ts`
+- 近期收口点：
+  - 侧边栏与设置列表滚动容器统一 transient scrollbar
+  - 今日目标/习惯按钮前景统一白色高对比 token
+  - 背景/音频/显示设置面板内外圆角统一
+- 典型测试：
+  - `src/pages/FocusTimer.visualContrast.test.tsx`
+  - `src/pages/FocusTimer.settingsButtons.test.tsx`
+  - `src/pages/FocusTimer.lazyPanels.test.tsx`
+- 适合搜索的关键词：
+  - `FOCUS_FOREGROUND_COLOR`
+  - `focusOverlayIconButtonStyle`
+  - `currentBg`
+  - `currentNoise`
+  - `useTransientScrollbar`
+
+## 5. 习惯 HabitTracker
+
+- 页面入口：
+  - `src/pages/HabitTracker.tsx`
+- 相关数据：
+  - `Habit`
+  - `HabitRecord`
+- 典型测试：
+  - `src/pages/HabitTracker.Sync.test.tsx`
+
+## 6. 倒计时 CountdownTimer
+
+- 页面入口：
+  - `src/pages/CountdownTimer.tsx`
+- 典型测试：
+  - `src/pages/CountdownTimer.test.tsx`
+  - `src/pages/CountdownTimer.lazyTimeUtils.test.tsx`
+- 适合搜索的关键词：
+  - `targetDate`
+  - `getTimeRemaining`
+  - `getProgress`
+
+## 7. 周历 / 课程 Calendar
+
+- 页面入口：
+  - `src/pages/Calendar/index.tsx`
+- 关键组件：
+  - `src/pages/Calendar/components/WeekView/index.tsx`
+  - `src/pages/Calendar/components/WeekView/AllDayRow.tsx`
+  - `src/pages/Calendar/components/WeekView/TimeGrid.tsx`
+  - `src/pages/Calendar/components/CourseEditModal.tsx`
+  - `src/pages/Calendar/components/SemesterConfigModal.tsx`
+- 近期收口点：
+  - 上方日期栏 / 全天栏 / 下方网格通过滚动条占位补偿对齐
+  - 全天栏内层滚动不再拉偏列边界
+  - 课程新增时间段周次默认读取当前学期 `totalWeeks`（fallback `16`）
+- 典型测试：
+  - `src/pages/Calendar/components/WeekView/WeekView.layout.test.tsx`
+  - `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`
+  - `src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx`
+- 适合搜索的关键词：
+  - `TIME_COLUMN_WIDTH`
+  - `scrollbarCompensation`
+  - `week-view-time-grid-scroll`
+  - `rightPadding`
+
+## 8. 数据统计 Statistics
+
+- 页面入口：
+  - `src/pages/Statistics/index.tsx`
+- 子模块：
+  - `src/pages/Statistics/components/Focus/*`
+  - `src/pages/Statistics/components/Progress/*`
+  - `src/pages/Statistics/components/Sleep/*`
+  - `src/pages/Statistics/components/Diet/*`
+- 典型测试：
+  - `src/pages/Statistics/progressChart.test.ts`
+  - `src/pages/Statistics/components/Progress/ProgressStatistics.matrixLayout.test.tsx`
+
+## 9. 饮食 / 饮水 / 睡眠
+
+- 页面入口：
+  - `src/pages/DietRecord/index.tsx`
+  - `src/components/Sleep/*`
+- 近期收口点：
+  - 饮食新增入口移动到页头胶囊按钮，避免与全局 AI 浮窗重叠
+- 典型测试：
+  - `src/pages/DietRecord/__tests__/*`
+  - `src/components/Sleep/*.test.tsx`
+
+## 10. 主题与用户选项
+
+- 主题上下文与样式：
+  - `src/context/ThemeProvider.tsx`
+  - `src/styles/themes.css`
+  - `src/index.css`
+- 设置入口：
+  - `src/components/UserOptionsModalContent.tsx`
+  - `src/components/settings/UserOptions*.tsx`
+- 近期收口点：
+  - 标签命名重组为 `基础设置 / 时间设置 / 专注设置 / 数据设置`
+  - AI 连接测试结果采用图标 + 文案四态
+  - tooltip 与 passive popover 统一黑色圆角气泡
+  - 页面级滚动容器统一 transient scrollbar（thumb-only）
+- 典型测试：
+  - `src/components/UserOptionsModal.*.test.tsx`
+  - `src/App.aiAssistantSurface.test.tsx`
+- 适合搜索的关键词：
+  - `normalizeUserOptionsTab`
+  - `notifyFocusReminderInterval`
+  - `transient-scrollbars`
+  - `ant-tooltip`
+  - `ant-popover:not(.ant-popconfirm)`
+
+## 11. AI 助手与解析链路
+
+- 页面与组件：
+  - `src/pages/AIAssistant/index.tsx`
+  - `src/components/AIAssistant/*`
+- 解析与提示词：
+  - `electron/ai/parseInput.ts`
+  - `src/shared/ai/prompts.ts`
+  - `src/shared/ai/schemas.ts`
+  - `src/shared/ai/taskDateResolution.ts`
+- Provider 与连接：
+  - `electron/ai/providerRegistry.ts`
+  - `electron/ai/providers/*`
+  - `electron/ai/providerValidation.ts`
+  - `src/services/aiConnectionValidation.ts`
+- 典型测试：
+  - `electron/ai/parseInput.test.ts`
+  - `src/shared/ai/schemas.test.ts`
+  - `src/shared/ai/taskDateResolution.test.ts`
+  - `src/pages/AIAssistant/index.test.tsx`
+- 适合搜索的关键词：
+  - `ai:parse-input`
+  - `AI_ASSISTANT_PARSE_JSON_SCHEMA`
+  - `parseExplicitSections`
+  - `applyAIAssistantTaskPlanDateResolution`
+  - `applyAIAssistantCandidateDateResolution`
+
+## 12. DB 与跨页面公共入口
+
+- DB 入口：
+  - `src/services/db.ts`
+  - `electron/db.ts`
+- 类型定义：
+  - `src/types/index.ts`
+- 应用导航：
+  - `src/App.tsx`
+- 近期收口点：
+  - 侧边栏用户卡片新增用户选项入口提示图标
+  - 默认头像 fallback 统一 `DEFAULT_AVATAR`
+
+## 13. 同步客户端 / 账号壳层 / 设备诊断
+
+- 主要入口：
+  - `src/services/authSessionStore.ts`
+  - `src/services/syncManager.ts`
+  - `src/services/syncClient.ts`
+  - `src/services/syncRepository.ts`
+  - `src/services/syncHttpTransport.ts`
+  - `src/services/deviceDiagnostics.ts`
+- 典型 UI：
+  - `src/components/settings/UserOptionsSyncTab.tsx`
+  - `src/components/UserOptionsModalContent.tsx`
+- 典型测试：
+  - `src/services/syncManager.test.ts`
+  - `src/services/deviceDiagnostics.test.ts`
+  - `src/components/UserOptionsModal.syncShell.test.tsx`
+
+## 14. 共享同步协议 Sync Contract
+
+- 共享类型：
+  - `src/types/sync.ts`
+- 典型测试：
+  - `src/types/sync.contract.test.ts`
+- 适合搜索的关键词：
+  - `SyncRecordEnvelope`
+  - `SyncCursor`
+  - `idempotencyKey`
+  - `compareSyncCursorPosition`
+
+## 15. 服务端 Auth / Devices / Sync
+
+- 服务端入口：
+  - `apps/server/src/main.ts`
+  - `apps/server/src/app.module.ts`
+- 认证：
+  - `apps/server/src/modules/auth/*`
+- 设备：
+  - `apps/server/src/modules/devices/*`
+- 同步：
+  - `apps/server/src/modules/sync/*`
+- 数据模型：
+  - `apps/server/prisma/schema.prisma`
+  - `apps/server/prisma/migrations/*`
+- 典型测试：
+  - `apps/server/test/devices.register.e2e-spec.ts`
+  - `apps/server/test/sync.push.e2e-spec.ts`
+  - `apps/server/test/sync.pull.e2e-spec.ts`
+  - `apps/server/test/desktop-sync-roundtrip.sync-spec.ts`
+
+## 16. 构建体积优化 / 懒加载边界
+
+- 主要入口：
+  - `src/App.tsx`
+  - `src/services/settingsSnapshot.ts`
+  - `src/components/settings/UserOptions*.tsx`
+  - `vite.config.ts`
+  - `package.json`
+- 典型测试：
+  - `src/App.lazy*.test.tsx`
+  - `src/pages/*lazy*.test.tsx`
+  - `src/components/*lazy*.test.tsx`
+- 适合搜索的关键词：
+  - `resolveManualChunk`
+  - `vendor-antd`
+  - `vendor-mdxeditor`
+  - `lazyPanels`
+  - `lazyTimeUtils`

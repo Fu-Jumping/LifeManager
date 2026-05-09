@@ -189,4 +189,28 @@ describe('DailySummary 自选按钮', () => {
       vi.useRealTimers();
     }
   }, 30000);
+
+  it('三态日期胶囊在按钮文本上保持单行并渲染统一滑块', async () => {
+    render(<DailySummary />);
+
+    const slider = await screen.findByTestId('daily-summary-date-slider');
+    const todayButton = screen.getByTestId('daily-summary-view-today');
+    const yesterdayButton = screen.getByTestId('daily-summary-view-yesterday');
+    const pastButton = screen.getByTestId('daily-summary-view-past');
+
+    expect(slider).toBeInTheDocument();
+    expect(todayButton.getAttribute('style') || '').toContain('white-space: nowrap');
+    expect(yesterdayButton.getAttribute('style') || '').toContain('white-space: nowrap');
+    expect(pastButton.getAttribute('style') || '').toContain('white-space: nowrap');
+  }, 30000);
+
+  it('三态日期胶囊容器使用固定宽度并保持自选单行', async () => {
+    render(<DailySummary />);
+
+    const controls = await screen.findByTestId('daily-summary-date-controls');
+    const pastButton = screen.getByTestId('daily-summary-view-past');
+
+    expect(controls.getAttribute('style') || '').toContain('width: 252px');
+    expect(pastButton.textContent).toBe('自选');
+  }, 30000);
 });

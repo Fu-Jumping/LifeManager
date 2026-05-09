@@ -493,12 +493,134 @@ const normalizeOptionalString = (value: unknown): string | undefined => {
 
 const normalizeString = (value: unknown): string => normalizeOptionalString(value) ?? '';
 
-const normalizeNumber = (value: unknown): number | undefined => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+const normalizeWideCharacters = (value: string): string => value
+  .replace(/[０-９Ａ-Ｚａ-ｚ]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+  .replace(/：/g, ':')
+  .replace(/／/g, '/')
+  .replace(/[．。]/g, '.');
+
+const normalizeEnumToken = (value: unknown): string | undefined => {
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
     return undefined;
   }
 
-  return value;
+  return normalizeWideCharacters(normalized)
+    .toLocaleLowerCase()
+    .replace(/[\s_-]+/g, '');
+};
+
+const isLeapYear = (year: number): boolean =>
+  (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+
+const getDaysInMonth = (year: number, month: number): number => {
+  switch (month) {
+    case 2:
+      return isLeapYear(year) ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+};
+
+const toDateKey = (year: number, month: number, day: number): string =>
+  `${year}-${`${month}`.padStart(2, '0')}-${`${day}`.padStart(2, '0')}`;
+
+const normalizeOptionalDateString = (value: unknown): string | undefined => {
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  const dashMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(compact);
+  if (dashMatch) {
+    const year = Number.parseInt(dashMatch[1], 10);
+    const month = Number.parseInt(dashMatch[2], 10);
+    const day = Number.parseInt(dashMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
+      return toDateKey(year, month, day);
+    }
+
+    return normalized;
+  }
+
+  const chineseMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.exec(compact);
+  if (chineseMatch) {
+    const year = Number.parseInt(chineseMatch[1], 10);
+    const month = Number.parseInt(chineseMatch[2], 10);
+    const day = Number.parseInt(chineseMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
+      return toDateKey(year, month, day);
+    }
+
+    return normalized;
+  }
+
+  return normalized;
+};
+
+const normalizeOptionalTimeString = (value: unknown): string | undefined => {
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  const colonMatch = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/u.exec(compact);
+  if (colonMatch) {
+    const hour = Number.parseInt(colonMatch[1], 10);
+    const minute = Number.parseInt(colonMatch[2], 10);
+    const second = colonMatch[3] ? Number.parseInt(colonMatch[3], 10) : undefined;
+    if (
+      hour >= 0
+      && hour <= 23
+      && minute >= 0
+      && minute <= 59
+      && (second === undefined || (second >= 0 && second <= 59))
+    ) {
+      return `${`${hour}`.padStart(2, '0')}:${`${minute}`.padStart(2, '0')}`;
+    }
+  }
+
+  const chineseMatch = /^(\d{1,2})(?:点|时)(半|(\d{1,2})(?:分)?)?$/u.exec(compact);
+  if (chineseMatch) {
+    const hour = Number.parseInt(chineseMatch[1], 10);
+    const minute = chineseMatch[2] === '半'
+      ? 30
+      : chineseMatch[3]
+        ? Number.parseInt(chineseMatch[3], 10)
+        : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return `${`${hour}`.padStart(2, '0')}:${`${minute}`.padStart(2, '0')}`;
+    }
+  }
+
+  return normalized;
+};
+
+const normalizeNumber = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const compact = normalizeWideCharacters(normalized).replace(/,/g, '');
+  const match = /^([+-]?(?:\d+|\d*\.\d+))(?:\s*(?:min|mins|minute|minutes|分钟|分|ml|毫升|次|小时|h|元|块))?$/iu.exec(compact);
+  if (!match) {
+    return undefined;
+  }
+
+  const parsed = Number.parseFloat(match[1]);
+  return Number.isFinite(parsed) ? parsed : undefined;
 };
 
 const normalizePositiveNumber = (value: unknown): number | undefined => {
@@ -528,7 +650,29 @@ const normalizeNonNegativeNumber = (value: unknown): number | undefined => {
   return normalized;
 };
 
-const normalizeBoolean = (value: unknown): boolean => value === true;
+const normalizeBoolean = (value: unknown): boolean => {
+  if (value === true) {
+    return true;
+  }
+
+  if (value === false) {
+    return false;
+  }
+
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return false;
+  }
+
+  return (
+    normalized === 'true'
+    || normalized === '1'
+    || normalized === 'yes'
+    || normalized === 'y'
+    || normalized === '是'
+    || normalized === '对'
+  );
+};
 
 const normalizeStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
@@ -607,93 +751,160 @@ const normalizeClarificationQuestion = (
   };
 };
 
+const TASK_SCENE_ALIASES: Record<string, AIAssistantTaskScene> = {
+  life: 'life',
+  生活: 'life',
+  study: 'study',
+  学习: 'study',
+  学业: 'study',
+  internship: 'internship',
+  实习: 'internship',
+  工作: 'internship',
+  club: 'club',
+  社团: 'club',
+  组织: 'club',
+  selfgrowth: 'self_growth',
+  自我成长: 'self_growth',
+  成长: 'self_growth',
+  finance: 'finance',
+  财务: 'finance',
+  理财: 'finance',
+  habit: 'habit',
+  习惯: 'habit',
+};
+
 const normalizeTaskScene = (
   value: unknown,
 ): AIAssistantTaskScene | undefined => {
-  if (
-    value === 'life'
-    || value === 'study'
-    || value === 'internship'
-    || value === 'club'
-    || value === 'self_growth'
-    || value === 'finance'
-    || value === 'habit'
-  ) {
-    return value;
-  }
+  const normalized = normalizeEnumToken(value);
+  return normalized ? TASK_SCENE_ALIASES[normalized] : undefined;
+};
 
-  return undefined;
+const TASK_QUADRANT_ALIASES: Record<string, TaskQuadrant> = {
+  q1: 'q1',
+  第一象限: 'q1',
+  重要且紧急: 'q1',
+  重要紧急: 'q1',
+  q2: 'q2',
+  第二象限: 'q2',
+  重要不紧急: 'q2',
+  重要且不紧急: 'q2',
+  q3: 'q3',
+  第三象限: 'q3',
+  不重要但紧急: 'q3',
+  不重要且紧急: 'q3',
+  q4: 'q4',
+  第四象限: 'q4',
+  不重要不紧急: 'q4',
+  不重要且不紧急: 'q4',
+  someday: 'someday',
+  将来某天: 'someday',
+  稍后: 'someday',
 };
 
 const normalizeTaskQuadrant = (
   value: unknown,
 ): TaskQuadrant | undefined => {
-  if (
-    value === 'q1'
-    || value === 'q2'
-    || value === 'q3'
-    || value === 'q4'
-    || value === 'someday'
-  ) {
-    return value;
-  }
+  const normalized = normalizeEnumToken(value);
+  return normalized ? TASK_QUADRANT_ALIASES[normalized] : undefined;
+};
 
-  return undefined;
+const TASK_STATUS_ALIASES: Record<string, TaskStatus> = {
+  todo: 'todo',
+  待办: 'todo',
+  待处理: 'todo',
+  blocked: 'blocked',
+  阻塞: 'blocked',
+  受阻: 'blocked',
+  inreview: 'in_review',
+  审核中: 'in_review',
+  复核中: 'in_review',
+  完成前检查: 'in_review',
+  completed: 'completed',
+  done: 'completed',
+  已完成: 'completed',
+  完成: 'completed',
 };
 
 const normalizeTaskStatus = (
   value: unknown,
 ): TaskStatus | undefined => {
-  if (
-    value === 'todo'
-    || value === 'blocked'
-    || value === 'in_review'
-    || value === 'completed'
-  ) {
-    return value;
-  }
-
-  return undefined;
+  const normalized = normalizeEnumToken(value);
+  return normalized ? TASK_STATUS_ALIASES[normalized] : undefined;
 };
 
 const normalizeSleepQuality = (value: unknown): SleepQuality | undefined => {
-  if (value === 1 || value === 2 || value === 3 || value === 4 || value === 5) {
-    return value;
+  const numeric = normalizeNumber(value);
+  if (numeric === 1 || numeric === 2 || numeric === 3 || numeric === 4 || numeric === 5) {
+    return numeric;
   }
 
-  return undefined;
-};
-
-const normalizeFoodSource = (value: unknown): FoodSource | undefined => {
-  const normalized = normalizeOptionalString(value);
+  const normalized = normalizeEnumToken(value);
   if (!normalized) {
     return undefined;
   }
 
-  if (
-    normalized === 'canteen'
-    || normalized === 'takeout'
-    || normalized === 'homemade'
-    || normalized === 'restaurant'
-    || normalized === 'fruit'
-    || normalized === 'snack'
-    || normalized === 'drink'
-    || normalized === 'other'
-    || normalized === 'healthy'
-    || normalized === 'unhealthy'
-    || normalized === 'high-protein'
-    || normalized === 'low-carb'
-    || normalized === 'vegan'
-    || normalized === 'spicy'
-    || normalized === 'sweet'
-    || normalized === 'salty'
-    || normalized === 'greasy'
-    || normalized === 'light'
-  ) {
-    return normalized;
+  const textualMap: Record<string, SleepQuality> = {
+    很差: 1,
+    较差: 2,
+    一般: 3,
+    不错: 4,
+    很好: 5,
+    poor: 2,
+    good: 4,
+    excellent: 5,
+  };
+  if (textualMap[normalized] !== undefined) {
+    return textualMap[normalized];
   }
 
   return undefined;
+};
+
+const FOOD_SOURCE_ALIASES: Record<string, FoodSource> = {
+  canteen: 'canteen',
+  食堂: 'canteen',
+  takeout: 'takeout',
+  外卖: 'takeout',
+  homemade: 'homemade',
+  自制: 'homemade',
+  家常: 'homemade',
+  restaurant: 'restaurant',
+  堂食: 'restaurant',
+  聚餐: 'restaurant',
+  fruit: 'fruit',
+  水果: 'fruit',
+  snack: 'snack',
+  零食: 'snack',
+  drink: 'drink',
+  饮料: 'drink',
+  other: 'other',
+  其他: 'other',
+  healthy: 'healthy',
+  健康: 'healthy',
+  unhealthy: 'unhealthy',
+  不健康: 'unhealthy',
+  highprotein: 'high-protein',
+  高蛋白: 'high-protein',
+  lowcarb: 'low-carb',
+  低碳水: 'low-carb',
+  vegan: 'vegan',
+  素食: 'vegan',
+  spicy: 'spicy',
+  辛辣: 'spicy',
+  sweet: 'sweet',
+  甜食: 'sweet',
+  salty: 'salty',
+  咸食: 'salty',
+  greasy: 'greasy',
+  油腻: 'greasy',
+  light: 'light',
+  清淡: 'light',
+};
+
+const normalizeFoodSource = (value: unknown): FoodSource | undefined => {
+  const normalized = normalizeEnumToken(value);
+  return normalized ? FOOD_SOURCE_ALIASES[normalized] : undefined;
 };
 
 const normalizeFoodSourceArray = (value: unknown): FoodSource[] | undefined => {
@@ -717,54 +928,130 @@ const normalizeFoodSourceArray = (value: unknown): FoodSource[] | undefined => {
 };
 
 const normalizeDietFeeling = (value: unknown): DietFeeling | undefined => {
-  if (
-    value === 'hungry'
-    || value === 'perfect'
-    || value === 'full'
-    || value === 'stuffed'
-    || value === 'greasy'
-    || value === 'light'
-  ) {
-    return value;
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return undefined;
   }
 
-  return undefined;
+  const map: Record<string, DietFeeling> = {
+    hungry: 'hungry',
+    没吃饱: 'hungry',
+    饿: 'hungry',
+    perfect: 'perfect',
+    正好: 'perfect',
+    刚好: 'perfect',
+    full: 'full',
+    饱了: 'full',
+    饱: 'full',
+    stuffed: 'stuffed',
+    太撑了: 'stuffed',
+    撑: 'stuffed',
+    greasy: 'greasy',
+    油腻: 'greasy',
+    不好吃: 'greasy',
+    light: 'light',
+    清淡: 'light',
+    真好吃: 'light',
+  };
+
+  return map[normalized];
 };
 
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
-  if (value === 'breakfast' || value === 'lunch' || value === 'dinner' || value === 'snack') {
-    return value;
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return undefined;
   }
 
-  return undefined;
+  const map: Record<string, AIAssistantDietCandidate['mealType']> = {
+    breakfast: 'breakfast',
+    早餐: 'breakfast',
+    早饭: 'breakfast',
+    lunch: 'lunch',
+    午餐: 'lunch',
+    午饭: 'lunch',
+    dinner: 'dinner',
+    晚餐: 'dinner',
+    晚饭: 'dinner',
+    snack: 'snack',
+    加餐: 'snack',
+    零食: 'snack',
+    宵夜: 'snack',
+    夜宵: 'snack',
+  };
+
+  return map[normalized];
 };
 
 const normalizeHabitType = (value: unknown): AIAssistantHabitCandidate['type'] | undefined => {
-  if (value === 'boolean' || value === 'count' || value === 'time') {
-    return value;
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return undefined;
   }
 
-  return undefined;
+  const map: Record<string, AIAssistantHabitCandidate['type']> = {
+    boolean: 'boolean',
+    打钩: 'boolean',
+    勾选: 'boolean',
+    check: 'boolean',
+    count: 'count',
+    计数: 'count',
+    次数: 'count',
+    time: 'time',
+    计时: 'time',
+    时长: 'time',
+  };
+
+  return map[normalized];
 };
 
 const normalizeHabitFrequencyType = (
   value: unknown,
 ): AIAssistantHabitCandidate['frequency']['type'] | undefined => {
-  if (value === 'daily' || value === 'weekly' || value === 'monthly' || value === 'custom') {
-    return value;
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return undefined;
   }
 
-  return undefined;
+  const map: Record<string, AIAssistantHabitCandidate['frequency']['type']> = {
+    daily: 'daily',
+    每天: 'daily',
+    每日: 'daily',
+    weekly: 'weekly',
+    每周: 'weekly',
+    monthly: 'monthly',
+    每月: 'monthly',
+    custom: 'custom',
+    自定义: 'custom',
+    间隔: 'custom',
+  };
+
+  return map[normalized];
 };
 
 const normalizeHabitTimeOfDay = (
   value: unknown,
 ): AIAssistantHabitCandidate['timeOfDay'] | undefined => {
-  if (value === 'morning' || value === 'afternoon' || value === 'evening' || value === 'any') {
-    return value;
+  const normalized = normalizeEnumToken(value);
+  if (!normalized) {
+    return undefined;
   }
 
-  return undefined;
+  const map: Record<string, AIAssistantHabitCandidate['timeOfDay']> = {
+    morning: 'morning',
+    早上: 'morning',
+    上午: 'morning',
+    afternoon: 'afternoon',
+    下午: 'afternoon',
+    evening: 'evening',
+    晚上: 'evening',
+    夜间: 'evening',
+    any: 'any',
+    任意: 'any',
+    全天: 'any',
+  };
+
+  return map[normalized];
 };
 
 const normalizeWeekdayArray = (value: unknown): number[] | undefined => {
@@ -818,10 +1105,10 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   }
 
   const description = normalizeOptionalString(value.description);
-  const planDate = normalizeOptionalString(value.planDate);
+  const planDate = normalizeOptionalDateString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
-  const startTime = normalizeOptionalString(value.startTime);
-  const endTime = normalizeOptionalString(value.endTime);
+  const startTime = normalizeOptionalTimeString(value.startTime);
+  const endTime = normalizeOptionalTimeString(value.endTime);
   const color = normalizeOptionalString(value.color);
   const scene = normalizeTaskScene(value.scene);
   const quadrant = normalizeTaskQuadrant(value.quadrant);
@@ -854,10 +1141,10 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
 
   const title = normalizeOptionalString(value.title);
   const description = normalizeOptionalString(value.description);
-  const planDate = normalizeOptionalString(value.planDate);
+  const planDate = normalizeOptionalDateString(value.planDate);
   const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
-  const startTime = normalizeOptionalString(value.startTime);
-  const endTime = normalizeOptionalString(value.endTime);
+  const startTime = normalizeOptionalTimeString(value.startTime);
+  const endTime = normalizeOptionalTimeString(value.endTime);
   const color = normalizeOptionalString(value.color);
   const scene = normalizeTaskScene(value.scene);
   const quadrant = normalizeTaskQuadrant(value.quadrant);
@@ -935,9 +1222,7 @@ const normalizeProjectProgressCandidate = (
   )
     ? value.mode
     : undefined;
-  const rawValue = typeof value.value === 'number' && Number.isFinite(value.value)
-    ? value.value
-    : undefined;
+  const rawValue = normalizeNumber(value.value);
 
   if (!targetHint || !mode) {
     return null;
@@ -978,9 +1263,9 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
     return null;
   }
 
-  const date = normalizeOptionalString(value.date);
-  const bedtime = normalizeOptionalString(value.bedtime);
-  const wakeTime = normalizeOptionalString(value.wakeTime);
+  const date = normalizeOptionalDateString(value.date);
+  const bedtime = normalizeOptionalTimeString(value.bedtime);
+  const wakeTime = normalizeOptionalTimeString(value.wakeTime);
   const note = normalizeOptionalString(value.note);
   const quality = normalizeSleepQuality(value.quality);
   const tags = normalizeStringArray(value.tags);
@@ -1003,9 +1288,9 @@ const normalizeFocusCandidate = (value: unknown): AIAssistantFocusCandidate | nu
     return null;
   }
 
-  const date = normalizeOptionalString(value.date);
-  const startTime = normalizeOptionalString(value.startTime);
-  const endTime = normalizeOptionalString(value.endTime);
+  const date = normalizeOptionalDateString(value.date);
+  const startTime = normalizeOptionalTimeString(value.startTime);
+  const endTime = normalizeOptionalTimeString(value.endTime);
   const duration = normalizePositiveNumber(value.duration);
   const tag = normalizeOptionalString(value.tag);
   const content = normalizeOptionalString(value.content);
@@ -1013,7 +1298,7 @@ const normalizeFocusCandidate = (value: unknown): AIAssistantFocusCandidate | nu
   const selectedTaskId = normalizeOptionalString(value.selectedTaskId);
   const habitTargetHint = normalizeOptionalString(value.habitTargetHint);
   const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
-  const isConcurrent = value.isConcurrent === true ? true : undefined;
+  const isConcurrent = normalizeBoolean(value.isConcurrent) ? true : undefined;
 
   if (
     !date
@@ -1056,8 +1341,8 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
     return null;
   }
 
-  const date = normalizeOptionalString(value.date);
-  const time = normalizeOptionalString(value.time);
+  const date = normalizeOptionalDateString(value.date);
+  const time = normalizeOptionalTimeString(value.time);
   const mealType = normalizeMealType(value.mealType);
   const tags = normalizeFoodSourceArray(value.tags);
   const feeling = normalizeDietFeeling(value.feeling);
@@ -1087,7 +1372,7 @@ const normalizeHabitRecordCandidate = (value: unknown): AIAssistantHabitRecordCa
     return null;
   }
   const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
-  const date = normalizeOptionalString(value.date);
+  const date = normalizeOptionalDateString(value.date);
   const note = normalizeOptionalString(value.note);
   if (numericValue === undefined) {
     return null;
@@ -1109,7 +1394,7 @@ const normalizeHabitInitialRecord = (
     return null;
   }
 
-  const date = normalizeOptionalString(value.date);
+  const date = normalizeOptionalDateString(value.date);
   const numericValue = normalizeNonNegativeNumber(value.value);
   const note = normalizeOptionalString(value.note);
   if (numericValue === undefined) {
@@ -1188,9 +1473,11 @@ const normalizeWaterIntake = (value: unknown): AIAssistantWaterIntakeCandidate |
     return null;
   }
 
+  const time = normalizeOptionalTimeString(value.time);
+
   return {
     amount,
-    time: normalizeOptionalString(value.time),
+    ...(time ? { time } : {}),
   };
 };
 
@@ -1199,7 +1486,7 @@ const normalizeWaterCandidate = (value: unknown): AIAssistantWaterCandidate | nu
     return null;
   }
 
-  const date = normalizeOptionalString(value.date);
+  const date = normalizeOptionalDateString(value.date);
   const goal = normalizePositiveNumber(value.goal);
   const intakes = Array.isArray(value.intakes)
     ? value.intakes
@@ -1274,6 +1561,8 @@ const normalizeMemoryEvidenceRef = (value: unknown): AIMemoryEvidenceRef | null 
   const sourceType = normalizeMemoryEvidenceSourceType(value.sourceType);
   const sourceId = normalizeOptionalString(value.sourceId);
   const label = normalizeOptionalString(value.label);
+  const date = normalizeOptionalDateString(value.date);
+  const excerpt = normalizeOptionalString(value.excerpt);
 
   if (!sourceType || !sourceId || !label) {
     return null;
@@ -1283,10 +1572,8 @@ const normalizeMemoryEvidenceRef = (value: unknown): AIMemoryEvidenceRef | null 
     sourceType,
     sourceId,
     label,
-    ...(normalizeOptionalString(value.date) ? { date: normalizeOptionalString(value.date) } : {}),
-    ...(normalizeOptionalString(value.excerpt)
-      ? { excerpt: normalizeOptionalString(value.excerpt) }
-      : {}),
+    ...(date ? { date } : {}),
+    ...(excerpt ? { excerpt } : {}),
   };
 };
 

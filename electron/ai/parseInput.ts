@@ -11,7 +11,10 @@ import {
   createEmptyAIAssistantParsePayload,
   normalizeAIAssistantParsePayload,
 } from '../../src/shared/ai/schemas';
-import { applyAIAssistantTaskPlanDateResolution } from '../../src/shared/ai/taskDateResolution';
+import {
+  applyAIAssistantCandidateDateResolution,
+  applyAIAssistantTaskPlanDateResolution,
+} from '../../src/shared/ai/taskDateResolution';
 import type {
   AIAssistantParsePayload,
   AIAssistantParseError,
@@ -253,7 +256,10 @@ const applyDeterministicTaskDateResolution = (
   payload: AIAssistantParsePayload,
   context: AIAssistantParseInput['context'],
 ): AIAssistantParsePayload =>
-  applyAIAssistantTaskPlanDateResolution(payload, getEffectiveTodayDate(context));
+  applyAIAssistantCandidateDateResolution(
+    applyAIAssistantTaskPlanDateResolution(payload, getEffectiveTodayDate(context)),
+    getEffectiveTodayDate(context),
+  );
 
 const mapStatusCodeToErrorCode = (
   statusCode: number,

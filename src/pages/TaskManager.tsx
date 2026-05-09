@@ -199,8 +199,8 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                       styles={{ body: { padding: 16 } }}
                       onClick={() => onView(task)}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                        <Space size={4}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
+                        <Space size={4} style={{ minWidth: 0, flexWrap: 'wrap' }}>
                           {task.quadrant && (
                             <Tag color={TASK_QUADRANTS[task.quadrant]?.color} style={{ margin: 0, fontSize: 10, lineHeight: '18px', padding: '0 4px' }}>
                               {TASK_QUADRANTS[task.quadrant]?.emoji}
@@ -217,49 +217,51 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
                             </Tag>
                           )}
                         </Space>
-                        {task.dateMode !== 'recurring' && (
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            const newStatus = task.status === 'completed' ? 'todo' : 'completed';
-                            if (onTaskUpdate) {
-                              onTaskUpdate({ ...task, status: newStatus });
-                            } else {
-                              await saveTask({ ...task, status: newStatus });
-                              window.location.reload();
-                            }
-                          }}
-                          style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto', marginRight: 4 }}
-                        />
-                        )}
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<EditOutlined />}
-                          onClick={(e) => { e.stopPropagation(); onEdit(task); }}
-                          style={{ color: 'var(--color-text-secondary)', marginLeft: 'auto' }}
-                        />
-                        {onDelete && (
-                          <Popconfirm
-                            title="确定删除此任务吗？"
-                            onConfirm={(e) => { e?.stopPropagation(); onDelete(task); }}
-                            onCancel={(e) => e?.stopPropagation()}
-                            okText="删除"
-                            cancelText="取消"
-                            okButtonProps={{ danger: true }}
-                          >
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<DeleteOutlined />}
-                              onClick={(e) => e.stopPropagation()}
-                              style={{ color: '#ff4d4f', marginLeft: 4 }}
-                            />
-                          </Popconfirm>
-                        )}
+                        <Space size={0} style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                          {task.dateMode !== 'recurring' && (
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<CheckCircleOutlined style={{ color: task.status === 'completed' ? '#52c41a' : 'var(--color-text-tertiary)' }} />}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const newStatus = task.status === 'completed' ? 'todo' : 'completed';
+                              if (onTaskUpdate) {
+                                onTaskUpdate({ ...task, status: newStatus });
+                              } else {
+                                await saveTask({ ...task, status: newStatus });
+                                window.location.reload();
+                              }
+                            }}
+                            style={{ color: 'var(--color-text-secondary)' }}
+                          />
+                          )}
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<EditOutlined />}
+                            onClick={(e) => { e.stopPropagation(); onEdit(task); }}
+                            style={{ color: 'var(--color-text-secondary)' }}
+                          />
+                          {onDelete && (
+                            <Popconfirm
+                              title="确定删除此任务吗？"
+                              onConfirm={(e) => { e?.stopPropagation(); onDelete(task); }}
+                              onCancel={(e) => e?.stopPropagation()}
+                              okText="删除"
+                              cancelText="取消"
+                              okButtonProps={{ danger: true }}
+                            >
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<DeleteOutlined />}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ color: '#ff4d4f' }}
+                              />
+                            </Popconfirm>
+                          )}
+                        </Space>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                         {task.color && <div style={{ width: 4, height: 16, borderRadius: 2, background: task.color, flexShrink: 0 }} />}
@@ -326,7 +328,9 @@ const TaskKanban: React.FC<TaskKanbanProps> = React.memo(({ tasks, groupBy, onEd
         onScroll={boardScrollbar.handleScroll}
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+          gridTemplateColumns: groupBy === 'status'
+            ? 'repeat(auto-fit, minmax(320px, 1fr))'
+            : 'repeat(auto-fit, minmax(280px, 1fr))',
           gap: '24px',
           height: '100%',
           minHeight: 0,
@@ -398,6 +402,10 @@ const TaskTable: React.FC<TaskTableProps> = React.memo(({ tasks, columns, onTask
 
 const TaskGantt: React.FC<{ tasks: Task[], taskOccurrences?: NonNullable<DBData['taskOccurrences']>, settings?: AppSettings | null, onView: (task: Task) => void, onTaskUpdate?: (task: Task) => void, onDelete?: (task: Task) => void }> = (props) => <TaskGanttResolved {...props} />;
 
+const DEFAULT_GANTT_LABEL_COLUMN_WIDTH = 200;
+const MIN_GANTT_LABEL_COLUMN_WIDTH = 160;
+const MAX_GANTT_LABEL_COLUMN_WIDTH = 480;
+
 const TaskGanttResolved: React.FC<{
   tasks: Task[];
   taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
@@ -407,6 +415,7 @@ const TaskGanttResolved: React.FC<{
   onDelete?: (task: Task) => void;
 }> = ({ tasks, taskOccurrences = [], settings, onView, onTaskUpdate, onDelete }) => {
   const ganttScrollbar = useTransientScrollbar();
+  const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [startDate, setStartDate] = useState(dayjs().subtract(1, 'day').startOf('day'));
   const daysToShow = 30;
   const cellWidth = 40;
@@ -480,7 +489,7 @@ const TaskGanttResolved: React.FC<{
         startValue,
         startOffset,
         endOffset: startOffset + durationDays - 1,
-        left: 200 + startOffset * cellWidth + 4,
+        left: labelColumnWidth + startOffset * cellWidth + 4,
         width: Math.max(durationDays * cellWidth - 8, 12),
       };
     };
@@ -547,7 +556,7 @@ const TaskGanttResolved: React.FC<{
         || left.task.title.localeCompare(right.task.title)
         || left.task.id.localeCompare(right.task.id)
       ));
-  }, [baseRowHeight, cellWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
+  }, [baseRowHeight, cellWidth, labelColumnWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
 
   const handlePrevRange = () => {
     setStartDate((prev) => prev.subtract(30, 'day').startOf('day'));
@@ -565,8 +574,32 @@ const TaskGanttResolved: React.FC<{
     return <Empty description="暂无带日期的任务" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
   }
 
-  const gridWidth = 200 + allDates.length * cellWidth;
+  const gridWidth = labelColumnWidth + allDates.length * cellWidth;
   const contentHeight = headerHeight + rows.reduce((sum, row) => sum + row.rowHeight, 0);
+
+  const handleLabelResizeStart = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const startWidth = labelColumnWidth;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.max(
+        MIN_GANTT_LABEL_COLUMN_WIDTH,
+        Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+      );
+      setLabelColumnWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
 
   return (
     <div style={{ padding: 24, height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -608,7 +641,7 @@ const TaskGanttResolved: React.FC<{
           >
             <div
               style={{
-                width: 200,
+                width: labelColumnWidth,
                 flexShrink: 0,
                 borderRight: '1px solid var(--color-border-light)',
                 background: 'var(--color-bg-container)',
@@ -636,7 +669,27 @@ const TaskGanttResolved: React.FC<{
           </div>
 
           <div style={{ display: 'flex', height: headerHeight, borderBottom: '1px solid var(--color-border-light)', position: 'sticky', top: 0, background: 'var(--color-bg-container)', zIndex: 10 }}>
-            <div style={{ width: 200, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}>任务</div>
+            <div
+              data-testid="task-gantt-header-label"
+              style={{ width: labelColumnWidth, flexShrink: 0, borderRight: '1px solid var(--color-border-light)', padding: '8px 16px', fontWeight: 600, position: 'sticky', left: 0, zIndex: 20, background: 'var(--color-bg-container)', color: 'var(--color-text-main)' }}
+            >
+              任务
+              <div
+                data-testid="task-gantt-label-resize-handle"
+                role="separator"
+                aria-label="调整任务列宽"
+                onMouseDown={handleLabelResizeStart}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  right: -5,
+                  width: 10,
+                  height: '100%',
+                  cursor: 'col-resize',
+                  zIndex: 30,
+                }}
+              />
+            </div>
             {allDates.map((d) => {
               const isWeekend = d.day() === 0 || d.day() === 6;
               const isFirstDay = d.date() === 1;
@@ -675,7 +728,7 @@ const TaskGanttResolved: React.FC<{
                   <div
                     data-testid={`task-gantt-row-label-${row.task.id}`}
                     style={{
-                      width: 200,
+                      width: labelColumnWidth,
                       flexShrink: 0,
                       padding: '0 16px',
                       borderRight: '1px solid var(--color-border-light)',
@@ -874,6 +927,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   onRestoreStateApplied,
 }) => {
   const { message } = App.useApp();
+  const calendarScrollbar = useTransientScrollbar();
   const [activeTab, setActiveTab] = useState<AIAssistantTaskManagerView>(
     () => restoreState?.activeView ?? 'table',
   );
@@ -1511,81 +1565,86 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         {activeTab === 'kanban' && <TaskKanban tasks={filteredTasks} groupBy={kanbanGroupBy} onEdit={handleEdit} onView={handleViewDetail} onDragEnd={onDragEnd} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />}
         {activeTab === 'quadrant' && <TaskQuadrants tasks={filteredTasks} onEdit={handleEdit} onView={handleViewDetail} onDragEnd={onQuadrantDragEnd} onTaskUpdate={handleTaskUpdate} onDelete={handleDelete} />}
         {activeTab === 'calendar' && (
-            <Card style={{ height: '100%', overflow: 'hidden' }} styles={{ body: { padding: 0, height: '100%', overflow: 'auto' } }}>
-                <Calendar 
-                    cellRender={(current, info) => {
-                        if (info.type === 'date') return dateCellRender(current);
-                        return info.originNode;
-                    }}
-                    fullscreen={true}
-                    headerRender={({ value, type, onChange, onTypeChange }) => {
-                        const start = 0;
-                        const end = 12;
-                        const monthOptions = [];
-                        
-                        const current = value.clone();
-                        const localeData = value.localeData();
-                        const months = [];
-                        for (let i = 0; i < 12; i++) {
-                            current.month(i);
-                            months.push(localeData.monthsShort(current));
-                        }
-                        
-                        for (let i = start; i < end; i++) {
-                            monthOptions.push(
-                                <Select.Option key={i} value={i} className="month-item">
-                                    {months[i]}
-                                </Select.Option>,
-                            );
-                        }
-                        
-                        const year = value.year();
-                        const month = value.month();
-                        const options = [];
-                        for (let i = year - 10; i < year + 10; i += 1) {
-                            options.push(
-                                <Select.Option key={i} value={i} className="year-item">
-                                    {i}
-                                </Select.Option>,
-                            );
-                        }
-                        return (
-                            <div style={{ padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border-light)' }}>
-                                <Space>
-                                    <Select
-                                        size="middle"
-                                        popupMatchSelectWidth={false}
-                                        className="my-year-select"
-                                        value={year}
-                                        onChange={newYear => {
-                                            const now = value.clone().year(newYear);
-                                            onChange(now);
-                                        }}
-                                    >
-                                        {options}
-                                    </Select>
-                                    <Select
-                                        size="middle"
-                                        popupMatchSelectWidth={false}
-                                        value={month}
-                                        onChange={newMonth => {
-                                            const now = value.clone().month(newMonth);
-                                            onChange(now);
-                                        }}
-                                    >
-                                        {monthOptions}
-                                    </Select>
-                                </Space>
-                                <Space>
-                                    <Radio.Group size="middle" value={type} onChange={e => onTypeChange(e.target.value)}>
-                                        <Radio.Button value="month">月</Radio.Button>
-                                        <Radio.Button value="year">年</Radio.Button>
-                                    </Radio.Group>
-                                </Space>
-                            </div>
-                        );
-                    }}
-                />
+            <Card style={{ height: '100%', overflow: 'hidden' }} styles={{ body: { padding: 0, height: '100%', overflow: 'hidden' } }}>
+                <div
+                  data-testid="task-calendar-scroll-container"
+                  className={calendarScrollbar.scrollbarClassName}
+                  onScroll={calendarScrollbar.handleScroll}
+                  style={{ height: '100%', overflow: 'auto' }}
+                >
+                  <Calendar
+                      cellRender={(current, info) => {
+                          if (info.type === 'date') return dateCellRender(current);
+                          return info.originNode;
+                      }}
+                      fullscreen={true}
+                      headerRender={({ value, type, onChange, onTypeChange }) => {
+                          const start = 0;
+                          const end = 12;
+                          const monthOptions = [];
+
+                          const localeData = value.localeData();
+                          const months = [];
+                          for (let i = 0; i < 12; i++) {
+                              months.push(localeData.monthsShort(value.clone().month(i)));
+                          }
+
+                          for (let i = start; i < end; i++) {
+                              monthOptions.push(
+                                  <Select.Option key={i} value={i} className="month-item">
+                                      {months[i]}
+                                  </Select.Option>,
+                              );
+                          }
+
+                          const year = value.year();
+                          const month = value.month();
+                          const options = [];
+                          for (let i = year - 10; i < year + 10; i += 1) {
+                              options.push(
+                                  <Select.Option key={i} value={i} className="year-item">
+                                      {i}
+                                  </Select.Option>,
+                              );
+                          }
+                          return (
+                              <div style={{ padding: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border-light)' }}>
+                                  <Space>
+                                      <Select
+                                          size="middle"
+                                          popupMatchSelectWidth={false}
+                                          className="my-year-select"
+                                          value={year}
+                                          onChange={newYear => {
+                                              const now = value.clone().year(newYear);
+                                              onChange(now);
+                                          }}
+                                      >
+                                          {options}
+                                      </Select>
+                                      <Select
+                                          size="middle"
+                                          popupMatchSelectWidth={false}
+                                          value={month}
+                                          onChange={newMonth => {
+                                              const now = value.clone().month(newMonth);
+                                              onChange(now);
+                                          }}
+                                      >
+                                          {monthOptions}
+                                      </Select>
+                                  </Space>
+                                  <Space>
+                                      <Radio.Group size="middle" value={type} onChange={e => onTypeChange(e.target.value)}>
+                                          <Radio.Button value="month">月</Radio.Button>
+                                          <Radio.Button value="year">年</Radio.Button>
+                                      </Radio.Group>
+                                  </Space>
+                              </div>
+                          );
+                      }}
+                  />
+                </div>
             </Card>
         )}
         {activeTab === 'gantt' && (

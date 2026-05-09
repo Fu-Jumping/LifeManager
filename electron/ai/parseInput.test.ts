@@ -756,6 +756,141 @@ describe('parseAIInput', () => {
     ]));
   });
 
+  it('resolves candidate date attributes from planDate text and wellness blocks using the active date anchor', async () => {
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: '明天补专注，后天补睡眠，5月12日补饮食。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-08',
+          activeDate: '2026-05-08',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-08T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '解析完成',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [
+                {
+                  title: '联系导师确认时间',
+                  isDailyPlan: false,
+                  planDate: '下周三',
+                },
+              ],
+              taskUpdates: [
+                {
+                  targetHint: '数据库作业',
+                  planDate: '后天',
+                },
+              ],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: {
+                date: '今天',
+                bedtime: '23:30',
+                wakeTime: '07:00',
+              },
+              focusCandidates: [
+                {
+                  date: '明天',
+                  duration: 45,
+                },
+              ],
+              dietCandidates: [
+                {
+                  itemsText: '鸡胸肉沙拉',
+                  date: '5月12日',
+                },
+              ],
+              habitRecordCandidates: [
+                {
+                  habitTargetHint: '晚间复盘',
+                  value: 1,
+                  date: '12号',
+                },
+              ],
+              habitCandidates: [
+                {
+                  title: '晚间拉伸',
+                  type: 'time',
+                  goal: 15,
+                  unit: '分钟',
+                  frequency: {
+                    type: 'daily',
+                  },
+                  initialRecord: {
+                    value: 15,
+                    date: '后天',
+                  },
+                },
+              ],
+              waterCandidate: {
+                date: '5-12',
+                intakes: [
+                  {
+                    amount: 300,
+                    time: '08:00',
+                  },
+                ],
+              },
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        title: '联系导师确认时间',
+        planDate: '2026-05-13',
+      }),
+    ]));
+    expect(result.parsed.taskUpdates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        targetHint: '数据库作业',
+        planDate: '2026-05-10',
+      }),
+    ]));
+    expect(result.parsed.sleepCandidate).toMatchObject({
+      date: '2026-05-08',
+    });
+    expect(result.parsed.focusCandidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        date: '2026-05-09',
+      }),
+    ]));
+    expect(result.parsed.dietCandidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        date: '2026-05-12',
+      }),
+    ]));
+    expect(result.parsed.habitRecordCandidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        date: '2026-05-12',
+      }),
+    ]));
+    expect(result.parsed.habitCandidates).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        initialRecord: expect.objectContaining({
+          date: '2026-05-10',
+        }),
+      }),
+    ]));
+    expect(result.parsed.waterCandidate).toMatchObject({
+      date: '2026-05-12',
+    });
+  });
+
   it('overrides default today or tomorrow plan dates when the text contains a later explicit date', async () => {
     const result = await parseAIInput(
       {

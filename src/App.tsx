@@ -24,6 +24,7 @@ import {
   RobotOutlined,
   SettingOutlined,
   CloseOutlined,
+  EllipsisOutlined,
 } from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
@@ -875,13 +876,31 @@ const AppInner: React.FC = () => {
                             src={userSettings?.general.avatar || DEFAULT_AVATAR}
                             style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
                         />
-                        <div style={{ overflow: 'hidden' }}>
-                            <div style={{ color: 'white', fontSize: 14, fontWeight: 500 }}>
+                        <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                            <div style={{ color: 'white', fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {userSettings?.general.username || '用户'}
                             </div>
                             <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
                             </div>
+                        </div>
+                        <div
+                          data-testid="sidebar-user-options-entry-hint"
+                          aria-hidden="true"
+                          style={{
+                            marginLeft: 'auto',
+                            color: 'rgba(255,255,255,0.72)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 20,
+                            height: 20,
+                            borderRadius: 999,
+                            background: 'rgba(255,255,255,0.12)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <EllipsisOutlined style={{ fontSize: 12 }} />
                         </div>
                     </div>
                 )}

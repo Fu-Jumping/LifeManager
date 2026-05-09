@@ -736,6 +736,170 @@ describe('normalizeAIAssistantParsePayload', () => {
     ]);
   });
 
+  it('normalizes localized enum aliases and non-standard date-time formats in candidates', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [
+        {
+          title: '整理资料',
+          isDailyPlan: '是',
+          planDate: '2026/5/8',
+          estimatedMinutes: '45分钟',
+          startTime: '8:5',
+          endTime: '9点30分',
+          scene: '学习',
+          quadrant: '第一象限',
+          status: '已完成',
+        },
+      ],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: {
+        date: '2026年5月8日',
+        bedtime: '23点30分',
+        wakeTime: '7:00',
+        quality: '不错',
+      },
+      focusCandidates: [
+        {
+          date: '2026.5.8',
+          startTime: '8：00',
+          endTime: '9：15',
+          duration: '75',
+          isConcurrent: 'true',
+        },
+      ],
+      dietCandidates: [
+        {
+          itemsText: '豆浆鸡蛋',
+          date: '2026.5.8',
+          time: '7点半',
+          mealType: '早餐',
+          tags: ['食堂', '高蛋白', '清淡', '高蛋白'],
+          feeling: '正好',
+          cost: '12.5',
+          healthScore: '4',
+        },
+      ],
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '晚间复盘',
+          value: '1',
+          date: '2026/5/8',
+        },
+      ],
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: '计时',
+          goal: '15',
+          unit: '分钟',
+          frequency: {
+            type: '每周',
+            days: ['1', '3', '7'],
+          },
+          timeOfDay: '晚上',
+          initialRecord: {
+            date: '2026年5月8日',
+            value: '15',
+          },
+        },
+      ],
+      waterCandidate: {
+        date: '2026/5/8',
+        goal: '2000ml',
+        intakes: [
+          {
+            amount: '300ml',
+            time: '8点半',
+          },
+          {
+            amount: '0',
+          },
+        ],
+      },
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.tasks).toEqual([
+      {
+        title: '整理资料',
+        isDailyPlan: true,
+        planDate: '2026-05-08',
+        estimatedMinutes: 45,
+        startTime: '08:05',
+        endTime: '09:30',
+        scene: 'study',
+        quadrant: 'q1',
+        status: 'completed',
+      },
+    ]);
+    expect(normalized.sleepCandidate).toEqual({
+      date: '2026-05-08',
+      bedtime: '23:30',
+      wakeTime: '07:00',
+      quality: 4,
+    });
+    expect(normalized.focusCandidates).toEqual([
+      {
+        date: '2026-05-08',
+        startTime: '08:00',
+        endTime: '09:15',
+        duration: 75,
+        isConcurrent: true,
+      },
+    ]);
+    expect(normalized.dietCandidates).toEqual([
+      {
+        itemsText: '豆浆鸡蛋',
+        date: '2026-05-08',
+        time: '07:30',
+        mealType: 'breakfast',
+        tags: ['canteen', 'high-protein', 'light'],
+        feeling: 'perfect',
+        cost: 12.5,
+        healthScore: 4,
+      },
+    ]);
+    expect(normalized.habitRecordCandidates).toEqual([
+      {
+        habitTargetHint: '晚间复盘',
+        value: 1,
+        date: '2026-05-08',
+      },
+    ]);
+    expect(normalized.habitCandidates).toEqual([
+      {
+        title: '晚间拉伸',
+        type: 'time',
+        goal: 15,
+        unit: '分钟',
+        frequency: {
+          type: 'weekly',
+          days: [1, 3],
+        },
+        timeOfDay: 'evening',
+        initialRecord: {
+          date: '2026-05-08',
+          value: 15,
+        },
+      },
+    ]);
+    expect(normalized.waterCandidate).toEqual({
+      date: '2026-05-08',
+      goal: 2000,
+      intakes: [
+        {
+          amount: 300,
+          time: '08:30',
+        },
+      ],
+    });
+  });
+
   it('drops invalid clarification questions and keeps [] when the field is missing', () => {
     expect(
       normalizeAIAssistantParsePayload({

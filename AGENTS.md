@@ -1,0 +1,230 @@
+# LifeManager AI Agent Guide
+
+本文件是 LifeManager 仓库面向 AI 编程工具的唯一权威入口。
+
+适用工具：
+
+- Claude / Claude Code
+- Codex / CodeX
+- Cursor
+- Trae
+
+如果某个工具还有自己的规则系统、记忆文件或项目规则，请把它们视为“薄适配层”。项目事实、代码定位信息、推荐工作流统一以本文件和 `docs/ai/*` 为准。
+
+## 1. 首次读取顺序
+
+所有 AI 工具进入本仓库后，默认按下面顺序读取：
+
+1. `AGENTS.md`
+2. `docs/ai/README.md`
+3. 根据任务类型选择：
+   - 代码定位 / 解释现状：`docs/ai/LOCATIONS.md`、`docs/ai/FEATURE_MAP.md`
+   - 理解整体架构：`docs/ai/PROJECT_OVERVIEW.md`、`docs/ai/ARCHITECTURE.md`
+   - 理解数据结构：`docs/ai/DATA_MODEL.md`
+   - 实施任务前确认流程：`docs/ai/WORKFLOWS.md`
+   - 执行规则 / 偏好治理 / 防复犯台账：`docs/ai/GUARDRAILS.md`
+   - 跑测试或验证：`docs/ai/TESTING.md`
+4. 只在需要时再读模块文档：
+   - `docs/ai/MODULES/notes-and-journals.md`
+   - `docs/ai/MODULES/daily-summary.md`
+   - `docs/ai/MODULES/task-and-progress.md`
+   - `docs/ai/MODULES/theme-and-settings.md`
+   - `docs/ai/MODULES/ai-assistant.md`
+
+不要默认通读整个 `docs/ai/` 目录。先定位，再深读。
+
+## 2. 项目快照
+
+LifeManager 是一个面向个人成长与生活管理的桌面应用，核心是：
+
+- Electron 40 主进程 + 预加载脚本
+- React 19 + TypeScript 5.9 渲染进程
+- Vite 7 构建
+- Ant Design 6 为主的 UI
+- lowdb 本地 JSON 持久化
+
+当前主要功能入口包括：
+
+- 每日总结 `DailySummary`
+- 任务管理 `TaskManager`
+- 专注时钟 `FocusTimer`
+- 笔记系统 `Notes`
+- 日记库 `JournalLibrary`
+- 数据统计 `Statistics`
+- 周历 / 课程相关 `Calendar`
+- 饮食 / 饮水 / 睡眠追踪
+
+页面入口和主导航由 `src/App.tsx` 统一组织。
+
+当前仓库还包含同步服务端工程：
+
+- `apps/server`：NestJS + Prisma + PostgreSQL 的同步服务端
+- 当前已落地的主模块包括：
+  - `auth`
+  - `devices`
+  - `sync`
+
+## 3. 高优先级项目约束
+
+### 3.1 技术边界
+
+- 主进程代码在 `electron/*`
+- 渲染进程代码在 `src/*`
+- 服务端代码在 `apps/server/*`
+- 渲染进程不要直接使用 Node.js API
+- 通过 `contextBridge` 暴露的 API 访问主进程能力
+- 当前主要桥接对象有：
+  - `window.electronAPI`
+  - `window.notesAPI`
+  - `window.journalLibraryAPI`
+
+### 3.2 数据边界
+
+- 结构化数据以 lowdb 为主，核心类型定义在 `src/types/index.ts`
+- 绝大多数业务数据通过 `window.electronAPI` 读写
+- 日记库是 `journals` 数据的镜像 / 文件化视图，不是独立主数据源
+- Notes 是独立文件系统工作区，不与 lowdb 共享同一存储模型
+- 同步协议共享类型在 `src/types/sync.ts`
+- 服务端同步正式落点在 `apps/server/prisma/*` 与 `apps/server/src/modules/sync/*`
+
+### 3.3 代码与测试约束
+
+- TypeScript 严格模式
+- ESLint 应保持无错误无警告
+- 有代码行为变化时，优先遵循测试先行或至少补回归验证
+- 每次本轮工作全部完成后，即使已经跑过 `lint`、`test`、`build` 等收尾命令，也必须再额外运行一次 `npm run dev` 作为最终启动验证
+- 不要重置或覆盖用户已有的未提交修改
+- 不要把工具私有目录中的历史规则当成当前项目真相
+
+### 3.4 架构演进约束
+
+- 禁止为了缩短当前实现路径，而选择会明显削弱后续发展空间的方案
+- 涉及账号、云同步、移动端、存储、共享协议的决策时，优先选择职责清晰、边界稳定、可迁移、可测试的正统架构
+- 允许阶段性过渡方案，但前提是：
+  - 不锁死未来向 `apps/desktop`、`apps/mobile`、`apps/server` 与共享 package 演进的路径
+  - 不破坏 repository / command / sync contract 这类已建立的边界
+  - 不引入未来必须大规模回滚的数据模型或 API 形态
+- 当“更快但会留下结构性死角”和“稍慢但长期正确”冲突时，默认选择后者；只有用户明确接受短期折中，才允许例外
+
+### 3.5 文档与语言
+
+- 项目 AI 文档以中文为主，必要处补英文术语
+- 对外提交信息若包含正文，正文内容应使用中文无序列表
+- 涉及界面文案新增或修改时，必须检查中文渲染是否正常（无乱码）
+
+### 3.6 工作树策略
+
+- 本项目当前默认直接在主工作树中改动
+- 不把 `git worktree` 作为默认步骤
+- 只有用户明确要求隔离开发、需要并行分支、或你认为风险较高时，才建议使用 worktree
+
+### 3.7 规则优先级与入口
+
+- `docs/ai/GUARDRAILS.md` 是本项目“执行规则 + 偏好治理 + 防复犯台账”的详细权威来源。
+- 实施任务前与交付前，均需对照 `GUARDRAILS` 完成强制 Gate 检查。
+- 当历史实现与用户当轮明确偏好冲突时，优先遵循用户当轮偏好，并回填台账。
+
+## 4. 任务分流
+
+### 4.1 信息查询 / 代码定位
+
+先读：
+
+- `docs/ai/LOCATIONS.md`
+- `docs/ai/FEATURE_MAP.md`
+
+只在需要时再打开具体模块文档和源码。
+
+### 4.2 新功能 / 行为修改
+
+先读：
+
+- `docs/ai/WORKFLOWS.md`
+- `docs/ai/GUARDRAILS.md`
+- 对应模块文档
+- 必要时补读 `ARCHITECTURE`、`DATA_MODEL`
+
+如果任务是在续接当前桌面端同步主线、更新同步文档或判断当前阶段进度，再额外先读：
+
+- `docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md`
+- `docs/architecture/sync-expanded-boundary-beta-v1.md`
+- `docs/architecture/sync-expanded-contract-beta-v1.md`
+- `docs/architecture/sync-expanded-checklist-beta-v1.md`
+- `docs/architecture/may-sync-kickoff-checklist.md`
+
+如果还需要回看这条主线最初为什么这么设计、任务当时如何拆解，再补读：
+
+- `docs/plans/2026-04-16-expanded-desktop-sync-beta-v1-design.md`
+- `docs/plans/2026-04-16-expanded-desktop-sync-beta-v1-implementation-plan.md`
+- `docs/architecture/sync-boundary-beta-v1.md`
+- `docs/architecture/sync-contract-v1.md`
+
+### 4.3 Bug 修复 / 异常行为
+
+先读：
+
+- `docs/ai/WORKFLOWS.md` 中的 bug 路径
+- `docs/ai/TESTING.md`
+- 对应模块文档
+
+### 4.4 完成前验证
+
+先读：
+
+- `docs/ai/TESTING.md`
+- `docs/ai/WORKFLOWS.md` 中的验证和收尾部分
+
+并额外确认：
+
+- 在本轮所有验证与收尾命令结束后，最后再运行一次 `npm run dev`
+
+## 5. 常用命令
+
+```bash
+npm run dev
+npm run build
+npm run lint
+npm run test
+npm run test:renderer
+npm run test:electron
+npm run server:build
+npm run server:test
+npm run migrate
+```
+
+## 6. 工具适配入口
+
+不同工具的薄适配说明位于：
+
+- `docs/ai/TOOLS/CLAUDE.md`
+- `docs/ai/TOOLS/CODEX.md`
+- `docs/ai/TOOLS/CURSOR.md`
+- `docs/ai/TOOLS/TRAE.md`
+
+这些文件只负责说明“当前工具应如何接入这套共享文档”，不承载项目事实主内容。
+
+## 7. Legacy 说明
+
+以下内容不再是当前权威入口：
+
+- `.cursorrules`
+- `.trae/documents/*`
+- `.trae/specs/*`
+- `.claude/commands/*` (已迁移至 `.trae/commands/`)
+- `.claude/agents/*` (已迁移至 `.trae/agents/`)
+
+其中：
+
+- `.cursorrules` 现在仅保留为兼容旧版 Cursor 的转发入口
+- 历史规则归档见 `docs/ai/legacy/*`
+- 历史资料的地位说明见 `docs/ai/LEGACY.md`
+- `.claude/` 下的原始文件保留为备份，当前活跃配置以 `.trae/` 为准。
+
+## 8. 下一步
+
+读完本文件后，默认继续阅读：
+
+- `docs/ai/README.md`
+- `docs/ai/GUARDRAILS.md`
+
+然后按任务类型跳转到对应文档，不要盲目全仓搜索。

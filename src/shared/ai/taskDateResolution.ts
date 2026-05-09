@@ -1,7 +1,13 @@
 import type {
+  AIAssistantDietCandidate,
+  AIAssistantFocusCandidate,
+  AIAssistantHabitCandidate,
+  AIAssistantHabitRecordCandidate,
   AIAssistantParsePayload,
+  AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
   AIAssistantTaskUpdateCandidate,
+  AIAssistantWaterCandidate,
 } from '../../types/ai';
 
 const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -327,7 +333,7 @@ const resolveTaskCandidatePlanDate = (
   const resolvedDate = resolveFromText(
     normalizeCandidateText(candidate.title, candidate.description),
     anchorDate,
-  );
+  ) ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
   if (!resolvedDate) {
     return candidate;
   }
@@ -347,7 +353,7 @@ const resolveTaskUpdateCandidatePlanDate = (
   const resolvedDate = resolveFromText(
     normalizeCandidateText(candidate.targetHint, candidate.title, candidate.description),
     anchorDate,
-  );
+  ) ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
   if (!resolvedDate) {
     return candidate;
   }
@@ -378,6 +384,148 @@ export const applyAIAssistantTaskPlanDateResolution = (
     taskUpdates: payload.taskUpdates.map((candidate) => (
       resolveTaskUpdateCandidatePlanDate(candidate, normalizedAnchorDate)
     )),
+  };
+};
+
+const resolveCandidateDateValue = (value: string | undefined, anchorDate: string): string | undefined => {
+  const normalized = value?.trim() ?? '';
+  if (!normalized) {
+    return undefined;
+  }
+
+  return resolveFromText(normalized, anchorDate) ?? normalized;
+};
+
+const resolveSleepCandidateDate = (
+  candidate: AIAssistantSleepCandidate | null,
+  anchorDate: string,
+): AIAssistantSleepCandidate | null => {
+  if (!candidate) {
+    return candidate;
+  }
+
+  const resolvedDate = resolveCandidateDateValue(candidate.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    date: resolvedDate,
+  };
+};
+
+const resolveFocusCandidateDate = (
+  candidate: AIAssistantFocusCandidate,
+  anchorDate: string,
+): AIAssistantFocusCandidate => {
+  const resolvedDate = resolveCandidateDateValue(candidate.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    date: resolvedDate,
+  };
+};
+
+const resolveDietCandidateDate = (
+  candidate: AIAssistantDietCandidate,
+  anchorDate: string,
+): AIAssistantDietCandidate => {
+  const resolvedDate = resolveCandidateDateValue(candidate.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    date: resolvedDate,
+  };
+};
+
+const resolveHabitRecordCandidateDate = (
+  candidate: AIAssistantHabitRecordCandidate,
+  anchorDate: string,
+): AIAssistantHabitRecordCandidate => {
+  const resolvedDate = resolveCandidateDateValue(candidate.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    date: resolvedDate,
+  };
+};
+
+const resolveHabitCandidateInitialRecordDate = (
+  candidate: AIAssistantHabitCandidate,
+  anchorDate: string,
+): AIAssistantHabitCandidate => {
+  if (!candidate.initialRecord) {
+    return candidate;
+  }
+
+  const resolvedDate = resolveCandidateDateValue(candidate.initialRecord.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.initialRecord.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    initialRecord: {
+      ...candidate.initialRecord,
+      date: resolvedDate,
+    },
+  };
+};
+
+const resolveWaterCandidateDate = (
+  candidate: AIAssistantWaterCandidate | null,
+  anchorDate: string,
+): AIAssistantWaterCandidate | null => {
+  if (!candidate) {
+    return candidate;
+  }
+
+  const resolvedDate = resolveCandidateDateValue(candidate.date, anchorDate);
+  if (!resolvedDate || resolvedDate === candidate.date) {
+    return candidate;
+  }
+
+  return {
+    ...candidate,
+    date: resolvedDate,
+  };
+};
+
+export const applyAIAssistantCandidateDateResolution = (
+  payload: AIAssistantParsePayload,
+  anchorDate?: string,
+): AIAssistantParsePayload => {
+  const normalizedAnchorDate = anchorDate?.trim() ?? '';
+  if (!parseDateKey(normalizedAnchorDate)) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    sleepCandidate: resolveSleepCandidateDate(payload.sleepCandidate, normalizedAnchorDate),
+    focusCandidates: payload.focusCandidates.map((candidate) => (
+      resolveFocusCandidateDate(candidate, normalizedAnchorDate)
+    )),
+    dietCandidates: payload.dietCandidates.map((candidate) => (
+      resolveDietCandidateDate(candidate, normalizedAnchorDate)
+    )),
+    habitRecordCandidates: payload.habitRecordCandidates.map((candidate) => (
+      resolveHabitRecordCandidateDate(candidate, normalizedAnchorDate)
+    )),
+    habitCandidates: payload.habitCandidates.map((candidate) => (
+      resolveHabitCandidateInitialRecordDate(candidate, normalizedAnchorDate)
+    )),
+    waterCandidate: resolveWaterCandidateDate(payload.waterCandidate, normalizedAnchorDate),
   };
 };
 
