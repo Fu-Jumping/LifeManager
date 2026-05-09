@@ -56,17 +56,18 @@ describe('DietTimeline lazy modal loading', () => {
     });
   });
 
-  it('imports DietEntryModal when editing a record', async () => {
+  it('delegates editing to the page without importing DietEntryModal', async () => {
     vi.doMock('../components/DietEntryModal', () => ({
       default: ({ visible }: { visible: boolean }) =>
         visible ? <div data-testid="diet-entry-modal">diet entry modal</div> : null,
     }));
 
     const { default: DietTimeline } = await import('../components/DietTimeline');
+    const onEditRecord = vi.fn();
 
     render(
       <App>
-        <DietTimeline date={date} />
+        <DietTimeline date={date} onEditRecord={onEditRecord} />
       </App>,
     );
 
@@ -76,6 +77,12 @@ describe('DietTimeline lazy modal loading', () => {
 
     fireEvent.click(screen.getByTestId('diet-timeline-edit-record-1'));
 
-    expect(await screen.findByTestId('diet-entry-modal')).toBeInTheDocument();
+    expect(onEditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'record-1',
+        name: 'Test Lunch',
+      }),
+    );
+    expect(screen.queryByTestId('diet-entry-modal')).not.toBeInTheDocument();
   });
 });

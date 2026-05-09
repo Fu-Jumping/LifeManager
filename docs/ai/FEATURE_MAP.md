@@ -166,10 +166,20 @@
   - `src/pages/DietRecord/index.tsx`
   - `src/components/Sleep/*`
 - 近期收口点：
-  - 饮食新增入口移动到页头胶囊按钮，避免与全局 AI 浮窗重叠
+  - 饮食页改为左侧常驻快速录入、右侧当天时间线的双栏结构
+  - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃
+  - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
 - 典型测试：
   - `src/pages/DietRecord/__tests__/*`
+  - `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
+  - `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
   - `src/components/Sleep/*.test.tsx`
+- 关键组件 / 命令：
+  - `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
+  - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
+  - `src/pages/DietRecord/components/DietTimeline.tsx`
+  - `src/pages/DietRecord/components/WaterTracker.tsx`
+  - `src/commands/wellness.ts`
 
 ## 10. 主题与用户选项
 

@@ -7,6 +7,7 @@ import type {
   CourseException,
   DailyWater,
   DBData,
+  DietFavorite,
   DietRecord,
   Semester,
   SleepRecord,
@@ -48,6 +49,7 @@ const createSnapshot = (): DBData => ({
   ],
   sleepRecords: [],
   dietRecords: [],
+  dietFavorites: [],
   waterRecords: [
     normalizeDailyWaterRecord({
       id: 'water:2026-03-23',
@@ -179,6 +181,17 @@ describe('syncApply expanded domains', () => {
       updatedAt: '2026-03-23T10:02:00.000Z',
       deletedAt: null,
     };
+    const dietFavorite: DietFavorite = {
+      id: 'favorite-1',
+      name: 'Chicken Rice',
+      icons: ['FaBowlRice', 'FaDrumstickBite'],
+      tags: ['homemade'],
+      feeling: 'perfect',
+      createdAt: '2026-03-23T10:02:30.000Z',
+      updatedAt: '2026-03-23T10:02:30.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
     const course: Course = {
       id: 'course-1',
       name: 'Linear Algebra',
@@ -262,6 +275,15 @@ describe('syncApply expanded domains', () => {
         idempotencyKey: 'remote-diet-1',
       },
       {
+        domain: 'dietFavorites',
+        recordId: dietFavorite.id,
+        operation: 'upsert',
+        payload: dietFavorite,
+        updatedAt: dietFavorite.updatedAt,
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-diet-favorite-1',
+      },
+      {
         domain: 'courses',
         recordId: course.id,
         operation: 'upsert',
@@ -309,9 +331,10 @@ describe('syncApply expanded domains', () => {
       },
     ] satisfies SyncRecordEnvelope[]);
 
-    expect(result.appliedCount).toBe(7);
+    expect(result.appliedCount).toBe(8);
     expect(result.snapshot.sleepRecords).toEqual([sleepRecord]);
     expect(result.snapshot.dietRecords).toEqual([dietRecord]);
+    expect(result.snapshot.dietFavorites).toEqual([dietFavorite]);
     expect(result.snapshot.courses).toEqual([course]);
     expect(result.snapshot.courseExceptions).toEqual([courseException]);
     expect(result.snapshot.semesters).toEqual([semester]);

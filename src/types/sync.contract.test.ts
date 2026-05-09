@@ -15,6 +15,7 @@ describe('sync contract shared types', () => {
       'userSettings',
       'sleepRecords',
       'dietRecords',
+      'dietFavorites',
       'waterRecords',
       'courses',
       'courseExceptions',
@@ -34,6 +35,7 @@ describe('sync contract shared types', () => {
       userSettings: 'settings-path',
       sleepRecords: 'entity-id',
       dietRecords: 'entity-id',
+      dietFavorites: 'entity-id',
       waterRecords: 'entity-id',
       courses: 'entity-id',
       courseExceptions: 'entity-id',
@@ -87,6 +89,11 @@ describe('sync contract shared types', () => {
         deleteWinsWhenNewer: true,
       },
       dietRecords: {
+        scope: 'record',
+        resolution: 'last-write-wins',
+        deleteWinsWhenNewer: true,
+      },
+      dietFavorites: {
         scope: 'record',
         resolution: 'last-write-wins',
         deleteWinsWhenNewer: true,

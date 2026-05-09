@@ -1,4 +1,4 @@
-import type { DailyWater, DietRecord, SleepRecord } from '../types';
+import type { DailyWater, DietFavorite, DietRecord, SleepRecord } from '../types';
 import { appRepository, type AppRepository } from './appRepository';
 
 export interface WellnessRepository {
@@ -6,6 +6,8 @@ export interface WellnessRepository {
   writeSleepRecords: (records: SleepRecord[]) => Promise<SleepRecord[]>;
   readDietRecords: () => Promise<DietRecord[]>;
   writeDietRecords: (records: DietRecord[]) => Promise<DietRecord[]>;
+  readDietFavorites: () => Promise<DietFavorite[]>;
+  writeDietFavorites: (records: DietFavorite[]) => Promise<DietFavorite[]>;
   readWaterRecords: () => Promise<DailyWater[]>;
   writeWaterRecords: (records: DailyWater[]) => Promise<DailyWater[]>;
 }
@@ -24,6 +26,11 @@ export const createWellnessRepository = (
     readDietRecords: async () => appRepo.readCollection('dietRecords'),
     writeDietRecords: async (records) => {
       await appRepo.writeCollection('dietRecords', records);
+      return records;
+    },
+    readDietFavorites: async () => (await appRepo.readCollection('dietFavorites')) ?? [],
+    writeDietFavorites: async (records) => {
+      await appRepo.writeCollection('dietFavorites', records);
       return records;
     },
     readWaterRecords: async () => appRepo.readCollection('waterRecords'),

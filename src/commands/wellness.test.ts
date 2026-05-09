@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DailyWater, DietRecord, SleepRecord } from '../types';
+import type { DailyWater, DietFavorite, DietRecord, SleepRecord } from '../types';
 import { createWellnessCommands } from './wellness';
 
 const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
@@ -49,6 +49,19 @@ const createWaterRecord = (overrides: Partial<DailyWater> = {}): DailyWater => (
   ...overrides,
 });
 
+const createDietFavorite = (overrides: Partial<DietFavorite> = {}): DietFavorite => ({
+  id: 'favorite-1',
+  name: 'Lunch Combo',
+  icons: ['FaBowlRice', 'FaDrumstickBite'],
+  tags: ['canteen'],
+  feeling: 'perfect',
+  createdAt: '2026-03-01T00:00:00.000Z',
+  updatedAt: '2026-03-01T00:00:00.000Z',
+  deletedAt: null,
+  lastUsedAt: null,
+  ...overrides,
+});
+
 describe('wellness commands', () => {
   it('saves sleep records through wellness repository and refreshes updatedAt', async () => {
     const existing = createSleepRecord();
@@ -59,6 +72,8 @@ describe('wellness commands', () => {
         writeSleepRecords,
         readDietRecords: async () => [],
         writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
         readWaterRecords: async () => [],
         writeWaterRecords: async (records) => records,
       },
@@ -93,6 +108,8 @@ describe('wellness commands', () => {
         writeSleepRecords: async (records) => records,
         readDietRecords: async () => [existing],
         writeDietRecords,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
         readWaterRecords: async () => [],
         writeWaterRecords: async (records) => records,
       },
@@ -125,6 +142,8 @@ describe('wellness commands', () => {
         writeSleepRecords: async (records) => records,
         readDietRecords: async () => [],
         writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
         readWaterRecords: async () => [],
         writeWaterRecords,
       },
@@ -164,6 +183,8 @@ describe('wellness commands', () => {
         writeSleepRecords: async (records) => records,
         readDietRecords: async () => [],
         writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
         readWaterRecords: async () => [existing],
         writeWaterRecords,
       },
@@ -223,6 +244,8 @@ describe('wellness commands', () => {
         writeSleepRecords: async (records) => records,
         readDietRecords: async () => [],
         writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
         readWaterRecords: async () => [existing],
         writeWaterRecords,
       },
@@ -251,6 +274,92 @@ describe('wellness commands', () => {
         date: '2026-03-01',
         amount: 500,
       }),
+    ]);
+  });
+
+  it('saves and sorts diet favorites by lastUsedAt then updatedAt', async () => {
+    const existing = createDietFavorite({
+      id: 'favorite-older',
+      name: 'Older Favorite',
+      updatedAt: '2026-03-01T08:00:00.000Z',
+      createdAt: '2026-03-01T08:00:00.000Z',
+      lastUsedAt: '2026-03-01T08:00:00.000Z',
+    });
+    const writeDietFavorites = vi.fn(async (records: DietFavorite[]) => records);
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (records) => records,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [existing],
+        writeDietFavorites,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const result = await commands.saveDietFavorite(
+      createDietFavorite({
+        id: 'favorite-1',
+        name: 'New Favorite',
+      }),
+      '2026-03-01T10:00:00.000Z',
+    );
+
+    expect(result.created).toBe(true);
+    expect(result.records.map((item) => item.id)).toEqual(['favorite-older', 'favorite-1']);
+    expect(writeDietFavorites).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'favorite-older' }),
+      expect.objectContaining({ id: 'favorite-1', updatedAt: '2026-03-01T10:00:00.000Z' }),
+    ]);
+  });
+
+  it('marks diet favorites as used and resorts them to the top', async () => {
+    const existing = createDietFavorite({
+      id: 'favorite-1',
+      lastUsedAt: null,
+      updatedAt: '2026-03-01T08:00:00.000Z',
+      createdAt: '2026-03-01T08:00:00.000Z',
+    });
+    const other = createDietFavorite({
+      id: 'favorite-2',
+      name: 'Other',
+      updatedAt: '2026-03-01T09:00:00.000Z',
+      createdAt: '2026-03-01T09:00:00.000Z',
+      lastUsedAt: '2026-03-01T09:00:00.000Z',
+    });
+    const writeDietFavorites = vi.fn(async (records: DietFavorite[]) => records);
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (records) => records,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [existing, other],
+        writeDietFavorites,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const result = await commands.markDietFavoriteUsed(
+      'favorite-1',
+      '2026-03-01T11:00:00.000Z',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.record).toEqual(
+      expect.objectContaining({
+        id: 'favorite-1',
+        lastUsedAt: '2026-03-01T11:00:00.000Z',
+        updatedAt: '2026-03-01T11:00:00.000Z',
+      }),
+    );
+    expect(result.records?.map((item) => item.id)).toEqual(['favorite-1', 'favorite-2']);
+    expect(writeDietFavorites).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'favorite-1' }),
+      expect.objectContaining({ id: 'favorite-2' }),
     ]);
   });
 });

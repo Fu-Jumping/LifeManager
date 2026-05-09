@@ -3,6 +3,7 @@ import type {
   Course,
   CourseException,
   DBData,
+  DietFavorite,
   DietRecord,
   Semester,
   SleepRecord,
@@ -20,6 +21,7 @@ export const EXPANDED_SYNC_COLLECTION_KEYS = [
   'weeklyReviews',
   'sleepRecords',
   'dietRecords',
+  'dietFavorites',
   'waterRecords',
 ] as const;
 
@@ -163,6 +165,23 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
   };
 };
 
+const normalizeDietFavorite = (
+  favorite: Partial<DietFavorite>,
+): DietFavorite => {
+  const createdAt = favorite.createdAt ?? EPOCH_ISO;
+  return {
+    id: favorite.id ?? '',
+    name: favorite.name ?? '',
+    icons: Array.isArray(favorite.icons) ? favorite.icons.filter(isNonEmptyString) : [],
+    tags: Array.isArray(favorite.tags) ? favorite.tags : [],
+    feeling: favorite.feeling,
+    createdAt,
+    updatedAt: favorite.updatedAt ?? favorite.lastUsedAt ?? createdAt,
+    deletedAt: favorite.deletedAt ?? null,
+    lastUsedAt: favorite.lastUsedAt ?? null,
+  };
+};
+
 export const normalizeExpandedSyncCollections = (
   snapshot: Partial<DBData>,
   defaultWaterGoal = 2000,
@@ -186,6 +205,9 @@ export const normalizeExpandedSyncCollections = (
     : [],
   dietRecords: Array.isArray(snapshot.dietRecords)
     ? snapshot.dietRecords.map((record) => normalizeDietRecord(record))
+    : [],
+  dietFavorites: Array.isArray(snapshot.dietFavorites)
+    ? snapshot.dietFavorites.map((favorite) => normalizeDietFavorite(favorite))
     : [],
   waterRecords: Array.isArray(snapshot.waterRecords)
     ? snapshot.waterRecords.map((record) =>

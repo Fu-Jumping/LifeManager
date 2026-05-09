@@ -18,6 +18,7 @@ import type {
   DBData,
   DailyJournal,
   DailyWater,
+  DietFavorite,
   DietRecord,
   FocusLog,
   Habit,
@@ -295,6 +296,7 @@ const createBlankSnapshot = (): DBData => ({
   weeklyReviews: [],
   sleepRecords: [],
   dietRecords: [],
+  dietFavorites: [],
   waterRecords: [],
   settings: cloneDefaultSettings(),
 });
@@ -397,6 +399,21 @@ const createDietRecord = (
   createdAt: '2026-03-23T10:02:00.000Z',
   updatedAt: '2026-03-23T10:02:00.000Z',
   deletedAt: null,
+  ...overrides,
+});
+
+const createDietFavorite = (
+  overrides: Partial<DietFavorite> = {},
+): DietFavorite => ({
+  id: 'favorite-1',
+  name: 'Chicken Rice',
+  icons: ['FaBowlRice'],
+  tags: ['homemade'],
+  feeling: 'perfect',
+  createdAt: '2026-03-23T10:02:30.000Z',
+  updatedAt: '2026-03-23T10:02:30.000Z',
+  deletedAt: null,
+  lastUsedAt: '2026-03-23T10:05:00.000Z',
   ...overrides,
 });
 
@@ -1314,6 +1331,7 @@ describe('desktop sync roundtrip (e2e)', () => {
     deviceALocalSnapshot.current.taskOccurrences = [createTaskOccurrence()];
     deviceALocalSnapshot.current.sleepRecords = [createSleepRecord()];
     deviceALocalSnapshot.current.dietRecords = [createDietRecord()];
+    deviceALocalSnapshot.current.dietFavorites = [createDietFavorite()];
     deviceALocalSnapshot.current.waterRecords = [createWaterRecord()];
     deviceALocalSnapshot.current.courses = [createCourse()];
     deviceALocalSnapshot.current.courseExceptions = [createCourseException()];
@@ -1351,14 +1369,14 @@ describe('desktop sync roundtrip (e2e)', () => {
       appliedCount: 0,
     });
     expect(deviceAResult).toMatchObject({
-      pushedCount: 8,
-      pulledCount: 8,
+      pushedCount: 9,
+      pulledCount: 9,
       appliedCount: 0,
     });
     expect(secondDeviceBResult).toMatchObject({
       pushedCount: 0,
-      pulledCount: 8,
-      appliedCount: 8,
+      pulledCount: 9,
+      appliedCount: 9,
     });
 
     expect(
@@ -1369,6 +1387,7 @@ describe('desktop sync roundtrip (e2e)', () => {
       'device-a:TASK_OCCURRENCES:task-1:2026-03-24',
       'device-a:SLEEP_RECORDS:sleep-1',
       'device-a:DIET_RECORDS:diet-1',
+      'device-a:DIET_FAVORITES:favorite-1',
       'device-a:WATER_RECORDS:water:2026-03-23',
       'device-a:COURSES:course-1',
       'device-a:COURSE_EXCEPTIONS:course-exception-1',
@@ -1393,6 +1412,13 @@ describe('desktop sync roundtrip (e2e)', () => {
       expect.objectContaining({
         id: 'diet-1',
         name: 'Chicken Rice',
+      }),
+    ]);
+    expect(deviceBLocalSnapshot.current.dietFavorites).toEqual([
+      expect.objectContaining({
+        id: 'favorite-1',
+        name: 'Chicken Rice',
+        lastUsedAt: '2026-03-23T10:05:00.000Z',
       }),
     ]);
     expect(deviceBLocalSnapshot.current.waterRecords).toEqual([

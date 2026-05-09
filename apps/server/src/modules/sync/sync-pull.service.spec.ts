@@ -315,6 +315,17 @@ describe('SyncPullService', () => {
           'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
       },
       {
+        domain: 'dietFavorites' as unknown as PrismaSyncDomain,
+        recordId: 'favorite-1',
+        operation: PrismaSyncRecordOperation.UPSERT,
+        payload: { id: 'favorite-1', name: 'Chicken Rice' },
+        updatedAt: new Date('2026-03-23T12:42:00.000Z'),
+        deletedAt: null,
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:dietFavorites:favorite-1:2026-03-23T12:42:00.000Z:upsert',
+      },
+      {
         domain: 'weeklyReviews' as unknown as PrismaSyncDomain,
         recordId: 'review-1',
         operation: PrismaSyncRecordOperation.DELETE,
@@ -343,6 +354,17 @@ describe('SyncPullService', () => {
         deviceId: 'device-remote',
         idempotencyKey:
           'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+      },
+      {
+        domain: 'dietFavorites',
+        recordId: 'favorite-1',
+        operation: 'upsert',
+        payload: { id: 'favorite-1', name: 'Chicken Rice' },
+        updatedAt: '2026-03-23T12:42:00.000Z',
+        deletedAt: null,
+        deviceId: 'device-remote',
+        idempotencyKey:
+          'device-remote:dietFavorites:favorite-1:2026-03-23T12:42:00.000Z:upsert',
       },
       {
         domain: 'weeklyReviews',

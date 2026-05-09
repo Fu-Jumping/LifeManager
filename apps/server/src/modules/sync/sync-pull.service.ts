@@ -12,6 +12,10 @@ import { PrismaService } from '../database/prisma.service';
 import type { AuthContext } from '../auth/auth.types';
 import type { SyncPullRequestDto } from './dto/sync-record-envelope.dto';
 
+const PRISMA_SYNC_DOMAIN_DIET_FAVORITES =
+  ((PrismaSyncDomain as Record<string, string | undefined>).DIET_FAVORITES ??
+    'dietFavorites') as PrismaSyncDomain;
+
 const DEFAULT_PULL_LIMIT = 100;
 const MAX_PULL_LIMIT = 500;
 
@@ -25,6 +29,7 @@ type ContractSyncDomain =
   | 'userSettings'
   | 'sleepRecords'
   | 'dietRecords'
+  | 'dietFavorites'
   | 'waterRecords'
   | 'courses'
   | 'courseExceptions'
@@ -68,6 +73,9 @@ const toContractDomain = (value: PrismaSyncDomain | ContractSyncDomain) => {
     case PrismaSyncDomain.DIET_RECORDS:
     case 'dietRecords':
       return 'dietRecords';
+    case PRISMA_SYNC_DOMAIN_DIET_FAVORITES:
+    case 'dietFavorites':
+      return 'dietFavorites';
     case PrismaSyncDomain.WATER_RECORDS:
     case 'waterRecords':
       return 'waterRecords';

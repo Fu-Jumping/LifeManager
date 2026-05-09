@@ -15,6 +15,7 @@ import type {
   DailyJournal,
   DailyWater,
   DBData,
+  DietFavorite,
   DietRecord,
   FocusLog,
   Habit,
@@ -684,6 +685,17 @@ export const applySyncRecordsToSnapshot = (
             record as SyncRecordEnvelope<DietRecord>,
           );
           nextSnapshot.dietRecords = result.list;
+          if (result.applied) {
+            appliedCount += 1;
+          }
+          return;
+        }
+        case 'dietFavorites': {
+          const result = applyToEntityList<DietFavorite>(
+            nextSnapshot.dietFavorites ?? [],
+            record as SyncRecordEnvelope<DietFavorite>,
+          );
+          nextSnapshot.dietFavorites = result.list;
           if (result.applied) {
             appliedCount += 1;
           }

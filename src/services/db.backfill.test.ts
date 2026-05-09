@@ -235,6 +235,7 @@ describe('db.getDB expanded sync backfill', () => {
     expect(db.weeklyReviews).toEqual([]);
     expect(db.sleepRecords).toEqual([]);
     expect(db.dietRecords).toEqual([]);
+    expect(db.dietFavorites).toEqual([]);
     expect(db.waterRecords).toEqual([]);
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
   });

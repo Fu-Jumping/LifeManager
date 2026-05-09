@@ -26,6 +26,7 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 - `electron/`：主进程、预加载、桌面能力与 IPC
 - `apps/server/`：同步服务端
 - `docs/ai/`：AI 代理统一入口文档
+- `docs/product/`：桌面端产品说明文档
 - `docs/plans/`：阶段计划、路线图、handoff
 
 ## 技术栈
@@ -63,6 +64,7 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 
 - 项目 AI 入口：[AGENTS.md](./AGENTS.md)
 - AI 文档中心：[docs/ai/README.md](./docs/ai/README.md)
+- 产品说明总览：[docs/product/README.md](./docs/product/README.md)
 - 当前同步基线与阶段判断：
   [docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md](./docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md)
 - AI 当前前向计划：

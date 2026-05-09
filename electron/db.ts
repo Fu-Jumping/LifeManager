@@ -119,6 +119,7 @@ const createEmptyData = (): DBData => ({
   weeklyReviews: [],
   sleepRecords: [],
   dietRecords: [],
+  dietFavorites: [],
   waterRecords: [],
   settings: mergeSettings(),
 });

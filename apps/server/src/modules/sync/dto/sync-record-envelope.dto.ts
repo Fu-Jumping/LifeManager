@@ -21,6 +21,7 @@ export const SYNC_DOMAINS = [
   'userSettings',
   'sleepRecords',
   'dietRecords',
+  'dietFavorites',
   'waterRecords',
   'courses',
   'courseExceptions',

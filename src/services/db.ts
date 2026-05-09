@@ -89,6 +89,7 @@ export const getDB = async (): Promise<DBData> => {
       weeklyReviews: [],
       sleepRecords: [],
       dietRecords: [],
+      dietFavorites: [],
       waterRecords: [],
     };
   }
@@ -120,6 +121,9 @@ export const getDB = async (): Promise<DBData> => {
   }
   if (!data.sleepRecords) {
     data.sleepRecords = [];
+  }
+  if (!data.dietFavorites) {
+    data.dietFavorites = [];
   }
 
   const expandedCollections = normalizeExpandedSyncCollections(
@@ -229,6 +233,7 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     weeklyReviews: [],
     sleepRecords: [],
     dietRecords: [],
+    dietFavorites: [],
     waterRecords: [],
     settings: DEFAULT_SETTINGS,
   };
@@ -282,6 +287,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     weeklyReviews: [],
     sleepRecords: [],
     dietRecords: [],
+    dietFavorites: [],
     waterRecords: [],
     ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
   };

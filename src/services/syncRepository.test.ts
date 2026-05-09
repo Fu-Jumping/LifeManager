@@ -6,6 +6,7 @@ import type {
   CourseException,
   DBData,
   DailyWater,
+  DietFavorite,
   DietRecord,
   FocusLog,
   Habit,
@@ -109,6 +110,21 @@ const createDietRecord = (
   createdAt: '2026-03-23T08:35:00.000Z',
   updatedAt: '2026-03-23T08:35:00.000Z',
   deletedAt: null,
+  ...overrides,
+});
+
+const createDietFavorite = (
+  overrides: Partial<DietFavorite> = {},
+): DietFavorite => ({
+  id: 'favorite-1',
+  name: 'Chicken Rice',
+  icons: ['FaBowlRice', 'FaDrumstickBite'],
+  tags: ['homemade'],
+  feeling: 'perfect',
+  createdAt: '2026-03-23T08:36:00.000Z',
+  updatedAt: '2026-03-23T08:36:00.000Z',
+  deletedAt: null,
+  lastUsedAt: null,
   ...overrides,
 });
 
@@ -262,6 +278,7 @@ const createSnapshot = (): DBData => ({
   weeklyReviews: [],
   sleepRecords: [],
   dietRecords: [],
+  dietFavorites: [],
   waterRecords: [],
   settings: mergeSettings({
     general: {
@@ -384,6 +401,11 @@ describe('syncRepository', () => {
         updatedAt: '2026-03-23T10:02:00.000Z',
       }),
     ];
+    snapshot.dietFavorites = [
+      createDietFavorite({
+        updatedAt: '2026-03-23T10:02:30.000Z',
+      }),
+    ];
     snapshot.waterRecords = [
       createWaterRecord({
         updatedAt: '2026-03-23T10:03:00.000Z',
@@ -426,6 +448,7 @@ describe('syncRepository', () => {
       'taskOccurrences',
       'sleepRecords',
       'dietRecords',
+      'dietFavorites',
       'waterRecords',
       'courses',
       'courseExceptions',
@@ -444,6 +467,20 @@ describe('syncRepository', () => {
           id: 'task-2:2026-03-25',
           taskId: 'task-2',
           occurrenceDate: '2026-03-25',
+        }),
+      },
+    });
+
+    expect(
+      items.find((item: any) => item.envelope.domain === 'dietFavorites'),
+    ).toMatchObject({
+      envelope: {
+        domain: 'dietFavorites',
+        recordId: 'favorite-1',
+        operation: 'upsert',
+        payload: expect.objectContaining({
+          id: 'favorite-1',
+          name: 'Chicken Rice',
         }),
       },
     });

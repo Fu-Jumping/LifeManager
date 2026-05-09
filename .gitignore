@@ -51,9 +51,12 @@ Thumbs.db
 docs/*
 !docs/ai/
 !docs/ai/**
+!docs/product/
+!docs/product/**
 
 # Markdown files
 *.md
 !/README.md
 !AGENTS.md
 !docs/ai/**/*.md
+!docs/product/**/*.md

@@ -378,6 +378,9 @@ export const createSyncRepository = (
         ...snapshot.dietRecords.map((record) =>
           serializeEntity('dietRecords', record, deviceId),
         ),
+        ...(snapshot.dietFavorites ?? []).map((favorite) =>
+          serializeEntity('dietFavorites', favorite, deviceId),
+        ),
         ...snapshot.waterRecords.map((record) =>
           serializeEntity('waterRecords', record, deviceId),
         ),

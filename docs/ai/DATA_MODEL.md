@@ -26,6 +26,7 @@ export interface DBData {
   weeklyReviews: WeeklyReview[];
   sleepRecords: SleepRecord[];
   dietRecords: DietRecord[];
+  dietFavorites?: DietFavorite[];
   waterRecords: DailyWater[];
   aiMemoryCards?: AIMemoryCard[];
   settings?: AppSettings;
@@ -125,6 +126,18 @@ export interface DailyJournal {
 - `focus.sounds`
 - `interface.showSplashScreen`
 
+### 2.5 DietRecord / DietFavorite
+
+- `DietRecord`
+  - 当前仍保持 `一餐一条总记录`
+  - `name` 是主信息，`icons` 是当前这顿饭的可视化食物集合
+  - 历史 `icon` 仍兼容读取，避免旧记录失效
+- `DietFavorite`
+  - 代表全局长期 `常吃列表`
+  - 至少包含 `id / name / icons / tags / feeling / createdAt / updatedAt / deletedAt`
+  - 当前还包含 `lastUsedAt`，用于按最近使用优先排序
+  - 只服务快速填表，不进入饮食统计口径
+
 ## 3. Source of truth 规则
 
 ### 3.1 lowdb 主数据
@@ -139,6 +152,7 @@ export interface DailyJournal {
 - settings
 - courses
 - sleep/diet/water
+- dietFavorites（全局常吃收藏，不参与饮食统计）
 
 ### 3.2 JournalLibrary 是镜像层
 

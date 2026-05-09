@@ -15,6 +15,10 @@ import {
   type SyncRecordEnvelopeDto,
 } from './dto/sync-record-envelope.dto';
 
+const PRISMA_SYNC_DOMAIN_DIET_FAVORITES =
+  ((PrismaSyncDomain as Record<string, string | undefined>).DIET_FAVORITES ??
+    'dietFavorites') as PrismaSyncDomain;
+
 const SYNC_DOMAIN_MAP = {
   tasks: PrismaSyncDomain.TASKS,
   taskOccurrences: PrismaSyncDomain.TASK_OCCURRENCES,
@@ -25,6 +29,7 @@ const SYNC_DOMAIN_MAP = {
   userSettings: PrismaSyncDomain.USER_SETTINGS,
   sleepRecords: PrismaSyncDomain.SLEEP_RECORDS,
   dietRecords: PrismaSyncDomain.DIET_RECORDS,
+  dietFavorites: PRISMA_SYNC_DOMAIN_DIET_FAVORITES,
   waterRecords: PrismaSyncDomain.WATER_RECORDS,
   courses: PrismaSyncDomain.COURSES,
   courseExceptions: PrismaSyncDomain.COURSE_EXCEPTIONS,

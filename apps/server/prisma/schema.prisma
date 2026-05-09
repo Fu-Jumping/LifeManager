@@ -17,6 +17,7 @@ enum SyncDomain {
   USER_SETTINGS @map("userSettings")
   SLEEP_RECORDS @map("sleepRecords")
   DIET_RECORDS  @map("dietRecords")
+  DIET_FAVORITES @map("dietFavorites")
   WATER_RECORDS @map("waterRecords")
   COURSES       @map("courses")
   COURSE_EXCEPTIONS @map("courseExceptions")

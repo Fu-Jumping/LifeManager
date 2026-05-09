@@ -6,12 +6,12 @@ export const MEAL_LABELS: Record<string, string> = {
 };
 
 export const FEELING_LABELS: Record<string, string> = {
-  hungry: '没吃饱',
+  hungry: '没饱',
   perfect: '正好',
   full: '饱了',
-  stuffed: '太撑了',
-  greasy: '不好吃',
-  light: '真好吃',
+  stuffed: '吃撑',
+  greasy: '难吃',
+  light: '好吃',
   neutral: '一般',
   energetic: '精力充沛',
   tired: '疲惫',

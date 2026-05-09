@@ -36,6 +36,7 @@ describe('sync pull (e2e)', () => {
       | 'habits'
       | 'sleepRecords'
       | 'dietRecords'
+      | 'dietFavorites'
       | 'waterRecords'
       | 'courses'
       | 'courseExceptions'
@@ -731,6 +732,17 @@ describe('sync pull (e2e)', () => {
               'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
           },
           {
+            domain: 'dietFavorites',
+            recordId: 'favorite-1',
+            operation: 'upsert',
+            payload: { id: 'favorite-1', name: 'Chicken Rice' },
+            updatedAt: new Date('2026-03-23T12:42:00.000Z'),
+            deletedAt: null,
+            deviceId: 'device-remote',
+            idempotencyKey:
+              'device-remote:dietFavorites:favorite-1:2026-03-23T12:42:00.000Z:upsert',
+          },
+          {
             domain: 'weeklyReviews',
             recordId: 'review-1',
             operation: 'delete',
@@ -771,6 +783,17 @@ describe('sync pull (e2e)', () => {
               deviceId: 'device-remote',
               idempotencyKey:
                 'device-remote:sleepRecords:sleep-1:2026-03-23T12:40:00.000Z:upsert',
+            },
+            {
+              domain: 'dietFavorites',
+              recordId: 'favorite-1',
+              operation: 'upsert',
+              payload: { id: 'favorite-1', name: 'Chicken Rice' },
+              updatedAt: '2026-03-23T12:42:00.000Z',
+              deletedAt: null,
+              deviceId: 'device-remote',
+              idempotencyKey:
+                'device-remote:dietFavorites:favorite-1:2026-03-23T12:42:00.000Z:upsert',
             },
             {
               domain: 'weeklyReviews',

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App as AntdApp } from 'antd';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
@@ -35,6 +36,12 @@ describe('DietRecordPage lazy modal loading', () => {
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
     }));
+    vi.doMock('./components/DietQuickEntryCard', () => ({
+      default: () => <div data-testid="diet-quick-entry-card">quick entry</div>,
+    }));
+    vi.doMock('./components/DietFavoritesPanel', () => ({
+      default: () => <div data-testid="diet-favorites-panel">favorites panel</div>,
+    }));
     vi.doMock('./components/DietTimeline', () => ({
       default: () => <div data-testid="diet-timeline">diet timeline</div>,
     }));
@@ -44,16 +51,28 @@ describe('DietRecordPage lazy modal loading', () => {
 
     const { default: DietRecordPage } = await import('./index');
 
-    render(<DietRecordPage />);
+    render(
+      <AntdApp>
+        <DietRecordPage />
+      </AntdApp>,
+    );
 
     expect(screen.getByText('饮食日志 🥗')).toBeInTheDocument();
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
     expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
   });
 
-  it('imports DietEntryModal when opening the header add button', async () => {
+  it('does not expose the legacy add-record modal trigger', async () => {
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
+    }));
+    vi.doMock('./components/DietQuickEntryCard', () => ({
+      default: () => <div data-testid="diet-quick-entry-card">quick entry</div>,
+    }));
+    vi.doMock('./components/DietFavoritesPanel', () => ({
+      default: () => <div data-testid="diet-favorites-panel">favorites panel</div>,
     }));
     vi.doMock('./components/DietTimeline', () => ({
       default: () => <div data-testid="diet-timeline">diet timeline</div>,
@@ -65,12 +84,13 @@ describe('DietRecordPage lazy modal loading', () => {
 
     const { default: DietRecordPage } = await import('./index');
 
-    render(<DietRecordPage />);
+    render(
+      <AntdApp>
+        <DietRecordPage />
+      </AntdApp>,
+    );
 
-    fireEvent.click(await screen.findByRole('button', { name: /添加饮食记录/ }));
-
-    expect(
-      await screen.findByTestId('diet-entry-modal', {}, { timeout: 10000 }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /添加饮食记录/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('diet-entry-modal')).not.toBeInTheDocument();
   });
 });

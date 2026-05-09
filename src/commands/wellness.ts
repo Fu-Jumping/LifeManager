@@ -8,6 +8,7 @@ import {
   wellnessRepository,
   type WellnessRepository,
 } from '../repositories/wellnessRepository';
+import type { DietFavorite } from '../types';
 
 export interface SaveSleepRecordResult {
   record: SleepRecord;
@@ -18,6 +19,12 @@ export interface SaveSleepRecordResult {
 export interface SaveDietRecordResult {
   record: DietRecord;
   records: DietRecord[];
+  created: boolean;
+}
+
+export interface SaveDietFavoriteResult {
+  record: DietFavorite;
+  records: DietFavorite[];
   created: boolean;
 }
 
@@ -58,6 +65,18 @@ export interface WellnessCommands {
     record: DietRecord,
     nowIso?: string,
   ) => Promise<SaveDietRecordResult>;
+  saveDietFavorite: (
+    favorite: DietFavorite,
+    nowIso?: string,
+  ) => Promise<SaveDietFavoriteResult>;
+  softDeleteDietFavorite: (
+    favoriteId: string,
+    nowIso?: string,
+  ) => Promise<SoftDeleteResult<DietFavorite>>;
+  markDietFavoriteUsed: (
+    favoriteId: string,
+    nowIso?: string,
+  ) => Promise<SoftDeleteResult<DietFavorite>>;
   softDeleteDietRecord: (
     recordId: string,
     nowIso?: string,
@@ -93,6 +112,11 @@ const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): num
 
   return records.findIndex((record) => record.date === draft.date && record.time === draft.time && !record.deletedAt);
 };
+
+const resolveExistingDietFavoriteIndex = (
+  favorites: DietFavorite[],
+  draft: DietFavorite,
+): number => favorites.findIndex((favorite) => favorite.id === draft.id);
 
 const normalizeSleepRecord = (
   record: SleepRecord,
@@ -135,6 +159,49 @@ const normalizeDietRecord = (
 
   return normalized;
 };
+
+const normalizeDietFavorite = (
+  favorite: DietFavorite,
+  nowIso: string,
+  existing?: DietFavorite,
+): DietFavorite => {
+  const normalized: DietFavorite = {
+    ...(existing ?? {}),
+    ...favorite,
+    icons: favorite.icons ?? existing?.icons ?? [],
+    tags: favorite.tags ?? existing?.tags ?? [],
+    createdAt: favorite.createdAt ?? existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    lastUsedAt:
+      favorite.lastUsedAt !== undefined
+        ? favorite.lastUsedAt
+        : (existing?.lastUsedAt ?? null),
+  };
+
+  if (favorite.deletedAt !== undefined) {
+    normalized.deletedAt = favorite.deletedAt;
+  } else if (existing?.deletedAt !== undefined) {
+    normalized.deletedAt = existing.deletedAt;
+  }
+
+  return normalized;
+};
+
+const sortDietFavorites = (favorites: DietFavorite[]): DietFavorite[] =>
+  [...favorites].sort((left, right) => {
+    const leftUsedAt = left.lastUsedAt ?? '';
+    const rightUsedAt = right.lastUsedAt ?? '';
+
+    if (leftUsedAt !== rightUsedAt) {
+      return rightUsedAt.localeCompare(leftUsedAt);
+    }
+
+    if (left.updatedAt !== right.updatedAt) {
+      return right.updatedAt.localeCompare(left.updatedAt);
+    }
+
+    return left.name.localeCompare(right.name, 'zh-CN');
+  });
 
 export const createWellnessCommands = (
   deps: { wellnessRepo?: WellnessRepository } = {},
@@ -220,6 +287,32 @@ export const createWellnessCommands = (
     };
   };
 
+  const saveDietFavorite = async (
+    favorite: DietFavorite,
+    nowIso = new Date().toISOString(),
+  ): Promise<SaveDietFavoriteResult> => {
+    const favorites = await wellnessRepo.readDietFavorites();
+    const existingIndex = resolveExistingDietFavoriteIndex(favorites, favorite);
+    const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
+    const normalizedFavorite = normalizeDietFavorite(favorite, nowIso, existingFavorite);
+    const created = existingIndex < 0;
+    const nextFavorites = sortDietFavorites(
+      created
+        ? [...favorites, normalizedFavorite]
+        : favorites.map((item, index) => (
+            index === existingIndex ? normalizedFavorite : item
+          )),
+    );
+
+    await wellnessRepo.writeDietFavorites(nextFavorites);
+
+    return {
+      record: normalizedFavorite,
+      records: nextFavorites,
+      created,
+    };
+  };
+
   const softDeleteDietRecord = async (
     recordId: string,
     nowIso = new Date().toISOString(),
@@ -252,6 +345,80 @@ export const createWellnessCommands = (
       changed,
       record: updatedRecord,
       records: changed ? nextRecords : records,
+    };
+  };
+
+  const softDeleteDietFavorite = async (
+    favoriteId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<SoftDeleteResult<DietFavorite>> => {
+    const favorites = await wellnessRepo.readDietFavorites();
+    let changed = false;
+    let updatedFavorite: DietFavorite | undefined;
+
+    const nextFavorites = favorites.map((favorite) => {
+      if (favorite.id !== favoriteId) {
+        return favorite;
+      }
+
+      updatedFavorite = favorite.deletedAt
+        ? favorite
+        : {
+            ...favorite,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+      changed = !favorite.deletedAt;
+      return updatedFavorite;
+    });
+
+    if (changed) {
+      await wellnessRepo.writeDietFavorites(sortDietFavorites(nextFavorites));
+    }
+
+    return {
+      changed,
+      record: updatedFavorite,
+      records: changed ? sortDietFavorites(nextFavorites) : favorites,
+    };
+  };
+
+  const markDietFavoriteUsed = async (
+    favoriteId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<SoftDeleteResult<DietFavorite>> => {
+    const favorites = await wellnessRepo.readDietFavorites();
+    let changed = false;
+    let updatedFavorite: DietFavorite | undefined;
+
+    const nextFavorites = favorites.map((favorite) => {
+      if (favorite.id !== favoriteId || favorite.deletedAt) {
+        return favorite;
+      }
+
+      updatedFavorite = {
+        ...favorite,
+        lastUsedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      changed = true;
+      return updatedFavorite;
+    });
+
+    if (changed) {
+      const sortedFavorites = sortDietFavorites(nextFavorites);
+      await wellnessRepo.writeDietFavorites(sortedFavorites);
+      return {
+        changed: true,
+        record: updatedFavorite,
+        records: sortedFavorites,
+      };
+    }
+
+    return {
+      changed: false,
+      record: undefined,
+      records: favorites,
     };
   };
 
@@ -292,6 +459,9 @@ export const createWellnessCommands = (
     saveSleepRecord,
     softDeleteSleepRecord,
     saveDietRecord,
+    saveDietFavorite,
+    softDeleteDietFavorite,
+    markDietFavoriteUsed,
     softDeleteDietRecord,
     addWaterIntake,
     setWaterGoal,
@@ -304,6 +474,9 @@ const defaultWellnessCommands = createWellnessCommands();
 export const saveSleepRecord = defaultWellnessCommands.saveSleepRecord;
 export const softDeleteSleepRecord = defaultWellnessCommands.softDeleteSleepRecord;
 export const saveDietRecord = defaultWellnessCommands.saveDietRecord;
+export const saveDietFavorite = defaultWellnessCommands.saveDietFavorite;
+export const softDeleteDietFavorite = defaultWellnessCommands.softDeleteDietFavorite;
+export const markDietFavoriteUsed = defaultWellnessCommands.markDietFavoriteUsed;
 export const softDeleteDietRecord = defaultWellnessCommands.softDeleteDietRecord;
 export const addWaterIntake = defaultWellnessCommands.addWaterIntake;
 export const setWaterGoal = defaultWellnessCommands.setWaterGoal;

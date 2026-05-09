@@ -94,6 +94,18 @@ const createWeeklyReviewDeleteEnvelope = (idempotencyKey?: string) => ({
     'device-1:weeklyReviews:review-1:2026-03-23T12:32:00.000Z:delete',
 });
 
+const createDietFavoriteEnvelope = (idempotencyKey?: string) => ({
+  domain: 'dietFavorites',
+  recordId: 'favorite-1',
+  operation: 'upsert',
+  payload: { id: 'favorite-1', name: 'Chicken Rice' },
+  updatedAt: '2026-03-23T12:31:30.000Z',
+  deviceId: 'device-1',
+  idempotencyKey:
+    idempotencyKey ??
+    'device-1:dietFavorites:favorite-1:2026-03-23T12:31:30.000Z:upsert',
+});
+
 const readServerTime = (body: unknown): string => {
   if (
     typeof body !== 'object' ||
@@ -415,6 +427,33 @@ describe('sync push (e2e)', () => {
       idempotencyKey: tombstoneIdempotencyKey,
     });
     expect(deviceUpdates).toHaveLength(2);
+  });
+
+  it('accepts dietFavorites envelopes as a formal sync domain', async () => {
+    const token = await jwksServer.createAccessToken({
+      subject: 'managed-user-1',
+    });
+
+    await request(app.getHttpServer())
+      .post('/api/sync/push')
+      .set('authorization', `Bearer ${token}`)
+      .send({
+        records: [createDietFavoriteEnvelope()],
+      })
+      .expect(201)
+      .expect((response: Response) => {
+        expect(response.body).toMatchObject({
+          acceptedCount: 1,
+        });
+      });
+
+    expect(persistedSyncRecords).toHaveLength(1);
+    expect(persistedSyncRecords[0]).toMatchObject({
+      domain: 'DIET_FAVORITES',
+      recordId: 'favorite-1',
+      operation: 'UPSERT',
+      payload: { id: 'favorite-1', name: 'Chicken Rice' },
+    });
   });
 
   it('does not refresh device lastSeenAt when sync record persistence fails inside the transaction', async () => {

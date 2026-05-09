@@ -10,6 +10,7 @@ export const SYNC_DOMAINS = [
   'userSettings',
   'sleepRecords',
   'dietRecords',
+  'dietFavorites',
   'waterRecords',
   'courses',
   'courseExceptions',
@@ -35,6 +36,7 @@ export const SYNC_RECORD_ID_RULES = {
   userSettings: 'settings-path',
   sleepRecords: 'entity-id',
   dietRecords: 'entity-id',
+  dietFavorites: 'entity-id',
   waterRecords: 'entity-id',
   courses: 'entity-id',
   courseExceptions: 'entity-id',
@@ -96,6 +98,11 @@ export const SYNC_CONFLICT_RULES = {
     deleteWinsWhenNewer: true,
   },
   dietRecords: {
+    scope: 'record',
+    resolution: 'last-write-wins',
+    deleteWinsWhenNewer: true,
+  },
+  dietFavorites: {
     scope: 'record',
     resolution: 'last-write-wins',
     deleteWinsWhenNewer: true,

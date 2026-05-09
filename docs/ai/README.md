@@ -20,6 +20,8 @@
 - 想看执行规则、偏好治理、踩坑防复犯：`GUARDRAILS.md`
 - 想修改代码前确认流程：`WORKFLOWS.md`
 - 想跑测试或做完成验证：`TESTING.md`
+- 想看桌面端产品说明：`../product/README.md`
+  - 说明：`docs/product/*` 用于产品现状与设计意图说明，不是 AI 规则权威入口
 - 想做仓库卫生、忽略规则检查、提交前清理：优先看 `WORKFLOWS.md`，必要时看 `TESTING.md`
 - 想改同步、设备或服务端：优先看 `LOCATIONS.md`、`FEATURE_MAP.md`，必要时再看 `ARCHITECTURE.md`
 - 想续接当前桌面端同步主线、更新同步文档或判断当前阶段进度：先看

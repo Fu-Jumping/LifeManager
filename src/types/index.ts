@@ -284,6 +284,7 @@ export interface DBData {
   weeklyReviews: WeeklyReview[];
   sleepRecords: SleepRecord[];
   dietRecords: DietRecord[];
+  dietFavorites?: DietFavorite[];
   waterRecords: DailyWater[];
   aiMemoryCards?: AIMemoryCard[];
   settings?: AppSettings;
@@ -327,6 +328,18 @@ export interface DietRecord {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+}
+
+export interface DietFavorite {
+  id: string;
+  name: string;
+  icons: string[];
+  tags: FoodSource[];
+  feeling?: DietFeeling;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+  lastUsedAt?: string | null;
 }
 
 export interface WaterIntake {
