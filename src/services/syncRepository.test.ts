@@ -394,6 +394,20 @@ describe('syncRepository', () => {
     snapshot.sleepRecords = [
       createSleepRecord({
         updatedAt: '2026-03-23T10:01:00.000Z',
+        sleepLatencyMinutes: 20,
+        nightAwakenings: 2,
+        wakeEnergy: 4,
+        naps: [
+          {
+            id: 'nap-1',
+            startTime: '13:00',
+            endTime: '13:25',
+            duration: 25,
+            source: 'manual',
+          },
+        ],
+        source: 'manual',
+        sourceUpdatedAt: '2026-03-23T10:01:00.000Z',
       }),
     ];
     snapshot.dietRecords = [
@@ -470,6 +484,30 @@ describe('syncRepository', () => {
         }),
       },
     });
+
+    const sleepOutboxItem = items.find((item: any) => item.envelope.domain === 'sleepRecords');
+    expect(sleepOutboxItem).toMatchObject({
+      envelope: {
+        domain: 'sleepRecords',
+        recordId: 'sleep-1',
+        operation: 'upsert',
+        payload: expect.objectContaining({
+          id: 'sleep-1',
+          date: '2026-03-23',
+          bedTime: '23:30',
+          wakeTime: '07:30',
+          duration: 480,
+          quality: 4,
+          tags: ['stable'],
+        }),
+      },
+    });
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('sleepLatencyMinutes');
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('nightAwakenings');
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('wakeEnergy');
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('naps');
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('source');
+    expect((sleepOutboxItem as any).envelope.payload).not.toHaveProperty('sourceUpdatedAt');
 
     expect(
       items.find((item: any) => item.envelope.domain === 'dietFavorites'),

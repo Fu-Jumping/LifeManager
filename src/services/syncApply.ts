@@ -441,6 +441,103 @@ const sortWaterRecords = (records: DailyWater[]): DailyWater[] =>
       left.date.localeCompare(right.date) || left.id.localeCompare(right.id),
   );
 
+const cloneSleepNaps = (
+  naps: SleepRecord['naps'] | undefined,
+): SleepRecord['naps'] => Array.isArray(naps) ? naps.map((nap) => ({ ...nap })) : [];
+
+const mergeSleepEnhancedFields = (
+  current: SleepRecord | null,
+  incoming: SleepRecord,
+  updatedAt: string,
+): SleepRecord => {
+  if (!current) {
+    return {
+      ...incoming,
+      sleepLatencyMinutes: incoming.sleepLatencyMinutes,
+      nightAwakenings: incoming.nightAwakenings,
+      wakeEnergy: incoming.wakeEnergy,
+      naps: cloneSleepNaps(incoming.naps),
+      source: incoming.source ?? 'sync',
+      sourceUpdatedAt: incoming.sourceUpdatedAt ?? updatedAt,
+    };
+  }
+
+  return {
+    ...incoming,
+    sleepLatencyMinutes: current.sleepLatencyMinutes ?? incoming.sleepLatencyMinutes,
+    nightAwakenings: current.nightAwakenings ?? incoming.nightAwakenings,
+    wakeEnergy: current.wakeEnergy ?? incoming.wakeEnergy,
+    naps: current.naps ? cloneSleepNaps(current.naps) : cloneSleepNaps(incoming.naps),
+    source: current.source ?? incoming.source ?? 'manual',
+    sourceUpdatedAt:
+      current.sourceUpdatedAt
+      ?? incoming.sourceUpdatedAt
+      ?? current.updatedAt
+      ?? updatedAt,
+  };
+};
+
+const applySleepRecordEnvelope = (
+  records: SleepRecord[],
+  envelope: SyncRecordEnvelope<SleepRecord>,
+): { list: SleepRecord[]; applied: boolean } => {
+  const index = records.findIndex((record) => record.id === envelope.recordId);
+  const current = index >= 0 ? records[index] : null;
+  const incomingUpdatedAt = resolveUpdatedAt(
+    envelope.updatedAt,
+    envelope.deletedAt ?? null,
+  );
+  const currentUpdatedAt = current
+    ? resolveUpdatedAt(current.updatedAt, current.deletedAt ?? null)
+    : null;
+
+  if (
+    !shouldApplyIncomingRecord(
+      currentUpdatedAt,
+      incomingUpdatedAt,
+      envelope.operation,
+    )
+  ) {
+    return { list: records, applied: false };
+  }
+
+  if (envelope.operation === 'delete') {
+    if (!current) {
+      return { list: records, applied: false };
+    }
+
+    const deletedAt = envelope.deletedAt ?? envelope.updatedAt;
+    if (current.deletedAt === deletedAt && current.updatedAt === envelope.updatedAt) {
+      return { list: records, applied: false };
+    }
+
+    const nextRecords = [...records];
+    nextRecords[index] = {
+      ...current,
+      deletedAt,
+      updatedAt: envelope.updatedAt,
+    };
+    return { list: nextRecords, applied: true };
+  }
+
+  if (!envelope.payload) {
+    return { list: records, applied: false };
+  }
+
+  const mergedRecord = mergeSleepEnhancedFields(
+    current,
+    envelope.payload,
+    envelope.updatedAt,
+  );
+  if (!current) {
+    return { list: [...records, mergedRecord], applied: true };
+  }
+
+  const nextRecords = [...records];
+  nextRecords[index] = mergedRecord;
+  return { list: nextRecords, applied: true };
+};
+
 const applyWaterRecordEnvelope = (
   records: DailyWater[],
   envelope: SyncRecordEnvelope<DailyWater>,
@@ -669,7 +766,7 @@ export const applySyncRecordsToSnapshot = (
           return;
         }
         case 'sleepRecords': {
-          const result = applyToEntityList<SleepRecord>(
+          const result = applySleepRecordEnvelope(
             nextSnapshot.sleepRecords,
             record as SyncRecordEnvelope<SleepRecord>,
           );

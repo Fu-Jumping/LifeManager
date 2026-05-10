@@ -332,7 +332,14 @@ describe('syncApply expanded domains', () => {
     ] satisfies SyncRecordEnvelope[]);
 
     expect(result.appliedCount).toBe(8);
-    expect(result.snapshot.sleepRecords).toEqual([sleepRecord]);
+    expect(result.snapshot.sleepRecords).toEqual([
+      expect.objectContaining({
+        ...sleepRecord,
+        naps: [],
+        source: 'sync',
+        sourceUpdatedAt: sleepRecord.updatedAt,
+      }),
+    ]);
     expect(result.snapshot.dietRecords).toEqual([dietRecord]);
     expect(result.snapshot.dietFavorites).toEqual([dietFavorite]);
     expect(result.snapshot.courses).toEqual([course]);
@@ -356,5 +363,86 @@ describe('syncApply expanded domains', () => {
     expect(
       result.snapshot.waterRecords[0]?.intakes.map((intake) => intake.intakeId),
     ).toEqual(['intake-a', 'intake-b']);
+  });
+
+  it('preserves local sleep enhanced fields when sync upserts core sleep payload', () => {
+    const localSleepRecord: SleepRecord = {
+      id: 'sleep-local-1',
+      date: '2026-03-23',
+      bedTime: '23:10',
+      wakeTime: '07:00',
+      duration: 470,
+      quality: 3,
+      tags: ['manual-fixed'],
+      sleepLatencyMinutes: 25,
+      nightAwakenings: 2,
+      wakeEnergy: 4,
+      naps: [
+        {
+          id: 'nap-local-1',
+          startTime: '13:00',
+          endTime: '13:20',
+          duration: 20,
+          source: 'manual',
+        },
+      ],
+      source: 'manual',
+      sourceUpdatedAt: '2026-03-23T09:00:00.000Z',
+      createdAt: '2026-03-23T08:00:00.000Z',
+      updatedAt: '2026-03-23T09:00:00.000Z',
+      deletedAt: null,
+    };
+    const remoteCorePayload: SleepRecord = {
+      id: 'sleep-local-1',
+      date: '2026-03-23',
+      bedTime: '22:50',
+      wakeTime: '06:40',
+      duration: 470,
+      quality: 4,
+      tags: ['synced'],
+      createdAt: '2026-03-23T08:00:00.000Z',
+      updatedAt: '2026-03-23T11:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const result = applySyncRecordsToSnapshot(
+      {
+        ...createSnapshot(),
+        sleepRecords: [localSleepRecord],
+      },
+      [
+        {
+          domain: 'sleepRecords',
+          recordId: remoteCorePayload.id,
+          operation: 'upsert',
+          payload: remoteCorePayload,
+          updatedAt: '2026-03-23T11:00:00.000Z',
+          deviceId: 'device-remote',
+          idempotencyKey: 'remote-sleep-core-upsert-1',
+        },
+      ] satisfies SyncRecordEnvelope[],
+    );
+
+    expect(result.appliedCount).toBe(1);
+    expect(result.snapshot.sleepRecords).toEqual([
+      expect.objectContaining({
+        id: 'sleep-local-1',
+        bedTime: '22:50',
+        wakeTime: '06:40',
+        quality: 4,
+        tags: ['synced'],
+        sleepLatencyMinutes: 25,
+        nightAwakenings: 2,
+        wakeEnergy: 4,
+        naps: [
+          expect.objectContaining({
+            id: 'nap-local-1',
+            duration: 20,
+          }),
+        ],
+        source: 'manual',
+        sourceUpdatedAt: '2026-03-23T09:00:00.000Z',
+      }),
+    ]);
   });
 });

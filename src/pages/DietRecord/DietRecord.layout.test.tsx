@@ -1,7 +1,7 @@
 import { App as AntdApp } from 'antd';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DietRecordPage from './index';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
@@ -49,6 +49,10 @@ vi.mock('./components/DietTimeline', () => ({
 }));
 
 describe('DietRecordPage layout', () => {
+  beforeEach(() => {
+    localStorage.setItem('health-record:last-section', 'diet');
+  });
+
   it('renders quick entry and favorites in the left workspace before the timeline', () => {
     render(
       <AntdApp>
@@ -56,13 +60,14 @@ describe('DietRecordPage layout', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByText('饮食日志 🥗')).toBeInTheDocument();
+    expect(screen.getByText('健康记录')).toBeInTheDocument();
+    expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.queryByRole('button', { name: /添加饮食记录/ })).not.toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
-    expect(screen.getByTestId('diet-record-scroll-container')).toHaveClass(
+    expect(screen.getByTestId('health-record-scroll-container')).toHaveClass(
       'transient-scrollbars',
     );
   });

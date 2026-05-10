@@ -1154,7 +1154,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setWriteFeedback(null);
     setClarificationThread(nextClarificationThread);
     try {
-      const recentWellnessDigest = sourcePage === 'diet-record'
+      const recentWellnessDigest = sourcePage === 'diet-record' || sourcePage === 'health-record'
         ? buildRecentWellnessDigest(await getDB(), effectiveActiveDate, formatDate(now))
         : undefined;
       const result = await aiClientService.parseInput({

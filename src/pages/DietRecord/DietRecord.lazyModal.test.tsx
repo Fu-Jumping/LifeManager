@@ -30,9 +30,11 @@ describe('DietRecordPage lazy modal loading', () => {
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = '';
+    localStorage.removeItem('health-record:last-section');
   });
 
   it('renders the page shell without importing DietEntryModal immediately', async () => {
+    localStorage.setItem('health-record:last-section', 'diet');
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
     }));
@@ -57,7 +59,8 @@ describe('DietRecordPage lazy modal loading', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByText('饮食日志 🥗')).toBeInTheDocument();
+    expect(screen.getByText('健康记录')).toBeInTheDocument();
+    expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
@@ -65,6 +68,7 @@ describe('DietRecordPage lazy modal loading', () => {
   });
 
   it('does not expose the legacy add-record modal trigger', async () => {
+    localStorage.setItem('health-record:last-section', 'diet');
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
     }));

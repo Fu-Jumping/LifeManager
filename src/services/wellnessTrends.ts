@@ -66,6 +66,16 @@ const averageNumber = (values: number[]): number | null =>
     ? values.reduce((sum, value) => sum + value, 0) / values.length
     : null;
 
+const toRegularityDelta = (values: number[]): number | null => {
+  if (values.length === 0) {
+    return null;
+  }
+
+  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + ((value - average) ** 2), 0) / values.length;
+  return Math.sqrt(variance);
+};
+
 const formatDuration = (minutes: number | null): string => {
   if (minutes === null || !Number.isFinite(minutes)) {
     return '无';
@@ -124,10 +134,32 @@ export interface SleepTrendSummary extends WellnessTrendSummaryBase {
   recordCount: number;
   averageDurationMinutes: number | null;
   averageQuality: number | null;
+  bedTimeRegularityDeltaMinutes: number | null;
+  wakeTimeRegularityDeltaMinutes: number | null;
+  wakeEnergyAverage: number | null;
+  totalNightMinutes: number;
+  totalNapMinutes: number;
   lateBedtimeCount: number;
   shortSleepCount: number;
   suggestion: string;
 }
+
+export interface SleepTrendMetrics {
+  window: WellnessTrendWindow;
+  records: SleepRecord[];
+  recordCount: number;
+  averageDurationMinutes: number | null;
+  averageQuality: number | null;
+  bedTimeRegularityDeltaMinutes: number | null;
+  wakeTimeRegularityDeltaMinutes: number | null;
+  wakeEnergyAverage: number | null;
+  totalNightMinutes: number;
+  totalNapMinutes: number;
+  lateBedtimeCount: number;
+  shortSleepCount: number;
+}
+
+export type SleepTrendAggregateMetrics = Omit<SleepTrendMetrics, 'window' | 'records'>;
 
 export interface WaterTrendSummary extends WellnessTrendSummaryBase {
   title: '近期饮水趋势';
@@ -173,21 +205,33 @@ export const summarizeSleepTrend = (
   activeDate?: string,
   fallbackDate?: string,
 ): SleepTrendSummary => {
-  const window = buildWellnessTrendWindow(activeDate, fallbackDate);
-  const relevantRecords = takeWindowRecords(records, window.startDate, window.endDate);
-  const durations = relevantRecords
-    .map((record) => record.duration)
-    .filter((value) => Number.isFinite(value) && value > 0);
-  const qualities = relevantRecords
-    .map((record) => Number(record.quality))
-    .filter((value) => Number.isFinite(value) && value > 0);
-  const averageDurationMinutes = averageNumber(durations);
-  const averageQuality = averageNumber(qualities);
-  const lateBedtimeCount = relevantRecords.filter((record) => {
-    const bedtime = parseTimeToMinutes(record.bedTime);
-    return bedtime !== null && bedtime >= 60;
-  }).length;
-  const shortSleepCount = relevantRecords.filter((record) => record.duration < 420).length;
+  const metrics = calculateSleepTrendMetrics(records, activeDate, fallbackDate);
+  const { window, records: relevantRecords } = metrics;
+  const {
+    recordCount,
+    averageDurationMinutes,
+    averageQuality,
+    bedTimeRegularityDeltaMinutes,
+    wakeTimeRegularityDeltaMinutes,
+    wakeEnergyAverage,
+    totalNightMinutes,
+    totalNapMinutes,
+    lateBedtimeCount,
+    shortSleepCount,
+  } = metrics;
+  const totalNightHours = Number((totalNightMinutes / 60).toFixed(1));
+  const totalNapHours = Number((totalNapMinutes / 60).toFixed(1));
+
+  const regularityLabel = (
+    bedTimeRegularityDeltaMinutes !== null && wakeTimeRegularityDeltaMinutes !== null
+  )
+    ? `入睡波动 ±${Math.round(bedTimeRegularityDeltaMinutes)} 分钟；起床波动 ±${Math.round(wakeTimeRegularityDeltaMinutes)} 分钟`
+    : '规律性波动暂无足够数据';
+  const wakeEnergyLabel = wakeEnergyAverage === null
+    ? '恢复感均值 无'
+    : `恢复感均值 ${wakeEnergyAverage.toFixed(1)} / 5`;
+  const structureLabel = `结构：夜间 ${totalNightHours}h + 午睡 ${totalNapHours}h`;
+
   const suggestion = relevantRecords.length === 0
     ? '建议先补齐几天睡眠记录，再观察趋势。'
     : relevantRecords.length < 3
@@ -200,9 +244,12 @@ export const summarizeSleepTrend = (
   const summary = relevantRecords.length === 0
     ? `记录天数 0；目前没有足够依据判断作息趋势；${suggestion}`
     : [
-      `记录天数 ${relevantRecords.length}`,
+      `记录天数 ${recordCount}`,
       `平均睡眠时长 ${formatDuration(averageDurationMinutes)}`,
       `平均质量 ${formatAverageQuality(averageQuality)}`,
+      regularityLabel,
+      wakeEnergyLabel,
+      structureLabel,
       `01:00 以后入睡 ${lateBedtimeCount} 天`,
       `少于 7 小时 ${shortSleepCount} 天`,
       suggestion,
@@ -215,12 +262,82 @@ export const summarizeSleepTrend = (
     summary,
     excerpt: `${window.startDate} ~ ${window.endDate}`,
     window,
-    recordCount: relevantRecords.length,
+    recordCount,
     averageDurationMinutes,
     averageQuality,
+    bedTimeRegularityDeltaMinutes,
+    wakeTimeRegularityDeltaMinutes,
+    wakeEnergyAverage,
+    totalNightMinutes,
+    totalNapMinutes,
     lateBedtimeCount,
     shortSleepCount,
     suggestion,
+  };
+};
+
+export const calculateSleepTrendMetrics = (
+  records: SleepRecord[],
+  activeDate?: string,
+  fallbackDate?: string,
+): SleepTrendMetrics => {
+  const window = buildWellnessTrendWindow(activeDate, fallbackDate);
+  const relevantRecords = takeWindowRecords(records, window.startDate, window.endDate);
+  const aggregate = calculateSleepTrendMetricsFromRecords(relevantRecords);
+
+  return {
+    window,
+    records: relevantRecords,
+    ...aggregate,
+  };
+};
+
+export const calculateSleepTrendMetricsFromRecords = (
+  records: SleepRecord[],
+): SleepTrendAggregateMetrics => {
+  const relevantRecords = [...records];
+  const durations = relevantRecords
+    .map((record) => record.duration)
+    .filter((value) => Number.isFinite(value) && value > 0);
+  const qualities = relevantRecords
+    .map((record) => Number(record.quality))
+    .filter((value) => Number.isFinite(value) && value > 0);
+  const bedValues = relevantRecords
+    .map((record) => parseTimeToMinutes(record.bedTime))
+    .filter((value): value is number => value !== null);
+  const wakeValues = relevantRecords
+    .map((record) => parseTimeToMinutes(record.wakeTime))
+    .filter((value): value is number => value !== null);
+  const wakeEnergyValues = relevantRecords
+    .map((record) => record.wakeEnergy)
+    .filter((value): value is NonNullable<SleepRecord['wakeEnergy']> => value !== undefined);
+  const totalNightMinutes = relevantRecords.reduce((sum, record) => sum + record.duration, 0);
+  const totalNapMinutes = relevantRecords.reduce(
+    (sum, record) => sum + (record.naps ?? []).reduce((napSum, nap) => napSum + nap.duration, 0),
+    0,
+  );
+  const averageDurationMinutes = averageNumber(durations);
+  const averageQuality = averageNumber(qualities);
+  const wakeEnergyAverage = averageNumber(wakeEnergyValues);
+  const bedTimeRegularityDeltaMinutes = toRegularityDelta(bedValues);
+  const wakeTimeRegularityDeltaMinutes = toRegularityDelta(wakeValues);
+  const lateBedtimeCount = relevantRecords.filter((record) => {
+    const bedtime = parseTimeToMinutes(record.bedTime);
+    return bedtime !== null && bedtime >= 60;
+  }).length;
+  const shortSleepCount = relevantRecords.filter((record) => record.duration < 420).length;
+
+  return {
+    recordCount: relevantRecords.length,
+    averageDurationMinutes,
+    averageQuality,
+    bedTimeRegularityDeltaMinutes,
+    wakeTimeRegularityDeltaMinutes,
+    wakeEnergyAverage,
+    totalNightMinutes,
+    totalNapMinutes,
+    lateBedtimeCount,
+    shortSleepCount,
   };
 };
 

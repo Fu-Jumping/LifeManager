@@ -84,7 +84,14 @@ describe('electron db apply-sync helpers', () => {
     );
 
     expect(result.appliedCount).toBe(2);
-    expect(result.snapshot.sleepRecords).toEqual([concurrentSleepRecord]);
+    expect(result.snapshot.sleepRecords).toEqual([
+      expect.objectContaining({
+        ...concurrentSleepRecord,
+        naps: [],
+        source: 'manual',
+        sourceUpdatedAt: concurrentSleepRecord.updatedAt,
+      }),
+    ]);
     expect(result.snapshot.tasks.find((task) => task.id === 'task-1')?.title).toBe(
       'Write sync repository',
     );

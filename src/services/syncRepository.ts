@@ -9,6 +9,7 @@ import type {
   AppSettings,
   DailyJournal,
   DBData,
+  SleepRecord,
   UserSettingsPathOperation,
   UserSettingsPath,
 } from '../types';
@@ -311,6 +312,25 @@ const serializeEntity = <T extends SyncableEntity>(
     entity.deletedAt ?? null,
   );
 
+type SyncSleepCorePayload = Omit<
+  SleepRecord,
+  'sleepLatencyMinutes' | 'nightAwakenings' | 'wakeEnergy' | 'naps' | 'source' | 'sourceUpdatedAt'
+>;
+
+const toSyncSleepCorePayload = (record: SleepRecord): SyncSleepCorePayload => ({
+  id: record.id,
+  date: record.date,
+  bedTime: record.bedTime,
+  wakeTime: record.wakeTime,
+  duration: record.duration,
+  quality: record.quality,
+  tags: record.tags,
+  memo: record.memo,
+  createdAt: record.createdAt,
+  updatedAt: record.updatedAt,
+  deletedAt: record.deletedAt ?? null,
+});
+
 const serializeJournal = (
   journal: DailyJournal,
   deviceId: string,
@@ -373,7 +393,11 @@ export const createSyncRepository = (
           serializeEntity('taskOccurrences', record, deviceId),
         ),
         ...snapshot.sleepRecords.map((record) =>
-          serializeEntity('sleepRecords', record, deviceId),
+          serializeEntity(
+            'sleepRecords',
+            toSyncSleepCorePayload(record),
+            deviceId,
+          ),
         ),
         ...snapshot.dietRecords.map((record) =>
           serializeEntity('dietRecords', record, deviceId),

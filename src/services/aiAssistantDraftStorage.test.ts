@@ -90,7 +90,7 @@ describe('aiAssistantDraftStorage', () => {
     });
   });
 
-  it('builds stable scope keys for task manager, calendar, and weekly review entries', () => {
+  it('builds stable scope keys for task manager, calendar, weekly review, and health record entries', () => {
     expect(getLocalAIAssistantDraftScopeKey({
       requestId: 'entry-task-manager',
       source: 'task-manager',
@@ -127,6 +127,31 @@ describe('aiAssistantDraftStorage', () => {
         weekStartDate: '2026-05-04',
       },
     })).toBe('source:weekly-review|weekStartDate:2026-05-04');
+
+    expect(getLocalAIAssistantDraftScopeKey({
+      requestId: 'entry-health-record',
+      source: 'health-record',
+      currentPage: 'health-record',
+      sourceLabel: '健康记录',
+      description: 'health record scope',
+      activeDate: '2026-05-05',
+      sourceState: {
+        activeSection: 'sleep',
+        selectedDate: '2026-05-05',
+      },
+    })).toBe('source:health-record|activeSection:sleep|selectedDate:2026-05-05');
+
+    expect(getLocalAIAssistantDraftScopeKey({
+      requestId: 'entry-health-record-fallback',
+      source: 'health-record',
+      currentPage: 'health-record',
+      sourceLabel: '健康记录',
+      description: 'health record scope fallback',
+      activeDate: '2026-05-05',
+      sourceState: {
+        selectedDate: '2026-05-05',
+      },
+    })).toBe('source:health-record|activeSection:sleep|selectedDate:2026-05-05');
   });
 
   it('drops malformed legacy drafts instead of persisting unreadable empty snapshots', () => {

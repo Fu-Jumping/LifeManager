@@ -168,69 +168,51 @@ describe('DietQuickEntryCard', () => {
   });
 
   it('applies default time when breakfast lunch and dinner are selected', async () => {
-    const { rerender } = render(
-      <App>
-        <DietQuickEntryCard date="2026-03-01" />
-      </App>,
-    );
+    const chooseMealType = async (label: '早餐' | '午餐' | '晚餐') => {
+      const mealTypeSelect = document.querySelector('.ant-select.ant-select-single');
+      expect(mealTypeSelect).not.toBeNull();
+      fireEvent.mouseDown(mealTypeSelect as HTMLElement);
+      const option = (await screen.findAllByText(label)).at(-1);
+      expect(option).toBeDefined();
+      fireEvent.click(option as HTMLElement);
+    };
 
-    const nameInput = screen.getByPlaceholderText('例如：食堂二楼黄焖鸡');
-    const mealTypeTrigger = screen.getAllByRole('combobox')[0] as HTMLElement;
-
-    fireEvent.change(nameInput, { target: { value: '早餐套餐' } });
-    fireEvent.mouseDown(mealTypeTrigger);
-    fireEvent.click((await screen.findAllByText('早餐')).at(-1) as HTMLElement);
-    fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
-    await waitFor(() => {
-      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          type: 'breakfast',
-          time: '08:00',
-        }),
+    const assertMealDefaultTime = async (
+      mealName: string,
+      bootstrapLabel: '早餐' | '午餐' | '晚餐',
+      targetLabel: '早餐' | '午餐' | '晚餐',
+      expectedType: 'breakfast' | 'lunch' | 'dinner',
+      expectedTime: string,
+    ) => {
+      saveDietRecordMock.mockClear();
+      const { unmount } = render(
+        <App>
+          <DietQuickEntryCard date="2026-03-01" />
+        </App>,
       );
-    });
 
-    rerender(
-      <App>
-        <DietQuickEntryCard date="2026-03-01" />
-      </App>,
-    );
-    fireEvent.change(screen.getByPlaceholderText('例如：食堂二楼黄焖鸡'), {
-      target: { value: '午饭套餐' },
-    });
-    fireEvent.mouseDown(screen.getAllByRole('combobox')[0] as HTMLElement);
-    fireEvent.click((await screen.findAllByText('午餐')).at(-1) as HTMLElement);
-    fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
-    await waitFor(() => {
-      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          type: 'lunch',
-          time: '12:00',
-        }),
-      );
-    });
+      fireEvent.change(screen.getByPlaceholderText('例如：食堂二楼黄焖鸡'), {
+        target: { value: mealName },
+      });
+      await chooseMealType(bootstrapLabel);
+      await chooseMealType(targetLabel);
+      fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
 
-    rerender(
-      <App>
-        <DietQuickEntryCard date="2026-03-01" />
-      </App>,
-    );
-    fireEvent.change(screen.getByPlaceholderText('例如：食堂二楼黄焖鸡'), {
-      target: { value: '晚饭套餐' },
-    });
-    fireEvent.mouseDown(screen.getAllByRole('combobox')[0] as HTMLElement);
-    fireEvent.click((await screen.findAllByText('早餐')).at(-1) as HTMLElement);
-    fireEvent.mouseDown(screen.getAllByRole('combobox')[0] as HTMLElement);
-    fireEvent.click((await screen.findAllByText('晚餐')).at(-1) as HTMLElement);
-    fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
-    await waitFor(() => {
-      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          type: 'dinner',
-          time: '17:00',
-        }),
-      );
-    });
+      await waitFor(() => {
+        expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            type: expectedType,
+            time: expectedTime,
+          }),
+        );
+      });
+
+      unmount();
+    };
+
+    await assertMealDefaultTime('早餐套餐', '午餐', '早餐', 'breakfast', '08:00');
+    await assertMealDefaultTime('午饭套餐', '早餐', '午餐', 'lunch', '12:00');
+    await assertMealDefaultTime('晚饭套餐', '早餐', '晚餐', 'dinner', '17:00');
   });
 
   it('uses compact feeling labels, meal default times, and transient scrollbar icon picker', async () => {

@@ -38,6 +38,7 @@ import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
 import type {
   AIAssistantDailySummarySourceState,
+  AIAssistantHealthRecordSourceState,
   AIAssistantDietRecordSourceState,
   AIAssistantEntryContext,
   AIAssistantLaunchRequest,
@@ -114,7 +115,7 @@ const initialItems: MenuItem[] = [
   {
     key: '8',
     icon: <CoffeeOutlined />,
-    label: '饮食记录',
+    label: '健康记录',
     component: <DietRecordPage />,
   },
   {
@@ -184,7 +185,7 @@ const initialItems: MenuItem[] = [
   {
     key: '8',
     icon: <CoffeeOutlined />,
-    label: '饮食记录',
+    label: '健康记录',
     component: <DietRecordPage />,
   },
   {
@@ -233,6 +234,14 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
 
 const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
 
+const resolveHealthRecordActiveSection = (
+  restoreState: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null,
+): 'sleep' | 'diet' => (
+  restoreState && 'activeSection' in restoreState
+    ? restoreState.activeSection
+    : 'sleep'
+);
+
 const AppInner: React.FC = () => {
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(() => {
@@ -247,7 +256,12 @@ const AppInner: React.FC = () => {
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
   const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(null);
-  const [dietRecordRestoreState, setDietRecordRestoreState] = useState<AIAssistantDietRecordSourceState | null>(null);
+  const [healthRecordRestoreState, setHealthRecordRestoreState] = useState<
+    AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null
+  >(null);
+  const [healthRecordAIContextState, setHealthRecordAIContextState] = useState<
+    AIAssistantHealthRecordSourceState | null
+  >(null);
   const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(undefined);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
@@ -520,7 +534,7 @@ const AppInner: React.FC = () => {
     setDailySummaryRestoreState(null);
     setTaskManagerRestoreState(null);
     setCalendarRestoreState(null);
-    setDietRecordRestoreState(null);
+    setHealthRecordRestoreState(null);
   };
 
   const handleReturnFromAIAssistant = (entryContext?: AIAssistantEntryContext | null) => {
@@ -563,9 +577,23 @@ const AppInner: React.FC = () => {
       return;
     }
 
+    if (sourcePage === 'health-record') {
+      if (entryContext?.source === 'health-record' && entryContext.sourceState) {
+        setHealthRecordRestoreState(entryContext.sourceState);
+        setHealthRecordAIContextState(entryContext.sourceState);
+      }
+      setCurrentKey('8');
+      return;
+    }
+
     if (sourcePage === 'diet-record') {
       if (entryContext?.source === 'diet-record' && entryContext.sourceState) {
-        setDietRecordRestoreState(entryContext.sourceState);
+        const nextHealthRestoreState: AIAssistantHealthRecordSourceState = {
+          selectedDate: entryContext.sourceState.selectedDate,
+          activeSection: 'diet',
+        };
+        setHealthRecordRestoreState(nextHealthRestoreState);
+        setHealthRecordAIContextState(nextHealthRestoreState);
       }
       setCurrentKey('8');
       return;
@@ -619,11 +647,20 @@ const AppInner: React.FC = () => {
     }
 
     if (currentKey === '8') {
-      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('diet-record', {
-        activeDate,
-        contextSummary: '已自动注入当前饮食记录页面上下文。',
+      const selectedDate = (
+        healthRecordAIContextState?.selectedDate
+        ?? healthRecordRestoreState?.selectedDate
+        ?? activeDate
+      );
+      const activeSection = healthRecordAIContextState?.activeSection
+        ?? resolveHealthRecordActiveSection(healthRecordRestoreState);
+
+      return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('health-record', {
+        activeDate: selectedDate,
+        contextSummary: '已自动注入当前健康记录页面上下文。',
         sourceState: {
-          selectedDate: dietRecordRestoreState?.selectedDate ?? activeDate,
+          selectedDate,
+          activeSection,
         },
       }));
     }
@@ -697,8 +734,9 @@ const AppInner: React.FC = () => {
       return (
         <DietRecordPage
           onOpenAIAssistant={handleOpenAIAssistant}
-          restoreState={dietRecordRestoreState}
-          onRestoreStateApplied={() => setDietRecordRestoreState(null)}
+          restoreState={healthRecordRestoreState}
+          onAIContextStateChange={setHealthRecordAIContextState}
+          onRestoreStateApplied={() => setHealthRecordRestoreState(null)}
         />
       );
     }

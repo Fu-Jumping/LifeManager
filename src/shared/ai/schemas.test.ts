@@ -761,6 +761,20 @@ describe('normalizeAIAssistantParsePayload', () => {
         bedtime: '23点30分',
         wakeTime: '7:00',
         quality: '不错',
+        sleepLatencyMinutes: '20分钟',
+        nightAwakenings: '2次',
+        wakeEnergy: '4',
+        naps: [
+          {
+            startTime: '13点',
+            endTime: '13:45',
+            note: '午休补觉',
+          },
+          {
+            startTime: '无效',
+            endTime: '13:20',
+          },
+        ],
       },
       focusCandidates: [
         {
@@ -842,6 +856,17 @@ describe('normalizeAIAssistantParsePayload', () => {
       bedtime: '23:30',
       wakeTime: '07:00',
       quality: 4,
+      sleepLatencyMinutes: 20,
+      nightAwakenings: 2,
+      wakeEnergy: 4,
+      naps: [
+        {
+          startTime: '13:00',
+          endTime: '13:45',
+          duration: 45,
+          note: '午休补觉',
+        },
+      ],
     });
     expect(normalized.focusCandidates).toEqual([
       {

@@ -12,6 +12,7 @@ import type {
   AIAssistantHabitRecordCandidate,
   AIAssistantParsePayload,
   AIAssistantProjectProgressCandidate,
+  AIAssistantSleepNapCandidate,
   AIAssistantTaskScene,
   AIAssistantSleepCandidate,
   AIAssistantTaskCandidate,
@@ -203,9 +204,25 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             wakeTime: { type: 'string' },
             note: { type: 'string' },
             quality: { type: 'number', enum: [1, 2, 3, 4, 5] },
+            sleepLatencyMinutes: { type: 'number' },
+            nightAwakenings: { type: 'number' },
+            wakeEnergy: { type: 'number', enum: [1, 2, 3, 4, 5] },
             tags: {
               type: 'array',
               items: { type: 'string' },
+            },
+            naps: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  startTime: { type: 'string' },
+                  endTime: { type: 'string' },
+                  duration: { type: 'number' },
+                  note: { type: 'string' },
+                },
+              },
             },
           },
         },
@@ -638,6 +655,15 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
 
 const normalizePositiveInteger = (value: unknown): number | undefined => {
   const normalized = normalizePositiveNumber(value);
+  if (normalized === undefined || !Number.isInteger(normalized)) {
+    return undefined;
+  }
+
+  return normalized;
+};
+
+const normalizeNonNegativeInteger = (value: unknown): number | undefined => {
+  const normalized = normalizeNonNegativeNumber(value);
   if (normalized === undefined || !Number.isInteger(normalized)) {
     return undefined;
   }
@@ -1313,6 +1339,50 @@ const normalizeWeeklyReviewDraft = (value: unknown): AIAssistantWeeklyReviewDraf
   };
 };
 
+const resolveTimeRangeMinutes = (startTime: string, endTime: string): number => {
+  const [startHour, startMinute] = startTime.split(':').map((item) => Number.parseInt(item, 10));
+  const [endHour, endMinute] = endTime.split(':').map((item) => Number.parseInt(item, 10));
+  const startTotalMinutes = startHour * 60 + startMinute;
+  const endTotalMinutes = endHour * 60 + endMinute;
+  const diff = endTotalMinutes - startTotalMinutes;
+  return diff >= 0 ? diff : diff + 24 * 60;
+};
+
+const normalizeSleepNapCandidate = (value: unknown): AIAssistantSleepNapCandidate | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const startTime = normalizeOptionalTimeString(value.startTime);
+  const endTime = normalizeOptionalTimeString(value.endTime);
+  const duration = normalizeNonNegativeInteger(value.duration);
+  const note = normalizeOptionalString(value.note);
+
+  if (!startTime && !endTime && duration === undefined && !note) {
+    return null;
+  }
+
+  if (!startTime || !endTime) {
+    return null;
+  }
+
+  const resolvedDuration = duration ?? resolveTimeRangeMinutes(startTime, endTime);
+  if (
+    !Number.isFinite(resolvedDuration)
+    || !Number.isInteger(resolvedDuration)
+    || resolvedDuration <= 0
+  ) {
+    return null;
+  }
+
+  return {
+    startTime,
+    endTime,
+    duration: resolvedDuration,
+    ...(note ? { note } : {}),
+  };
+};
+
 const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
@@ -1323,8 +1393,27 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
   const wakeTime = normalizeOptionalTimeString(value.wakeTime);
   const note = normalizeOptionalString(value.note);
   const quality = normalizeSleepQuality(value.quality);
+  const sleepLatencyMinutes = normalizeNonNegativeInteger(value.sleepLatencyMinutes);
+  const nightAwakenings = normalizeNonNegativeInteger(value.nightAwakenings);
+  const wakeEnergy = normalizeSleepQuality(value.wakeEnergy) as AIAssistantSleepCandidate['wakeEnergy'];
   const tags = normalizeStringArray(value.tags);
-  if (!date && !bedtime && !wakeTime && !note && quality === undefined && tags.length === 0) {
+  const naps = Array.isArray(value.naps)
+    ? value.naps
+      .map((item) => normalizeSleepNapCandidate(item))
+      .filter((item): item is AIAssistantSleepNapCandidate => Boolean(item))
+    : [];
+  if (
+    !date
+    && !bedtime
+    && !wakeTime
+    && !note
+    && quality === undefined
+    && sleepLatencyMinutes === undefined
+    && nightAwakenings === undefined
+    && wakeEnergy === undefined
+    && tags.length === 0
+    && naps.length === 0
+  ) {
     return null;
   }
 
@@ -1334,7 +1423,11 @@ const normalizeSleepCandidate = (value: unknown): AIAssistantSleepCandidate | nu
     ...(wakeTime ? { wakeTime } : {}),
     ...(note ? { note } : {}),
     ...(quality !== undefined ? { quality } : {}),
+    ...(sleepLatencyMinutes !== undefined ? { sleepLatencyMinutes } : {}),
+    ...(nightAwakenings !== undefined ? { nightAwakenings } : {}),
+    ...(wakeEnergy !== undefined ? { wakeEnergy } : {}),
     ...(tags.length > 0 ? { tags } : {}),
+    ...(naps.length > 0 ? { naps } : {}),
   };
 };
 

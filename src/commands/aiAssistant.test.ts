@@ -1283,7 +1283,7 @@ describe('ai assistant commands', () => {
     );
   });
 
-  it('passes explicit sleep quality and tags through the wellness command boundary', async () => {
+  it('passes explicit sleep quality and enhanced fields through the wellness command boundary', async () => {
     const saveSleepRecord = vi.fn(async (record) => ({
       record,
       records: [record],
@@ -1309,6 +1309,16 @@ describe('ai assistant commands', () => {
         wakeTime: '07:15',
         quality: 5,
         tags: ['late', 'deep'],
+        sleepLatencyMinutes: 18,
+        nightAwakenings: 2,
+        wakeEnergy: 4,
+        naps: [
+          {
+            startTime: '13:10',
+            endTime: '13:40',
+            note: '午休补觉',
+          },
+        ],
       },
       {
         defaultDate: '2026-04-17',
@@ -1321,9 +1331,158 @@ describe('ai assistant commands', () => {
         id: 'sleep-ai-2',
         quality: 5,
         tags: ['late', 'deep'],
+        sleepLatencyMinutes: 18,
+        nightAwakenings: 2,
+        wakeEnergy: 4,
+        naps: [
+          expect.objectContaining({
+            id: 'sleep-ai-2-nap-0',
+            startTime: '13:10',
+            endTime: '13:40',
+            duration: 30,
+            note: '午休补觉',
+            source: 'manual',
+          }),
+        ],
+        source: 'manual',
+        sourceUpdatedAt: '2026-04-17T12:00:00.000Z',
       }),
       '2026-04-17T12:00:00.000Z',
     );
+  });
+
+  it('preserves existing sleep tags and naps when the candidate does not provide them', async () => {
+    const saveSleepRecord = vi.fn(async (record) => ({
+      record,
+      records: [record],
+      created: false,
+    }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord,
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord: vi.fn(),
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake: vi.fn(),
+        setWaterGoal: vi.fn(),
+        softDeleteWaterIntake: vi.fn(),
+      },
+      readSnapshot: async () => ({
+        sleepRecords: [
+          {
+            id: 'sleep-existing-1',
+            date: '2026-04-18',
+            bedTime: '23:00',
+            wakeTime: '07:00',
+            duration: 480,
+            quality: 4,
+            tags: ['caffeine'],
+            naps: [
+              {
+                id: 'nap-1',
+                startTime: '13:00',
+                endTime: '13:30',
+                duration: 30,
+                note: 'existing nap',
+                source: 'manual',
+              },
+            ],
+            createdAt: '2026-04-18T00:00:00.000Z',
+            updatedAt: '2026-04-18T07:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      } as unknown as DBData),
+      createId: () => 'sleep-ai-3',
+    });
+
+    await commands.confirmSleepCandidate(
+      {
+        bedtime: '23:20',
+        wakeTime: '07:10',
+      },
+      {
+        defaultDate: '2026-04-18',
+        nowIso: '2026-04-18T12:00:00.000Z',
+      },
+    );
+
+    const savedRecord = saveSleepRecord.mock.calls[0]?.[0];
+    expect(savedRecord).toBeDefined();
+    expect(savedRecord).toEqual(expect.objectContaining({
+      tags: ['caffeine'],
+      naps: [
+        expect.objectContaining({
+          id: 'nap-1',
+          startTime: '13:00',
+          endTime: '13:30',
+          duration: 30,
+        }),
+      ],
+    }));
+  });
+
+  it('allows explicitly clearing existing sleep naps when the candidate provides an empty naps list', async () => {
+    const saveSleepRecord = vi.fn(async (record) => ({
+      record,
+      records: [record],
+      created: false,
+    }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord,
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord: vi.fn(),
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake: vi.fn(),
+        setWaterGoal: vi.fn(),
+        softDeleteWaterIntake: vi.fn(),
+      },
+      readSnapshot: async () => ({
+        sleepRecords: [
+          {
+            id: 'sleep-existing-2',
+            date: '2026-04-19',
+            bedTime: '23:10',
+            wakeTime: '07:00',
+            duration: 470,
+            quality: 4,
+            tags: [],
+            naps: [
+              {
+                id: 'nap-existing-2',
+                startTime: '12:40',
+                endTime: '13:10',
+                duration: 30,
+                source: 'manual',
+              },
+            ],
+            createdAt: '2026-04-19T00:00:00.000Z',
+            updatedAt: '2026-04-19T07:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      } as unknown as DBData),
+      createId: () => 'sleep-ai-4',
+    });
+
+    await commands.confirmSleepCandidate(
+      {
+        bedtime: '23:20',
+        wakeTime: '07:10',
+        naps: [],
+      },
+      {
+        defaultDate: '2026-04-19',
+        nowIso: '2026-04-19T12:00:00.000Z',
+      },
+    );
+
+    const savedRecord = saveSleepRecord.mock.calls[0]?.[0];
+    expect(savedRecord).toBeDefined();
+    expect(savedRecord).toEqual(expect.objectContaining({
+      naps: [],
+    }));
   });
 
   it('confirms a diet candidate with fallback meal defaults through wellness commands', async () => {

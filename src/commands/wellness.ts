@@ -126,6 +126,16 @@ const normalizeSleepRecord = (
   const normalized: SleepRecord = {
     ...(existing ?? {}),
     ...record,
+    quality: record.quality ?? existing?.quality ?? 3,
+    tags: record.tags ?? existing?.tags ?? [],
+    naps: record.naps ?? existing?.naps ?? [],
+    source: record.source ?? existing?.source ?? 'manual',
+    sourceUpdatedAt: record.sourceUpdatedAt ?? existing?.sourceUpdatedAt ?? nowIso,
+    sleepLatencyMinutes:
+      record.sleepLatencyMinutes ?? existing?.sleepLatencyMinutes,
+    nightAwakenings:
+      record.nightAwakenings ?? existing?.nightAwakenings,
+    wakeEnergy: record.wakeEnergy ?? existing?.wakeEnergy,
     createdAt: record.createdAt ?? existing?.createdAt ?? nowIso,
     updatedAt: nowIso,
   };

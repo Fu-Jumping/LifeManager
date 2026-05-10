@@ -46,6 +46,7 @@ vi.mock('./components/DietTimeline', () => ({
 
 describe('DietRecordPage legacy AI entry cleanup', () => {
   it('does not render page-level AI parse or recall entries', () => {
+    localStorage.setItem('health-record:last-section', 'diet');
     render(
       <AntdApp>
         <DietRecordPage />
@@ -58,5 +59,6 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
     expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
+    localStorage.removeItem('health-record:last-section');
   });
 });

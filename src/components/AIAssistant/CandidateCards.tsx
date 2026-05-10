@@ -37,7 +37,7 @@ import type { Habit, Task } from '../../types';
 import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
-import { QUALITY_OPTIONS, SLEEP_TAGS } from '../Sleep/constants';
+import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../Sleep/constants';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 import { formatAIAssistantTaskPlanDateLabel } from '../../shared/ai/taskDateResolution';
 import {
@@ -180,6 +180,11 @@ const DIET_TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
 }));
 
 const SLEEP_QUALITY_OPTIONS = QUALITY_OPTIONS.map((item) => ({
+  value: item.value,
+  label: `${item.emoji} ${item.label}`,
+}));
+
+const SLEEP_WAKE_ENERGY_OPTIONS = WAKE_ENERGY_OPTIONS.map((item) => ({
   value: item.value,
   label: `${item.emoji} ${item.label}`,
 }));
@@ -337,6 +342,24 @@ const hasPositiveFocusTimeRange = (candidate: AIAssistantFocusCandidate): boolea
   return startMinute !== endMinute;
 };
 
+const resolveTimeRangeDuration = (
+  startTime: string | undefined,
+  endTime: string | undefined,
+): number | undefined => {
+  const startMinute = parseMinuteOfDay(startTime);
+  const endMinute = parseMinuteOfDay(endTime);
+  if (startMinute === null || endMinute === null) {
+    return undefined;
+  }
+
+  const diff = endMinute - startMinute;
+  return diff >= 0 ? diff : diff + 24 * 60;
+};
+
+const normalizeSleepNapDuration = (value: number | undefined): number | undefined => (
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+);
+
 const hasFocusCandidateContent = (candidate: AIAssistantFocusCandidate): boolean => {
   const hasDuration = typeof candidate.duration === 'number' && candidate.duration > 0;
   const hasStartTime = hasExplicitTime(candidate.startTime);
@@ -457,6 +480,22 @@ const formatSleepQualityLabel = (value: AIAssistantSleepCandidate['quality']): s
 
   const matched = QUALITY_OPTIONS.find((item) => item.value === value);
   return matched ? `${matched.emoji} ${matched.label}` : String(value);
+};
+
+const formatSleepNapLabel = (
+  nap: NonNullable<AIAssistantSleepCandidate['naps']>[number],
+): string | null => {
+  if (!nap.startTime || !nap.endTime) {
+    return null;
+  }
+
+  const duration = normalizeSleepNapDuration(nap.duration)
+    ?? resolveTimeRangeDuration(nap.startTime, nap.endTime);
+  if (!duration) {
+    return null;
+  }
+
+  return `午睡 ${nap.startTime}-${nap.endTime} (${duration} 分钟)`;
 };
 
 const formatDietFeelingLabel = (value: AIAssistantDietCandidate['feeling']): string | null =>
@@ -645,6 +684,21 @@ const ENTRY_SECTION_ORDER: Record<AIAssistantEntrySource, CandidateSectionKey[]>
     'water',
     'unclassified',
   ],
+  'health-record': [
+    'sleep',
+    'diet',
+    'water',
+    'focus',
+    'habitRecord',
+    'habit',
+    'memoryDrafts',
+    'tasks',
+    'taskUpdates',
+    'projectProgress',
+    'dailySummary',
+    'weeklyReview',
+    'unclassified',
+  ],
   'diet-record': [
     'diet',
     'water',
@@ -784,7 +838,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const isEditing = (key: string): boolean => Boolean(editingKeys[key]);
 
   const { parsed, warnings } = result;
-  const isDietRecordSource = entrySource === 'diet-record';
+  const isDietRecordSource = entrySource === 'diet-record' || entrySource === 'health-record';
   const clarificationQuestions = parsed.clarificationQuestions ?? [];
   const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
   const isFollowUpSubmitDisabled = followUpSubmitDisabled ?? !followUpValue.trim();
@@ -818,6 +872,34 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     || parsed.dietCandidates.length
     || parsed.waterCandidate,
   );
+  const patchSleepNaps = (
+    updater: (
+      current: NonNullable<AIAssistantSleepCandidate['naps']>,
+    ) => NonNullable<AIAssistantSleepCandidate['naps']>,
+  ) => {
+    if (!onSleepChange) {
+      return;
+    }
+
+    const currentNaps = parsed.sleepCandidate?.naps ?? [];
+    onSleepChange({
+      naps: updater(currentNaps),
+    });
+  };
+  const onSleepNapChange = (
+    index: number,
+    patch: Partial<NonNullable<AIAssistantSleepCandidate['naps']>[number]>,
+  ) => {
+    patchSleepNaps((currentNaps) => currentNaps.map((item, itemIndex) => (
+      itemIndex === index ? { ...item, ...patch } : item
+    )));
+  };
+  const onAddSleepNap = () => {
+    patchSleepNaps((currentNaps) => [...currentNaps, {}]);
+  };
+  const onRemoveSleepNap = (index: number) => {
+    patchSleepNaps((currentNaps) => currentNaps.filter((_, itemIndex) => itemIndex !== index));
+  };
   const orderedSections = [...ENTRY_SECTION_ORDER[entrySource]].sort(
     (left, right) => getSectionOrder(entrySource, left) - getSectionOrder(entrySource, right),
   );
@@ -2432,6 +2514,54 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   max={5}
                   style={{ width: 180 }}
                 />
+                <Space wrap>
+                  <InputNumber
+                    data-testid="ai-sleep-latency-edit"
+                    value={parsed.sleepCandidate.sleepLatencyMinutes}
+                    onChange={(value) => onSleepChange?.(
+                      {
+                        sleepLatencyMinutes: typeof value === 'number' && value >= 0
+                          ? Math.floor(value)
+                          : undefined,
+                      },
+                    )}
+                    placeholder="入睡耗时(分钟)"
+                    disabled={busy}
+                    min={0}
+                    style={{ width: 180 }}
+                  />
+                  <InputNumber
+                    data-testid="ai-sleep-awakenings-edit"
+                    value={parsed.sleepCandidate.nightAwakenings}
+                    onChange={(value) => onSleepChange?.(
+                      {
+                        nightAwakenings: typeof value === 'number' && value >= 0
+                          ? Math.floor(value)
+                          : undefined,
+                      },
+                    )}
+                    placeholder="夜醒次数"
+                    disabled={busy}
+                    min={0}
+                    style={{ width: 160 }}
+                  />
+                  <Select
+                    data-testid="ai-sleep-wake-energy-edit"
+                    value={parsed.sleepCandidate.wakeEnergy}
+                    onChange={(value) => onSleepChange?.(
+                      {
+                        wakeEnergy: typeof value === 'number' && value >= 1 && value <= 5
+                          ? value as NonNullable<AIAssistantSleepCandidate['wakeEnergy']>
+                          : undefined,
+                      },
+                    )}
+                    options={SLEEP_WAKE_ENERGY_OPTIONS}
+                    placeholder="起床精力"
+                    disabled={busy}
+                    allowClear
+                    style={{ width: 200 }}
+                  />
+                </Space>
                 <Input
                   data-testid="ai-sleep-tags-edit"
                   value={(parsed.sleepCandidate.tags ?? []).join(', ')}
@@ -2441,6 +2571,84 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   placeholder="影响标签，用逗号分隔"
                   disabled={busy}
                 />
+                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                  <Text strong>午睡（可选）</Text>
+                  {(parsed.sleepCandidate.naps ?? []).map((nap, index) => (
+                    <Space
+                      key={`sleep-nap:${index}`}
+                      wrap
+                      style={{ width: '100%' }}
+                    >
+                      <Input
+                        data-testid={`ai-sleep-nap-start-${index}`}
+                        value={nap.startTime ?? ''}
+                        onChange={(event) => onSleepNapChange(
+                          index,
+                          {
+                            startTime: event.target.value.trim() ? event.target.value : undefined,
+                          },
+                        )}
+                        placeholder="开始 HH:mm"
+                        disabled={busy}
+                        style={{ width: 140 }}
+                      />
+                      <Input
+                        data-testid={`ai-sleep-nap-end-${index}`}
+                        value={nap.endTime ?? ''}
+                        onChange={(event) => onSleepNapChange(
+                          index,
+                          {
+                            endTime: event.target.value.trim() ? event.target.value : undefined,
+                          },
+                        )}
+                        placeholder="结束 HH:mm"
+                        disabled={busy}
+                        style={{ width: 140 }}
+                      />
+                      <InputNumber
+                        data-testid={`ai-sleep-nap-duration-${index}`}
+                        value={nap.duration}
+                        onChange={(value) => onSleepNapChange(
+                          index,
+                          {
+                            duration: typeof value === 'number' && Number.isInteger(value) && value > 0
+                              ? value
+                              : undefined,
+                          },
+                        )}
+                        placeholder="时长(分钟)"
+                        disabled={busy}
+                        min={1}
+                        style={{ width: 140 }}
+                      />
+                      <Input
+                        data-testid={`ai-sleep-nap-note-${index}`}
+                        value={nap.note ?? ''}
+                        onChange={(event) => onSleepNapChange(
+                          index,
+                          {
+                            note: event.target.value.trim() ? event.target.value : undefined,
+                          },
+                        )}
+                        placeholder="午睡备注"
+                        disabled={busy}
+                        style={{ width: 220 }}
+                      />
+                      <Button
+                        data-testid={`ai-sleep-remove-nap-${index}`}
+                        onClick={() => onRemoveSleepNap(index)}
+                        disabled={busy}
+                      >
+                        删除午睡
+                      </Button>
+                    </Space>
+                  ))}
+                  <div>
+                    <Button data-testid="ai-sleep-add-nap" onClick={onAddSleepNap} disabled={busy}>
+                      新增一段午睡
+                    </Button>
+                  </div>
+                </Space>
               </Space>
             ) : (
               <>
@@ -2449,12 +2657,29 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   {parsed.sleepCandidate.bedtime ? <Tag>入睡 {parsed.sleepCandidate.bedtime}</Tag> : null}
                   {parsed.sleepCandidate.wakeTime ? <Tag>起床 {parsed.sleepCandidate.wakeTime}</Tag> : null}
                   {parsed.sleepCandidate.quality ? <Tag>{formatSleepQualityLabel(parsed.sleepCandidate.quality)}</Tag> : null}
+                  {parsed.sleepCandidate.sleepLatencyMinutes !== undefined
+                    ? <Tag>{`入睡耗时 ${parsed.sleepCandidate.sleepLatencyMinutes} 分钟`}</Tag>
+                    : null}
+                  {parsed.sleepCandidate.nightAwakenings !== undefined
+                    ? <Tag>{`夜醒 ${parsed.sleepCandidate.nightAwakenings} 次`}</Tag>
+                    : null}
+                  {parsed.sleepCandidate.wakeEnergy
+                    ? <Tag>{`起床精力 ${parsed.sleepCandidate.wakeEnergy}/5`}</Tag>
+                    : null}
                 </Space>
                 {parsed.sleepCandidate.tags && parsed.sleepCandidate.tags.length > 0 ? (
                   <Space wrap>
                     {parsed.sleepCandidate.tags.map((tag) => (
                       <Tag key={tag}>{SLEEP_TAGS.find((item) => item.value === tag)?.label ?? tag}</Tag>
                     ))}
+                  </Space>
+                ) : null}
+                {parsed.sleepCandidate.naps && parsed.sleepCandidate.naps.length > 0 ? (
+                  <Space wrap>
+                    {parsed.sleepCandidate.naps.map((nap, index) => {
+                      const label = formatSleepNapLabel(nap);
+                      return label ? <Tag key={`sleep-nap-label:${index}`}>{label}</Tag> : null;
+                    })}
                   </Space>
                 ) : null}
                 {parsed.sleepCandidate.note ? (

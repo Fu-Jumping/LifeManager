@@ -92,7 +92,7 @@ npm run test
 - `CalendarPage`
 - `NotesPage`
 - `JournalLibrary`（通过 Notes 页面 journal 模式进入）
-- `DietRecordPage`
+- `HealthRecordPage`（`DietRecordPage` 兼容导出到健康记录入口）
 - `TaskManager`
 - `HabitTracker`
 - `CountdownTimer`

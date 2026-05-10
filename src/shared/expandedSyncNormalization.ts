@@ -6,7 +6,9 @@ import type {
   DietFavorite,
   DietRecord,
   Semester,
+  SleepNapSession,
   SleepRecord,
+  SleepRecordSource,
   WeeklyReview,
 } from '../types';
 
@@ -30,6 +32,57 @@ export type ExpandedSyncCollectionKey =
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
+
+const isSleepRecordSource = (value: unknown): value is SleepRecordSource =>
+  value === 'manual'
+  || value === 'import-huawei'
+  || value === 'import-xiaomi'
+  || value === 'import-mapped'
+  || value === 'sync';
+
+const normalizeOptionalNonNegativeInteger = (
+  value: unknown,
+): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+    return undefined;
+  }
+
+  return value;
+};
+
+const normalizeOptionalWakeEnergy = (
+  value: unknown,
+): 1 | 2 | 3 | 4 | 5 | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return undefined;
+  }
+
+  if (value < 1 || value > 5) {
+    return undefined;
+  }
+
+  return value as 1 | 2 | 3 | 4 | 5;
+};
+
+const normalizeSleepNapSession = (
+  nap: Partial<SleepNapSession>,
+  index: number,
+): SleepNapSession => {
+  const startTime = isNonEmptyString(nap.startTime) ? nap.startTime : '00:00';
+  const endTime = isNonEmptyString(nap.endTime) ? nap.endTime : '00:00';
+
+  return {
+    id: isNonEmptyString(nap.id) ? nap.id : `nap-${index}`,
+    startTime,
+    endTime,
+    duration:
+      typeof nap.duration === 'number' && Number.isFinite(nap.duration)
+        ? nap.duration
+        : 0,
+    note: isNonEmptyString(nap.note) ? nap.note : undefined,
+    source: isSleepRecordSource(nap.source) ? nap.source : 'manual',
+  };
+};
 
 const toDayStartIso = (date: string | undefined): string =>
   isNonEmptyString(date) && DATE_PATTERN.test(date.trim())
@@ -124,6 +177,8 @@ const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
 
 const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
   const createdAt = record.createdAt ?? toDayStartIso(record.date);
+  const updatedAt = record.updatedAt ?? createdAt;
+  const source = isSleepRecordSource(record.source) ? record.source : 'manual';
   return {
     id: record.id ?? '',
     date: record.date ?? '1970-01-01',
@@ -136,8 +191,19 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
     quality: record.quality ?? 3,
     tags: Array.isArray(record.tags) ? record.tags : [],
     memo: record.memo,
+    sleepLatencyMinutes: normalizeOptionalNonNegativeInteger(record.sleepLatencyMinutes),
+    nightAwakenings: normalizeOptionalNonNegativeInteger(record.nightAwakenings),
+    wakeEnergy: normalizeOptionalWakeEnergy(record.wakeEnergy),
+    naps: Array.isArray(record.naps)
+      ? record.naps.map((nap, index) => normalizeSleepNapSession(nap, index))
+      : [],
+    source,
+    sourceUpdatedAt:
+      isNonEmptyString(record.sourceUpdatedAt)
+        ? record.sourceUpdatedAt
+        : updatedAt,
     createdAt,
-    updatedAt: record.updatedAt ?? createdAt,
+    updatedAt,
     deletedAt: record.deletedAt ?? null,
   };
 };

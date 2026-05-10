@@ -29,6 +29,7 @@ import type { SleepRecord } from "../../../../types";
 import { SLEEP_FACTORS, QUALITY_OPTIONS } from "./constants";
 import { MoonOutlined, StarOutlined } from "@ant-design/icons";
 import { isActiveSyncEntity } from "../../../../utils/syncFilters";
+import { calculateSleepTrendMetricsFromRecords } from "../../../../services/wellnessTrends";
 
 const { Title, Text } = Typography;
 
@@ -50,23 +51,10 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [records, dateRange]);
 
-  const stats = useMemo(() => {
-    if (filteredRecords.length === 0)
-      return { avgDuration: 0, avgQuality: 0, totalDays: 0 };
-    const totalDuration = filteredRecords.reduce(
-      (acc, cur) => acc + cur.duration,
-      0,
-    );
-    const totalQuality = filteredRecords.reduce(
-      (acc, cur) => acc + cur.quality,
-      0,
-    );
-    return {
-      avgDuration: Math.round(totalDuration / filteredRecords.length),
-      avgQuality: totalQuality / filteredRecords.length,
-      totalDays: filteredRecords.length,
-    };
-  }, [filteredRecords]);
+  const sharedMetrics = useMemo(
+    () => calculateSleepTrendMetricsFromRecords(filteredRecords),
+    [filteredRecords],
+  );
 
   // 1. Trends Data
   const trendsData = useMemo(() => {
@@ -80,8 +68,8 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
 
   // 2. Impact Data
   const impactData = useMemo(() => {
-    if (filteredRecords.length < 5) return []; // Need enough data
-    const overallAvgQuality = stats.avgQuality;
+    if (filteredRecords.length < 5 || sharedMetrics.averageQuality === null) return []; // Need enough data
+    const overallAvgQuality = sharedMetrics.averageQuality;
 
     const factorStats: Record<string, { totalQuality: number; count: number }> =
       {};
@@ -108,7 +96,7 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
     })
       .filter(Boolean)
       .sort((a, b) => (a?.diff || 0) - (b?.diff || 0));
-  }, [filteredRecords, stats.avgQuality]);
+  }, [filteredRecords, sharedMetrics.averageQuality]);
 
   // 3. Scatter Data (Bedtime vs Quality)
   const scatterData = useMemo(() => {
@@ -156,7 +144,7 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
                   平均睡眠时长
                 </span>
               }
-              value={formatDurationText(stats.avgDuration)}
+              value={formatDurationText(Math.round(sharedMetrics.averageDurationMinutes ?? 0))}
               prefix={
                 <MoonOutlined style={{ marginRight: 8, color: "#3B82F6" }} />
               }
@@ -172,7 +160,7 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
                   平均睡眠质量
                 </span>
               }
-              value={stats.avgQuality.toFixed(1)}
+              value={(sharedMetrics.averageQuality ?? 0).toFixed(1)}
               suffix="/ 5.0"
               prefix={
                 <StarOutlined style={{ marginRight: 8, color: "#F59E0B" }} />
@@ -189,7 +177,7 @@ const SleepStatistics: React.FC<SleepStatisticsProps> = ({
                   记录天数
                 </span>
               }
-              value={stats.totalDays}
+              value={sharedMetrics.recordCount}
               suffix="天"
               styles={{
                 content: { color: "var(--color-text-main)", fontWeight: 700 },

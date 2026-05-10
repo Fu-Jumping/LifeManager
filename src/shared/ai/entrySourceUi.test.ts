@@ -45,30 +45,38 @@ describe('AIAssistant entry source metadata', () => {
     }));
   });
 
-  it('supports the diet-record source and lets callers override the initial intent', () => {
-    const sourceUi = getAIAssistantEntrySourceUi('diet-record');
+  it('supports the health-record source and lets callers override the initial intent', () => {
+    const sourceUi = getAIAssistantEntrySourceUi('health-record');
 
-    expect(sourceUi.currentPage).toBe('diet-record');
+    expect(sourceUi.currentPage).toBe('health-record');
     expect(sourceUi.entryButtonLabel.length).toBeGreaterThan(0);
 
-    expect(buildAIAssistantLaunchRequest('diet-record', {
+    expect(buildAIAssistantLaunchRequest('health-record', {
       suggestedInput: 'recall prompt',
       contextSummary: 'health recall',
       initialIntent: 'recall',
       activeDate: '2026-04-19',
       sourceState: {
         selectedDate: '2026-04-19',
+        activeSection: 'sleep',
       },
     })).toEqual(expect.objectContaining({
-      source: 'diet-record',
-      currentPage: 'diet-record',
+      source: 'health-record',
+      currentPage: 'health-record',
       initialIntent: 'recall',
       suggestedInput: 'recall prompt',
       contextSummary: 'health recall',
       activeDate: '2026-04-19',
       sourceState: {
         selectedDate: '2026-04-19',
+        activeSection: 'sleep',
       },
     }));
+  });
+
+  it('keeps diet-record source metadata as a temporary compatibility entry', () => {
+    const sourceUi = getAIAssistantEntrySourceUi('diet-record');
+    expect(sourceUi.currentPage).toBe('diet-record');
+    expect(sourceUi.entryButtonLabel).toContain('兼容');
   });
 });

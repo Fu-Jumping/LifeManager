@@ -38,6 +38,7 @@ vi.mock('../../services/db', () => ({
 describe('SleepRecordModal command wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useRealTimers();
     getDBMock.mockResolvedValue({
       sleepRecords: [],
     });
@@ -55,7 +56,23 @@ describe('SleepRecordModal command wiring', () => {
     );
 
     await screen.findByText('8h 0m');
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存|OK/i }));
+    expect(document.querySelector('.ant-modal-centered')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-record-modal-scroll')).toHaveClass('transient-scrollbars');
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(saveButton);
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/梦醒次数多/), {
+      target: { value: '夜里醒过一次' },
+    });
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    });
+    fireEvent.click(saveButton);
 
     await waitFor(() => {
       expect(saveSleepRecordMock).toHaveBeenCalledWith(
@@ -64,7 +81,9 @@ describe('SleepRecordModal command wiring', () => {
           bedTime: '23:00',
           wakeTime: '07:00',
           duration: 480,
+          memo: '夜里醒过一次',
         }),
+        expect.any(String),
       );
     });
 
@@ -100,8 +119,19 @@ describe('SleepRecordModal command wiring', () => {
     );
 
     expect(await screen.findByText('8h 0m')).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    expect(saveButton).toBeDisabled();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    fireEvent.change(screen.getByPlaceholderText(/梦醒次数多/), {
+      target: { value: '恢复默认记录' },
+    });
 
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存|OK/i }));
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    });
+    fireEvent.click(saveButton);
 
     await waitFor(() => {
       expect(saveSleepRecordMock).toHaveBeenCalledWith(
@@ -110,6 +140,7 @@ describe('SleepRecordModal command wiring', () => {
           wakeTime: '07:00',
           duration: 480,
         }),
+        expect.any(String),
       );
     });
   });

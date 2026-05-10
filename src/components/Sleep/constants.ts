@@ -31,3 +31,11 @@ export const QUALITY_OPTIONS = [
   { value: 4, label: '不错', emoji: '😊', desc: '精神饱满' },
   { value: 5, label: '完美', emoji: '🤩', desc: '充满活力' },
 ];
+
+export const WAKE_ENERGY_OPTIONS = [
+  { value: 1, label: '昏沉', emoji: '🥱' },
+  { value: 2, label: '偏低', emoji: '😪' },
+  { value: 3, label: '一般', emoji: '🙂' },
+  { value: 4, label: '不错', emoji: '😊' },
+  { value: 5, label: '充沛', emoji: '🤩' },
+];

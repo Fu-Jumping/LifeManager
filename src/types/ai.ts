@@ -70,6 +70,13 @@ export interface AIAssistantWeeklyReviewDraft {
   nextWeekPlanAppend?: string;
 }
 
+export interface AIAssistantSleepNapCandidate {
+  startTime?: string;
+  endTime?: string;
+  duration?: number;
+  note?: string;
+}
+
 export interface AIAssistantSleepCandidate {
   date?: string;
   bedtime?: string;
@@ -77,6 +84,10 @@ export interface AIAssistantSleepCandidate {
   note?: string;
   quality?: SleepQuality;
   tags?: string[];
+  sleepLatencyMinutes?: number;
+  nightAwakenings?: number;
+  wakeEnergy?: 1 | 2 | 3 | 4 | 5;
+  naps?: AIAssistantSleepNapCandidate[];
 }
 
 export interface AIAssistantFocusCandidate {
@@ -290,6 +301,7 @@ export type AIAssistantEntrySource =
   | 'task-manager'
   | 'calendar'
   | 'weekly-review'
+  | 'health-record'
   | 'diet-record';
 
 export type AIAssistantTaskManagerView =
@@ -321,12 +333,18 @@ export interface AIAssistantDietRecordSourceState {
   selectedDate: string;
 }
 
+export interface AIAssistantHealthRecordSourceState {
+  selectedDate: string;
+  activeSection: 'sleep' | 'diet';
+}
+
 export interface AIAssistantSourceStateMap {
   'ai-assistant': undefined;
   'daily-summary': AIAssistantDailySummarySourceState;
   'task-manager': AIAssistantTaskManagerSourceState;
   calendar: AIAssistantCalendarSourceState;
   'weekly-review': AIAssistantWeeklyReviewSourceState;
+  'health-record': AIAssistantHealthRecordSourceState;
   'diet-record': AIAssistantDietRecordSourceState;
 }
 

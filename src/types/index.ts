@@ -254,6 +254,22 @@ export interface WeeklyReview {
 
 export type SleepQuality = 1 | 2 | 3 | 4 | 5;
 
+export type SleepRecordSource =
+  | 'manual'
+  | 'import-huawei'
+  | 'import-xiaomi'
+  | 'import-mapped'
+  | 'sync';
+
+export interface SleepNapSession {
+  id: string;
+  startTime: string;
+  endTime: string;
+  duration: number;
+  note?: string;
+  source?: SleepRecordSource;
+}
+
 export interface SleepRecord {
   id: string;
   date: string;
@@ -263,6 +279,12 @@ export interface SleepRecord {
   quality: SleepQuality;
   tags: string[];
   memo?: string;
+  sleepLatencyMinutes?: number;
+  nightAwakenings?: number;
+  wakeEnergy?: 1 | 2 | 3 | 4 | 5;
+  naps?: SleepNapSession[];
+  source?: SleepRecordSource;
+  sourceUpdatedAt?: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
@@ -565,4 +587,31 @@ export interface NormalizedSettings {
   userSettings: UserSettings;
   deviceSettings: DeviceSettings;
   userSettingsEnvelope: UserSettingsEnvelope;
+}
+
+export type SleepImportVendor = 'huawei' | 'xiaomi' | 'mapped';
+
+export interface SleepImportRowDraft {
+  date: string;
+  bedTime: string;
+  wakeTime: string;
+  quality?: SleepQuality;
+  memo?: string;
+  sleepLatencyMinutes?: number;
+  nightAwakenings?: number;
+  wakeEnergy?: 1 | 2 | 3 | 4 | 5;
+  source?: SleepRecordSource;
+}
+
+export interface SleepImportConflict {
+  date: string;
+  existingRecordId: string;
+  reason: string;
+}
+
+export interface SleepImportBatchResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  conflicts: SleepImportConflict[];
 }

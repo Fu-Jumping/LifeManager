@@ -22,6 +22,7 @@ import type {
   FocusLog,
   MealType,
   ProgressRecord,
+  SleepNapSession,
   SleepQuality,
   Task,
   TaskScene,
@@ -461,6 +462,14 @@ const normalizeCandidateTags = (tags: string[] | undefined): string[] =>
     .map((tag) => tag.trim())
     .filter((tag) => tag.length > 0);
 
+const normalizeOptionalCandidateTags = (tags: string[] | undefined): string[] | undefined => {
+  if (tags === undefined) {
+    return undefined;
+  }
+
+  return normalizeCandidateTags(tags);
+};
+
 const normalizeCandidateFoodSources = (
   tags: FoodSource[] | undefined,
 ): FoodSource[] => normalizeCandidateTags(tags) as FoodSource[];
@@ -469,6 +478,52 @@ const normalizeCandidateSleepQuality = (
   quality: SleepQuality | undefined,
   fallback: SleepQuality,
 ): SleepQuality => quality ?? fallback;
+
+const normalizeCandidateSleepWakeEnergy = (
+  wakeEnergy: AIAssistantSleepCandidate['wakeEnergy'],
+): AIAssistantSleepCandidate['wakeEnergy'] => (
+  wakeEnergy && wakeEnergy >= 1 && wakeEnergy <= 5 ? wakeEnergy : undefined
+);
+
+const normalizeCandidateNonNegativeInteger = (
+  value: number | undefined,
+): number | undefined => (
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined
+);
+
+const normalizeCandidateSleepNaps = (
+  naps: AIAssistantSleepCandidate['naps'],
+  createId: () => string,
+): SleepNapSession[] | undefined => {
+  if (naps === undefined) {
+    return undefined;
+  }
+
+  return naps.flatMap((nap, index) => {
+    if (!hasExplicitTime(nap.startTime) || !hasExplicitTime(nap.endTime)) {
+      return [];
+    }
+
+    const startTime = normalizeTime(nap.startTime, '00:00');
+    const endTime = normalizeTime(nap.endTime, '00:00');
+    const duration = normalizeCandidateNonNegativeInteger(nap.duration)
+      ?? resolveDurationMinutes(startTime, endTime);
+    if (!Number.isFinite(duration) || duration <= 0) {
+      return [];
+    }
+
+    return [{
+      id: `${createId()}-nap-${index}`,
+      startTime,
+      endTime,
+      duration,
+      note: nap.note?.trim() || undefined,
+      source: 'manual',
+    }];
+  });
+};
 
 const normalizeCandidateDietFeeling = (
   feeling: DietFeeling | undefined,
@@ -760,6 +815,14 @@ export const createAIAssistantCommands = (
       const date = candidate.date ?? options.defaultDate;
       const bedTime = normalizeTime(candidate.bedtime, '23:00');
       const wakeTime = normalizeTime(candidate.wakeTime, '07:00');
+      const snapshot = await readSnapshot();
+      const existingRecord = snapshot.sleepRecords.find((record) => (
+        record.date === date && !record.deletedAt
+      ));
+      const normalizedTags = normalizeOptionalCandidateTags(candidate.tags);
+      const nextTags = normalizedTags ?? existingRecord?.tags ?? [];
+      const normalizedNaps = normalizeCandidateSleepNaps(candidate.naps, createId);
+      const nextNaps = normalizedNaps ?? existingRecord?.naps;
 
       return wellnessCommands.saveSleepRecord(
         {
@@ -769,8 +832,14 @@ export const createAIAssistantCommands = (
           wakeTime,
           duration: resolveDurationMinutes(bedTime, wakeTime),
           quality: normalizeCandidateSleepQuality(candidate.quality, options.defaultQuality ?? 3),
-          tags: normalizeCandidateTags(candidate.tags),
+          tags: nextTags,
           memo: candidate.note?.trim() || undefined,
+          sleepLatencyMinutes: normalizeCandidateNonNegativeInteger(candidate.sleepLatencyMinutes),
+          nightAwakenings: normalizeCandidateNonNegativeInteger(candidate.nightAwakenings),
+          wakeEnergy: normalizeCandidateSleepWakeEnergy(candidate.wakeEnergy),
+          ...(nextNaps !== undefined ? { naps: nextNaps } : {}),
+          source: 'manual',
+          sourceUpdatedAt: nowIso,
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,

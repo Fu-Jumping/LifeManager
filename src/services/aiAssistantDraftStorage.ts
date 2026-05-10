@@ -438,6 +438,8 @@ export const getLocalAIAssistantDraftScopeKey = (
       return `source:calendar|viewedDate:${entryContext.sourceState?.viewedDate ?? fallbackActiveDate}`;
     case 'weekly-review':
       return `source:weekly-review|weekStartDate:${entryContext.sourceState?.weekStartDate ?? fallbackActiveDate}`;
+    case 'health-record':
+      return `source:health-record|activeSection:${entryContext.sourceState?.activeSection ?? 'sleep'}|selectedDate:${entryContext.sourceState?.selectedDate ?? fallbackActiveDate}`;
     case 'diet-record':
       return `source:diet-record|selectedDate:${entryContext.sourceState?.selectedDate ?? fallbackActiveDate}`;
     default:

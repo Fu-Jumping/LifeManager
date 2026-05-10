@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AIAssistantParseResult } from '../../types/ai';
 import CandidateCards from './CandidateCards';
 
@@ -52,6 +52,14 @@ const createDietRecordResult = (): AIAssistantParseResult => ({
       date: '2026-04-19',
       bedtime: '01:30',
       wakeTime: '07:20',
+      naps: [
+        {
+          startTime: '13:10',
+          endTime: '13:40',
+          duration: 30,
+          note: '午睡恢复',
+        },
+      ],
     },
     dietCandidates: [
       {
@@ -143,10 +151,52 @@ describe('CandidateCards section ordering', () => {
     ).toBeTruthy();
   });
 
+  it('keeps sleep -> diet -> water ordering for health-record entry', () => {
+    render(<CandidateCards result={createDietRecordResult()} entrySource="health-record" />);
+
+    const sleepTitle = screen.getByText('睡眠补记候选');
+    const dietTitle = screen.getByText('饮食补记候选');
+    const waterTitle = screen.getByText('饮水补记候选');
+
+    expect(
+      sleepTitle.compareDocumentPosition(dietTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      dietTitle.compareDocumentPosition(waterTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it('renders localized meal labels for diet candidates', () => {
     render(<CandidateCards result={createDietRecordResult()} entrySource="diet-record" />);
 
     expect(screen.getByText('午餐')).toBeInTheDocument();
+  });
+
+  it('renders sleep nap summary labels and allows appending nap rows in sleep edit mode', () => {
+    const onSleepChange = vi.fn();
+    render(
+      <CandidateCards
+        result={createDietRecordResult()}
+        onConfirmSleep={() => {}}
+        onSleepChange={onSleepChange}
+      />,
+    );
+
+    expect(screen.getByText('午睡 13:10-13:40 (30 分钟)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-sleep-toggle-edit'));
+    fireEvent.click(screen.getByTestId('ai-sleep-add-nap'));
+
+    expect(onSleepChange).toHaveBeenCalledWith(expect.objectContaining({
+      naps: [
+        expect.objectContaining({
+          startTime: '13:10',
+          endTime: '13:40',
+          duration: 30,
+        }),
+        {},
+      ],
+    }));
   });
 
   it('only exposes the six official diet feeling options when editing diet candidates', async () => {
