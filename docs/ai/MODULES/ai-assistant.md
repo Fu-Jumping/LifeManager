@@ -58,12 +58,14 @@ AI 助手当前分三层：
 4. 规范化 payload
 5. 应用确定性日期解析
 6. 显式分段补全（学习情况/今日生活/今日计划/明日计划）
-7. 产出 `AIAssistantParseResult`
+7. 将 `dailySummaryDraft.appendText` 规范为 markdown（优先 `## 学习情况 / ## 今日生活`，否则 `## 今日记录`）
+8. 产出 `AIAssistantParseResult`
 
 关键词：
 
 - `parseAIInput`
 - `backfillExplicitSectionPayload`
+- `formatDailySummaryAppendTextAsMarkdown`
 - `applyDeterministicTaskDateResolution`
 - `normalizeThrownError`
 
@@ -90,6 +92,13 @@ AI 助手当前分三层：
 
 - 候选编辑后确认：按类型分发到各命令边界
 - 自动动作支持 undo：`undoAIAssistantAutoAction`
+
+健康记录来源补充约束（`health-record`）：
+
+- 全局 AI 入口进入健康记录场景时，`activeDate` 必须对齐健康页当前 `selectedDate`。
+- `sourceState` 必须同时携带 `selectedDate` 与 `activeSection`，用于返回后恢复和草稿分域。
+- 睡眠候选字段需覆盖重构后的增强模型：`sleepLatencyMinutes / nightAwakenings / wakeEnergy / naps`（午睡含 `startTime/endTime/duration/note`）。
+- 睡眠候选确认时，如果候选未显式提供 `tags / naps`，不得用空数组覆盖本地既有记录。
 
 ### 3.5 饮食候选对齐基线
 

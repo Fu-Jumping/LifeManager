@@ -33,6 +33,8 @@ export const buildAIAssistantSystemPrompt = (): string => {
     'habitRecordCandidates 只放已有习惯的打卡候选；如果没有合适的现有习惯，不要伪装成 task，优先产出 habitCandidates。',
     'habitCandidates 只放新习惯候选；当输入已经包含一次明确完成记录时，可以附带 initialRecord。',
     'dailySummaryDraft 只产出追加文本。',
+    'dailySummaryDraft.appendText 优先使用 Markdown：标题使用二级标题，正文使用列表。',
+    '若可识别学习情况/今日生活，优先拆成“## 学习情况”“## 今日生活”；否则使用“## 今日记录”。',
     'weeklyReviewDraft 只产出草稿追加内容。',
     'sleepCandidate、dietCandidates、waterCandidate 只有在字段足够明确时才填写，否则留空。',
     '一段输入可以同时产出 tasks、dailySummaryDraft、focusCandidates、habitRecordCandidates、habitCandidates。',
@@ -43,7 +45,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
   lines.push(
     'Supported structured fields for the current daily-summary AI chain:',
     '- dailySummaryDraft.appendText and dailySummaryDraft.showInLibrary when the user explicitly mentions journal-library visibility.',
-    '- sleepCandidate may include quality (1-5) and tags.',
+    '- sleepCandidate may include quality (1-5), tags, sleepLatencyMinutes, nightAwakenings, wakeEnergy, and naps (startTime/endTime/duration/note).',
     '- dietCandidates should align with the new diet module: name is the primary text field, and candidates may include tags, feeling, cost, and icons.',
     '- Use only the six current diet feeling values for dietCandidates.feeling: hungry, perfect, full, stuffed, greasy, light.',
     '- tasks and taskUpdates may include startTime, endTime, and color when the input gives explicit values.',
@@ -57,7 +59,12 @@ export const buildAIAssistantUserPrompt = (
   input: string,
   context: AIAssistantParseContext,
 ): string => {
-  const isDietRecordSource = context.currentPage === 'diet-record' || context.sourceLabel === '饮食记录';
+  const isDietRecordSource = (
+    context.currentPage === 'diet-record'
+    || context.currentPage === 'health-record'
+    || context.sourceLabel === '饮食记录'
+    || context.sourceLabel === '健康记录'
+  );
   const contextLines = [
     formatContextLine('当前日期', context.currentDate),
     formatContextLine('时区', context.timezone),
@@ -103,7 +110,8 @@ export const buildAIAssistantUserPrompt = (
     '- 睡眠、饮食、专注、习惯、今日任务、明日任务可以并行拆成独立候选，不要全部压进 dailySummaryDraft。',
     '- 如果输入是在补项目进度、直接改当前值、暂停项目、完成项目、或重开项目，可以填写 projectProgressCandidates。',
     '- 如果用户明确写了是否展示到日记库，可以填写 dailySummaryDraft.showInLibrary。',
-    '- 如果用户明确给出睡眠质量、睡眠标签、饮食标签、饮食感受、花费、餐盘图标、任务开始时间、结束时间、颜色，就保留到对应字段。',
+    '- dailySummaryDraft.appendText 优先整理为 markdown（`## 标题 + 列表`）；能识别学习情况/今日生活时优先拆分这两个小节。',
+    '- 如果用户明确给出睡眠质量、入睡耗时、夜醒次数、起床精力、午睡时间段、睡眠标签、饮食标签、饮食感受、花费、餐盘图标、任务开始时间、结束时间、颜色，就保留到对应字段。',
   ];
 
   return [

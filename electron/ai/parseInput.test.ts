@@ -85,9 +85,83 @@ describe('parseAIInput', () => {
           },
         ],
         dailySummaryDraft: {
-          appendText: '今天把统计页导出问题处理掉了。',
+          appendText: '## 今日记录\n- 今天把统计页导出问题处理掉了。',
         },
       },
+    });
+  });
+
+  it('keeps markdown daily summary drafts without rebuilding their structure', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: {
+              appendText: '## 今日记录\n- 完成统计导出  \n\n- 更新回归测试',
+            },
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [],
+            dietCandidates: [],
+            habitRecordCandidates: [],
+            habitCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: '## 今日记录\n- 完成统计导出\n\n- 更新回归测试',
+    });
+  });
+
+  it('keeps dailySummaryDraft.showInLibrary while formatting plain text into markdown', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: {
+              appendText: '今天完成统计导出和任务回归。',
+              showInLibrary: false,
+            },
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [],
+            dietCandidates: [],
+            habitRecordCandidates: [],
+            habitCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: '## 今日记录\n- 今天完成统计导出和任务回归。',
+      showInLibrary: false,
     });
   });
 
@@ -299,7 +373,7 @@ describe('parseAIInput', () => {
     expect(result.ok).toBe(true);
     expect(result.parsed).toMatchObject({
       dailySummaryDraft: {
-        appendText: '今天推进一般，但还是有进展。',
+        appendText: '## 今日记录\n- 今天推进一般，但还是有进展。',
       },
       focusCandidates: [
         {
@@ -401,7 +475,7 @@ describe('parseAIInput', () => {
         },
       ],
       dailySummaryDraft: {
-        appendText: '今天已经把导师沟通和统计页问题一起收口。',
+        appendText: '## 今日记录\n- 今天已经把导师沟通和统计页问题一起收口。',
       },
       focusCandidates: [
         {
@@ -494,6 +568,18 @@ describe('parseAIInput', () => {
     );
 
     expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('## 学习情况'),
+    });
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('## 今日生活'),
+    });
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('- 继续看形式化方法'),
+    });
+    expect(result.parsed.dailySummaryDraft).toMatchObject({
+      appendText: expect.stringContaining('- 上午把百合和几盆花都种了过去'),
+    });
     expect(result.parsed.dailySummaryDraft).toMatchObject({
       appendText: expect.stringContaining('继续看形式化方法'),
     });
@@ -991,10 +1077,16 @@ describe('parseAIInput', () => {
       systemPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('sleepCandidate may include quality'),
+      systemPrompt: expect.stringContaining('dailySummaryDraft.appendText 优先使用 Markdown'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      systemPrompt: expect.stringContaining('dietCandidates may include tags, feeling, cost, and icons'),
+      systemPrompt: expect.stringContaining('## 学习情况'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('sleepCandidate may include quality (1-5), tags, sleepLatencyMinutes, nightAwakenings, wakeEnergy, and naps'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('dietCandidates should align with the new diet module'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       systemPrompt: expect.stringContaining('Use only the six current diet feeling values'),
@@ -1006,8 +1098,10 @@ describe('parseAIInput', () => {
       userPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-      userPrompt: expect.stringContaining('08:00 / 12:00 / 17:00'),
+      userPrompt: expect.stringContaining('dailySummaryDraft.appendText 优先整理为 markdown'),
     }));
+    const parseRequest = parseInputMock.mock.calls[0]?.[0] as { userPrompt?: string } | undefined;
+    expect(parseRequest?.userPrompt ?? '').not.toContain('08:00 / 12:00 / 17:00');
   });
 
   it('asks the model to prefer structured clarification questions when ambiguity can be represented as options', async () => {

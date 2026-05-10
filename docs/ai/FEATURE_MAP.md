@@ -163,9 +163,13 @@
 ## 9. 饮食 / 饮水 / 睡眠
 
 - 页面入口：
+  - `src/pages/HealthRecord/index.tsx`
   - `src/pages/DietRecord/index.tsx`
   - `src/components/Sleep/*`
 - 近期收口点：
+  - 侧边栏入口统一改为 `健康记录`，页面分区为 `睡眠` 与 `饮食/饮水`
+  - 睡眠分区支持主记录编辑、午睡补记、趋势洞察、历史列表和手动 CSV 导入
+  - `DietRecord` 页面入口保留为兼容导出，实际承接到 `HealthRecord`
   - 饮食页改为左侧常驻快速录入、右侧当天时间线的双栏结构
   - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃
   - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
@@ -215,6 +219,8 @@
   - `src/shared/ai/prompts.ts`
   - `src/shared/ai/schemas.ts`
   - `src/shared/ai/taskDateResolution.ts`
+- 近期收口点：
+  - `dailySummaryDraft.appendText` 在 parse 阶段会规范成 markdown（优先 `## 学习情况 / ## 今日生活`，否则 `## 今日记录` + 列表）
 - Provider 与连接：
   - `electron/ai/providerRegistry.ts`
   - `electron/ai/providers/*`
@@ -229,6 +235,7 @@
   - `ai:parse-input`
   - `AI_ASSISTANT_PARSE_JSON_SCHEMA`
   - `parseExplicitSections`
+  - `formatDailySummaryAppendTextAsMarkdown`
   - `applyAIAssistantTaskPlanDateResolution`
   - `applyAIAssistantCandidateDateResolution`
 

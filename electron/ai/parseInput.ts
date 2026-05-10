@@ -82,8 +82,25 @@ const EXPLICIT_SECTION_DEFINITIONS = [
 ] as const;
 
 type ExplicitSectionKey = (typeof EXPLICIT_SECTION_DEFINITIONS)[number]['key'];
+type DailySummarySectionKey = Extract<ExplicitSectionKey, 'study' | 'todayLife'>;
 
 type ExplicitSectionMap = Record<ExplicitSectionKey, string>;
+
+interface DailySummaryMarkdownSection {
+  title: string;
+  content: string;
+}
+
+interface DailySummaryMarkdownOptions {
+  preferredSections?: DailySummaryMarkdownSection[];
+}
+
+const DAILY_SUMMARY_SECTION_LABELS: Record<DailySummarySectionKey, string> = {
+  study: '学习情况',
+  todayLife: '今日生活',
+};
+
+const DAILY_SUMMARY_DEFAULT_HEADING = '## 今日记录';
 
 const createEmptyExplicitSectionMap = (): ExplicitSectionMap => ({
   study: '',
@@ -148,8 +165,151 @@ const trimStructuredBlock = (value: string): string => value
   .filter((line) => line.length > 0)
   .join('\n');
 
-const buildAppendDraft = (value: string): { appendText: string } | null => {
-  const appendText = trimStructuredBlock(value);
+const normalizeLineBreaks = (value: string): string => value.replace(/\r\n?/g, '\n');
+
+const normalizeMarkdownWhitespace = (value: string): string => normalizeLineBreaks(value)
+  .split('\n')
+  .map((line) => line.replace(/\s+$/g, ''))
+  .join('\n')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
+
+const hasMarkdownStructure = (value: string): boolean => (
+  /(^|\n)\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|- \[[ xX]\]\s+|>\s+|```)/.test(
+    normalizeLineBreaks(value),
+  )
+);
+
+const trimSectionContent = (value: string): string => trimStructuredBlock(value);
+
+const buildDailySummarySectionsFromExplicitMap = (
+  explicitSections: ExplicitSectionMap | null,
+): DailySummaryMarkdownSection[] => {
+  if (!explicitSections) {
+    return [];
+  }
+
+  return (['study', 'todayLife'] as const)
+    .map((key) => ({
+      title: DAILY_SUMMARY_SECTION_LABELS[key],
+      content: trimSectionContent(explicitSections[key]),
+    }))
+    .filter((section) => section.content.length > 0);
+};
+
+const parseInlineDailySummarySection = (
+  value: string,
+): Partial<Record<DailySummarySectionKey, string[]>> => {
+  const lines = normalizeLineBreaks(value).split('\n');
+  const sections: Partial<Record<DailySummarySectionKey, string[]>> = {};
+
+  lines.forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const match = /^(?:\[|【|\(|（)?\s*(学习情况|今日生活)\s*(?:\]|】|\)|）)?[：:]\s*(.+)$/.exec(trimmed);
+    if (!match) {
+      return;
+    }
+
+    const key: DailySummarySectionKey = match[1] === '学习情况' ? 'study' : 'todayLife';
+    const content = match[2]?.trim();
+    if (!content) {
+      return;
+    }
+
+    sections[key] = sections[key] ?? [];
+    sections[key]?.push(content);
+  });
+
+  return sections;
+};
+
+const stripDailySummaryListPrefix = (value: string): string => value
+  .replace(/^-+\s*\[[ xX]\]\s+/, '')
+  .replace(/^[·•●▪■◆◇○◦]+\s*/, '')
+  .replace(/^[-*+]\s+/, '')
+  .replace(/^\d+[.、)\]]\s*/, '')
+  .trim();
+
+const splitDailySummaryLines = (value: string): string[] => normalizeLineBreaks(value)
+  .split('\n')
+  .map((line) => line.trim())
+  .filter((line) => line.length > 0)
+  .map((line) => stripDailySummaryListPrefix(line))
+  .filter((line) => line.length > 0);
+
+const buildDailySummaryMarkdownList = (
+  heading: string,
+  value: string,
+): string => {
+  const items = splitDailySummaryLines(value);
+  if (items.length === 0) {
+    return '';
+  }
+
+  return `${heading}\n${items.map((item) => `- ${item}`).join('\n')}`;
+};
+
+const buildDailySummaryMarkdownFromSections = (
+  sections: DailySummaryMarkdownSection[],
+): string => sections
+  .map((section) => buildDailySummaryMarkdownList(`## ${section.title}`, section.content))
+  .filter((block) => block.length > 0)
+  .join('\n\n');
+
+const resolveDailySummarySectionsFromText = (value: string): DailySummaryMarkdownSection[] => {
+  const explicitSections = parseExplicitSections(value);
+  if (explicitSections) {
+    return buildDailySummarySectionsFromExplicitMap(explicitSections);
+  }
+
+  const inlineSections = parseInlineDailySummarySection(value);
+  return (['study', 'todayLife'] as const)
+    .map((key) => ({
+      title: DAILY_SUMMARY_SECTION_LABELS[key],
+      content: (inlineSections[key] ?? []).join('\n'),
+    }))
+    .filter((section) => trimSectionContent(section.content).length > 0);
+};
+
+const formatDailySummaryAppendTextAsMarkdown = (
+  value: string,
+  options: DailySummaryMarkdownOptions = {},
+): string => {
+  const normalized = normalizeLineBreaks(value).trim();
+  if (!normalized) {
+    return '';
+  }
+
+  if (hasMarkdownStructure(normalized)) {
+    return normalizeMarkdownWhitespace(normalized);
+  }
+
+  const preferredSections = (options.preferredSections ?? [])
+    .map((section) => ({
+      title: section.title.trim(),
+      content: trimSectionContent(section.content),
+    }))
+    .filter((section) => section.title && section.content);
+  const matchedSections = preferredSections.length > 0
+    ? preferredSections
+    : resolveDailySummarySectionsFromText(normalized);
+  const sectionMarkdown = buildDailySummaryMarkdownFromSections(matchedSections);
+  if (sectionMarkdown) {
+    return sectionMarkdown;
+  }
+
+  return buildDailySummaryMarkdownList(DAILY_SUMMARY_DEFAULT_HEADING, normalized);
+};
+
+const buildAppendDraft = (
+  value: string,
+  options: DailySummaryMarkdownOptions = {},
+): { appendText: string } | null => {
+  const appendText = formatDailySummaryAppendTextAsMarkdown(value, options);
   return appendText ? { appendText } : null;
 };
 
@@ -232,23 +392,46 @@ const backfillExplicitSectionPayload = (
   payload: AIAssistantParsePayload,
   normalizedInput: string,
   context: AIAssistantParseInput['context'],
+  explicitSectionsFromInput?: ExplicitSectionMap | null,
 ): AIAssistantParsePayload => {
-  const explicitSections = parseExplicitSections(normalizedInput);
+  const explicitSections = explicitSectionsFromInput ?? parseExplicitSections(normalizedInput);
   if (!explicitSections) {
     return payload;
   }
 
+  const preferredSections = buildDailySummarySectionsFromExplicitMap(explicitSections);
   const dailySummaryDraft = payload.dailySummaryDraft ?? buildAppendDraft(
     [explicitSections.study, explicitSections.todayLife]
       .map((section) => trimStructuredBlock(section))
       .filter(Boolean)
       .join('\n\n'),
+    { preferredSections },
   );
 
   return {
     ...payload,
     dailySummaryDraft,
     tasks: mergeExplicitSectionTasks(payload.tasks, explicitSections, context),
+  };
+};
+
+const applyDailySummaryMarkdownFormatting = (
+  payload: AIAssistantParsePayload,
+  options: DailySummaryMarkdownOptions = {},
+): AIAssistantParsePayload => {
+  if (!payload.dailySummaryDraft) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    dailySummaryDraft: {
+      ...payload.dailySummaryDraft,
+      appendText: formatDailySummaryAppendTextAsMarkdown(
+        payload.dailySummaryDraft.appendText,
+        options,
+      ),
+    },
   };
 };
 
@@ -503,15 +686,22 @@ export const parseAIInput = async (
       });
     }
 
-    const normalizedPayload = backfillExplicitSectionPayload(
-      applyDeterministicTaskDateResolution(
-        normalizeAIAssistantParsePayload(
-          normalizeProviderRawResult(providerResult.rawResult),
+    const explicitSectionsFromInput = parseExplicitSections(normalizedInput);
+    const normalizedPayload = applyDailySummaryMarkdownFormatting(
+      backfillExplicitSectionPayload(
+        applyDeterministicTaskDateResolution(
+          normalizeAIAssistantParsePayload(
+            normalizeProviderRawResult(providerResult.rawResult),
+          ),
+          input.context,
         ),
+        normalizedInput,
         input.context,
+        explicitSectionsFromInput,
       ),
-      normalizedInput,
-      input.context,
+      {
+        preferredSections: buildDailySummarySectionsFromExplicitMap(explicitSectionsFromInput),
+      },
     );
     const usedFallbackSurface = isProviderFallbackSurface(
       input.providerPreset,
