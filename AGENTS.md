@@ -141,7 +141,21 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 
 只在需要时再打开具体模块文档和源码。
 
-### 4.2 新功能 / 行为修改
+### 4.2 竞品分析 / 产品调研
+
+先读：
+
+- `docs/pm/README.md`
+- 如已有阶段文档，优先读当前阶段核心稿（当前为 `docs/pm/phase-1-competitor-analysis.md`、`docs/pm/phase-1-scorecard.md`）
+- 需要映射当前产品能力时，再补读 `docs/product/*` 与 `docs/ai/FEATURE_MAP.md`
+
+调研执行要求：
+
+- 关键结论必须标注来源链接、抓取日期与证据等级
+- 来源优先级：官方站点 / 官方帮助中心 > 官方应用商店 > 其他公开来源
+- 同一轮竞品对比必须使用统一模板和统一评分口径，避免口径漂移
+
+### 4.3 新功能 / 行为修改
 
 先读：
 
@@ -165,7 +179,7 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 - `docs/architecture/sync-boundary-beta-v1.md`
 - `docs/architecture/sync-contract-v1.md`
 
-### 4.3 Bug 修复 / 异常行为
+### 4.4 Bug 修复 / 异常行为
 
 先读：
 
@@ -173,7 +187,7 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 - `docs/ai/TESTING.md`
 - 对应模块文档
 
-### 4.4 完成前验证
+### 4.5 完成前验证
 
 先读：
 
