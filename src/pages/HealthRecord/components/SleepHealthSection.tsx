@@ -207,7 +207,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   };
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Card
         title={(
           <Space>
@@ -222,7 +222,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         )}
       >
         {selectedRecord ? (
-          <Space direction="vertical" size={8}>
+          <Space orientation="vertical" size={8}>
             <Text>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</Text>
             <Text strong>{`时长 ${formatDuration(selectedRecord.duration)} / 质量 ${selectedRecord.quality}`}</Text>
             <Text type="secondary">
@@ -238,7 +238,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       </Card>
 
       <Card title="睡眠趋势洞察（近 7 天）">
-        <Space direction="vertical" size={8} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
           <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
           <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
           <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
@@ -248,7 +248,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       </Card>
 
       <Card title="手动导入设备 CSV">
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
           <Space wrap>
             <Select<SleepImportVendor>
               value={importVendor}
@@ -286,7 +286,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
           {mappingMode && parsedTable ? (
             <Card size="small" title="字段映射兜底">
-              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+              <Space orientation="vertical" size={10} style={{ width: '100%' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
                   <Select
                     placeholder="日期列"
@@ -380,7 +380,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         {historyRecords.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无睡眠历史记录" />
         ) : (
-          <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
             {historyRecords.map((record) => (
               <div
                 key={record.id}

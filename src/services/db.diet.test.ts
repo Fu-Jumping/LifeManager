@@ -51,5 +51,22 @@ describe('db.getDB diet fields', () => {
     expect(Array.isArray((db as any).dietRecords)).toBe(true);
     expect(Array.isArray((db as any).waterRecords)).toBe(true);
   });
-});
 
+  it('fills missing task-related collections before recurring-task migration runs', async () => {
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      settings: {
+        general: { username: 'User', theme: 'light' },
+        schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 0, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+        focus: { defaultDuration: 25, allowManualEntry: true, sounds: { enabled: true, volume: 50 } },
+        notifications: { dailySummary: { enabled: true, time: '21:00' }, focusReminder: { enabled: true, interval: 120 } },
+        interface: { showSplashScreen: true, buttonSfxEnabled: true },
+      },
+    });
+
+    const db = await getDB();
+    expect(db.tasks).toEqual([]);
+    expect(db.taskOccurrences).toEqual([]);
+    expect(db.habits).toEqual([]);
+    expect(db.focusLogs).toEqual([]);
+  });
+});

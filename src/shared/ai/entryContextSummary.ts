@@ -1,3 +1,10 @@
+type DailySummaryAIDietHighlight =
+  | string
+  | {
+    title?: string | null;
+    meta?: string[];
+  };
+
 export interface DailySummaryAIContextSummaryInput {
   currentDate: string;
   todayTaskTotal: number;
@@ -8,10 +15,11 @@ export interface DailySummaryAIContextSummaryInput {
     wakeTime?: string | null;
     durationMinutes?: number | null;
     qualityLabel?: string | null;
+    highlights?: string[];
   } | null;
   dietSummary?: {
     mealCount?: number | null;
-    highlights?: string[];
+    highlights?: DailySummaryAIDietHighlight[];
   } | null;
   waterSummary?: {
     totalAmount?: number | null;
@@ -65,6 +73,24 @@ const normalizeSummaryItems = (items?: string[]): string[] =>
   (items ?? [])
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+const normalizeDietHighlights = (
+  items?: DailySummaryAIDietHighlight[],
+): string[] =>
+  (items ?? [])
+    .map((item) => {
+      if (typeof item === 'string') {
+        return item.trim();
+      }
+
+      const title = item.title?.trim() ?? '';
+      if (!title) {
+        return '';
+      }
+
+      const meta = normalizeSummaryItems(item.meta);
+      return meta.length > 0 ? `${title}（${meta.join(' / ')}）` : title;
+    })
+    .filter((item) => item.length > 0);
 
 const buildDailySummarySleepPart = (
   sleepSummary?: DailySummaryAIContextSummaryInput['sleepSummary'],
@@ -85,6 +111,7 @@ const buildDailySummarySleepPart = (
   if (sleepSummary.qualityLabel?.trim()) {
     fragments.push(`质量${sleepSummary.qualityLabel.trim()}`);
   }
+  fragments.push(...normalizeSummaryItems(sleepSummary.highlights));
 
   return fragments.length > 0 ? `睡眠：${fragments.join('，')}` : '睡眠暂无记录';
 };
@@ -96,7 +123,7 @@ const buildDailySummaryDietPart = (
     return '饮食暂无记录';
   }
 
-  const highlights = normalizeSummaryItems(dietSummary.highlights);
+  const highlights = normalizeDietHighlights(dietSummary.highlights);
   const fragments = [];
 
   if (isPositiveNumber(dietSummary.mealCount)) {

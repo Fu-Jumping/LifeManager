@@ -1092,6 +1092,12 @@ describe('parseAIInput', () => {
       systemPrompt: expect.stringContaining('Use only the six current diet feeling values'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('睡眠和饮食细节优先进入对应候选，而不是只压进 dailySummaryDraft'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('itemsText only as a backward-compatible fallback'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('Current structured coverage reminders:'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1099,6 +1105,12 @@ describe('parseAIInput', () => {
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('dailySummaryDraft.appendText 优先整理为 markdown'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('睡眠细节优先进入 sleepCandidate'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('饮食细节优先进入 dietCandidates'),
     }));
     const parseRequest = parseInputMock.mock.calls[0]?.[0] as { userPrompt?: string } | undefined;
     expect(parseRequest?.userPrompt ?? '').not.toContain('08:00 / 12:00 / 17:00');

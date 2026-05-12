@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import SleepRecordModal from './SleepRecordModal';
@@ -44,6 +44,30 @@ describe('SleepRecordModal command wiring', () => {
     });
   });
 
+  const waitForSystemValues = async () => {
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 30);
+      });
+    });
+  };
+
+  const clickWithAct = async (element: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(element);
+      await Promise.resolve();
+    });
+  };
+
+  const changeWithAct = async (element: HTMLElement, value: unknown) => {
+    await act(async () => {
+      fireEvent.change(element, {
+        target: value,
+      });
+      await Promise.resolve();
+    });
+  };
+
   it('submits through saveSleepRecord command', async () => {
     const onSuccess = vi.fn();
     render(
@@ -60,19 +84,15 @@ describe('SleepRecordModal command wiring', () => {
     expect(screen.getByTestId('sleep-record-modal-scroll')).toHaveClass('transient-scrollbars');
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
     expect(saveButton).toBeDisabled();
-    fireEvent.click(saveButton);
+    await clickWithAct(saveButton);
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 30);
-    });
+    await waitForSystemValues();
 
-    fireEvent.change(screen.getByPlaceholderText(/梦醒次数多/), {
-      target: { value: '夜里醒过一次' },
-    });
+    await changeWithAct(screen.getByPlaceholderText(/梦醒次数多/), { value: '夜里醒过一次' });
     await waitFor(() => {
       expect(saveButton).not.toBeDisabled();
     });
-    fireEvent.click(saveButton);
+    await clickWithAct(saveButton);
 
     await waitFor(() => {
       expect(saveSleepRecordMock).toHaveBeenCalledWith(
@@ -121,17 +141,13 @@ describe('SleepRecordModal command wiring', () => {
     expect(await screen.findByText('8h 0m')).toBeInTheDocument();
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
     expect(saveButton).toBeDisabled();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 30);
-    });
-    fireEvent.change(screen.getByPlaceholderText(/梦醒次数多/), {
-      target: { value: '恢复默认记录' },
-    });
+    await waitForSystemValues();
+    await changeWithAct(screen.getByPlaceholderText(/梦醒次数多/), { value: '恢复默认记录' });
 
     await waitFor(() => {
       expect(saveButton).not.toBeDisabled();
     });
-    fireEvent.click(saveButton);
+    await clickWithAct(saveButton);
 
     await waitFor(() => {
       expect(saveSleepRecordMock).toHaveBeenCalledWith(
@@ -175,7 +191,7 @@ describe('SleepRecordModal command wiring', () => {
     );
 
     await screen.findByRole('button', { name: '删除记录' });
-    fireEvent.click(screen.getByRole('button', { name: '删除记录' }));
+    await clickWithAct(screen.getByRole('button', { name: '删除记录' }));
 
     await waitFor(() => {
       expect(softDeleteSleepRecordMock).toHaveBeenCalledWith('sleep-active');

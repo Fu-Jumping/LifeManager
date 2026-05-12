@@ -462,7 +462,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             <Divider style={{ margin: '8px 0 16px' }}>午睡补记（可选）</Divider>
             <Form.List name="naps">
               {(fields, { add, remove }) => (
-                <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
                   {fields.map((field, index) => (
                     <div
                       key={field.key}

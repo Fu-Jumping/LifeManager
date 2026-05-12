@@ -126,6 +126,7 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
         required: ['targetHint'],
         properties: {
           targetHint: { type: 'string' },
+          selectedTaskId: { type: 'string' },
           title: { type: 'string' },
           description: { type: 'string' },
           planDate: { type: 'string' },

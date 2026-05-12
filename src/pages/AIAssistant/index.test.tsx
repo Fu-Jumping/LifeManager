@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
@@ -338,22 +338,44 @@ const findMainParseActionButton = async () => {
   });
 };
 
+const flushReactWork = async () => {
+  await act(async () => {
+    await Promise.resolve();
+  });
+};
+
+const clickWithAct = async (element: HTMLElement) => {
+  await act(async () => {
+    fireEvent.click(element);
+    await Promise.resolve();
+  });
+};
+
+const changeWithAct = async (element: HTMLElement, value: unknown) => {
+  await act(async () => {
+    fireEvent.change(element, {
+      target: value,
+    });
+    await Promise.resolve();
+  });
+};
+
 const submitMainParseInput = async (
   input: HTMLElement,
   parseButton: HTMLButtonElement,
   value: string,
 ) => {
-  fireEvent.change(input, {
-    target: {
-      value,
-    },
-  });
+  await changeWithAct(input, { value });
 
   await waitFor(() => {
     expect(parseButton).not.toBeDisabled();
   });
 
-  fireEvent.click(parseButton);
+  await clickWithAct(parseButton);
+  await waitFor(() => {
+    expect(parseButton).not.toBeDisabled();
+  });
+  await flushReactWork();
 };
 
 const renderPage = (props: Record<string, unknown> = {}) => render(
@@ -478,7 +500,7 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalled();
@@ -512,7 +534,7 @@ describe('AIAssistantPage', () => {
     expect(screen.queryByText('检测到最近一次未处理的 AI 解析草稿')).not.toBeInTheDocument();
 
     const restoreButton = await screen.findByRole('button', { name: '恢复上次草稿' });
-    fireEvent.click(restoreButton);
+    await clickWithAct(restoreButton);
 
     const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
     await waitFor(() => {
@@ -543,7 +565,7 @@ describe('AIAssistantPage', () => {
       expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    await clickWithAct(screen.getByRole('button', { name: '删除' }));
 
     await waitFor(() => {
       expect(input.value).toBe('');
@@ -551,7 +573,7 @@ describe('AIAssistantPage', () => {
     });
     expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '恢复上次草稿' }));
+    await clickWithAct(screen.getByRole('button', { name: '恢复上次草稿' }));
 
     await waitFor(() => {
       expect(input.value).toBe('turn this note into a task');
@@ -580,7 +602,7 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await clickWithAct(screen.getByRole('button', { name: '重试' }));
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenNthCalledWith(
@@ -617,16 +639,12 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('AI 还需要你补充的信息')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId('ai-follow-up-input'), {
-      target: {
-        value: '明天下午三点',
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '带着补充重新解析' }));
+    await changeWithAct(screen.getByTestId('ai-follow-up-input'), { value: '明天下午三点' });
+    await clickWithAct(screen.getByRole('button', { name: '带着补充重新解析' }));
 
     expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await clickWithAct(screen.getByRole('button', { name: '重试' }));
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenNthCalledWith(
@@ -825,10 +843,8 @@ describe('AIAssistantPage', () => {
       expect(input.value).toBe('请帮我整理今天的内容\n\n');
     });
 
-    fireEvent.change(input, {
-      target: {
-        value: '请帮我整理今天的内容\n\n另外补一句新的总结',
-      },
+    await changeWithAct(input, {
+      value: '请帮我整理今天的内容\n\n另外补一句新的总结',
     });
 
     await waitFor(() => {
@@ -941,17 +957,11 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('ai-task-toggle-edit-0'));
-    fireEvent.change(screen.getByTestId('ai-task-start-time-0'), {
-      target: { value: '09:30' },
-    });
-    fireEvent.change(screen.getByTestId('ai-task-end-time-0'), {
-      target: { value: '11:00' },
-    });
-    fireEvent.change(screen.getByTestId('ai-task-color-0'), {
-      target: { value: '#52c41a' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await clickWithAct(screen.getByTestId('ai-task-toggle-edit-0'));
+    await changeWithAct(screen.getByTestId('ai-task-start-time-0'), { value: '09:30' });
+    await changeWithAct(screen.getByTestId('ai-task-end-time-0'), { value: '11:00' });
+    await changeWithAct(screen.getByTestId('ai-task-color-0'), { value: '#52c41a' });
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
@@ -991,7 +1001,7 @@ describe('AIAssistantPage', () => {
     expect(mainRow).not.toBeNull();
     expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalled();
@@ -1030,7 +1040,7 @@ describe('AIAssistantPage', () => {
     expect(input).not.toBeDisabled();
     expect(parseButton).not.toBeDisabled();
 
-    fireEvent.click(createButton);
+    await clickWithAct(createButton);
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalled();
@@ -1072,17 +1082,11 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText(/线索: existing task/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('ai-task-update-toggle-edit-0'));
-    fireEvent.change(screen.getByTestId('ai-task-update-start-time-0'), {
-      target: { value: '14:00' },
-    });
-    fireEvent.change(screen.getByTestId('ai-task-update-end-time-0'), {
-      target: { value: '15:15' },
-    });
-    fireEvent.change(screen.getByTestId('ai-task-update-color-0'), {
-      target: { value: '#1677ff' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '应用到已有任务' }));
+    await clickWithAct(screen.getByTestId('ai-task-update-toggle-edit-0'));
+    await changeWithAct(screen.getByTestId('ai-task-update-start-time-0'), { value: '14:00' });
+    await changeWithAct(screen.getByTestId('ai-task-update-end-time-0'), { value: '15:15' });
+    await changeWithAct(screen.getByTestId('ai-task-update-color-0'), { value: '#1677ff' });
+    await clickWithAct(screen.getByRole('button', { name: '应用到已有任务' }));
 
     await waitFor(() => {
       expect(confirmTaskUpdateCandidateMock).toHaveBeenCalledWith(
@@ -1114,7 +1118,7 @@ describe('AIAssistantPage', () => {
     expect(screen.getByText('待办')).toBeInTheDocument();
     expect(screen.getByText('重要不紧急')).toBeInTheDocument();
     expect(screen.queryByText(/颜色\s+#/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /创建任务/ }));
+    await clickWithAct(screen.getByRole('button', { name: /创建任务/ }));
 
     await waitFor(() => {
       expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
@@ -1145,14 +1149,12 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('项目进度候选')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('ai-project-progress-toggle-edit-0'));
-    fireEvent.change(getNestedInput(screen.getByTestId('ai-project-progress-value-0')), {
-      target: { value: '3' },
+    await clickWithAct(screen.getByTestId('ai-project-progress-toggle-edit-0'));
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-project-progress-value-0')), { value: '3' });
+    await changeWithAct(screen.getByTestId('ai-project-progress-note-0'), {
+      value: 'wrapped another chapter and fixed tests',
     });
-    fireEvent.change(screen.getByTestId('ai-project-progress-note-0'), {
-      target: { value: 'wrapped another chapter and fixed tests' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '确认项目进度' }));
+    await clickWithAct(screen.getByRole('button', { name: '确认项目进度' }));
 
     await waitFor(() => {
       expect(confirmProjectProgressCandidateMock).toHaveBeenCalledWith(
@@ -1181,7 +1183,7 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('项目进度候选')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '确认项目进度' }));
+    await clickWithAct(screen.getByRole('button', { name: '确认项目进度' }));
 
     await waitFor(() => {
       expect(confirmProjectProgressCandidateMock).toHaveBeenCalledWith(
@@ -1206,14 +1208,10 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('睡眠候选')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('ai-sleep-toggle-edit'));
-    fireEvent.change(getNestedInput(screen.getByTestId('ai-sleep-quality-edit')), {
-      target: { value: '5' },
-    });
-    fireEvent.change(screen.getByTestId('ai-sleep-tags-edit'), {
-      target: { value: 'reading, meditation' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '记录睡眠' }));
+    await clickWithAct(screen.getByTestId('ai-sleep-toggle-edit'));
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-sleep-quality-edit')), { value: '5' });
+    await changeWithAct(screen.getByTestId('ai-sleep-tags-edit'), { value: 'reading, meditation' });
+    await clickWithAct(screen.getByRole('button', { name: '记录睡眠' }));
 
     await waitFor(() => {
       expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
@@ -1247,17 +1245,15 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('今日总结草稿（不展示到日记库）')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('ai-diet-toggle-edit-0'));
+    await clickWithAct(screen.getByTestId('ai-diet-toggle-edit-0'));
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-tags-0')));
     fireEvent.click(await screen.findByText('健康'));
-    fireEvent.change(getNestedInput(screen.getByTestId('ai-diet-cost-0')), {
-      target: { value: '25.5' },
-    });
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-diet-cost-0')), { value: '25.5' });
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-feeling-0')));
     fireEvent.click(await screen.findByText('正好'));
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-icons-0')));
     fireEvent.click(await screen.findByText('蔬菜/根茎'));
-    fireEvent.click(screen.getByRole('button', { name: '记录饮食' }));
+    await clickWithAct(screen.getByRole('button', { name: '记录饮食' }));
 
     expect(screen.queryByTestId('ai-diet-health-score-0')).not.toBeInTheDocument();
 
@@ -1294,7 +1290,7 @@ describe('AIAssistantPage', () => {
     expect(confirmButton).not.toBeNull();
     expect(confirmButton).toBeEnabled();
 
-    fireEvent.click(confirmButton!);
+    await clickWithAct(confirmButton!);
 
     await waitFor(() => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({

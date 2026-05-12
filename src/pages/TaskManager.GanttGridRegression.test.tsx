@@ -146,11 +146,16 @@ describe('TaskManager gantt grid regression', () => {
 
     vi.useFakeTimers();
     try {
-      fireEvent.scroll(scrollContainer, { target: { scrollTop: 96 } });
+      await act(async () => {
+        fireEvent.scroll(scrollContainer, { target: { scrollTop: 96 } });
+        vi.advanceTimersByTime(16);
+        await Promise.resolve();
+      });
       expect(scrollContainer).toHaveClass('is-scrolling');
 
-      act(() => {
+      await act(async () => {
         vi.advanceTimersByTime(1000);
+        await Promise.resolve();
       });
 
       expect(scrollContainer).not.toHaveClass('is-scrolling');

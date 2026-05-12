@@ -63,6 +63,28 @@
 - 页面主滚动区接入 transient scrollbar
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
 
+### 2.6 DailySummary 到 AI 的上下文摘要
+
+页面顶部 AI 入口仍然只传一个 `contextSummary` 字符串，但当前会在 `src/pages/DailySummary.tsx` 内先把多模块信息压成稳定摘要，重点包括：
+
+- 睡眠：
+  - `bedTime / wakeTime / duration / quality`
+  - 睡眠标签
+  - 入睡耗时
+  - 夜醒次数
+  - 起床精力
+  - 最多 2 段午睡摘要
+- 饮食：
+  - 餐数
+  - 最多 3 条重点餐次
+  - 每条重点餐次用 `餐次 + 名称` 表达
+  - 按需补 `feeling / tags / cost`
+
+当前设计目标：
+
+- 让 AI 更容易把睡眠和饮食细节拆进 `sleepCandidate / dietCandidates`
+- 不把长 memo、图片信息、自由文本噪声重新灌回 prompt
+
 ## 3. 高频修改入口
 
 ### 3.1 改日期切换、默认视图、无闪屏切换

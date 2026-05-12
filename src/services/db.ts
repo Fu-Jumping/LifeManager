@@ -27,6 +27,8 @@ export {
   normalizeSettings,
 };
 
+const ensureArray = <T>(value: T[] | undefined | null): T[] => Array.isArray(value) ? value : [];
+
 const isDeepEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) {
     return true;
@@ -125,6 +127,15 @@ export const getDB = async (): Promise<DBData> => {
   if (!data.dietFavorites) {
     data.dietFavorites = [];
   }
+  data.tasks = ensureArray(data.tasks);
+  data.habits = ensureArray(data.habits);
+  data.habitRecords = ensureArray(data.habitRecords);
+  data.focusLogs = ensureArray(data.focusLogs);
+  data.countdowns = ensureArray(data.countdowns);
+  data.courses = ensureArray(data.courses);
+  data.courseExceptions = ensureArray(data.courseExceptions);
+  data.semesters = ensureArray(data.semesters);
+  data.weeklyReviews = ensureArray(data.weeklyReviews);
 
   const expandedCollections = normalizeExpandedSyncCollections(
     data,

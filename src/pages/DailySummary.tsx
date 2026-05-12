@@ -14,8 +14,9 @@ import PageLoadingState from '../components/PageLoadingState';
 import TaskEmptyState from '../components/TaskEmptyState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import SleepCard from '../components/Sleep/SleepCard';
-import { QUALITY_OPTIONS } from '../components/Sleep/constants';
+import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../components/Sleep/constants';
 import DailyDietOverview from '../components/Diet/DailyDietOverview';
+import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../constants/diet';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
@@ -124,6 +125,35 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
     duration: sorted.reduce((sum, log) => sum + log.duration, 0),
   };
 }
+
+const AI_SNACK_MEAL_LABEL = '加餐';
+const sleepTagLabelMap = new Map(
+  SLEEP_TAGS.map((item) => [item.value, item.label.replace(/^[^\s]+\s+/u, '').trim()]),
+);
+const wakeEnergyLabelMap = new Map(
+  WAKE_ENERGY_OPTIONS.map((item) => [item.value, item.label]),
+);
+
+const formatAISleepTagLabel = (tag: string): string => sleepTagLabelMap.get(tag) ?? tag.trim();
+const formatAIWakeEnergyLabel = (value?: SleepRecord['wakeEnergy']): string | null =>
+  value ? (wakeEnergyLabelMap.get(value) ?? null) : null;
+const formatAIDietMealLabel = (mealType: DietRecord['type']): string => (
+  mealType === 'snack'
+    ? AI_SNACK_MEAL_LABEL
+    : MEAL_LABELS[mealType] ?? mealType
+);
+const formatAIDietTagLabel = (tag: DietRecord['tags'][number]): string => TAG_LABELS[tag] ?? tag;
+const formatAIDietFeelingLabel = (value?: DietRecord['feeling']): string | null =>
+  value ? (FEELING_LABELS[value] ?? null) : null;
+const formatAICurrency = (value?: number): string | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+
+  return `￥${Number.isInteger(value) ? value : value.toString().replace(/(?:\.0+|(\.\d+?)0+)$/u, '$1')}`;
+};
+const formatAISleepNapHighlight = (nap: NonNullable<SleepRecord['naps']>[number]): string =>
+  `${nap.startTime}-${nap.endTime}（${nap.duration} 分钟）`;
 
 function isHabitDueOnDate(habit: Habit, date: string) {
   if (!isActiveHabit(habit)) {
@@ -775,12 +805,36 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           wakeTime: todaySleepRecord.wakeTime,
           durationMinutes: todaySleepRecord.duration,
           qualityLabel: sleepQualityLabel,
+          highlights: [
+            todaySleepRecord.tags.length > 0
+              ? `标签：${todaySleepRecord.tags.map((tag) => formatAISleepTagLabel(tag)).join(' / ')}`
+              : '',
+            todaySleepRecord.sleepLatencyMinutes !== undefined
+              ? `入睡耗时 ${todaySleepRecord.sleepLatencyMinutes} 分钟`
+              : '',
+            todaySleepRecord.nightAwakenings !== undefined
+              ? `夜醒 ${todaySleepRecord.nightAwakenings} 次`
+              : '',
+            formatAIWakeEnergyLabel(todaySleepRecord.wakeEnergy)
+              ? `起床精力${formatAIWakeEnergyLabel(todaySleepRecord.wakeEnergy)}`
+              : '',
+            todaySleepRecord.naps && todaySleepRecord.naps.length > 0
+              ? `午睡：${todaySleepRecord.naps.slice(0, 2).map((nap) => formatAISleepNapHighlight(nap)).join(' / ')}`
+              : '',
+          ],
         }
         : null,
       dietSummary: todayDietRecords.length > 0
         ? {
           mealCount: todayDietRecords.length,
-          highlights: todayDietRecords.slice(0, 3).map((record) => record.name),
+          highlights: todayDietRecords.slice(0, 3).map((record) => ({
+            title: `${formatAIDietMealLabel(record.type)} ${record.name.trim()}`,
+            meta: [
+              formatAIDietFeelingLabel(record.feeling) ?? '',
+              ...record.tags.slice(0, 2).map((tag) => formatAIDietTagLabel(tag)),
+              formatAICurrency(record.cost) ?? '',
+            ],
+          })),
         }
         : null,
       waterSummary: todayWaterRecord || data.settings?.diet?.dailyWaterGoal

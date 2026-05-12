@@ -100,6 +100,24 @@ AI 助手当前分三层：
 - 睡眠候选字段需覆盖重构后的增强模型：`sleepLatencyMinutes / nightAwakenings / wakeEnergy / naps`（午睡含 `startTime/endTime/duration/note`）。
 - 睡眠候选确认时，如果候选未显式提供 `tags / naps`，不得用空数组覆盖本地既有记录。
 
+DailySummary 来源的 AI 上下文摘要当前也会主动补齐睡眠/饮食细节，供 parse prompt 使用：
+
+- 睡眠摘要固定包含：
+  - 主睡眠时间段
+  - 时长
+  - 质量标签
+  - 睡眠标签摘要
+  - `sleepLatencyMinutes`
+  - `nightAwakenings`
+  - `wakeEnergy`
+  - 最多 2 段午睡时间摘要
+- 饮食摘要固定包含：
+  - 当日餐数
+  - 最多 3 条重点餐次
+  - 每条重点餐次用 `mealType + name` 作为主文本
+  - 按需补 `feeling / tags / cost`
+- 不把睡眠 `memo`、饮食图片、长自由文本重新塞回上下文摘要，避免噪声把模型拉回 `dailySummaryDraft`
+
 ### 3.5 饮食候选对齐基线
 
 饮食相关 AI 候选当前必须与新版 `DietRecord` 快速录入卡保持一致：
@@ -130,6 +148,12 @@ AI 助手当前分三层：
   - `breakfast -> 08:00`
   - `lunch -> 12:00`
   - `dinner -> 17:00`
+
+DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
+
+- 睡眠细节优先进入 `sleepCandidate`
+- 饮食细节优先进入 `dietCandidates`
+- 只有复盘型、残余型文字才继续进入 `dailySummaryDraft`
 
 ## 4. 高频修改场景
 

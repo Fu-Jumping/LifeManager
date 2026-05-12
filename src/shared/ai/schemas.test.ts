@@ -78,6 +78,7 @@ describe('normalizeAIAssistantParsePayload', () => {
       taskUpdates: [
         {
           targetHint: ' mentor follow-up ',
+          selectedTaskId: ' task-update-1 ',
           planDate: ' 2026-04-19 ',
           startTime: ' 15:00 ',
           endTime: ' 15:30 ',
@@ -270,6 +271,7 @@ describe('normalizeAIAssistantParsePayload', () => {
       taskUpdates: [
         {
           targetHint: 'mentor follow-up',
+          selectedTaskId: 'task-update-1',
           planDate: '2026-04-19',
           startTime: '15:00',
           endTime: '15:30',
@@ -460,6 +462,86 @@ describe('normalizeAIAssistantParsePayload', () => {
 
     expect(normalized.tasks[0]?.scene).toBe('habit');
     expect(normalized.taskUpdates[0]?.scene).toBe('habit');
+  });
+
+  it('declares taskUpdates.selectedTaskId in the strict parse schema and keeps it during normalization', () => {
+    expect(
+      AI_ASSISTANT_PARSE_JSON_SCHEMA.properties.taskUpdates.items.properties.selectedTaskId,
+    ).toEqual({ type: 'string' });
+
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [
+        {
+          targetHint: '数据库作业',
+          selectedTaskId: ' task-42 ',
+          status: 'completed',
+        },
+      ],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.taskUpdates).toEqual([
+      {
+        targetHint: '数据库作业',
+        selectedTaskId: 'task-42',
+        status: 'completed',
+      },
+    ]);
+  });
+
+  it('uses diet name as the main field, keeps itemsText only as fallback, and never normalizes healthScore', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [
+        {
+          itemsText: '  兼容旧字段早餐  ',
+          mealType: 'breakfast',
+          healthScore: 5,
+        },
+        {
+          name: '鸡胸肉沙拉',
+          mealType: 'lunch',
+          healthScore: 4,
+        },
+      ],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(normalized.dietCandidates).toEqual([
+      {
+        name: '兼容旧字段早餐',
+        mealType: 'breakfast',
+      },
+      {
+        name: '鸡胸肉沙拉',
+        mealType: 'lunch',
+      },
+    ]);
+    expect(normalized.dietCandidates[0]).not.toHaveProperty('healthScore');
+    expect(normalized.dietCandidates[1]).not.toHaveProperty('healthScore');
   });
 
   it('normalizes habit candidate frequency days by frequency type', () => {

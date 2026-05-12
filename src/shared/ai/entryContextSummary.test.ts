@@ -17,10 +17,29 @@ describe('entryContextSummary', () => {
         wakeTime: '07:10',
         durationMinutes: 450,
         qualityLabel: '良好',
+        highlights: [
+          '标签：阅读 / 冥想',
+          '入睡耗时 18 分钟',
+          '夜醒 1 次',
+          '起床精力不错',
+          '午睡：13:10-13:40（30 分钟）',
+        ],
       },
       dietSummary: {
         mealCount: 3,
-        highlights: ['早餐', '午餐轻食', '晚餐高蛋白'],
+        highlights: [
+          {
+            title: '早餐 豆浆鸡蛋',
+            meta: ['正好', '食堂', '￥9'],
+          },
+          {
+            title: '午餐 鸡胸肉沙拉',
+            meta: ['好吃', '高蛋白', '自制/家常'],
+          },
+          {
+            title: '加餐 香蕉',
+          },
+        ],
       },
       waterSummary: {
         totalAmount: 1800,
@@ -44,7 +63,7 @@ describe('entryContextSummary', () => {
       },
       lifeLogText: '今天把统计导出和同步入口都收掉了。',
     })).toBe(
-      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；睡眠：23:40-07:10，450 分钟，质量良好；饮食：已记录 3 餐，重点：早餐 / 午餐轻食 / 晚餐高蛋白；饮水：1800/2200 ml，已记录 5 次；专注：3 次，共 150 分钟，重点：同步联调 / 英文精读；习惯：完成 2/3 项，待完成：拉伸；项目进度：进行中 2 项，已完成 1 项，重点：同步 Beta 收尾 / 统计页导出；今日记录已写 17 字',
+      '当前日期：2026-04-19；今日任务完成 3/5；明日已排任务 2 项；睡眠：23:40-07:10，450 分钟，质量良好，标签：阅读 / 冥想，入睡耗时 18 分钟，夜醒 1 次，起床精力不错，午睡：13:10-13:40（30 分钟）；饮食：已记录 3 餐，重点：早餐 豆浆鸡蛋（正好 / 食堂 / ￥9） / 午餐 鸡胸肉沙拉（好吃 / 高蛋白 / 自制/家常） / 加餐 香蕉；饮水：1800/2200 ml，已记录 5 次；专注：3 次，共 150 分钟，重点：同步联调 / 英文精读；习惯：完成 2/3 项，待完成：拉伸；项目进度：进行中 2 项，已完成 1 项，重点：同步 Beta 收尾 / 统计页导出；今日记录已写 17 字',
     );
   });
 
@@ -57,6 +76,40 @@ describe('entryContextSummary', () => {
       lifeLogText: '   ',
     })).toBe(
       '当前日期：2026-04-20；今日任务完成 0/0；明日已排任务 0 项；睡眠暂无记录；饮食暂无记录；饮水暂无记录；专注暂无记录；习惯暂无打卡；项目进度暂无进行中项目；今日记录仍为空',
+    );
+  });
+
+  it('omits blank sleep and diet detail fragments without producing summary noise', () => {
+    expect(buildDailySummaryAIContextSummary({
+      currentDate: '2026-04-21',
+      todayTaskTotal: 1,
+      todayTaskCompleted: 1,
+      tomorrowTaskCount: 0,
+      sleepSummary: {
+        bedTime: '00:30',
+        wakeTime: '08:10',
+        highlights: [' ', '入睡耗时 25 分钟', ''],
+      },
+      dietSummary: {
+        mealCount: 2,
+        highlights: [
+          {
+            title: '早餐 燕麦',
+            meta: ['', '正好', '  '],
+          },
+          {
+            title: ' ',
+            meta: ['￥12'],
+          },
+          {
+            title: '午餐 牛肉饭',
+            meta: [],
+          },
+        ],
+      },
+      lifeLogText: 'ok',
+    })).toBe(
+      '当前日期：2026-04-21；今日任务完成 1/1；明日已排任务 0 项；睡眠：00:30-08:10，入睡耗时 25 分钟；饮食：已记录 2 餐，重点：早餐 燕麦（正好） / 午餐 牛肉饭；饮水暂无记录；专注暂无记录；习惯暂无打卡；项目进度暂无进行中项目；今日记录已写 2 字',
     );
   });
 
