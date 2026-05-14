@@ -184,13 +184,13 @@ describe('DailySummary journal library integration', () => {
     const inlineStyle = button.getAttribute('style') || '';
 
     expect(inlineStyle).toContain('border-radius: 999px');
-    expect(inlineStyle).toContain('height: 40px');
-    expect(inlineStyle).toContain('border: 1px solid rgba(255, 255, 255, 0.45)');
-    expect(inlineStyle).toContain('background: rgba(255, 255, 255, 0.16)');
-    expect(inlineStyle).toContain('padding-inline: 16px');
+    expect(inlineStyle).toContain('height: 46px');
+    expect(inlineStyle).toContain('border: 1px solid var(--daily-summary-garden-button-subtle-border)');
+    expect(inlineStyle).toContain('background: var(--daily-summary-garden-button-subtle-bg)');
+    expect(inlineStyle).toContain('padding-inline: 18px');
   });
 
-  it('uses responsive header layouts for 今日记录 and 明日计划 controls', async () => {
+  it('keeps 今日记录 and 明日计划 on custom garden panel headers', async () => {
     render(
       <AntdApp>
         <DailySummary />
@@ -202,19 +202,13 @@ describe('DailySummary journal library integration', () => {
     const tomorrowHeader = screen.getByTestId('daily-summary-tomorrow-header');
     const tomorrowActions = screen.getByTestId('daily-summary-tomorrow-actions');
     const startPlanningButton = screen.getByRole('button', { name: /开始计划/ });
-    const journalTitleWrapper = journalHeader.closest('.ant-card-head-title');
-    const tomorrowTitleWrapper = tomorrowHeader.closest('.ant-card-head-title');
 
-    expect(journalHeader.getAttribute('style') || '').toContain('flex-wrap: wrap');
-    expect(journalActions.getAttribute('style') || '').toContain('justify-content: flex-end');
-    expect(journalActions.getAttribute('style') || '').toContain('flex-wrap: wrap');
-    expect(journalTitleWrapper?.getAttribute('style') || '').toContain('white-space: normal');
-    expect(journalTitleWrapper?.getAttribute('style') || '').toContain('overflow: visible');
-
-    expect(tomorrowHeader.getAttribute('style') || '').toContain('flex-wrap: wrap');
+    expect(journalHeader.className).toContain('daily-summary-garden-panel__header');
+    expect(journalActions.className).toContain('daily-summary-garden-panel__actions');
+    expect(tomorrowHeader.className).toContain('daily-summary-garden-panel__header');
     expect(tomorrowActions).toContainElement(startPlanningButton);
-    expect(tomorrowTitleWrapper?.getAttribute('style') || '').toContain('white-space: normal');
-    expect(tomorrowTitleWrapper?.getAttribute('style') || '').toContain('overflow: visible');
+    expect(screen.getByTestId('daily-summary-journal-title-wrap')).toHaveTextContent('今日记录');
+    expect(screen.getByTestId('daily-summary-tomorrow-title-wrap')).toHaveTextContent('明日计划');
   });
 
   it('persists lifeLog through journalLibraryAPI.upsertEntry', async () => {

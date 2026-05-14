@@ -135,7 +135,9 @@ describe('DailySummary section visibility', () => {
     );
 
     expect(await screen.findByText('今日专注')).toBeInTheDocument();
-    expect(await screen.findByText('暂无专注记录，开始学习吧！')).toBeInTheDocument();
+    const focusEmptyState = await screen.findByTestId('daily-summary-focus-empty-state');
+    expect(focusEmptyState).toBeInTheDocument();
+    expect(focusEmptyState).toHaveTextContent('暂无专注记录，开始学习吧！');
     expect(await screen.findByText('项目进度')).toBeInTheDocument();
     expect(await screen.findByText('习惯打卡')).toBeInTheDocument();
     expect(await screen.findByText('今日暂无计时习惯')).toBeInTheDocument();

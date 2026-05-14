@@ -169,6 +169,7 @@ function createWindow () {
     width: 1200,
     height: 800,
     minWidth: 1180,
+    minHeight: 860,
     backgroundColor: startupThemeSnapshot.backgroundColor,
     frame: false,
     titleBarStyle: 'hidden',

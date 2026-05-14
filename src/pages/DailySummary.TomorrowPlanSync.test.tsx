@@ -90,7 +90,7 @@ describe('DailySummary 明日计划同步', () => {
         { name: /\u5f00\u59cb\u8ba1\u5212/ },
         { timeout: 20000 },
       );
-      const tomorrowCard = startPlanBtn.closest('.ant-card') as HTMLElement;
+      const tomorrowCard = screen.getByTestId('daily-summary-tomorrow-panel');
       expect(tomorrowCard).toBeTruthy();
       expect(
         within(tomorrowCard).getByText('\u6682\u65e0\u660e\u65e5\u8ba1\u5212'),
@@ -139,7 +139,8 @@ describe('DailySummary 明日计划同步', () => {
       }, {
         timeout: 20000,
       });
-      const updatedTomorrowCard = updatedStartPlanBtn.closest('.ant-card') as HTMLElement;
+      expect(updatedStartPlanBtn).toBeInTheDocument();
+      const updatedTomorrowCard = screen.getByTestId('daily-summary-tomorrow-panel');
 
       await waitFor(() => {
         expect(

@@ -35,6 +35,7 @@ lifemanager/
 .cursor-plugin/
 .claude/
 .cursorrules
+.figma/
 
 # OS files
 .DS_Store

@@ -1,0 +1,177 @@
+import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
+import { render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import DailySummary from './DailySummary';
+import { ThemeContext } from '../context/ThemeContext';
+import { getDB, updateDB } from '../services/db';
+
+vi.mock('../services/db', () => ({
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+  getDB: vi.fn(),
+  updateDB: vi.fn(),
+}));
+
+vi.mock('../hooks/useAphorism', () => ({ useDailyQuote: () => 'Test Quote' }));
+
+vi.mock('html2canvas', () => ({
+  default: vi.fn(() => Promise.resolve({ toDataURL: () => 'data:image/png;base64,mock' })),
+}));
+
+vi.mock('../components/MarkdownEditor', () => ({
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (value?: string) => void;
+  }) => (
+    <textarea
+      aria-label="今日记录编辑器"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+const RealDate = Date;
+
+const buildDB = (sections: Record<string, boolean>) => ({
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {
+    '2026-05-13': {
+      date: '2026-05-13',
+      lifeLog: '今日记录内容',
+    },
+  },
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  settings: {
+    general: { username: 'Tester', theme: 'soil' },
+    companion: {
+      useCustomName: false,
+      customName: '',
+      tone: 'gentle',
+      nameUsage: 'balanced',
+      lateNightCare: true,
+      focusCare: true,
+    },
+    schedule: {
+      startHour: 8,
+      endHour: 22,
+      startOfWeek: 1,
+      dayStartHour: 0,
+      timeFormat: '24h',
+      dateFormat: 'YYYY-MM-DD',
+      dateSeparator: '-',
+    },
+    focus: {
+      defaultDuration: 25,
+      allowManualEntry: true,
+      sounds: { enabled: true, volume: 50 },
+    },
+    notifications: {
+      dailySummary: { enabled: false, time: '21:00' },
+      focusReminder: { enabled: false, interval: 120 },
+    },
+    interface: { showSplashScreen: false, buttonSfxEnabled: true, closeAction: 'ask' },
+    diet: { dailyWaterGoal: 2000 },
+    dailySummary: { sections },
+  },
+});
+
+describe('DailySummary garden stage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    const fixed = new RealDate('2026-05-13T12:00:00');
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) return fixed;
+        return new RealDate(...args);
+      }
+      static now() {
+        return fixed.getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+    (updateDB as any).mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    globalThis.Date = RealDate;
+  });
+
+  it('keeps the four-card stage semantic-only in dark garden tone', async () => {
+    (getDB as any).mockResolvedValue(
+      buildDB({
+        sleep: true,
+        focus: true,
+        diet: true,
+        journal: true,
+        tasks: true,
+        projectProgress: false,
+        habits: false,
+        tomorrowTasks: true,
+      }),
+    );
+
+    render(
+      <ThemeContext.Provider value={{ currentTheme: 'soil', isDarkMode: true }}>
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>
+      </ThemeContext.Provider>,
+    );
+
+    const gardenRoot = await screen.findByTestId('daily-summary-garden');
+    const primaryStage = within(gardenRoot).getByTestId('daily-summary-primary-stage');
+
+    expect(gardenRoot).toHaveAttribute('data-garden-tone', 'dark');
+    expect(within(primaryStage).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
+      'focus',
+      'journal',
+      'goals',
+      'tomorrow',
+    ]);
+    expect(screen.queryByTestId('daily-summary-secondary-stage')).not.toBeInTheDocument();
+    expect(screen.getByTestId('daily-summary-sleep-chip')).toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-diet-inset')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-water-inset')).not.toBeInTheDocument();
+  });
+});

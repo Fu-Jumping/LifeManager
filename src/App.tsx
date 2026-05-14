@@ -764,6 +764,7 @@ const AppInner: React.FC = () => {
   const currentItem = menuItems.find(i => i.key === currentKey);
   const currentTitle = currentItem?.label || 'LifeManager';
   const showFocus = currentKey === '3' || isFocusFullscreen;
+  const isDailySummaryPage = currentKey === '1' && !showFocus;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
   const sidebarMenuFallback = (
@@ -1014,7 +1015,7 @@ const AppInner: React.FC = () => {
           )}
           
           <Content style={{ 
-              margin: isFocusFullscreen ? 0 : '0 24px 24px', 
+              margin: isFocusFullscreen ? 0 : (isDailySummaryPage ? 0 : '0 24px 24px'), 
               display: 'flex',
               flexDirection: 'column',
               flex: 1,
@@ -1023,11 +1024,11 @@ const AppInner: React.FC = () => {
           }}>
             <div style={{
                 flex: 1,
-                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9') ? 'hidden' : 'auto',
+                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9' || isDailySummaryPage) ? 'hidden' : 'auto',
                 overflowX: 'hidden',
-                paddingRight: isFocusFullscreen ? 0 : 8,
-                paddingTop: isFocusFullscreen ? 0 : 16, // Add some top padding since header is smaller
-                paddingBottom: isFocusFullscreen ? 0 : 12,
+                paddingRight: (isFocusFullscreen || isDailySummaryPage) ? 0 : 8,
+                paddingTop: (isFocusFullscreen || isDailySummaryPage) ? 0 : 16,
+                paddingBottom: (isFocusFullscreen || isDailySummaryPage) ? 0 : 12,
                 minHeight: 0
             }}>
                 <div style={{ display: showFocus ? 'block' : 'none', height: '100%' }}>

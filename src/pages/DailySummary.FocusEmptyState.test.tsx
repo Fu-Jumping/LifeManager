@@ -123,14 +123,22 @@ describe('DailySummary 今日专注空状态', () => {
     );
 
     const focusCardTitle = await screen.findByText('今日专注');
-    const emptyDescription = await screen.findByText('暂无专注记录，开始学习吧！');
-    const emptyRoot = emptyDescription.closest('.ant-empty');
-    const focusCard = focusCardTitle.closest('.ant-card');
-    const cardBody = focusCard?.querySelector('.ant-card-body');
+    const emptyLead = await screen.findByText('暂无专注记录，');
+    const emptyTail = await screen.findByText('开始学习吧！');
+    const emptyRoot = await screen.findByTestId('daily-summary-focus-empty-state');
+    const focusPanel = await screen.findByTestId('daily-summary-focus-panel');
+    const cardBody = screen.getByTestId('daily-summary-focus-body');
+    const focusCard = cardBody.querySelector('.daily-summary-focus-card');
 
+    expect(focusCardTitle).toBeInTheDocument();
     expect(emptyRoot).toBeInTheDocument();
-    expect(cardBody?.children).toHaveLength(2);
-    expect(cardBody?.lastElementChild).toContainElement(emptyRoot);
+    expect(emptyRoot).toContainElement(emptyLead);
+    expect(emptyRoot).toContainElement(emptyTail);
+    expect(focusPanel.querySelector('.ant-empty')).toBeNull();
+    expect(cardBody).toContainElement(focusCard as HTMLElement);
+    expect(focusCard?.querySelector('.daily-summary-focus-card__summary')).toBeInTheDocument();
+    expect(focusCard?.children.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(focusCard?.lastElementChild).toContainElement(emptyRoot);
   });
 
   it('does not render tombstoned habits in the daily habit area', async () => {
