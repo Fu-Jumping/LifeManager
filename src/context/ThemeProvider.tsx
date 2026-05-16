@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState } from 'react';
-import { ConfigProvider, theme as antdTheme } from 'antd';
+import { ConfigProvider } from 'antd';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import type { AppSettings, StartupThemeSnapshot } from '../types';
@@ -82,8 +82,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return {
       token: {
         colorPrimary: preset.primary,
-        colorBgLayout: preset.bgLayout,
-        colorBgContainer: preset.bgContainer,
+        colorPrimaryHover: preset.primaryHover,
+        colorBgLayout: '#F0FDF4',
+        colorBgContainer: '#FFFFFF',
         borderRadius: 12,
         fontFamily: "'Nunito', 'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
       },
@@ -96,28 +97,24 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           actionsBg: 'transparent',
         },
         Layout: {
-          siderBg: preset.bgSider,
-          triggerBg: preset.bgSider,
-          bodyBg: preset.bgLayout,
-          headerBg: preset.bgLayout,
+          siderBg: '#064E3B',
+          triggerBg: '#064E3B',
+          bodyBg: '#F0FDF4',
+          headerBg: '#F0FDF4',
         },
         Menu: {
-          darkItemBg: preset.bgSider,
+          darkItemBg: '#064E3B',
           darkItemSelectedBg: preset.primary,
           darkItemColor: 'rgba(255, 255, 255, 0.7)',
           darkItemSelectedColor: '#ffffff',
           itemBg: 'transparent',
         },
       },
-      algorithm:
-        preset.colorScheme === 'dark'
-          ? antdTheme.darkAlgorithm
-          : antdTheme.defaultAlgorithm,
     };
   }, [resolvedTheme]);
 
   return (
-    <ThemeContext.Provider value={{ currentTheme: resolvedTheme, isDarkMode: resolvedTheme === 'soil' }}>
+    <ThemeContext.Provider value={{ currentTheme: resolvedTheme, isDarkMode: false }}>
       <ConfigProvider theme={antdConfig}>
         {children}
       </ConfigProvider>

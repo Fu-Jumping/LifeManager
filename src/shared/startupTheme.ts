@@ -2,104 +2,69 @@ import type { AppSettings, ResolvedThemeMode, StartupThemeSnapshot } from '../ty
 
 export interface ThemePalette {
   primary: string;
-  bgLayout: string;
-  bgSider: string;
-  bgContainer: string;
-  colorScheme: 'light' | 'dark';
+  primaryHover: string;
+  itemHover: string;
+  windowButton: string;
 }
+
+const FIXED_LIGHT_BACKGROUND = '#F0FDF4';
+const FIXED_COLOR_SCHEME = 'light' as const;
 
 export const THEME_PALETTES: Record<ResolvedThemeMode, ThemePalette> = {
   emerald: {
     primary: '#10B981',
-    bgLayout: '#F0FDF4',
-    bgSider: '#064E3B',
-    bgContainer: '#FFFFFF',
-    colorScheme: 'light',
-  },
-  soil: {
-    primary: '#34D399',
-    bgLayout: '#111827',
-    bgSider: '#000000',
-    bgContainer: '#1F2937',
-    colorScheme: 'dark',
+    primaryHover: '#34D399',
+    itemHover: 'rgba(16, 185, 129, 0.1)',
+    windowButton: '#047857',
   },
   sunrise: {
     primary: '#F59E0B',
-    bgLayout: '#FFFBEB',
-    bgSider: '#78350F',
-    bgContainer: '#FFFFFF',
-    colorScheme: 'light',
-  },
-  sunset: {
-    primary: '#8B5CF6',
-    bgLayout: '#F5F3FF',
-    bgSider: '#4C1D95',
-    bgContainer: '#FFFFFF',
-    colorScheme: 'light',
+    primaryHover: '#FBBF24',
+    itemHover: 'rgba(245, 158, 11, 0.12)',
+    windowButton: '#B45309',
   },
   mist: {
     primary: '#64748B',
-    bgLayout: '#F8FAFC',
-    bgSider: '#475569',
-    bgContainer: '#FFFFFF',
-    colorScheme: 'light',
+    primaryHover: '#475569',
+    itemHover: 'rgba(100, 116, 139, 0.12)',
+    windowButton: '#475569',
   },
   sky: {
     primary: '#0EA5E9',
-    bgLayout: '#F0F9FF',
-    bgSider: '#0C4A6E',
-    bgContainer: '#FFFFFF',
-    colorScheme: 'light',
+    primaryHover: '#0284C7',
+    itemHover: 'rgba(14, 165, 233, 0.12)',
+    windowButton: '#075985',
+  },
+  sunset: {
+    primary: '#8B5CF6',
+    primaryHover: '#A78BFA',
+    itemHover: 'rgba(139, 92, 246, 0.12)',
+    windowButton: '#6D28D9',
   },
 };
 
 const isResolvedThemeMode = (value: unknown): value is ResolvedThemeMode =>
   typeof value === 'string' && value in THEME_PALETTES;
 
-const normalizeUserTheme = (
+export const normalizeThemeAccent = (
   value: AppSettings['general']['theme'] | null | undefined,
-): AppSettings['general']['theme'] =>
-  value === 'auto'
-  || value === 'system'
-  || value === 'light'
-  || value === 'dark'
-  || isResolvedThemeMode(value)
-    ? value
-    : 'emerald';
+): ResolvedThemeMode => (isResolvedThemeMode(value) ? value : 'emerald');
 
 export const resolveConfiguredTheme = (
   value: AppSettings['general']['theme'] | null | undefined,
-  now = new Date(),
-): ResolvedThemeMode => {
-  const userTheme = normalizeUserTheme(value);
-
-  if (userTheme === 'auto' || userTheme === 'system') {
-    const hour = now.getHours();
-    if (hour >= 5 && hour < 8) return 'mist';
-    if (hour >= 8 && hour < 11) return 'sunrise';
-    if (hour >= 11 && hour < 14) return 'emerald';
-    if (hour >= 14 && hour < 16) return 'sky';
-    if (hour >= 16 && hour < 19) return 'sunset';
-    return 'soil';
-  }
-
-  if (userTheme === 'light') return 'emerald';
-  if (userTheme === 'dark') return 'soil';
-  return userTheme;
-};
+  _now = new Date(),
+): ResolvedThemeMode => normalizeThemeAccent(value);
 
 export const buildStartupThemeSnapshot = (
   value: AppSettings['general']['theme'] | null | undefined,
   now = new Date(),
 ): StartupThemeSnapshot => {
-  const userTheme = normalizeUserTheme(value);
-  const theme = resolveConfiguredTheme(userTheme, now);
-  const palette = THEME_PALETTES[theme];
+  const theme = resolveConfiguredTheme(value, now);
 
   return {
-    userTheme,
+    userTheme: theme,
     theme,
-    backgroundColor: palette.bgLayout,
-    colorScheme: palette.colorScheme,
+    backgroundColor: FIXED_LIGHT_BACKGROUND,
+    colorScheme: FIXED_COLOR_SCHEME,
   };
 };

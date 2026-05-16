@@ -14,6 +14,7 @@ interface BlockItemProps {
   focusBlock: (id: string, offset?: number) => void;
   focusPrevious: (id: string) => void;
   focusNext: (id: string) => void;
+  placeholder?: string;
 }
 
 const BlockItem: React.FC<BlockItemProps> = ({
@@ -28,6 +29,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   focusBlock,
   focusPrevious,
   focusNext,
+  placeholder,
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.src);
@@ -51,6 +53,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
     // Only update content if it actually changed to avoid cursor jumping
     // (React sometimes triggers onInput for other reasons)
     const newContent = e.currentTarget.innerHTML;
+
+    // Update data-empty attribute dynamically for immediate CSS feedback
+    const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
+    e.currentTarget.setAttribute('data-empty', isEmpty ? 'true' : 'false');
+
     if (newContent !== block.content) {
          updateBlock(block.id, { content: newContent });
     }
@@ -299,6 +306,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   }
 
   const getPlaceholder = () => {
+    if (placeholder) return placeholder;
     switch (block.type) {
         case 'h1': return '一级标题';
         case 'h2': return '二级标题';
@@ -311,11 +319,12 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const commonProps = {
     ref: contentRef,
     contentEditable: true,
-    className: `block-content block-${block.type}`,
+    className: `block-content-editable block-${block.type}`,
     onInput: handleInput,
     onKeyDown: handleKeyDown,
     suppressContentEditableWarning: true,
     'data-placeholder': getPlaceholder(),
+    'data-empty': !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '' ? 'true' : 'false',
     'data-block-id': block.id,
     onFocus: () => focusBlock(block.id),
     spellCheck: false,

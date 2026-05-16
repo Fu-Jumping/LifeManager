@@ -168,29 +168,19 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
       <Title level={4} style={sectionTitleStyle}>显示设置</Title>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-        <Form.Item name="theme" label="主题">
+        <Form.Item name="theme" label="强调色">
           <Select>
             <Option value="emerald">翠叶</Option>
-            <Option value="soil">深壤</Option>
-            <Option value="mist">晨雾</Option>
             <Option value="sunrise">朝阳</Option>
             <Option value="sky">晴空</Option>
             <Option value="sunset">暮光</Option>
-            <Option value="auto">自动切换</Option>
+            <Option value="mist">晨雾</Option>
           </Select>
         </Form.Item>
         <Form.Item name="showSplashScreen" label="开屏动画" valuePropName="checked">
           <Switch checkedChildren="开启" unCheckedChildren="关闭" />
         </Form.Item>
       </div>
-
-      <Form.Item shouldUpdate={(prev, curr) => prev.theme !== curr.theme} noStyle>
-        {({ getFieldValue }) => getFieldValue('theme') === 'auto' ? (
-          <Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
-            自动切换：05:00-08:00 晨雾，08:00-11:00 朝阳，11:00-14:00 翠叶，14:00-16:00 晴空，16:00-19:00 暮光，19:00-05:00 深壤。
-          </Text>
-        ) : null}
-      </Form.Item>
 
       <Divider style={{ margin: '24px 0 20px' }} />
 

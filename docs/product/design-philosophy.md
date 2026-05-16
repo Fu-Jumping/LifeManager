@@ -16,7 +16,7 @@ graph TD
     A --> C[强聚合页]
     A --> D[确认后写入]
     A --> E[命名一致]
-    A --> F[深色模式与响应式一致]
+    A --> F[固定浅色基底与响应式一致]
     A --> G[局部反馈优先]
 ```
 
@@ -107,16 +107,16 @@ AI 不是直接替用户操作数据，而是先产出候选，再由用户确�
 - 从用户使用角度：降低记忆负担，减少“这个词是不是那个东西”的转换成本。
 - 从产品经理设计角度：让产品名词体系稳定，便于后续扩展和文档维护。
 
-## 深色模式与响应式一致
+## 固定浅色基底与响应式一致
 
 ### 原则
 
-深色模式和响应式不是发布后补丁，而是每个新 UI 都应默认兼容的基础能力。
+当前产品外观以固定浅色基底和强调色为基础，响应式仍是每个新 UI 都应默认兼容的基础能力。
 
 ### 对应做法
 
-- 新增或修改 UI 后要检查窄屏、宽屏、浅色、深色。
-- 浮层、图标、滚动条、卡片阴影都要考虑不同主题下的对比度。
+- 新增或修改 UI 后要检查窄屏、宽屏和固定浅色基底下的对比。
+- 浮层、图标、滚动条、卡片阴影都要考虑不同强调色下的可读性。
 - 重点操作区域尽量避免因滚动条或裁切导致对齐断裂。
 
 ### 为什么这样做
@@ -164,4 +164,4 @@ AI 不是直接替用户操作数据，而是先产出候选，再由用户确�
 - 聚合页代表：`src/pages/DailySummary.tsx`、`src/pages/TaskManager.tsx`
 - AI 候选确认：`src/pages/AIAssistant/index.tsx`、`src/components/AIAssistant/CandidateCards.tsx`
 - 命名一致落点：`src/components/DailySummaryExport.tsx`、`src/components/settings/UserOptionsDisplayTab.tsx`
-- 深色模式与全局样式：`src/index.css`、`src/styles/themes.css`
+- 固定浅色基底与强调色：`src/index.css`、`src/styles/themes.css`

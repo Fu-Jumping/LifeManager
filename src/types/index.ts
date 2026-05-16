@@ -396,7 +396,7 @@ export interface DailySummarySections {
   tomorrowTasks: boolean;
 }
 
-export type ResolvedThemeMode = 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'mist' | 'sky';
+export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky';
 
 export interface StartupThemeSnapshot {
   userTheme: AppSettings['general']['theme'];
@@ -409,7 +409,7 @@ export interface AppSettings {
   general: {
     username: string;
     avatar?: string;
-    theme: 'emerald' | 'soil' | 'sunrise' | 'sunset' | 'auto' | 'light' | 'dark' | 'system';
+    theme: 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky' | 'soil' | 'auto' | 'light' | 'dark' | 'system';
     signature?: string;
     exportPath?: string;
     greetings?: {

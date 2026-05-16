@@ -5,7 +5,9 @@ import WeeklySummaryExport from './WeeklySummaryExport';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
+  cellProps: [] as Record<string, any>[],
   lineProps: [] as Record<string, any>[],
+  gridProps: [] as Record<string, any>[],
 };
 
 vi.mock('recharts', () => ({
@@ -15,7 +17,10 @@ vi.mock('recharts', () => ({
     captured.pieProps.push(props);
     return <div>{props.children}</div>;
   },
-  Cell: () => <div />,
+  Cell: (props: any) => {
+    captured.cellProps.push(props);
+    return <div />;
+  },
   Tooltip: () => <div />,
   Legend: () => <div />,
   LineChart: ({ children }: any) => <div>{children}</div>,
@@ -25,7 +30,10 @@ vi.mock('recharts', () => ({
   },
   XAxis: () => <div />,
   YAxis: () => <div />,
-  CartesianGrid: () => <div />,
+  CartesianGrid: (props: any) => {
+    captured.gridProps.push(props);
+    return <div />;
+  },
   BarChart: ({ children }: any) => <div>{children}</div>,
   Bar: () => <div />,
   ReferenceLine: () => <div />,
@@ -38,7 +46,9 @@ vi.mock('./MarkdownEditor', () => ({
 describe('WeeklySummaryExport', () => {
   beforeEach(() => {
     captured.pieProps = [];
+    captured.cellProps = [];
     captured.lineProps = [];
+    captured.gridProps = [];
   });
 
   it('renders project date summary instead of project kind and status on weekly export cards', () => {
@@ -117,5 +127,25 @@ describe('WeeklySummaryExport', () => {
     expect(captured.lineProps).not.toHaveLength(0);
     expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
+  });
+
+  it('keeps chart colors light while preserving accent theme metadata', () => {
+    render(
+      <WeeklySummaryExport
+        startDate="2026-03-10"
+        endDate="2026-03-16"
+        stats={{ totalFocus: 120, avgFocus: 20, completionRate: '60%' }}
+        dailyFocus={[{ date: '2026-03-10', value: 30, label: '周一' }]}
+        tagDistribution={[{ name: '深度工作', value: 80 }]}
+        habits={[]}
+        reviewContent=""
+        nextWeekPlan=""
+        theme="sunset"
+      />,
+    );
+
+    expect(document.getElementById('weekly-summary-export')).toHaveAttribute('data-theme', 'sunset');
+    expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
+    expect(captured.gridProps.at(0)?.stroke).toBe('#E5E7EB');
   });
 });

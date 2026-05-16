@@ -2045,4 +2045,53 @@ describe('ai assistant commands', () => {
     );
   });
 
+  it('normalizes legacy dark theme settings before defaulting task candidate color', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-legacy-color-default-1',
+      readSettings: vi.fn(async () => ({
+        general: {
+          username: 'User',
+          theme: 'dark',
+        },
+      })),
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '整理旧主题设置',
+        isDailyPlan: false,
+      },
+      {
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'ai-task-legacy-color-default-1',
+        title: '整理旧主题设置',
+        color: '#10b981',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+  });
+
 });

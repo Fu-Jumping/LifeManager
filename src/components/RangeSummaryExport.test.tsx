@@ -6,7 +6,9 @@ import RangeSummaryExport from './RangeSummaryExport';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
+  cellProps: [] as Record<string, any>[],
   lineProps: [] as Record<string, any>[],
+  gridProps: [] as Record<string, any>[],
 };
 
 vi.mock('recharts', () => ({
@@ -16,7 +18,10 @@ vi.mock('recharts', () => ({
     captured.pieProps.push(props);
     return <div>{props.children}</div>;
   },
-  Cell: () => <div />,
+  Cell: (props: any) => {
+    captured.cellProps.push(props);
+    return <div />;
+  },
   Tooltip: () => <div />,
   Legend: () => <div />,
   LineChart: ({ children }: any) => <div>{children}</div>,
@@ -26,7 +31,10 @@ vi.mock('recharts', () => ({
   },
   XAxis: () => <div />,
   YAxis: () => <div />,
-  CartesianGrid: () => <div />,
+  CartesianGrid: (props: any) => {
+    captured.gridProps.push(props);
+    return <div />;
+  },
   BarChart: ({ children }: any) => <div>{children}</div>,
   Bar: () => <div />,
   ReferenceLine: () => <div />,
@@ -35,7 +43,9 @@ vi.mock('recharts', () => ({
 describe('RangeSummaryExport', () => {
   beforeEach(() => {
     captured.pieProps = [];
+    captured.cellProps = [];
     captured.lineProps = [];
+    captured.gridProps = [];
   });
 
   it('uses neutral range wording instead of weekly or monthly copy', () => {
@@ -81,5 +91,24 @@ describe('RangeSummaryExport', () => {
     expect(captured.lineProps).not.toHaveLength(0);
     expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
+  });
+
+  it('keeps chart colors light while preserving accent theme metadata', () => {
+    render(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-10"
+        stats={{ totalFocus: 300, avgFocus: 30, completionRate: '60%' }}
+        dailyFocus={[{ date: '2026-04-01', value: 30, label: '2026-04-01' }]}
+        tagDistribution={[{ name: '深度工作', value: 180 }]}
+        habits={[]}
+        progressTasks={[]}
+        theme="sunset"
+      />,
+    );
+
+    expect(screen.getByTestId('range-summary-export')).toHaveAttribute('data-theme', 'sunset');
+    expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
+    expect(captured.gridProps.at(0)?.stroke).toBe('#E5E7EB');
   });
 });

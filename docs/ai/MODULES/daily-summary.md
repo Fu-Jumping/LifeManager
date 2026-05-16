@@ -28,7 +28,7 @@
 - 数据容器：仍在 `src/pages/DailySummary.tsx`
 - 场景皮肤层：`src/pages/daily-summary/DailySummaryGardenScene.tsx`
 - 布局补位规则：`src/pages/daily-summary/gardenLayout.ts`
-- 浅深两态映射：`src/pages/daily-summary/gardenTheme.ts`
+- 视觉基线：固定拟真浅色材质，不再维护局部深色 tone 映射
 
 关键约束：
 
@@ -174,17 +174,15 @@ Hero 区承担顶部信息与操作总入口，包含：
 - 舞台底图必须横向优先铺满；不能再使用会在低高度下两侧露白的 `contain` 式策略
 - 舞台底部当前拆成“石墙层 + 草地前景层”的视觉分工，石墙和草地都要稳定锚定在主界面底部
 
-### 3.5 局部主题规则
+### 3.5 局部视觉规则
 
-DailySummary 页面不再跟随全局多配色体系做完整映射，只保留局部两态：
-
-- `soil` => `dark`
-- 其余已解析主题 => `light`
+DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背景切换或暗色外观切换。
 
 说明：
 
-- 这是 DailySummary 局部视觉变量策略，不影响其它页面继续沿用原主题体系
-- 深浅态变量定义放在 `DailySummaryGardenScene.css`
+- 背景贴图、木框、玻璃、陶土等材质以固定浅色场景为基线
+- 少量交互强调态可以继续读取 `--color-primary`
+- 不再通过专用 DOM tone 属性或局部 resolver 输出深色变量分支
 
 ## 4. 高频修改入口
 
@@ -211,7 +209,6 @@ DailySummary 页面不再跟随全局多配色体系做完整映射，只保留�
 - `src/pages/daily-summary/DailySummaryGardenScene.tsx`
 - `src/pages/daily-summary/DailySummaryGardenScene.css`
 - `src/pages/daily-summary/gardenLayout.ts`
-- `src/pages/daily-summary/gardenTheme.ts`
 
 ### 4.4 改 AI 上下文入口与来源状态恢复
 
@@ -238,7 +235,6 @@ DailySummary 页面不再跟随全局多配色体系做完整映射，只保留�
 - `src/pages/DailySummary.SupplementaryButton.test.tsx`
 - `src/pages/DailySummary.DayStartDefaultView.test.tsx`
 - `src/pages/daily-summary/gardenLayout.test.ts`
-- `src/pages/daily-summary/gardenTheme.test.ts`
 
 ## 6. 搜索关键词
 
@@ -250,4 +246,3 @@ DailySummary 页面不再跟随全局多配色体系做完整映射，只保留�
 - `buildDailySummaryAIContextSummary`
 - `DailySummaryGardenScene`
 - `buildDailySummaryGardenLayout`
-- `resolveDailySummaryGardenTone`

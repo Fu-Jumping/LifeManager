@@ -13,7 +13,7 @@ describe('BlockEditor focus behavior', () => {
   it('focuses the clicked paragraph block', async () => {
     const onChange = () => {}
     const { container } = render(<BlockEditor value={md} onChange={onChange} />)
-    const blocks = Array.from(container.querySelectorAll('.block-content')) as HTMLElement[]
+    const blocks = Array.from(container.querySelectorAll('.block-content-editable')) as HTMLElement[]
     await act(async () => {
       fireEvent.mouseDown(blocks[1])
       blocks[1].focus()
@@ -24,7 +24,7 @@ describe('BlockEditor focus behavior', () => {
   it('clicking bullet area focuses list content', async () => {
     const onChange = () => {}
     const { container } = render(<BlockEditor value={md} onChange={onChange} />)
-    const listContent = container.querySelectorAll('.block-content')[2] as HTMLElement
+    const listContent = container.querySelectorAll('.block-content-editable')[2] as HTMLElement
     const wrapper = listContent.parentElement?.parentElement as HTMLElement
     await act(async () => {
       fireEvent.mouseDown(wrapper)

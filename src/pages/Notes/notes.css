@@ -1331,6 +1331,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   font-size: 16px;
   line-height: 1.75;
   max-width: none;
+  position: relative;
 }
 
 .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,

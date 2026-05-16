@@ -35,7 +35,6 @@ import {
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import DailySummaryGardenScene from './daily-summary/DailySummaryGardenScene';
 import { buildDailySummaryGardenLayout } from './daily-summary/gardenLayout';
-import { resolveDailySummaryGardenTone } from './daily-summary/gardenTheme';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -1023,7 +1022,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...data.settings?.dailySummary?.sections,
   };
-  const gardenTone = resolveDailySummaryGardenTone(currentTheme);
   const gardenLayout = buildDailySummaryGardenLayout(sectionVisibility);
   const hasGoalsCard = sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits;
   const hasTomorrowCard = sectionVisibility.tomorrowTasks;
@@ -1041,8 +1039,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     border: 'none',
     borderRadius: 999,
     background: 'transparent',
-    color: selected ? 'var(--color-primary)' : 'rgba(255,255,255,0.84)',
+    color: 'var(--daily-summary-garden-accent-ink)',
     fontWeight: selected ? 600 : 500,
+    textShadow: '0 1px 0 rgba(255, 255, 255, 0.78), 0 2px 6px rgba(15, 77, 39, 0.24)',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1333,79 +1332,115 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       bodyClassName="daily-summary-garden-panel__body--focus"
     >
       <div className="daily-summary-focus-card">
-        <div className="daily-summary-focus-card__summary">
-          <div className="daily-summary-focus-card__value">
-            {(() => {
-              const d = formatDuration(totalFocusTime);
-              if (d.unit === 'h') {
-                return (
-                  <>
-                    <span className="daily-summary-focus-card__value-number">{d.value}</span>
-                    <span className="daily-summary-focus-card__value-unit">H</span>
-                  </>
-                );
-              }
-              if (d.value.includes('h ')) {
-                const [h, m] = d.value.split('h ');
-                return (
-                  <span className="daily-summary-focus-card__value-pair">
-                    <span>
-                      <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{h}</span>
-                      <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">小时</span>
-                    </span>
-                    <span>
-                      <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{m}</span>
-                      <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">分钟</span>
-                    </span>
-                  </span>
-                );
-              }
-              return (
-                <>
-                  <span className="daily-summary-focus-card__value-number">{d.value}</span>
-                  <span className="daily-summary-focus-card__value-unit">分钟</span>
-                </>
-              );
-            })()}
-          </div>
-          <div className="daily-summary-focus-card__caption">今日总专注时长</div>
-        </div>
-
         {todayFocusDisplayEntries.length > 0 ? (
-          <div
-            className={`daily-summary-focus-card__list ${focusListScrollbar.scrollbarClassName}`}
-            onScroll={focusListScrollbar.handleScroll}
-          >
-            {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
-              <button
-                key={item.id}
-                type="button"
-                className="daily-summary-focus-card__list-item"
-                onClick={() => {
-                  setSelectedFocusLog(sessionRecord);
-                  setIsFocusDetailVisible(true);
-                }}
-              >
-                <div className="daily-summary-focus-card__list-copy">
-                  <Tag color="blue">
-                    {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
-                  </Tag>
-                  <span className="daily-summary-focus-card__list-title">{item.tag}</span>
-                </div>
-                <span className="daily-summary-focus-card__list-duration">
-                  {formatDurationText(item.duration)}
-                </span>
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="daily-summary-focus-card__compact-summary">
+              <div className="daily-summary-focus-card__compact-caption">今日总专注</div>
+              <div className="daily-summary-focus-card__compact-value">
+                {(() => {
+                  const d = formatDuration(totalFocusTime);
+                  if (d.unit === 'h') {
+                    return (
+                      <>
+                        <span className="daily-summary-focus-card__compact-value-number">{d.value}</span>
+                        <span className="daily-summary-focus-card__compact-value-unit">小时</span>
+                      </>
+                    );
+                  }
+                  if (d.value.includes('h ')) {
+                    const [h, m] = d.value.split('h ');
+                    return (
+                      <>
+                        <span className="daily-summary-focus-card__compact-value-number">{h}</span>
+                        <span className="daily-summary-focus-card__compact-value-unit">小时</span>
+                        <span className="daily-summary-focus-card__compact-value-number" style={{ marginLeft: 6 }}>{m}</span>
+                        <span className="daily-summary-focus-card__compact-value-unit">分钟</span>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <span className="daily-summary-focus-card__compact-value-number">{d.value}</span>
+                      <span className="daily-summary-focus-card__compact-value-unit">分钟</span>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+            <div
+              className={`daily-summary-focus-card__list ${focusListScrollbar.scrollbarClassName}`}
+              onScroll={focusListScrollbar.handleScroll}
+            >
+              {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="daily-summary-focus-card__list-item"
+                  onClick={() => {
+                    setSelectedFocusLog(sessionRecord);
+                    setIsFocusDetailVisible(true);
+                  }}
+                >
+                  <div className="daily-summary-focus-card__list-copy">
+                    <Tag color="blue">
+                      {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
+                    </Tag>
+                    <span className="daily-summary-focus-card__list-title">{item.tag}</span>
+                  </div>
+                  <span className="daily-summary-focus-card__list-duration">
+                    {formatDurationText(item.duration)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
         ) : (
-          <div
-            data-testid="daily-summary-focus-empty-state"
-            className="daily-summary-focus-card__empty"
-          >
-            <div>暂无专注记录，</div>
-            <div>开始学习吧！</div>
-          </div>
+          <>
+            <div className="daily-summary-focus-card__summary">
+              <div className="daily-summary-focus-card__value">
+                {(() => {
+                  const d = formatDuration(totalFocusTime);
+                  if (d.unit === 'h') {
+                    return (
+                      <>
+                        <span className="daily-summary-focus-card__value-number">{d.value}</span>
+                        <span className="daily-summary-focus-card__value-unit">H</span>
+                      </>
+                    );
+                  }
+                  if (d.value.includes('h ')) {
+                    const [h, m] = d.value.split('h ');
+                    return (
+                      <span className="daily-summary-focus-card__value-pair">
+                        <span>
+                          <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{h}</span>
+                          <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">小时</span>
+                        </span>
+                        <span>
+                          <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{m}</span>
+                          <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">分钟</span>
+                        </span>
+                      </span>
+                    );
+                  }
+                  return (
+                    <>
+                      <span className="daily-summary-focus-card__value-number">{d.value}</span>
+                      <span className="daily-summary-focus-card__value-unit">分钟</span>
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="daily-summary-focus-card__caption">今日总专注时长</div>
+            </div>
+            <div
+              data-testid="daily-summary-focus-empty-state"
+              className="daily-summary-focus-card__empty"
+            >
+              <div>暂无专注记录，</div>
+              <div>开始学习吧！</div>
+            </div>
+          </>
         )}
       </div>
     </DailySummaryGardenPanel>
@@ -1493,10 +1528,41 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             }
             .daily-summary-journal-editor .block-editor-content {
               min-height: 0 !important;
-              padding: 0 0 24px !important;
+              padding: calc(var(--daily-summary-scroll-fade-size, 18px) + 8px) 0 24px !important;
               background: transparent !important;
               flex: 1 1 auto !important;
               overflow: auto !important;
+              box-sizing: border-box !important;
+              position: relative !important;
+            }
+            .daily-summary-journal-editor .block-editor-content .mdxeditor-content-editable {
+              min-height: 100% !important;
+            }
+            .daily-summary-journal-editor .block-editor-content::before {
+              content: attr(data-placeholder);
+              position: absolute;
+              left: 50%;
+              top: 42%;
+              transform: translate(-50%, -50%);
+              width: max-content;
+              max-width: calc(100% - 40px);
+              color: var(--daily-summary-garden-text-muted);
+              pointer-events: none;
+              font-style: normal;
+              font-size: clamp(15px, 1.1vw, 17px);
+              line-height: 1.7;
+              letter-spacing: 0.02em;
+              text-align: center;
+              opacity: 0;
+              white-space: nowrap;
+              z-index: 10;
+              transition: opacity 0.18s ease;
+            }
+            .daily-summary-journal-editor .block-editor-content:has(.block-item:first-child .block-content-editable[data-empty="true"])::before {
+              opacity: 0.92;
+            }
+            .daily-summary-journal-editor .block-editor-content .block-item:first-child .block-content-editable[data-empty="true"]::before {
+              content: none;
             }
             .daily-summary-journal-editor .ProseMirror,
             .daily-summary-journal-editor .block-content-editable,
@@ -1840,7 +1906,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }}
     >
       <DailySummaryGardenScene
-        tone={gardenTone}
         heroTitle={heroGreetingTitle}
         heroSubtitle={heroGreetingSubtitle || undefined}
         heroQuote={`“${quote}”`}

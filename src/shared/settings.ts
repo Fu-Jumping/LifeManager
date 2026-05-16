@@ -15,6 +15,7 @@ import type {
 import {
   getAIProviderPreset,
 } from './ai/providerPresets';
+import { normalizeThemeAccent } from './startupTheme';
 import type {
   AIConnectionValidationErrorCode,
   AIConnectionValidationResult,
@@ -80,7 +81,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   general: {
     username: '用户',
     avatar: undefined,
-    theme: 'auto',
+    theme: 'emerald',
     signature: 'To be a better self',
     greetings: {},
   },
@@ -556,6 +557,7 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
   general: {
     ...base.general,
     ...settings?.general,
+    theme: normalizeThemeAccent(settings?.general?.theme ?? base.general.theme),
   },
   companion: {
     ...base.companion,

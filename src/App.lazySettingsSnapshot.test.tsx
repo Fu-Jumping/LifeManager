@@ -77,9 +77,9 @@ describe('App settings snapshot bootstrap', () => {
       onZoomChanged: vi.fn(() => () => {}),
       onOpenPage: vi.fn(() => () => {}),
       getStartupThemeSnapshot: vi.fn(() => ({
-        userTheme: 'sunset',
-        theme: 'sunset',
-        backgroundColor: '#F5F3FF',
+        userTheme: 'sky',
+        theme: 'sky',
+        backgroundColor: '#F0FDF4',
         colorScheme: 'light',
       })),
     };
@@ -112,9 +112,9 @@ describe('App settings snapshot bootstrap', () => {
       ...(window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI,
       dbRead: vi.fn(() => new Promise(() => {})),
       getStartupThemeSnapshot: vi.fn(() => ({
-        userTheme: 'sunset',
-        theme: 'sunset',
-        backgroundColor: '#F5F3FF',
+        userTheme: 'sky',
+        theme: 'sky',
+        backgroundColor: '#F0FDF4',
         colorScheme: 'light',
       })),
     };
@@ -123,10 +123,10 @@ describe('App settings snapshot bootstrap', () => {
 
     const view = render(<App />);
 
-    expect(document.documentElement).toHaveAttribute('data-theme', 'sunset');
-    expect(document.body).toHaveAttribute('data-theme', 'sunset');
-    expect(document.documentElement.style.backgroundColor).toBe('rgb(245, 243, 255)');
-    expect(document.body.style.backgroundColor).toBe('rgb(245, 243, 255)');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
+    expect(document.body).toHaveAttribute('data-theme', 'sky');
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(240, 253, 244)');
+    expect(document.body.style.backgroundColor).toBe('rgb(240, 253, 244)');
 
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
     view.unmount();

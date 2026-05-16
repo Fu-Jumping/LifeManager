@@ -7,7 +7,6 @@ import focusWateringCan from '../../assets/daily-summary-garden/focus-watering-c
 import tomorrowFence from '../../assets/daily-summary-garden/tomorrow-fence.png';
 import habitSign from '../../assets/daily-summary-garden/habit-sign.png';
 import type { DailySummaryGardenCardKey } from './gardenLayout';
-import type { DailySummaryGardenTone } from './gardenTheme';
 import './DailySummaryGardenScene.css';
 
 const slotWidthMap: Record<DailySummaryGardenCardKey, number> = {
@@ -20,7 +19,6 @@ const slotWidthMap: Record<DailySummaryGardenCardKey, number> = {
 };
 
 export interface DailySummaryGardenSceneProps {
-  tone: DailySummaryGardenTone;
   heroTitle: React.ReactNode;
   heroSubtitle?: React.ReactNode;
   heroQuote?: React.ReactNode;
@@ -85,7 +83,6 @@ const renderSlot = (
 };
 
 const DailySummaryGardenScene: React.FC<DailySummaryGardenSceneProps> = ({
-  tone,
   heroTitle,
   heroSubtitle,
   heroQuote,
@@ -108,7 +105,6 @@ const DailySummaryGardenScene: React.FC<DailySummaryGardenSceneProps> = ({
   return (
     <div
       data-testid="daily-summary-garden"
-      data-garden-tone={tone}
       data-primary-count={primaryKeys.length}
       data-secondary-count={secondaryKeys.length}
       className="daily-summary-garden"

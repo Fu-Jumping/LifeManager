@@ -34,9 +34,9 @@ describe('ThemeProvider startup theme bootstrap', () => {
       onUpdateError: vi.fn(() => () => {}),
       onMaximizedChange: vi.fn(() => () => {}),
       getStartupThemeSnapshot: vi.fn(() => ({
-        userTheme: 'sunset',
-        theme: 'sunset',
-        backgroundColor: '#F5F3FF',
+        userTheme: 'sky',
+        theme: 'sky',
+        backgroundColor: '#F0FDF4',
         colorScheme: 'light',
       })),
     };
@@ -59,14 +59,14 @@ describe('ThemeProvider startup theme bootstrap', () => {
     );
 
     await waitFor(() => {
-      expect(document.documentElement).toHaveAttribute('data-theme', 'sunset');
+      expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
     });
 
-    expect(document.body).toHaveAttribute('data-theme', 'sunset');
-    expect(document.documentElement.style.backgroundColor).toBe('rgb(245, 243, 255)');
-    expect(document.body.style.backgroundColor).toBe('rgb(245, 243, 255)');
+    expect(document.body).toHaveAttribute('data-theme', 'sky');
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(240, 253, 244)');
+    expect(document.body.style.backgroundColor).toBe('rgb(240, 253, 244)');
     expect(document.documentElement.style.colorScheme).toBe('light');
     expect(document.body.style.colorScheme).toBe('light');
-    expect(view.getByTestId('theme-probe')).toHaveTextContent('sunset');
+    expect(view.getByTestId('theme-probe')).toHaveTextContent('sky');
   });
 });

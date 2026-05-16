@@ -187,17 +187,18 @@ Notes 与 JournalLibrary 使用了相似的编辑体验，但不是同一套数�
 - 日记仍然与每日总结逻辑对齐
 - 两者既能共享编辑器体验，又不会把数据模型混在一起
 
-## 主题与视觉基础层
+## 强调色与视觉基础层
 
 桌面端的视觉基础层并不只是一套颜色变量，它还承担：
 
-- 浅色 / 深色主题切换
+- 固定浅色产品基底
+- 强调色变量
 - 全局背景与表面层次
 - Tooltip / passive Popover 的统一气泡风格
 - transient scrollbar 的显隐行为
 - 页面级加载占位的统一居中
 
-这意味着产品的视觉一致性不是由单页面自己维护，而是由全局样式和主题系统托底。
+这意味着产品的视觉一致性不是由单页面自己维护，而是由全局样式和强调色系统托底。`general.theme` 仍是兼容字段名，但当前产品语义是 accent color。
 
 ## 同步与云端边界
 
@@ -215,4 +216,4 @@ Notes 与 JournalLibrary 使用了相似的编辑体验，但不是同一套数�
 - lowdb 与本地 DB：`electron/db.ts`、`src/services/db.ts`
 - AI 解析：`electron/ai/parseInput.ts`
 - 页面主体：`src/pages/*`
-- 用户选项与主题：`src/components/UserOptionsModalContent.tsx`、`src/styles/themes.css`、`src/index.css`
+- 用户选项与强调色：`src/components/UserOptionsModalContent.tsx`、`src/styles/themes.css`、`src/index.css`

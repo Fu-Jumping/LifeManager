@@ -61,6 +61,19 @@ const createValidationResult = (
 });
 
 describe('shared settings sync metadata', () => {
+  it('normalizes legacy theme values to the default accent in merged settings', () => {
+    expect(normalizeSettings({ general: { theme: 'soil' } }).settings.general.theme).toBe('emerald');
+    expect(normalizeSettings({ general: { theme: 'dark' } }).settings.general.theme).toBe('emerald');
+    expect(normalizeSettings({ general: { theme: 'auto' } }).settings.general.theme).toBe('emerald');
+    expect(normalizeSettings({ general: { theme: 'system' } }).settings.general.theme).toBe('emerald');
+  });
+
+  it('keeps active accent values in user settings metadata', () => {
+    const normalized = normalizeSettings({ general: { theme: 'sunset' } });
+
+    expect(normalized.userSettings.general.theme).toBe('sunset');
+  });
+
   it('normalizes user/device settings split with a full path metadata envelope', () => {
     const validation = createValidationResult();
     const normalized = normalizeSettings({

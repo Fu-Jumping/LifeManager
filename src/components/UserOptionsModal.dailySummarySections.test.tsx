@@ -201,6 +201,10 @@ describe('UserOptionsModal daily summary sections', () => {
     const displayTab = await screen.findByRole('tab', { name: /显示设置/ });
     fireEvent.click(displayTab);
 
+    expect(await screen.findByText('强调色')).toBeInTheDocument();
+    expect(screen.queryByText('自动切换')).not.toBeInTheDocument();
+    expect(screen.queryByText(['深', '壤'].join(''))).not.toBeInTheDocument();
+
     expect(screen.queryByRole('tab', { name: /^每日总结$/ })).not.toBeInTheDocument();
     expect(screen.queryByText('效果预览')).not.toBeInTheDocument();
 

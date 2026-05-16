@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  getDefaultTaskColorFromSettings,
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from './taskDefaults';
+import taskDefaultsSource from './taskDefaults.ts?raw';
 
 describe('task defaults scene inference', () => {
+  it('does not retain the legacy soil task color branch', () => {
+    expect(taskDefaultsSource).not.toContain("case 'soil'");
+  });
+
+  it('normalizes legacy dark settings to the default accent task color', () => {
+    expect(getDefaultTaskColorFromSettings({ general: { theme: 'dark' } })).toBe('#10b981');
+  });
+
   it('maps the AI-only habit scene onto self growth for write-time usage', () => {
     expect(normalizeAIAssistantTaskScene('habit')).toBe('self_growth');
     expect(normalizeAIAssistantTaskScene('study')).toBe('study');

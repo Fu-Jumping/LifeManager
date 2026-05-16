@@ -17,6 +17,7 @@ interface BlockEditorProps {
   hideToolbar?: boolean;
   collapsibleToolbar?: boolean;
   toolbarBackground?: string;
+  placeholder?: string;
 }
 
 const getSafeCommandState = (command: string) => {
@@ -51,7 +52,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   readOnly = false,
   hideToolbar = false,
   collapsibleToolbar = false,
-  toolbarBackground = 'var(--color-bg-container)'
+  toolbarBackground = 'var(--color-bg-container)',
+  placeholder
 }) => {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
@@ -843,6 +845,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         ref={editorRef}
         onMouseDownCapture={handleContentMouseDownCapture}
         onKeyDownCapture={handleContentKeyDownCapture}
+        data-placeholder={placeholder}
       >
         {blocks.map((block, i) => {
           let index: number | undefined;
@@ -856,6 +859,13 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
               }
             }
             index = count;
+          }
+
+          // Determine placeholder. Use parent placeholder only if it's the only block and empty.
+          let itemPlaceholder;
+          const isEmptyBlock = !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '';
+          if (blocks.length === 1 && isEmptyBlock && placeholder) {
+            itemPlaceholder = placeholder;
           }
 
           return (
@@ -872,6 +882,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
               focusBlock={focusBlock}
               focusPrevious={focusPrevious}
               focusNext={focusNext}
+              placeholder={itemPlaceholder}
             />
           );
         })}

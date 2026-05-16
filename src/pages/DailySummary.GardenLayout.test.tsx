@@ -4,8 +4,13 @@ import { render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DailySummary from './DailySummary';
+import dailySummarySource from './DailySummary.tsx?raw';
+import gardenSceneSource from './daily-summary/DailySummaryGardenScene.tsx?raw';
 import { ThemeContext } from '../context/ThemeContext';
 import { getDB, updateDB } from '../services/db';
+
+const GARDEN_TONE_ATTRIBUTE = ['data', 'garden', 'tone'].join('-');
+const GARDEN_TONE_RESOLVER = ['resolveDailySummaryGarden', 'Tone'].join('');
 
 vi.mock('../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
@@ -81,7 +86,7 @@ const buildDB = (sections: Record<string, boolean>) => ({
   dietRecords: [],
   waterRecords: [],
   settings: {
-    general: { username: 'Tester', theme: 'soil' },
+    general: { username: 'Tester', theme: 'emerald' },
     companion: {
       useCustomName: false,
       customName: '',
@@ -137,7 +142,7 @@ describe('DailySummary garden stage', () => {
     globalThis.Date = RealDate;
   });
 
-  it('keeps the four-card stage semantic-only in dark garden tone', async () => {
+  it('keeps the four-card stage semantic-only without garden tone switching', async () => {
     (getDB as any).mockResolvedValue(
       buildDB({
         sleep: true,
@@ -152,7 +157,7 @@ describe('DailySummary garden stage', () => {
     );
 
     render(
-      <ThemeContext.Provider value={{ currentTheme: 'soil', isDarkMode: true }}>
+      <ThemeContext.Provider value={{ currentTheme: 'emerald', isDarkMode: false }}>
         <AntdApp>
           <DailySummary />
         </AntdApp>
@@ -162,7 +167,7 @@ describe('DailySummary garden stage', () => {
     const gardenRoot = await screen.findByTestId('daily-summary-garden');
     const primaryStage = within(gardenRoot).getByTestId('daily-summary-primary-stage');
 
-    expect(gardenRoot).toHaveAttribute('data-garden-tone', 'dark');
+    expect(gardenRoot).not.toHaveAttribute(GARDEN_TONE_ATTRIBUTE);
     expect(within(primaryStage).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
       'focus',
       'journal',
@@ -173,5 +178,10 @@ describe('DailySummary garden stage', () => {
     expect(screen.getByTestId('daily-summary-sleep-chip')).toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-diet-inset')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-water-inset')).not.toBeInTheDocument();
+  });
+
+  it('does not keep garden tone plumbing in DailySummary sources', () => {
+    expect(dailySummarySource).not.toContain(GARDEN_TONE_RESOLVER);
+    expect(gardenSceneSource).not.toContain(GARDEN_TONE_ATTRIBUTE);
   });
 });

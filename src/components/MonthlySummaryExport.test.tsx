@@ -5,7 +5,9 @@ import MonthlySummaryExport from './MonthlySummaryExport';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
+  cellProps: [] as Record<string, any>[],
   lineProps: [] as Record<string, any>[],
+  gridProps: [] as Record<string, any>[],
 };
 
 vi.mock('recharts', () => ({
@@ -15,7 +17,10 @@ vi.mock('recharts', () => ({
     captured.pieProps.push(props);
     return <div>{props.children}</div>;
   },
-  Cell: () => <div />,
+  Cell: (props: any) => {
+    captured.cellProps.push(props);
+    return <div />;
+  },
   Tooltip: () => <div />,
   Legend: () => <div />,
   LineChart: ({ children }: any) => <div>{children}</div>,
@@ -25,7 +30,10 @@ vi.mock('recharts', () => ({
   },
   XAxis: () => <div />,
   YAxis: () => <div />,
-  CartesianGrid: () => <div />,
+  CartesianGrid: (props: any) => {
+    captured.gridProps.push(props);
+    return <div />;
+  },
   BarChart: ({ children }: any) => <div>{children}</div>,
   Bar: () => <div />,
   ReferenceLine: () => <div />,
@@ -34,7 +42,9 @@ vi.mock('recharts', () => ({
 describe('MonthlySummaryExport', () => {
   beforeEach(() => {
     captured.pieProps = [];
+    captured.cellProps = [];
     captured.lineProps = [];
+    captured.gridProps = [];
   });
 
   it('renders project date summary instead of project kind and status on monthly export cards', () => {
@@ -109,5 +119,23 @@ describe('MonthlySummaryExport', () => {
     expect(captured.lineProps).not.toHaveLength(0);
     expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
+  });
+
+  it('keeps chart colors light while preserving accent theme metadata', () => {
+    render(
+      <MonthlySummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        stats={{ totalFocus: 800, avgFocus: 26, completionRate: '75%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 30, label: '03-01' }]}
+        tagDistribution={[{ name: '深度工作', value: 300 }]}
+        habits={[]}
+        theme="sunset"
+      />,
+    );
+
+    expect(document.getElementById('monthly-summary-export')).toHaveAttribute('data-theme', 'sunset');
+    expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
+    expect(captured.gridProps.at(0)?.stroke).toBe('#E5E7EB');
   });
 });

@@ -1,24 +1,3 @@
 :root {
   --color-text-main: #1F2937;
 }
-
-[data-theme='soil'] {
-  --color-text-main: #F3F4F6;
-}
-
-[data-theme='sunrise'] {
-  --color-text-main: #451A03;
-}
-
-[data-theme='sunset'] {
-  --color-text-main: #1F2937;
-}
-
-[data-theme='mist'] {
-  --color-text-main: #1e293b;
-}
-
-[data-theme='sky'] {
-  --color-text-main: #0C4A6E;
-}
-

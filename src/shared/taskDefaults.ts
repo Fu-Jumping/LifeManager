@@ -15,8 +15,6 @@ export const getDefaultTaskColorForTheme = (theme: ResolvedThemeMode): string =>
       return '#0EA5E9';
     case 'sunset':
       return '#722ed1';
-    case 'soil':
-      return '#374151';
     default:
       return '#10b981';
   }

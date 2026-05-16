@@ -65,10 +65,7 @@ export interface RangeSummaryExportProps {
   username?: string;
 }
 
-const CHART_COLORS = {
-  light: ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'],
-  dark: ['#38BDF8', '#34D399', '#FBBF24', '#A78BFA', '#F472B6', '#818CF8', '#A3E635', '#FB923C'],
-};
+const CHART_COLORS = ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'];
 
 const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   startDate,
@@ -83,14 +80,13 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   theme = 'emerald',
   username = '用户',
 }) => {
-  const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme);
-  const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
+  const chartColors = CHART_COLORS;
   const axisStyle = {
     fontSize: '10px',
     fill: 'var(--color-text-secondary)',
     fontFamily: 'sans-serif',
   };
-  const gridColor = isDarkMode ? '#374151' : '#E5E7EB';
+  const gridColor = '#E5E7EB';
 
   const containerStyle: React.CSSProperties = {
     width: '900px',

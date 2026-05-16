@@ -1,21 +1,21 @@
-# 主题与设置模块
+# 强调色与设置模块
 
-适用范围：修改主题系统、全局外观、设置保存、用户选项分组与 AI 连接配置
+适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-05-09
+最后更新时间：2026-05-16
 
 ## 1. 模块角色
 
 该模块负责：
 
-- 全局主题切换与 CSS 变量
+- 固定浅色产品基底与强调色 CSS 变量
 - tooltip / popover / 滚动条等全局样式基线
 - 用户选项弹窗与设置写回
 - AI provider 配置、连接验证和模型发现
 
 ## 2. 关键文件
 
-### 主题上下文
+### 强调色上下文
 
 - `src/context/ThemeProvider.tsx`
 - `src/context/ThemeContext.tsx`
@@ -79,9 +79,19 @@ AI 设置通过 `UserOptionsAiTab`：
 - 连接测试四态结果（成功/警告/失败/未验证）
 - 运行时能力判断依赖最近验证结果，不只看 preset
 
+### 3.5 外观策略
+
+当前外观策略是固定浅色基底加可变强调色：
+
+- 背景、容器、侧边栏和页面基底固定为浅色
+- 强调色只影响按钮、选中态、强调文字、进度、状态点和少量图表色
+- 设置页不再提供自动外观或暗色入口
+- `settings.general.theme` 仍是兼容字段名；当前产品语义是 accent color
+- 旧值 `soil / dark / auto / system / light` 只做读取兼容，归一为 `emerald`
+
 ## 4. 高频修改场景
 
-### 4.1 改主题变量或亮暗配色
+### 4.1 改强调色变量或浅色基底
 
 先看：
 
@@ -123,6 +133,8 @@ AI 设置通过 `UserOptionsAiTab`：
 ## 6. 搜索关键词
 
 - `normalizeUserOptionsTab`
+- `normalizeThemeAccent`
+- `general.theme`
 - `aiValidationResult`
 - `notifyFocusReminderInterval`
 - `transient-scrollbars`

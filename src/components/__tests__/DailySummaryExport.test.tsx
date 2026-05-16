@@ -5,6 +5,7 @@ import { beforeEach, describe, it, expect, vi } from 'vitest';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
+  cellProps: [] as Record<string, any>[],
   lineProps: [] as Record<string, any>[],
 };
 
@@ -13,9 +14,12 @@ vi.mock('recharts', () => ({
   PieChart: ({ children }: any) => <div>{children}</div>,
   Pie: (props: any) => {
     captured.pieProps.push(props);
-    return <div>Pie</div>;
+    return <div>{props.children}</div>;
   },
-  Cell: () => <div>Cell</div>,
+  Cell: (props: any) => {
+    captured.cellProps.push(props);
+    return <div>Cell</div>;
+  },
   Tooltip: () => <div>Tooltip</div>,
   Legend: () => <div>Legend</div>,
   BarChart: () => <div>BarChart</div>,
@@ -38,6 +42,7 @@ vi.mock('../../hooks/useAphorism', () => ({
 describe('DailySummaryExport', () => {
   beforeEach(() => {
     captured.pieProps = [];
+    captured.cellProps = [];
     captured.lineProps = [];
   });
 
@@ -140,6 +145,21 @@ describe('DailySummaryExport', () => {
     expect(captured.lineProps).not.toHaveLength(0);
     expect(captured.pieProps.every((props) => props.isAnimationActive === false)).toBe(true);
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
+  });
+
+  it('keeps chart colors light while preserving accent theme metadata', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        theme="sunset"
+        focusLogs={[
+          { id: 'f1', date: '2023-10-25', startTime: '09:00', endTime: '09:30', duration: 30, tag: '深度工作' },
+        ]}
+      />,
+    );
+
+    expect(document.getElementById('daily-summary-export')).toHaveAttribute('data-theme', 'sunset');
+    expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
   });
 
   it('hides disabled sections from the export output', () => {

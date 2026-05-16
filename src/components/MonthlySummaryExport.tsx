@@ -65,10 +65,7 @@ export interface MonthlySummaryExportProps {
   username?: string;
 }
 
-const CHART_COLORS = {
-  light: ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'],
-  dark: ['#38BDF8', '#34D399', '#FBBF24', '#A78BFA', '#F472B6', '#818CF8', '#A3E635', '#FB923C']
-};
+const CHART_COLORS = ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'];
 
 const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   startDate,
@@ -83,8 +80,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   theme = 'emerald',
   username = '用户',
 }) => {
-  const isDarkMode = ['soil', 'sunset', 'mist'].includes(theme);
-  const chartColors = isDarkMode ? CHART_COLORS.dark : CHART_COLORS.light;
+  const chartColors = CHART_COLORS;
   
   // Chart styles
   const axisStyle = { 
@@ -93,7 +89,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
     fontFamily: 'sans-serif' 
   };
   
-  const gridColor = isDarkMode ? '#374151' : '#E5E7EB';
+  const gridColor = '#E5E7EB';
 
   // CSS Variables Wrapper Style
   const containerStyle: React.CSSProperties = {

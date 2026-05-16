@@ -1469,7 +1469,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     { color: '#10b981', name: '翠叶绿' },
     { color: '#0EA5E9', name: '晴空蓝' },
     { color: '#722ed1', name: '暮光紫' },
-    { color: '#374151', name: '深壤黑' },
+    { color: '#374151', name: '石墨灰' },
     { color: '#f5222d', name: '玫瑰红' },
     { color: '#eb2f96', name: '蔷薇粉' },
     { color: '#13c2c2', name: '碧海青' },

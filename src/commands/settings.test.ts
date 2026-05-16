@@ -55,7 +55,7 @@ describe('settings commands', () => {
 
     const result = await commands.updateUserSettings({
       general: {
-        theme: 'dark',
+        theme: 'sunset',
       },
       focus: {
         sounds: {
@@ -68,7 +68,7 @@ describe('settings commands', () => {
       expect.objectContaining({
         general: expect.objectContaining({
           username: 'User',
-          theme: 'dark',
+          theme: 'sunset',
           exportPath: 'C:\\Exports',
         }),
         focus: expect.objectContaining({
@@ -82,7 +82,7 @@ describe('settings commands', () => {
         }),
       }),
     );
-    expect(result.userSettings.general.theme).toBe('dark');
+    expect(result.userSettings.general.theme).toBe('sunset');
     expect(result.deviceSettings.general.exportPath).toBe('C:\\Exports');
     expect(result.settings.syncMetadata?.userSettingsPathOperations?.['general.theme']).toBe(
       'upsert',

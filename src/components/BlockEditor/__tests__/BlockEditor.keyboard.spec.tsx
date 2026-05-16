@@ -9,7 +9,7 @@ describe('BlockEditor keyboard navigation', () => {
   it('ArrowDown moves focus to next block when at bottom', async () => {
     const onChange = () => {}
     const { container } = render(<BlockEditor value={md} onChange={onChange} />)
-    const blocks = Array.from(container.querySelectorAll('.block-content')) as HTMLElement[]
+    const blocks = Array.from(container.querySelectorAll('.block-content-editable')) as HTMLElement[]
     await act(async () => {
       blocks[0].focus()
       fireEvent.keyDown(blocks[0], { key: 'ArrowDown' })
