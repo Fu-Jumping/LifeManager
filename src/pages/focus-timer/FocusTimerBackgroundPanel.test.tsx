@@ -4,6 +4,7 @@ import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import FocusTimerBackgroundPanel from './FocusTimerBackgroundPanel';
+import focusTimerBackgroundPanelSource from './FocusTimerBackgroundPanel.tsx?raw';
 
 vi.mock('../../components/media/LocalMediaThumbnail', () => ({
   default: () => <div>thumb</div>,
@@ -35,5 +36,11 @@ describe('FocusTimerBackgroundPanel', () => {
 
     expect(overlay).toBeTruthy();
     expect(overlay?.style.pointerEvents).toBe('none');
+  });
+
+  it('keeps the background selection highlight tied to the theme accent color', () => {
+    expect(focusTimerBackgroundPanelSource).toContain('var(--color-primary)');
+    expect(focusTimerBackgroundPanelSource).not.toContain('#10b981');
+    expect(focusTimerBackgroundPanelSource).not.toContain('rgba(24,144,255,0.2)');
   });
 });

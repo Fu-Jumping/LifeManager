@@ -897,7 +897,7 @@ const AppInner: React.FC = () => {
                     }}>
                          <Avatar 
                             src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                            style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
+                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
                         />
                     </div>
                 ) : (
@@ -913,7 +913,7 @@ const AppInner: React.FC = () => {
                     }}>
                         <Avatar 
                             src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                            style={{ backgroundColor: '#10B981', flexShrink: 0 }} 
+                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
                         />
                         <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
                             <div style={{ color: 'white', fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

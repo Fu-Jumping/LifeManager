@@ -219,28 +219,6 @@
   background: color-mix(in srgb, var(--daily-summary-garden-text-muted), transparent 24%);
 }
 
-.daily-summary-sleep-chip {
-  appearance: none;
-  border: 1px solid color-mix(in srgb, var(--daily-summary-garden-border), #fff 12%);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.58);
-  color: var(--daily-summary-garden-text);
-  padding: 6px 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-
-.daily-summary-sleep-chip__label {
-  font-size: 12px;
-  color: var(--daily-summary-garden-text-muted);
-  font-weight: 500;
-}
-
 .daily-summary-garden__stage {
   position: relative;
   min-height: 0;
@@ -261,11 +239,11 @@
   z-index: 0;
 }
 
-.daily-summary-garden__primary-stage,
-.daily-summary-garden__secondary-stage {
+.daily-summary-garden__stage-board {
   position: relative;
   z-index: 2;
   display: grid;
+  grid-template-columns: repeat(var(--daily-summary-stage-column-count), minmax(0, 1fr));
   align-items: end;
   gap: clamp(14px, 1.15vw, 20px);
   height: 100%;
@@ -274,16 +252,34 @@
   box-sizing: border-box;
 }
 
-.daily-summary-garden__secondary-stage {
-  display: none;
+.daily-summary-garden__column {
+  display: grid;
+  grid-template-rows: minmax(0, 0.47fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: clamp(12px, 1.35vh, 16px);
+  height: min(100%, 536px);
+  min-height: 0;
 }
 
 .daily-summary-garden__slot {
   position: relative;
   min-width: 0;
   min-height: 0;
-  height: min(100%, 536px);
+  height: 100%;
   overflow: visible;
+}
+
+.daily-summary-garden__slot[data-layout-size='compact'] {
+  grid-row: span 1;
+}
+
+.daily-summary-garden__slot[data-layout-size='fill'] {
+  grid-row: span 1;
+}
+
+.daily-summary-garden__slot[data-layout-size='tall'],
+.daily-summary-garden__column[data-column-size='1'] .daily-summary-garden__slot[data-layout-size='fill'] {
+  grid-row: 1 / -1;
 }
 
 .daily-summary-garden__slot-content {
@@ -329,99 +325,6 @@
   min-height: 0;
   overflow: visible;
   isolation: isolate;
-}
-
-.daily-summary-garden-panel::before,
-.daily-summary-garden-panel::after {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-position: center top;
-  background-size: contain;
-  filter: drop-shadow(0 8px 10px rgba(74, 103, 47, 0.14));
-  opacity: 0.92;
-  scale: var(--daily-summary-vine-scale);
-  transform-origin: center bottom;
-  z-index: 7;
-}
-
-
-.daily-summary-garden-panel--focus::before {
-  top: 0;
-  left: -34px;
-  width: clamp(56px, 4.9vw, 82px);
-  height: clamp(152px, 15vh, 214px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-curl-thin.png');
-  transform-origin: top center;
-}
-
-.daily-summary-garden-panel--focus::after {
-  right: -14px;
-  top: 0;
-  width: clamp(54px, 4.7vw, 78px);
-  height: clamp(150px, 14vh, 206px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-slim.png');
-  transform: scaleX(-1);
-  opacity: 0.78;
-}
-
-.daily-summary-garden-panel--journal::before {
-  top: 0;
-  right: -24px;
-  width: clamp(58px, 5vw, 86px);
-  height: clamp(158px, 15vh, 222px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-twist.png');
-  transform: scaleX(-1);
-  transform-origin: top center;
-}
-
-.daily-summary-garden-panel--journal::after {
-  left: -24px;
-  top: 0;
-  width: clamp(54px, 4.6vw, 76px);
-  height: clamp(146px, 13vh, 198px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-curl-small.png');
-  opacity: 0.76;
-}
-
-.daily-summary-garden-panel--goals::before {
-  left: -10px;
-  bottom: 0;
-  width: clamp(48px, 4vw, 70px);
-  height: clamp(128px, 13vh, 188px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-broad-leaf.png');
-  background-position: center bottom;
-}
-
-.daily-summary-garden-panel--goals::after {
-  right: -14px;
-  top: 0;
-  width: clamp(48px, 4vw, 70px);
-  height: clamp(136px, 12.5vh, 188px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-dense.png');
-  transform: scaleX(-1);
-  transform-origin: top center;
-  opacity: 0.84;
-}
-
-.daily-summary-garden-panel--tomorrow::before {
-  top: 0;
-  right: -48px;
-  width: clamp(66px, 5.5vw, 98px);
-  height: clamp(188px, 19vh, 270px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-long-left.png');
-  transform: scaleX(-1);
-  transform-origin: top center;
-}
-
-.daily-summary-garden-panel--tomorrow::after {
-  left: -24px;
-  top: 0;
-  width: clamp(58px, 4.8vw, 84px);
-  height: clamp(160px, 15vh, 220px);
-  background-image: url('../../assets/daily-summary-garden/woodleaf/vine-twist.png');
-  opacity: 0.8;
 }
 
 .daily-summary-garden-panel__inner {
@@ -520,414 +423,9 @@
 }
 
 
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner {
-  padding: 8px;
-  border-radius: 22px;
-  background:
-    linear-gradient(132deg, #8f5a2f 0%, #c98b50 12%, #7f4d25 24%, #b97b44 38%, #71421f 52%, #a86d3c 68%, #6b3f1d 84%, #c28d58 100%),
-    radial-gradient(ellipse at 15% 25%, rgba(61, 32, 12, 0.3) 0%, rgba(94, 52, 22, 0.15) 8%, transparent 16%),
-    repeating-radial-gradient(ellipse at 15% 25%, rgba(104, 61, 27, 0.15) 0%, transparent 2%, rgba(79, 44, 18, 0.08) 4%, transparent 6%),
-    repeating-linear-gradient(102deg, rgba(255, 237, 208, 0.08) 0 7px, rgba(104, 61, 27, 0.12) 7px 15px, rgba(180, 120, 63, 0.02) 15px 24px),
-    repeating-linear-gradient(180deg, rgba(91, 55, 26, 0.08) 0 2px, transparent 2px 8px);
-  background-position: center, 15% 25%, 15% 25%, center, center;
-  background-repeat: no-repeat, no-repeat, no-repeat, repeat, repeat;
-  background-size: 100% 100%, 80px 160px, 120% 120%, auto, auto;
-  box-shadow:
-    0 16px 28px rgba(118, 84, 44, 0.16),
-    inset 0 1px 0 rgba(255, 236, 207, 0.22);
+.daily-summary-garden-panel__body--compact {
+  justify-content: center;
 }
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner::before {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border-radius: 15px;
-  background:
-    linear-gradient(180deg, rgba(255, 250, 242, 0.98), rgba(246, 236, 214, 0.98)),
-    repeating-linear-gradient(0deg, rgba(173, 126, 66, 0.06) 0 2px, transparent 2px 8px);
-  box-shadow:
-    inset 0 0 0 1px rgba(129, 91, 50, 0.2),
-    inset 0 10px 22px rgba(255, 255, 255, 0.54);
-  z-index: 0;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header {
-  margin: 8px 8px 0;
-  padding: 12px 16px 12px;
-  border-radius: 14px 14px 10px 10px;
-  background:
-    linear-gradient(180deg, rgba(255, 249, 238, 0.92), rgba(243, 225, 193, 0.92));
-  box-shadow:
-    inset 0 0 0 1px rgba(133, 92, 49, 0.18),
-    0 6px 12px rgba(143, 104, 55, 0.08);
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::after {
-  content: '';
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: 0;
-  height: 1px;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::after {
-  background: rgba(151, 117, 80, 0.26);
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
-  margin: -3px 8px 8px;
-  padding: 13px 18px 18px;
-  border-radius: 12px 12px 15px 15px;
-  background:
-    linear-gradient(180deg, rgba(255, 253, 247, 0.95), rgba(249, 243, 229, 0.96));
-  box-shadow: inset 0 0 0 1px rgba(136, 97, 54, 0.18);
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner {
-  padding: 0;
-  border-radius: 16px;
-  background: transparent;
-  border: none;
-  box-shadow:
-    0 16px 28px rgba(105, 89, 61, 0.15),
-    inset 0 1px 0 rgba(255, 239, 214, 0.08);
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::before {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border-radius: 8px;
-  background:
-    linear-gradient(180deg, rgba(250, 253, 250, 0.26) 0%, rgba(243, 249, 244, 0.16) 32%, rgba(231, 242, 234, 0.11) 70%, rgba(223, 238, 226, 0.18) 100%),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.06) 10%, rgba(255, 255, 255, 0) 22%, rgba(255, 255, 255, 0) 78%, rgba(255, 255, 255, 0.06) 90%, rgba(255, 255, 255, 0.18) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 12%, rgba(255, 255, 255, 0) 86%, rgba(224, 239, 228, 0.12) 100%),
-    radial-gradient(circle at 14% 10%, rgba(255, 255, 255, 0.32), transparent 18%),
-    radial-gradient(circle at 84% 12%, rgba(255, 255, 255, 0.22), transparent 19%),
-    radial-gradient(circle at 6% 50%, rgba(255, 255, 255, 0.18), transparent 14%),
-    radial-gradient(circle at 94% 50%, rgba(255, 255, 255, 0.14), transparent 14%),
-    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.18), transparent 28%),
-    radial-gradient(circle at 18% 82%, rgba(218, 240, 224, 0.16), transparent 28%);
-  border: 1px solid rgba(255, 255, 255, 0.36);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    inset 0 -1px 0 rgba(126, 162, 132, 0.12),
-    inset 1px 0 0 rgba(255, 255, 255, 0.28),
-    inset -1px 0 0 rgba(255, 255, 255, 0.2),
-    inset 4px 0 10px rgba(255, 255, 255, 0.08),
-    inset -4px 0 10px rgba(255, 255, 255, 0.05),
-    inset 12px 0 18px rgba(255, 255, 255, 0.1),
-    inset -12px 0 16px rgba(255, 255, 255, 0.06),
-    inset 0 18px 28px rgba(255, 255, 255, 0.08),
-    inset 0 -18px 26px rgba(162, 191, 168, 0.08),
-    inset 0 0 0 1px rgba(247, 252, 248, 0.1),
-    0 1px 0 rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(6px) saturate(136%) brightness(1.04);
-  -webkit-backdrop-filter: blur(6px) saturate(136%) brightness(1.04);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 8px;
-  border-radius: inherit;
-  background:
-    linear-gradient(180deg, rgba(255, 250, 241, 0.4) 0%, rgba(255, 245, 229, 0.1) 15%, rgba(126, 87, 49, 0.05) 50%, rgba(87, 58, 33, 0.25) 100%),
-    linear-gradient(104deg, rgba(247, 226, 194, 0.8) 0%, rgba(219, 184, 138, 0.6) 16%, rgba(179, 132, 87, 0.75) 34%, rgba(238, 211, 176, 0.45) 52%, rgba(171, 121, 76, 0.7) 68%, rgba(213, 176, 132, 0.55) 84%, rgba(247, 226, 198, 0.8) 100%),
-    radial-gradient(ellipse at 20% 30%, rgba(89, 56, 30, 0.25) 0%, rgba(105, 68, 38, 0.1) 6%, transparent 14%),
-    radial-gradient(ellipse at 80% 70%, rgba(73, 42, 19, 0.2) 0%, rgba(89, 53, 25, 0.08) 8%, transparent 18%),
-    repeating-radial-gradient(ellipse at 20% 30%, rgba(117, 75, 41, 0.08) 0%, transparent 2%, rgba(94, 57, 28, 0.04) 3%, transparent 5%),
-    repeating-radial-gradient(ellipse at 80% 70%, rgba(105, 65, 33, 0.06) 0%, transparent 2.5%, rgba(84, 50, 24, 0.03) 4%, transparent 6%),
-    repeating-linear-gradient(176deg, rgba(89, 56, 30, 0.15) 0 1px, transparent 1px 5px, rgba(102, 62, 30, 0.08) 5px 6px, transparent 6px 10px),
-    repeating-linear-gradient(173deg, rgba(73, 44, 20, 0.08) 0 1px, transparent 1px 12px),
-    linear-gradient(92deg, rgba(255, 247, 233, 0.2) 0%, rgba(255, 247, 233, 0) 18%, rgba(99, 66, 36, 0.1) 48%, rgba(255, 247, 233, 0.1) 72%, rgba(80, 52, 28, 0.2) 100%),
-    url('../../assets/daily-summary-garden/goals-wood-texture.jpg');
-  background-position: center, center, 20% 30%, 80% 70%, 20% 30%, 80% 70%, center, center, center, center;
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, no-repeat, repeat;
-  background-size: 100% 100%, 100% 100%, 100px 200px, 120px 240px, 150% 150%, 150% 150%, auto, auto, 100% 100%, 180px 180px;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 239, 215, 0.22),
-    inset 0 -1px 0 rgba(91, 59, 34, 0.22),
-    inset 2px 0 0 rgba(255, 239, 214, 0.12),
-    inset -2px 0 0 rgba(92, 62, 36, 0.08);
-  pointer-events: none;
-  z-index: 4;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__header {
-  margin: 10px 12px 0;
-  padding: 11px 14px 10px;
-  border-radius: 8px 8px 6px 6px;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__header::before {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 38%;
-  top: 2px;
-  height: 12px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.16) 42%, rgba(255, 255, 255, 0));
-  opacity: 0.72;
-  pointer-events: none;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__header::after {
-  content: '';
-  position: absolute;
-  left: -12px;
-  right: -12px;
-  bottom: -9px;
-  height: 8px;
-  border-radius: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 250, 241, 0.4) 0%, rgba(255, 245, 229, 0.1) 15%, rgba(126, 87, 49, 0.05) 50%, rgba(87, 58, 33, 0.25) 100%),
-    linear-gradient(104deg, rgba(247, 226, 194, 0.8) 0%, rgba(219, 184, 138, 0.6) 16%, rgba(179, 132, 87, 0.75) 34%, rgba(238, 211, 176, 0.45) 52%, rgba(171, 121, 76, 0.7) 68%, rgba(213, 176, 132, 0.55) 84%, rgba(247, 226, 198, 0.8) 100%),
-    radial-gradient(ellipse at 20% 30%, rgba(89, 56, 30, 0.25) 0%, rgba(105, 68, 38, 0.1) 6%, transparent 14%),
-    radial-gradient(ellipse at 80% 70%, rgba(73, 42, 19, 0.2) 0%, rgba(89, 53, 25, 0.08) 8%, transparent 18%),
-    repeating-radial-gradient(ellipse at 20% 30%, rgba(117, 75, 41, 0.08) 0%, transparent 2%, rgba(94, 57, 28, 0.04) 3%, transparent 5%),
-    repeating-radial-gradient(ellipse at 80% 70%, rgba(105, 65, 33, 0.06) 0%, transparent 2.5%, rgba(84, 50, 24, 0.03) 4%, transparent 6%),
-    repeating-linear-gradient(176deg, rgba(89, 56, 30, 0.15) 0 1px, transparent 1px 5px, rgba(102, 62, 30, 0.08) 5px 6px, transparent 6px 10px),
-    repeating-linear-gradient(173deg, rgba(73, 44, 20, 0.08) 0 1px, transparent 1px 12px),
-    linear-gradient(92deg, rgba(255, 247, 233, 0.2) 0%, rgba(255, 247, 233, 0) 18%, rgba(99, 66, 36, 0.1) 48%, rgba(255, 247, 233, 0.1) 72%, rgba(80, 52, 28, 0.2) 100%),
-    url('../../assets/daily-summary-garden/goals-wood-texture.jpg');
-  background-position: center, center, 20% 30%, 80% 70%, 20% 30%, 80% 70%, center, center, center, center;
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, no-repeat, repeat;
-  background-size: 100% 100%, 100% 100%, 100px 200px, 120px 240px, 150% 150%, 150% 150%, auto, auto, 100% 100%, 180px 180px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 239, 215, 0.22),
-    inset 0 -1px 0 rgba(91, 59, 34, 0.22);
-  pointer-events: none;
-  z-index: 5;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__body {
-  margin: 0 8px 8px;
-  padding: 18px 0 10px 8px;
-  border-radius: 8px 8px 10px 10px;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__body--scroll::before {
-  content: none;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__body::before {
-  content: none;
-}
-
-.daily-summary-garden-panel--goals .daily-summary-garden-panel__body::after {
-  content: none;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner {
-  padding: 0;
-  border: none;
-  border-radius: 16px;
-  background: transparent;
-  box-shadow:
-    0 16px 28px rgba(105, 89, 61, 0.15),
-    inset 0 1px 0 rgba(255, 239, 214, 0.08);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner::before,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner::before,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner::before {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.36);
-  border-radius: 8px;
-  background:
-    linear-gradient(180deg, rgba(250, 253, 250, 0.26) 0%, rgba(243, 249, 244, 0.16) 32%, rgba(231, 242, 234, 0.11) 70%, rgba(223, 238, 226, 0.18) 100%),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.06) 10%, rgba(255, 255, 255, 0) 22%, rgba(255, 255, 255, 0) 78%, rgba(255, 255, 255, 0.06) 90%, rgba(255, 255, 255, 0.18) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 12%, rgba(255, 255, 255, 0) 86%, rgba(224, 239, 228, 0.12) 100%),
-    radial-gradient(circle at 14% 10%, rgba(255, 255, 255, 0.32), transparent 18%),
-    radial-gradient(circle at 84% 12%, rgba(255, 255, 255, 0.22), transparent 19%),
-    radial-gradient(circle at 6% 50%, rgba(255, 255, 255, 0.18), transparent 14%),
-    radial-gradient(circle at 94% 50%, rgba(255, 255, 255, 0.14), transparent 14%),
-    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.18), transparent 28%),
-    radial-gradient(circle at 18% 82%, rgba(218, 240, 224, 0.16), transparent 28%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    inset 0 -1px 0 rgba(126, 162, 132, 0.12),
-    inset 1px 0 0 rgba(255, 255, 255, 0.28),
-    inset -1px 0 0 rgba(255, 255, 255, 0.2),
-    inset 4px 0 10px rgba(255, 255, 255, 0.08),
-    inset -4px 0 10px rgba(255, 255, 255, 0.05),
-    inset 12px 0 18px rgba(255, 255, 255, 0.1),
-    inset -12px 0 16px rgba(255, 255, 255, 0.06),
-    inset 0 18px 28px rgba(255, 255, 255, 0.08),
-    inset 0 -18px 26px rgba(162, 191, 168, 0.08),
-    inset 0 0 0 1px rgba(247, 252, 248, 0.1),
-    0 1px 0 rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(6px) saturate(136%) brightness(1.04);
-  -webkit-backdrop-filter: blur(6px) saturate(136%) brightness(1.04);
-  pointer-events: none;
-  z-index: 0;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner::after,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner::after,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 8px;
-  border-radius: inherit;
-  background:
-    linear-gradient(180deg, rgba(255, 250, 241, 0.4) 0%, rgba(255, 245, 229, 0.1) 15%, rgba(126, 87, 49, 0.05) 50%, rgba(87, 58, 33, 0.25) 100%),
-    linear-gradient(104deg, rgba(247, 226, 194, 0.8) 0%, rgba(219, 184, 138, 0.6) 16%, rgba(179, 132, 87, 0.75) 34%, rgba(238, 211, 176, 0.45) 52%, rgba(171, 121, 76, 0.7) 68%, rgba(213, 176, 132, 0.55) 84%, rgba(247, 226, 198, 0.8) 100%),
-    radial-gradient(ellipse at 20% 30%, rgba(89, 56, 30, 0.25) 0%, rgba(105, 68, 38, 0.1) 6%, transparent 14%),
-    radial-gradient(ellipse at 80% 70%, rgba(73, 42, 19, 0.2) 0%, rgba(89, 53, 25, 0.08) 8%, transparent 18%),
-    repeating-radial-gradient(ellipse at 20% 30%, rgba(117, 75, 41, 0.08) 0%, transparent 2%, rgba(94, 57, 28, 0.04) 3%, transparent 5%),
-    repeating-radial-gradient(ellipse at 80% 70%, rgba(105, 65, 33, 0.06) 0%, transparent 2.5%, rgba(84, 50, 24, 0.03) 4%, transparent 6%),
-    repeating-linear-gradient(176deg, rgba(89, 56, 30, 0.15) 0 1px, transparent 1px 5px, rgba(102, 62, 30, 0.08) 5px 6px, transparent 6px 10px),
-    repeating-linear-gradient(173deg, rgba(73, 44, 20, 0.08) 0 1px, transparent 1px 12px),
-    linear-gradient(92deg, rgba(255, 247, 233, 0.2) 0%, rgba(255, 247, 233, 0) 18%, rgba(99, 66, 36, 0.1) 48%, rgba(255, 247, 233, 0.1) 72%, rgba(80, 52, 28, 0.2) 100%),
-    url('../../assets/daily-summary-garden/goals-wood-texture.jpg');
-  background-position: center, center, 20% 30%, 80% 70%, 20% 30%, 80% 70%, center, center, center, center;
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, no-repeat, repeat;
-  background-size: 100% 100%, 100% 100%, 100px 200px, 120px 240px, 150% 150%, 150% 150%, auto, auto, 100% 100%, 180px 180px;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 239, 215, 0.22),
-    inset 0 -1px 0 rgba(91, 59, 34, 0.22),
-    inset 2px 0 0 rgba(255, 239, 214, 0.12),
-    inset -2px 0 0 rgba(92, 62, 36, 0.08);
-  pointer-events: none;
-  z-index: 4;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__header,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header {
-  margin: 10px 12px 0;
-  padding: 11px 14px 10px;
-  border-radius: 8px 8px 6px 6px;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::before,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__header::before,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header::before {
-  content: '';
-  position: absolute;
-  left: 8px;
-  right: 38%;
-  top: 2px;
-  height: 12px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.16) 42%, rgba(255, 255, 255, 0));
-  opacity: 0.72;
-  pointer-events: none;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::after,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__header::after,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header::after {
-  content: '';
-  position: absolute;
-  left: -12px;
-  right: -12px;
-  bottom: -9px;
-  height: 8px;
-  border-radius: 0;
-  background:
-    linear-gradient(180deg, rgba(255, 250, 241, 0.4) 0%, rgba(255, 245, 229, 0.1) 15%, rgba(126, 87, 49, 0.05) 50%, rgba(87, 58, 33, 0.25) 100%),
-    linear-gradient(104deg, rgba(247, 226, 194, 0.8) 0%, rgba(219, 184, 138, 0.6) 16%, rgba(179, 132, 87, 0.75) 34%, rgba(238, 211, 176, 0.45) 52%, rgba(171, 121, 76, 0.7) 68%, rgba(213, 176, 132, 0.55) 84%, rgba(247, 226, 198, 0.8) 100%),
-    radial-gradient(ellipse at 20% 30%, rgba(89, 56, 30, 0.25) 0%, rgba(105, 68, 38, 0.1) 6%, transparent 14%),
-    radial-gradient(ellipse at 80% 70%, rgba(73, 42, 19, 0.2) 0%, rgba(89, 53, 25, 0.08) 8%, transparent 18%),
-    repeating-radial-gradient(ellipse at 20% 30%, rgba(117, 75, 41, 0.08) 0%, transparent 2%, rgba(94, 57, 28, 0.04) 3%, transparent 5%),
-    repeating-radial-gradient(ellipse at 80% 70%, rgba(105, 65, 33, 0.06) 0%, transparent 2.5%, rgba(84, 50, 24, 0.03) 4%, transparent 6%),
-    repeating-linear-gradient(176deg, rgba(89, 56, 30, 0.15) 0 1px, transparent 1px 5px, rgba(102, 62, 30, 0.08) 5px 6px, transparent 6px 10px),
-    repeating-linear-gradient(173deg, rgba(73, 44, 20, 0.08) 0 1px, transparent 1px 12px),
-    linear-gradient(92deg, rgba(255, 247, 233, 0.2) 0%, rgba(255, 247, 233, 0) 18%, rgba(99, 66, 36, 0.1) 48%, rgba(255, 247, 233, 0.1) 72%, rgba(80, 52, 28, 0.2) 100%),
-    url('../../assets/daily-summary-garden/goals-wood-texture.jpg');
-  background-position: center, center, 20% 30%, 80% 70%, 20% 30%, 80% 70%, center, center, center, center;
-  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat, repeat, no-repeat, repeat;
-  background-size: 100% 100%, 100% 100%, 100px 200px, 120px 240px, 150% 150%, 150% 150%, auto, auto, 100% 100%, 180px 180px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 239, 215, 0.22),
-    inset 0 -1px 0 rgba(91, 59, 34, 0.22);
-  pointer-events: none;
-  z-index: 5;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__body,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__body,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
-  margin: 0 8px 8px;
-  padding: 18px 0 10px 8px;
-  border-radius: 8px 8px 10px 10px;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__body {
-  padding: 18px 8px 10px;
-}
-
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__body::before,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__body::before,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body::before,
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__body::after,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__body::after,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body::after,
-.daily-summary-garden-panel--focus .daily-summary-garden-panel__body--scroll::before,
-.daily-summary-garden-panel--journal .daily-summary-garden-panel__body--scroll::before,
-.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body--scroll::before {
-  content: none;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 .daily-summary-garden .ant-btn {
@@ -964,6 +462,176 @@
 .daily-summary-garden .ant-progress-bg,
 .daily-summary-garden .ant-progress-inner {
   border-radius: 999px;
+}
+
+.daily-summary-sleep-card,
+.daily-summary-diet-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: center;
+  color: var(--daily-summary-garden-text);
+}
+
+.daily-summary-sleep-card {
+  padding: 0 min(34%, 118px) 0 4px;
+}
+
+.daily-summary-sleep-card::after {
+  content: '';
+  position: absolute;
+  right: clamp(12px, 7%, 28px);
+  bottom: clamp(10px, 8%, 22px);
+  width: min(31%, 90px);
+  aspect-ratio: 1;
+  background: url('../../assets/daily-summary-garden/sleep-bird.png') center / contain no-repeat;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 12px rgba(77, 111, 51, 0.14));
+}
+
+.daily-summary-sleep-card__main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.daily-summary-sleep-card__duration {
+  font-size: clamp(26px, 2.1vw, 34px);
+  line-height: 1;
+  font-weight: 800;
+  color: var(--daily-summary-garden-accent-ink);
+  white-space: nowrap;
+}
+
+.daily-summary-sleep-card__quality {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--daily-summary-garden-text-soft);
+  white-space: nowrap;
+}
+
+.daily-summary-sleep-card__times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--daily-summary-garden-text-soft);
+}
+
+.daily-summary-sleep-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.daily-summary-compact-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid rgba(169, 188, 142, 0.68);
+  border-radius: 999px;
+  background: rgba(246, 250, 235, 0.72);
+  padding: 2px 8px;
+  color: var(--daily-summary-garden-accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.daily-summary-sleep-card__empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  padding: 0 10px;
+}
+
+.daily-summary-sleep-card__empty-visual {
+  width: min(34%, 82px);
+  min-width: 54px;
+  aspect-ratio: 1;
+  background: url('../../assets/daily-summary-garden/sleep-bird.png') center / contain no-repeat;
+  filter: drop-shadow(0 10px 12px rgba(77, 111, 51, 0.14));
+}
+
+.daily-summary-sleep-card__empty-copy {
+  max-width: 210px;
+  color: var(--daily-summary-garden-text-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.daily-summary-diet-card {
+  gap: 10px;
+  padding: 0 4px 0 min(28%, 94px);
+}
+
+.daily-summary-diet-card::before {
+  content: '';
+  position: absolute;
+  left: clamp(10px, 5%, 22px);
+  top: 50%;
+  width: min(23%, 70px);
+  aspect-ratio: 1;
+  background: url('../../assets/daily-summary-garden/diet-water.png') center / contain no-repeat;
+  transform: translateY(-50%);
+  pointer-events: none;
+  filter: drop-shadow(0 8px 10px rgba(77, 111, 51, 0.12));
+}
+
+.daily-summary-diet-card__water,
+.daily-summary-diet-card__meal {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+
+.daily-summary-diet-card__water-label,
+.daily-summary-diet-card__meal-count {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: rgba(238, 246, 223, 0.7);
+  padding: 2px 8px;
+  color: var(--daily-summary-garden-accent-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.daily-summary-diet-card__water-value,
+.daily-summary-diet-card__meal-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--daily-summary-garden-text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daily-summary-diet-card__entry {
+  align-self: flex-start;
+  height: 22px;
+  padding: 0;
+  color: var(--daily-summary-garden-accent-strong) !important;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .daily-summary-focus-card {
@@ -1498,12 +1166,36 @@
   border: 1px dashed rgba(182, 168, 142, 0.84);
   border-radius: 14px;
   padding: 16px;
-  display: flex;
+  display: grid;
+  grid-template-columns: clamp(42px, 18%, 60px) minmax(0, 1fr);
+  grid-template-areas:
+    "art copy"
+    "art action";
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
   color: var(--daily-summary-garden-text-soft);
   background: rgba(255, 251, 244, 0.48);
+}
+
+.daily-summary-goals-card__empty-block::before {
+  content: '';
+  grid-area: art;
+  width: 100%;
+  aspect-ratio: 1;
+  background: url('../../assets/daily-summary-garden/goals-empty-plant.png') center / contain no-repeat;
+  filter: drop-shadow(0 8px 10px rgba(77, 111, 51, 0.12));
+}
+
+.daily-summary-goals-card__empty-block > span {
+  grid-area: copy;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.daily-summary-goals-card__empty-block > .ant-btn {
+  grid-area: action;
+  justify-self: start;
+  max-width: 100%;
 }
 
 
@@ -1576,6 +1268,17 @@
   justify-content: center;
   gap: 8px;
   padding: 0 10px 90px;
+  text-align: center;
+}
+
+.daily-summary-tomorrow-card__empty::before {
+  content: '';
+  align-self: center;
+  width: min(45%, 150px);
+  aspect-ratio: 1;
+  margin-bottom: 2px;
+  background: url('../../assets/daily-summary-garden/tomorrow-plan-pot.png') center / contain no-repeat;
+  filter: drop-shadow(0 10px 12px rgba(77, 111, 51, 0.12));
 }
 
 .daily-summary-tomorrow-card__empty-copy {
@@ -1608,7 +1311,7 @@
     width: min(710px, 56%);
   }
 
-  .daily-summary-garden__slot {
+  .daily-summary-garden__column {
     height: min(100%, 528px);
   }
 
@@ -1660,13 +1363,13 @@
     max-width: 60%;
   }
 
-  .daily-summary-garden__primary-stage {
+.daily-summary-garden__stage-board {
     gap: 12px;
     padding-inline: 12px;
     padding-top: 8px;
   }
 
-  .daily-summary-garden__slot {
+  .daily-summary-garden__column {
     height: min(100%, 518px);
   }
 
@@ -1682,6 +1385,8 @@
     width: min(76%, 246px);
   }
 
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__header,
   .daily-summary-garden-panel--focus .daily-summary-garden-panel__header,
   .daily-summary-garden-panel--journal .daily-summary-garden-panel__header,
   .daily-summary-garden-panel--goals .daily-summary-garden-panel__header,
@@ -1721,6 +1426,11 @@
 
   .daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
     padding: 8px 14px 16px;
+  }
+
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__body,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__body {
+    padding: 10px 12px 12px;
   }
 
   .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
@@ -1778,11 +1488,11 @@
     bottom: 124px;
   }
 
-  .daily-summary-garden__primary-stage {
+  .daily-summary-garden__stage-board {
     padding-top: 8px;
   }
 
-  .daily-summary-garden__slot {
+  .daily-summary-garden__column {
     height: min(100%, 514px);
   }
 
@@ -1834,11 +1544,11 @@
     left: -24px;
   }
 
-  .daily-summary-garden__primary-stage {
+  .daily-summary-garden__stage-board {
     padding-top: 6px;
   }
 
-  .daily-summary-garden__slot {
+  .daily-summary-garden__column {
     height: min(100%, 502px);
   }
 
@@ -1857,5 +1567,955 @@
   .daily-summary-focus-card__empty,
   .daily-summary-tomorrow-card__empty {
     padding-bottom: 72px;
+  }
+}
+
+/* Figma 14_122 primary shell. Nested glass and terracotta cards keep their own rules above. */
+.daily-summary-garden {
+  --daily-summary-card-surface: rgba(253, 252, 247, 0.8);
+  --daily-summary-card-border: #d9dfc8;
+  --daily-summary-card-border-soft: rgba(217, 223, 200, 0.74);
+  --daily-summary-card-shadow: 0 14px 28px rgba(97, 112, 66, 0.08);
+}
+
+.daily-summary-garden__stage-board {
+  gap: clamp(16px, 1.4vw, 24px);
+  padding-top: clamp(8px, 1.2vh, 12px);
+}
+
+.daily-summary-garden__column {
+  height: min(100%, clamp(502px, 60.5vh, 653px));
+  gap: clamp(14px, 1.7vh, 22px);
+}
+
+.daily-summary-garden__column[data-column-slots='sleep focus'] {
+  grid-template-rows: minmax(0, 0.7fr) minmax(0, 1fr);
+}
+
+.daily-summary-garden__column[data-column-slots='diet journal'] {
+  grid-template-rows: minmax(0, 0.34fr) minmax(0, 1fr);
+}
+
+.daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner {
+  position: relative;
+  padding: 7px 5px 7px 7px;
+  border: 1px solid var(--daily-summary-card-border);
+  border-radius: 16px;
+  background: var(--daily-summary-card-surface);
+  box-shadow:
+    var(--daily-summary-card-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.46);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  overflow: hidden;
+}
+
+.daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::before,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner::before {
+  content: '';
+  position: absolute;
+  inset: 7px 5px 7px 7px;
+  border: 1px solid var(--daily-summary-card-border);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08)),
+    rgba(253, 252, 247, 0.1);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::after,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner::after {
+  content: none;
+}
+
+.daily-summary-garden-panel__header,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header {
+  z-index: 4;
+  min-height: 46px;
+  margin: 0;
+  padding: 10px 15px 5px;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__header::after,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header::before,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header::after {
+  content: none;
+}
+
+.daily-summary-garden-panel__body,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  border-radius: 0 0 10px 10px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  overflow: hidden;
+}
+
+.daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel__body--scroll::before,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body::after,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body::before,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body::after {
+  content: none;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__body {
+  padding: 8px 20px 18px;
+}
+
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__body {
+  padding: 8px 18px 16px;
+}
+
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
+  padding: 8px 18px 16px;
+}
+
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__body {
+  padding: 8px 14px 14px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
+  padding: 4px 10px 10px;
+}
+
+.daily-summary-garden-panel--focus::before {
+  content: '';
+  position: absolute;
+  left: -15px;
+  top: -8px;
+  width: clamp(48px, 4.4vw, 63px);
+  height: clamp(188px, 26vh, 243px);
+  background: url('../../assets/daily-summary-garden/vine-left-sprig.png') -52px -1px / 258.47% 100.11% no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--focus::after {
+  content: none;
+}
+
+.daily-summary-garden-panel--journal::before {
+  content: '';
+  position: absolute;
+  left: -22px;
+  top: -2px;
+  width: clamp(42px, 3.6vw, 54px);
+  height: clamp(180px, 25vh, 232px);
+  background: url('../../assets/daily-summary-garden/vine-thin-trail.png') -52px -11px / 325% 111.96% no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--journal::after {
+  content: '';
+  position: absolute;
+  right: -24px;
+  bottom: 8px;
+  width: clamp(52px, 4.6vw, 70px);
+  height: clamp(78px, 11vh, 100px);
+  background: url('../../assets/daily-summary-garden/vine-flower-trail.png') center / cover no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--goals::before {
+  content: '';
+  position: absolute;
+  right: -15px;
+  top: -8px;
+  width: clamp(50px, 4.4vw, 64px);
+  height: clamp(260px, 42vh, 390px);
+  background: url('../../assets/daily-summary-garden/vine-left-sprig.png') -52px -1px / 258.47% 100.11% no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--goals::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  bottom: 2px;
+  width: clamp(88px, 8vw, 122px);
+  height: clamp(56px, 5.4vw, 78px);
+  background: url('../../assets/daily-summary-garden/goals-bottom-plant.png') center / contain no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--tomorrow::before {
+  content: '';
+  position: absolute;
+  right: -18px;
+  top: -10px;
+  width: clamp(54px, 4.6vw, 72px);
+  height: clamp(360px, 58vh, 520px);
+  background:
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain.png') center top / 100% auto no-repeat,
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain-alt.png') center 47% / 100% auto no-repeat,
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain.png') center bottom / 100% auto no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--tomorrow::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  bottom: 14px;
+  width: min(46%, 166px);
+  aspect-ratio: 1.886;
+  background: url('../../assets/daily-summary-garden/tomorrow-flowers-fence.png') center / contain no-repeat;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+  pointer-events: none;
+  z-index: 7;
+  scale: 1;
+  opacity: 1;
+}
+
+.daily-summary-garden-panel--sleep::before,
+.daily-summary-garden-panel--sleep::after,
+.daily-summary-garden-panel--diet::before,
+.daily-summary-garden-panel--diet::after {
+  content: none;
+}
+
+@media (max-width: 1320px), (max-height: 900px) {
+  .daily-summary-garden__column {
+    height: min(100%, clamp(492px, 60vh, 560px));
+    gap: clamp(12px, 1.4vh, 18px);
+  }
+
+  .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--focus .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--journal .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header {
+    min-height: 42px;
+    padding: 8px 13px 4px;
+  }
+
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__body,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__body {
+    padding: 6px 14px 12px;
+  }
+
+  .daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
+    padding: 6px 14px 14px;
+  }
+
+  .daily-summary-garden-panel--journal .daily-summary-garden-panel__body {
+    padding: 6px 10px 12px;
+  }
+
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__body,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
+    padding: 2px 8px 8px;
+  }
+}
+
+/* Six-card safety pass: keep the Figma primary shell, but reserve real content space. */
+.daily-summary-garden {
+  --daily-summary-scroll-fade-size: 12px;
+  --daily-summary-card-edge-safe: clamp(12px, 1.1vw, 18px);
+}
+
+.daily-summary-garden__stage-board {
+  padding-bottom: clamp(118px, 13.2vh, 154px);
+}
+
+.daily-summary-garden__column {
+  height: min(100%, clamp(506px, 60.5vh, 653px));
+}
+
+.daily-summary-garden__column[data-column-slots='sleep focus'] {
+  grid-template-rows: minmax(220px, 0.7fr) minmax(0, 1fr);
+}
+
+.daily-summary-garden__column[data-column-slots='diet journal'] {
+  grid-template-rows: minmax(158px, 0.34fr) minmax(0, 1fr);
+}
+
+.daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner {
+  z-index: 2;
+  box-sizing: border-box;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__header {
+  min-height: 38px;
+  padding: 8px 13px 3px;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__title,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__title {
+  gap: 7px;
+  font-size: 16px;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__title svg,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__title svg {
+  font-size: 16px;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__body {
+  padding: 4px 18px 14px;
+}
+
+.daily-summary-sleep-card {
+  min-height: 0;
+}
+
+.daily-summary-sleep-card--filled {
+  padding: 0 clamp(70px, 30%, 104px) 0 2px;
+}
+
+.daily-summary-sleep-card--empty-state {
+  align-items: center;
+  padding: 0;
+}
+
+.daily-summary-sleep-card--empty-state::after {
+  content: none;
+}
+
+.daily-summary-sleep-card__duration {
+  font-size: clamp(24px, 1.85vw, 32px);
+}
+
+.daily-summary-sleep-card__times,
+.daily-summary-sleep-card__tags {
+  margin-top: 8px;
+}
+
+.daily-summary-sleep-card__empty {
+  flex: 0 1 auto;
+  gap: 6px;
+  padding: 0;
+}
+
+.daily-summary-sleep-card__empty-visual {
+  width: clamp(48px, 28%, 72px);
+  min-width: 0;
+}
+
+.daily-summary-sleep-card__empty-copy {
+  max-width: 190px;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__body {
+  padding: 4px 14px 10px;
+}
+
+.daily-summary-diet-card {
+  display: grid;
+  grid-template-columns: minmax(44px, 54px) minmax(0, 1fr);
+  grid-template-areas:
+    "art water"
+    "art meal"
+    "art action";
+  align-content: center;
+  gap: 5px 10px;
+  padding: 0;
+}
+
+.daily-summary-diet-card::before {
+  position: static;
+  grid-area: art;
+  align-self: center;
+  justify-self: center;
+  width: clamp(38px, 100%, 50px);
+  transform: none;
+}
+
+.daily-summary-diet-card__water {
+  grid-area: water;
+}
+
+.daily-summary-diet-card__meal {
+  grid-area: meal;
+}
+
+.daily-summary-diet-card__water,
+.daily-summary-diet-card__meal {
+  gap: 8px;
+}
+
+.daily-summary-diet-card__water-label,
+.daily-summary-diet-card__meal-count {
+  padding: 1px 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.daily-summary-diet-card__water-value,
+.daily-summary-diet-card__meal-title {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.daily-summary-diet-card__entry {
+  grid-area: action;
+  align-self: center;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+}
+
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
+  padding: 6px 16px 14px;
+}
+
+.daily-summary-focus-card__summary {
+  width: min(178px, 78%);
+  margin: 14px auto 0;
+  padding: 0 8px 4px;
+  background: none;
+}
+
+.daily-summary-focus-card__value-number {
+  font-size: 42px;
+  letter-spacing: 0;
+}
+
+.daily-summary-focus-card__value-number--split {
+  font-size: 25px;
+}
+
+.daily-summary-focus-card__caption {
+  margin-top: 2px;
+}
+
+.daily-summary-focus-card__empty {
+  flex: 0 1 auto;
+  gap: 4px;
+  margin: 8px auto 0;
+  padding: 0 12px 4px;
+  font-size: 14.5px;
+  line-height: 1.34;
+}
+
+.daily-summary-focus-card__empty::after {
+  content: '';
+  width: clamp(54px, 25%, 72px);
+  aspect-ratio: 82 / 79;
+  margin-top: 6px;
+  background: url('../../assets/daily-summary-garden/focus-watering-can-new.png') center / contain no-repeat;
+  filter: drop-shadow(0 8px 10px rgba(77, 111, 51, 0.12));
+}
+
+.daily-summary-focus-card__compact-summary {
+  margin: 0 2px 8px;
+  padding: 2px 6px 9px;
+}
+
+.daily-summary-focus-card__list {
+  padding: 16px 8px 48px 2px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__header,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__header {
+  min-height: 48px;
+  padding: 10px 18px 6px 15px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__actions,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions {
+  position: relative;
+  z-index: 8;
+}
+
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm {
+  max-width: 116px;
+  padding-inline: 10px;
+}
+
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm > span:not(.anticon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
+  padding: 6px 14px 12px;
+}
+
+.daily-summary-goals-card {
+  gap: 10px;
+  padding: 22px 16px 90px 2px;
+}
+
+.daily-summary-tomorrow-card {
+  gap: 10px;
+  padding: 22px 16px 94px 2px;
+}
+
+.daily-summary-goals-card__section {
+  gap: 9px;
+  padding: 12px;
+}
+
+.daily-summary-goals-card__section-title {
+  padding-bottom: 7px;
+  font-size: 16px;
+}
+
+.daily-summary-focus-card__list-item,
+.daily-summary-goals-card__task-row,
+.daily-summary-goals-card__habit-row,
+.daily-summary-tomorrow-card__item {
+  min-height: 42px;
+  padding: 10px 12px;
+}
+
+.daily-summary-tomorrow-card__empty {
+  align-items: center;
+  justify-content: flex-start;
+  padding: clamp(46px, 10vh, 96px) 12px 78px;
+}
+
+.daily-summary-tomorrow-card__empty::before {
+  width: clamp(72px, 34%, 116px);
+  margin-bottom: 4px;
+}
+
+.daily-summary-tomorrow-card__empty-copy {
+  font-size: 21px;
+}
+
+.daily-summary-garden-panel--goals::before {
+  right: -44px;
+  top: 2px;
+  width: clamp(42px, 3.7vw, 58px);
+  height: clamp(230px, 36vh, 348px);
+}
+
+.daily-summary-garden-panel--goals::after {
+  right: -4px;
+  bottom: 8px;
+  width: clamp(76px, 6.8vw, 108px);
+  height: clamp(48px, 4.7vw, 68px);
+}
+
+.daily-summary-garden-panel--tomorrow::before {
+  right: -48px;
+  top: -8px;
+  width: clamp(42px, 3.6vw, 58px);
+  height: calc(100% + 16px);
+}
+
+.daily-summary-garden-panel--tomorrow::after {
+  right: -2px;
+  bottom: 10px;
+  width: min(42%, 148px);
+}
+
+@media (max-width: 1320px), (max-height: 900px) {
+  .daily-summary-garden__stage-board {
+    padding-bottom: clamp(112px, 13vh, 134px);
+  }
+
+  .daily-summary-garden__column {
+    height: min(100%, clamp(500px, 60vh, 560px));
+  }
+
+  .daily-summary-garden__column[data-column-slots='sleep focus'] {
+    grid-template-rows: minmax(214px, 0.7fr) minmax(0, 1fr);
+  }
+
+  .daily-summary-garden__column[data-column-slots='diet journal'] {
+    grid-template-rows: minmax(150px, 0.34fr) minmax(0, 1fr);
+  }
+
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__header,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__header {
+    min-height: 36px;
+    padding: 7px 11px 2px;
+  }
+
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__body {
+    padding: 3px 14px 12px;
+  }
+
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__body {
+    padding: 3px 12px 8px;
+  }
+
+  .daily-summary-sleep-card__empty-visual {
+    width: clamp(44px, 25%, 62px);
+  }
+
+  .daily-summary-focus-card__summary {
+    margin-top: 10px;
+  }
+
+  .daily-summary-focus-card__value-number {
+    font-size: 38px;
+  }
+
+  .daily-summary-focus-card__empty::after {
+    width: clamp(48px, 22%, 64px);
+  }
+
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__body,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__body {
+    padding: 4px 12px 10px;
+  }
+
+  .daily-summary-goals-card,
+  .daily-summary-tomorrow-card {
+    padding-top: 18px;
+    padding-right: 12px;
+  }
+
+  .daily-summary-garden-panel--goals::before {
+    right: -48px;
+  }
+
+  .daily-summary-garden-panel--tomorrow::before {
+    right: -52px;
+  }
+}
+
+/* Botanical overlay alignment: keep decorations on card edges, not inside content. */
+.daily-summary-garden-panel--focus::before {
+  left: clamp(-18px, -0.8vw, -12px);
+  top: clamp(-2px, 0.4vh, 6px);
+  width: clamp(50px, 4vw, 62px);
+  height: clamp(196px, 25vh, 240px);
+  opacity: 0.96;
+}
+
+.daily-summary-garden-panel--journal::before {
+  left: clamp(-24px, -1.2vw, -18px);
+  top: clamp(4px, 1vh, 12px);
+  width: clamp(44px, 3.4vw, 54px);
+  height: clamp(186px, 24vh, 226px);
+  opacity: 0.94;
+}
+
+.daily-summary-garden-panel--journal::after {
+  right: clamp(-14px, -0.6vw, -8px);
+  bottom: clamp(8px, 1.3vh, 14px);
+  width: clamp(58px, 4.4vw, 68px);
+  height: clamp(86px, 10vh, 98px);
+  opacity: 0.96;
+}
+
+.daily-summary-garden-panel--goals::before {
+  right: clamp(-26px, -1.1vw, -18px);
+  top: clamp(0px, 0.8vh, 8px);
+  width: clamp(46px, 3.6vw, 58px);
+  height: clamp(246px, 37vh, 352px);
+  opacity: 0.92;
+}
+
+.daily-summary-garden-panel--goals::after {
+  right: clamp(2px, 0.35vw, 8px);
+  bottom: clamp(8px, 1.2vh, 14px);
+  width: clamp(90px, 7vw, 118px);
+  height: clamp(58px, 5.2vw, 76px);
+}
+
+.daily-summary-garden-panel--tomorrow::before {
+  right: clamp(-24px, -1vw, -16px);
+  top: clamp(-4px, 0.6vh, 6px);
+  width: clamp(48px, 3.8vw, 60px);
+  height: clamp(340px, 52vh, 492px);
+  background:
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain.png') center top / 100% auto no-repeat,
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain-alt.png') center 48% / 100% auto no-repeat,
+    url('../../assets/daily-summary-garden/tomorrow-vine-chain.png') center bottom / 100% auto no-repeat;
+  opacity: 0.88;
+}
+
+.daily-summary-garden-panel--tomorrow::after {
+  right: clamp(4px, 0.45vw, 10px);
+  bottom: clamp(10px, 1.4vh, 16px);
+  width: min(43%, 150px);
+}
+
+@media (max-width: 1320px), (max-height: 900px) {
+  .daily-summary-garden-panel--focus::before {
+    left: -14px;
+    top: 4px;
+    width: 48px;
+    height: 188px;
+    opacity: 0.94;
+  }
+
+  .daily-summary-garden-panel--journal::before {
+    left: -20px;
+    top: 10px;
+    width: 42px;
+    height: 178px;
+    opacity: 0.92;
+  }
+
+  .daily-summary-garden-panel--journal::after {
+    right: -10px;
+    bottom: 10px;
+    width: 54px;
+    height: 82px;
+  }
+
+  .daily-summary-garden-panel--goals::before {
+    right: -22px;
+    top: 8px;
+    width: 42px;
+    height: 272px;
+    opacity: 0.9;
+  }
+
+  .daily-summary-garden-panel--goals::after {
+    right: 4px;
+    bottom: 8px;
+    width: 94px;
+    height: 60px;
+  }
+
+  .daily-summary-garden-panel--tomorrow::before {
+    right: -18px;
+    top: 2px;
+    width: 44px;
+    height: calc(100% - 12px);
+    opacity: 0.84;
+  }
+
+  .daily-summary-garden-panel--tomorrow::after {
+    right: 4px;
+    bottom: 10px;
+    width: min(41%, 130px);
+  }
+}
+
+/* Botanical assets are slot-level overlays, matching Figma nodes instead of panel pseudo-elements. */
+.daily-summary-garden__decor-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.daily-summary-garden__botanical {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 4px 4px rgba(74, 102, 0, 0.3));
+}
+
+.daily-summary-garden__botanical--focus-vine {
+  left: calc(-15 / 379 * 100%);
+  top: calc(-8 / 383 * 100%);
+  width: calc(63 / 379 * 100%);
+  aspect-ratio: 63 / 243;
+  background-repeat: no-repeat;
+  background-position: -52px -1px;
+  background-size: 258.47% 100.11%;
+  z-index: 5;
+}
+
+.daily-summary-garden__botanical--journal-left-vine {
+  left: calc(-22 / 379 * 100%);
+  top: calc(-2 / 496 * 100%);
+  width: calc(48 / 379 * 100%);
+  aspect-ratio: 48 / 209;
+  background-repeat: no-repeat;
+  background-position: -52px -11px;
+  background-size: 325% 111.96%;
+}
+
+.daily-summary-garden__botanical--journal-flower-trail {
+  left: calc(344 / 379 * 100%);
+  bottom: calc(11 / 496 * 100%);
+  width: calc(60 / 379 * 100%);
+  aspect-ratio: 2 / 3;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+}
+
+.daily-summary-garden__botanical--journal-bottom-leaves {
+  left: calc(286 / 379 * 100%);
+  bottom: calc(3 / 496 * 100%);
+  width: calc(91 / 379 * 100%);
+  height: auto;
+}
+
+.daily-summary-garden__botanical--goals-bottom-plant {
+  left: calc(264 / 379 * 100%);
+  bottom: calc(1 / 665 * 100%);
+  width: calc(111 / 379 * 100%);
+  height: auto;
+  z-index: 5;
+}
+
+.daily-summary-garden__botanical-group--tomorrow {
+  left: calc(-19 / 379 * 100%);
+  top: calc(-11 / 665 * 100%);
+  width: calc(415 / 379 * 100%);
+  height: calc(668 / 665 * 100%);
+}
+
+.daily-summary-garden__botanical--tomorrow-chain {
+  left: 0;
+  width: calc(55 / 415 * 100%);
+  height: auto;
+}
+
+.daily-summary-garden__botanical--tomorrow-chain-1 {
+  top: 0;
+}
+
+.daily-summary-garden__botanical--tomorrow-chain-2 {
+  top: calc(133 / 668 * 100%);
+  transform: rotate(180deg);
+}
+
+.daily-summary-garden__botanical--tomorrow-chain-3 {
+  top: calc(253 / 668 * 100%);
+}
+
+.daily-summary-garden__botanical--tomorrow-right-vine {
+  left: calc(352 / 415 * 100%);
+  top: calc(1 / 668 * 100%);
+  width: calc(63 / 415 * 100%);
+  aspect-ratio: 63 / 243;
+  background-repeat: no-repeat;
+  background-position: -52px -1px;
+  background-size: 258.47% 100.11%;
+  transform: scaleX(-1);
+}
+
+.daily-summary-garden__botanical--tomorrow-flowers {
+  left: calc(231 / 415 * 100%);
+  bottom: 0;
+  width: calc(166 / 415 * 100%);
+  height: auto;
+}
+
+.daily-summary-garden-panel--focus::before,
+.daily-summary-garden-panel--focus::after,
+.daily-summary-garden-panel--journal::before,
+.daily-summary-garden-panel--journal::after,
+.daily-summary-garden-panel--goals::before,
+.daily-summary-garden-panel--goals::after,
+.daily-summary-garden-panel--tomorrow::before,
+.daily-summary-garden-panel--tomorrow::after {
+  content: none;
+}
+
+@media (max-width: 1320px), (max-height: 900px) {
+  .daily-summary-garden__botanical--journal-flower-trail {
+    left: calc(340 / 379 * 100%);
+  }
+
+  .daily-summary-garden__botanical--journal-bottom-leaves {
+    left: calc(282 / 379 * 100%);
+  }
+
+  .daily-summary-garden__botanical--goals-bottom-plant {
+    left: calc(258 / 379 * 100%);
+    width: calc(106 / 379 * 100%);
   }
 }

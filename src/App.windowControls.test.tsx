@@ -98,4 +98,9 @@ describe('App window controls', () => {
   it('does not hardcode the close button icon color in App', () => {
     expect(appSource).not.toContain("style={{...controlButtonStyle, color: '#047857'}}");
   });
+
+  it('lets the sidebar avatar fallback follow the theme accent color', () => {
+    expect(appSource).not.toContain("backgroundColor: '#10B981'");
+    expect(appSource).toContain("backgroundColor: 'var(--color-primary)'");
+  });
 });

@@ -142,7 +142,7 @@ describe('DailySummary garden stage', () => {
     globalThis.Date = RealDate;
   });
 
-  it('keeps the four-card stage semantic-only without garden tone switching', async () => {
+  it('renders the six-card stage semantic layout without garden tone switching', async () => {
     (getDB as any).mockResolvedValue(
       buildDB({
         sleep: true,
@@ -165,19 +165,23 @@ describe('DailySummary garden stage', () => {
     );
 
     const gardenRoot = await screen.findByTestId('daily-summary-garden');
-    const primaryStage = within(gardenRoot).getByTestId('daily-summary-primary-stage');
+    const stageBoard = within(gardenRoot).getByTestId('daily-summary-stage-board');
 
     expect(gardenRoot).not.toHaveAttribute(GARDEN_TONE_ATTRIBUTE);
-    expect(within(primaryStage).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
+    expect(stageBoard).toHaveAttribute('data-stage-column-count', '4');
+    expect(within(stageBoard).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
+      'sleep',
       'focus',
+      'diet',
       'journal',
       'goals',
       'tomorrow',
     ]);
+    expect(screen.queryByTestId('daily-summary-primary-stage')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-secondary-stage')).not.toBeInTheDocument();
-    expect(screen.getByTestId('daily-summary-sleep-chip')).toBeInTheDocument();
-    expect(screen.queryByTestId('daily-summary-diet-inset')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('daily-summary-water-inset')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-sleep-chip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('daily-summary-sleep-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('daily-summary-diet-panel')).toBeInTheDocument();
   });
 
   it('does not keep garden tone plumbing in DailySummary sources', () => {

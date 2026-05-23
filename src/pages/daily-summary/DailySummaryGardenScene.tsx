@@ -1,22 +1,18 @@
 import React from 'react';
 
+import goalsBottomPlant from '../../assets/daily-summary-garden/goals-bottom-plant.png';
 import heroWeather from '../../assets/daily-summary-garden/hero-weather.png';
 import heroWindow from '../../assets/daily-summary-garden/hero-window.png';
+import journalBottomLeaves from '../../assets/daily-summary-garden/journal-bottom-leaves.png';
 import stageBase from '../../assets/daily-summary-garden/garden-ground.png';
-import focusWateringCan from '../../assets/daily-summary-garden/focus-watering-can.png';
-import tomorrowFence from '../../assets/daily-summary-garden/tomorrow-fence.png';
-import habitSign from '../../assets/daily-summary-garden/habit-sign.png';
-import type { DailySummaryGardenCardKey } from './gardenLayout';
+import tomorrowFlowersFence from '../../assets/daily-summary-garden/tomorrow-flowers-fence.png';
+import tomorrowVineChain from '../../assets/daily-summary-garden/tomorrow-vine-chain.png';
+import tomorrowVineChainAlt from '../../assets/daily-summary-garden/tomorrow-vine-chain-alt.png';
+import vineFlowerTrail from '../../assets/daily-summary-garden/vine-flower-trail.png';
+import vineLeftSprig from '../../assets/daily-summary-garden/vine-left-sprig.png';
+import vineThinTrail from '../../assets/daily-summary-garden/vine-thin-trail.png';
+import type { DailySummaryGardenCardKey, DailySummaryGardenLayoutColumn, DailySummaryGardenLayoutItem } from './gardenLayout';
 import './DailySummaryGardenScene.css';
-
-const slotWidthMap: Record<DailySummaryGardenCardKey, number> = {
-  focus: 344,
-  journal: 364,
-  goals: 359,
-  tomorrow: 359,
-  sleep: 344,
-  diet: 359,
-};
 
 export interface DailySummaryGardenSceneProps {
   heroTitle: React.ReactNode;
@@ -24,8 +20,7 @@ export interface DailySummaryGardenSceneProps {
   heroQuote?: React.ReactNode;
   heroMeta?: React.ReactNode;
   heroControls?: React.ReactNode;
-  primaryKeys: DailySummaryGardenCardKey[];
-  secondaryKeys: DailySummaryGardenCardKey[];
+  columns: DailySummaryGardenLayoutColumn[];
   cards: Partial<Record<DailySummaryGardenCardKey, React.ReactNode>>;
   decorVisibility?: Partial<Record<DailySummaryGardenCardKey, boolean>>;
 }
@@ -40,30 +35,85 @@ const renderSlotDecor = (
 
   if (key === 'focus') {
     return (
-      <img className="daily-summary-garden__decor daily-summary-garden__decor--watering" src={focusWateringCan} alt="" />
+      <span
+        className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--focus-vine"
+        style={{ backgroundImage: `url(${vineLeftSprig})` }}
+        aria-hidden="true"
+      />
     );
   }
 
   if (key === 'journal') {
-    return null;
+    return (
+      <span className="daily-summary-garden__decor-layer" aria-hidden="true">
+        <span
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--journal-left-vine"
+          style={{ backgroundImage: `url(${vineThinTrail})` }}
+        />
+        <span
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--journal-flower-trail"
+          style={{ backgroundImage: `url(${vineFlowerTrail})` }}
+        />
+        <img
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--journal-bottom-leaves"
+          src={journalBottomLeaves}
+          alt=""
+        />
+      </span>
+    );
   }
 
   if (key === 'goals') {
-    return <img className="daily-summary-garden__decor daily-summary-garden__decor--habit-sign" src={habitSign} alt="" />;
+    return (
+      <img
+        className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--goals-bottom-plant"
+        src={goalsBottomPlant}
+        alt=""
+        aria-hidden="true"
+      />
+    );
   }
 
   if (key === 'tomorrow') {
-    return <img className="daily-summary-garden__decor daily-summary-garden__decor--tomorrow-fence" src={tomorrowFence} alt="" />;
+    return (
+      <span className="daily-summary-garden__decor-layer daily-summary-garden__botanical-group--tomorrow" aria-hidden="true">
+        <img
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-chain daily-summary-garden__botanical--tomorrow-chain-1"
+          src={tomorrowVineChain}
+          alt=""
+        />
+        <img
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-chain daily-summary-garden__botanical--tomorrow-chain-2"
+          src={tomorrowVineChainAlt}
+          alt=""
+        />
+        <img
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-chain daily-summary-garden__botanical--tomorrow-chain-3"
+          src={tomorrowVineChain}
+          alt=""
+        />
+        <span
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-right-vine"
+          style={{ backgroundImage: `url(${vineLeftSprig})` }}
+        />
+        <img
+          className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-flowers"
+          src={tomorrowFlowersFence}
+          alt=""
+        />
+      </span>
+    );
   }
 
   return null;
 };
 
 const renderSlot = (
-  key: DailySummaryGardenCardKey,
+  item: DailySummaryGardenLayoutItem,
   cards: Partial<Record<DailySummaryGardenCardKey, React.ReactNode>>,
   decorVisibility?: Partial<Record<DailySummaryGardenCardKey, boolean>>,
 ) => {
+  const { key, size } = item;
   const content = cards[key];
   if (!content) {
     return null;
@@ -74,6 +124,7 @@ const renderSlot = (
       key={key}
       data-testid="daily-summary-stage-card"
       data-slot-key={key}
+      data-layout-size={size}
       className={`daily-summary-garden__slot daily-summary-garden__slot--${key}`}
     >
       {renderSlotDecor(key, decorVisibility?.[key] ?? true)}
@@ -88,25 +139,20 @@ const DailySummaryGardenScene: React.FC<DailySummaryGardenSceneProps> = ({
   heroQuote,
   heroMeta,
   heroControls,
-  primaryKeys,
-  secondaryKeys,
+  columns,
   cards,
   decorVisibility,
 }) => {
-  const primaryGridTemplateColumns = primaryKeys
-    .map((key) => `minmax(0, ${slotWidthMap[key]}fr)`)
-    .join(' ');
-  const secondaryGridTemplateColumns = secondaryKeys
-    .map((key) => `minmax(0, ${slotWidthMap[key]}fr)`)
-    .join(' ');
   const scenicStyle = { backgroundImage: `url(${heroWindow})` } satisfies React.CSSProperties;
   const stageBaseStyle = { backgroundImage: `url(${stageBase})` } satisfies React.CSSProperties;
+  const stageStyle = {
+    '--daily-summary-stage-column-count': Math.max(columns.length, 1),
+  } as React.CSSProperties;
 
   return (
     <div
       data-testid="daily-summary-garden"
-      data-primary-count={primaryKeys.length}
-      data-secondary-count={secondaryKeys.length}
+      data-stage-column-count={columns.length}
       className="daily-summary-garden"
     >
       <div className="daily-summary-garden__backdrop" />
@@ -138,23 +184,24 @@ const DailySummaryGardenScene: React.FC<DailySummaryGardenSceneProps> = ({
         <section className="daily-summary-garden__stage">
           <div className="daily-summary-garden__stage-shrub-shadow" aria-hidden="true" />
           <div
-            data-testid="daily-summary-primary-stage"
-            className="daily-summary-garden__primary-stage"
-            style={primaryGridTemplateColumns ? { gridTemplateColumns: primaryGridTemplateColumns } : undefined}
+            data-testid="daily-summary-stage-board"
+            data-stage-column-count={columns.length}
+            className="daily-summary-garden__stage-board"
+            style={stageStyle}
           >
-            {primaryKeys.map((key) => renderSlot(key, cards, decorVisibility))}
+            {columns.map((column, index) => (
+              <div
+                key={column.map((item) => item.key).join('-')}
+                className="daily-summary-garden__column"
+                data-column-index={index}
+                data-column-size={column.length}
+                data-column-slots={column.map((item) => item.key).join(' ')}
+              >
+                {column.map((item) => renderSlot(item, cards, decorVisibility))}
+              </div>
+            ))}
           </div>
         </section>
-
-        {secondaryKeys.length > 0 ? (
-          <section
-            data-testid="daily-summary-secondary-stage"
-            className="daily-summary-garden__secondary-stage"
-            style={secondaryGridTemplateColumns ? { gridTemplateColumns: secondaryGridTemplateColumns } : undefined}
-          >
-            {secondaryKeys.map((key) => renderSlot(key, cards, decorVisibility))}
-          </section>
-        ) : null}
       </div>
     </div>
   );

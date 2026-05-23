@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
 import { App, Button, Calendar, Checkbox, Modal, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined } from '@ant-design/icons';
+import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, MoonOutlined, CoffeeOutlined, RightOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -35,6 +35,7 @@ import {
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import DailySummaryGardenScene from './daily-summary/DailySummaryGardenScene';
 import { buildDailySummaryGardenLayout } from './daily-summary/gardenLayout';
+import type { DailySummaryGardenCardKey } from './daily-summary/gardenLayout';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -198,10 +199,8 @@ const formatCompactMinutes = (minutes: number): string => {
   return `${remainderMinutes}m`;
 };
 
-type DailySummaryGardenPrimarySlot = 'focus' | 'journal' | 'goals' | 'tomorrow';
-
 interface DailySummaryGardenPanelProps {
-  slot: DailySummaryGardenPrimarySlot;
+  slot: DailySummaryGardenCardKey;
   panelTestId?: string;
   headerTestId?: string;
   titleWrapTestId?: string;
@@ -1214,10 +1213,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     boxShadow: '0 8px 20px rgba(90, 105, 73, 0.12)',
   } satisfies React.CSSProperties;
 
-  const sleepSummaryText = todaySleepRecord
-    ? `${formatCompactMinutes(todaySleepRecord.duration)}${todaySleepQualityLabel ? ` · ${todaySleepQualityLabel}` : ''}`
-    : '未记录';
-
   const heroMetaNode = (
     <div className="daily-summary-hero-meta-row">
       <div className="daily-summary-hero-meta-row__date">
@@ -1231,20 +1226,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         <span>完成: {todayStats.completion}</span>
         <span>计划: {todayStats.tomorrow}个</span>
       </Space>
-      {sectionVisibility.sleep ? (
-        <>
-          <div className="daily-summary-hero-meta-row__divider" />
-          <button
-            data-testid="daily-summary-sleep-chip"
-            type="button"
-            className="daily-summary-sleep-chip"
-            onClick={() => onNavigate?.('8')}
-          >
-            <span className="daily-summary-sleep-chip__label">昨夜睡眠</span>
-            <span>{sleepSummaryText}</span>
-          </button>
-        </>
-      ) : null}
     </div>
   );
 
@@ -1299,6 +1280,129 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       </Button>
     </div>
   );
+
+  const sleepTagLabels = todaySleepRecord?.tags.slice(0, 2).map(formatAISleepTagLabel) ?? [];
+  const waterSummaryText = todayWaterRecord
+    ? `${todayWaterRecord.amount} / ${todayWaterRecord.goal} ml`
+    : '暂无记录';
+  const latestDietRecord = todayDietRecords[todayDietRecords.length - 1] ?? null;
+  const dietMealSummary = latestDietRecord
+    ? `${formatAIDietMealLabel(latestDietRecord.type)} · ${latestDietRecord.name.trim() || '未命名餐次'}`
+    : todayDietRecords.length > 0
+      ? `已记录 ${todayDietRecords.length} 餐`
+      : '暂无饮食记录';
+
+  const sleepCardNode = sectionVisibility.sleep ? (
+    <DailySummaryGardenPanel
+      slot="sleep"
+      panelTestId="daily-summary-sleep-panel"
+      bodyTestId="daily-summary-sleep-body"
+      bodyClassName="daily-summary-garden-panel__body--compact daily-summary-garden-panel__body--sleep"
+      title={(
+        <div className="daily-summary-garden-panel__title">
+          <MoonOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
+          <span>昨夜睡眠</span>
+        </div>
+      )}
+      actions={(
+        <Tooltip title="进入健康记录">
+          <Button
+            type="text"
+            size="small"
+            aria-label="进入睡眠记录"
+            icon={<RightOutlined />}
+            onClick={() => onNavigate?.('8')}
+          />
+        </Tooltip>
+      )}
+    >
+      <div className={`daily-summary-sleep-card ${todaySleepRecord ? 'daily-summary-sleep-card--filled' : 'daily-summary-sleep-card--empty-state'}`}>
+        {todaySleepRecord ? (
+          <>
+            <div className="daily-summary-sleep-card__main">
+              <div className="daily-summary-sleep-card__duration">
+                {formatCompactMinutes(todaySleepRecord.duration)}
+              </div>
+              {todaySleepQualityLabel ? (
+                <span className="daily-summary-sleep-card__quality">{todaySleepQualityLabel}</span>
+              ) : null}
+            </div>
+            <div className="daily-summary-sleep-card__times">
+              <span>入睡 {todaySleepRecord.bedTime}</span>
+              <span>起床 {todaySleepRecord.wakeTime}</span>
+            </div>
+            {sleepTagLabels.length > 0 ? (
+              <div className="daily-summary-sleep-card__tags">
+                {sleepTagLabels.map((tag) => (
+                  <span key={tag} className="daily-summary-compact-tag">{tag}</span>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <div className="daily-summary-sleep-card__empty">
+            <div className="daily-summary-sleep-card__empty-visual" aria-hidden="true" />
+            <div className="daily-summary-sleep-card__empty-copy">昨晚睡得好吗？记录睡眠开启活力一天</div>
+            <Button
+              type="primary"
+              size="small"
+              shape="round"
+              onClick={() => onNavigate?.('8')}
+            >
+              记录睡眠
+            </Button>
+          </div>
+        )}
+      </div>
+    </DailySummaryGardenPanel>
+  ) : null;
+
+  const dietCardNode = sectionVisibility.diet ? (
+    <DailySummaryGardenPanel
+      slot="diet"
+      panelTestId="daily-summary-diet-panel"
+      bodyTestId="daily-summary-diet-body"
+      bodyClassName="daily-summary-garden-panel__body--compact daily-summary-garden-panel__body--diet"
+      title={(
+        <div className="daily-summary-garden-panel__title">
+          <CoffeeOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
+          <span>今日饮食</span>
+        </div>
+      )}
+      actions={(
+        <Tooltip title="进入健康记录">
+          <Button
+            type="text"
+            size="small"
+            aria-label="进入饮食记录"
+            icon={<RightOutlined />}
+            onClick={() => onNavigate?.('8')}
+          />
+        </Tooltip>
+      )}
+    >
+      <div className="daily-summary-diet-card">
+        <div className="daily-summary-diet-card__water">
+          <span className="daily-summary-diet-card__water-label">饮水</span>
+          <span className="daily-summary-diet-card__water-value">{waterSummaryText}</span>
+        </div>
+        <div className="daily-summary-diet-card__meal">
+          <span className="daily-summary-diet-card__meal-count">
+            {todayDietRecords.length > 0 ? `${todayDietRecords.length} 餐` : '未记录'}
+          </span>
+          <span className="daily-summary-diet-card__meal-title">{dietMealSummary}</span>
+        </div>
+        <Button
+          type="link"
+          size="small"
+          className="daily-summary-diet-card__entry"
+          onClick={() => onNavigate?.('8')}
+        >
+          去补充
+        </Button>
+      </div>
+    </DailySummaryGardenPanel>
+  ) : null;
 
   const focusCardNode = sectionVisibility.focus ? (
     <DailySummaryGardenPanel
@@ -1882,8 +1986,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     </DailySummaryGardenPanel>
   ) : null;
 
-  const gardenCards = {
+  const gardenCards: Partial<Record<DailySummaryGardenCardKey, React.ReactNode>> = {
+    sleep: sleepCardNode,
     focus: focusCardNode,
+    diet: dietCardNode,
     journal: journalCardNode,
     goals: goalsCardNode,
     tomorrow: tomorrowCardNode,
@@ -1911,8 +2017,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         heroQuote={`“${quote}”`}
         heroMeta={heroMetaNode}
         heroControls={heroControlsNode}
-        primaryKeys={gardenLayout.primary}
-        secondaryKeys={gardenLayout.secondary}
+        columns={gardenLayout.columns}
         cards={gardenCards}
         decorVisibility={{
           focus: todayFocusDisplayEntries.length === 0,

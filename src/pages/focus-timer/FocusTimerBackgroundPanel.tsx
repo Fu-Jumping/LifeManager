@@ -45,7 +45,7 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
         borderRadius: 4,
         background: 'var(--color-bg-subtle)',
         cursor: 'pointer',
-        border: isSelected ? '2px solid #10b981' : '1px solid var(--color-border)',
+        border: isSelected ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
         opacity: isSelected ? 1 : 0.7,
         position: 'relative',
         overflow: 'hidden',
@@ -92,7 +92,7 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
       ) : null}
       {isSelected ? (
         <div
-          style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)', pointerEvents: 'none' }}
+          style={{ position: 'absolute', inset: 0, background: 'color-mix(in srgb, var(--color-primary), transparent 80%)', pointerEvents: 'none' }}
         />
       ) : null}
     </div>
@@ -143,7 +143,7 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
                     borderRadius: 4,
                     background: 'var(--color-bg-subtle)',
                     cursor: 'pointer',
-                    border: currentBg === background.id ? '2px solid #10b981' : '1px solid var(--color-border)',
+                    border: currentBg === background.id ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
                     opacity: currentBg === background.id ? 1 : 0.7,
                     position: 'relative',
                     overflow: 'hidden',
@@ -192,7 +192,7 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
                   ) : null}
                   {currentBg === background.id ? (
                     <div
-                      style={{ position: 'absolute', inset: 0, background: 'rgba(24,144,255,0.2)', pointerEvents: 'none' }}
+                      style={{ position: 'absolute', inset: 0, background: 'color-mix(in srgb, var(--color-primary), transparent 80%)', pointerEvents: 'none' }}
                     />
                   ) : null}
                 </div>

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,9 @@ describe('DailySummary section visibility', () => {
     );
 
     expect(await screen.findByText('今日专注')).toBeInTheDocument();
+    expect(await screen.findByText('昨夜睡眠')).toBeInTheDocument();
+    expect(await screen.findByText('今日饮食')).toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-sleep-chip')).not.toBeInTheDocument();
     const focusEmptyState = await screen.findByTestId('daily-summary-focus-empty-state');
     expect(focusEmptyState).toBeInTheDocument();
     expect(focusEmptyState).toHaveTextContent('暂无专注记录，开始学习吧！');
@@ -146,5 +149,89 @@ describe('DailySummary section visibility', () => {
     expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-journal-header')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-tomorrow-header')).not.toBeInTheDocument();
+  });
+
+  it('hides sleep and diet cards when their display options are disabled', async () => {
+    (getDB as any).mockResolvedValueOnce({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        general: { username: 'Tester', theme: 'light' },
+        companion: {
+          useCustomName: false,
+          customName: '',
+          tone: 'gentle',
+          nameUsage: 'balanced',
+          lateNightCare: true,
+          focusCare: true,
+        },
+        schedule: {
+          startHour: 8,
+          endHour: 22,
+          startOfWeek: 1,
+          dayStartHour: 0,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+        focus: {
+          defaultDuration: 25,
+          allowManualEntry: true,
+          sounds: { enabled: true, volume: 50 },
+        },
+        notifications: {
+          dailySummary: { enabled: false, time: '21:00' },
+          focusReminder: { enabled: false, interval: 120 },
+        },
+        interface: { showSplashScreen: false, buttonSfxEnabled: true, closeAction: 'ask' },
+        diet: { dailyWaterGoal: 2000 },
+        dailySummary: {
+          sections: {
+            sleep: false,
+            focus: true,
+            diet: false,
+            journal: true,
+            tasks: true,
+            projectProgress: true,
+            habits: true,
+            tomorrowTasks: true,
+          },
+        },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const gardenRoot = await screen.findByTestId('daily-summary-garden');
+    const stageBoard = within(gardenRoot).getByTestId('daily-summary-stage-board');
+
+    expect(screen.queryByText('昨夜睡眠')).not.toBeInTheDocument();
+    expect(screen.queryByText('今日饮食')).not.toBeInTheDocument();
+    expect(screen.getByText('今日专注')).toBeInTheDocument();
+    expect(screen.getByText('今日记录')).toBeInTheDocument();
+    expect(stageBoard).toHaveAttribute('data-stage-column-count', '4');
+    expect(within(stageBoard).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
+      'focus',
+      'journal',
+      'goals',
+      'tomorrow',
+    ]);
   });
 });
