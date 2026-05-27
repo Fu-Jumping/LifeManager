@@ -57,12 +57,15 @@ export const buildDailySummaryGardenLayout = (
   sections: DailySummarySections,
 ): DailySummaryGardenLayout => {
   const visibility = resolveCardVisibility(sections);
+  const buildTallColumn = (key: DailySummaryGardenCardKey): DailySummaryGardenLayoutColumn => [
+    { key, size: 'tall' },
+  ];
 
   const columns: DailySummaryGardenLayoutColumn[] = [
     buildPairedColumn('sleep', 'focus', visibility),
     buildPairedColumn('diet', 'journal', visibility),
-    visibility.goals ? [{ key: 'goals', size: 'tall' }] : [],
-    visibility.tomorrow ? [{ key: 'tomorrow', size: 'tall' }] : [],
+    visibility.goals ? buildTallColumn('goals') : [],
+    visibility.tomorrow ? buildTallColumn('tomorrow') : [],
   ].filter((column) => column.length > 0);
 
   return { columns };

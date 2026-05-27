@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TaskManager from './TaskManager';
@@ -155,5 +155,71 @@ describe('TaskManager legacy AI entry cleanup', () => {
     expect(screen.queryByTestId('task-manager-ai-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('task-manager-ai-overdue-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('task-manager-ai-study-entry')).not.toBeInTheDocument();
+  });
+
+  it('opens chat assistant with the active view and task context', async () => {
+    const onOpenAIAssistant = vi.fn();
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({
+        tasks: [
+          {
+            id: 'task-overdue-1',
+            title: '收尾统计页导出',
+            status: 'todo',
+            createdAt: '2026-04-18T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-04-18',
+            planDate: '2026-04-18',
+            scene: 'study',
+          },
+          {
+            id: 'task-done-1',
+            title: '整理旧周报',
+            status: 'completed',
+            createdAt: '2026-04-17T08:00:00.000Z',
+            updatedAt: '2026-04-17T08:00:00.000Z',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-04-17',
+            planDate: '2026-04-17',
+            scene: 'life',
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <TaskManager
+          onOpenAIAssistant={onOpenAIAssistant}
+          restoreState={{
+            activeView: 'kanban',
+            activeDate: '2026-04-20',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('task-manager-ai-chat-entry'));
+
+    await waitFor(() => {
+      expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+        source: 'task-manager',
+        currentPage: 'task-manager',
+        initialIntent: 'parse',
+        activeDate: '2026-04-20',
+        suggestedInput: expect.stringContaining('当前任务视图'),
+        contextSummary: expect.stringContaining('当前视图：看板视图'),
+        sourceState: {
+          activeView: 'kanban',
+          activeDate: '2026-04-20',
+        },
+      }));
+    });
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      contextSummary: expect.stringContaining('收尾统计页导出'),
+    }));
   });
 });

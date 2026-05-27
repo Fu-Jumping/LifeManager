@@ -9,8 +9,9 @@ import {
   AI_ASSISTANT_PARSE_JSON_SCHEMA,
   AI_ASSISTANT_PARSE_SCHEMA_NAME,
   createEmptyAIAssistantParsePayload,
-  normalizeAIAssistantParsePayload,
+  normalizeAIAssistantParsePayloadWithReport,
 } from '../../src/shared/ai/schemas';
+import type { AIAssistantParseNormalizationIssue } from '../../src/shared/ai/schemas';
 import {
   applyAIAssistantCandidateDateResolution,
   applyAIAssistantTaskPlanDateResolution,
@@ -444,6 +445,27 @@ const applyDeterministicTaskDateResolution = (
     getEffectiveTodayDate(context),
   );
 
+const buildNormalizationWarnings = (
+  issues: AIAssistantParseNormalizationIssue[],
+): string[] => {
+  const droppedCount = issues.filter((issue) => (
+    issue.code === 'dropped-empty-candidate'
+    || issue.code === 'dropped-invalid-candidate'
+    || issue.code === 'missing-required-field'
+    || issue.code === 'invalid-type'
+    || issue.code === 'invalid-enum'
+    || issue.code === 'invalid-date'
+    || issue.code === 'invalid-time'
+    || issue.code === 'invalid-number'
+  )).length;
+  const normalizedCount = issues.filter((issue) => issue.code === 'normalized-field').length;
+
+  return [
+    droppedCount > 0 ? `已忽略 ${droppedCount} 条不完整或无效的 AI 候选。` : '',
+    normalizedCount > 0 ? `已自动修正 ${normalizedCount} 个候选字段格式。` : '',
+  ].filter(Boolean).slice(0, 5);
+};
+
 const mapStatusCodeToErrorCode = (
   statusCode: number,
   message: string,
@@ -687,12 +709,13 @@ export const parseAIInput = async (
     }
 
     const explicitSectionsFromInput = parseExplicitSections(normalizedInput);
+    const normalizationReport = normalizeAIAssistantParsePayloadWithReport(
+      normalizeProviderRawResult(providerResult.rawResult),
+    );
     const normalizedPayload = applyDailySummaryMarkdownFormatting(
       backfillExplicitSectionPayload(
         applyDeterministicTaskDateResolution(
-          normalizeAIAssistantParsePayload(
-            normalizeProviderRawResult(providerResult.rawResult),
-          ),
+          normalizationReport.payload,
           input.context,
         ),
         normalizedInput,
@@ -708,8 +731,11 @@ export const parseAIInput = async (
       providerResult.surface,
     );
     const warnings = usedFallbackSurface
-      ? ['当前 provider 使用兼容回退链路，结构化稳定性较弱。']
-      : [];
+      ? [
+          '当前 provider 使用兼容回退链路，结构化稳定性较弱。',
+          ...buildNormalizationWarnings(normalizationReport.issues),
+        ]
+      : buildNormalizationWarnings(normalizationReport.issues);
 
     return {
       ok: true,

@@ -156,11 +156,24 @@ describe('FocusTimer pause and resume', () => {
     const view = mountWithDb(createDb());
     await flushPromises();
 
-    fireEvent.click(screen.getByText('自定义倒计时'));
+    const modeTrigger = view.container.querySelector('.focus-mode-select') as HTMLElement | null;
+    if (!modeTrigger) {
+      throw new Error('Timer mode select trigger not found');
+    }
+
+    await act(async () => {
+      fireEvent.mouseDown(modeTrigger);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText(/自定义倒计时/));
+      await Promise.resolve();
+    });
 
     const focusTypeTrigger =
-      (view.container.querySelector('.ant-select-selector') as HTMLElement | null) ||
-      (view.container.querySelector('.ant-select') as HTMLElement | null);
+      (view.container.querySelector('.focus-content-picker .ant-select-selector') as HTMLElement | null) ||
+      (view.container.querySelector('.focus-content-picker .ant-select') as HTMLElement | null);
     if (!focusTypeTrigger) {
       throw new Error('Focus type select trigger not found');
     }

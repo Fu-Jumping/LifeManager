@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import WeekView from './index';
 
 const buildData = () =>
@@ -20,6 +20,10 @@ const buildData = () =>
   }) as any;
 
 describe('WeekView layout alignment', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('uses transient scrollbar on time-grid area and syncs top row padding compensation', () => {
     render(
       <WeekView
@@ -31,6 +35,8 @@ describe('WeekView layout alignment', () => {
         onTaskDrop={vi.fn()}
       />,
     );
+
+    expect(screen.getByTestId('week-view-shell')).toHaveClass('week-view-shell');
 
     const scrollArea = screen.getByTestId('week-view-time-grid-scroll');
     expect(scrollArea).toHaveClass('transient-scrollbars');
@@ -51,5 +57,293 @@ describe('WeekView layout alignment', () => {
 
     expect(headerDays.getAttribute('style') || '').toContain('padding-right: 16px');
     expect(allDayDays.getAttribute('style') || '').toContain('padding-right: 16px');
+  });
+
+  it('renders Figma botanical weekday headers and the all-day hanging sign', () => {
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const dayFrames = screen.getAllByTestId('calendar-figma-day-header-frame');
+    expect(dayFrames).toHaveLength(7);
+    dayFrames.forEach((frame) => {
+      expect(frame).toHaveClass('week-view-day-header__figma-frame');
+    });
+
+    const dayDecor = screen.getAllByTestId('calendar-figma-day-header-decor');
+    expect(dayDecor).toHaveLength(5);
+    expect(dayDecor.map((image) => image.getAttribute('src') || '')).toEqual([
+      expect.stringContaining('mpj7mav3-qk04rg6.png'),
+      expect.stringContaining('mpj7mav3-oe2792c.png'),
+      expect.stringContaining('mpj7mav3-83fvojr.png'),
+      expect.stringContaining('mpj7mav3-83fvojr.png'),
+      expect.stringContaining('mpj7mav3-ehvtidc.png'),
+    ]);
+    dayDecor.forEach((image) => {
+      expect(image).toHaveAttribute('src', expect.not.stringContaining('.figma'));
+      expect(image).toHaveAttribute('src', expect.stringContaining('mpj7mav3-'));
+    });
+
+    const dateBadges = screen.getAllByTestId('calendar-figma-date-badge');
+    expect(dateBadges).toHaveLength(7);
+    expect(dateBadges.map((badge) => badge.getAttribute('data-calendar-weekday-key'))).toEqual([
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+      'sunday',
+    ]);
+    expect(dateBadges[0]).toHaveClass('week-view-date-badge--monday');
+    expect(dateBadges[1]).toHaveClass('week-view-date-badge--tuesday');
+    expect(dateBadges[2]).toHaveClass('week-view-date-badge--wednesday');
+    expect(dateBadges[3]).toHaveClass('week-view-date-badge--thursday');
+    expect(dateBadges[4]).toHaveClass('week-view-date-badge--friday');
+    expect(dateBadges[5]).toHaveClass('week-view-date-badge--saturday');
+    expect(dateBadges[6]).toHaveClass('week-view-date-badge--sunday');
+    expect(dateBadges[0]).not.toHaveClass('week-view-date-badge--center');
+    expect(dateBadges[3]).not.toHaveClass('week-view-date-badge--center');
+    expect(dateBadges[6]).not.toHaveClass('week-view-date-badge--center');
+    dateBadges.forEach((badge) => {
+      expect(badge).toHaveAttribute('data-figma-calendar-desk-calendar', 'true');
+      expect(badge.getAttribute('style') || '').not.toContain('.figma');
+    });
+
+    const datePlaques = screen.getAllByTestId('calendar-figma-date-plaque');
+    expect(datePlaques).toHaveLength(7);
+    datePlaques.forEach((plaque) => {
+      expect(plaque.tagName).toBe('IMG');
+      expect(plaque).toHaveAttribute('data-figma-calendar-plaque', 'true');
+      expect(plaque).toHaveAttribute('src', expect.not.stringContaining('.figma'));
+      expect(plaque).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-normal.png'));
+      expect(plaque.getAttribute('style') || '').not.toContain('background-position');
+      expect(plaque.getAttribute('style') || '').not.toContain('background-size');
+    });
+
+    const shelfBackings = screen.getAllByTestId('calendar-figma-date-shelf');
+    expect(shelfBackings).toHaveLength(2);
+    expect(shelfBackings[0]).toHaveClass('week-view-date-badge__shelf--thursday');
+    expect(shelfBackings[1]).toHaveClass('week-view-date-badge__shelf--sunday');
+    shelfBackings.forEach((shelf) => {
+      expect(shelf.tagName).toBe('IMG');
+      expect(shelf).toHaveAttribute('src', expect.not.stringContaining('.figma'));
+      expect(shelf).toHaveAttribute('src', expect.stringContaining('derived/desk-shelf-short.png'));
+      expect(shelf.getAttribute('style') || '').not.toContain('background-position');
+      expect(shelf.getAttribute('style') || '').not.toContain('background-size');
+    });
+
+    expect(screen.getByTestId('week-view-all-day-toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByText('全天事项')).not.toBeInTheDocument();
+    expect(screen.getByTestId('calendar-figma-all-day-sign')).toHaveAttribute(
+      'src',
+      expect.stringContaining('mpj7mav3-skahejg.png'),
+    );
+  });
+
+  it('moves the all-day toggle between the all-day row and the weekday header when collapsed', () => {
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const allDayRow = screen.getByTestId('week-view-all-day-row');
+    const toggle = screen.getByTestId('week-view-all-day-toggle');
+    const expandedStyle = allDayRow.getAttribute('style') || '';
+
+    expect(allDayRow).toHaveAttribute('data-all-day-collapsed', 'false');
+    expect(expandedStyle).toContain('min-height: 124px');
+    expect(expandedStyle).toContain('max-height: 132px');
+    expect(expandedStyle).toContain('transition: max-height 180ms ease');
+    expect(toggle.closest('.week-view-all-day-label')).toBeTruthy();
+    expect(toggle.closest('.week-view-corner')).toBeFalsy();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('calendar-figma-all-day-sign')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    const collapsedToggle = screen.getByTestId('week-view-all-day-toggle');
+    const collapsedStyle = allDayRow.getAttribute('style') || '';
+    expect(allDayRow).toHaveAttribute('data-all-day-collapsed', 'true');
+    expect(collapsedStyle).toContain('min-height: 0px');
+    expect(collapsedStyle).toContain('max-height: 0px');
+    expect(collapsedStyle).toContain('border-bottom: 0px solid transparent');
+    expect(collapsedStyle).toContain('overflow: hidden');
+    expect(screen.getAllByTestId('week-view-all-day-toggle')).toHaveLength(1);
+    expect(collapsedToggle.closest('.week-view-corner')).toBeTruthy();
+    expect(collapsedToggle.closest('.week-view-all-day-label')).toBeFalsy();
+    expect(collapsedToggle).toHaveClass('week-view-all-day-toggle--header');
+    expect(collapsedToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('calendar-figma-all-day-sign')).not.toBeInTheDocument();
+
+    fireEvent.click(collapsedToggle);
+
+    const expandedToggle = screen.getByTestId('week-view-all-day-toggle');
+    expect(allDayRow).toHaveAttribute('data-all-day-collapsed', 'false');
+    expect(screen.getAllByTestId('week-view-all-day-toggle')).toHaveLength(1);
+    expect(expandedToggle.closest('.week-view-all-day-label')).toBeTruthy();
+    expect(expandedToggle.closest('.week-view-corner')).toBeFalsy();
+    expect(expandedToggle).not.toHaveClass('week-view-all-day-toggle--header');
+    expect(expandedToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('calendar-figma-all-day-sign')).toBeInTheDocument();
+  });
+
+  it('uses WeekView-specific stronger grid line hooks for the all-day row and time grid', () => {
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const allDayCells = document.querySelectorAll('.week-view-all-day-cell');
+    expect(allDayCells).toHaveLength(7);
+    allDayCells.forEach((cell, index) => {
+      if (index < 6) {
+        expect(cell.getAttribute('style') || '').toContain('var(--week-view-grid-line)');
+      }
+    });
+
+    const hourLines = document.querySelectorAll('.week-view-time-grid__hour-line');
+    expect(hourLines.length).toBeGreaterThan(0);
+    hourLines.forEach((line) => {
+      expect(line.getAttribute('style') || '').toContain('var(--week-view-grid-line)');
+    });
+
+    const dayColumns = document.querySelectorAll('.week-view-time-grid__day');
+    expect(dayColumns).toHaveLength(7);
+    dayColumns.forEach((column, index) => {
+      if (index < 6) {
+        expect(column.getAttribute('style') || '').toContain('var(--week-view-grid-line-strong)');
+      }
+    });
+  });
+
+  it('moves the green desk calendar with the real current date instead of hard-coding Thursday', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 27, 12));
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-25')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const dateBadges = screen.getAllByTestId('calendar-figma-date-badge');
+    const datePlaques = screen.getAllByTestId('calendar-figma-date-plaque');
+    const todayBadges = dateBadges.filter((badge) => (
+      badge.getAttribute('data-figma-calendar-today') === 'true'
+    ));
+
+    expect(todayBadges).toHaveLength(1);
+    expect(dateBadges[2]).toHaveAttribute('data-figma-calendar-today', 'true');
+    expect(dateBadges[2]).toHaveAttribute('aria-current', 'date');
+    expect(dateBadges[2]).toHaveClass('is-today');
+    expect(datePlaques[2]).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-today.png'));
+    expect(datePlaques[3]).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-normal.png'));
+    expect(dateBadges[3]).toHaveAttribute('data-figma-calendar-today', 'false');
+    expect(dateBadges[3]).toHaveClass('week-view-date-badge--thursday');
+    expect(dateBadges[3]).toHaveClass('week-view-date-badge--on-shelf');
+  });
+
+  it('can highlight Monday as today without moving Monday onto the Thursday shelf layout', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 25, 12));
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-25')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const dateBadges = screen.getAllByTestId('calendar-figma-date-badge');
+    const datePlaques = screen.getAllByTestId('calendar-figma-date-plaque');
+
+    expect(dateBadges[0]).toHaveAttribute('data-figma-calendar-today', 'true');
+    expect(dateBadges[0]).toHaveClass('week-view-date-badge--monday');
+    expect(dateBadges[0]).not.toHaveClass('week-view-date-badge--thursday');
+    expect(dateBadges[0]).not.toHaveClass('week-view-date-badge--on-shelf');
+    expect(datePlaques[0]).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-today.png'));
+    expect(dateBadges[3]).toHaveAttribute('data-figma-calendar-today', 'false');
+    expect(datePlaques[3]).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-normal.png'));
+  });
+
+  it('does not render a green desk calendar when today is outside the visible week', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 27, 12));
+
+    render(
+      <WeekView
+        date={dayjs('2026-06-01')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const dateBadges = screen.getAllByTestId('calendar-figma-date-badge');
+    const datePlaques = screen.getAllByTestId('calendar-figma-date-plaque');
+
+    dateBadges.forEach((badge) => {
+      expect(badge).toHaveAttribute('data-figma-calendar-today', 'false');
+      expect(badge).not.toHaveClass('is-today');
+      expect(badge).not.toHaveAttribute('aria-current');
+    });
+    datePlaques.forEach((plaque) => {
+      expect(plaque).toHaveAttribute('src', expect.stringContaining('derived/desk-calendar-normal.png'));
+    });
+  });
+
+  it('keeps the weekday Figma coordinate frame fixed-size and scales it as one group', () => {
+    render(
+      <WeekView
+        date={dayjs('2026-05-25')}
+        data={buildData()}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const dayFrames = screen.getAllByTestId('calendar-figma-day-header-frame');
+    expect(dayFrames).toHaveLength(7);
+    dayFrames.forEach((frame) => {
+      const dayHeader = frame.closest('.week-view-day-header');
+      expect(dayHeader?.getAttribute('style') || '').toContain('overflow: hidden');
+      expect(dayHeader?.getAttribute('style') || '').not.toContain('min-height: 106px');
+      expect(frame).toHaveAttribute('data-figma-coordinate-frame', 'fixed-206x94');
+      expect(frame.getAttribute('style') || '').toContain('width: 206px');
+      expect(frame.getAttribute('style') || '').toContain('height: 94px');
+    });
   });
 });

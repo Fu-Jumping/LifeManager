@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCalendarAIContextSummary,
   buildDailySummaryAIContextSummary,
+  buildHealthRecordAIContextSummary,
   buildTaskManagerAIContextSummary,
 } from './entryContextSummary';
 
@@ -150,6 +151,22 @@ describe('entryContextSummary', () => {
       hasWeeklyReview: false,
     })).toBe(
       '当前周：2026-04-20 至 2026-04-26；学期：2026 春季学期；学期周次：第 9 周；本周课程 4 门；本周任务 7 项；学业任务 5 项；近期考试/作业提醒：离散数学作业（2026-04-22） / 英语测验（2026-04-24）；本周周回顾尚未开始',
+    );
+  });
+
+  it('summarizes health-record context with selected date and active section', () => {
+    expect(buildHealthRecordAIContextSummary({
+      selectedDate: '2026-04-21',
+      activeSection: 'sleep',
+    })).toBe(
+      '当前日期：2026-04-21；当前健康板块：睡眠；可围绕睡眠、午睡、恢复感和健康线索继续补记、回看或分析',
+    );
+
+    expect(buildHealthRecordAIContextSummary({
+      selectedDate: '2026-04-21',
+      activeSection: 'diet',
+    })).toBe(
+      '当前日期：2026-04-21；当前健康板块：饮食/饮水；可围绕饮食、饮水、感受和健康线索继续补记、回看或分析',
     );
   });
 });

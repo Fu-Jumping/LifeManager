@@ -1,7 +1,13 @@
-import React, { startTransition, useEffect, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
+import { ChatShell } from '../../components/AIAssistant/ChatShell';
+import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
+import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
+import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
+import { ModelCapabilityBar } from '../../components/AIAssistant/ModelCapabilityBar';
 import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
+import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
 import {
   appendDailySummaryDraft,
   confirmDietCandidate,
@@ -25,6 +31,7 @@ import {
   updateMemoryCard,
 } from '../../commands/aiMemory';
 import { aiMemoryRepository } from '../../repositories/aiMemoryRepository';
+import { aiChatRepository } from '../../repositories/aiChatRepository';
 import { taskRepository } from '../../repositories/taskRepository';
 import { getDB } from '../../services/db';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
@@ -41,6 +48,8 @@ import {
   type AIAssistantUndoableAutoAction,
 } from '../../services/aiAssistantAutoActions';
 import { aiClientService } from '../../services/aiClient';
+import { runAIChatTurn } from '../../services/aiChatOrchestrator';
+import { resolveAIToolCapabilityBadges } from '../../services/aiToolCapabilityState';
 import {
   buildRecentWellnessDigest,
   resolveWellnessActiveDate,
@@ -72,16 +81,23 @@ import {
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantCoachResponse,
+  AIAssistantDefaultToolState,
   AIAssistantEntryContext,
   AIAssistantLaunchIntent,
   AIAssistantParsePayload,
   AIAssistantParseResult,
   AIAssistantRecallResult,
   AIAssistantSurfaceMode,
+  AIActionExecution,
+  AIActionProposal,
+  AIChatMessage,
+  AIChatSession,
+  AIModelRuntimeSettings,
   AIMemoryCard,
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, Task } from '../../types';
 import { isActiveHabit } from '../../utils/syncFilters';
+import './index.css';
 
 const { Paragraph, Text, Title } = Typography;
 
@@ -123,6 +139,9 @@ type WorkingDraftSnapshot = Pick<
   | 'recallResult'
   | 'coachInput'
   | 'coachResult'
+  | 'chatComposerText'
+  | 'chatInspectorOpen'
+  | 'chatInspectorSelection'
 >;
 
 const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
@@ -253,6 +272,7 @@ const hasMeaningfulWorkingDraftContent = (
   const normalizedInput = normalizeDraftText(draft.input);
   const normalizedRecallQuery = normalizeDraftText(draft.recallQuery);
   const normalizedCoachInput = normalizeDraftText(draft.coachInput);
+  const normalizedChatComposerText = normalizeDraftText(draft.chatComposerText);
   const hasParseInput = Boolean(
     normalizedInput
     && !(baseline?.intent === 'parse' && normalizedInput === baseline.text),
@@ -265,9 +285,15 @@ const hasMeaningfulWorkingDraftContent = (
     normalizedCoachInput
     && !(baseline?.intent === 'coach' && normalizedCoachInput === baseline.text),
   );
+  const hasChatComposerInput = Boolean(
+    normalizedChatComposerText
+    && normalizedChatComposerText !== normalizedInput
+    && !(baseline && normalizedChatComposerText === baseline.text),
+  );
 
   return (
     hasParseInput
+    || hasChatComposerInput
     || Boolean(normalizeDraftText(draft.followUpInput))
     || hasClarificationThreadDraftContent(draft.clarificationThread, entryContext)
     || !isClarificationSelectionEmpty(draft.clarificationSelections)
@@ -531,6 +557,144 @@ const cloneEntryContext = (
   value?: AIAssistantEntryContext | null,
 ): AIAssistantEntryContext | null => (value ? { ...value } : null);
 
+const AI_CHAT_SESSION_ID_PREFIX = 'ai-chat-session';
+
+const DEFAULT_CHAT_TOOL_STATE: AIAssistantDefaultToolState = {
+  localRecords: true,
+  webSearch: false,
+  knowledgeBase: false,
+  mcp: false,
+};
+
+const DEFAULT_CHAT_ENTRY_CONTEXT: AIAssistantEntryContext<'ai-assistant'> = {
+  requestId: 'ai-chat-root',
+  source: 'ai-assistant',
+  currentPage: 'ai-assistant',
+  sourceLabel: 'AI 助手',
+  description: 'AI 助手',
+  initialIntent: 'parse',
+};
+
+const resolveAIChatTopicKeys = (
+  entryContext: AIAssistantEntryContext | null | undefined,
+  activeDate: string,
+): string[] => {
+  const scopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
+  return [
+    scopeKey,
+    `${scopeKey}|activeDate:${activeDate}`,
+  ];
+};
+
+const createAIChatSessionId = (topicKey: string): string =>
+  `${AI_CHAT_SESSION_ID_PREFIX}:${topicKey.replace(/[^\w:-]+/g, '-')}`;
+
+const createTransientAIChatSession = (input: {
+  topicKey: string;
+  activeDate: string;
+  runtimeSettings: AIModelRuntimeSettings;
+  toolState: AIAssistantDefaultToolState;
+}): AIChatSession => {
+  const nowIso = new Date().toISOString();
+  return {
+    id: createAIChatSessionId(input.topicKey),
+    title: 'AI 助手',
+    source: 'ai-assistant',
+    topicKey: input.topicKey,
+    activeDate: input.activeDate,
+    runtimeSettings: input.runtimeSettings,
+    toolState: input.toolState,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    archivedAt: null,
+  };
+};
+
+const normalizeChatToolState = (
+  value?: Partial<AIAssistantDefaultToolState> | null,
+): AIAssistantDefaultToolState => ({
+  ...DEFAULT_CHAT_TOOL_STATE,
+  ...(value ?? {}),
+});
+
+const normalizeChatRuntimeSettings = (
+  value: AIModelRuntimeSettings | undefined,
+  fallback: AIModelRuntimeSettings,
+): AIModelRuntimeSettings => ({
+  ...fallback,
+  ...(value ?? {}),
+  model: value?.model?.trim() || fallback.model,
+});
+
+const selectActiveChatSession = (
+  sessions: AIChatSession[],
+  topicKeys: string[],
+): AIChatSession | null => {
+  const topicKeySet = new Set(topicKeys);
+  const matchingSessions = sessions.filter((session) => (
+    !session.archivedAt
+    && (
+      (session.topicKey && topicKeySet.has(session.topicKey))
+      || (!session.topicKey && session.source === 'ai-assistant')
+    )
+  ));
+
+  return matchingSessions.sort((left, right) =>
+    right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt))[0] ?? null;
+};
+
+const replacePendingProposalMessageId = (
+  proposals: AIActionProposal[],
+  assistantMessageId: string,
+): AIActionProposal[] => proposals.map((proposal) => (
+  proposal.messageId === 'assistant-message-pending'
+    ? {
+        ...proposal,
+        messageId: assistantMessageId,
+      }
+    : proposal
+));
+
+const createChatMessageId = (role: AIChatMessage['role']): string =>
+  `ai-chat-page:${role}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
+const createLocalChatTextMessage = (
+  sessionId: string,
+  role: AIChatMessage['role'],
+  text: string,
+  status: AIChatMessage['status'] = 'complete',
+  errorMessage?: string,
+): AIChatMessage => ({
+  id: createChatMessageId(role),
+  sessionId,
+  role,
+  createdAt: new Date().toISOString(),
+  text,
+  status,
+  blocks: status === 'failed'
+    ? [{ kind: 'warning', warnings: [text] }]
+    : [{ kind: 'text', text }],
+  ...(errorMessage ? { errorMessage } : {}),
+});
+
+const createFailedChatTurn = (
+  sessionId: string,
+  userText: string,
+  failureText: string,
+) => ({
+  userMessage: createLocalChatTextMessage(sessionId, 'user', userText),
+  assistantMessage: createLocalChatTextMessage(
+    sessionId,
+    'assistant',
+    failureText,
+    'failed',
+    failureText,
+  ),
+});
+
+const estimateTextTokens = (value: string): number =>
+  Math.max(0, Math.ceil(value.trim().length / 2));
+
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
   onOpenSettings,
@@ -542,6 +706,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [availableTasks, setAvailableTasks] = useState<Task[]>([]);
   const [availableHabits, setAvailableHabits] = useState<Habit[]>([]);
   const [input, setInput] = useState('');
+  const [chatModel, setChatModel] = useState('');
+  const [chatToolState, setChatToolState] =
+    useState<AIAssistantDefaultToolState>(DEFAULT_CHAT_TOOL_STATE);
+  const [activeChatSession, setActiveChatSession] = useState<AIChatSession | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
   const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
@@ -842,6 +1010,276 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     );
   };
 
+  const activeChatModel = chatModel || normalizedModel || 'gpt-4.1-mini';
+  const chatRuntimeSettings: AIModelRuntimeSettings = {
+    mode: 'standard',
+    model: activeChatModel,
+    temperature: 0.7,
+    topP: 1,
+    streaming: streamingEnabled,
+    autoCollapseThinking: true,
+  };
+  const chatTopicKeys = useMemo(
+    () => resolveAIChatTopicKeys(activeEntryContext, effectiveActiveDate),
+    [activeEntryContext, effectiveActiveDate],
+  );
+  const chatTopicKey = chatTopicKeys[0] ?? 'source:ai-assistant';
+  const fallbackChatSession = useMemo<AIChatSession>(() => createTransientAIChatSession({
+    topicKey: chatTopicKey,
+    activeDate: effectiveActiveDate,
+    runtimeSettings: chatRuntimeSettings,
+    toolState: chatToolState,
+  }), [chatRuntimeSettings, chatToolState, chatTopicKey, effectiveActiveDate]);
+  const chatSession = activeChatSession ?? fallbackChatSession;
+  const capabilityBadges = resolveAIToolCapabilityBadges({
+    validationResult: validationMatchesCurrentConfig ? lastValidation : null,
+  });
+  const chatModelOptions = [
+    {
+      value: activeChatModel,
+      label: activeChatModel,
+    },
+    {
+      value: `${activeChatModel}:deep`,
+      label: '深度模式',
+    },
+  ];
+
+  useEffect(() => {
+    if (!chatModel && normalizedModel) {
+      setChatModel(normalizedModel);
+    }
+  }, [chatModel, normalizedModel]);
+
+  const persistChatSessionPatch = async (patch: Partial<AIChatSession>): Promise<AIChatSession> => {
+    const nowIso = new Date().toISOString();
+    const baseSession = activeChatSession ?? chatSession;
+    const nextSession: AIChatSession = {
+      ...baseSession,
+      topicKey: baseSession.topicKey ?? chatTopicKey,
+      activeDate: baseSession.activeDate ?? effectiveActiveDate,
+      runtimeSettings: patch.runtimeSettings ?? baseSession.runtimeSettings ?? chatRuntimeSettings,
+      toolState: patch.toolState ?? baseSession.toolState ?? chatToolState,
+      ...patch,
+      updatedAt: nowIso,
+      archivedAt: patch.archivedAt ?? baseSession.archivedAt ?? null,
+    };
+
+    setActiveChatSession(nextSession);
+    await aiChatRepository.saveSession(nextSession);
+    return nextSession;
+  };
+
+  const persistChatTurnResult = async (result: {
+    userMessage: AIChatMessage;
+    assistantMessage: AIChatMessage;
+    proposals?: AIActionProposal[];
+    executions?: AIActionExecution[];
+  }) => {
+    const session = await persistChatSessionPatch({
+      runtimeSettings: chatRuntimeSettings,
+      toolState: chatToolState,
+    });
+    const userMessage = {
+      ...result.userMessage,
+      sessionId: session.id,
+    };
+    const assistantMessage = {
+      ...result.assistantMessage,
+      sessionId: session.id,
+    };
+    const proposals = replacePendingProposalMessageId(
+      (result.proposals ?? []).map((proposal) => ({
+        ...proposal,
+        sessionId: session.id,
+      })),
+      assistantMessage.id,
+    );
+    const executions = result.executions ?? [];
+
+    await aiChatRepository.appendMessage(userMessage);
+    await aiChatRepository.appendMessage(assistantMessage);
+    if (proposals.length > 0) {
+      await aiChatRepository.saveProposals(proposals);
+    }
+    for (const execution of executions) {
+      await aiChatRepository.saveExecution(execution);
+    }
+
+    return {
+      userMessage,
+      assistantMessage,
+      proposals,
+      executions,
+    };
+  };
+
+  const handleSendChatMessage = async (text: string) => {
+    if (!parseReady || !settings || !secretStatus) {
+      return persistChatTurnResult(createFailedChatTurn(
+        chatSession.id,
+        text,
+        parseGateHint ?? 'AI 助手暂未准备好，请先检查模型配置。',
+      ));
+    }
+
+    const snapshot = await getDB();
+    const result = await runAIChatTurn({
+      sessionId: chatSession.id,
+      text,
+      entry: activeEntryContext ?? DEFAULT_CHAT_ENTRY_CONTEXT,
+      snapshot,
+      provider: {
+        providerPreset: providerPresetId,
+        baseUrl: normalizedBaseUrl,
+        model: activeChatModel,
+        enableStreaming: streamingEnabled,
+      },
+      runtimeSettings: chatRuntimeSettings,
+      toolState: chatToolState,
+      activeDate: effectiveActiveDate,
+      weekRange: effectiveWeekRange,
+    });
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+
+    if (candidateBlock?.kind === 'candidate-set') {
+      setParseResult(normalizeParseResult({
+        ok: true,
+        providerPreset: providerPresetId,
+        providerKind: lastValidation?.providerKind ?? 'openai-compatible',
+        normalizedBaseUrl,
+        normalizedModel: activeChatModel,
+        surface: lastValidation?.surface ?? 'responses',
+        readiness: lastValidation?.readiness ?? 'green',
+        parsedAt: new Date().toISOString(),
+        latencyMs: 0,
+        message: 'chat-candidate-set',
+        warnings: [],
+        parsed: candidateBlock.payload,
+        error: null,
+      }, settings));
+      setCandidateUiMeta(createCandidateUiMeta(candidateBlock.payload));
+    }
+
+    setInput('');
+
+    return persistChatTurnResult(result);
+  };
+
+  const chatController = useAIChatController({
+    initialSession: chatSession,
+    runtimeSettings: chatRuntimeSettings,
+    toolState: chatToolState,
+    onSendMessage: handleSendChatMessage,
+    onClearMessages: async () => {
+      await aiChatRepository.clearSessionMessages(chatSession.id, new Date().toISOString());
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    },
+    onClearContext: async () => {
+      const clearedAt = new Date().toISOString();
+      await aiChatRepository.markContextCleared(chatSession.id, clearedAt);
+      setActiveChatSession((current) => (
+        current
+          ? {
+              ...current,
+              contextClearedAt: clearedAt,
+              updatedAt: clearedAt,
+            }
+          : current
+      ));
+      setWriteFeedback(null);
+    },
+    onConfirmProposal: async () => undefined,
+    onRejectProposal: async () => undefined,
+    onUndoExecution: async () => undefined,
+    onAnswerClarification: async () => undefined,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const hydrateChatState = async () => {
+      try {
+        const sessions = await aiChatRepository.readActiveSessions();
+        const selectedSession = selectActiveChatSession(sessions, chatTopicKeys)
+          ?? createTransientAIChatSession({
+            topicKey: chatTopicKey,
+            activeDate: effectiveActiveDate,
+            runtimeSettings: chatRuntimeSettings,
+            toolState: chatToolState,
+          });
+        const [messages, proposals, executions] = await Promise.all([
+          aiChatRepository.readMessages(selectedSession.id),
+          aiChatRepository.readProposals(selectedSession.id),
+          aiChatRepository.readExecutions(selectedSession.id),
+        ]);
+
+        if (cancelled) {
+          return;
+        }
+
+        setActiveChatSession(selectedSession);
+        const nextRuntimeSettings = normalizeChatRuntimeSettings(
+          selectedSession.runtimeSettings,
+          chatRuntimeSettings,
+        );
+        const nextToolState = normalizeChatToolState(selectedSession.toolState);
+        setChatModel(nextRuntimeSettings.model);
+        setChatToolState(nextToolState);
+        chatController.hydrate({
+          session: selectedSession,
+          messages,
+          proposals,
+          executions,
+        });
+      } catch {
+        if (!cancelled) {
+          chatController.hydrate({
+            session: chatSession,
+          });
+        }
+      }
+    };
+
+    void hydrateChatState();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chatTopicKey, effectiveActiveDate]);
+
+  const handleChatComposerChange = (value: string) => {
+    chatController.setComposerText(value);
+    setInput(value);
+  };
+
+  const handleChatModelChange = (model: string) => {
+    setChatModel(model);
+    void persistChatSessionPatch({
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        model,
+      },
+      toolState: chatToolState,
+    });
+  };
+
+  const handleChatToolStateChange = (toolState: AIAssistantDefaultToolState) => {
+    setChatToolState(toolState);
+    void persistChatSessionPatch({
+      runtimeSettings: chatRuntimeSettings,
+      toolState,
+    });
+  };
+
+  const handleQuickPhrase = (phrase: string) => {
+    chatController.setComposerText(phrase);
+    setInput(phrase);
+  };
+
   const upsertMemoryCard = (nextCard: AIMemoryCard) => {
     setMemoryCards((current) => sortMemoryCards([
       ...current.filter((card) => card.id !== nextCard.id),
@@ -888,6 +1326,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     recallResult,
     coachInput,
     coachResult,
+    chatComposerText: chatController.composerText,
+    chatInspectorOpen: chatController.inspectorOpen,
+    chatInspectorSelection: chatController.inspectorSelection,
   });
 
   const createLocalDraftSnapshot = (): AIAssistantLocalDraftSnapshot => ({
@@ -912,6 +1353,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   }, [
     coachInput,
     coachResult,
+    chatController.composerText,
+    chatController.inspectorOpen,
+    chatController.inspectorSelection,
     clarificationSelections,
     clarificationThread,
     followUpInput,
@@ -971,6 +1415,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const nextSuggestedInput = entryContext.suggestedInput ?? '';
 
     setInput('');
+    chatController.setComposerText('');
     setRecallQuery('');
     setCoachInput('');
     setParseResult(null);
@@ -986,15 +1431,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (entryContext.initialIntent === 'recall') {
       setRecallQuery(nextSuggestedInput);
+      chatController.setComposerText(nextSuggestedInput);
       return;
     }
 
     if (entryContext.initialIntent === 'coach') {
       setCoachInput(nextSuggestedInput);
+      chatController.setComposerText(nextSuggestedInput);
       return;
     }
 
     setInput(nextSuggestedInput);
+    chatController.setComposerText(nextSuggestedInput);
   }, [
     clarificationThread,
     clarificationSelections,
@@ -1009,6 +1457,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     recallResult,
     workingEntryContext,
     activeEntryContext,
+    chatController.setComposerText,
   ]);
 
   const beginConfirmAction = (actionKey: string): boolean => {
@@ -1066,9 +1515,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const normalizedParseResult = recoverableDraft.parseResult
       ? normalizeParseResult(recoverableDraft.parseResult, settings)
       : null;
+    const restoredChatComposerText = recoverableDraft.chatComposerText?.trim()
+      ? recoverableDraft.chatComposerText
+      : recoverableDraft.input;
 
     draftScopeKeyRef.current = activeDraftScopeKey;
     setInput(recoverableDraft.input);
+    chatController.hydrate({
+      composerText: restoredChatComposerText,
+      inspectorOpen: recoverableDraft.chatInspectorOpen,
+      inspectorSelection: recoverableDraft.chatInspectorSelection ?? null,
+    });
     setParseResult(normalizedParseResult);
     setClarificationThread(recoverableDraft.clarificationThread);
     setClarificationSelections(
@@ -1106,6 +1563,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     confirmedTaskFingerprintsRef.current.clear();
     lastParseAttemptRef.current = null;
     setInput('');
+    chatController.setComposerText('');
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     setClarificationThread(EMPTY_CLARIFICATION_THREAD);
@@ -2611,6 +3069,71 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           )}
         />
       ) : null}
+
+      <ChatShell
+        inspectorOpen={chatController.inspectorOpen}
+        onToggleInspector={(open) => {
+          if (open) {
+            chatController.openInspector({ tab: 'history' });
+            return;
+          }
+          chatController.closeInspector();
+        }}
+        header={(
+          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+            <Space wrap>
+              <Title level={4} style={{ margin: 0 }}>AI 对话助手</Title>
+              <Tag>{sourceLabel ?? 'LifeManager'}</Tag>
+              <Tag>{chatRuntimeSettings.mode}</Tag>
+            </Space>
+            <ModelCapabilityBar badges={capabilityBadges} />
+          </Space>
+        )}
+        stream={(
+          <ChatMessageList
+            messages={chatController.messages}
+            proposals={chatController.proposals}
+            executions={chatController.executions}
+            onInspect={chatController.openInspector}
+            onConfirmProposal={chatController.confirmProposal}
+            onRejectProposal={chatController.rejectProposal}
+            onUndoExecution={chatController.undoExecution}
+            onAnswerClarification={chatController.answerClarification}
+          />
+        )}
+        inspector={(
+          <InspectorPanel
+            open={chatController.inspectorOpen}
+            selection={chatController.inspectorSelection}
+            messages={chatController.messages}
+            proposals={chatController.proposals}
+            executions={chatController.executions}
+            onConfirmProposal={chatController.confirmProposal}
+            onRejectProposal={chatController.rejectProposal}
+            onUndoExecution={chatController.undoExecution}
+          />
+        )}
+        composer={(
+          <ComposerBar
+            value={chatController.composerText}
+            model={activeChatModel}
+            models={chatModelOptions}
+            toolState={chatToolState}
+            quickPhrases={['总结今天', '规划明天', '回看最近记录']}
+            estimatedTokens={estimateTextTokens(chatController.composerText || input)}
+            busy={chatController.chatBusy}
+            onChange={handleChatComposerChange}
+            onSend={chatController.sendMessage}
+            onModelChange={handleChatModelChange}
+            onToolStateChange={handleChatToolStateChange}
+            onQuickPhrase={handleQuickPhrase}
+            onClearMessages={chatController.clearMessages}
+            onClearContext={chatController.clearContext}
+            onExpand={() => chatController.openInspector({ tab: 'history' })}
+            onTranslate={() => undefined}
+          />
+        )}
+      />
 
       <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} lg={isDrawerSurface ? 24 : 10}>

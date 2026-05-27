@@ -5,6 +5,7 @@ import { getJournalLibraryAPI } from './journalLibrary';
 describe('getJournalLibraryAPI', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+    window.history.pushState({}, '', '/');
   });
 
   afterEach(() => {
@@ -44,6 +45,32 @@ describe('getJournalLibraryAPI', () => {
     });
 
     expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('uses the deterministic Figma journal fixture in dev visual preview even when the Electron API exists', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=journals');
+    (window as Window & { journalLibraryAPI?: unknown }).journalLibraryAPI = {
+      readDir: vi.fn(async () => ({ success: true, data: [] })),
+    };
+
+    const api = getJournalLibraryAPI();
+
+    await expect(api.readDir()).resolves.toMatchObject({
+      success: true,
+      rootPath: 'G:/LifeManager/FigmaJournalsPreview',
+    });
+    await expect(api.readFile('G:/LifeManager/FigmaJournalsPreview/2026/2026-05-10.md')).resolves.toMatchObject({
+      success: true,
+      content: expect.stringContaining('阶段性复盘'),
+    });
+    await expect(api.search('复盘')).resolves.toMatchObject({
+      success: true,
+      results: [
+        expect.objectContaining({
+          path: 'G:/LifeManager/FigmaJournalsPreview/2026/2026-05-10.md',
+        }),
+      ],
+    });
   });
 
   it('exposes a command boundary that delegates journal upsert to repository', async () => {

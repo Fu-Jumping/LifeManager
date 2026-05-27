@@ -698,6 +698,7 @@ describe('DailySummary journal library integration', () => {
       sourceLabel: '每日总结',
       description: '整理今日记录、今日总结和任务安排',
       initialIntent: 'parse',
+      suggestedInput: expect.stringContaining('2026-03-18'),
       activeDate: '2026-03-18',
       sourceState: {
         activeDate: '2026-03-18',

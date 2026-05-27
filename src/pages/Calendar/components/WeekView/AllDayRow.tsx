@@ -5,80 +5,126 @@ import dayjs from 'dayjs';
 import { Droppable, Draggable } from '@hello-pangea/dnd';
 import type { Task } from '../../../../types';
 import { TIME_COLUMN_WIDTH } from '../../utils';
+import {
+    figmaGreenhouseAssetGroups,
+    figmaGreenhouseAssets,
+} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
 
 interface AllDayRowProps {
-    tasks: Task[]; // Should be filtered for the week
-    date: dayjs.Dayjs; // Start of week
+    tasks: Task[];
+    date: dayjs.Dayjs;
     onCheck?: (taskId: string, checked: boolean) => void;
     onTaskClick?: (task: Task) => void;
     rightPadding?: number;
+    collapsed?: boolean;
+    onToggleCollapsed?: () => void;
 }
 
-const ALL_DAY_ROW_MIN_HEIGHT = 60;
+const ALL_DAY_ROW_MIN_HEIGHT = 124;
 const ALL_DAY_ROW_MAX_HEIGHT = 132;
+const ALL_DAY_ROW_COLLAPSED_HEIGHT = 0;
+const calendarFigmaAssets = figmaGreenhouseAssets.calendar;
+const calendarFigmaGroups = figmaGreenhouseAssetGroups.calendar;
 
-const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick, rightPadding = 0 }) => {
+const AllDayRow: React.FC<AllDayRowProps> = ({
+    tasks,
+    date,
+    onCheck,
+    onTaskClick,
+    rightPadding = 0,
+    collapsed = false,
+    onToggleCollapsed,
+}) => {
     return (
         <div
+            data-testid="week-view-all-day-row"
+            data-all-day-collapsed={collapsed ? 'true' : 'false'}
+            className={`week-view-all-day-row${collapsed ? ' is-collapsed' : ''}`}
             style={{
                 display: 'flex',
-                borderBottom: '1px solid var(--color-border-light)',
-                minHeight: ALL_DAY_ROW_MIN_HEIGHT,
-                maxHeight: ALL_DAY_ROW_MAX_HEIGHT,
+                borderBottom: collapsed ? '0 solid transparent' : '1px solid var(--week-view-section-divider)',
+                height: collapsed ? ALL_DAY_ROW_COLLAPSED_HEIGHT : undefined,
+                minHeight: collapsed ? ALL_DAY_ROW_COLLAPSED_HEIGHT : ALL_DAY_ROW_MIN_HEIGHT,
+                maxHeight: collapsed ? ALL_DAY_ROW_COLLAPSED_HEIGHT : ALL_DAY_ROW_MAX_HEIGHT,
+                opacity: collapsed ? 0 : 1,
+                overflow: collapsed ? 'hidden' : 'visible',
+                transition: 'max-height 180ms ease, min-height 180ms ease, opacity 140ms ease',
             }}
         >
-            {/* Label Column */}
-            <div style={{ 
-                width: TIME_COLUMN_WIDTH, 
-                borderRight: '1px solid var(--color-border-light)', 
-                display: 'flex', 
-                alignItems: 'flex-start', 
-                justifyContent: 'center', 
-                background: 'var(--color-bg-subtle)',
-                flexShrink: 0,
-                paddingTop: 8,
-            }}>
-                <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>全天</span>
-            </div>
-            
-            {/* Days Columns */}
             <div
-                data-testid="week-view-all-day-days"
+                className="week-view-all-day-label"
                 style={{
-                    flex: 1,
+                    width: TIME_COLUMN_WIDTH,
+                    borderRight: '1px solid var(--week-view-grid-line-strong)',
                     display: 'flex',
-                    paddingRight: rightPadding,
-                    boxSizing: 'border-box',
+                    alignItems: 'flex-start',
+                    justifyContent: 'center',
+                    background: 'var(--color-bg-subtle)',
+                    flexShrink: 0,
+                    paddingTop: 8,
                 }}
             >
+                {!collapsed ? (
+                    <button
+                        type="button"
+                        data-testid="week-view-all-day-toggle"
+                        className="week-view-all-day-toggle"
+                        aria-label="折叠全天事项"
+                        aria-expanded
+                        onClick={onToggleCollapsed}
+                    >
+                        <span className="week-view-all-day-toggle__chevron" aria-hidden="true" />
+                    </button>
+                ) : null}
+                {!collapsed ? (
+                    <img
+                        data-testid="calendar-figma-all-day-sign"
+                        className="week-view-all-day-label__sign"
+                        src={calendarFigmaAssets[calendarFigmaGroups.allDaySign]}
+                        alt=""
+                        aria-hidden="true"
+                        draggable={false}
+                    />
+                ) : null}
+            </div>
+
+            {collapsed ? null : (
+                <div
+                    data-testid="week-view-all-day-days"
+                    style={{
+                        flex: 1,
+                        display: 'flex',
+                        paddingRight: rightPadding,
+                        boxSizing: 'border-box',
+                    }}
+                >
                 {Array.from({ length: 7 }).map((_, dayIndex) => {
                     const currentDayStr = date.add(dayIndex, 'day').format('YYYY-MM-DD');
                     const droppableId = `all-day-${dayIndex}`;
-                    
-                    // Filter tasks for this day that are "all day" (no start time)
-                    const dayTasks = tasks.filter(t => {
-                        if (t.startTime) return false; // If has time, it goes to grid
-                        
-                        if (t.dateMode === 'range' && t.startDate && t.endDate) {
-                             const start = dayjs(t.startDate);
-                             const end = dayjs(t.endDate);
-                             const current = dayjs(currentDayStr);
-                             return (current.isSame(start, 'day') || current.isAfter(start)) && 
-                                    (current.isSame(end, 'day') || current.isBefore(end));
+
+                    const dayTasks = tasks.filter((task) => {
+                        if (task.startTime) return false;
+
+                        if (task.dateMode === 'range' && task.startDate && task.endDate) {
+                            const start = dayjs(task.startDate);
+                            const end = dayjs(task.endDate);
+                            const current = dayjs(currentDayStr);
+                            return (current.isSame(start, 'day') || current.isAfter(start))
+                                && (current.isSame(end, 'day') || current.isBefore(end));
                         }
-                        
-                        // Fallback to single date
-                        const targetDate = t.startDate || t.planDate;
+
+                        const targetDate = task.startDate || task.planDate;
                         return targetDate === currentDayStr;
                     });
 
                     return (
-                        <Droppable key={dayIndex} droppableId={droppableId} isDropDisabled={true}>
+                        <Droppable key={dayIndex} droppableId={droppableId} isDropDisabled>
                             {(provided) => (
-                                <div 
+                                <div
+                                    className="week-view-all-day-cell"
                                     style={{
                                         flex: 1,
-                                        borderRight: dayIndex === 6 ? 'none' : '1px solid var(--color-border-light)',
+                                        borderRight: dayIndex === 6 ? 'none' : '1px solid var(--week-view-grid-line)',
                                         padding: 4,
                                         minWidth: 0,
                                         overflow: 'hidden',
@@ -88,61 +134,68 @@ const AllDayRow: React.FC<AllDayRowProps> = ({ tasks, date, onCheck, onTaskClick
                                     <div
                                         ref={provided.innerRef}
                                         {...provided.droppableProps}
+                                        className="week-view-all-day-cell__scroll"
                                         style={{
                                             height: '100%',
                                             minHeight: ALL_DAY_ROW_MIN_HEIGHT - 8,
                                             overflowY: 'auto',
                                         }}
                                     >
-                                    {dayTasks.map((task, index) => (
-                                        <Draggable key={task.id} draggableId={task.id} index={index}>
-                                            {(provided, snapshot) => (
-                                                <div
-                                                    ref={provided.innerRef}
-                                                    {...provided.draggableProps}
-                                                    {...provided.dragHandleProps}
-                                                    onClick={() => onTaskClick?.(task)}
-                                                    style={{
-                                                        background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
-                                                        fontSize: 11,
-                                                        padding: '2px 4px',
-                                                        marginBottom: 2,
-                                                        borderRadius: 4,
-                                                        borderLeft: `2px solid ${task.color || '#10B981'}`,
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        cursor: 'pointer',
-                                                        opacity: task.status === 'completed' ? 0.7 : 1,
-                                                        ...provided.draggableProps.style
-                                                    }}
-                                                >
-                                                    <Checkbox 
-                                                        checked={task.status === 'completed'}
-                                                        onChange={(e) => {
-                                                            e.stopPropagation();
-                                                            onCheck?.(task.id, e.target.checked);
+                                        {dayTasks.map((task, index) => (
+                                            <Draggable key={task.id} draggableId={task.id} index={index}>
+                                                {(dragProvided) => (
+                                                    <div
+                                                        ref={dragProvided.innerRef}
+                                                        {...dragProvided.draggableProps}
+                                                        {...dragProvided.dragHandleProps}
+                                                        onClick={() => onTaskClick?.(task)}
+                                                        className="week-view-all-day-task"
+                                                        style={{
+                                                            background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                                                            fontSize: 11,
+                                                            padding: '2px 4px',
+                                                            marginBottom: 2,
+                                                            borderRadius: 4,
+                                                            borderLeft: `2px solid ${task.color || '#10B981'}`,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            cursor: 'pointer',
+                                                            opacity: task.status === 'completed' ? 0.7 : 1,
+                                                            ...dragProvided.draggableProps.style,
                                                         }}
-                                                        style={{ transform: 'scale(0.7)', marginRight: 2 }}
-                                                    />
-                                                    <span style={{ 
-                                                        textDecoration: task.status === 'completed' ? 'line-through' : 'none',
-                                                        color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
-                                                        whiteSpace: 'nowrap',
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis'
-                                                    }}>{task.title}</span>
-                                                </div>
-                                            )}
-                                        </Draggable>
-                                    ))}
-                                    {provided.placeholder}
+                                                    >
+                                                        <Checkbox
+                                                            checked={task.status === 'completed'}
+                                                            onChange={(event) => {
+                                                                event.stopPropagation();
+                                                                onCheck?.(task.id, event.target.checked);
+                                                            }}
+                                                            style={{ transform: 'scale(0.7)', marginRight: 2 }}
+                                                        />
+                                                        <span
+                                                            style={{
+                                                                textDecoration: task.status === 'completed' ? 'line-through' : 'none',
+                                                                color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
+                                                                whiteSpace: 'nowrap',
+                                                                overflow: 'hidden',
+                                                                textOverflow: 'ellipsis',
+                                                            }}
+                                                        >
+                                                            {task.title}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </Draggable>
+                                        ))}
+                                        {provided.placeholder}
                                     </div>
                                 </div>
                             )}
                         </Droppable>
                     );
                 })}
-            </div>
+                </div>
+            )}
         </div>
     );
 };

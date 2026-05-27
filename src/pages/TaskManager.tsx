@@ -39,6 +39,7 @@ import {
   DashboardOutlined,
   LeftOutlined,
   RightOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import { v4 as uuidv4 } from 'uuid';
@@ -79,6 +80,8 @@ import type {
   AIAssistantTaskManagerSourceState,
   AIAssistantTaskManagerView,
 } from '../types/ai';
+import { buildTaskManagerAIContextSummary } from '../shared/ai/entryContextSummary';
+import { buildAIAssistantLaunchRequest } from '../shared/ai/entrySourceUi';
 
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
@@ -923,6 +926,7 @@ const isAIAssistantTaskManagerView = (value: string): value is AIAssistantTaskMa
   TASK_MANAGER_VIEW_KEYS.includes(value as AIAssistantTaskManagerView);
 
 const TaskManager: React.FC<TaskManagerProps> = ({
+  onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
 }) => {
@@ -1060,6 +1064,58 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             quadrantFilter: quadrantFilter as TaskQuadrant | null,
         });
     }, [tasks, activeTab, kanbanGroupBy, logicalDate, objectTypeFilter, projectKindFilter, projectStatusFilter, quadrantFilter, regularStatusFilter, sceneFilter, showCompleted]);
+  const activeTasks = useMemo(
+    () => tasks.filter((task) => !task.deletedAt),
+    [tasks],
+  );
+  const isTaskOpenForAI = useCallback((task: Task) => {
+    if (isProjectTask(task)) {
+      return getProjectStatus(task) !== 'completed';
+    }
+    return task.status !== 'completed';
+  }, []);
+  const taskManagerAIContextSummary = useMemo(() => {
+    const visibleOpenTasks = filteredTasks.filter(isTaskOpenForAI);
+    const openTaskCount = activeTasks.filter(isTaskOpenForAI).length;
+    const overdueTaskCount = activeTasks.filter((task) => {
+      const taskDate = task.planDate ?? task.startDate;
+      return Boolean(taskDate && taskDate < logicalDate && isTaskOpenForAI(task));
+    }).length;
+    const studyTasks = activeTasks.filter((task) => task.scene === 'study' && isTaskOpenForAI(task));
+    const upcomingAcademicDeadlines = studyTasks
+      .filter((task) => {
+        const taskDate = task.planDate ?? task.startDate;
+        return Boolean(taskDate && taskDate >= logicalDate);
+      })
+      .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''))
+      .slice(0, 3)
+      .map((task) => `${task.title}（${task.planDate ?? task.startDate}）`);
+
+    return buildTaskManagerAIContextSummary({
+      activeViewLabel: TASK_MANAGER_VIEW_LABELS[activeTab],
+      visibleTaskCount: filteredTasks.length,
+      openTaskCount,
+      overdueTaskCount,
+      studyTaskCount: studyTasks.length,
+      upcomingAcademicDeadlines,
+      highlightedTaskTitles: visibleOpenTasks.slice(0, 5).map((task) => task.title),
+    });
+  }, [activeTab, activeTasks, filteredTasks, isTaskOpenForAI, logicalDate]);
+  const handleOpenTaskManagerAIAssistant = useCallback(() => {
+    if (!onOpenAIAssistant) {
+      return;
+    }
+
+    onOpenAIAssistant(buildAIAssistantLaunchRequest('task-manager', {
+      activeDate: logicalDate,
+      suggestedInput: `请结合当前任务视图，帮我整理任务、分析优先级，或直接告诉我要调整哪条任务：\n\n`,
+      contextSummary: taskManagerAIContextSummary,
+      sourceState: {
+        activeView: activeTab,
+        activeDate: logicalDate,
+      },
+    }));
+  }, [activeTab, logicalDate, onOpenAIAssistant, taskManagerAIContextSummary]);
   const calendarViewTasks = useMemo(() => {
     const singleAndRangeTasks = filteredTasks.filter((task) => {
       if (task.dateMode === 'recurring') {
@@ -1543,6 +1599,16 @@ const TaskManager: React.FC<TaskManagerProps> = ({
                   {(sceneFilter || quadrantFilter || regularStatusFilter || objectTypeFilter !== 'all' || projectKindFilter || projectStatusFilter) && <Tag color="blue">!</Tag>}
                 </Button>
             </Dropdown>
+
+            <Button
+                data-testid="task-manager-ai-chat-entry"
+                icon={<RobotOutlined />}
+                disabled={!onOpenAIAssistant}
+                onClick={handleOpenTaskManagerAIAssistant}
+                title="打开 AI 助手"
+            >
+              AI 助手
+            </Button>
 
             <Button icon={<DeleteOutlined />} aria-label="回收站" title="回收站" onClick={() => setIsRecycleBinVisible(true)} />
 

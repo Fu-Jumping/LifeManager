@@ -1,0 +1,1077 @@
+:root {
+  --greenhouse-deep: #024931;
+  --greenhouse-deep-strong: #013b2a;
+  --greenhouse-text: #135f36;
+  --greenhouse-text-strong: #064729;
+  --greenhouse-muted: #718060;
+  --greenhouse-card: rgba(253, 252, 247, 0.82);
+  --greenhouse-card-strong: rgba(255, 254, 249, 0.92);
+  --greenhouse-border: rgba(214, 221, 196, 0.94);
+  --greenhouse-border-strong: rgba(190, 202, 164, 0.96);
+  --greenhouse-shadow: 0 18px 42px rgba(88, 105, 65, 0.12);
+  --greenhouse-stone-top-offset: clamp(118px, 13.2vh, 154px);
+  --calendar-greenhouse-stone-top-offset: clamp(118px, 13.2vh, 154px);
+  --greenhouse-page-inset: clamp(16px, 1.65vw, 30px);
+}
+
+.lm-app-shell {
+  background: #f6f5ec;
+}
+
+.lm-app-sidebar.ant-layout-sider {
+  background:
+    linear-gradient(180deg, rgba(4, 84, 56, 0.98), rgba(1, 62, 42, 1)) !important;
+  box-shadow: 8px 0 30px rgba(0, 47, 31, 0.16) !important;
+}
+
+.lm-sidebar-logo {
+  border-bottom: 1px solid rgba(222, 235, 205, 0.13) !important;
+}
+
+.lm-sidebar-menu-scroll {
+  scrollbar-width: none;
+}
+
+.lm-sidebar-menu-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.lm-sidebar-user-entry {
+  border: 1px solid rgba(230, 239, 212, 0.08);
+  background: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.lm-app-main {
+  background: #f7f6ee !important;
+}
+
+.lm-app-header.ant-layout-header {
+  background: rgba(250, 250, 240, 0.92) !important;
+  border-bottom: 1px solid rgba(215, 221, 203, 0.86) !important;
+  box-shadow: 0 6px 18px rgba(90, 106, 70, 0.08);
+}
+
+.lm-app-title {
+  color: var(--greenhouse-text-strong) !important;
+  font-size: 16px !important;
+  letter-spacing: 0 !important;
+}
+
+.lm-app-content.ant-layout-content {
+  background: transparent;
+}
+
+.lm-page-viewport {
+  position: relative;
+}
+
+.window-control-btn,
+.window-control-close {
+  color: var(--greenhouse-text-strong) !important;
+}
+
+.window-control-btn:hover {
+  background-color: rgba(30, 104, 58, 0.1) !important;
+}
+
+.sidebar-item {
+  color: rgba(235, 244, 221, 0.74);
+  border-radius: 16px !important;
+}
+
+.sidebar-item:hover {
+  background-color: rgba(244, 248, 230, 0.12);
+  color: #f6f9ec;
+}
+
+.sidebar-item.active {
+  background: #e7efd5 !important;
+  color: #07512f !important;
+  box-shadow: 0 10px 24px rgba(0, 36, 22, 0.16);
+}
+
+.greenhouse-workspace {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--greenhouse-text);
+  background:
+    radial-gradient(circle at 18% 0%, rgba(255, 244, 197, 0.36), transparent 24%),
+    radial-gradient(circle at 86% 8%, rgba(201, 224, 170, 0.24), transparent 26%),
+    linear-gradient(180deg, #f8f6eb 0%, #eef2df 100%);
+}
+
+.greenhouse-workspace::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url('../assets/daily-summary-garden/garden-ground.png');
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: center bottom;
+}
+
+.greenhouse-workspace::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 247, 0.5), transparent 28%, transparent 74%, rgba(255, 255, 247, 0.34)),
+    radial-gradient(circle at 9% 80%, rgba(255, 255, 255, 0.24), transparent 18%);
+}
+
+.greenhouse-workspace > * {
+  position: relative;
+  z-index: 1;
+}
+
+.greenhouse-card,
+.greenhouse-panel {
+  position: relative;
+  border: 1px solid var(--greenhouse-border);
+  border-radius: 16px;
+  background: var(--greenhouse-card);
+  box-shadow: var(--greenhouse-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.greenhouse-card::before,
+.greenhouse-panel::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(217, 223, 200, 0.82);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+.greenhouse-action.ant-btn {
+  height: 54px;
+  padding: 0 24px;
+  border-radius: 999px;
+  border-color: rgba(204, 215, 184, 0.95);
+  background: rgba(252, 251, 245, 0.92);
+  color: var(--greenhouse-text-strong);
+  box-shadow: 0 12px 24px rgba(86, 103, 64, 0.12);
+}
+
+.greenhouse-action.ant-btn-primary {
+  border-color: #6f9b42;
+  background: #6e9a3e;
+  color: #fff;
+}
+
+.greenhouse-action.ant-btn:hover,
+.greenhouse-action.ant-btn:focus-visible {
+  border-color: #7ea650;
+  color: var(--greenhouse-text-strong);
+}
+
+.greenhouse-action.ant-btn-primary:hover,
+.greenhouse-action.ant-btn-primary:focus-visible {
+  background: #5f8f34;
+  color: #fff;
+}
+
+.calendar-greenhouse__frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  padding: 12px var(--greenhouse-page-inset) var(--greenhouse-stone-top-offset);
+  box-sizing: border-box;
+}
+
+.calendar-greenhouse__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(12px, 1.4vw, 24px);
+  min-height: 102px;
+  padding: 22px clamp(20px, 2vw, 32px);
+  border-radius: 16px 16px 0 0;
+  border-bottom: 0;
+}
+
+.calendar-greenhouse__toolbar::before {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.calendar-greenhouse__title {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  min-width: 0;
+}
+
+.calendar-greenhouse__month {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--greenhouse-text-strong);
+  font-size: clamp(26px, 2vw, 32px);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.calendar-greenhouse__semester {
+  margin-top: 8px;
+  color: var(--greenhouse-text);
+  font-size: 16px;
+}
+
+.calendar-greenhouse__week-tag.ant-tag {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border-color: rgba(200, 214, 177, 0.94);
+  background: rgba(242, 246, 229, 0.84);
+  color: var(--greenhouse-text);
+  font-size: 14px;
+}
+
+.calendar-greenhouse__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: 1px solid rgba(213, 222, 199, 0.92);
+  border-radius: 999px;
+  background: rgba(252, 251, 244, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.calendar-greenhouse__nav .ant-btn {
+  border-radius: 999px;
+  color: var(--greenhouse-text-strong);
+}
+
+.calendar-greenhouse__range {
+  color: var(--greenhouse-text-strong);
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.calendar-greenhouse__actions {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 1vw, 16px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.calendar-greenhouse__body {
+  min-height: 0;
+  overflow: hidden;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.calendar-greenhouse__body::before {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.calendar-figma-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--greenhouse-text);
+}
+
+.calendar-figma-scene__frame {
+  display: grid;
+  grid-template-rows: minmax(84px, auto) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  padding: 10px var(--greenhouse-page-inset) var(--calendar-greenhouse-stone-top-offset);
+  box-sizing: border-box;
+}
+
+.calendar-figma-toolbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: clamp(10px, 1vw, 18px);
+  min-height: 86px;
+  padding: 8px clamp(16px, 1.6vw, 28px) 0 clamp(16px, 1.6vw, 20px);
+  border: 1px solid #d9dfc8;
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: rgba(253, 252, 247, 0.80);
+  box-shadow: 0 18px 40px rgba(90, 106, 70, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.calendar-figma-toolbar__title {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 1.7vw, 28px);
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.calendar-figma-toolbar__month {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: #206236;
+  font-size: clamp(20px, 1.25vw, 23px);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.calendar-figma-toolbar__month-decor {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  transform: rotate(90deg);
+  flex-shrink: 0;
+}
+
+.calendar-figma-toolbar__month::after {
+  content: none;
+}
+
+.calendar-figma-toolbar__week-tag.ant-tag {
+  margin: 0 0 0 12px;
+  padding: 4px 9px;
+  border: 1px solid #dde1d2;
+  border-radius: 8px;
+  background: #f2f4eb;
+  color: #206236;
+  font-size: 14px;
+  line-height: 14px;
+}
+
+.calendar-figma-toolbar__semester {
+  margin-top: 6px;
+  color: #206236;
+  font-size: 14px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.calendar-figma-toolbar__nav {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  flex: 0 0 auto;
+  border: 1px solid #dde1d2;
+  border-radius: 22px;
+  background: #f5f5eb;
+  overflow: hidden;
+}
+
+.calendar-figma-toolbar__nav .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: #206236;
+  box-shadow: none;
+  line-height: 1;
+  transform: none !important;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.calendar-figma-toolbar__nav .ant-btn:first-child,
+.calendar-figma-toolbar__nav .ant-btn:last-child {
+  width: 34px;
+  min-width: 34px;
+  background: #fff;
+  border: 1px solid #dde1d2;
+}
+
+.calendar-figma-toolbar__today-button.ant-btn {
+  width: 56px;
+  min-width: 56px;
+  max-width: 56px;
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.calendar-figma-toolbar__today-button.ant-btn:hover,
+.calendar-figma-toolbar__today-button.ant-btn:focus-visible,
+.calendar-figma-toolbar__today-button.ant-btn:active {
+  width: 56px;
+  min-width: 56px;
+  max-width: 56px;
+  border-left-color: transparent;
+  border-right-color: transparent;
+  background: rgba(226, 238, 207, 0.82);
+  color: #206236;
+  box-shadow: inset 0 0 0 1px rgba(111, 151, 63, 0.18);
+}
+
+.calendar-figma-toolbar__nav-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.calendar-figma-toolbar__nav-icon--prev {
+  transform: none;
+}
+
+.calendar-figma-toolbar__nav-icon--next {
+  transform: rotate(180deg);
+}
+
+.calendar-figma-toolbar__plant {
+  width: 38px;
+  height: 70px;
+  object-fit: contain;
+  align-self: center;
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.calendar-figma-toolbar__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(8px, 0.8vw, 14px);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.calendar-figma-toolbar__range {
+  color: #206236;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.calendar-figma-action.ant-btn {
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid #dde1d2;
+  border-radius: 28px;
+  background: #fbfbf5;
+  box-shadow: 0 4px 5px rgba(38, 67, 3, 0.08);
+  color: #206236;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.calendar-figma-action--primary.ant-btn,
+.calendar-figma-action--primary.ant-btn:hover,
+.calendar-figma-action--primary.ant-btn:focus-visible {
+  border-color: #6f973f;
+  background: #6f973f;
+  color: #fff;
+}
+
+.calendar-figma-action--ghost.ant-btn {
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+  border-color: rgba(221, 225, 210, 0.72);
+  background: rgba(251, 251, 245, 0.7);
+  font-size: 0;
+}
+
+.calendar-figma-action--ghost.ant-btn > span:not(.ant-btn-icon) {
+  display: none;
+}
+
+.calendar-figma-action--ghost.ant-btn .ant-btn-icon,
+.calendar-figma-action--ghost.ant-btn .anticon {
+  display: inline-flex;
+  font-size: 18px;
+  color: #206236;
+}
+
+.calendar-figma-action__icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+
+.calendar-figma-settings-button.ant-btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #dde1d2;
+  border-radius: 50%;
+  background: #fbfbf5;
+  box-shadow: 0 4px 5px rgba(38, 67, 3, 0.08);
+}
+
+.calendar-figma-action__settings-icon {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+
+.calendar-figma-week-board {
+  position: relative;
+  z-index: 1;
+  min-height: 0;
+  border: 1px solid #d9dfc8;
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  background: rgba(254, 254, 251, 0.78);
+  box-shadow: 0 18px 40px rgba(90, 106, 70, 0.08);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.week-view-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--greenhouse-text-strong);
+  --week-view-grid-line: rgba(152, 174, 121, 0.42);
+  --week-view-grid-line-strong: rgba(129, 158, 96, 0.50);
+  --week-view-section-divider: rgba(119, 150, 86, 0.66);
+}
+
+.week-view-shell .week-view-header-row,
+.week-view-shell .week-view-all-day-row {
+  border-bottom: 1px solid var(--week-view-grid-line-strong) !important;
+  background: rgba(254, 254, 251, 0.70) !important;
+}
+
+.week-view-shell .week-view-header-row {
+  background: rgba(253, 253, 248, 0.76) !important;
+}
+
+.week-view-shell .week-view-corner,
+.week-view-shell .week-view-time-column,
+.week-view-shell .week-view-all-day-label {
+  background: rgba(246, 248, 238, 0.70) !important;
+  border-right: 1px solid var(--week-view-grid-line-strong) !important;
+}
+
+.week-view-shell .week-view-corner {
+  position: relative;
+}
+
+.week-view-all-day-toggle {
+  position: absolute;
+  z-index: 3;
+  top: 82px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(126, 151, 92, 0.62);
+  border-radius: 999px;
+  background: rgba(255, 254, 248, 0.96);
+  color: #206236;
+  box-shadow: 0 5px 12px rgba(70, 93, 50, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.66);
+  cursor: pointer;
+  transform: translateX(-50%);
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.week-view-all-day-toggle--header {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.week-view-all-day-toggle:hover,
+.week-view-all-day-toggle:focus-visible {
+  border-color: rgba(86, 127, 52, 0.88);
+  background: rgba(229, 239, 210, 0.96);
+  box-shadow: 0 6px 14px rgba(70, 93, 50, 0.16), inset 0 0 0 1px rgba(111, 151, 63, 0.18);
+  outline: none;
+}
+
+.week-view-all-day-toggle__chevron {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.week-view-all-day-toggle__chevron::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 1.8px solid currentColor;
+  border-bottom: 1.8px solid currentColor;
+  transform: translate(-50%, -62%) rotate(45deg);
+  transform-origin: center;
+}
+
+.week-view-all-day-toggle.is-collapsed .week-view-all-day-toggle__chevron::before {
+  transform: translate(-50%, -38%) rotate(225deg);
+}
+
+.week-view-shell .week-view-day-header {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 94px;
+  background: rgba(254, 254, 251, 0.38);
+  container-type: inline-size;
+  --weekday-frame-scale: 1;
+}
+
+.week-view-day-header__figma-frame {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 206px;
+  height: 94px;
+  overflow: hidden;
+  transform: translateX(-50%) scale(var(--weekday-frame-scale));
+  transform-origin: bottom center;
+}
+
+@container (max-width: 205px) {
+  .week-view-day-header__figma-frame {
+    --weekday-frame-scale: 0.92;
+  }
+}
+
+@container (max-width: 188px) {
+  .week-view-day-header__figma-frame {
+    --weekday-frame-scale: 0.84;
+  }
+}
+
+@container (max-width: 170px) {
+  .week-view-day-header__figma-frame {
+    --weekday-frame-scale: 0.76;
+  }
+}
+
+@container (max-width: 154px) {
+  .week-view-day-header__figma-frame {
+    --weekday-frame-scale: 0.68;
+  }
+}
+
+.week-view-day-header__desk {
+  position: absolute;
+  z-index: 0;
+  object-fit: fill;
+  opacity: 0.8;
+  pointer-events: none;
+  user-select: none;
+}
+
+.week-view-day-header__desk--monday {
+  top: 3px;
+  left: 0;
+  width: 99.03%;
+  height: 90px;
+  opacity: 0.81;
+}
+
+.week-view-day-header__desk--tuesday {
+  top: 29px;
+  left: 5.83%;
+  width: 87.38%;
+  height: 64px;
+}
+
+.week-view-day-header__desk--wednesday {
+  top: 12px;
+  left: 2.91%;
+  width: 93.69%;
+  height: 81px;
+}
+
+.week-view-day-header__desk--saturday {
+  top: 24px;
+  left: 2.91%;
+  width: 94.17%;
+  height: 69px;
+}
+
+.week-view-day-header__label {
+  position: absolute;
+  z-index: 2;
+  width: 32px;
+  height: 16px;
+  line-height: 16px;
+  letter-spacing: 0;
+  font-family: "Alibaba PuHuiTi", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.week-view-day-header__label--monday {
+  top: 14px;
+  left: 47.57%;
+}
+
+.week-view-day-header__label--tuesday {
+  top: 13px;
+  left: 42.72%;
+}
+
+.week-view-day-header__label--wednesday,
+.week-view-day-header__label--friday,
+.week-view-day-header__label--sunday {
+  top: 14px;
+  left: 42.23%;
+}
+
+.week-view-day-header__label--thursday {
+  top: 8px;
+  left: 42.23%;
+}
+
+.week-view-day-header__label--saturday {
+  top: 13px;
+  left: 41.75%;
+}
+
+.week-view-shell .week-view-date-badge {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent !important;
+  overflow: visible;
+  width: 23.3%;
+  max-width: 48px;
+  min-width: 34px;
+  aspect-ratio: 1;
+  line-height: 1;
+  top: var(--date-badge-top, 36px);
+  left: var(--date-badge-left, 38.35%);
+  --date-plaque-x: -2px;
+  --date-value-x: 1px;
+  --date-value-y: 0;
+  --date-shelf-top: -16px;
+  --date-shelf-left: -135.42%;
+}
+
+.week-view-shell .week-view-date-badge--monday {
+  --date-badge-top: 39px;
+  --date-badge-left: 47.57%;
+}
+
+.week-view-shell .week-view-date-badge--tuesday {
+  --date-badge-top: 36px;
+  --date-badge-left: 43.69%;
+}
+
+.week-view-shell .week-view-date-badge--wednesday {
+  --date-badge-top: 36px;
+  --date-badge-left: 38.35%;
+}
+
+.week-view-shell .week-view-date-badge--thursday {
+  --date-badge-top: 41px;
+  --date-badge-left: 35.44%;
+  --date-shelf-top: -34px;
+  --date-shelf-height: 92px;
+}
+
+.week-view-shell .week-view-date-badge--friday {
+  --date-badge-top: 36px;
+  --date-badge-left: 38.35%;
+}
+
+.week-view-shell .week-view-date-badge--saturday {
+  --date-badge-top: 36px;
+  --date-badge-left: 38.35%;
+}
+
+.week-view-shell .week-view-date-badge--sunday {
+  --date-badge-top: 41px;
+  --date-badge-left: 38.35%;
+  --date-shelf-top: -35px;
+  --date-shelf-left: -147.92%;
+  --date-shelf-height: 92px;
+}
+
+.week-view-date-badge--on-shelf {
+  overflow: visible;
+}
+
+.week-view-date-badge__shelf {
+  position: absolute;
+  z-index: 0;
+  left: var(--date-shelf-left, -135.42%);
+  width: 395.83%;
+  height: var(--date-shelf-height, 74px);
+  display: block;
+  object-fit: fill;
+  opacity: 0.8;
+  image-rendering: auto;
+  transform: translateZ(0);
+  transform-origin: bottom center;
+  pointer-events: none;
+  user-select: none;
+}
+
+.week-view-date-badge__shelf--thursday {
+  top: var(--date-shelf-top, -16px);
+}
+
+.week-view-date-badge__shelf--sunday {
+  top: var(--date-shelf-top, -16px);
+}
+
+.week-view-date-badge__plaque {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+  transform: translateX(var(--date-plaque-x, -2px)) translateZ(0);
+  pointer-events: none;
+  user-select: none;
+}
+
+.week-view-date-badge__value {
+  position: relative;
+  z-index: 2;
+  font-family: "Alibaba PuHuiTi", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;
+  transform: translate(var(--date-value-x, 1px), var(--date-value-y, 0));
+}
+
+.week-view-all-day-label {
+  position: relative;
+  overflow: visible;
+}
+
+.week-view-all-day-row.is-collapsed .week-view-all-day-label {
+  overflow: visible;
+}
+
+.week-view-all-day-label__sign {
+  position: absolute;
+  top: -78px;
+  left: 50%;
+  width: 86px;
+  height: 156px;
+  object-fit: contain;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.week-view-time-grid-scroll {
+  background: rgba(255, 253, 247, 0.28);
+}
+
+.week-view-time-grid {
+  color: var(--greenhouse-text-strong);
+  background: rgba(255, 255, 250, 0.16);
+}
+
+.week-view-shell .week-view-all-day-row {
+  border-bottom-color: var(--week-view-section-divider) !important;
+}
+
+.week-view-shell .week-view-all-day-row.is-collapsed {
+  border-bottom: 0 solid transparent !important;
+}
+
+.week-view-time-column,
+.week-view-time-row-label,
+.week-view-time-grid__hour-line,
+.week-view-all-day-cell,
+.week-view-day-header {
+  border-color: var(--week-view-grid-line) !important;
+}
+
+.week-view-time-grid__day {
+  border-color: var(--week-view-grid-line-strong) !important;
+  background: rgba(255, 255, 250, 0.26) !important;
+}
+
+.week-view-time-grid__day.is-today {
+  background: rgba(226, 238, 207, 0.36) !important;
+}
+
+.week-view-course-block {
+  border-radius: 8px !important;
+  background: rgba(223, 238, 208, 0.78) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+.week-view-task-block,
+.week-view-all-day-task {
+  border-radius: 8px !important;
+  background: rgba(255, 254, 248, 0.86) !important;
+  box-shadow: 0 8px 18px rgba(83, 100, 64, 0.1) !important;
+}
+
+.week-view-all-day-cell__scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(25, 83, 49, 0.22) transparent;
+}
+
+.week-view-all-day-cell__scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.week-view-all-day-cell__scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.week-view-all-day-cell__scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(25, 83, 49, 0.22);
+}
+
+@media (max-width: 1320px) {
+  .calendar-figma-scene__frame {
+    padding-inline: 16px;
+  }
+
+  .calendar-figma-toolbar {
+    min-height: 82px;
+    padding-inline: 16px;
+    gap: 10px;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .calendar-figma-toolbar__title {
+    gap: 12px;
+    flex: 0 1 auto;
+  }
+
+  .calendar-figma-toolbar__month {
+    font-size: 21px;
+  }
+
+  .calendar-figma-toolbar__week-tag.ant-tag {
+    margin-left: 8px;
+    padding-inline: 9px;
+    font-size: 14px;
+  }
+
+  .calendar-figma-toolbar__semester {
+    font-size: 14px;
+  }
+
+  .calendar-figma-toolbar__nav {
+    height: 34px;
+  }
+
+  .calendar-figma-toolbar__nav .ant-btn {
+    height: 34px;
+    padding-inline: 8px;
+  }
+
+  .calendar-figma-toolbar__nav .ant-btn:first-child,
+  .calendar-figma-toolbar__nav .ant-btn:last-child {
+    width: 34px;
+    min-width: 34px;
+  }
+
+  .calendar-figma-toolbar__plant {
+    width: 34px;
+    height: 64px;
+  }
+
+  .calendar-figma-toolbar__actions {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .calendar-figma-toolbar__actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .calendar-figma-toolbar__range {
+    font-size: 14px;
+  }
+
+  .calendar-figma-action.ant-btn {
+    height: 40px;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+
+  .calendar-figma-settings-button.ant-btn,
+  .calendar-figma-action__settings-icon {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+  }
+
+  .calendar-greenhouse__toolbar {
+    min-height: 94px;
+    padding: 18px 20px;
+  }
+
+  .greenhouse-action.ant-btn {
+    height: 46px;
+    padding-inline: 16px;
+  }
+
+  .calendar-greenhouse__month {
+    font-size: 25px;
+  }
+}
+
+@media (max-height: 900px) {
+  :root {
+    --greenhouse-stone-top-offset: clamp(104px, 12vh, 134px);
+    --calendar-greenhouse-stone-top-offset: clamp(112px, 13vh, 134px);
+  }
+
+  .calendar-figma-toolbar {
+    min-height: 78px;
+  }
+
+  .calendar-greenhouse__toolbar {
+    min-height: 84px;
+    padding-block: 14px;
+  }
+}

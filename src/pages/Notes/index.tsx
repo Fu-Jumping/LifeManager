@@ -19,6 +19,10 @@ import {
 } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../assets/figma-greenhouse/figmaAssetManifest';
 import CustomLoading from '../../components/CustomLoading';
 import FileTree from './components/FileSidebar/FileTree';
 import NotesTopBar from './components/TopBar/NotesTopBar';
@@ -40,9 +44,9 @@ const MdxEditorWrapper = React.lazy(() => import('./components/Editor/MdxEditorW
 
 const SIDEBAR_WIDTH_KEY = 'notesSidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'notesSidebarCollapsed';
-const SIDEBAR_MIN_WIDTH = 220;
-const SIDEBAR_MAX_WIDTH = 380;
-const SIDEBAR_DEFAULT_WIDTH = 280;
+const SIDEBAR_MIN_WIDTH = 320;
+const SIDEBAR_MAX_WIDTH = 420;
+const SIDEBAR_DEFAULT_WIDTH = 360;
 const SIDEBAR_KEYBOARD_STEP = 20;
 const SEARCH_DEBOUNCE_MS = 200;
 const LIBRARY_MODE_STORAGE_KEY = 'notesLibraryMode';
@@ -92,6 +96,27 @@ const findNodeByPath = (nodes: FileNode[], targetPath: string): FileNode | null 
   return null;
 };
 
+const findAncestorKeys = (
+  nodes: FileNode[],
+  targetPath: string,
+  trail: React.Key[] = [],
+): React.Key[] => {
+  for (const node of nodes) {
+    if (node.key === targetPath) {
+      return trail;
+    }
+
+    if (node.children?.length) {
+      const matched = findAncestorKeys(node.children, targetPath, [...trail, node.key]);
+      if (matched.length > 0) {
+        return matched;
+      }
+    }
+  }
+
+  return [];
+};
+
 const readStoredSidebarWidth = (): number => {
   const rawValue = localStorage.getItem(SIDEBAR_WIDTH_KEY);
   if (!rawValue) return SIDEBAR_DEFAULT_WIDTH;
@@ -127,6 +152,7 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
 
 const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNavigate }) => {
   const notesAPI = useMemo(() => getNotesAPI(), []);
+  const notesFigmaAssets = figmaGreenhouseAssetGroups.notes;
   const {
     fileTree,
     activeFile,
@@ -301,6 +327,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   useEffect(() => {
     setIsWorkspacePanelOpen(false);
   }, [rootPath, isSidebarCollapsed]);
+
+  useEffect(() => {
+    if (!activeFile) {
+      return;
+    }
+
+    const nextKeys = findAncestorKeys(fileTree, activeFile);
+    if (nextKeys.length > 0) {
+      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...nextKeys])));
+    }
+  }, [activeFile, fileTree]);
 
   const buildRenamedPath = (target: RenameTarget, rawName: string): string => {
     const parentPath = getDirname(target.path);
@@ -698,7 +735,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   return (
-    <div className="notes-root">
+    <div
+      className="notes-root notes-greenhouse notes-figma-scene greenhouse-workspace"
+      data-testid="notes-figma-scene"
+      style={{ height: '100%', overflow: 'hidden' }}
+    >
       <NotesTopBar
         canBack={canBack}
         canForward={canForward}
@@ -727,7 +768,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
       <div className="notes-shell">
         <div
-          className={`notes-sidebar${isSidebarCollapsed ? ' is-collapsed' : ''}`}
+          className={`notes-sidebar notes-figma-sidebar${isSidebarCollapsed ? ' is-collapsed' : ''}`}
           style={isSidebarCollapsed ? undefined : { width: sidebarWidth }}
           onDrop={handleImportDrop}
           onDragOver={handleImportDragOver}
@@ -757,6 +798,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             <>
               <div className="notes-sidebar-header">
                 <div className="notes-sidebar-heading">
+                  <img
+                    aria-hidden="true"
+                    alt=""
+                    data-testid="notes-figma-sidebar-header-plant"
+                    className="notes-figma-sidebar__header-plant"
+                    src={figmaGreenhouseAssets.notes[notesFigmaAssets.fileTree.headerPlant]}
+                  />
                   <div className="notes-sidebar-heading-copy">
                     <div className="notes-sidebar-title">笔记工作区</div>
                     <div className="notes-sidebar-workspace-name" title={rootPath || ''}>
@@ -827,6 +875,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                 </button>
               </div>
 
+              <div className="notes-figma-sidebar__bottom-decor" aria-hidden="true">
+                {notesFigmaAssets.fileTree.bottomDecor.map((fileName) => (
+                  <img
+                    key={fileName}
+                    alt=""
+                    data-testid="notes-figma-sidebar-bottom-decor"
+                    src={figmaGreenhouseAssets.notes[fileName]}
+                  />
+                ))}
+              </div>
+
               <div
                 className="notes-sidebar-resize"
                 role="separator"
@@ -852,7 +911,42 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           />
         </div>
 
-        <div className="notes-editor">
+        <div className="notes-editor notes-figma-editor">
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-title-plant"
+            className="notes-figma-editor__title-plant"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.titlePlant]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-right-plant"
+            className="notes-figma-editor__right-plant"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.rightPlant]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-bottom-strip"
+            className="notes-figma-editor__bottom-strip"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.bottomFenceCatPots]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-right-vine"
+            className="notes-figma-editor__right-vine"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.rightVine]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-terrarium"
+            className="notes-figma-editor__terrarium"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.glassTerrarium]}
+          />
           {activeFile ? (
             <Suspense fallback={notesEditorLoadingFallback}>
               <MdxEditorWrapper

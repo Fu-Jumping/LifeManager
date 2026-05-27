@@ -229,15 +229,15 @@ describe('NotesPage UI', () => {
 
     const separator = screen.getByRole('separator', { name: '调整侧栏宽度' });
     expect(separator).toHaveAttribute('tabindex', '0');
-    expect(separator).toHaveAttribute('aria-valuenow', '280');
+    expect(separator).toHaveAttribute('aria-valuenow', '360');
 
     fireEvent.keyDown(separator, { key: 'ArrowRight' });
-    expect(separator).toHaveAttribute('aria-valuenow', '300');
-    expect(localStorage.getItem('notesSidebarWidth')).toBe('300');
-
-    fireEvent.keyDown(separator, { key: 'End' });
     expect(separator).toHaveAttribute('aria-valuenow', '380');
     expect(localStorage.getItem('notesSidebarWidth')).toBe('380');
+
+    fireEvent.keyDown(separator, { key: 'End' });
+    expect(separator).toHaveAttribute('aria-valuenow', '420');
+    expect(localStorage.getItem('notesSidebarWidth')).toBe('420');
   });
 
   it('shows the workspace basename in the sidebar and exposes full-path actions in the details panel', async () => {

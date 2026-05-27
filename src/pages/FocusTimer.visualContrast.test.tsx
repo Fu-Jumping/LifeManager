@@ -137,27 +137,25 @@ describe('FocusTimer visual contrast and display copy', () => {
     vi.restoreAllMocks();
   });
 
-  it('uses white foreground styling for non-fullscreen focus surfaces over the background image', async () => {
+  it('renders the greenhouse focus workbench with truthful growth copy', async () => {
     render(
       <AntdApp>
         <FocusTimer />
       </AntdApp>,
     );
 
-    const title = await screen.findByText('专注时刻');
-    expect(title).toHaveStyle({ color: '#fff' });
+    const scene = await screen.findByTestId('focus-garden-scene');
+    expect(scene).toBeInTheDocument();
 
-    const subtitle = screen.getByText('保持专注，成就更好的自己');
-    expect(subtitle).toHaveStyle({ color: '#fff' });
+    expect(screen.getByText('今日目标')).toBeInTheDocument();
+    expect(screen.getByText('最近专注')).toBeInTheDocument();
+    expect(screen.getByText('成长预览')).toBeInTheDocument();
+    expect(screen.getByText('专注成就')).toBeInTheDocument();
+    expect(screen.queryByText('小贴士：')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lv.2')).not.toBeInTheDocument();
 
-    const taskTitle = await screen.findByText('任务一');
-    expect(taskTitle).toHaveStyle({ color: '#fff' });
-
-    const habitTabLabel = screen.getByText('习惯打卡');
-    expect(habitTabLabel).toHaveStyle({ color: '#fff' });
-
-    const quote = screen.getByTestId('focus-quote-probe');
-    expect(quote).toHaveStyle({ color: '#fff' });
+    const startButton = screen.getByRole('button', { name: /开始专注/ });
+    expect(startButton).toBeDisabled();
   });
 
   it('uses Chinese labels in the display settings panel', () => {

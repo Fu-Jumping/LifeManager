@@ -19,6 +19,9 @@ describe('taskDateResolution', () => {
   });
 
   it('resolves common relative date phrases against the anchor date', () => {
+    expect(resolveAIAssistantRelativePlanDate('昨天补饮食', '2026-05-08')).toBe('2026-05-07');
+    expect(resolveAIAssistantRelativePlanDate('前天补睡眠', '2026-05-08')).toBe('2026-05-06');
+    expect(resolveAIAssistantRelativePlanDate('昨晚补睡眠', '2026-05-08')).toBe('2026-05-07');
     expect(resolveAIAssistantRelativePlanDate('后天提交实验', '2026-05-08')).toBe('2026-05-10');
     expect(resolveAIAssistantRelativePlanDate('大后天复盘', '2026-05-08')).toBe('2026-05-11');
     expect(resolveAIAssistantRelativePlanDate('三天后交作业', '2026-05-08')).toBe('2026-05-11');

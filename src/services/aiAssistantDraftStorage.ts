@@ -41,6 +41,26 @@ export interface AIAssistantLocalDraftSnapshot {
   recallResult?: AIAssistantRecallResult | null;
   coachInput?: string;
   coachResult?: AIAssistantCoachResponse | null;
+  chatComposerText?: string;
+  chatInspectorOpen?: boolean;
+  chatInspectorSelection?: AIAssistantChatInspectorSelectionDraft | null;
+}
+
+export type AIAssistantChatInspectorTabDraft =
+  | 'candidates'
+  | 'actions'
+  | 'evidence'
+  | 'tools'
+  | 'history';
+
+export interface AIAssistantChatInspectorSelectionDraft {
+  tab: AIAssistantChatInspectorTabDraft;
+  blockId?: string;
+  candidatePath?: string;
+  proposalId?: string;
+  executionId?: string;
+  citationId?: string;
+  toolCallId?: string;
 }
 
 interface AIAssistantDraftStorageEnvelope {
@@ -60,6 +80,38 @@ const normalizeStringArray = (value: unknown): string[] =>
       .map((item) => normalizeString(item))
       .filter(Boolean)
     : [];
+
+const isChatInspectorTab = (
+  value: unknown,
+): value is AIAssistantChatInspectorTabDraft =>
+  value === 'candidates'
+  || value === 'actions'
+  || value === 'evidence'
+  || value === 'tools'
+  || value === 'history';
+
+const normalizeOptionalDraftString = (value: unknown): string | undefined => {
+  const normalized = normalizeString(value);
+  return normalized ? normalized : undefined;
+};
+
+const normalizeChatInspectorSelection = (
+  value: unknown,
+): AIAssistantChatInspectorSelectionDraft | null => {
+  if (!isPlainObject(value) || !isChatInspectorTab(value.tab)) {
+    return null;
+  }
+
+  return {
+    tab: value.tab,
+    ...(normalizeOptionalDraftString(value.blockId) ? { blockId: normalizeOptionalDraftString(value.blockId) } : {}),
+    ...(normalizeOptionalDraftString(value.candidatePath) ? { candidatePath: normalizeOptionalDraftString(value.candidatePath) } : {}),
+    ...(normalizeOptionalDraftString(value.proposalId) ? { proposalId: normalizeOptionalDraftString(value.proposalId) } : {}),
+    ...(normalizeOptionalDraftString(value.executionId) ? { executionId: normalizeOptionalDraftString(value.executionId) } : {}),
+    ...(normalizeOptionalDraftString(value.citationId) ? { citationId: normalizeOptionalDraftString(value.citationId) } : {}),
+    ...(normalizeOptionalDraftString(value.toolCallId) ? { toolCallId: normalizeOptionalDraftString(value.toolCallId) } : {}),
+  };
+};
 
 const normalizeNumber = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -391,7 +443,8 @@ const hasDraftContent = (snapshot: AIAssistantLocalDraftSnapshot): boolean =>
     || snapshot.recallQuery?.trim()
     || snapshot.recallResult
     || snapshot.coachInput?.trim()
-    || snapshot.coachResult,
+    || snapshot.coachResult
+    || snapshot.chatComposerText?.trim(),
   );
 
 const normalizeDraftSnapshot = (
@@ -415,6 +468,9 @@ const normalizeDraftSnapshot = (
     recallResult: normalizeRecallResult(value.recallResult),
     coachInput: normalizeString(value.coachInput),
     coachResult: normalizeCoachResult(value.coachResult),
+    chatComposerText: normalizeString(value.chatComposerText),
+    chatInspectorOpen: value.chatInspectorOpen === true,
+    chatInspectorSelection: normalizeChatInspectorSelection(value.chatInspectorSelection),
   };
 
   return hasDraftContent(snapshot) ? snapshot : null;

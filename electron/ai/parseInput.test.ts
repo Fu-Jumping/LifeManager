@@ -977,6 +977,75 @@ describe('parseAIInput', () => {
     });
   });
 
+  it('resolves past wellness candidate date phrases against the active date anchor', async () => {
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: '昨天补饮食，前天补睡眠，昨晚补饮水。',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-05-08',
+          activeDate: '2026-05-08',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-05-08T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '解析完成',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: {
+                date: '前天',
+                bedtime: '23:30',
+                wakeTime: '07:00',
+              },
+              focusCandidates: [],
+              dietCandidates: [
+                {
+                  name: '鸡胸肉沙拉',
+                  date: '昨天',
+                },
+              ],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: {
+                date: '昨晚',
+                intakes: [
+                  {
+                    amount: 300,
+                  },
+                ],
+              },
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.sleepCandidate).toMatchObject({
+      date: '2026-05-06',
+    });
+    expect(result.parsed.dietCandidates).toEqual([
+      expect.objectContaining({
+        date: '2026-05-07',
+      }),
+    ]);
+    expect(result.parsed.waterCandidate).toMatchObject({
+      date: '2026-05-07',
+    });
+  });
+
   it('overrides default today or tomorrow plan dates when the text contains a later explicit date', async () => {
     const result = await parseAIInput(
       {
@@ -1098,7 +1167,19 @@ describe('parseAIInput', () => {
       systemPrompt: expect.stringContaining('itemsText only as a backward-compatible fallback'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('安全混合输出'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      systemPrompt: expect.stringContaining('不要因为某条候选字段不完整就丢掉其他候选'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('Current structured coverage reminders:'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('字段精细度要求'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('任务、任务更新、项目进度、总结、周回顾、睡眠、专注、饮食、习惯、饮水和记忆候选'),
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('dailySummaryDraft.showInLibrary'),
@@ -1111,6 +1192,9 @@ describe('parseAIInput', () => {
     }));
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('饮食细节优先进入 dietCandidates'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('无法确认的字段留空并通过 clarifications 或 clarificationQuestions 追问'),
     }));
     const parseRequest = parseInputMock.mock.calls[0]?.[0] as { userPrompt?: string } | undefined;
     expect(parseRequest?.userPrompt ?? '').not.toContain('08:00 / 12:00 / 17:00');
@@ -1226,6 +1310,52 @@ describe('parseAIInput', () => {
         ],
       },
     ]);
+  });
+
+  it('keeps valid candidates and warns when normalization drops invalid siblings', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({
+        parseInput: vi.fn(async () => ({
+          surface: 'responses',
+          message: '解析完成',
+          rawResult: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: null,
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [],
+            dietCandidates: [
+              {
+                name: '鸡胸肉沙拉',
+                mealType: '午餐',
+              },
+              {
+                mealType: '晚餐',
+              },
+            ],
+            habitRecordCandidates: [],
+            habitCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+        })),
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dietCandidates).toEqual([
+      expect.objectContaining({
+        name: '鸡胸肉沙拉',
+        mealType: 'lunch',
+      }),
+    ]);
+    expect(result.warnings).toContain('已忽略 1 条不完整或无效的 AI 候选。');
   });
 
   it('returns a stable preflight error when the API key is missing', async () => {

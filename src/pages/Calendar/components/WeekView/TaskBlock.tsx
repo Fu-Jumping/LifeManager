@@ -38,6 +38,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                 <div
                     ref={provided.innerRef}
                     {...provided.draggableProps}
+                    className="week-view-task-block"
                     onMouseEnter={() => setIsHovered(true)}
                     onMouseLeave={() => setIsHovered(false)}
                     style={{

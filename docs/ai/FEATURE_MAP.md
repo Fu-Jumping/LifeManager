@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-05-09
+最后更新时间：2026-05-27
 
 建议先读：`LOCATIONS.md`
 
@@ -82,20 +82,31 @@
 - 页面入口：
   - `src/pages/FocusTimer.tsx`
   - `src/pages/focus-timer/*`
+  - `src/pages/focus-timer/focusTimerGarden.css`
 - 相关服务与工具：
   - `src/commands/focus.ts`
   - `src/utils/focusTimer.ts`
   - `src/hooks/useTransientScrollbar.ts`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
 - 近期收口点：
-  - 侧边栏与设置列表滚动容器统一 transient scrollbar
-  - 今日目标/习惯按钮前景统一白色高对比 token
-  - 背景/音频/显示设置面板内外圆角统一
+  - 2026-05-27 后普通页采用 `.figma/37_210` 温室执行台，App 内容区进入 scenic/full-bleed，左右主卡底边贴近背景石墙上沿
+  - 底部小贴士横条已确认移除，运行时代码不得复制或引用对应 Figma 素材
+  - `今日目标` 左卡承载今日任务、习惯打卡、最近专注；右侧复合计时主卡承载模式、内容选择、成长预览和专注成就
+  - 植物区是 `成长预览` 语义，不展示伪造等级/经验；成就从有效 `focusLogs` 累计 10/50/100 派生
+  - 侧边栏、选择器和最近专注列表滚动容器统一 transient scrollbar
+  - 背景/音频/显示设置面板保持懒加载；用户背景只作用于右侧计时氛围窗和全屏态
 - 典型测试：
   - `src/pages/FocusTimer.visualContrast.test.tsx`
   - `src/pages/FocusTimer.settingsButtons.test.tsx`
   - `src/pages/FocusTimer.lazyPanels.test.tsx`
+  - `src/pages/FocusTimer.pauseResume.test.tsx`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+  - `src/App.scenicPageLayout.test.tsx`
 - 适合搜索的关键词：
   - `FOCUS_FOREGROUND_COLOR`
+  - `focus-garden-scene`
+  - `focus-growth-panel`
+  - `figmaGreenhouseAssetGroups.focus`
   - `focusOverlayIconButtonStyle`
   - `currentBg`
   - `currentNoise`
@@ -137,6 +148,7 @@
   - 上方日期栏 / 全天栏 / 下方网格通过滚动条占位补偿对齐
   - 全天栏内层滚动不再拉偏列边界
   - 课程新增时间段周次默认读取当前学期 `totalWeeks`（fallback `16`）
+  - 2026-05-24 后页面外壳采用共享温室工作台：`src/styles/greenhouse.css` 提供背景、石墙贴边、浅色双边框与 WeekView 视觉类
 - 典型测试：
   - `src/pages/Calendar/components/WeekView/WeekView.layout.test.tsx`
   - `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`

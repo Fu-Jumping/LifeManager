@@ -279,7 +279,13 @@ const Statistics: React.FC = () => {
               html2canvas: {
                   useCORS: true,
                   scale: 2,
-                  backgroundColor: null
+                  backgroundColor: null,
+                  ...(exportTarget.exportTemplate === 'daily'
+                      ? {
+                          height: exportElement.scrollHeight,
+                          windowHeight: exportElement.scrollHeight,
+                        }
+                      : {}),
               }
           });
           
@@ -778,7 +784,7 @@ const HiddenExportArea: React.FC<{
     return (
         <div
             data-export-capture-host="true"
-            style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 800 : 900 }}
+            style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 1600 : 900 }}
         >
             <div ref={exportRef}>
                 {renderExportContent()}

@@ -22,6 +22,8 @@ lifemanager/
 /.tmp/
 /.tmp-electron-unpack/
 /output/
+/artifacts/
+/.playwright-cli/
 
 # Local env
 *.local

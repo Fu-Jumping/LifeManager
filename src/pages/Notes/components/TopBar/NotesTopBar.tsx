@@ -11,6 +11,10 @@ import {
   Search,
   Share,
 } from 'lucide-react';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
 
 type Props = {
   canBack: boolean;
@@ -64,9 +68,10 @@ const NotesTopBar: React.FC<Props> = ({
   const shareMenu: MenuProps | undefined = shareMenuItems
     ? { items: shareMenuItems, onClick: onShareMenuClick }
     : undefined;
+  const topbarAssets = figmaGreenhouseAssetGroups.notes.topbar;
 
   return (
-    <div className="notes-topbar">
+    <div className="notes-topbar notes-figma-topbar">
       <div className="notes-topbar-left">
         <Tooltip title="后退">
           <Button
@@ -108,11 +113,19 @@ const NotesTopBar: React.FC<Props> = ({
           aria-label="搜索笔记"
           allowClear
           prefix={<Search size={14} strokeWidth={1.6} />}
-          className="notes-topbar-search"
+          className="notes-topbar-search notes-figma-topbar__search"
         />
       </div>
 
-      <div className="notes-topbar-right">
+      <img
+        aria-hidden="true"
+        alt=""
+        data-testid="notes-figma-topbar-plant"
+        className="notes-figma-topbar__plant"
+        src={figmaGreenhouseAssets.notes[topbarAssets.centerPlant]}
+      />
+
+      <div className="notes-topbar-right notes-figma-topbar__actions">
         {extraActions}
 
         {showCreateAction ? (

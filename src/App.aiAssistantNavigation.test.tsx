@@ -646,8 +646,23 @@ describe('App AI assistant navigation', () => {
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('健康记录');
     expect(screen.getByTestId('ai-entry-active-date')).toHaveTextContent('2026-04-21');
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('2026-04-21');
+    expect(screen.getByTestId('ai-entry-summary')).toHaveTextContent('当前健康板块：睡眠');
     expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"selectedDate":"2026-04-21"');
     expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"activeSection":"sleep"');
+  });
+
+  it('uses a coach-friendly calendar prompt for global AI entry', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
+    fireEvent.click(await screen.findByTestId('global-ai-float-button'));
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('周历面板');
+    expect(screen.getByTestId('ai-entry-intent')).toHaveTextContent('coach');
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('本周课程、任务和周回顾');
+    expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"viewedDate"');
   });
 
   it('returns from the AI assistant back to the task-manager page with its source state', async () => {

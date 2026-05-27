@@ -66,6 +66,11 @@ export interface CalendarAIContextSummaryInput {
   hasWeeklyReview: boolean;
 }
 
+export interface HealthRecordAIContextSummaryInput {
+  selectedDate: string;
+  activeSection: 'sleep' | 'diet';
+}
+
 const getTrimmedLength = (value?: string | null): number => value?.trim().length ?? 0;
 const isPositiveNumber = (value?: number | null): value is number => typeof value === 'number' && value > 0;
 const isNonNegativeNumber = (value?: number | null): value is number => typeof value === 'number' && value >= 0;
@@ -296,4 +301,19 @@ export const buildCalendarAIContextSummary = (
   ].filter(Boolean);
 
   return parts.join('；');
+};
+
+export const buildHealthRecordAIContextSummary = (
+  input: HealthRecordAIContextSummaryInput,
+): string => {
+  const sectionLabel = input.activeSection === 'sleep' ? '睡眠' : '饮食/饮水';
+  const focusText = input.activeSection === 'sleep'
+    ? '睡眠、午睡、恢复感和健康线索'
+    : '饮食、饮水、感受和健康线索';
+
+  return [
+    `当前日期：${input.selectedDate}`,
+    `当前健康板块：${sectionLabel}`,
+    `可围绕${focusText}继续补记、回看或分析`,
+  ].join('；');
 };

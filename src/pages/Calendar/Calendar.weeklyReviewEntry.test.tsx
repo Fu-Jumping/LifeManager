@@ -196,4 +196,71 @@ describe('CalendarPage weekly review entry', () => {
     expect(header).not.toBeNull();
     expect(header).toHaveStyle({ flexWrap: 'wrap' });
   });
+
+  it('opens chat assistant with coach-friendly calendar context', async () => {
+    const onOpenAIAssistant = vi.fn();
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce(buildCalendarDb({
+      tasks: [
+        {
+          id: 'task-1',
+          title: '提交数据库作业',
+          status: 'todo',
+          scene: 'study',
+          planDate: '2026-04-21',
+          startDate: '2026-04-21',
+          createdAt: '2026-04-18T08:00:00.000Z',
+          updatedAt: '2026-04-18T08:00:00.000Z',
+        },
+      ],
+      courses: [
+        {
+          id: 'course-1',
+          name: '数据库系统',
+          semesterId: 'semester-1',
+          color: '#10b981',
+          schedules: [],
+          createdAt: '2026-04-01T08:00:00.000Z',
+          updatedAt: '2026-04-01T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      semesters: [
+        {
+          id: 'semester-1',
+          name: '2026 春季学期',
+          startDate: '2026-02-23',
+          totalWeeks: 18,
+          isCurrent: true,
+          createdAt: '2026-02-01T08:00:00.000Z',
+          updatedAt: '2026-02-01T08:00:00.000Z',
+        },
+      ],
+    }));
+
+    render(
+      <AntdApp>
+        <CalendarPage
+          onOpenAIAssistant={onOpenAIAssistant}
+          restoreState={{ viewedDate: '2026-04-20' }}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-ai-chat-entry'));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'calendar',
+      currentPage: 'calendar',
+      initialIntent: 'coach',
+      activeDate: '2026-04-20',
+      suggestedInput: expect.stringContaining('本周课程、任务和周回顾'),
+      contextSummary: expect.stringContaining('当前周：2026-04-20 至 2026-04-26'),
+      sourceState: {
+        viewedDate: '2026-04-20',
+      },
+    }));
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      contextSummary: expect.stringContaining('提交数据库作业'),
+    }));
+  });
 });

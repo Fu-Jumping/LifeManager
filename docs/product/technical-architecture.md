@@ -174,6 +174,39 @@ AI 助手的产品架构特点是“先拆候选，再确认写入”：
 
 这让 AI 更像结构化输入助手，而不是直接替代业务层。
 
+当前 AI 对话助手第一版已经在这条链路上方增加轻量聊天编排层；它仍是功能原型，但核心合同和安全边界已经独立出来：
+
+```mermaid
+graph LR
+    A[单一 Chat Composer]
+    B[AIChatOrchestrator]
+    C[Read Tools]
+    D[Parse / Candidate Tools]
+    E[Action Proposal Builder]
+    F[Risk Policy]
+    G[Command Executor]
+    H[Chat Message List]
+    I[Inspector]
+
+    A --> B
+    B --> C
+    B --> D
+    B --> E
+    E --> F
+    F --> G
+    B --> H
+    H --> I
+```
+
+架构约束：
+
+- `AIChatBlock` 是消息显示合同，承载文本、分析摘要、引用、候选、动作、执行状态、澄清和工具调用。
+- `AIActionProposal` 是数据修改合同，真实写入仍走命令层。
+- `AIActionRiskPolicy` 在本地判断自动执行、确认或阻断，不信任模型自报风险。
+- `useAIChatController`、`ChatShell`、`ChatMessageList`、`InspectorPanel`、`ComposerBar` 属于 UI 原型边界，后续设计师可以替换视觉 renderer。
+- 页面来源上下文由 `entryContextSummary / entrySourceUi` 统一生成，避免每个页面自己拼一套 AI 提示。
+- 视觉方向“温室书房”不进入业务合同；玻璃、木质、纸张、陶土等只属于表现层。
+
 ## Notes 与 JournalLibrary 的双轨结构
 
 Notes 与 JournalLibrary 使用了相似的编辑体验，但不是同一套数据源：

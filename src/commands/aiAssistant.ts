@@ -324,6 +324,20 @@ const requirePositiveFocusDuration = (duration: number): number => {
   return duration;
 };
 
+const assertHabitCandidateBasics = (candidate: AIAssistantHabitCandidate): void => {
+  if (!candidate.title.trim()) {
+    throw new Error('习惯候选缺少标题');
+  }
+
+  if (!Number.isFinite(candidate.goal) || candidate.goal <= 0) {
+    throw new Error('习惯候选缺少有效目标');
+  }
+
+  if (!candidate.unit.trim()) {
+    throw new Error('习惯候选缺少单位');
+  }
+};
+
 const resolveFocusDuration = (candidate: AIAssistantFocusCandidate): number => {
   if (hasExplicitTime(candidate.startTime) && hasExplicitTime(candidate.endTime)) {
     return requirePositiveFocusDuration(resolveDurationMinutes(
@@ -873,6 +887,7 @@ export const createAIAssistantCommands = (
       options,
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
+      assertHabitCandidateBasics(candidate);
       assertHabitFrequencyIsComplete(candidate);
       let initialValue: number | undefined;
       if (candidate.initialRecord) {

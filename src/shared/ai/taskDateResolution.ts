@@ -307,6 +307,14 @@ const resolveFromText = (
       : null;
   }
 
+  if (normalizedText.includes('前天')) {
+    return addDays(anchorDate, -2);
+  }
+
+  if (normalizedText.includes('昨天') || normalizedText.includes('昨晚')) {
+    return addDays(anchorDate, -1);
+  }
+
   if (normalizedText.includes('大后天')) {
     return addDays(anchorDate, 3);
   }

@@ -3,7 +3,15 @@ import type {
   AIConnectionValidationResult,
   AIProviderPreset,
 } from '../shared/ai/providerTypes';
-import type { AIMemoryCard } from './ai';
+import type {
+  AIActionExecution,
+  AIActionProposal,
+  AIChatMessage,
+  AIChatSession,
+  AIExternalToolConfig,
+  AIMemoryCard,
+  AIAssistantProfile,
+} from './ai';
 
 export type { TaskQuadrant, TaskScene, TaskStatus };
 
@@ -309,6 +317,12 @@ export interface DBData {
   dietFavorites?: DietFavorite[];
   waterRecords: DailyWater[];
   aiMemoryCards?: AIMemoryCard[];
+  aiChatSessions?: AIChatSession[];
+  aiChatMessages?: AIChatMessage[];
+  aiActionProposals?: AIActionProposal[];
+  aiActionExecutions?: AIActionExecution[];
+  aiAssistantProfiles?: AIAssistantProfile[];
+  aiExternalToolConfigs?: AIExternalToolConfig[];
   settings?: AppSettings;
 }
 

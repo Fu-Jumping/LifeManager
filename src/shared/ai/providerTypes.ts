@@ -64,6 +64,18 @@ export interface AIProviderCapabilities {
   chineseStable: boolean;
 }
 
+export interface AIProviderCapabilitySnapshot extends Partial<AIProviderCapabilities> {
+  supportsStructuredOutputs?: boolean;
+  supportsTools?: boolean;
+  supportsStreaming?: boolean;
+  supportsWebSearch?: boolean;
+  supportsVision?: boolean;
+  supportsFiles?: boolean;
+  supportsImages?: boolean;
+  supportsReasoningEffort?: boolean;
+  supportsThinking?: boolean;
+}
+
 export interface AIProviderCapabilityCheck {
   available: boolean;
   level: AIProviderCapabilityCheckLevel;

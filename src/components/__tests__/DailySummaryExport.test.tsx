@@ -77,6 +77,39 @@ describe('DailySummaryExport', () => {
     expect(screen.getByText('每日总结')).toBeInTheDocument();
   });
 
+  it('uses the botanical long-poster canvas contract', () => {
+    render(<DailySummaryExport {...mockProps} />);
+    const root = document.getElementById('daily-summary-export');
+
+    expect(root).toHaveAttribute('data-testid', 'daily-summary-export');
+    expect(root).toHaveStyle({ width: '1600px' });
+    expect(root?.style.height).toBe('');
+    expect(screen.getByText(/Generated on/)).toBeInTheDocument();
+    expect(screen.queryByText(/Generatrd/)).not.toBeInTheDocument();
+  });
+
+  it('keeps full-poster botanical side art in the background and anchors bottom art after content', () => {
+    const { container } = render(<DailySummaryExport {...mockProps} />);
+
+    const sideDecor = screen.getAllByTestId('daily-summary-export-side-decor');
+    expect(sideDecor).toHaveLength(2);
+    expect(sideDecor[0]).toHaveAttribute('src', expect.stringContaining('mpjtpwy3-jyafsjv.png'));
+    expect(sideDecor[1]).toHaveAttribute('src', expect.stringContaining('mpjtpwy3-hr2dql0.png'));
+    const bottomDecor = container.querySelector('.daily-summary-export__bottom-decor');
+    expect(bottomDecor).toBeTruthy();
+    expect(bottomDecor?.compareDocumentPosition(screen.getByText(/Generated on/))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+  });
+
+  it('uses the exported vertical background as the main content poster backdrop', () => {
+    render(<DailySummaryExport {...mockProps} />);
+
+    const mainBackground = screen.getByTestId('daily-summary-export-main-background');
+    expect(mainBackground).toHaveAttribute('src', expect.stringContaining('ExportedImageBackground.png'));
+    expect(mainBackground).toHaveAttribute('src', expect.not.stringContaining('.figma'));
+  });
+
   it('renders project date summary instead of project kind and status on export cards', () => {
     render(
       <DailySummaryExport
@@ -224,5 +257,34 @@ describe('DailySummaryExport', () => {
 
     expect(screen.getAllByTestId('daily-summary-export-column')).toHaveLength(1);
     expect(screen.getByText('待办清单')).toBeInTheDocument();
+  });
+
+  it('rebalances long export sections instead of leaving one static column overloaded', () => {
+    const manyTasks = Array.from({ length: 18 }, (_, index) => ({
+      id: `task-${index}`,
+      title: `复习计划 ${index + 1}`,
+      status: 'completed' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2023-10-25T00:00:00.000Z',
+      updatedAt: '2023-10-25T00:00:00.000Z',
+    }));
+
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        journal={Array.from({ length: 24 }, (_, index) => `今日学习记录第 ${index + 1} 条：保持复盘，继续推进。`).join('\n')}
+        tasks={manyTasks}
+        tomorrowTasks={manyTasks.slice(0, 10)}
+      />,
+    );
+
+    const columns = screen.getAllByTestId('daily-summary-export-column');
+    expect(columns).toHaveLength(2);
+
+    const weights = columns.map((column) => Number(column.getAttribute('data-estimated-weight')));
+    expect(Math.abs(weights[0] - weights[1])).toBeLessThanOrEqual(6);
+    expect(columns[0].querySelector('[data-section-id="tasks"]')).toBeTruthy();
+    expect(columns[1].querySelector('[data-section-id="journal"]')).toBeTruthy();
   });
 });

@@ -26,6 +26,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '每个选项都必须包含展示文案 label 和供下一轮解析使用的 contextAppend。',
     '如果信息不足以安全落到某一个模块，就把问题写进 clarifications。',
     'clarificationQuestions 只用于 parse，不要用于 recall 或 coach。',
+    '安全混合输出：当输入同时包含多个模块时，要分别保留每个模块明确给出的属性；不要因为某条候选字段不完整就丢掉其他候选。',
     'tasks 只放新任务候选。',
     'taskUpdates 只放已有任务调整候选，必须用 targetHint 指出用户提到的目标任务线索，并且只填写需要更新的字段。',
     '如果信息充分，tasks 和 taskUpdates 可以携带 quadrant（四象限）和 status（任务状态），但只在输入明确提到时才填写。',
@@ -109,6 +110,8 @@ export const buildAIAssistantUserPrompt = (
   const structuredCoverageRules = [
     '',
     'Current structured coverage reminders:',
+    '- 安全混合输出：当输入同时包含多个模块时，要分别保留每个模块明确给出的属性；不要因为某条候选字段不完整就丢掉其他候选。',
+    '- 字段精细度要求：任务、任务更新、项目进度、总结、周回顾、睡眠、专注、饮食、习惯、饮水和记忆候选都要尽量保留明确给出的属性；无法确认的字段留空并通过 clarifications 或 clarificationQuestions 追问。',
     '- 睡眠、饮食、专注、习惯、今日任务、明日任务可以并行拆成独立候选，不要全部压进 dailySummaryDraft。',
     '- 睡眠细节优先进入 sleepCandidate，只有复盘性质的残余文字再进入 dailySummaryDraft。',
     '- 饮食细节优先进入 dietCandidates；name 是主字段，itemsText 只作为兼容旧输出的 fallback，不要输出 healthScore。',

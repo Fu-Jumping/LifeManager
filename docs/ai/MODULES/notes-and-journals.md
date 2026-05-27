@@ -98,6 +98,8 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 
 - Notes 工作区侧栏三点菜单改为不受侧栏 `overflow` 裁切的弹层实现（优先 portal 容器）
 - JournalLibrary “清空正文但保留入口”提示卡在浅色主题下使用主题 token，避免白字不可见
+- 2026-05-24 后 Notes / JournalLibrary 共享 `.figma/35_183` 温室工作台视觉：顶部搜索/动作横条、左侧文件树卡、右侧编辑器卡都使用浅色双边框材质，并通过共享 greenhouse 背景让底部贴近石墙上沿
+- Notes 侧栏保留折叠和拖拽宽度，默认宽度范围调整为 `320-420px`；JournalLibrary 复用视觉壳层但仍然保持 lowdb journals 镜像边界，不与 Notes 文件系统主数据合并
 
 ## 4. 高频修改场景
 
@@ -108,6 +110,11 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - `src/pages/Notes/components/Editor/MdxEditorWrapper.tsx`
 - `src/pages/Notes/components/TopBar/NotesTopBar.tsx`
 - `src/pages/Notes/notes.css`
+
+注意：
+
+- 温室工作台相关覆盖在 `notes.css` 的 `.notes-greenhouse` 范围内，不要把编辑器内部主题变量改成全局硬编码
+- 编辑器 toolbar 需要保持单行可达；空间不足时优先横向滚动或折叠菜单，不要撑破右侧编辑器卡
 
 ### 4.2 改文件树交互
 

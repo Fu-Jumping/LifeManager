@@ -1039,6 +1039,202 @@ const normalizeDietIconArray = (value: unknown): string[] | undefined => {
   return normalized.length > 0 ? normalized : undefined;
 };
 
+export type AIAssistantParseNormalizationIssueCode =
+  | 'invalid-type'
+  | 'missing-required-field'
+  | 'invalid-enum'
+  | 'invalid-date'
+  | 'invalid-time'
+  | 'invalid-number'
+  | 'dropped-empty-candidate'
+  | 'dropped-invalid-candidate'
+  | 'normalized-field';
+
+export interface AIAssistantParseNormalizationIssue {
+  path: string;
+  code: AIAssistantParseNormalizationIssueCode;
+  message: string;
+}
+
+export interface AIAssistantParseNormalizationReport {
+  payload: AIAssistantParsePayload;
+  issues: AIAssistantParseNormalizationIssue[];
+}
+
+const createNormalizationIssue = (
+  path: string,
+  code: AIAssistantParseNormalizationIssueCode,
+  message: string,
+): AIAssistantParseNormalizationIssue => ({
+  path,
+  code,
+  message,
+});
+
+const hasAnyPresentField = (
+  value: Record<string, unknown>,
+  keys: string[],
+): boolean => keys.some((key) => value[key] !== undefined && value[key] !== null && value[key] !== '');
+
+const collectDietCandidateIssues = (
+  items: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.flatMap((item, index) => {
+    const path = `dietCandidates[${index}]`;
+    if (!isPlainObject(item)) {
+      return [createNormalizationIssue(path, 'invalid-type', '饮食候选必须是对象。')];
+    }
+
+    const name = normalizeOptionalString(item.name) ?? normalizeOptionalString(item.itemsText);
+    return name
+      ? []
+      : [createNormalizationIssue(path, 'missing-required-field', '饮食候选缺少名称。')];
+  });
+};
+
+const collectSleepNapIssues = (
+  items: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.flatMap((item, index) => {
+    const path = `sleepCandidate.naps[${index}]`;
+    if (!isPlainObject(item)) {
+      return [createNormalizationIssue(path, 'invalid-type', '午睡候选必须是对象。')];
+    }
+
+    if (!hasAnyPresentField(item, ['startTime', 'endTime', 'duration', 'note'])) {
+      return [];
+    }
+
+    return normalizeSleepNapCandidate(item)
+      ? []
+      : [createNormalizationIssue(path, 'dropped-invalid-candidate', '午睡候选缺少有效起止时间。')];
+  });
+};
+
+const collectWaterIntakeIssues = (
+  items: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.flatMap((item, index) => {
+    const path = `waterCandidate.intakes[${index}]`;
+    if (!isPlainObject(item)) {
+      return [createNormalizationIssue(path, 'invalid-type', '饮水候选必须是对象。')];
+    }
+
+    if (normalizePositiveNumber(item.amount) !== undefined) {
+      return [];
+    }
+
+    return [createNormalizationIssue(path, 'invalid-number', '饮水候选缺少有效饮水量。')];
+  });
+};
+
+const collectHabitRecordIssues = (
+  items: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.flatMap((item, index) => {
+    const path = `habitRecordCandidates[${index}]`;
+    if (!isPlainObject(item)) {
+      return [createNormalizationIssue(path, 'invalid-type', '习惯记录候选必须是对象。')];
+    }
+
+    const issues: AIAssistantParseNormalizationIssue[] = [];
+    if (!normalizeOptionalString(item.habitTargetHint)) {
+      issues.push(createNormalizationIssue(path, 'missing-required-field', '习惯记录候选缺少习惯线索。'));
+    }
+    if (normalizeNonNegativeNumber(item.value) === undefined) {
+      issues.push(createNormalizationIssue(path, 'missing-required-field', '习惯记录候选缺少有效数值。'));
+    }
+    return issues;
+  });
+};
+
+const collectHabitCandidateIssues = (
+  items: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+
+  return items.flatMap((item, index) => {
+    const path = `habitCandidates[${index}]`;
+    if (!isPlainObject(item)) {
+      return [createNormalizationIssue(path, 'invalid-type', '习惯候选必须是对象。')];
+    }
+
+    const issues: AIAssistantParseNormalizationIssue[] = [];
+    if (!normalizeOptionalString(item.title)) {
+      issues.push(createNormalizationIssue(path, 'missing-required-field', '习惯候选缺少标题。'));
+    }
+    if (!normalizeHabitType(item.type)) {
+      issues.push(createNormalizationIssue(path, 'invalid-enum', '习惯候选缺少有效类型。'));
+    }
+    if (normalizePositiveNumber(item.goal) === undefined) {
+      issues.push(createNormalizationIssue(path, 'invalid-number', '习惯候选缺少有效目标。'));
+    }
+    if (!normalizeOptionalString(item.unit)) {
+      issues.push(createNormalizationIssue(path, 'missing-required-field', '习惯候选缺少单位。'));
+    }
+
+    const frequencyValue = isPlainObject(item.frequency) ? item.frequency : null;
+    const frequencyType = normalizeHabitFrequencyType(frequencyValue?.type);
+    if (!frequencyType) {
+      issues.push(createNormalizationIssue(`${path}.frequency`, 'missing-required-field', '习惯候选缺少重复频率。'));
+      return issues;
+    }
+
+    const days = frequencyType === 'weekly'
+      ? normalizeWeekdayArray(frequencyValue?.days)
+      : frequencyType === 'monthly'
+        ? normalizeMonthdayArray(frequencyValue?.days)
+        : undefined;
+    const interval = normalizePositiveInteger(frequencyValue?.interval);
+
+    if (frequencyType === 'weekly' && !days) {
+      issues.push(createNormalizationIssue(`${path}.frequency.days`, 'missing-required-field', '每周习惯缺少有效重复日。'));
+    }
+    if (frequencyType === 'monthly' && !days) {
+      issues.push(createNormalizationIssue(`${path}.frequency.days`, 'missing-required-field', '每月习惯缺少有效重复日。'));
+    }
+    if (frequencyType === 'custom' && interval === undefined) {
+      issues.push(createNormalizationIssue(`${path}.frequency.interval`, 'missing-required-field', '自定义习惯缺少有效间隔。'));
+    }
+
+    return issues;
+  });
+};
+
+const collectAIAssistantParseNormalizationIssues = (
+  value: unknown,
+): AIAssistantParseNormalizationIssue[] => {
+  if (!isPlainObject(value)) {
+    return [createNormalizationIssue('', 'invalid-type', 'AI 解析结果必须是对象。')];
+  }
+
+  return [
+    ...collectDietCandidateIssues(value.dietCandidates),
+    ...collectSleepNapIssues(isPlainObject(value.sleepCandidate) ? value.sleepCandidate.naps : undefined),
+    ...collectWaterIntakeIssues(isPlainObject(value.waterCandidate) ? value.waterCandidate.intakes : undefined),
+    ...collectHabitRecordIssues(value.habitRecordCandidates),
+    ...collectHabitCandidateIssues(value.habitCandidates),
+  ];
+};
+
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
   const normalized = normalizeEnumToken(value);
   if (!normalized) {
@@ -1921,6 +2117,13 @@ export const normalizeAIAssistantParsePayload = (
     unclassifiedText: normalizeString(value.unclassifiedText),
   };
 };
+
+export const normalizeAIAssistantParsePayloadWithReport = (
+  value: unknown,
+): AIAssistantParseNormalizationReport => ({
+  payload: normalizeAIAssistantParsePayload(value),
+  issues: collectAIAssistantParseNormalizationIssues(value),
+});
 
 export const normalizeAIAssistantCoachResult = (
   value: unknown,

@@ -121,6 +121,12 @@ const createEmptyData = (): DBData => ({
   dietRecords: [],
   dietFavorites: [],
   waterRecords: [],
+  aiChatSessions: [],
+  aiChatMessages: [],
+  aiActionProposals: [],
+  aiActionExecutions: [],
+  aiAssistantProfiles: [],
+  aiExternalToolConfigs: [],
   settings: mergeSettings(),
 });
 
@@ -206,6 +212,12 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
         )
       : {},
     dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
+    aiChatSessions: Array.isArray(snapshot.aiChatSessions) ? snapshot.aiChatSessions : [],
+    aiChatMessages: Array.isArray(snapshot.aiChatMessages) ? snapshot.aiChatMessages : [],
+    aiActionProposals: Array.isArray(snapshot.aiActionProposals) ? snapshot.aiActionProposals : [],
+    aiActionExecutions: Array.isArray(snapshot.aiActionExecutions) ? snapshot.aiActionExecutions : [],
+    aiAssistantProfiles: Array.isArray(snapshot.aiAssistantProfiles) ? snapshot.aiAssistantProfiles : [],
+    aiExternalToolConfigs: Array.isArray(snapshot.aiExternalToolConfigs) ? snapshot.aiExternalToolConfigs : [],
     settings,
   };
 };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import type { FileNode } from '../../../global';
-import { getNotesAPI } from '../../../services/notes';
+import { getFigmaNotesPreviewDefaultFile, getNotesAPI, isFigmaNotesPreview } from '../../../services/notes';
 import {
   isDescendantPath,
   isSamePath,
@@ -94,6 +94,19 @@ export const useFileSystem = () => {
         if (res.rootPath) {
           setRootPath(res.rootPath);
         }
+        if (isFigmaNotesPreview() && !activeFileRef.current) {
+          const defaultFile = getFigmaNotesPreviewDefaultFile(res.data);
+          if (defaultFile) {
+            const fileRes = await api.readFile(defaultFile);
+            if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current) {
+              syncActiveFile(defaultFile);
+              syncDraftContent(fileRes.content);
+              syncPersistedContent(fileRes.content);
+              setSaveState('idle');
+              updateNavigation({ stack: [defaultFile], index: 0 });
+            }
+          }
+        }
         return true;
       }
 
@@ -102,7 +115,7 @@ export const useFileSystem = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [api]);
+  }, [api, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation]);
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {

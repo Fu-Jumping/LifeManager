@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DietRecordPage from './index';
@@ -59,6 +59,39 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
     expect(screen.getByTestId('diet-timeline')).toBeInTheDocument();
+    localStorage.removeItem('health-record:last-section');
+  });
+
+  it('opens the single health-record chat entry with selected date and active section', () => {
+    const onOpenAIAssistant = vi.fn();
+    localStorage.setItem('health-record:last-section', 'diet');
+
+    render(
+      <AntdApp>
+        <DietRecordPage
+          onOpenAIAssistant={onOpenAIAssistant}
+          restoreState={{
+            selectedDate: '2026-04-21',
+            activeSection: 'diet',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByTestId('health-record-ai-chat-entry'));
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'health-record',
+      currentPage: 'health-record',
+      initialIntent: 'parse',
+      activeDate: '2026-04-21',
+      suggestedInput: expect.stringContaining('2026-04-21'),
+      contextSummary: expect.stringContaining('当前健康板块：饮食/饮水'),
+      sourceState: {
+        selectedDate: '2026-04-21',
+        activeSection: 'diet',
+      },
+    }));
     localStorage.removeItem('health-record:last-section');
   });
 });

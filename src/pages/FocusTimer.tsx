@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { App as AntdApp, Button, Space, Radio, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Popover, Tabs, Progress, Modal } from 'antd';
+import { App as AntdApp, Button, Space, InputNumber, Input, Card, Typography, Select, Tag, Empty, Tooltip, Popover, Tabs, Progress, Modal } from 'antd';
 import { 
     PlayCircleFilled, PauseCircleFilled, StopFilled, FullscreenOutlined, FullscreenExitOutlined, 
     PlusCircleOutlined, ClockCircleOutlined, CheckCircleOutlined, InfoCircleOutlined,
@@ -37,15 +37,18 @@ import {
 } from '../utils/urlUtils';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
-import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../services/mediaAuthorization';
+import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../assets/figma-greenhouse/figmaAssetManifest';
+import './focus-timer/focusTimerGarden.css';
 
 const { Suspense, lazy } = React;
 const SupplementaryFocusModal = lazy(() => import('../components/SupplementaryFocusModal'));
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
 const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
+const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetailModal'));
 const FocusTimerBackgroundPanel = lazy(() => import('./focus-timer/FocusTimerBackgroundPanel'));
 const FocusTimerAudioPanel = lazy(() => import('./focus-timer/FocusTimerAudioPanel'));
 const FocusTimerDisplayPanel = lazy(() => import('./focus-timer/FocusTimerDisplayPanel'));
@@ -86,6 +89,14 @@ const FOCUS_SIDEBAR_CARD_SURFACE = 'rgba(0,0,0,0.28)';
 const FOCUS_SIDEBAR_CARD_SURFACE_ACTIVE = 'rgba(0,0,0,0.34)';
 const FOCUS_SIDEBAR_CARD_BORDER = 'rgba(255,255,255,0.2)';
 const FOCUS_SIDEBAR_CARD_SHADOW = '0 10px 24px rgba(0,0,0,0.18)';
+type FocusTimerMode = 'pomodoro' | 'custom' | 'stopwatch';
+type FocusContentType = 'task' | 'habit' | 'custom';
+
+const readInitialFocusMode = (): FocusTimerMode => {
+  if (typeof window === 'undefined') return 'stopwatch';
+  const stored = window.localStorage.getItem('focusTimerMode');
+  return stored === 'pomodoro' || stored === 'custom' || stored === 'stopwatch' ? stored : 'stopwatch';
+};
 
 const getFocusIconStyle = (color = FOCUS_FOREGROUND_COLOR): React.CSSProperties => ({
   color,
@@ -151,7 +162,7 @@ const ExitFullscreenIcon = ({ isFullscreen, onClick }: { isFullscreen: boolean, 
 
 const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // Mode: 'pomodoro' (25min), 'custom' (countdown), 'stopwatch' (count up)
-  const [mode, setMode] = useState<'pomodoro' | 'custom' | 'stopwatch'>('stopwatch');
+  const [mode, setMode] = useState<FocusTimerMode>(() => readInitialFocusMode());
   const [isActive, setIsActive] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [time, setTime] = useState(0); // seconds
@@ -161,7 +172,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [tag, setTag] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | undefined>(undefined);
   const [selectedHabitId, setSelectedHabitId] = useState<string | undefined>(undefined);
-  const [focusType, setFocusType] = useState<'task' | 'habit' | 'custom' | undefined>(undefined);
+  const [focusType, setFocusType] = useState<FocusContentType | undefined>(undefined);
   
   const [isFullScreen, setIsFullScreen] = useState(false);
   const { message: messageApi, modal: modalApi } = AntdApp.useApp();
@@ -295,6 +306,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       };
       localStorage.setItem('focusDisplaySettings', JSON.stringify(settings));
   }, [clockMode, clockFormat, fontFamily]);
+
+  useEffect(() => {
+    localStorage.setItem('focusTimerMode', mode);
+  }, [mode]);
   
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const bgTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -578,6 +593,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   // Manual Add Modal State
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [selectedTaskForDetail, setSelectedTaskForDetail] = useState<Task | null>(null);
+  const [selectedFocusLog, setSelectedFocusLog] = useState<FocusLog | null>(null);
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   
@@ -586,6 +602,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = useState<HabitRecord[]>([]);
+  const [focusLogs, setFocusLogs] = useState<FocusLog[]>([]);
   const [dbLoaded, setDbLoaded] = useState(false);
   const currentDate = currentTime.format('YYYY-MM-DD');
 
@@ -596,6 +613,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         setTaskOccurrences(dbData.taskOccurrences || []);
         setHabits(dbData.habits || []);
         setHabitRecords(dbData.habitRecords || []);
+        setFocusLogs(dbData.focusLogs || []);
     }
     setDbLoaded(true);
   };
@@ -620,6 +638,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
       if (detail.key === 'habitRecords' && Array.isArray(detail.value)) {
         setHabitRecords(detail.value as HabitRecord[]);
+      }
+      if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
+        setFocusLogs(detail.value as FocusLog[]);
       }
     };
 
@@ -844,7 +865,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   };
 
   function handleQuickStart(task: Task) {
-      if (hasStarted && isActive) {
+      if (hasStarted) {
           messageApi.info('请先结束当前专注');
           return;
       }
@@ -865,7 +886,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }
 
   function handleQuickStartHabit(habit: Habit) {
-      if (hasStarted && isActive) {
+      if (hasStarted) {
           messageApi.info('请先结束当前专注');
           return;
       }
@@ -1067,6 +1088,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     try {
       await addFocusSession(newLog);
+      await fetchTasks();
       messageApi.success('专注记录已保存');
     } catch (err) {
       console.error(err);
@@ -1543,8 +1565,40 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     </Suspense>
   );
 
+  const hasFocusContent = focusType === 'custom'
+    ? tag.trim().length > 0
+    : focusType === 'task'
+      ? !!selectedTaskId
+      : focusType === 'habit'
+        ? !!selectedHabitId
+        : false;
+  const modeLabel = mode === 'pomodoro'
+    ? '番茄钟'
+    : mode === 'custom'
+      ? '自定义倒计时'
+      : '正计时';
+  const focusStatusLabel = hasStarted ? (isActive ? '专注中' : '暂停中') : '未开始';
+  const activeFocusLogs = focusLogs.filter(isActiveFocusLog);
+  const recentFocusLogs = [...activeFocusLogs]
+    .sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`))
+    .slice(0, 5);
+  const completedFocusCount = activeFocusLogs.length;
+  const achievementItems = [
+    { threshold: 10, title: '专注新芽', asset: figmaGreenhouseAssetGroups.focus.growthPanel.achievementSprout },
+    { threshold: 50, title: '成长之叶', asset: figmaGreenhouseAssetGroups.focus.growthPanel.achievementGrowth },
+    { threshold: 100, title: '繁花似锦', asset: figmaGreenhouseAssetGroups.focus.growthPanel.achievementBloom },
+  ] as const;
+  const focusSceneBackground = figmaGreenhouseAssets.focus[figmaGreenhouseAssetGroups.focus.sceneBackground];
+  const glassDomeAsset = figmaGreenhouseAssets.focus[figmaGreenhouseAssetGroups.focus.timerScene.glassDome];
+  const previewPlantAsset = figmaGreenhouseAssets.focus[figmaGreenhouseAssetGroups.focus.growthPanel.plant];
+  const leftTitlePlantAsset = figmaGreenhouseAssets.focus[figmaGreenhouseAssetGroups.focus.leftCardDecor.titlePlant];
+  const wateringCanAsset = figmaGreenhouseAssets.focus[figmaGreenhouseAssetGroups.focus.leftCardDecor.wateringCan];
+
   return (
-    <div style={{
+    <div
+      data-testid={!isFullScreen ? 'focus-garden-scene' : 'focus-fullscreen-scene'}
+      className={`focus-timer-root${isFullScreen ? ' focus-timer-root--fullscreen' : ' focus-timer-root--garden'}`}
+      style={{
         height: isFullScreen ? '100vh' : '100%',
         width: isFullScreen ? '100vw' : '100%',
         display: 'flex',
@@ -1552,6 +1606,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: isFullScreen ? '#000' : 'transparent',
+        backgroundImage: !isFullScreen ? `url("${focusSceneBackground}")` : undefined,
         backgroundRepeat: 'no-repeat',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
@@ -1564,12 +1619,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         overflow: 'hidden',
     }}>
       <audio ref={audioRef} loop={audioMode === 'single'} />
+      <span className="focus-screen-reader-title">专注时刻</span>
 
       <div
         style={{
           position: 'absolute',
           inset: 0,
           zIndex: 0,
+          display: isFullScreen ? 'block' : 'none',
           backgroundImage: bgLayerA ? `url("${bgLayerA}")` : 'none',
           backgroundRepeat: 'no-repeat',
           backgroundSize: 'cover',
@@ -1584,6 +1641,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           position: 'absolute',
           inset: 0,
           zIndex: 0,
+          display: isFullScreen ? 'block' : 'none',
           backgroundImage: bgLayerB ? `url("${bgLayerB}")` : 'none',
           backgroundRepeat: 'no-repeat',
           backgroundSize: 'cover',
@@ -1595,7 +1653,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       />
       
       {/* Background Overlay for readability if image is set */}
-      {currentBgPath && (
+      {isFullScreen && currentBgPath && (
           <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 0 }} />
       )}
 
@@ -1616,7 +1674,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         </Suspense>
       ) : null}
 
-      <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: isFullScreen ? 'column' : 'row', gap: 24, padding: isFullScreen ? 0 : 24, zIndex: 1, overflow: 'hidden' }}>
+      <div
+        className={isFullScreen ? 'focus-fullscreen-layout' : 'focus-garden-layout'}
+        style={{ width: '100%', height: '100%', display: 'flex', flexDirection: isFullScreen ? 'column' : 'row', gap: 24, padding: isFullScreen ? 0 : 24, zIndex: 1, overflow: 'hidden' }}
+      >
           
           {/* Left Side: Sidebar with Tabs */}
           <div style={{ 
@@ -1633,7 +1694,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
               background: 'transparent',
           }}>
                 <Card 
-                    title={<span style={{ color: FOCUS_FOREGROUND_COLOR, textShadow: FOCUS_TEXT_SHADOW }}>今日目标</span>}
+                    title={(
+                      <span className="focus-card-title">
+                        <img src={leftTitlePlantAsset} alt="" aria-hidden="true" />
+                        今日目标
+                      </span>
+                    )}
                     extra={
                         <Tooltip title="收起今日目标">
                             <Button 
@@ -1644,7 +1710,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             />
                         </Tooltip>
                     }
-                    className="liquid-glass focus-sidebar-card"
+                    className="focus-garden-card focus-goal-card"
                     style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
                     styles={{ body: { flex: 1, minHeight: 0, padding: '0 12px 12px 12px', display: 'flex', flexDirection: 'column' } }}
                   >
@@ -1657,13 +1723,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                         className="focus-sidebar-tabs"
                         activeKey={sidebarTab} 
                         onChange={setSidebarTab}
-                        tabBarStyle={{ color: FOCUS_FOREGROUND_COLOR, textShadow: FOCUS_TEXT_SHADOW }}
+                        tabBarStyle={{ color: 'var(--greenhouse-text-strong)' }}
                         items={[
                             {
                                 key: 'tasks',
                                 label: (
-                                  <span className="focus-sidebar-tab-label" style={{ color: FOCUS_FOREGROUND_COLOR, textShadow: FOCUS_TEXT_SHADOW }}>
-                                    <CheckCircleOutlined style={{ color: FOCUS_FOREGROUND_COLOR }} /> 今日任务
+                                  <span className="focus-sidebar-tab-label">
+                                    <CheckCircleOutlined /> 今日任务
                                   </span>
                                 ),
                                 children: (
@@ -1749,6 +1815,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                                     onClick={() => handleQuickStart(item)}
                                                 />
                                             </Tooltip>
+                                            <Tooltip title="查看详情">
+                                                <Button
+                                                    type="text"
+                                                    shape="circle"
+                                                    icon={<InfoCircleOutlined style={{ color: 'var(--greenhouse-text-strong)', fontSize: 18 }} />}
+                                                    onClick={() => setSelectedTaskForDetail(item)}
+                                                    aria-label={`查看 ${item.title} 详情`}
+                                                />
+                                            </Tooltip>
                                         </div>
                                     </div>
                                 ))}
@@ -1786,8 +1861,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             {
                                 key: 'habits',
                                 label: (
-                                  <span className="focus-sidebar-tab-label" style={{ color: FOCUS_FOREGROUND_COLOR, textShadow: FOCUS_TEXT_SHADOW }}>
-                                    <FireOutlined style={{ color: FOCUS_FOREGROUND_COLOR }} /> 习惯打卡
+                                  <span className="focus-sidebar-tab-label">
+                                    <FireOutlined /> 习惯打卡
                                   </span>
                                 ),
                                 children: (
@@ -1907,18 +1982,40 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             }
                         ]}
                       />
+                      <section className="focus-recent-panel" aria-label="最近专注">
+                        <div className="focus-recent-panel__title">最近专注</div>
+                        {recentFocusLogs.length > 0 ? (
+                          <div className="focus-recent-panel__list">
+                            {recentFocusLogs.map((record) => (
+                              <button
+                                key={record.id}
+                                type="button"
+                                className="focus-recent-record"
+                                title={`${record.date} ${record.startTime}-${record.endTime} · ${record.duration} min`}
+                                onClick={() => setSelectedFocusLog(record)}
+                              >
+                                <span className="focus-recent-record__tag">{record.tag || '专注'}</span>
+                                <span className="focus-recent-record__meta">{record.date.slice(5)} · {record.duration} min</span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="focus-recent-panel__empty">暂无专注记录</div>
+                        )}
+                      </section>
                       </div>
+                      <img className="focus-goal-card__watering-can" src={wateringCanAsset} alt="" aria-hidden="true" />
                   </Card>
               </div>
 
           {/* Right Side: Focus Timer */}
-          <div style={{ flex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
+          <div className="focus-garden-main-column" style={{ flex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%', overflow: 'hidden' }}>
             <Card 
                 variant="borderless"
-                className={!isFullScreen ? "liquid-glass" : ""}
+                className={!isFullScreen ? "focus-garden-card focus-main-card" : "focus-fullscreen-card"}
                 style={{ 
                         width: isFullScreen ? '100%' : '100%', 
-                        maxWidth: isFullScreen ? 'none' : 600,
+                        maxWidth: isFullScreen ? 'none' : 1080,
                         background: isFullScreen ? 'transparent' : undefined,
                         boxShadow: isFullScreen ? 'none' : undefined,
                         borderRadius: isFullScreen ? 0 : undefined,
@@ -1935,6 +2032,19 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     }}
                 styles={{ body: { padding: isFullScreen ? 0 : 40, overflow: 'visible' } }}
             >
+                {!isFullScreen && (
+                  <>
+                    <div
+                      className="focus-main-card__atmosphere"
+                      style={{
+                        backgroundImage: currentBgPath
+                          ? `linear-gradient(rgba(249, 248, 235, 0.18), rgba(249, 248, 235, 0.34)), url("${currentBgPath}")`
+                          : `url("${glassDomeAsset}")`,
+                      }}
+                    />
+                    <img className="focus-main-card__glass" src={glassDomeAsset} alt="" aria-hidden="true" />
+                  </>
+                )}
                 <Space orientation="vertical" align="center" size="large" style={{ width: '100%', position: 'relative' }}>
                     {/* Replaced old button with new component */}
                     <ExitFullscreenIcon isFullscreen={isFullScreen} onClick={toggleFullScreen} />
@@ -2084,31 +2194,29 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
                     {!isFullScreen && (
                         <div style={{ marginBottom: 20 }}>
-                            <Title level={3} style={{ marginBottom: 0, color: FOCUS_FOREGROUND_COLOR, textShadow: FOCUS_TEXT_SHADOW }}>
+                            <Title level={3} className="focus-main-title" style={{ marginBottom: 0 }}>
                                 <ClockCircleOutlined style={{ marginRight: 10, color: FOCUS_FOREGROUND_COLOR, filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.5))' }} />
-                                专注时刻
+                                {modeLabel} · {focusStatusLabel}
                             </Title>
-                            <Text style={{ textShadow: FOCUS_TEXT_SHADOW, color: FOCUS_FOREGROUND_COLOR, opacity: 0.9 }}>保持专注，成就更好的自己</Text>
+                            <Text className="focus-main-subtitle">保持专注，成就更好的自己</Text>
                         </div>
                     )}
 
                     {!hasStarted && (
-                        <div style={{ 
-                            padding: isFullScreen ? '10px 20px' : 0,
-                            background: isFullScreen ? 'rgba(255,255,255,0.1)' : 'transparent',
-                            borderRadius: isFullScreen ? 30 : 0
-                        }}>
-                            <Radio.Group 
-                                value={mode} 
-                                onChange={e => setMode(e.target.value)} 
-                                buttonStyle="solid" 
-                                size="large"
-                                className={isFullScreen ? 'dark-mode-radio' : ''}
-                            >
-                                <Radio.Button value="pomodoro">番茄钟 (25m)</Radio.Button>
-                                <Radio.Button value="custom">自定义倒计时</Radio.Button>
-                                <Radio.Button value="stopwatch">正计时</Radio.Button>
-                            </Radio.Group>
+                        <div className={isFullScreen ? 'focus-mode-shell focus-mode-shell--fullscreen' : 'focus-mode-shell'}>
+                            <Select
+                              value={mode}
+                              onChange={(value: FocusTimerMode) => setMode(value)}
+                              size="large"
+                              className="focus-mode-select"
+                              popupMatchSelectWidth={false}
+                              aria-label="计时模式"
+                              options={[
+                                { value: 'pomodoro', label: '番茄钟(25min)' },
+                                { value: 'custom', label: `自定义倒计时(${customMinutes}min)` },
+                                { value: 'stopwatch', label: '正计时' },
+                              ]}
+                            />
                         </div>
                     )}
 
@@ -2134,7 +2242,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                             borderRadius: 12,
                             color: isFullScreen ? '#fff' : 'var(--color-text-main)'
                         }}>
-                            <span>设置时长(分钟): </span>
+                            <span>时长(分钟)</span>
                             <InputNumber 
                                 min={1} 
                                 max={180} 
@@ -2147,7 +2255,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     )}
 
                     {!hasStarted && (
-                        <div style={{ width: 300, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div className="focus-content-picker">
                             <Select
                                 style={{ width: '100%' }}
                                 placeholder="选择专注内容"
@@ -2157,6 +2265,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                 popupMatchSelectWidth={false}
                             >
                                 <Option value="task">今日行动</Option>
+                                <Option value="habit">习惯打卡</Option>
                                 <Option value="custom">自定义内容</Option>
                             </Select>
 
@@ -2174,6 +2283,23 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                             <Space>
                                                 {task.title}
                                             </Space>
+                                        </Option>
+                                    ))}
+                                </Select>
+                            )}
+
+                            {focusType === 'habit' && (
+                                <Select
+                                    style={{ width: '100%' }}
+                                    placeholder="选择习惯..."
+                                    value={selectedHabitId}
+                                    onChange={handleHabitSelect}
+                                    size="large"
+                                    popupMatchSelectWidth={false}
+                                >
+                                    {todayHabits.map(habit => (
+                                        <Option key={habit.id} value={habit.id}>
+                                            {habit.title}
                                         </Option>
                                     ))}
                                 </Select>
@@ -2263,6 +2389,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                     <Space size={32}>
                         <Tooltip title={!hasStarted ? "开始专注" : (isActive ? "暂停计时" : "继续专注")}>
                             <Button 
+                                aria-label={!hasStarted ? "开始专注" : (isActive ? "暂停计时" : "继续专注")}
                                 type="primary" 
                                 shape="circle" 
                                 icon={!hasStarted || !isActive ? <PlayCircleFilled /> : <PauseCircleFilled />} 
@@ -2275,8 +2402,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                     background: (!hasStarted || isActive) ? 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%)' : 'var(--color-bg-subtle)',
                                     color: (!hasStarted || isActive) ? '#fff' : 'var(--color-text-tertiary)',
                                     border: 'none',
-                                    opacity: (!focusType) ? 0.5 : 1,
-                                    cursor: (!focusType) ? 'not-allowed' : 'pointer'
+                                    opacity: (!hasFocusContent) ? 0.5 : 1,
+                                    cursor: (!hasFocusContent) ? 'not-allowed' : 'pointer'
                                 }} 
                                 onClick={() => {
                                     if (!hasStarted) {
@@ -2287,7 +2414,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                                         resumeSession();
                                     }
                                 }} 
-                                disabled={!focusType}
+                                disabled={!hasFocusContent}
                             />
                         </Tooltip>
 
@@ -2331,11 +2458,64 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     
                         {/* Fullscreen button moved to top */}
                     </Space>
+
+                    {!isFullScreen && (
+                      <aside className="focus-growth-panel" aria-label="成长预览和专注成就">
+                        <section>
+                          <h3>选择专注内容</h3>
+                          <div className="focus-growth-panel__hint">
+                            {tag || '输入你要专注的内容'}
+                          </div>
+                        </section>
+                        <section>
+                          <h3>成长预览</h3>
+                          <div className="focus-growth-preview">
+                            <img src={previewPlantAsset} alt="" aria-hidden="true" />
+                            <div>
+                              <strong>薄荷幼苗</strong>
+                              <span>累计专注 {completedFocusCount} 次</span>
+                            </div>
+                          </div>
+                        </section>
+                        <section>
+                          <h3>专注成就</h3>
+                          <div className="focus-achievement-grid">
+                            {achievementItems.map((item) => {
+                              const unlocked = completedFocusCount >= item.threshold;
+                              return (
+                                <div
+                                  key={item.threshold}
+                                  className={`focus-achievement${unlocked ? ' focus-achievement--unlocked' : ''}`}
+                                >
+                                  <img src={figmaGreenhouseAssets.focus[item.asset]} alt="" aria-hidden="true" />
+                                  <strong>{item.title}</strong>
+                                  <span>累计{item.threshold}次</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                        <p className="focus-growth-quote">“专注是种子，时间是土壤，你的成长自有光芒”</p>
+                      </aside>
+                    )}
                     
-                    <FocusQuote visible={hasStarted} color={FOCUS_FOREGROUND_COLOR} shadow={true} />
+                    {isFullScreen && <FocusQuote visible={hasStarted} color={FOCUS_FOREGROUND_COLOR} shadow={true} />}
                 </Card>
           </div>
       </div>
+      {selectedFocusLog ? (
+        <Suspense fallback={dialogFallback}>
+          <FocusRecordDetailModal
+            visible={!!selectedFocusLog}
+            record={selectedFocusLog}
+            onCancel={() => setSelectedFocusLog(null)}
+            onSuccess={() => {
+              setSelectedFocusLog(null);
+              fetchTasks();
+            }}
+          />
+        </Suspense>
+      ) : null}
       {isTaskEditModalVisible ? (
         <Suspense fallback={dialogFallback}>
           <TaskEditModal

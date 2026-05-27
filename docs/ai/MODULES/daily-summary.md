@@ -84,6 +84,8 @@
   - `tomorrow` 长列表
   - `focus` 记录列表
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
+- 当前导出图采用 `.figma/35_508` 的独立 botanical long poster：运行时根宽固定 `1600px`，高度必须由内容撑开，截图时读取 `scrollHeight/windowHeight`
+- 该导出长图只影响 `DailySummaryExport` 与导出捕获宿主，不得反向改应用内 `DailySummaryGardenScene` 六卡舞台
 
 ### 2.6 DailySummary 到 AI 的上下文摘要
 
@@ -229,8 +231,14 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 先看：
 
 - `src/components/DailySummaryExport.tsx`
+- `src/components/DailySummaryExport.css`
 - `src/utils/dailySummaryExport.ts`
 - `src/utils/exportRender.ts`
+
+注意：
+
+- `DailySummary.tsx` 与 `Statistics/index.tsx` 的 daily hidden export host 宽度应保持 `1600`
+- daily export 捕获必须继续使用内容驱动高度，不要恢复 `800px` 旧图或固定高度
 
 ## 5. 高频测试入口
 

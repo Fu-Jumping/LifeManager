@@ -17,6 +17,7 @@ interface CourseBlockProps {
 const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top, width, left, onClick, hasSubtasks }) => {
     return (
         <div 
+            className="week-view-course-block"
             onClick={onClick}
             style={{
                 position: 'absolute',

@@ -382,6 +382,42 @@ describe('aiAssistantDraftStorage', () => {
     });
   });
 
+  it('preserves unsent chat composer and inspector UI state as transient draft data', () => {
+    const scope: AIAssistantEntryContext = {
+      requestId: 'entry-chat-ui-draft',
+      source: 'ai-assistant',
+      currentPage: 'ai-assistant',
+      sourceLabel: 'AI 助手',
+      description: 'chat ui draft',
+    };
+
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        input: '',
+        clarificationThread: {
+          baseInput: '',
+          followUps: [],
+        },
+        chatComposerText: '还没发送的对话',
+        chatInspectorOpen: true,
+        chatInspectorSelection: {
+          tab: 'actions',
+          proposalId: 'proposal-1',
+        },
+      }),
+      scope,
+    );
+
+    expect(readLocalAIAssistantDraft(scope)).toMatchObject({
+      chatComposerText: '还没发送的对话',
+      chatInspectorOpen: true,
+      chatInspectorSelection: {
+        tab: 'actions',
+        proposalId: 'proposal-1',
+      },
+    });
+  });
+
   it('preserves bad-response errors and sanitizes malformed coach payloads on restore', () => {
     const scope: AIAssistantEntryContext = {
       requestId: 'entry-error-restore',

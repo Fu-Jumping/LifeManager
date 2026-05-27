@@ -426,6 +426,108 @@ const createStoredDraftSnapshot = (overrides: Record<string, unknown> = {}) => (
   ...overrides,
 });
 
+const createDefaultDbSnapshot = (overrides: Record<string, unknown> = {}) => ({
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  aiMemoryCards: [],
+  aiChatSessions: [],
+  aiChatMessages: [],
+  aiActionProposals: [],
+  aiActionExecutions: [],
+  aiAssistantProfiles: [],
+  aiExternalToolConfigs: [],
+  settings: createSettingsSnapshot(),
+  ...overrides,
+});
+
+const createPersistedChatSession = (overrides: Record<string, unknown> = {}) => ({
+  id: 'persisted-session-1',
+  title: '恢复的 AI 对话',
+  source: 'ai-assistant',
+  topicKey: 'source:ai-assistant',
+  activeDate: '2026-05-24',
+  runtimeSettings: {
+    mode: 'standard',
+    model: 'gpt-4.1-mini',
+  },
+  toolState: {
+    localRecords: true,
+    webSearch: false,
+    knowledgeBase: false,
+    mcp: false,
+  },
+  createdAt: '2026-05-24T08:00:00.000Z',
+  updatedAt: '2026-05-24T09:00:00.000Z',
+  archivedAt: null,
+  ...overrides,
+});
+
+const createPersistedChatMessage = (overrides: Record<string, unknown> = {}) => ({
+  id: 'persisted-message-1',
+  sessionId: 'persisted-session-1',
+  role: 'assistant',
+  createdAt: '2026-05-24T09:00:00.000Z',
+  status: 'complete',
+  text: '已恢复的聊天消息',
+  blocks: [{ kind: 'text', text: '已恢复的聊天消息' }],
+  ...overrides,
+});
+
+const createPersistedActionProposal = (overrides: Record<string, unknown> = {}) => ({
+  id: 'persisted-proposal-1',
+  sessionId: 'persisted-session-1',
+  messageId: 'persisted-message-action',
+  toolName: 'task.updateFields',
+  title: '调整任务日期',
+  summary: '把统计页导出改到明天',
+  arguments: {
+    taskId: 'task-export-1',
+    planDate: '2026-05-25',
+  },
+  preview: {
+    targetLabel: '统计页导出',
+    fieldChanges: [
+      {
+        field: 'planDate',
+        label: '计划日期',
+        before: '2026-05-24',
+        after: '2026-05-25',
+      },
+    ],
+  },
+  riskLevel: 'low',
+  executionMode: 'confirm',
+  confidence: 0.9,
+  targetRefs: [],
+  createdAt: '2026-05-24T09:02:00.000Z',
+  status: 'pending',
+  ...overrides,
+});
+
+const createPersistedActionExecution = (overrides: Record<string, unknown> = {}) => ({
+  id: 'persisted-execution-1',
+  proposalId: 'persisted-proposal-1',
+  executedAt: '2026-05-24T09:03:00.000Z',
+  executor: 'auto',
+  commandName: 'task.updateFields',
+  resultSummary: '已改到明天',
+  undoAvailable: true,
+  ...overrides,
+});
+
 const parseIntoWorkbench = async (
   parsedOverrides: Record<string, unknown>,
   props: Record<string, unknown> = {},
@@ -455,27 +557,298 @@ describe('AIAssistantPage', () => {
     readAllJournalsMock.mockResolvedValue({});
     readAllWeeklyReviewsMock.mockResolvedValue([]);
     readAllMemoryCardsMock.mockResolvedValue([]);
+    let snapshot = createDefaultDbSnapshot();
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
-      dbRead: vi.fn(async () => ({
-        tasks: [],
-        habits: [],
-        habitRecords: [],
-        focusLogs: [],
-        progressRecords: [],
-        countdowns: [],
-        journals: {},
-        dailyStats: [],
-        courses: [],
-        courseExceptions: [],
-        semesters: [],
-        weeklyReviews: [],
-        sleepRecords: [],
-        dietRecords: [],
-        waterRecords: [],
-        aiMemoryCards: [],
-        settings: createSettingsSnapshot(),
-      })),
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = {
+          ...snapshot,
+          [key]: value,
+        };
+        return snapshot;
+      }),
     };
+  });
+
+  it('opens with a chat shell composer, inspector, and Cherry-style tool controls', async () => {
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByRole('textbox', { name: 'AI 输入' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '联网' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '知识库' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'MCP' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '清消息' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清上下文' })).toBeInTheDocument();
+    expect(screen.getByText(/tokens$/)).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '展开详情' }));
+
+    expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '工具' })).toBeInTheDocument();
+  });
+
+  it('sends a chat capture turn and opens candidate details from the summary card', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Chat candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '帮我记录一个任务',
+      }));
+    });
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '候选摘要 1' }));
+
+    expect(screen.getByRole('tab', { name: '候选', selected: true })).toBeInTheDocument();
+  });
+
+  it('keeps visible messages when clearing context and removes them when clearing messages', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '今天记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('今天记录一个任务')).toBeInTheDocument();
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '清上下文' }));
+
+    expect(screen.getByText('今天记录一个任务')).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '清消息' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('今天记录一个任务')).not.toBeInTheDocument();
+    });
+  });
+
+  it('restores persisted chat messages, failed turns, pending proposals, and execution history', async () => {
+    const session = createPersistedChatSession();
+    const snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-user',
+          role: 'user',
+          text: '之前的问题',
+          blocks: [{ kind: 'text', text: '之前的问题' }],
+        }),
+        createPersistedChatMessage({
+          id: 'persisted-message-failed',
+          role: 'assistant',
+          status: 'failed',
+          text: '模型失败',
+          errorMessage: '模型失败',
+          blocks: [{ kind: 'warning', warnings: ['模型失败'] }],
+        }),
+        createPersistedChatMessage({
+          id: 'persisted-message-action',
+          role: 'assistant',
+          text: '我整理出一个动作。',
+          blocks: [
+            { kind: 'text', text: '我整理出一个动作。' },
+            { kind: 'action-proposal', proposalIds: ['persisted-proposal-1'] },
+            { kind: 'execution-status', executionIds: ['persisted-execution-1'] },
+          ],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal()],
+      aiActionExecutions: [createPersistedActionExecution()],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async () => snapshot),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByText('之前的问题')).toBeInTheDocument();
+    expect(screen.getByText('模型失败')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
+    expect(screen.getByText('已改到明天')).toBeInTheDocument();
+  });
+
+  it('persists clear context as a context boundary without hiding visible messages', async () => {
+    const session = createPersistedChatSession();
+    const message = createPersistedChatMessage({
+      id: 'persisted-message-user',
+      role: 'user',
+      text: '保留但不进上下文',
+      blocks: [{ kind: 'text', text: '保留但不进上下文' }],
+    });
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [message],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByText('保留但不进上下文')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '清上下文' }));
+
+    expect(screen.getByText('保留但不进上下文')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiChatMessages',
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'persisted-message-user',
+            contextExcluded: true,
+          }),
+        ]),
+      );
+    });
+    expect(dbUpdateMock).toHaveBeenCalledWith(
+      'aiChatSessions',
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: session.id,
+          contextClearedAt: expect.any(String),
+        }),
+      ]),
+    );
+  });
+
+  it('persists clear messages as hidden chat audit records and removes them from the current view', async () => {
+    const session = createPersistedChatSession();
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-user',
+          role: 'user',
+          text: '这轮要清掉',
+          blocks: [{ kind: 'text', text: '这轮要清掉' }],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal()],
+      aiActionExecutions: [createPersistedActionExecution()],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByText('这轮要清掉')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '清消息' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('这轮要清掉')).not.toBeInTheDocument();
+    });
+    expect(dbUpdateMock).toHaveBeenCalledWith(
+      'aiChatMessages',
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'persisted-message-user',
+          clearedAt: expect.any(String),
+        }),
+      ]),
+    );
+    expect(dbUpdateMock).toHaveBeenCalledWith(
+      'aiActionProposals',
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'persisted-proposal-1',
+          clearedAt: expect.any(String),
+        }),
+      ]),
+    );
+  });
+
+  it('persists model and tool state on the active chat topic', async () => {
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [createPersistedChatSession()],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await screen.findByRole('textbox', { name: 'AI 输入' });
+    await clickWithAct(screen.getByRole('button', { name: '联网' }));
+
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiChatSessions',
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolState: expect.objectContaining({
+              webSearch: true,
+            }),
+          }),
+        ]),
+      );
+    });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('模型'), {
+        target: {
+          value: 'gpt-4.1-mini:deep',
+        },
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiChatSessions',
+        expect.arrayContaining([
+          expect.objectContaining({
+            runtimeSettings: expect.objectContaining({
+              model: 'gpt-4.1-mini:deep',
+            }),
+          }),
+        ]),
+      );
+    });
   });
 
   it('uses a global toast instead of an inline success alert after confirming a task candidate', async () => {
@@ -541,6 +914,39 @@ describe('AIAssistantPage', () => {
       expect(input.value).toBe('saved draft input');
     });
     expect(await screen.findByText('Saved candidate')).toBeInTheDocument();
+  });
+
+  it('restores unsent chat composer and inspector UI state from the local draft', async () => {
+    localStorage.setItem(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        scopes: {
+          'source:ai-assistant': createStoredDraftSnapshot({
+            input: '',
+            clarificationThread: {
+              baseInput: '',
+              followUps: [],
+            },
+            parseResult: null,
+            chatComposerText: '还没发送的对话草稿',
+            chatInspectorOpen: true,
+            chatInspectorSelection: {
+              tab: 'history',
+            },
+          }),
+        },
+      }),
+    );
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await clickWithAct(await screen.findByRole('button', { name: '恢复上次草稿' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('还没发送的对话草稿');
+    });
+    expect(screen.getByRole('tab', { name: '历史', selected: true })).toBeInTheDocument();
   });
 
   it('clears the current parse workspace and still allows restoring the last saved draft', async () => {
@@ -920,11 +1326,12 @@ describe('AIAssistantPage', () => {
   it('renders the two main workbench cards without fixed full-height inline styles', async () => {
     renderPage({ surfaceMode: 'workbench' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
     const parseButton = await findMainParseActionButton();
-    const cards = Array.from(document.querySelectorAll('.ant-card'));
-    const inputCard = input.closest('.ant-card');
-    const candidateCard = cards.find((card) => card !== inputCard);
+    await waitFor(() => {
+      expect(screen.getAllByText('已验证').length).toBeGreaterThan(0);
+    });
+    const inputCard = parseButton.closest('.ant-card');
+    const candidateCard = screen.getByText('候选结果').closest('.ant-card');
     const inputCol = inputCard?.closest('.ant-col');
     const candidateCol = candidateCard?.closest('.ant-col');
 
@@ -1197,6 +1604,29 @@ describe('AIAssistantPage', () => {
     });
   });
 
+  it('keeps a focus candidate visible when confirmation fails', async () => {
+    confirmFocusCandidateMock.mockRejectedValueOnce(new Error('focus write failed'));
+
+    await parseIntoWorkbench({
+      focusCandidates: [
+        {
+          date: '2026-04-18',
+          startTime: '14:00',
+          endTime: '14:30',
+          duration: 30,
+          tag: 'Focus block',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('专注补记候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '补记专注' }));
+
+    expect(await screen.findByText('focus write failed')).toBeInTheDocument();
+    expect(screen.getByText('Focus block')).toBeInTheDocument();
+    expect(screen.getByText('专注补记候选')).toBeInTheDocument();
+  });
+
   it('passes edited sleep quality and tags to sleep confirmation', async () => {
     await parseIntoWorkbench({
       sleepCandidate: {
@@ -1225,6 +1655,100 @@ describe('AIAssistantPage', () => {
         expect.any(Object),
       );
     });
+  });
+
+  it('shows a validation reason for sleep candidates and allows confirmation after editing the time fields', async () => {
+    await parseIntoWorkbench({
+      sleepCandidate: {
+        date: '2026-04-18',
+      },
+    });
+
+    expect(await screen.findByText('睡眠候选')).toBeInTheDocument();
+    expect(screen.getByText('缺少入睡和起床时间')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记录睡眠' })).toBeDisabled();
+
+    await clickWithAct(screen.getByTestId('ai-sleep-toggle-edit'));
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-sleep-bedtime-edit')), { value: '23:30' });
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-sleep-waketime-edit')), { value: '07:00' });
+
+    expect(screen.getByRole('button', { name: '记录睡眠' })).toBeEnabled();
+    await clickWithAct(screen.getByRole('button', { name: '记录睡眠' }));
+
+    await waitFor(() => {
+      expect(confirmSleepCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bedtime: '23:30',
+          wakeTime: '07:00',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('keeps a sleep candidate visible when confirmation fails', async () => {
+    confirmSleepCandidateMock.mockRejectedValueOnce(new Error('sleep write failed'));
+
+    await parseIntoWorkbench({
+      sleepCandidate: {
+        date: '2026-04-18',
+        bedtime: '23:30',
+        wakeTime: '07:30',
+      },
+    });
+
+    expect(await screen.findByText('睡眠候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '记录睡眠' }));
+
+    expect(await screen.findByText('sleep write failed')).toBeInTheDocument();
+    expect(screen.getByText('入睡 23:30')).toBeInTheDocument();
+    expect(screen.getByText('睡眠候选')).toBeInTheDocument();
+  });
+
+  it('keeps a habit record candidate visible when confirmation fails', async () => {
+    confirmHabitRecordCandidateMock.mockRejectedValueOnce(new Error('habit record write failed'));
+
+    await parseIntoWorkbench({
+      habitRecordCandidates: [
+        {
+          habitTargetHint: '睡前复盘',
+          selectedHabitId: 'habit-1',
+          value: 1,
+        },
+      ],
+    });
+
+    expect(await screen.findByText('习惯打卡候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '记录习惯打卡' }));
+
+    expect(await screen.findByText('habit record write failed')).toBeInTheDocument();
+    expect(screen.getByText('线索: 睡前复盘')).toBeInTheDocument();
+    expect(screen.getByText('习惯打卡候选')).toBeInTheDocument();
+  });
+
+  it('keeps a habit candidate visible when confirmation fails', async () => {
+    confirmHabitCandidateMock.mockRejectedValueOnce(new Error('habit write failed'));
+
+    await parseIntoWorkbench({
+      habitCandidates: [
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+        },
+      ],
+    });
+
+    expect(await screen.findByText('新习惯候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建习惯' }));
+
+    expect(await screen.findByText('habit write failed')).toBeInTheDocument();
+    expect(screen.getByText('晚间拉伸')).toBeInTheDocument();
+    expect(screen.getByText('新习惯候选')).toBeInTheDocument();
   });
 
   it('shows daily summary library visibility and passes edited diet metadata fields to confirmation', async () => {
@@ -1268,6 +1792,116 @@ describe('AIAssistantPage', () => {
           tags: ['healthy'],
           feeling: 'perfect',
           cost: 25.5,
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('keeps a diet candidate visible when confirmation fails', async () => {
+    confirmDietCandidateMock.mockRejectedValueOnce(new Error('diet write failed'));
+
+    await parseIntoWorkbench({
+      dietCandidates: [
+        {
+          date: '2026-04-18',
+          time: '12:00',
+          mealType: 'lunch',
+          name: 'Chicken salad',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('饮食候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '记录饮食' }));
+
+    expect(await screen.findByText('diet write failed')).toBeInTheDocument();
+    expect(screen.getByText('Chicken salad')).toBeInTheDocument();
+    expect(screen.getByText('饮食候选')).toBeInTheDocument();
+  });
+
+  it('shows a validation reason for diet candidates and allows confirmation after editing the name', async () => {
+    await parseIntoWorkbench({
+      dietCandidates: [
+        {
+          date: '2026-04-18',
+          time: '12:00',
+          mealType: 'lunch',
+          name: '   ',
+        },
+      ],
+    });
+
+    expect(await screen.findByText('饮食候选')).toBeInTheDocument();
+    expect(screen.getByText('缺少饮食名称')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记录饮食' })).toBeDisabled();
+
+    await clickWithAct(screen.getByTestId('ai-diet-toggle-edit-0'));
+    await changeWithAct(screen.getByTestId('ai-diet-name-0'), { value: 'Chicken salad' });
+
+    expect(screen.getByRole('button', { name: '记录饮食' })).toBeEnabled();
+    await clickWithAct(screen.getByRole('button', { name: '记录饮食' }));
+
+    await waitFor(() => {
+      expect(confirmDietCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Chicken salad',
+        }),
+        expect.any(Object),
+      );
+    });
+  });
+
+  it('keeps a water candidate visible when confirmation fails', async () => {
+    confirmWaterCandidateMock.mockRejectedValueOnce(new Error('water write failed'));
+
+    await parseIntoWorkbench({
+      waterCandidate: {
+        date: '2026-04-18',
+        intakes: [
+          {
+            amount: 300,
+            time: '09:00',
+          },
+        ],
+      },
+    });
+
+    expect(await screen.findByText('饮水候选')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '记录饮水' }));
+
+    expect(await screen.findByText('water write failed')).toBeInTheDocument();
+    expect(screen.getByText('300 ml')).toBeInTheDocument();
+    expect(screen.getByText('饮水候选')).toBeInTheDocument();
+  });
+
+  it('shows a validation reason for water candidates and allows confirmation after adding an intake', async () => {
+    await parseIntoWorkbench({
+      waterCandidate: {
+        date: '2026-04-18',
+        intakes: [],
+      },
+    });
+
+    expect(await screen.findByText('饮水候选')).toBeInTheDocument();
+    expect(screen.getByText('缺少可写入的饮水量')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记录饮水' })).toBeDisabled();
+
+    await clickWithAct(screen.getByTestId('ai-water-toggle-edit'));
+    await clickWithAct(screen.getByTestId('ai-water-add-intake'));
+    await changeWithAct(getNestedInput(screen.getByTestId('ai-water-intake-amount-0')), { value: '300' });
+
+    expect(screen.getByRole('button', { name: '记录饮水' })).toBeEnabled();
+    await clickWithAct(screen.getByRole('button', { name: '记录饮水' }));
+
+    await waitFor(() => {
+      expect(confirmWaterCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          intakes: [
+            expect.objectContaining({
+              amount: 300,
+            }),
+          ],
         }),
         expect.any(Object),
       );

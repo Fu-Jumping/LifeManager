@@ -4,6 +4,7 @@ import {
   AI_ASSISTANT_PARSE_JSON_SCHEMA,
   normalizeAIAssistantCoachResult,
   normalizeAIAssistantParsePayload,
+  normalizeAIAssistantParsePayloadWithReport,
 } from './schemas';
 
 describe('normalizeAIAssistantParsePayload', () => {
@@ -382,6 +383,51 @@ describe('normalizeAIAssistantParsePayload', () => {
       ],
       unclassifiedText: 'remaining text',
     });
+  });
+
+  it('reports dropped invalid diet and sleep nap candidates while keeping valid siblings', () => {
+    const report = normalizeAIAssistantParsePayloadWithReport({
+      clarifications: [],
+      clarificationQuestions: [],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: {
+        date: '2026-05-23',
+        bedtime: '23:40',
+        wakeTime: '7:10',
+        naps: [
+          { startTime: '13:00', endTime: '13:25' },
+          { startTime: '14:00' },
+        ],
+      },
+      focusCandidates: [],
+      dietCandidates: [
+        { name: '鸡胸肉沙拉', mealType: '午餐' },
+        { mealType: '晚餐' },
+      ],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    });
+
+    expect(report.payload.dietCandidates).toEqual([
+      expect.objectContaining({ name: '鸡胸肉沙拉', mealType: 'lunch' }),
+    ]);
+    expect(report.payload.sleepCandidate?.naps).toHaveLength(1);
+    expect(report.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        path: 'dietCandidates[1]',
+        code: 'missing-required-field',
+      }),
+      expect.objectContaining({
+        path: 'sleepCandidate.naps[1]',
+        code: 'dropped-invalid-candidate',
+      }),
+    ]));
   });
 
   it('returns the empty payload for non-object values', () => {

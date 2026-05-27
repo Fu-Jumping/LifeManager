@@ -235,8 +235,8 @@ export const useJournalLibrary = () => {
         return false;
       }
 
-      if (!result.success || typeof result.content !== 'string') {
-        message.error(result.error || '读取日记失败');
+      if (!result || !result.success || typeof result.content !== 'string') {
+        message.error(result?.error || '读取日记失败');
         return false;
       }
 

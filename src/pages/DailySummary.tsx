@@ -1001,6 +1001,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     onOpenAIAssistant(buildAIAssistantLaunchRequest('daily-summary', {
       activeDate: currentDate,
+      suggestedInput: `请结合 ${currentDate} 的每日总结上下文，帮我记录、回看或调整今天和明天的安排：\n\n`,
       contextSummary: dailySummaryAIContextSummary,
       sourceState: {
         activeDate: currentDate,
@@ -2143,7 +2144,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (
         <div
           data-export-capture-host="true"
-          style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 800 }}
+          style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1600 }}
         >
           <div ref={exportRef} style={{ width: '100%' }}>
               <DailySummaryExportComponent

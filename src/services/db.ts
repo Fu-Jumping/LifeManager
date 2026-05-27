@@ -68,9 +68,42 @@ const isDeepEqual = (left: unknown, right: unknown): boolean => {
   return false;
 };
 
+const getVisualFixtureDb = async (): Promise<DBData | null> => {
+  if (!import.meta.env.DEV || typeof window === 'undefined') {
+    return null;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const visualPage = params.get('lmVisualPage');
+  const visualPreview = params.get('lmVisualPreview');
+
+  if (visualPage !== 'calendar' && visualPage !== 'journals' && visualPreview !== 'daily-summary-export') {
+    return null;
+  }
+
+  const fixtures = await import('../test/figmaGreenhouseFixtures');
+  const data = fixtures.buildFigmaGreenhouseCalendarDb();
+
+  if (visualPage === 'journals') {
+    data.journals = {
+      '2026-05-10': {
+        date: '2026-05-10',
+        lifeLog: '今天完成了阶段性复盘，并整理了下一步计划。',
+        showInLibrary: true,
+        updatedAt: '2026-05-10T08:00:00.000Z',
+      },
+    };
+  }
+
+  return data;
+};
+
 export const getDB = async (): Promise<DBData> => {
   let data: DBData;
-  if (window.electronAPI) {
+  const visualFixtureDb = await getVisualFixtureDb();
+  if (visualFixtureDb) {
+    data = visualFixtureDb;
+  } else if (window.electronAPI) {
     data = await window.electronAPI.dbRead();
   } else {
     // Fallback for development in browser (mock data)
@@ -93,6 +126,12 @@ export const getDB = async (): Promise<DBData> => {
       dietRecords: [],
       dietFavorites: [],
       waterRecords: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiAssistantProfiles: [],
+      aiExternalToolConfigs: [],
     };
   }
   const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate);
@@ -126,6 +165,24 @@ export const getDB = async (): Promise<DBData> => {
   }
   if (!data.dietFavorites) {
     data.dietFavorites = [];
+  }
+  if (!data.aiChatSessions) {
+    data.aiChatSessions = [];
+  }
+  if (!data.aiChatMessages) {
+    data.aiChatMessages = [];
+  }
+  if (!data.aiActionProposals) {
+    data.aiActionProposals = [];
+  }
+  if (!data.aiActionExecutions) {
+    data.aiActionExecutions = [];
+  }
+  if (!data.aiAssistantProfiles) {
+    data.aiAssistantProfiles = [];
+  }
+  if (!data.aiExternalToolConfigs) {
+    data.aiExternalToolConfigs = [];
   }
   data.tasks = ensureArray(data.tasks);
   data.habits = ensureArray(data.habits);
@@ -246,6 +303,12 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
     dietRecords: [],
     dietFavorites: [],
     waterRecords: [],
+    aiChatSessions: [],
+    aiChatMessages: [],
+    aiActionProposals: [],
+    aiActionExecutions: [],
+    aiAssistantProfiles: [],
+    aiExternalToolConfigs: [],
     settings: DEFAULT_SETTINGS,
   };
 };
@@ -300,6 +363,12 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     dietRecords: [],
     dietFavorites: [],
     waterRecords: [],
+    aiChatSessions: [],
+    aiChatMessages: [],
+    aiActionProposals: [],
+    aiActionExecutions: [],
+    aiAssistantProfiles: [],
+    aiExternalToolConfigs: [],
     ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
   };
 

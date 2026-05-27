@@ -1,0 +1,280 @@
+import { describe, expect, it } from 'vitest';
+import {
+  figmaGreenhouseDerivedAssets,
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssetNames,
+  figmaGreenhouseExcludedAssetNames,
+} from './figmaAssetManifest';
+
+type AssetModule = keyof typeof figmaGreenhouseAssetNames;
+
+const expectedCounts: Record<AssetModule, number> = {
+  calendar: 42,
+  notes: 40,
+  dailySummaryExport: 24,
+  focus: 27,
+};
+
+const expectedReferenceCounts: Record<AssetModule, number> = {
+  calendar: 42,
+  notes: 40,
+  dailySummaryExport: 24,
+  focus: 45,
+};
+
+const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
+  calendar: [
+    'mpj7maup-3skqkfk.svg',
+    'mpj7maup-42jaebn.svg',
+    'mpj7maup-77dm3wn.svg',
+    'mpj7maup-7gb41hr.svg',
+    'mpj7maup-804fh7h.svg',
+    'mpj7maup-8wz7lqy.svg',
+    'mpj7maup-a6aj9s2.svg',
+    'mpj7maup-avqznpu.svg',
+    'mpj7maup-bds4tgv.svg',
+    'mpj7maup-f1qhsfh.svg',
+    'mpj7maup-h0vp48c.svg',
+    'mpj7maup-hfcp76r.svg',
+    'mpj7maup-inswlj4.png',
+    'mpj7maup-j897d88.svg',
+    'mpj7maup-jofkgf0.png',
+    'mpj7maup-kj0d0gg.svg',
+    'mpj7maup-lxfv6z1.svg',
+    'mpj7maup-ocz4o5u.svg',
+    'mpj7maup-qo3wgh1.svg',
+    'mpj7maup-qpecooi.svg',
+    'mpj7maup-tt6we03.svg',
+    'mpj7maup-vo1x9mj.svg',
+    'mpj7maup-vt8kqvp.svg',
+    'mpj7mauq-18pzkf4.svg',
+    'mpj7mauq-blifqc6.svg',
+    'mpj7mauq-h02fep9.svg',
+    'mpj7mauq-o6fjf9y.svg',
+    'mpj7mauq-owngll4.svg',
+    'mpj7mauq-p80q01u.svg',
+    'mpj7mauq-udlmcar.svg',
+    'mpj7mav3-18529xn.png',
+    'mpj7mav3-4776nna.png',
+    'mpj7mav3-83fvojr.png',
+    'mpj7mav3-8vs862l.png',
+    'mpj7mav3-9598jie.png',
+    'mpj7mav3-ehvtidc.png',
+    'mpj7mav3-oe2792c.png',
+    'mpj7mav3-ppwkhoo.png',
+    'mpj7mav3-qk04rg6.png',
+    'mpj7mav3-skahejg.png',
+    'mpj7mav3-u8kj4o6.png',
+    'mpj7mav3-z76b2cl.png',
+  ],
+  notes: [
+    'mpjtg4ly-0aqb0wq.svg',
+    'mpjtg4ly-0kmq1kd.svg',
+    'mpjtg4ly-468nitv.svg',
+    'mpjtg4ly-5i18t21.svg',
+    'mpjtg4ly-5l9ee8m.svg',
+    'mpjtg4ly-6v9hkgl.svg',
+    'mpjtg4ly-7d164ck.svg',
+    'mpjtg4ly-80fublo.svg',
+    'mpjtg4ly-9feozly.svg',
+    'mpjtg4ly-a5n9nz4.svg',
+    'mpjtg4ly-b8vo327.svg',
+    'mpjtg4ly-bk3ov1m.svg',
+    'mpjtg4ly-cdukofn.svg',
+    'mpjtg4ly-f7wlo43.svg',
+    'mpjtg4ly-jjand99.png',
+    'mpjtg4ly-l2kbsuf.svg',
+    'mpjtg4ly-moep7oy.png',
+    'mpjtg4ly-nsxy0i3.svg',
+    'mpjtg4ly-pvr93ji.svg',
+    'mpjtg4ly-r86uq95.svg',
+    'mpjtg4ly-sfxpj7a.svg',
+    'mpjtg4ly-stixvv6.svg',
+    'mpjtg4ly-titg370.svg',
+    'mpjtg4ly-u23i3k6.svg',
+    'mpjtg4ly-x1qefwd.svg',
+    'mpjtg4ly-yd3iu1h.svg',
+    'mpjtg4ly-ywpv5mn.svg',
+    'mpjtg4m6-4ugm21a.png',
+    'mpjtg4m6-67i6maa.png',
+    'mpjtg4m6-7se8k3i.png',
+    'mpjtg4m6-957boqj.png',
+    'mpjtg4m6-k02gqhv.png',
+    'mpjtg4m6-kdvnjcm.png',
+    'mpjtg4m6-n5zabe2.png',
+    'mpjtg4m6-nl901fm.png',
+    'mpjtg4m6-np9wdwe.png',
+    'mpjtg4m6-riccuck.png',
+    'mpjtg4m6-szdcp2g.png',
+    'mpjtg4m6-t5fb76f.png',
+    'mpjtg4m6-we1xh68.png',
+  ],
+  dailySummaryExport: [
+    'ExportedImageBackground.png',
+    'mpjtpwxv-2o8hwpg.svg',
+    'mpjtpwxv-54wxp9r.svg',
+    'mpjtpwxv-71eb511.svg',
+    'mpjtpwxv-7ssni72.svg',
+    'mpjtpwxv-7xi3vs3.svg',
+    'mpjtpwxv-cz5v00j.svg',
+    'mpjtpwxv-dy6wyx1.svg',
+    'mpjtpwxv-fpouza7.svg',
+    'mpjtpwxv-k49jaru.svg',
+    'mpjtpwxv-l35etev.svg',
+    'mpjtpwxv-rpe23xx.svg',
+    'mpjtpwxv-rxym1sx.svg',
+    'mpjtpwxv-seqz5gs.svg',
+    'mpjtpwxv-tpavq7h.svg',
+    'mpjtpwxv-y0abchs.png',
+    'mpjtpwy3-8snie78.png',
+    'mpjtpwy3-8wrbwfh.png',
+    'mpjtpwy3-dfep8ba.png',
+    'mpjtpwy3-hr2dql0.png',
+    'mpjtpwy3-jyafsjv.png',
+    'mpjtpwy3-l2obz9k.png',
+    'mpjtpwy3-ssqjzg9.png',
+    'mpjtpwy3-zy41aen.png',
+  ],
+  focus: [
+    'mpnkv0zk-2av1z2e.svg',
+    'mpnkv0zk-4ipm082.svg',
+    'mpnkv0zk-5xcp5uz.svg',
+    'mpnkv0zk-7vmgwau.svg',
+    'mpnkv0zk-9z0nqz1.svg',
+    'mpnkv0zk-a95876p.svg',
+    'mpnkv0zk-atb82ur.svg',
+    'mpnkv0zk-em0v33f.svg',
+    'mpnkv0zk-hmca576.svg',
+    'mpnkv0zk-htv96nm.svg',
+    'mpnkv0zk-l5md8f3.svg',
+    'mpnkv0zk-oazlrza.svg',
+    'mpnkv0zk-tf57o9l.svg',
+    'mpnkv0zk-u43er0g.svg',
+    'mpnkv0zk-zpqpc0s.svg',
+    'mpnkv0zl-1r01z4k.svg',
+    'mpnkv0zl-6056cba.svg',
+    'mpnkv0zl-66ysgqh.svg',
+    'mpnkv0zl-6fh60of.png',
+    'mpnkv0zl-eqf47w0.svg',
+    'mpnkv0zl-pxio261.svg',
+    'mpnkv0zl-shkuls9.svg',
+    'mpnkv0zl-smkjubv.svg',
+    'mpnkv0zl-u0yda4t.svg',
+    'mpnkv0zl-uhvsdum.png',
+    'mpnkv0zl-ydjla22.png',
+    'mpnkv0zl-z71efwx.svg',
+    'mpnkv0zt-gvfap97.png',
+    'mpnkv0zu-8tq7kas.png',
+    'mpnkv0zu-btfsqga.png',
+    'mpnkv0zu-c4ua86m.png',
+    'mpnkv0zu-d1w8whw.png',
+    'mpnkv0zu-ey0ex9e.png',
+    'mpnkv0zu-fu4329x.png',
+    'mpnkv0zu-giaj6in.png',
+    'mpnkv0zu-jjjualy.png',
+    'mpnkv0zu-jyc86sx.png',
+    'mpnkv0zu-nark7vl.png',
+    'mpnkv0zu-qggw76n.png',
+    'mpnkv0zu-v4qpckq.png',
+    'mpnkv0zu-v5xi83e.png',
+    'mpnkv0zu-vhh5w3e.png',
+    'mpnkv0zu-wp2o2qb.png',
+    'mpnkv0zu-z56w2up.png',
+    'mpnkv0zu-zl78zq4.png',
+  ],
+};
+
+const runtimeAssetGlobs = {
+  calendar: import.meta.glob('./calendar/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+  notes: import.meta.glob('./notes/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+  dailySummaryExport: import.meta.glob('./daily-summary-export/*.{png,svg}', {
+    eager: true,
+    query: '?url',
+    import: 'default',
+  }),
+  focus: import.meta.glob('./focus/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+} satisfies Record<AssetModule, Record<string, unknown>>;
+
+const flattenGroupAssetNames = (value: unknown): string[] => {
+  if (typeof value === 'string') {
+    return [value];
+  }
+
+  if (Array.isArray(value)) {
+    return value.flatMap(flattenGroupAssetNames);
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.values(value).flatMap(flattenGroupAssetNames);
+  }
+
+  return [];
+};
+
+describe('figma greenhouse asset manifest', () => {
+  it.each(Object.keys(figmaReferencedAssetNames) as AssetModule[])(
+    'keeps %s runtime assets in 1:1 parity with Figma references',
+    (moduleName) => {
+      const figmaAssets = [...figmaReferencedAssetNames[moduleName]].sort();
+      const manifestAssets = [...figmaGreenhouseAssetNames[moduleName]].sort();
+      const semanticAssets = flattenGroupAssetNames(figmaGreenhouseAssetGroups[moduleName]);
+      const runtimeAssets = Object.keys(runtimeAssetGlobs[moduleName]).map((assetPath) => assetPath.split('/').pop());
+
+      const excludedAssets = [...(figmaGreenhouseExcludedAssetNames[moduleName] ?? [])].sort();
+      const trackedAssets = [...manifestAssets, ...excludedAssets].sort();
+
+      expect(figmaAssets).toHaveLength(expectedReferenceCounts[moduleName]);
+      expect(manifestAssets).toHaveLength(expectedCounts[moduleName]);
+      expect(trackedAssets).toEqual(figmaAssets);
+
+      manifestAssets.forEach((assetName) => {
+        expect(runtimeAssets).toContain(assetName);
+        expect(semanticAssets).toContain(assetName);
+      });
+
+      excludedAssets.forEach((assetName) => {
+        expect(runtimeAssets).not.toContain(assetName);
+      });
+    },
+  );
+
+  it('excludes Focus shell and removed tip assets from runtime migration', () => {
+    expect(figmaGreenhouseExcludedAssetNames.focus).toEqual([
+      'mpnkv0zk-2av1z2e.svg',
+      'mpnkv0zk-4ipm082.svg',
+      'mpnkv0zk-5xcp5uz.svg',
+      'mpnkv0zk-7vmgwau.svg',
+      'mpnkv0zk-9z0nqz1.svg',
+      'mpnkv0zk-a95876p.svg',
+      'mpnkv0zk-atb82ur.svg',
+      'mpnkv0zk-em0v33f.svg',
+      'mpnkv0zk-hmca576.svg',
+      'mpnkv0zk-htv96nm.svg',
+      'mpnkv0zk-l5md8f3.svg',
+      'mpnkv0zk-oazlrza.svg',
+      'mpnkv0zk-tf57o9l.svg',
+      'mpnkv0zk-u43er0g.svg',
+      'mpnkv0zk-zpqpc0s.svg',
+      'mpnkv0zu-btfsqga.png',
+      'mpnkv0zu-c4ua86m.png',
+      'mpnkv0zu-wp2o2qb.png',
+    ]);
+  });
+
+  it('does not leave placeholder markers in the manifest', () => {
+    const manifestSource = JSON.stringify(figmaGreenhouseAssetNames) + JSON.stringify(figmaGreenhouseAssetGroups);
+
+    expect(manifestSource).not.toMatch(/\.\.\.|TODO|TBD|placeholder|later/i);
+  });
+
+  it('exposes cropped calendar plaque assets separately from the original Figma asset list', () => {
+    expect(figmaGreenhouseAssetNames.calendar).not.toContain('derived/desk-calendar-normal.png');
+    expect(figmaGreenhouseAssetNames.calendar).not.toContain('derived/desk-calendar-today.png');
+    expect(figmaGreenhouseDerivedAssets.calendar.datePlaqueNormal).toContain(
+      'derived/desk-calendar-normal.png',
+    );
+    expect(figmaGreenhouseDerivedAssets.calendar.datePlaqueToday).toContain(
+      'derived/desk-calendar-today.png',
+    );
+  });
+});

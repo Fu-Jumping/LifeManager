@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-05-09
+最后更新时间：2026-05-27
 
 ## 1. 我想改导航或页面入口
 
@@ -71,6 +71,7 @@
 - `src/pages/Calendar/components/WeekView/index.tsx`
 - `src/pages/Calendar/components/WeekView/AllDayRow.tsx`
 - `src/pages/Calendar/components/WeekView/TimeGrid.tsx`
+- `src/styles/greenhouse.css`（周历温室工作台视觉与石墙贴边）
 
 搜索：
 
@@ -98,16 +99,28 @@
 看：
 
 - `src/pages/FocusTimer.tsx`
+- `src/pages/focus-timer/focusTimerGarden.css`
 - `src/pages/focus-timer/FocusTimerBackgroundPanel.tsx`
 - `src/pages/focus-timer/FocusTimerAudioPanel.tsx`
 - `src/pages/focus-timer/FocusTimerDisplayPanel.tsx`
+- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- `src/assets/figma-greenhouse/focus/*`
 
 搜索：
 
+- `focus-garden-scene`
+- `focus-growth-panel`
+- `figmaGreenhouseAssetGroups.focus`
 - `FOCUS_FOREGROUND_COLOR`
 - `focusOverlayIconButtonStyle`
 - `FOCUS_SIDEBAR_CARD_SURFACE`
 - `useTransientScrollbar`
+
+注意：
+
+- `.figma/37_210` 对应的专注时钟是 full-bleed 温室执行台；普通页应走 App scenic content，不能回到普通内容页 padding/margin。
+- 底部小贴士横条已确认移除；植物区只能作为 `成长预览`，成就从真实 `focusLogs` 派生。
+- 用户背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景。
 
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈
 
@@ -148,6 +161,7 @@
 - `src/pages/Notes/index.tsx`
 - `src/pages/JournalLibrary/index.tsx`
 - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- `src/pages/Notes/notes.css`（`.notes-greenhouse` 温室双栏工作台覆盖）
 - `src/services/notes.ts`
 - `src/services/journalLibrary.ts`
 - `electron/notes.ts`
@@ -169,6 +183,8 @@
 - `src/shared/ai/taskDateResolution.ts`
 - `src/shared/ai/prompts.ts`
 - `docs/ai/MODULES/ai-assistant.md`
+- `docs/plans/2026-05-23-ai-parse-entry-hardening-design.md`
+- `docs/plans/2026-05-23-ai-parse-entry-hardening-implementation-plan.md`
 
 搜索：
 
@@ -178,6 +194,10 @@
 - `applyAIAssistantCandidateDateResolution`
 - `AI_ASSISTANT_PARSE_JSON_SCHEMA`
 - `invalid-schema`
+- `normalizeAIAssistantParsePayload`
+- `normalizeAIAssistantParsePayloadWithReport`
+- `CandidateCards`
+- `confirmSleepCandidate`
 
 ## 12. 我想改 AI 候选卡、自动动作或目标匹配
 
@@ -196,7 +216,117 @@
 - `memoryDrafts`
 - `undoAIAssistantAutoAction`
 
-## 13. 我想改 DB / IPC / 预加载
+## 13. 我想改 AI 对话助手、动作卡或智能自动执行策略
+
+看：
+
+- `src/pages/AIAssistant/index.tsx`
+- `src/types/ai.ts`
+- `src/services/aiAssistantContextPack.ts`
+- `src/services/aiAssistantAutoActions.ts`
+- `src/services/aiClient.ts`
+- `src/commands/aiAssistant.ts`
+- `docs/plans/2026-05-23-ai-chat-assistant-automation-design.md`
+- `docs/plans/2026-05-23-ai-chat-assistant-automation-implementation-plan.md`
+
+如果任务涉及 AI 对话助手 UI 原型、右侧详情栏、卡片呈现或设计师重构交接，优先在上述两份计划文档内搜索：
+
+- `UI 防重构`
+- `功能原型布局`
+- `AIChatBlock 显示规范`
+- `温室书房`
+- `设计/生图主提示词`
+
+如果任务是让 AI 从头到尾自动开发整条对话助手主线，优先在 implementation plan 内搜索：
+
+- `End-to-End Auto-Development Control`
+- `Package Map`
+- `Package Gates`
+- `Stop Conditions`
+- `Definition of Done`
+- `Task 0: Add shared AI chat scenario fixtures`
+- `Final Manual QA Script`
+- `Auto-Developer Completion Checklist`
+
+当前已落地入口优先看：
+
+- `src/shared/ai/chatScenarioFixtures.ts`
+- `src/shared/ai/modelRuntimeSettings.ts`
+- `src/shared/ai/actionRegistry.ts`
+- `src/shared/ai/entryContextSummary.ts`
+- `src/shared/ai/entrySourceUi.ts`
+- `src/components/AIAssistant/useAIChatController.ts`
+- `src/components/AIAssistant/ChatShell.tsx`
+- `src/components/AIAssistant/InspectorPanel.tsx`
+- `src/components/AIAssistant/ComposerBar.tsx`
+- `src/components/AIAssistant/ModelCapabilityBar.tsx`
+- `src/components/AIAssistant/ChatMessageList.tsx`
+- `src/components/AIAssistant/ActionProposalCards.tsx`
+- `src/services/aiChatOrchestrator.ts`
+- `src/services/aiActionProposalBuilder.ts`
+- `src/services/aiActionRiskPolicy.ts`
+- `src/services/aiActionExecutor.ts`
+- `src/services/aiClarificationFlow.ts`
+- `src/services/aiToolCapabilityState.ts`
+- `src/services/aiWebSearch.ts`
+- `src/services/aiKnowledgeBaseTool.ts`
+- `src/services/aiMcpToolConfig.ts`
+- `src/repositories/aiChatRepository.ts`
+- `src/commands/aiChat.ts`
+- `src/services/aiActionSafety.test.ts`
+
+设计文档中的下列名称是长期 renderer/API 方向，当前第一版可由现有 `ChatMessageList / ActionProposalCards / InspectorPanel / CandidateCards` 临时承载，不要误判为必须已有同名文件：
+
+- `ChatStream`
+- `InlineSummaryCard`
+- `CandidateSummaryGroup`
+- `ActionDiffCard`
+- `EvidenceSummaryCard`
+- `ClarificationCard`
+
+页面来源入口当前落在：
+
+- `src/pages/DailySummary.tsx`
+- `src/pages/TaskManager.tsx`
+- `src/pages/Calendar/index.tsx`
+- `src/pages/HealthRecord/index.tsx`
+- `src/App.tsx`
+
+安全回归优先看：
+
+- `src/services/aiActionSafety.test.ts`
+- `src/services/aiActionRiskPolicy.test.ts`
+- `src/services/aiActionExecutor.test.ts`
+
+搜索：
+
+- `AIChatSession`
+- `AIChatMessage`
+- `AIChatBlock`
+- `AIActionProposal`
+- `AIActionExecution`
+- `AIModelRuntimeSettings`
+- `AIAssistantProfile`
+- `AIExternalToolConfig`
+- `decideAIActionExecutionMode`
+- `executeAIActionProposal`
+- `runAIChatTurn`
+- `runAIWebSearch`
+- `AIClarificationState`
+- `chatScenarioFixtures`
+- `AIActionPreview`
+- `useAIChatController`
+- `ChatShell`
+- `ChatStream`
+- `InspectorPanel`
+- `ComposerBar`
+- `InlineSummaryCard`
+- `CandidateSummaryGroup`
+- `ActionDiffCard`
+- `EvidenceSummaryCard`
+- `ClarificationCard`
+
+## 14. 我想改 DB / IPC / 预加载
 
 看：
 
@@ -212,7 +342,7 @@
 - `DB_UPDATED_EVENT`
 - `ai:parse-input`
 
-## 14. 我想改同步客户端 / 登录态 / 设备诊断
+## 15. 我想改同步客户端 / 登录态 / 设备诊断
 
 看：
 
@@ -231,7 +361,7 @@
 - `pullCursor`
 - `deviceRegisteredAt`
 
-## 15. 我想改服务端认证 / 设备 / push / pull
+## 16. 我想改服务端认证 / 设备 / push / pull
 
 看：
 
@@ -247,7 +377,7 @@
 - `sync_records`
 - `nextCursor`
 
-## 16. 我想改打包、懒加载或最终验证规则
+## 17. 我想改打包、懒加载或最终验证规则
 
 看：
 

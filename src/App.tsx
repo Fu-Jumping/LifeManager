@@ -51,6 +51,10 @@ import {
   buildAIAssistantLaunchRequest,
   getAIAssistantEntrySourceUi,
 } from './shared/ai/entrySourceUi';
+import {
+  buildCalendarAIContextSummary,
+  buildHealthRecordAIContextSummary,
+} from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 
@@ -63,7 +67,6 @@ const CountdownTimer = React.lazy(() => import('./pages/CountdownTimer'));
 const CalendarPage = React.lazy(() => import('./pages/Calendar'));
 const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
 const NotesPage = React.lazy(() => import('./pages/Notes'));
-const JournalLibraryPage = React.lazy(() => import('./pages/JournalLibrary'));
 const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
@@ -227,12 +230,96 @@ const sidebarItems: MenuItem[] = initialItems
 const pageLoadingFallback = <PageLoadingState size={48} />;
 
 const AI_DRAWER_WIDTH = 560;
+const FIGMA_GREENHOUSE_VISUAL_DATE = '2026-05-10';
 const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
   activeView: 'table',
   activeDate: '',
 };
+const SCENIC_PAGE_KEYS = new Set(['1', '3', '7', '9', '10']);
 
 const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
+
+const readVisualPreviewPage = (): string | null => {
+  if (!import.meta.env.DEV || typeof window === 'undefined') {
+    return null;
+  }
+
+  return new URLSearchParams(window.location.search).get('lmVisualPage');
+};
+
+const readVisualPreviewKind = (): string | null => {
+  if (!import.meta.env.DEV || typeof window === 'undefined') {
+    return null;
+  }
+
+  return new URLSearchParams(window.location.search).get('lmVisualPreview');
+};
+
+const DailySummaryExportVisualPreview: React.FC = () => {
+  const [previewNode, setPreviewNode] = useState<React.ReactNode>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadPreview = async () => {
+      const [{ default: DailySummaryExport }, fixtures] = await Promise.all([
+        import('./components/DailySummaryExport'),
+        import('./test/figmaGreenhouseFixtures'),
+      ]);
+      const params = new URLSearchParams(window.location.search);
+      const props = fixtures.buildFigmaGreenhouseExportProps(params.get('long') === '1');
+
+      if (!cancelled) {
+        setPreviewNode(<DailySummaryExport {...props} />);
+      }
+    };
+
+    void loadPreview();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div
+      data-testid="daily-summary-export-preview"
+      style={{ minHeight: '100vh', background: '#fff', padding: 0, overflow: 'visible' }}
+    >
+      {previewNode || <PageLoadingState size={48} />}
+    </div>
+  );
+};
+
+const resolveInitialPageKey = (visualPage: string | null): string => {
+  if (visualPage === 'calendar') {
+    return '7';
+  }
+
+  if (visualPage === 'focus') {
+    return '3';
+  }
+
+  if (visualPage === 'notes' || visualPage === 'journals') {
+    return '9';
+  }
+
+  return '1';
+};
+
+const resolveInitialNotesEntryMode = (
+  visualPage: string | null,
+): 'notes' | 'journals' | undefined => {
+  if (visualPage === 'notes') {
+    return 'notes';
+  }
+
+  if (visualPage === 'journals') {
+    return 'journals';
+  }
+
+  return undefined;
+};
 
 const resolveHealthRecordActiveSection = (
   restoreState: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null,
@@ -243,26 +330,37 @@ const resolveHealthRecordActiveSection = (
 );
 
 const AppInner: React.FC = () => {
+  const visualPage = readVisualPreviewPage();
+  const visualPreview = readVisualPreviewKind();
   // Splash Screen State
   const [showSplash, setShowSplash] = useState(() => {
+      if (visualPage || visualPreview) {
+        return false;
+      }
       // Show only once per session
       return !sessionStorage.getItem('splashShown');
   });
 
-  const [currentKey, setCurrentKey] = useState('1');
+  const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
-  const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(null);
+  const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(() => (
+    visualPage === 'calendar'
+      ? { viewedDate: FIGMA_GREENHOUSE_VISUAL_DATE }
+      : null
+  ));
   const [healthRecordRestoreState, setHealthRecordRestoreState] = useState<
     AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null
   >(null);
   const [healthRecordAIContextState, setHealthRecordAIContextState] = useState<
     AIAssistantHealthRecordSourceState | null
   >(null);
-  const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(undefined);
+  const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(() => (
+    resolveInitialNotesEntryMode(visualPage)
+  ));
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
     const savedOrder = localStorage.getItem('sidebarOrder');
     if (savedOrder) {
@@ -637,11 +735,23 @@ const AppInner: React.FC = () => {
     }
 
     if (currentKey === '7') {
+      const viewedDate = calendarRestoreState?.viewedDate ?? activeDate;
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('calendar', {
-        activeDate,
-        contextSummary: '已自动注入当前周历页面上下文。',
+        initialIntent: 'coach',
+        activeDate: viewedDate,
+        contextSummary: buildCalendarAIContextSummary({
+          weekStart: viewedDate,
+          weekEnd: viewedDate,
+          semesterName: null,
+          currentWeekNumber: null,
+          weeklyCourseCount: 0,
+          weeklyTaskCount: 0,
+          studyTaskCount: 0,
+          upcomingAcademicDeadlines: [],
+          hasWeeklyReview: false,
+        }),
         sourceState: {
-          viewedDate: calendarRestoreState?.viewedDate ?? activeDate,
+          viewedDate,
         },
       }));
     }
@@ -657,7 +767,13 @@ const AppInner: React.FC = () => {
 
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('health-record', {
         activeDate: selectedDate,
-        contextSummary: '已自动注入当前健康记录页面上下文。',
+        suggestedInput: activeSection === 'sleep'
+          ? `请结合 ${selectedDate} 的睡眠记录上下文，帮我补记、回看或分析睡眠和恢复感：\n\n`
+          : `请结合 ${selectedDate} 的饮食/饮水记录上下文，帮我补记、回看或分析健康线索：\n\n`,
+        contextSummary: buildHealthRecordAIContextSummary({
+          selectedDate,
+          activeSection,
+        }),
         sourceState: {
           selectedDate,
           activeSection,
@@ -751,10 +867,6 @@ const AppInner: React.FC = () => {
       );
     }
     if (currentKey === '9') {
-      if (notesEntryMode === 'journals') {
-        return <JournalLibraryPage onNavigate={handleNavigate} />;
-      }
-
       return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;
     }
     const component = menuItems.find(i => i.key === currentKey)?.component;
@@ -764,7 +876,7 @@ const AppInner: React.FC = () => {
   const currentItem = menuItems.find(i => i.key === currentKey);
   const currentTitle = currentItem?.label || 'LifeManager';
   const showFocus = currentKey === '3' || isFocusFullscreen;
-  const isDailySummaryPage = currentKey === '1' && !showFocus;
+  const isScenicPage = !isFocusFullscreen && SCENIC_PAGE_KEYS.has(currentKey);
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
   const sidebarMenuFallback = (
@@ -797,6 +909,10 @@ const AppInner: React.FC = () => {
       sessionStorage.setItem('splashShown', 'true');
   };
 
+  if (visualPreview === 'daily-summary-export') {
+    return <DailySummaryExportVisualPreview />;
+  }
+
   return (
       <>
         {showSplash ? (
@@ -809,30 +925,28 @@ const AppInner: React.FC = () => {
             <UpdateNotification />
           </Suspense>
         ) : null}
-        <Layout style={{ height: '100vh', background: 'var(--color-bg-layout)', overflow: 'hidden' }}>
+        <Layout className="lm-app-shell" style={{ height: '100vh', overflow: 'hidden' }}>
           <Sider
+            className={`lm-app-sidebar${isScenicPage ? ' lm-app-sidebar--figma-greenhouse' : ''}`}
             collapsible
             collapsed={collapsed}
             onCollapse={handleCollapse}
             width={260}
             collapsedWidth={80}
             style={{
-              boxShadow: '4px 0 15px rgba(0,0,0,0.05)',
               zIndex: 10,
               overflow: 'hidden',
               display: isFocusFullscreen ? 'none' : 'block',
-              background: 'var(--color-bg-sider)'
             }}
             theme="dark"
           >
             <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             {/* Logo Area - Draggable */}
-            <div style={{
+            <div className="lm-sidebar-logo" style={{
               height: 48, // Match header height
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              borderBottom: '1px solid rgba(255,255,255,0.1)',
               marginBottom: 16,
               flexShrink: 0,
               WebkitAppRegion: 'drag', // Allow dragging from sidebar top
@@ -861,7 +975,7 @@ const AppInner: React.FC = () => {
             </div>
             
             {/* Menu Area - Flex Grow to take available space */}
-            <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+            <div className="lm-sidebar-menu-scroll" style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
               {sidebarMenuInteractive ? (
                 <Suspense fallback={sidebarMenuFallback}>
                   <SidebarMenuDnd
@@ -901,8 +1015,7 @@ const AppInner: React.FC = () => {
                         />
                     </div>
                 ) : (
-                    <div style={{
-                        background: 'rgba(255,255,255,0.05)',
+                    <div className="lm-sidebar-user-entry" style={{
                         padding: 12,
                         borderRadius: 12,
                         display: 'flex',
@@ -947,12 +1060,11 @@ const AppInner: React.FC = () => {
           </div>
         </Sider>
         
-        <Layout style={{ background: 'var(--color-bg-layout)', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <Layout className="lm-app-main" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           {/* Unified Emerald Glass Header */}
           {!isFocusFullscreen && (
-            <Header style={{ 
+            <Header className={`lm-app-header${isScenicPage ? ' lm-app-header--figma-greenhouse' : ''}`} style={{
               padding: '0 16px 0 24px', 
-              background: 'color-mix(in srgb, var(--color-bg-layout), transparent 20%)',
               backdropFilter: 'blur(10px)',
               WebkitBackdropFilter: 'blur(10px)',
               height: 48,
@@ -960,7 +1072,6 @@ const AppInner: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'space-between',
               flexShrink: 0,
-              borderBottom: '1px solid var(--color-item-hover)',
               WebkitAppRegion: 'drag', // Allow dragging
               zIndex: 20,
             } as React.CSSProperties}
@@ -968,7 +1079,7 @@ const AppInner: React.FC = () => {
             >
               {/* Left: Page Title */}
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <Title level={5} style={{ margin: 0, fontWeight: 600, color: 'var(--color-primary)', fontSize: '16px' }}>
+                <Title className="lm-app-title" level={5} style={{ margin: 0, fontWeight: 600 }}>
                     {currentTitle}
                 </Title>
               </div>
@@ -1014,21 +1125,27 @@ const AppInner: React.FC = () => {
             </Header>
           )}
           
-          <Content style={{ 
-              margin: isFocusFullscreen ? 0 : (isDailySummaryPage ? 0 : '0 24px 24px'), 
+          <Content
+            className={`lm-app-content${isScenicPage ? ' lm-app-content--scenic' : ''}`}
+            data-testid="lm-app-content"
+            style={{
+              margin: isFocusFullscreen ? 0 : (isScenicPage ? 0 : '0 24px 24px'),
               display: 'flex',
               flexDirection: 'column',
               flex: 1,
               minHeight: 0,
               overflow: 'hidden'
           }}>
-            <div style={{
+            <div
+              className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}`}
+              data-testid="lm-page-viewport"
+              style={{
                 flex: 1,
-                overflowY: (isFocusFullscreen || currentKey === '7' || currentKey === '9' || isDailySummaryPage) ? 'hidden' : 'auto',
+                overflowY: (isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto',
                 overflowX: 'hidden',
-                paddingRight: (isFocusFullscreen || isDailySummaryPage) ? 0 : 8,
-                paddingTop: (isFocusFullscreen || isDailySummaryPage) ? 0 : 16,
-                paddingBottom: (isFocusFullscreen || isDailySummaryPage) ? 0 : 12,
+                paddingRight: (isFocusFullscreen || isScenicPage) ? 0 : 8,
+                paddingTop: (isFocusFullscreen || isScenicPage) ? 0 : 16,
+                paddingBottom: (isFocusFullscreen || isScenicPage) ? 0 : 12,
                 minHeight: 0
             }}>
                 <div style={{ display: showFocus ? 'block' : 'none', height: '100%' }}>

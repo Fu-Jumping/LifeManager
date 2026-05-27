@@ -28,6 +28,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
     return (
         <div 
             ref={containerRef}
+            className="week-view-time-grid"
             style={{ 
                 display: 'flex', 
                 position: 'relative', 
@@ -37,21 +38,22 @@ const TimeGrid: React.FC<TimeGridProps> = ({
             }}
         >
             {/* Time Column */}
-            <div style={{ 
+            <div className="week-view-time-column" style={{
                 width: TIME_COLUMN_WIDTH, 
                 flexShrink: 0, 
-                borderRight: '1px solid var(--color-border-light)',
+                borderRight: '1px solid var(--week-view-grid-line-strong)',
                 background: 'var(--color-bg-subtle)',
                 position: 'sticky',
                 left: 0,
                 zIndex: 10
             }}>
                 {hours.map(hour => (
-                    <div 
-                        key={hour} 
+                        <div
+                            key={hour}
+                            className="week-view-time-row-label"
                         style={{ 
                             height: HOUR_HEIGHT, 
-                            borderBottom: '1px solid var(--color-border-light)',
+                            borderBottom: '1px solid var(--week-view-grid-line)',
                             display: 'flex',
                             justifyContent: 'flex-end',
                             alignItems: 'flex-start',
@@ -73,9 +75,10 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                     {hours.map(hour => (
                         <div 
                             key={`line-${hour}`} 
+                            className="week-view-time-grid__hour-line"
                             style={{ 
                                 height: HOUR_HEIGHT, 
-                                borderBottom: '1px solid var(--color-border-light)',
+                                borderBottom: '1px solid var(--week-view-grid-line)',
                                 boxSizing: 'border-box'
                             }} 
                         />
@@ -96,11 +99,12 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                     }
 
                     return (
-                        <div 
+                        <div
                             key={dayIndex}
+                            className={`week-view-time-grid__day${isToday ? ' is-today' : ''}`}
                             style={{ 
                                 flex: 1, 
-                                borderRight: dayIndex === 6 ? 'none' : '1px solid var(--color-border-light)',
+                                borderRight: dayIndex === 6 ? 'none' : '1px solid var(--week-view-grid-line-strong)',
                                 position: 'relative',
                                 background: isToday ? 'var(--color-item-hover)' : 'transparent',
                                 zIndex: 1,

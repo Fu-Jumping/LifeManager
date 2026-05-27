@@ -33,11 +33,20 @@ const apiMock = {
 
 vi.mock('../../../services/notes', () => ({
   getNotesAPI: () => apiMock,
+  isFigmaNotesPreview: () => new URLSearchParams(window.location.search).get('lmVisualPage') === 'notes',
+  getFigmaNotesPreviewDefaultFile: (tree: Array<{ key: string; isLeaf?: boolean; children?: unknown[] }>) => {
+    const files = tree.flatMap(function list(node): string[] {
+      if (node.isLeaf) return [node.key];
+      return (node.children as Array<{ key: string; isLeaf?: boolean; children?: unknown[] }> | undefined)?.flatMap(list) ?? [];
+    });
+    return files.find((path) => path.endsWith('111/周一/寒假计划.md')) ?? files[0] ?? null;
+  },
 }));
 
 describe('useFileSystem', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    window.history.pushState({}, '', '/');
     readDirMock.mockClear();
     readDirMock.mockResolvedValue({ success: true, data: [], rootPath: 'C:\\notes' });
     readFileMock.mockReset();
@@ -228,5 +237,40 @@ describe('useFileSystem', () => {
     expect(setRootMock).toHaveBeenCalledWith('D:\\workspace\\notes');
     expect(result.current.activeFile).toBeNull();
     expect(result.current.saveState).toBe('idle');
+  });
+
+  it('auto-opens the deterministic Figma notes sample file in visual preview mode', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=notes');
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'G:/LifeManager/FigmaNotesPreview',
+      data: [
+        {
+          key: '111',
+          title: '本周工作安排',
+          isLeaf: false,
+          type: 'directory',
+          children: [
+            {
+              key: '111/周一/寒假计划.md',
+              title: '寒假计划.md',
+              isLeaf: true,
+              type: 'file',
+            },
+          ],
+        },
+      ],
+    });
+    readFileMock.mockResolvedValue({ success: true, content: '# 寒假计划' });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(readFileMock).toHaveBeenCalledWith('111/周一/寒假计划.md');
+    expect(result.current.activeFile).toBe('111/周一/寒假计划.md');
+    expect(result.current.fileContent).toBe('# 寒假计划');
   });
 });

@@ -231,8 +231,33 @@ describe('CandidateCards section ordering', () => {
     expect(screen.getByRole('button')).toBeDisabled();
   });
 
-  it('keeps focus confirmation enabled when duration-only input is valid', () => {
+  it('disables focus confirmation when only duration is provided', () => {
     render(<CandidateCards result={createDurationOnlyFocusResult()} onConfirmFocus={() => {}} />);
+
+    expect(screen.getByRole('button')).toBeDisabled();
+    expect(screen.getByText('缺少开始或结束时间')).toBeInTheDocument();
+  });
+
+  it('keeps focus confirmation enabled when an explicit time boundary and duration are provided', () => {
+    render(
+      <CandidateCards
+        result={{
+          ...createDurationOnlyFocusResult(),
+          parsed: {
+            ...createDurationOnlyFocusResult().parsed,
+            focusCandidates: [
+              {
+                date: '2026-04-19',
+                startTime: '10:00',
+                duration: 30,
+                tag: 'start-time-only',
+              },
+            ],
+          },
+        }}
+        onConfirmFocus={() => {}}
+      />,
+    );
 
     expect(screen.getByRole('button')).toBeEnabled();
   });

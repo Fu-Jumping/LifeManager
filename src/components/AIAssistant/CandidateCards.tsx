@@ -38,6 +38,7 @@ import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../Sleep/constants';
+import { validateAIAssistantCandidateForConfirm } from '../../shared/ai/candidateValidation';
 import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 import { formatAIAssistantTaskPlanDateLabel } from '../../shared/ai/taskDateResolution';
 import {
@@ -305,42 +306,12 @@ const parseMinuteOfDay = (value: string | undefined): number | null => {
   return hour * 60 + minute;
 };
 
+const renderValidationReason = (reason?: string): React.ReactNode =>
+  reason ? <Text type="secondary">{reason}</Text> : null;
+
 const hasWeeklyReviewContent = (
   draft: AIAssistantWeeklyReviewDraft | null,
 ): boolean => Boolean(draft && ((draft.contentAppend?.trim() ?? '') || (draft.nextWeekPlanAppend?.trim() ?? '')));
-
-const hasWaterCandidateContent = (candidate: AIAssistantWaterCandidate | null | undefined): boolean =>
-  Boolean(
-    candidate
-    && (
-      (typeof candidate.goal === 'number' && candidate.goal > 0)
-      || candidate.intakes.some((intake) => intake.amount > 0)
-    ),
-  );
-
-const hasTaskUpdateContent = (candidate: AIAssistantTaskUpdateCandidate): boolean => Boolean(
-  candidate.title?.trim()
-  || candidate.description?.trim()
-  || candidate.planDate?.trim()
-  || candidate.estimatedMinutes !== undefined
-  || candidate.startTime?.trim()
-  || candidate.endTime?.trim()
-  || candidate.color?.trim()
-  || candidate.scene
-  || candidate.quadrant
-  || candidate.status,
-);
-
-const hasPositiveFocusTimeRange = (candidate: AIAssistantFocusCandidate): boolean => {
-  const startMinute = parseMinuteOfDay(candidate.startTime);
-  const endMinute = parseMinuteOfDay(candidate.endTime);
-
-  if (startMinute === null || endMinute === null) {
-    return false;
-  }
-
-  return startMinute !== endMinute;
-};
 
 const resolveTimeRangeDuration = (
   startTime: string | undefined,
@@ -359,58 +330,6 @@ const resolveTimeRangeDuration = (
 const normalizeSleepNapDuration = (value: number | undefined): number | undefined => (
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
 );
-
-const hasFocusCandidateContent = (candidate: AIAssistantFocusCandidate): boolean => {
-  const hasDuration = typeof candidate.duration === 'number' && candidate.duration > 0;
-  const hasStartTime = hasExplicitTime(candidate.startTime);
-  const hasEndTime = hasExplicitTime(candidate.endTime);
-
-  if (hasStartTime || hasEndTime) {
-    return hasStartTime && hasEndTime && hasPositiveFocusTimeRange(candidate);
-  }
-
-  return hasDuration;
-};
-
-const hasHabitCandidateContent = (candidate: AIAssistantHabitCandidate): boolean => {
-  const customInterval = candidate.frequency.type === 'custom'
-    ? candidate.frequency.interval
-    : undefined;
-
-  return Boolean(
-    candidate.title.trim()
-    && Number.isFinite(candidate.goal)
-    && candidate.goal > 0
-    && candidate.unit.trim()
-    && (
-      candidate.frequency.type === 'daily'
-      || (
-        candidate.frequency.type === 'weekly'
-        && Array.isArray(candidate.frequency.days)
-        && candidate.frequency.days.length > 0
-      )
-      || (
-        candidate.frequency.type === 'monthly'
-        && Array.isArray(candidate.frequency.days)
-        && candidate.frequency.days.length > 0
-      )
-      || (
-        candidate.frequency.type === 'custom'
-        && typeof customInterval === 'number'
-        && Number.isInteger(customInterval)
-        && customInterval > 0
-      )
-    )
-    && (
-      !candidate.initialRecord
-      || (
-        typeof candidate.initialRecord.value === 'number'
-        && Number.isFinite(candidate.initialRecord.value)
-        && candidate.initialRecord.value >= 0
-      )
-    ),
-  );
-};
 
 const parseNumericList = (
   value: string,
@@ -849,6 +768,26 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const projectTasks = availableTasks.filter((task) => (
     !task.deletedAt && task.dateMode === 'progress' && !!task.progressConfig
   ));
+  const taskValidationResults = parsed.tasks.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('task', candidate));
+  const taskUpdateValidationResults = (parsed.taskUpdates ?? []).map((candidate) =>
+    validateAIAssistantCandidateForConfirm('taskUpdate', candidate));
+  const projectProgressValidationResults = projectProgressCandidates.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('projectProgress', candidate));
+  const focusValidationResults = focusCandidates.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('focus', candidate));
+  const habitRecordValidationResults = habitRecordCandidates.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('habitRecord', candidate));
+  const habitValidationResults = habitCandidates.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('habit', candidate));
+  const sleepValidationResult = parsed.sleepCandidate
+    ? validateAIAssistantCandidateForConfirm('sleep', parsed.sleepCandidate)
+    : null;
+  const dietValidationResults = parsed.dietCandidates.map((candidate) =>
+    validateAIAssistantCandidateForConfirm('diet', candidate));
+  const waterValidationResult = parsed.waterCandidate
+    ? validateAIAssistantCandidateForConfirm('water', parsed.waterCandidate)
+    : null;
 
   const hasContent = Boolean(
     parsed.clarifications.length
@@ -914,6 +853,27 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     stagedSections.push({ section, content });
     return null;
   };
+
+  const taskButtonDisabled = (index: number): boolean =>
+    busy || !taskValidationResults[index]?.ok;
+  const taskUpdateButtonDisabled = (index: number): boolean =>
+    busy || !taskUpdateValidationResults[index]?.ok;
+  const projectProgressButtonDisabled = (index: number): boolean =>
+    busy || !projectProgressValidationResults[index]?.ok;
+  const focusButtonDisabled = (index: number): boolean =>
+    busy || !focusValidationResults[index]?.ok;
+  const habitRecordButtonDisabled = (index: number): boolean =>
+    busy || !habitRecordValidationResults[index]?.ok;
+  const habitButtonDisabled = (index: number): boolean =>
+    busy || !habitValidationResults[index]?.ok;
+  const sleepButtonDisabled = Boolean(
+    busy || !wellnessWriteEnabled || !sleepValidationResult?.ok,
+  );
+  const dietButtonDisabled = (index: number): boolean =>
+    busy || !wellnessWriteEnabled || !dietValidationResults[index]?.ok;
+  const waterButtonDisabled = Boolean(
+    busy || !wellnessWriteEnabled || !waterValidationResult?.ok,
+  );
 
   const renderClarificationQuestions = (
     questions: AIAssistantClarificationQuestion[],
@@ -1239,7 +1199,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmTask(index)}
-                            disabled={busy || !task.title.trim()}
+                            disabled={taskButtonDisabled(index)}
                             loading={pendingActionKey === `task:${index}`}
                           >
                             创建任务
@@ -1259,6 +1219,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(taskValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -1487,7 +1448,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmTaskUpdate(index)}
-                            disabled={busy || !candidate.selectedTaskId || !hasTaskUpdateContent(candidate)}
+                            disabled={taskUpdateButtonDisabled(index)}
                             loading={pendingActionKey === `task-update:${index}`}
                           >
                             应用到已有任务
@@ -1507,6 +1468,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(taskUpdateValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -1654,7 +1616,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmProjectProgress(index)}
-                            disabled={busy || !candidate.selectedTaskId || (requiresValue && candidate.value === undefined)}
+                            disabled={projectProgressButtonDisabled(index)}
                             loading={pendingActionKey === `project-progress:${index}`}
                           >
                             确认项目进度
@@ -1674,6 +1636,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(projectProgressValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -1882,7 +1845,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmFocus(index)}
-                            disabled={busy || !hasFocusCandidateContent(candidate)}
+                            disabled={focusButtonDisabled(index)}
                             loading={pendingActionKey === `focus:${index}`}
                           >
                             补记专注
@@ -1898,6 +1861,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(focusValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -2019,13 +1983,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmHabitRecord(index)}
-                            disabled={
-                              busy
-                              || !candidate.selectedHabitId
-                              || typeof candidate.value !== 'number'
-                              || !Number.isFinite(candidate.value)
-                              || candidate.value < 0
-                            }
+                            disabled={habitRecordButtonDisabled(index)}
                             loading={pendingActionKey === `habit-record:${index}`}
                           >
                             记录习惯打卡
@@ -2041,6 +1999,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(habitRecordValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -2246,7 +2205,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmHabit(index)}
-                            disabled={busy || !hasHabitCandidateContent(candidate)}
+                            disabled={habitButtonDisabled(index)}
                             loading={pendingActionKey === `habit:${index}`}
                           >
                             {candidate.initialRecord ? '创建并打卡' : '创建习惯'}
@@ -2262,6 +2221,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(habitValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -2689,18 +2649,13 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                 ) : null}
               </>
             )}
-            {onConfirmSleep ? (
+    {onConfirmSleep ? (
               <div>
                 <Space wrap>
                   <Button
                     type="primary"
                     onClick={onConfirmSleep}
-                    disabled={
-                      busy
-                      || !wellnessWriteEnabled
-                      || !hasExplicitTime(parsed.sleepCandidate.bedtime)
-                      || !hasExplicitTime(parsed.sleepCandidate.wakeTime)
-                    }
+                    disabled={sleepButtonDisabled}
                     loading={pendingActionKey === 'sleep'}
                   >
                     {isDietRecordSource ? '补记睡眠' : '记录睡眠'}
@@ -2720,6 +2675,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     </Button>
                   ) : null}
                 </Space>
+                {renderValidationReason(sleepValidationResult?.reason)}
               </div>
             ) : null}
           </Space>
@@ -2884,7 +2840,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           <Button
                             type="primary"
                             onClick={() => onConfirmDiet(index)}
-                            disabled={busy || !wellnessWriteEnabled || !item.name.trim()}
+                            disabled={dietButtonDisabled(index)}
                             loading={pendingActionKey === `diet:${index}`}
                           >
                             {isDietRecordSource ? '补记饮食' : '记录饮食'}
@@ -2904,6 +2860,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             </Button>
                           ) : null}
                         </Space>
+                        {renderValidationReason(dietValidationResults[index]?.reason)}
                       </div>
                     ) : null}
                   </Space>
@@ -3021,7 +2978,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   <Button
                     type="primary"
                     onClick={onConfirmWater}
-                    disabled={busy || !wellnessWriteEnabled || !hasWaterCandidateContent(parsed.waterCandidate)}
+                    disabled={waterButtonDisabled}
                     loading={pendingActionKey === 'water'}
                   >
                     {isDietRecordSource ? '补记饮水' : '记录饮水'}
@@ -3041,6 +2998,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     </Button>
                   ) : null}
                 </Space>
+                {renderValidationReason(waterValidationResult?.reason)}
               </div>
             ) : null}
           </Space>

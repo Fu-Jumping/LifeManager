@@ -13,6 +13,15 @@ describe('AIAssistant entry source metadata', () => {
     expect(sourceUi.defaultSuggestedInput.length).toBeGreaterThan(0);
   });
 
+  it('provides chat-friendly default prompts for source page entries', () => {
+    expect(getAIAssistantEntrySourceUi('daily-summary').defaultSuggestedInput)
+      .toContain('记录、回看或调整');
+    expect(getAIAssistantEntrySourceUi('calendar').defaultSuggestedInput)
+      .toContain('本周课程、任务和周回顾');
+    expect(getAIAssistantEntrySourceUi('health-record').defaultSuggestedInput)
+      .toContain('睡眠、饮食、饮水');
+  });
+
   it('builds launch requests from shared source metadata and preserves sourceState', () => {
     expect(buildAIAssistantLaunchRequest('calendar', {
       contextSummary: 'week context',

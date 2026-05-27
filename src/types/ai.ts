@@ -171,6 +171,28 @@ export interface AIAssistantClarificationQuestion {
   options: AIAssistantClarificationOption[];
 }
 
+export type AIClarificationKind =
+  | 'target-choice'
+  | 'field-missing'
+  | 'risk-confirm'
+  | 'intent-confirm'
+  | 'freeform-followup';
+
+export type AIClarificationStatus = 'pending' | 'answered' | 'dismissed';
+
+export interface AIClarificationState {
+  id: string;
+  kind: AIClarificationKind;
+  question: AIAssistantClarificationQuestion;
+  relatedProposalIds: string[];
+  relatedCandidatePaths: string[];
+  status: AIClarificationStatus;
+  allowFreeform: boolean;
+  selectedOptionIds?: string[];
+  freeformAnswer?: string;
+  answeredAt?: string;
+}
+
 export type AIMemoryKind =
   | 'preference'
   | 'routine'
@@ -519,3 +541,181 @@ export type AIAssistantParseRequest = AIAssistantParseInput;
 export type AIAssistantParseResponse = AIAssistantParseResult;
 export type AIAssistantCoachRequest = AIAssistantCoachInput;
 export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;
+
+export type AIChatMessageRole = 'user' | 'assistant' | 'system';
+export type AIChatMessageStatus = 'complete' | 'streaming' | 'failed';
+
+export interface AIChatSession {
+  id: string;
+  title: string;
+  source: AIAssistantEntrySource;
+  topicKey?: string;
+  assistantProfileId?: string;
+  activeDate?: string;
+  runtimeSettings?: AIModelRuntimeSettings;
+  toolState?: AIAssistantDefaultToolState;
+  contextClearedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
+}
+
+export type AIActionRiskLevel = 'low' | 'medium' | 'high' | 'blocked';
+export type AIActionExecutionMode = 'auto' | 'confirm' | 'blocked';
+export type AIActionProposalStatus =
+  | 'pending'
+  | 'executed'
+  | 'rejected'
+  | 'failed'
+  | 'undone'
+  | 'blocked';
+
+export interface AIAnalysisMetric {
+  label: string;
+  value: string;
+  trend?: 'up' | 'down' | 'flat' | 'unknown';
+  evidenceRefs?: string[];
+}
+
+export interface AIToolCallTrace {
+  id: string;
+  toolName: string;
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'blocked';
+  startedAt: string;
+  finishedAt?: string;
+  argumentSummary?: string;
+  resultSummary?: string;
+  errorMessage?: string;
+  externalDataUsed?: boolean;
+}
+
+export type AIChatBlock =
+  | { kind: 'text'; text: string }
+  | { kind: 'analysis-summary'; title: string; summary: string; metrics?: AIAnalysisMetric[] }
+  | { kind: 'citations'; citations: AIAssistantCitation[] }
+  | { kind: 'candidate-set'; payload: AIAssistantParsePayload }
+  | { kind: 'action-proposal'; proposalIds: string[] }
+  | { kind: 'execution-status'; executionIds: string[] }
+  | { kind: 'clarification'; questions: AIAssistantClarificationQuestion[] }
+  | { kind: 'tool-call'; toolCalls: AIToolCallTrace[] }
+  | { kind: 'warning'; warnings: string[] };
+
+export interface AIChatMessage {
+  id: string;
+  sessionId: string;
+  role: AIChatMessageRole;
+  createdAt: string;
+  text?: string;
+  blocks: AIChatBlock[];
+  status: AIChatMessageStatus;
+  errorMessage?: string;
+  contextExcluded?: boolean;
+  clearedAt?: string | null;
+}
+
+export interface AIActionPreview {
+  targetLabel: string;
+  fieldChanges: Array<{
+    field: string;
+    label: string;
+    before: string | null;
+    after: string | null;
+  }>;
+  impactSummary?: string;
+}
+
+export interface AIActionProposal {
+  id: string;
+  sessionId: string;
+  messageId: string;
+  toolName: string;
+  title: string;
+  summary: string;
+  arguments: unknown;
+  preview?: AIActionPreview;
+  riskLevel: AIActionRiskLevel;
+  executionMode: AIActionExecutionMode;
+  confidence: number;
+  targetRefs: AIMemoryEvidenceRef[];
+  createdAt: string;
+  status: AIActionProposalStatus;
+  failureMessage?: string;
+  clearedAt?: string | null;
+}
+
+export interface AIActionExecution {
+  id: string;
+  proposalId: string;
+  executedAt: string;
+  executor: 'auto' | 'user-confirmed';
+  commandName: string;
+  resultSummary: string;
+  undoAvailable: boolean;
+  undoPayload?: unknown;
+  undoneAt?: string;
+  failureMessage?: string;
+  clearedAt?: string | null;
+}
+
+export type AIModelRuntimeMode = 'fast' | 'standard' | 'deep' | 'custom';
+
+export interface AIModelRuntimeSettings {
+  mode: AIModelRuntimeMode;
+  model: string;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  contextWindow?: number;
+  streaming?: boolean;
+  autoCollapseThinking?: boolean;
+  customParameters?: Record<string, unknown>;
+}
+
+export interface AIAssistantDefaultToolState {
+  localRecords: boolean;
+  webSearch: boolean;
+  knowledgeBase: boolean;
+  mcp: boolean;
+}
+
+export interface AIAssistantProfile {
+  id: string;
+  name: string;
+  systemPrompt: string;
+  defaultRuntimeSettings: AIModelRuntimeSettings;
+  defaultToolState: AIAssistantDefaultToolState;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AIExternalToolKind =
+  | 'localRecords'
+  | 'webSearch'
+  | 'knowledgeBase'
+  | 'mcp';
+
+export type AIExternalToolPrivacyMode =
+  | 'local-only'
+  | 'send-user-query-only'
+  | 'confirm-before-sending-local-context';
+
+export interface AIExternalToolConfig {
+  id: string;
+  kind: AIExternalToolKind;
+  name: string;
+  enabled: boolean;
+  privacyMode: AIExternalToolPrivacyMode;
+}
+
+export type AIWebSearchPath = 'model-native' | 'tavily-like';
+
+export interface AIWebSearchResultItem {
+  url: string;
+  title: string;
+  snippet: string;
+  fetchedAt: string;
+}
+
+export type AIKnowledgeSourceKind = 'local-records' | 'file' | 'url';
+
+export type AIMcpServerTransport = 'stdio' | 'http';

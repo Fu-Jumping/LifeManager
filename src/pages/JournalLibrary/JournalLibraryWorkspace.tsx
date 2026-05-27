@@ -6,6 +6,10 @@ import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
 import FileTree from '../Notes/components/FileSidebar/FileTree';
 import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../assets/figma-greenhouse/figmaAssetManifest';
 import { getBasename, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import '../Notes/notes.css';
@@ -65,6 +69,7 @@ interface JournalLibraryWorkspaceProps {
 }
 
 const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNavigate }) => {
+  const notesFigmaAssets = figmaGreenhouseAssetGroups.notes;
   const {
     rootPath,
     fileTree,
@@ -329,7 +334,14 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   return (
-    <div className="notes-root">
+    <div
+      className="notes-root notes-greenhouse notes-figma-scene journal-greenhouse greenhouse-workspace"
+      data-testid="notes-figma-scene"
+      style={{ height: '100%', overflow: 'hidden' }}
+    >
+      <div data-testid="journal-library-workspace" className="journal-library-workspace">
+        <span className="sr-only">日记库工作区</span>
+      </div>
       <NotesTopBar
         canBack={canBack}
         canForward={canForward}
@@ -360,9 +372,16 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       />
 
       <div className="notes-shell">
-        <div className="notes-sidebar" style={{ width: 280 }}>
+        <div className="notes-sidebar notes-figma-sidebar" style={{ width: 360 }}>
           <div className="notes-sidebar-header">
             <div className="notes-sidebar-heading">
+              <img
+                aria-hidden="true"
+                alt=""
+                data-testid="notes-figma-sidebar-header-plant"
+                className="notes-figma-sidebar__header-plant"
+                src={figmaGreenhouseAssets.notes[notesFigmaAssets.fileTree.headerPlant]}
+              />
               <div className="notes-sidebar-heading-copy">
                 <div className="notes-sidebar-title">日记库</div>
                 <div className="notes-sidebar-workspace-name" title={rootPath || ''}>
@@ -388,9 +407,54 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           </div>
 
           <div className="notes-sidebar-content">{renderSidebarContent()}</div>
+          <div className="notes-figma-sidebar__bottom-decor" aria-hidden="true">
+            {notesFigmaAssets.fileTree.bottomDecor.map((fileName) => (
+              <img
+                key={fileName}
+                alt=""
+                data-testid="notes-figma-sidebar-bottom-decor"
+                src={figmaGreenhouseAssets.notes[fileName]}
+              />
+            ))}
+          </div>
         </div>
 
-        <div className="notes-editor">
+        <div className="notes-editor notes-figma-editor">
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-title-plant"
+            className="notes-figma-editor__title-plant"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.titlePlant]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-right-plant"
+            className="notes-figma-editor__right-plant"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.rightPlant]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-bottom-strip"
+            className="notes-figma-editor__bottom-strip"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.bottomFenceCatPots]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-right-vine"
+            className="notes-figma-editor__right-vine"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.rightVine]}
+          />
+          <img
+            aria-hidden="true"
+            alt=""
+            data-testid="notes-figma-editor-terrarium"
+            className="notes-figma-editor__terrarium"
+            src={figmaGreenhouseAssets.notes[notesFigmaAssets.editor.glassTerrarium]}
+          />
           {activeFile ? (
             <Suspense fallback={journalEditorLoadingFallback}>
               <MdxEditorWrapper

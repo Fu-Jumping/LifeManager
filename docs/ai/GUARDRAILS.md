@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-05-13
+最后更新时间：2026-05-27
 
 ## 1. 规则优先级与目标
 
@@ -64,6 +64,16 @@
 
 - 每次修改或新增界面文字后，必须检查中文渲染是否正常（无乱码、无异常编码替换字符）。
 - 重点检查：设置页、卡片标题、按钮文案、Tooltip/Popover、空状态文案。
+
+### 2.8 Figma 高拟真 / full-bleed 场景 Gate
+
+- 触发条件：用户提供 `.figma/*`、Figma 截图，或明确要求 `1:1`、`完全还原`、`不砍素材`、`不要省略贴图素材`。
+- 实施前必须统计目标 Figma JSX/SCSS 中所有 `../image/*` 引用，形成资产清单；默认全部迁移到 `src/assets/...`，任何不使用项必须先让用户确认。
+- 运行时代码不得直接引用 `.figma/*`；不得用通用 shell、AntD Card、半透明卡、渐变、伪元素或纯 CSS 近似替代设计稿中的关键贴图素材。
+- full-bleed 温室场景页必须对齐当前合格的 `DailySummaryGardenScene`：App 内容区 `margin/padding` 清零，页面根层 `height: 100% / overflow: hidden`，背景层在真实可视区 `inset: 0` 铺满，不得出现普通内容页外边距、白边或二次包裹卡片。
+- 拟真贴图优先使用真实 `<img>` 或独立装饰 DOM；花盆、藤蔓、木牌、台历、玻璃瓶、水壶、篱笆等识别性素材不得无确认省略。
+- 导出长图必须宽度固定、高度随内容自然拉伸；禁止固定高度、固定截图窗口或根容器裁切。背景必须有超长内容策略，不得出现整张背景重复、明显拼接线、重复水壶/藤蔓/footer，或拉长后突然空白。
+- 交付前必须用真实界面截图对比 Figma reference，至少覆盖 `1920x1080` 与 `1180x860`；差异清单未归零或未获用户确认，不得宣称完成。
 
 ## 3. 台账机制（统一台账）
 
@@ -364,6 +374,94 @@
 - 触发条件：缩窄 `journal` 卡、统一四主卡窗框、调整编辑器工具栏显示密度时。
 - 防复犯检查项：正常全屏下检查 `今日记录` 工具栏保持单行；若空间不足，优先局部压缩按钮尺寸，不要隐藏格式功能。
 - 关联模块：DailySummary / Journal editor / BlockEditor
+
+- 日期：2026-05-24
+- 错误现象：执行 AI 对话助手相关改动后，DailySummary 一级业务卡又回到旧版木框 + 玻璃窗框状态，睡眠/饮食从新版六卡四列正式卡位退化成独立 summary row，`.figma/14_122` 浅色双边卡壳未生效。
+- 错误方向：把 AI 入口和 DailySummary 视觉结构改动混在同一批处理，误把旧版 `DailySummaryGardenScene` 的 `primaryKeys/summaryRow` 舞台、木纹 `goals-wood-texture` 外框和旧装饰节点覆盖到已收口的新设计稿实现上。
+- 正确做法：AI 功能只允许补入口上下文、sourceState、suggestedInput 等业务连接；DailySummary 视觉结构必须继续保留 `columns + stage-board + Figma 14_122 primary shell`，一级卡统一浅色半透明双层细边框，二级玻璃和三级陶土内部层级按既有规则保留。
+- 触发条件：在 AI 助手、页面入口、上下文注入、每日总结跳转按钮等任务中顺手改动 `DailySummary.tsx`、`DailySummaryGardenScene.tsx/css` 或 `gardenLayout.ts` 时。
+- 防复犯检查项：提交前搜索 `summaryRow`、`primaryKeys`、`daily-summary-garden__primary-stage`、一级卡 `goals-wood-texture` 外框是否重新出现；确认仍存在 `Figma 14_122 primary shell`、`daily-summary-garden__stage-board`、`sleepCardNode/dietCardNode` 正式卡位；AI 入口只应产生 `suggestedInput/contextSummary/sourceState` 级别差异。
+- 关联模块：DailySummary / DailySummaryGardenScene / AIAssistant entry integration / Figma 14_122
+
+- 日期：2026-05-25
+- 错误现象：按 `.figma/24_295`、`.figma/35_183`、`.figma/35_508` 重构时，把周历面板和笔记/日记页面做成通用温室 shell，省略了 Figma 中的花盆、藤蔓、台历、木牌、玻璃瓶、水壶、篱笆等贴图；Calendar/Notes/JournalLibrary 内容区仍保留普通页面外边距和白边；每日总结导出长图也存在未完整迁移 35_508 poster 资产、长内容背景策略不明确的风险。
+- 错误方向：把用户要求的 `1:1 完全还原 / 不砍贴图素材` 降级为“浅色双边框 + 通用背景 + 业务组件可用”；只复用了 DailySummary 的风格 token，没有复用其 `runtime assets + 独立装饰 DOM + full-bleed 场景 + 截图对比` 的正确流程。
+- 正确做法：先统计 Figma 中所有 `../image/*` 引用并迁移到 `src/assets/...`；页面按 Figma 结构逐层还原；温室场景页在 App 内容区清零 margin/padding，背景像 `DailySummaryGardenScene` 一样铺满真实窗口内容区；导出图宽度固定 1600、高度随内容拉伸，背景拆成可延展层，避免整图重复或拉长后空白；完成前必须截图对比 Figma reference。
+- 触发条件：实现 Figma 高拟真页面、温室拟真页面、导出长图、设计师重构前的视觉原型，或任何用户明确说 `1:1`、`完全还原`、`不砍素材` 的任务。
+- 防复犯检查项：执行前跑资产清单统计；检查 runtime assets 是否覆盖 100%；搜索页面是否仍只有通用 `greenhouse-card` 而无 Figma 专属资产；检查 `App.tsx` scenic page 是否清零普通内容页边距；Playwright 截图对比 `screenshot_24_295.png`、`screenshot_35_183.png`、`screenshot_35_508.png`；导出图用超长内容检查无固定高度、无重复完整背景、无突然空白、footer 在最终内容后。
+- 关联模块：App Shell / Calendar / WeekView / Notes / JournalLibrary / DailySummaryExport / Statistics export / Figma assets
+
+- 日期：2026-05-26
+- 错误现象：周历面板虽然补了日期台历素材，但台历、桌面、花盆和星期文字仍按各自的 CSS left/bottom 微调，导致周一到周日各列在不同视口下继续漂移；部分桌面素材偏小、偏低或消失，台历看起来悬浮而不是放在桌面贴图上。
+- 错误方向：把 Figma weekday header 拆成多个自由定位元素逐项调参，没有保留 `.figma/24_295` 中每个 206x94 weekday cell 的局部坐标关系。
+- 正确做法：周历星期头必须先建立稳定的 Figma 局部坐标容器，再在该容器内按设计稿坐标摆放桌面/置物架、台历牌、星期文字和日期数字；响应式缩放应作用于同一组局部元素，而不是单独缩放每张图。
+- 触发条件：调整 Calendar WeekView 星期头、台历贴图、桌面贴图、周导航工具栏或 `.figma/24_295` 相关响应式布局时。
+- 防复犯检查项：检查每个 weekday cell 是否存在统一局部 frame；台历是否落在桌面或置物架素材上；周四绿色台历是否使用绿色素材并保持两位日期；周五/周六/周日桌面/置物架是否可见且等比；工具栏周切换图标不得误用 titlebar 图标；截图覆盖 1920x1080 与 1180x860。
+- 关联模块：Calendar / WeekView / Figma 24_295 weekday header assets
+
+- 日期：2026-05-26
+- 错误现象：为修复周历台历贴图大小和非 16:9 视口问题时，使用 `calc((100cqw - 10px) / 206)` 写入 transform scale 变量，导致 Chromium 将整个 `transform` 计算为 `none`；206x94 局部 frame 从每列中线开始绘制，随后被父列裁掉右半边。改成 `overflow: visible` 后又产生跨列重叠。
+- 错误方向：没有先用浏览器读取 computed style 和 bounding box，就在 `overflow hidden/visible` 与 scale clamp 之间反复猜测。
+- 正确做法：Figma 局部 frame 必须保持固定坐标并显式居中；缩放变量使用稳定数值或 container query 档位，不使用当前 Chromium 不稳定的 cqw 除法表达式；父列保持裁切边界，缩放上限必须保证 frame 不跨列。
+- 触发条件：调整 WeekView weekday header 的 transform、container query、overflow、缩放或响应式素材尺寸时。
+- 防复犯检查项：用 Playwright/浏览器检查 `.week-view-day-header__figma-frame` 的 computed `transform` 不得为 `none`；检查 frame bounding box 位于父列内；截图覆盖非 16:9 和非全屏视口，不得出现半截裁切或跨列重叠。
+- 关联模块：Calendar / WeekView / greenhouse.css / Figma 24_295 weekday header assets
+
+- 日期：2026-05-27
+- 错误现象：周历台历的绿色“今日”样式被硬编码到周四，真实今天落在其它星期时绿色台历不会移动；周四特殊台历还沿用更大、更靠上的定位，导致它离开桌面/置物架；台历 PNG 通过负 `background-position` 从大透明图中抠取，缩放后线条出现锯齿和马赛克感。
+- 错误方向：把 Figma 参考截图里的“今日状态变体”误当成“周四固定布局变体”，并用 CSS sprite 抠图承载关键拟真素材。
+- 正确做法：星期桌面/置物架布局只由 weekday frame 决定；今日状态必须由真实日期 `dayjs()` 动态计算，只切换绿色台历素材、文字状态和 `aria-current`；关键台历素材使用透明边界裁剪后的 runtime 派生 PNG `<img>` 渲染，避免负 background crop 与百分比缩放。
+- 触发条件：调整 WeekView 日期台历、今日高亮、weekday header Figma 素材、或新增状态变体时。
+- 防复犯检查项：测试冻结系统日期到非周四，确认只有真实今天使用绿色台历；测试今天不在当前周时无绿色台历；检查周四/周日层板仍属于布局而不是今日状态；截图确认台历落在桌面/置物架且边缘清晰。
+- 关联模块：Calendar / WeekView / Figma 24_295 weekday header assets / figma-greenhouse derived assets
+
+- 日期：2026-05-27
+- 错误现象：周历顶部继续把多个星期复用同一套台历定位，忽略周一、周四、周日桌面/层板高度不同；修复过程中还遗漏周切换箭头方向、“今天”按钮不应带箭头、主卡底边需与 DailySummary 石墙上沿响应式对齐等验收点。
+- 错误方向：只按单个视觉症状微调 `top/left`，没有把七天 weekday layout 建模成稳定的独立锚点，也没有把历史上出现过的裁半截、跨列重叠、computed transform 失效和底部错位列成同一轮 QA 清单。
+- 正确做法：每个 weekday cell 保持固定 206x94 局部坐标框；七天分别输出稳定 day key 与独立 badge class；台历位置、台历图片偏移和数字偏移用 CSS 变量承载；父列保持裁切边界，缩放继续使用稳定 container query 档位；工具栏箭头方向和 Calendar/DailySummary 底部对齐必须进入自动测试与截图验收。
+- 触发条件：调整 WeekView 星期头、日期台历、周切换工具栏、Calendar 温室主卡底部留白或 DailySummary 对齐参数时。
+- 防复犯检查项：检查 7 个 `calendar-figma-date-badge` 是否有独立 weekday class；周一/周四/周日不得复用中心定位；`.week-view-day-header__figma-frame` computed `transform` 不得为 `none`；截图覆盖 1920x1080、2048x1216、1180x860，确认台历不悬空、不裁切、不跨列重叠，周切换箭头方向正确，“今天”按钮无箭头，主卡底边贴近 DailySummary 石墙上沿。
+- 关联模块：Calendar / WeekView / greenhouse.css / Calendar toolbar / visual QA
+
+- 日期：2026-05-27
+- 错误现象：周历“今天”按钮 hover 时横向抖动；周四/周日短桌面与台历之间仍有空隙，且短桌面贴图与其它星期相比更实、更糊；全天事项仍是静态文字挂牌，没有折叠/展开状态；时间网格线在部分屏幕上几乎不可见。
+- 错误方向：继续把周四/周日桌面作为 CSS background sprite 局部抠图，并依赖 AntD 默认按钮 hover 尺寸；把全天事项左侧当成普通文字标签而不是可控状态入口；网格线沿用全局浅边框变量，未按周历工作区可读性单独建模。
+- 正确做法：周四/周日桌面/花盆贴图使用 runtime 派生 PNG `<img>`，透明度、采样方式和其它 weekday 桌面一致，并允许按 weekday 单独纵向拉伸来贴合台历；今天按钮固定宽度、padding、border 和 hover/focus 尺寸；全天事项折叠按钮必须随状态换行定位：展开时位于全天事项行并显示完整挂牌，折叠时隐藏挂牌且唯一展开按钮上移到星期/日期 header 左侧 corner 区域；周历网格线使用 WeekView 专用柔和线色和单独分区线，避免把上下区域刷成同一层硬线框。
+- 触发条件：调整 Calendar toolbar、WeekView 全天行、weekday header shelf/desk 贴图、或时间网格线样式时。
+- 防复犯检查项：hover 今天按钮前后读取 bounding box，不得横向位移；检查 `calendar-figma-date-shelf` 必须是 `<img>` 且来自 `derived/desk-shelf-short.png`；检查周四/周日 weekday 专属 CSS 变量没有被通用 `.week-view-shell .week-view-date-badge` 覆盖；任一状态只能存在一个 `week-view-all-day-toggle`；展开态按钮最近父级为 `.week-view-all-day-label`，折叠态按钮最近父级为 `.week-view-corner`；折叠全天行后 `calendar-figma-all-day-sign` 不存在；截图检查 1920x1080、2048x1216、1180x860 下周四/周日台历不悬空、短桌面不锯齿、网格横竖线清晰但不生硬。
+- 关联模块：Calendar / WeekView / AllDayRow / TimeGrid / greenhouse.css / figma-greenhouse derived assets
+
+- 日期：2026-05-27
+- 错误现象：周历全天事项折叠按钮位置被误解为始终留在全天挂牌列；折叠后 header 按钮和全天行按钮同时存在，导致按钮重复并让位置看起来漂移。
+- 错误方向：只隐藏全天事项挂牌贴图，却继续在折叠态渲染全天行内按钮；或把展开态和折叠态共用同一个 CSS 负位移锚点。
+- 正确做法：展开状态下，按钮位于全天事项那一行并与全天挂牌区域绑定；折叠状态下，全天行不再渲染按钮，唯一展开按钮上移到日期星期 header 左侧 corner 区域。
+- 触发条件：调整 WeekView 全天事项行、折叠交互、header/corner 布局或挂牌贴图时。
+- 防复犯检查项：测试断言任一状态只有一个 `week-view-all-day-toggle`；展开态按钮在 `.week-view-all-day-label` 内；折叠态按钮在 `.week-view-corner` 内；折叠态 `calendar-figma-all-day-sign` 不存在。
+- 关联模块：Calendar / WeekView / AllDayRow / greenhouse.css
+
+- 日期：2026-05-27
+- 错误现象：周历全天事项展开态按钮下边缘被行容器裁切；折叠态仍保留一条有高度的全天事项空行，缺少展开/收起过渡。
+- 错误方向：用 `34px` 高度保留折叠行占位，且展开行高度不足以容纳挂牌下方按钮；只切换 DOM 显隐，没有为行高和透明度建立过渡。
+- 正确做法：折叠态全天事项行 `min-height/max-height` 均归零并隐藏溢出，按钮只在 header corner 中存在；展开态全天事项行高度必须足够容纳挂牌与按钮，按钮不得贴下边缘；折叠/展开使用 `max-height/min-height/opacity` 过渡。
+- 触发条件：调整 WeekView 全天事项行高度、折叠动画、挂牌贴图、按钮位置或上下区域压缩时。
+- 防复犯检查项：自动测试检查展开态 `min-height` 足够、折叠态 `min-height/max-height: 0` 且 `overflow: hidden`；浏览器截图检查按钮完整可见、收起后全天事项行不再占位；交互观察应有平滑过渡。
+- 关联模块：Calendar / WeekView / AllDayRow / greenhouse.css
+
+- 日期：2026-05-27
+- 错误现象：Notes 左侧文件树卡片底部藤蔓和水壶虽然使用了 `.figma/35_183` 运行时贴图，但装饰组仍被 `.notes-shell/.notes-sidebar` 的 `overflow: hidden` 裁切；水壶与右侧藤蔓按侧栏卡片内框重新锚定，偏离设计稿中 `frame17 left:-32 width:428 top:433 height:286` 的局部坐标关系。
+- 错误方向：只把三张素材放进侧栏卡片内部，沿用普通业务面板的裁切边界；把 Figma 外溢装饰当成卡片内部背景处理。
+- 正确做法：Notes/JournalLibrary 这类高拟真侧栏装饰要保留独立装饰 DOM 和 Figma 局部坐标容器；允许装饰层从卡片边界外溢，但树内容、菜单和交互层继续保持在内容安全区内。
+- 触发条件：调整 Notes/JournalLibrary 侧栏底部藤蔓、水壶、文件树卡片高度、页面 padding、`.notes-shell`/`.notes-sidebar` overflow 或 `.figma/35_183` 相关贴图时。
+- 防复犯检查项：检查 `.notes-figma-sidebar__bottom-decor` 是否按 Figma 组宽从左侧外溢；`.notes-shell` 与 `.notes-sidebar.notes-figma-sidebar` 不得裁切底部藤蔓；水壶右边界需贴近侧栏内框；截图覆盖 1920x1080 与 1180x860。
+- 关联模块：Notes / JournalLibrary / Figma 35_183 sidebar assets / notes.css
+
+- 日期：2026-05-27
+- 错误现象：按 `.figma/37_210` 重构专注时钟时，容易把底部小贴士横条、伪造植物等级/经验、整页用户背景、普通 AntD 卡片壳或普通内容页 padding 一并带回，导致温室执行台偏离真实设计和业务语义。
+- 错误方向：把 FocusTimer 当作普通计时页换皮，忽略 Figma 资产清单、App scenic/full-bleed 容器、石墙贴边、卡内 transient scrollbar、以及“设计稿无真实逻辑板块要重新语义化”的要求。
+- 正确做法：FocusTimer 普通页纳入 scenic content，内容区 margin/padding 清零；运行时只引用 `src/assets/figma-greenhouse/focus/*` 与 manifest；底部小贴士横条不复制不使用；左右主卡底边在 1920x1080、2048x1216、1180x860 下贴近背景石墙上沿；植物区命名为 `成长预览`，不展示 `Lv.2`、经验值等假状态；成就从有效 `focusLogs` 累计 10/50/100 派生。
+- 触发条件：调整 FocusTimer 温室背景、主卡布局、成长/成就区域、最近专注、用户背景作用域、全屏态或 `.figma/37_210` 资产时。
+- 防复犯检查项：搜索运行时代码不得引用 `.figma/`；确认 `mpnkv0zu-c4ua86m.png` 未进入 focus runtime assets；`figmaAssetManifest.test.ts` 中 focus used+excluded 数量等于 45 且 used assets 有语义分组；截图覆盖 1920x1080、2048x1216、1180x860，核对小贴士横条无残留、两主卡贴近石墙、植物/水壶/玻璃罩/记录/成就贴图未被 overflow 裁切；搜索界面不得出现 `Lv.2` 或 `经验值`。
+- 关联模块：FocusTimer / App scenic layout / Figma 37_210 assets / focusTimerGarden.css
 
 ## 7.2 用户硬性例外台账（初始）
 
@@ -721,3 +819,52 @@
 - 落地动作：按 `.figma/14_122` 的卡片高度关系重新调整六卡列比例和内容安全区：睡眠/饮食小卡独立压缩 header 与内容布局；专注空状态插图改小并留在卡内；`goals/tomorrow` 右侧藤蔓移出内容安全区；目标空状态改为 grid，避免按钮和插图挤压正文。
 - 后续约束：后续只改一级卡壳时，也必须同步检查卡槽高度、body 内边距、空状态插图尺寸、装饰层 z-index 与内容安全区；不得只把外壳换成新版样式却沿用旧卡内容比例。
 - 关联模块：DailySummary / DailySummaryGardenScene / six-card layout / visual QA
+
+- 日期：2026-05-23
+- 偏好类型：交互 / 架构
+- 偏好内容：AI 助手不应停留在“输入 -> 点解析 -> 选候选”的僵硬模式；下一阶段默认按“聊天式全能助手 + 更智能自动版”规划，支持历史记录问答、建议、解析录入和数据修改。低风险动作可自动执行并提供 undo，中高风险动作必须确认，破坏性和设置类动作默认阻断。
+- 默认继承范围：AI 助手、AI 解析、AI 自动动作、AI 记忆、AI 回看、任务/日记/健康等由 AI 触发的数据修改。
+- 反例（不应采用）：只给解析页套聊天皮肤；让模型直接写库；无审计无撤销地后台静默执行；为了快速上线跳过 action registry / risk policy / command executor 边界。
+- 关联模块：AIAssistant / AI Chat / AI Automation / aiAssistant commands
+
+- 日期：2026-05-24
+- 偏好类型：交互 / 视觉 / 架构
+- 偏好内容：AI 对话助手 UI 第一版应以验证交互的功能原型为目标，采用一个 chat composer + 对话流 + 可收起 Inspector；流内只放候选、动作、依据、澄清和工具的摘要卡，完整编辑与审计细节放 Inspector。视觉方向继承 DailySummary 的浅色拟真“温室书房”，但业务逻辑、消息合同、动作合同、风险策略和执行器必须 headless，方便未来设计师重画。
+- 默认继承范围：AI 助手 UI、AI 消息流、候选卡、动作卡、Inspector、Composer、设计师重构交接。
+- 反例（不应采用）：把 `CandidateCards` 或某套卡片 DOM 当成长期协议；把玻璃/木质/纸张材质写入业务合同；为了视觉原型改 orchestrator/risk/executor；测试锁死 DOM 层级、卡片壳、tab 宽度或最终设计样式。
+- 关联模块：AIAssistant / AI Chat UI / Inspector / DailySummary visual language
+
+- 日期：2026-05-23
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户要求先搜索网络资料和相关项目，再为“聊天式全能 AI 助手 + 智能自动执行”写详细计划文档；该方向要一起纳入此前 AI 解析录入稳定性、准确性和字段精细度加固。
+- 落地动作：新增 `docs/plans/2026-05-23-ai-chat-assistant-automation-design.md` 与 `docs/plans/2026-05-23-ai-chat-assistant-automation-implementation-plan.md`，并更新 `docs/ai/README.md`、`docs/ai/LOCATIONS.md`、`docs/ai/MODULES/ai-assistant.md`。
+- 后续约束：后续实施 AI 聊天助手时，先保留并复用现有 parse / recall / coach / context pack / command 边界；新增 chat orchestrator、action proposal、risk policy 和 executor 后，再逐步打开低风险自动执行。
+- 关联模块：AIAssistant / AI Chat / AI Automation / docs/plans
+
+- 日期：2026-05-24
+- 对话类型：关键修改 / 关键偏好
+- 对话摘要：用户进一步确认 AI 助手最终必须在一个对话窗口里完成任何事，不能继续把解析、回看、建议和数据修改做成多个机械入口；同时要求补齐 AI 提问/待确认机制，避免解析失败时装懂，避免回复只局限于数据和卡片而失去网页版 AI 那种充分分析；模型参数、工具能力、能力显示和联网安全希望完全照搬 Cherry Studio。
+- 落地动作：补充 `2026-05-23-ai-chat-assistant-automation-*` 两份计划，加入单一对话窗口、澄清追问、自然分析层 + 操作层、消息记录策略、Cherry Studio 风格 composer/model/tool/capability/web-search/knowledge-base/MCP 设计，并同步更新 AI 索引与模块文档。
+- 后续约束：后续实现 AI 助手时，主界面只能有一个主要 chat composer；内部可以调度 parse/recall/coach/action，但不能让用户面对多个主模式入口。assistant 回复要先能正常分析和交流，再附操作卡；本地记录外发到联网搜索或 MCP 前必须有隐私确认。
+- 关联模块：AIAssistant / AI Chat / Web Search / MCP / Model Settings
+
+- 日期：2026-05-24
+- 偏好类型：视觉 / 响应式 / 设计交接
+- 偏好内容：`.figma/24_295`、`.figma/35_183` 与 `.figma/35_508` 这批页面按当前 DailySummary 新版温室花园体系落地；Calendar、Notes、JournalLibrary 使用深绿侧栏、浅色顶栏、全局温室背景和浅色双边框工作卡，所有主工作卡底边要响应式贴近背景石墙上沿。
+- 默认继承范围：周历面板、笔记/日记、后续同类温室工作台页面、设计师重构交接。
+- 反例（不应采用）：把旧木框玻璃卡、通用 AntD Card 壳、固定高度凑图、运行时代码直引 `.figma/*`、或把 DailySummary 旧版结构当作新页面参考。
+- 关联模块：App Shell / Calendar / WeekView / Notes / JournalLibrary / DailySummaryExport
+
+- 日期：2026-05-24
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户要求实现三个 Figma 页面重构计划：`.figma/24_295` 对应周历，`.figma/35_183` 同时对应 Notes 与 JournalLibrary，`.figma/35_508` 只替换每日总结导出长图；应用内 DailySummary 页面只作为参考，不得被导出长图或全局壳层重构倒灌。
+- 落地动作：新增共享温室 shell 样式；Calendar/WeekView、Notes/JournalLibrary 改为温室工作台；DailySummaryExport 改为 1600px 内容驱动高度长图，并让 DailySummary 与 Statistics 的 daily 导出捕获使用 1600 宽和 scrollHeight。
+- 后续约束：后续继续调这三页时，先检查共享 shell 与业务逻辑是否分离；WeekView 滚动条补偿、Notes/Journals 数据边界、DailySummary 应用内六卡舞台都不得因视觉改动被破坏。
+- 关联模块：App Shell / Calendar / Notes / JournalLibrary / DailySummaryExport / Statistics export
+
+- 日期：2026-05-27
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户要求按 `.figma/37_210` 重构专注时钟，并特别强调去除底部小贴士横条、内容主卡底边响应式贴近背景石墙上沿、参考 DailySummary/周历/笔记日记已完成 UI 重构案例，同时分析设计稿中意义不明或无现有逻辑的板块并给出真实业务适配。
+- 落地动作：将 FocusTimer 纳入 App scenic/full-bleed 页面；新增 focus Figma 资产 manifest 与运行时资产目录；普通页改为温室执行台，左侧为 `今日目标 + 最近专注`，右侧为复合计时主卡与 `成长预览 / 专注成就`；小贴士横条不复制不使用；成就从已有 `focusLogs` 派生，植物区不展示伪造等级或经验。
+- 后续约束：后续再调 FocusTimer 时，先核对 `.figma/37_210` 资产清单和 FocusTimer 防复犯记录；用户背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景；全屏态不显示日期；补录入口继续遵循 `settings.focus.allowManualEntry`；暂停中的会话不得被外部快捷开始改写标签。
+- 关联模块：FocusTimer / App scenic layout / focus figma assets / focusLogs / UserOptions focus settings

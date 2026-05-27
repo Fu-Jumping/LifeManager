@@ -895,6 +895,122 @@ describe('ai assistant commands', () => {
     expect(addFocusSession).not.toHaveBeenCalled();
   });
 
+  it('rejects a focus candidate when the computed end time is still in the future', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+    });
+
+    await expect(
+      commands.confirmFocusCandidate(
+        {
+          date: '2026-04-18',
+          startTime: '23:30',
+          endTime: '23:50',
+          duration: 20,
+          tag: 'Night focus',
+        },
+        {
+          defaultDate: '2026-04-18',
+          nowIso: '2026-04-17T23:40:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('不能补录未来的专注记录');
+
+    expect(addFocusSession).not.toHaveBeenCalled();
+  });
+
+  it('rejects a focus candidate when it conflicts with an existing session', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+      readSnapshot: async () => ({
+        focusLogs: [
+          {
+            id: 'focus-existing-1',
+            date: '2026-04-17',
+            startTime: '14:00',
+            endTime: '14:30',
+            duration: 30,
+            tag: 'existing',
+            createdAt: '2026-04-17T14:00:00.000Z',
+            updatedAt: '2026-04-17T14:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      } as unknown as DBData),
+    });
+
+    await expect(
+      commands.confirmFocusCandidate(
+        {
+          date: '2026-04-17',
+          startTime: '14:15',
+          endTime: '14:45',
+          duration: 30,
+          tag: 'Focus block',
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T15:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('与已有记录时间冲突');
+
+    expect(addFocusSession).not.toHaveBeenCalled();
+  });
+
+  it('allows concurrent focus candidates to bypass conflict checks', async () => {
+    const addFocusSession = vi.fn(async () => undefined);
+    const commands = createAIAssistantCommands({
+      focusCommands: {
+        addFocusSession,
+        replaceFocusSession: vi.fn(),
+        deleteFocusSession: vi.fn(),
+      },
+      readSnapshot: async () => ({
+        focusLogs: [
+          {
+            id: 'focus-existing-2',
+            date: '2026-04-17',
+            startTime: '14:00',
+            endTime: '14:30',
+            duration: 30,
+            tag: 'existing',
+            createdAt: '2026-04-17T14:00:00.000Z',
+            updatedAt: '2026-04-17T14:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      } as unknown as DBData),
+    });
+
+    await commands.confirmFocusCandidate(
+      {
+        date: '2026-04-17',
+        startTime: '14:15',
+        endTime: '14:45',
+        duration: 30,
+        tag: 'Focus block',
+        isConcurrent: true,
+      },
+      {
+        defaultDate: '2026-04-17',
+        nowIso: '2026-04-17T15:00:00.000Z',
+      },
+    );
+
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+  });
+
   it('confirms a habit record candidate through the existing habit command boundary', async () => {
     const upsertHabitRecord = vi.fn(async (input) => ({
       record: {
@@ -962,6 +1078,39 @@ describe('ai assistant commands', () => {
         },
       ),
     ).rejects.toThrow('习惯记录候选缺少明确数值');
+
+    expect(upsertHabitRecord).not.toHaveBeenCalled();
+  });
+
+  it('rejects a habit record candidate when the selected habit is missing', async () => {
+    const upsertHabitRecord = vi.fn(async (input) => ({
+      record: {
+        id: 'habit-record-1',
+        ...input,
+        completed: true,
+      },
+      records: [],
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord,
+        saveHabit: vi.fn(),
+        archiveHabit: vi.fn(),
+      },
+    });
+
+    await expect(
+      commands.confirmHabitRecordCandidate(
+        {
+          habitTargetHint: '睡前复盘',
+          value: 1,
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('请选择要写入的习惯');
 
     expect(upsertHabitRecord).not.toHaveBeenCalled();
   });
@@ -1183,6 +1332,114 @@ describe('ai assistant commands', () => {
         },
       ),
     ).rejects.toThrow('Custom habit is missing a valid interval');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a habit candidate when the title is missing', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-missing-title',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: '   ',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('习惯候选缺少标题');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a habit candidate when the goal is not positive', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-missing-goal',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 0,
+          unit: '分钟',
+          frequency: {
+            type: 'daily',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('习惯候选缺少有效目标');
+
+    expect(saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a habit candidate when the unit is missing', async () => {
+    const saveHabit = vi.fn(async (habit) => ({
+      habit,
+      habits: [habit],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      habitCommands: {
+        upsertHabitRecord: vi.fn(),
+        saveHabit,
+        archiveHabit: vi.fn(),
+      },
+      createId: () => 'habit-ai-missing-unit',
+    });
+
+    await expect(
+      commands.confirmHabitCandidate(
+        {
+          title: '晚间拉伸',
+          type: 'time',
+          goal: 15,
+          unit: '   ',
+          frequency: {
+            type: 'daily',
+          },
+        },
+        {
+          defaultDate: '2026-04-17',
+          nowIso: '2026-04-17T12:00:00.000Z',
+        },
+      ),
+    ).rejects.toThrow('习惯候选缺少单位');
 
     expect(saveHabit).not.toHaveBeenCalled();
   });
@@ -1822,6 +2079,89 @@ describe('ai assistant commands', () => {
         nowIso: '2026-04-17T12:00:00.000Z',
       }),
     );
+  });
+
+  it('ignores non-positive water intakes while still applying a valid goal', async () => {
+    const setWaterGoal = vi.fn(async () => ({
+      record: {
+        id: 'water:2026-04-17',
+        date: '2026-04-17',
+        amount: 0,
+        goal: 2200,
+        goalUpdatedAt: '2026-04-17T12:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-04-17T12:00:00.000Z',
+        updatedAt: '2026-04-17T12:00:00.000Z',
+        deletedAt: null,
+      },
+      records: [],
+    }));
+    const addWaterIntake = vi.fn();
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord: vi.fn(),
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord: vi.fn(),
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake,
+        setWaterGoal,
+        softDeleteWaterIntake: vi.fn(),
+      },
+    });
+
+    await commands.confirmWaterCandidate(
+      {
+        date: '2026-04-17',
+        goal: 2200,
+        intakes: [
+          { amount: 0, time: '09:00' },
+          { amount: -200, time: '10:00' },
+        ],
+      },
+      {
+        defaultDate: '2026-04-17',
+        defaultGoal: 2000,
+        nowIso: '2026-04-17T12:00:00.000Z',
+      },
+    );
+
+    expect(setWaterGoal).toHaveBeenCalledTimes(1);
+    expect(addWaterIntake).not.toHaveBeenCalled();
+  });
+
+  it('skips applying a water goal when only non-positive data is provided', async () => {
+    const setWaterGoal = vi.fn();
+    const addWaterIntake = vi.fn();
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveSleepRecord: vi.fn(),
+        softDeleteSleepRecord: vi.fn(),
+        saveDietRecord: vi.fn(),
+        softDeleteDietRecord: vi.fn(),
+        addWaterIntake,
+        setWaterGoal,
+        softDeleteWaterIntake: vi.fn(),
+      },
+    });
+
+    const result = await commands.confirmWaterCandidate(
+      {
+        goal: 0,
+        intakes: [{ amount: 0 }],
+      },
+      {
+        defaultDate: '2026-04-17',
+        defaultGoal: 2000,
+        nowIso: '2026-04-17T12:00:00.000Z',
+      },
+    );
+
+    expect(setWaterGoal).not.toHaveBeenCalled();
+    expect(addWaterIntake).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      appliedGoal: false,
+      intakeCount: 0,
+    });
   });
 
   it('rejects a sleep candidate when the bedtime or wake time is not an explicit clock value', async () => {
