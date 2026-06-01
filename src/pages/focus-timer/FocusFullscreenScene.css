@@ -1,0 +1,284 @@
+.focus-fullscreen-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+  background-color: #0b1618;
+  background-position: center;
+  background-size: cover;
+  color: #f7fff2;
+  font-family: "Inter", "Microsoft YaHei", sans-serif;
+  transform-origin: center;
+  will-change: opacity, transform, filter;
+}
+
+.focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene {
+  animation: focusFullscreenSceneEnter 320ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+}
+
+.focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene {
+  animation: focusFullscreenSceneExit 280ms cubic-bezier(0.32, 0, 0.67, 0) both;
+}
+
+.focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__settings-host,
+.focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__exit-button,
+.focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__center {
+  animation: focusFullscreenContentEnter 360ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+}
+
+.focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__settings-host,
+.focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__exit-button,
+.focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__center {
+  animation: focusFullscreenContentExit 220ms ease both;
+}
+
+.focus-fullscreen-scene__shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at center, rgba(8, 26, 22, 0.28), rgba(2, 10, 12, 0.72)),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.46));
+}
+
+.focus-fullscreen-scene__settings-host {
+  position: absolute;
+  z-index: 2;
+  top: 28px;
+  left: 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.focus-fullscreen-scene__settings-drawer {
+  display: flex;
+  flex-direction: row;
+  gap: 12px;
+  transform-origin: center left;
+  will-change: opacity, transform;
+}
+
+.focus-fullscreen-scene__settings-drawer[data-state='open'] {
+  animation: focusFullscreenSettingsDrawerIn 180ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+}
+
+.focus-fullscreen-scene__settings-drawer[data-state='closing'] {
+  pointer-events: none;
+  animation: focusFullscreenSettingsDrawerOut 180ms cubic-bezier(0.32, 0, 0.67, 0) both;
+}
+
+.focus-fullscreen-scene__tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(247, 255, 242, 0.36);
+  border-radius: 999px;
+  background: rgba(5, 20, 18, 0.42);
+  color: #f7fff2;
+  box-shadow:
+    0 20px 40px rgba(0, 0, 0, 0.26),
+    0 8px 18px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.22));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.focus-fullscreen-scene__tool-button:hover {
+  border-color: rgba(247, 255, 242, 0.48);
+  background: rgba(11, 30, 28, 0.48);
+  box-shadow:
+    0 24px 46px rgba(0, 0, 0, 0.28),
+    0 10px 20px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transform: translateY(-1px);
+}
+
+.focus-fullscreen-scene__tool-button img {
+  width: 20px;
+  height: 20px;
+  filter: brightness(0) invert(1);
+  opacity: 0.92;
+}
+
+.focus-fullscreen-scene__tool-button svg {
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.26));
+}
+
+.focus-fullscreen-scene__exit-button {
+  position: absolute;
+  z-index: 2;
+  top: 28px;
+  right: 32px;
+}
+
+.focus-fullscreen-scene__center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: min(860px, calc(100vw - 80px));
+  height: 100%;
+  margin: 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
+}
+
+.focus-fullscreen-scene__eyebrow {
+  margin-bottom: 16px;
+  color: rgba(247, 255, 242, 0.78);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.focus-fullscreen-scene__center h1 {
+  margin: 0;
+  font-size: clamp(42px, 5vw, 78px);
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.focus-fullscreen-scene__time {
+  margin-top: 26px;
+  font-family: "JetBrains Mono", "Roboto Mono", monospace;
+  font-size: clamp(76px, 12vw, 168px);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.focus-fullscreen-scene__selection {
+  display: inline-block;
+  max-width: min(720px, 86vw);
+  margin-top: 24px;
+  padding: 0 6px 14px;
+  box-sizing: border-box;
+  color: rgba(247, 255, 242, 0.9);
+  font-size: clamp(18px, 2vw, 28px);
+  font-weight: 700;
+  text-shadow: none;
+  filter:
+    drop-shadow(0 8px 18px rgba(0, 0, 0, 0.48))
+    drop-shadow(0 18px 34px rgba(0, 0, 0, 0.3));
+  line-height: 1.32;
+}
+
+.focus-fullscreen-scene__selection-text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.32;
+}
+
+.focus-fullscreen-scene__controls {
+  display: flex;
+  gap: 14px;
+  margin-top: 42px;
+}
+
+@keyframes focusFullscreenSceneEnter {
+  from {
+    opacity: 0.18;
+    filter: saturate(0.84) brightness(1.08);
+    transform: scale(0.965);
+  }
+
+  to {
+    opacity: 1;
+    filter: saturate(1) brightness(1);
+    transform: scale(1);
+  }
+}
+
+@keyframes focusFullscreenSceneExit {
+  from {
+    opacity: 1;
+    filter: saturate(1) brightness(1);
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0.08;
+    filter: saturate(0.8) brightness(1.12);
+    transform: scale(0.975);
+  }
+}
+
+@keyframes focusFullscreenContentEnter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes focusFullscreenContentExit {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+}
+
+@keyframes focusFullscreenSettingsDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scaleX(0.88);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+}
+
+@keyframes focusFullscreenSettingsDrawerOut {
+  from {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateX(-16px) scaleX(0.88);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene,
+  .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene,
+  .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__settings-host,
+  .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__exit-button,
+  .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__center,
+  .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__settings-host,
+  .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__exit-button,
+  .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__center,
+  .focus-fullscreen-scene__settings-drawer {
+    animation: none;
+  }
+
+  .focus-fullscreen-scene__tool-button {
+    transition: none;
+  }
+}

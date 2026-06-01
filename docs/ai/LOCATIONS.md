@@ -99,28 +99,37 @@
 看：
 
 - `src/pages/FocusTimer.tsx`
-- `src/pages/focus-timer/focusTimerGarden.css`
+- `src/pages/focus-timer/useFocusTimerController.ts`
+- `src/pages/focus-timer/useFocusTimerMedia.ts`
+- `src/pages/focus-timer/useFocusTargets.ts`
+- `src/pages/focus-timer/useFocusRecords.ts`
+- `src/pages/focus-timer/FocusTimerGardenScene.tsx`
+- `src/pages/focus-timer/FocusFullscreenScene.tsx`
+- `src/pages/focus-timer/FocusMainCard.tsx`
+- `src/pages/focus-timer/FocusGoalCard.tsx`
+- `src/pages/focus-timer/FocusGrowthPanel.tsx`
+- `src/pages/focus-timer/FocusContentPicker.tsx`
 - `src/pages/focus-timer/FocusTimerBackgroundPanel.tsx`
 - `src/pages/focus-timer/FocusTimerAudioPanel.tsx`
 - `src/pages/focus-timer/FocusTimerDisplayPanel.tsx`
 - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
-- `src/assets/figma-greenhouse/focus/*`
+- `scripts/visual-qa/figma-greenhouse-parity.mjs`
 
 搜索：
 
-- `focus-garden-scene`
-- `focus-growth-panel`
+- `focus-greenhouse-scene`
+- `focus-main-card`
+- `focus-control-buttons`
+- `focus-fullscreen-scene`
+- `useFocusTimerController`
+- `useFocusTargets`
+- `useFocusRecords`
 - `figmaGreenhouseAssetGroups.focus`
-- `FOCUS_FOREGROUND_COLOR`
-- `focusOverlayIconButtonStyle`
-- `FOCUS_SIDEBAR_CARD_SURFACE`
-- `useTransientScrollbar`
 
 注意：
 
-- `.figma/37_210` 对应的专注时钟是 full-bleed 温室执行台；普通页应走 App scenic content，不能回到普通内容页 padding/margin。
-- 底部小贴士横条已确认移除；植物区只能作为 `成长预览`，成就从真实 `focusLogs` 派生。
-- 用户背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景。
+- 2026-05-27 的 `.figma/37_210` 温室执行台已按干净基线重做完成；普通页是温室执行台，全屏态是独立沉浸窗。
+- 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈
 

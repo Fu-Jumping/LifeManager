@@ -113,6 +113,7 @@ describe('captureElementToPngDataUrl', () => {
     host.style.position = 'fixed';
     host.style.top = '0';
     host.style.left = '-9999px';
+    host.style.width = '1600px';
     host.style.zIndex = '-1';
 
     const element = document.createElement('div');
@@ -131,6 +132,8 @@ describe('captureElementToPngDataUrl', () => {
       expect(clonedHost?.style.position).toBe('fixed');
       expect(clonedHost?.style.top).toBe('0px');
       expect(clonedHost?.style.left).toBe('0px');
+      expect(clonedHost?.style.width).toBe('1600px');
+      expect(clonedHost?.style.overflow).toBe('visible');
       expect(clonedHost?.style.zIndex).toBe('0');
 
       return {
@@ -142,5 +145,59 @@ describe('captureElementToPngDataUrl', () => {
 
     expect(element.hasAttribute('data-export-capture-target')).toBe(false);
     expect(host.hasAttribute('data-export-capture-host-active')).toBe(false);
+  });
+
+  it('uses the explicit html2canvas width for cloned hidden hosts even when scrollWidth is inflated', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-export-capture-host', 'true');
+    host.style.position = 'fixed';
+    host.style.top = '0';
+    host.style.left = '-9999px';
+    host.style.width = '1600px';
+
+    const element = document.createElement('div');
+    host.appendChild(element);
+    document.body.appendChild(host);
+
+    Object.defineProperty(element, 'scrollWidth', {
+      configurable: true,
+      value: 1761,
+    });
+    element.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1600,
+      bottom: 3200,
+      width: 1600,
+      height: 3200,
+      toJSON: () => ({}),
+    });
+
+    html2canvasMock.mockImplementation(async (_element: HTMLElement, options?: { onclone?: (doc: Document) => void | Promise<void> }) => {
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = host.outerHTML;
+
+      await options?.onclone?.(clonedDocument);
+
+      const clonedHost = clonedDocument.querySelector<HTMLElement>('[data-export-capture-host-active]');
+      expect(clonedHost?.style.width).toBe('1600px');
+
+      return {
+        toDataURL: () => 'data:image/png;base64,cloned-width',
+      };
+    });
+
+    await expect(
+      captureElementToPngDataUrl(element, {
+        html2canvas: {
+          width: 1600,
+          windowWidth: 1600,
+          height: 3200,
+          windowHeight: 3200,
+        },
+      }),
+    ).resolves.toBe('data:image/png;base64,cloned-width');
   });
 });

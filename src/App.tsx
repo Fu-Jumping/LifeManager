@@ -267,7 +267,9 @@ const DailySummaryExportVisualPreview: React.FC = () => {
         import('./test/figmaGreenhouseFixtures'),
       ]);
       const params = new URLSearchParams(window.location.search);
-      const props = fixtures.buildFigmaGreenhouseExportProps(params.get('long') === '1');
+      const longParam = params.get('long');
+      const fixtureMode = longParam === '2' ? 'ultra' : longParam === '1';
+      const props = fixtures.buildFigmaGreenhouseExportProps(fixtureMode);
 
       if (!cancelled) {
         setPreviewNode(<DailySummaryExport {...props} />);
@@ -528,6 +530,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    const cleanups: Array<() => void> = [];
     
     // Zoom handling
     if (api?.onZoomChanged) {
@@ -535,10 +538,12 @@ const AppInner: React.FC = () => {
         messageApi.open({
           key: 'zoom-percent',
           content: `缩放：${percent}%`,
-          duration: 0.8,
+          duration: 1.1,
         });
       });
-      // Cleanup for zoom listener if needed (though usually global)
+      if (dispose) {
+        cleanups.push(dispose);
+      }
     }
 
     // Window maximization handling
@@ -546,10 +551,14 @@ const AppInner: React.FC = () => {
       const cleanup = api.onMaximizedChange((isMax) => {
         setIsMaximized(isMax);
       });
-      return () => {
-        if (cleanup) cleanup();
-      };
+      if (cleanup) {
+        cleanups.push(cleanup);
+      }
     }
+
+    return () => {
+      cleanups.forEach((cleanup) => cleanup());
+    };
   }, [messageApi]);
 
   useEffect(() => {

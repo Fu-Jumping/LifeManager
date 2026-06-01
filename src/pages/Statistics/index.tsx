@@ -275,6 +275,8 @@ const Statistics: React.FC = () => {
               exportTemplate: exportTarget.exportTemplate,
               effectiveRange: exportTarget.effectiveRange,
           });
+          const exportWidth = Math.ceil(exportElement.getBoundingClientRect().width || 1600);
+          const exportHeight = Math.ceil(exportElement.scrollHeight || exportElement.getBoundingClientRect().height);
           const url = await captureElementToPngDataUrl(exportElement, {
               html2canvas: {
                   useCORS: true,
@@ -282,8 +284,12 @@ const Statistics: React.FC = () => {
                   backgroundColor: null,
                   ...(exportTarget.exportTemplate === 'daily'
                       ? {
-                          height: exportElement.scrollHeight,
-                          windowHeight: exportElement.scrollHeight,
+                          width: exportWidth,
+                          height: exportHeight,
+                          windowWidth: exportWidth,
+                          windowHeight: exportHeight,
+                          scrollX: 0,
+                          scrollY: 0,
                         }
                       : {}),
               }

@@ -48,27 +48,35 @@ const resolveManualChunk = (id: string) => {
   return undefined
 }
 
+const rendererOnly = process.env.LM_RENDERER_ONLY === '1'
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
     react(),
-    electron({
-      main: {
-        entry: 'electron/main.ts',
-        onstart({ startup }) {
-          return startElectronDevApp(startup)
-        },
-      },
-      preload: {
-        input: 'electron/preload.ts',
-        onstart(args) {
-          return reloadOrStartElectronDevApp(args, {
-            electronApp: (process as NodeJS.Process & { electronApp?: unknown }).electronApp,
-          })
-        },
-      },
-    }),
-    renderer(),
+    ...(
+      rendererOnly
+        ? []
+        : [
+          electron({
+            main: {
+              entry: 'electron/main.ts',
+              onstart({ startup }) {
+                return startElectronDevApp(startup)
+              },
+            },
+            preload: {
+              input: 'electron/preload.ts',
+              onstart(args) {
+                return reloadOrStartElectronDevApp(args, {
+                  electronApp: (process as NodeJS.Process & { electronApp?: unknown }).electronApp,
+                })
+              },
+            },
+          }),
+          renderer(),
+        ]
+    ),
   ],
   build: {
     rollupOptions: {

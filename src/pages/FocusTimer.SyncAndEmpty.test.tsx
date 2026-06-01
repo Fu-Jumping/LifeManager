@@ -81,7 +81,8 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
   it('今日任务不展示已删除任务', async () => {
     render(<FocusTimer />);
 
-    await screen.findByText('Task A');
+    const goalCard = screen.getByTestId('focus-goal-card');
+    await within(goalCard).findByText('Task A');
     expect(screen.queryByText('Deleted Task')).not.toBeInTheDocument();
   });
 
@@ -89,21 +90,20 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     (window as any).__test_db__.tasks = [];
     render(<FocusTimer />);
 
-    await screen.findByText('今日暂无计划任务');
-    const sidebarCard = screen.getByText('今日目标').closest('.ant-card') as HTMLElement;
-    expect(sidebarCard).toBeTruthy();
-    const noDataDescriptions = within(sidebarCard)
+    const goalCard = screen.getByTestId('focus-goal-card');
+    await within(goalCard).findByText('今天暂无任务');
+    const noDataDescriptions = within(goalCard)
       .queryAllByText('No data')
       .filter(el => el.classList.contains('ant-empty-description'));
     expect(noDataDescriptions.length).toBe(0);
 
-    const habitTab = screen.getByRole('tab', { name: /习惯打卡/ });
+    const habitTab = within(goalCard).getByRole('tab', { name: /习惯打卡/ });
     act(() => {
       fireEvent.click(habitTab);
     });
 
-    await screen.findByText('今日暂无习惯');
-    const noDataDescriptionsAfterTab = within(sidebarCard)
+    await within(goalCard).findByText('今天暂无习惯');
+    const noDataDescriptionsAfterTab = within(goalCard)
       .queryAllByText('No data')
       .filter(el => el.classList.contains('ant-empty-description'));
     expect(noDataDescriptionsAfterTab.length).toBe(0);
@@ -113,12 +113,13 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     (window as any).__test_db__.habits = [];
     render(<FocusTimer />);
 
-    const habitTab = await screen.findByRole('tab', { name: /习惯打卡/ });
+    const goalCard = screen.getByTestId('focus-goal-card');
+    const habitTab = await within(goalCard).findByRole('tab', { name: /习惯打卡/ });
     act(() => {
       fireEvent.click(habitTab);
     });
 
-    await screen.findByText('今日暂无习惯');
+    await within(goalCard).findByText('今天暂无习惯');
 
     act(() => {
       window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
@@ -139,7 +140,7 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
       }));
     });
 
-    expect(await screen.findByText('跑步')).toBeInTheDocument();
+    expect(await within(goalCard).findByText('跑步')).toBeInTheDocument();
   });
 
   it('今日习惯列表不显示已 tombstone 的习惯', async () => {
@@ -169,32 +170,33 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
 
     render(<FocusTimer />);
 
-    const habitTab = await screen.findByRole('tab', { name: /习惯打卡/ });
+    const goalCard = screen.getByTestId('focus-goal-card');
+    const habitTab = await within(goalCard).findByRole('tab', { name: /习惯打卡/ });
     act(() => {
       fireEvent.click(habitTab);
     });
 
-    expect(await screen.findByText('Active Habit')).toBeInTheDocument();
+    expect(await within(goalCard).findByText('Active Habit')).toBeInTheDocument();
     expect(screen.queryByText('Deleted Habit')).not.toBeInTheDocument();
   });
 
   it('勾选完成基于最新 DB，避免已删任务被写回', async () => {
     render(<FocusTimer />);
 
-    await screen.findByText('Task A');
+    const goalCard = screen.getByTestId('focus-goal-card');
+    await within(goalCard).findByText('Task A');
     (window as any).__test_db__.tasks = [];
 
-    const title = screen.getByText('Task A');
-    const listItem = title.closest('.ant-list-item') as HTMLElement;
-    expect(listItem).toBeTruthy();
+    const title = within(goalCard).getByText('Task A');
+    const targetRow = title.closest('.focus-target-row') as HTMLElement;
+    expect(targetRow).toBeTruthy();
 
-    const buttons = within(listItem).getAllByRole('button');
     act(() => {
-      fireEvent.click(buttons[0]);
+      fireEvent.click(within(targetRow).getByTitle('完成任务'));
     });
 
     await waitFor(() => {
-      expect(screen.queryByText('Task A')).not.toBeInTheDocument();
+      expect(within(goalCard).queryByText('Task A')).not.toBeInTheDocument();
     });
 
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();

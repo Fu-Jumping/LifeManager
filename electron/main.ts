@@ -149,6 +149,17 @@ function registerWindowIpc () {
     const window = BrowserWindow.fromWebContents(event.sender);
     window?.close();
   });
+
+  ipcMain.handle('window-control:set-fullscreen', (event, enabled?: boolean) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || window.isDestroyed()) {
+      return false;
+    }
+
+    const nextFullscreen = enabled === true;
+    window.setFullScreen(nextFullscreen);
+    return window.isFullScreen();
+  });
 }
 
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {

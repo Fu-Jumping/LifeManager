@@ -1,0 +1,198 @@
+import type React from 'react';
+import type { Dayjs } from 'dayjs';
+import type { FocusLog, Habit, HabitRecord, Task } from '../../types';
+
+export type FocusTimerMode = 'pomodoro' | 'custom' | 'stopwatch';
+
+export type FocusSettingsPanelKey = 'audio' | 'background' | 'display';
+
+export type FocusSelection =
+  | { type: 'task'; taskId: string; label: string }
+  | { type: 'habit'; habitId: string; label: string }
+  | { type: 'custom'; label: string }
+  | null;
+
+export interface FocusTimerControllerState {
+  mode: FocusTimerMode;
+  customMinutes: number;
+  hasStarted: boolean;
+  isActive: boolean;
+  timeSeconds: number;
+  initialTimeSeconds: number;
+  startedAtMs: number | null;
+  elapsedMs: number;
+  displayTime: string;
+  statusLabel: '未开始' | '专注中' | '暂停中';
+  modeStatusLabel: string;
+  selection: FocusSelection;
+  canStart: boolean;
+}
+
+export interface UseFocusTimerControllerOptions {
+  defaultDurationMinutes: number;
+  volume: number;
+  soundsEnabled: boolean;
+  selection: FocusSelection;
+  onSelectionChange: (selection: FocusSelection) => void;
+  onSaveFocusLog: (log: Omit<FocusLog, 'id'>) => Promise<void>;
+  onInfo: (message: string) => void;
+  onWarning: (message: string) => void;
+  onSuccess: (message: string) => void;
+  onError: (message: string) => void;
+  confirmStop: (options: { onOk: () => Promise<void> }) => void;
+  playSfx: (fileName: 'start' | 'end' | 'break') => void;
+}
+
+export interface UseFocusTimerControllerResult {
+  state: FocusTimerControllerState;
+  setMode: (mode: FocusTimerMode) => void;
+  setCustomMinutes: (minutes: number) => void;
+  setSelection: (selection: FocusSelection) => void;
+  start: () => void;
+  pause: () => void;
+  resume: () => void;
+  requestStop: () => void;
+  reset: () => void;
+  rejectExternalStartIfBusy: () => boolean;
+}
+
+export type FocusRecentRecordPlantAsset =
+  | 'mpnkv0zu-vhh5w3e.png'
+  | 'mpnkv0zu-fu4329x.png'
+  | 'mpnkv0zu-d1w8whw.png'
+  | 'mpnkv0zu-v4qpckq.png';
+
+export interface FocusRecentRecordView {
+  id: string;
+  date: string;
+  label: string;
+  duration: number;
+  plantAssetName: FocusRecentRecordPlantAsset;
+  log: FocusLog;
+}
+
+export interface FocusAchievementView {
+  key: 'sprout' | 'growth' | 'bloom';
+  title: string;
+  threshold: 10 | 50 | 100;
+  unlocked: boolean;
+  progressText: string;
+  assetName: 'mpnkv0zu-giaj6in.png' | 'mpnkv0zu-jjjualy.png' | 'mpnkv0zu-qggw76n.png';
+}
+
+export interface FocusTaskView {
+  id: string;
+  title: string;
+  timeLabel?: string;
+  completed: boolean;
+  sourceTask: Task;
+}
+
+export interface FocusHabitView {
+  id: string;
+  title: string;
+  type: Habit['type'];
+  unit?: string;
+  goal?: number;
+  currentValue: number;
+  completed: boolean;
+  sourceHabit: Habit;
+}
+
+export interface FocusTargetsState {
+  tasks: FocusTaskView[];
+  habits: FocusHabitView[];
+  activeTab: 'tasks' | 'habits';
+  dbLoaded: boolean;
+}
+
+export interface FocusTargetsActions {
+  setActiveTab: (tab: 'tasks' | 'habits') => void;
+  completeTask: (task: FocusTaskView) => Promise<void>;
+  openTaskDetail: (task: FocusTaskView) => void;
+  startTaskFocus: (task: FocusTaskView) => void;
+  toggleBooleanHabit: (habit: FocusHabitView) => Promise<void>;
+  incrementCountHabit: (habit: FocusHabitView) => Promise<void>;
+  startHabitFocus: (habit: FocusHabitView) => void;
+}
+
+export interface UseFocusTargetsOptions {
+  currentDate: string;
+  selection: FocusSelection;
+  onSelectionChange: (selection: FocusSelection) => void;
+  onRequestStartSelection: (selection: Exclude<FocusSelection, null>) => void;
+  rejectExternalStartIfBusy: () => boolean;
+  onOpenTaskDetail: (task: Task) => void;
+}
+
+export interface UseFocusTargetsResult {
+  state: FocusTargetsState;
+  actions: FocusTargetsActions;
+  refreshTargets: () => Promise<void>;
+  raw: {
+    tasks: Task[];
+    habits: Habit[];
+    habitRecords: HabitRecord[];
+  };
+}
+
+export interface UseFocusRecordsResult {
+  focusLogs: FocusLog[];
+  recentRecords: FocusRecentRecordView[];
+  completedFocusCount: number;
+  achievements: FocusAchievementView[];
+  refreshFocusRecords: () => Promise<void>;
+}
+
+export interface FocusBackgroundItem {
+  id: string;
+  name: string;
+  path: string;
+  isCustom?: boolean;
+}
+
+export interface FocusNoiseItem {
+  id: string;
+  name: string;
+  path: string;
+  isCustom?: boolean;
+}
+
+export interface UseFocusTimerMediaResult {
+  audioRef: React.RefObject<HTMLAudioElement | null>;
+  backgrounds: FocusBackgroundItem[];
+  noises: FocusNoiseItem[];
+  currentBg: string | null;
+  currentNoise: string | null;
+  isPlayingNoise: boolean;
+  volume: number;
+  audioMode: 'sequence' | 'random' | 'single';
+  bgMode: 'static' | 'random_timer';
+  bgTimerInterval: number;
+  cardOpacity: number;
+  clockMode: 'timer' | 'clock' | 'both';
+  clockFormat: string;
+  fontFamily: string;
+  currentTime: Dayjs;
+  selectedAtmosphereBackgroundUrl: string | null;
+  makeThumbUrl: (src: string, size?: number) => string;
+  setCurrentBg: (id: string | null) => void;
+  setCurrentNoise: (id: string | null) => void;
+  setVolume: (volume: number) => void;
+  setAudioMode: (mode: 'sequence' | 'random' | 'single') => void;
+  setBgMode: (mode: 'static' | 'random_timer') => void;
+  setBgTimerInterval: (minutes: number) => void;
+  setCardOpacity: (opacity: number) => void;
+  setClockMode: (mode: 'timer' | 'clock' | 'both') => void;
+  setClockFormat: (format: string) => void;
+  setFontFamily: (fontFamily: string) => void;
+  startNoise: () => void;
+  pauseNoise: () => void;
+  playNoise: (noiseId: string) => void;
+  nextTrack: () => void;
+  randomBackground: () => void;
+  randomNoise: () => void;
+  importMedia: (kind: 'background' | 'audio', mode: 'files' | 'folder') => Promise<void>;
+  removeBackground: (id: string) => void;
+  removeNoise: (id: string) => void;
+}

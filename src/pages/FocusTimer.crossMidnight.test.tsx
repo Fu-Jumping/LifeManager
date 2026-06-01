@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
@@ -92,16 +92,17 @@ describe('FocusTimer cross-midnight behavior', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('Task Before Midnight')).toBeInTheDocument();
-    expect(screen.queryByText('Task After Midnight')).not.toBeInTheDocument();
+    const goalCard = screen.getByTestId('focus-goal-card');
+    expect(within(goalCard).getByText('Task Before Midnight')).toBeInTheDocument();
+    expect(within(goalCard).queryByText('Task After Midnight')).not.toBeInTheDocument();
 
     await act(async () => {
       vi.advanceTimersByTime(3000);
       await Promise.resolve();
     });
 
-    expect(screen.getByText('Task After Midnight')).toBeInTheDocument();
-    expect(screen.queryByText('Task Before Midnight')).not.toBeInTheDocument();
+    expect(within(goalCard).getByText('Task After Midnight')).toBeInTheDocument();
+    expect(within(goalCard).queryByText('Task Before Midnight')).not.toBeInTheDocument();
   }, 10000);
 
   it('saves two focus logs when a running session crosses midnight', async () => {
@@ -154,8 +155,7 @@ describe('FocusTimer cross-midnight behavior', () => {
       await Promise.resolve();
     });
 
-    const buttons = screen.getAllByRole('button');
-    const stopButton = buttons.find((button) => button.querySelector('.anticon-stop')) as HTMLButtonElement | undefined;
+    const stopButton = within(screen.getByLabelText('专注控制')).getByTitle('结束专注');
     expect(stopButton).toBeTruthy();
 
     await act(async () => {
@@ -165,7 +165,7 @@ describe('FocusTimer cross-midnight behavior', () => {
 
     const confirmButton = screen
       .getAllByRole('button')
-      .find((button) => button.textContent?.replace(/\s+/g, '') === '确定结束');
+      .find((button) => button.textContent?.replace(/\s+/g, '') === '结束');
     expect(confirmButton).toBeTruthy();
 
     await act(async () => {

@@ -68,6 +68,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),
+  setWindowFullscreen: (enabled: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('window-control:set-fullscreen', enabled),
   close: () => ipcRenderer.send('window-control:close'),
   syncFocusReminderState: (payload: {
     enabled: boolean;

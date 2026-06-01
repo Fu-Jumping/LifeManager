@@ -163,6 +163,24 @@ Get-CimInstance Win32_Process | Where-Object {
 
 如果确认只是残留进程占用，先清理现场，再重跑最终一次 `npm run dev`。
 
+### 4.6 做 Figma 场景页截图 QA 时
+
+- 对 `DailySummary / Calendar / Notes / JournalLibrary / FocusTimer` 这类 `lmVisualPage=*` 场景，优先使用 renderer-only Vite 进程，避免 Electron dev plugin 在自动化环境下自行退出。
+- 当前仓库可用：
+
+```powershell
+$env:LM_RENDERER_ONLY='1'
+npx vite --host 127.0.0.1 --port 5180 --strictPort
+```
+
+- 截图脚本可对这个 renderer-only 进程执行：
+
+```powershell
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180
+```
+
+- 完成后再清掉 `LM_RENDERER_ONLY`，并继续正常的最终 `npm run dev` 启动验证。
+
 ## 5. 完成前检查
 
 如果你要声称“任务已完成”“修复已生效”“入口已统一”，至少要提供新鲜证据：

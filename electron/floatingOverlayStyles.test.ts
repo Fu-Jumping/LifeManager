@@ -6,7 +6,8 @@ const notesCss = readFileSync(new URL('../src/pages/Notes/notes.css', import.met
 
 describe('global floating overlay styles', () => {
   it('styles tooltip and explanatory popover overlays as rounded bubbles', () => {
-    expect(indexCss).toMatch(/--lm-passive-bubble-bg:\s*#000\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-bg:\s*#fff8d7\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-text:\s*#225735\s*;/);
     expect(indexCss).toMatch(/--lm-passive-bubble-radius:\s*18px\s*;/);
     expect(indexCss).toMatch(
       /\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-passive-bubble-bg\)\s*;/,
@@ -16,6 +17,9 @@ describe('global floating overlay styles', () => {
     );
     expect(indexCss).toMatch(
       /\.ant-tooltip\s+\.ant-tooltip-inner,\s*\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-inner\s*\{[\s\S]*box-shadow:\s*var\(--lm-passive-bubble-shadow\)\s*!important\s*;/,
+    );
+    expect(indexCss).toMatch(
+      /\.ant-message\s+\.ant-message-notice-content\s*\{[\s\S]*background:\s*var\(--lm-passive-bubble-bg\)\s*!important\s*;/,
     );
   });
 

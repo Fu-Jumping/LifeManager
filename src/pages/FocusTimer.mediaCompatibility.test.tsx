@@ -123,7 +123,9 @@ const renderFocusTimer = () => render(
 );
 
 const PANEL_TIMEOUT_MS = 15000;
-const DEFAULT_BG_ID = 'default-focus-background';
+const PLANT_BG_ID = 'default-focus-plant-background';
+const HOURGLASS_BG_ID = 'default-focus-hourglass-background';
+const LEGACY_DEFAULT_BG_ID = 'default-focus-background';
 
 describe('FocusTimer local media compatibility', () => {
   beforeEach(() => {
@@ -170,6 +172,14 @@ describe('FocusTimer local media compatibility', () => {
     vi.restoreAllMocks();
   });
 
+  const openBackgroundPanel = () => {
+    fireEvent.click(screen.getByTitle('背景图设置'));
+  };
+
+  const openAudioPanel = () => {
+    fireEvent.click(screen.getByTitle('背景音设置'));
+  };
+
   it('authorizes legacy stored custom background and noise paths before reuse', async () => {
     localStorage.setItem(
       'customBackgrounds',
@@ -201,28 +211,67 @@ describe('FocusTimer local media compatibility', () => {
     });
   });
 
-  it('uses the bundled default background on first launch before any custom upload', async () => {
+  it('uses the greenhouse plant background as the first default and keeps the hourglass as the second preset', async () => {
     const { container } = renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+      openBackgroundPanel();
     });
 
-    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+    const greenhouseThumbnail = await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
+    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(
+      greenhouseThumbnail.compareDocumentPosition(hourglassThumbnail) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(greenhouseThumbnail).toHaveAttribute('src', expect.stringContaining('focustimerbackground.png'));
+    expect(hourglassThumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
 
     await waitFor(() => {
-      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
-        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+      const backgroundLayers = Array.from(container.querySelectorAll('[style]')).filter((element) =>
+        (element as HTMLElement).style.backgroundImage.includes('focustimerbackground.png'),
       );
       expect(backgroundLayers.length).toBeGreaterThan(0);
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(DEFAULT_BG_ID);
+    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
   });
 
-  it('keeps a manually cleared background empty instead of restoring the bundled default', async () => {
+  it('clear background resets to the plant preset without removing either bundled preset', async () => {
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      openBackgroundPanel();
+    });
+
+    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
+
+    act(() => {
+      fireEvent.click(hourglassThumbnail);
+    });
+
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('Defaultpicture.jpg');
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '清除背景' }, { timeout: PANEL_TIMEOUT_MS }));
+
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(screen.getByRole('img', { name: '植物温室' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: '沙漏背景' })).toBeInTheDocument();
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+    expect(cachedFocusSettings.backgroundCleared).toBe(false);
+  });
+
+  it('migrates a cleared or empty background cache to the greenhouse plant default', async () => {
     localStorage.setItem(
       'focusSettings',
       JSON.stringify({
@@ -234,24 +283,99 @@ describe('FocusTimer local media compatibility', () => {
     const { container } = renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+      openBackgroundPanel();
     });
 
-    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focustimerbackground.png');
+    });
+
+    fireEvent.click(screen.getByTitle('进入全屏'));
 
     await waitFor(() => {
-      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
-        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
-      );
-      expect(backgroundLayers).toHaveLength(0);
+      const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
+      expect(fullscreenScene.style.backgroundImage).toContain('focustimerbackground.png');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBeNull();
+    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+    expect(cachedFocusSettings.backgroundCleared).toBe(false);
   });
 
-  it('migrates legacy null background selection to the bundled default when the old cache has no explicit cleared flag', async () => {
+  it('migrates the legacy bundled default selection to the greenhouse plant default', async () => {
+    localStorage.setItem(
+      'focusSettings',
+      JSON.stringify({
+        lastBgId: LEGACY_DEFAULT_BG_ID,
+      }),
+    );
+
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      openBackgroundPanel();
+    });
+
+    await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
+
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+  });
+
+  it('uses the same selected atmosphere background when switching from ordinary mode to fullscreen', async () => {
+    const { container } = renderFocusTimer();
+
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+    });
+
+    fireEvent.click(await screen.findByTitle('进入全屏'));
+
+    await waitFor(() => {
+      const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
+      expect(fullscreenScene.style.backgroundImage).toContain('focustimerbackground.png');
+    });
+  });
+
+  it('applies the hourglass preset to both ordinary and fullscreen atmosphere windows when selected', async () => {
+    const { container } = renderFocusTimer();
+
+    act(() => {
+      openBackgroundPanel();
+    });
+
+    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
+
+    act(() => {
+      fireEvent.click(hourglassThumbnail);
+    });
+
+    await waitFor(() => {
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('Defaultpicture.jpg');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'Defaultpicture.jpg');
+    });
+
+    fireEvent.click(screen.getByTitle('进入全屏'));
+
+    await waitFor(() => {
+      const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
+      expect(fullscreenScene.style.backgroundImage).toContain('Defaultpicture.jpg');
+    });
+
+    const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
+    expect(cachedFocusSettings.lastBgId).toBe(HOURGLASS_BG_ID);
+  });
+
+  it('migrates legacy null background selection to the greenhouse plant default when the old cache has no explicit cleared flag', async () => {
     localStorage.setItem(
       'focusSettings',
       JSON.stringify({
@@ -262,21 +386,21 @@ describe('FocusTimer local media compatibility', () => {
     const { container } = renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+      openBackgroundPanel();
     });
 
-    const thumbnail = await screen.findByRole('img', { name: '默认背景' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+    const thumbnail = await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focustimerbackground.png'));
 
     await waitFor(() => {
-      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
-        (element as HTMLDivElement).style.backgroundImage.includes('Defaultpicture.jpg'),
+      const backgroundLayers = Array.from(container.querySelectorAll('[style]')).filter((element) =>
+        (element as HTMLElement).style.backgroundImage.includes('focustimerbackground.png'),
       );
       expect(backgroundLayers.length).toBeGreaterThan(0);
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(DEFAULT_BG_ID);
+    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
   });
 
   it('imports a new background, shows its thumbnail, and applies the canonical full background url when selected', async () => {
@@ -290,7 +414,7 @@ describe('FocusTimer local media compatibility', () => {
     const { container } = renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+      openBackgroundPanel();
     });
 
     fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: PANEL_TIMEOUT_MS }));
@@ -307,14 +431,12 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const backgroundLayers = Array.from(container.querySelectorAll('div')).filter((element) =>
-        (element as HTMLDivElement).style.backgroundImage.includes('lifemanager-file://D/Focus/bg.png'),
-      );
-      expect(backgroundLayers.length).toBeGreaterThan(0);
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toContain('lifemanager-file://D/Focus/bg.png');
     });
   });
 
-  it('shows a readable duplicate reason when re-importing an existing custom background', async () => {
+  it('skips duplicate custom background imports without adding a second item', async () => {
     localStorage.setItem(
       'customBackgrounds',
       JSON.stringify([
@@ -332,7 +454,7 @@ describe('FocusTimer local media compatibility', () => {
     renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /picture/i }));
+      openBackgroundPanel();
     });
 
     await screen.findByRole('img', { name: 'bg.png' }, { timeout: PANEL_TIMEOUT_MS });
@@ -343,7 +465,6 @@ describe('FocusTimer local media compatibility', () => {
       expect(selectMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'background', mode: 'files' }));
     });
 
-    expect(await screen.findByText('已在素材库中', {}, { timeout: PANEL_TIMEOUT_MS })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('customBackgrounds') ?? '[]')).toHaveLength(1);
   });
 
@@ -358,7 +479,7 @@ describe('FocusTimer local media compatibility', () => {
     const { container } = renderFocusTimer();
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /sound/i }));
+      openAudioPanel();
     });
 
     fireEvent.click(await screen.findByRole('button', { name: '导入文件' }, { timeout: PANEL_TIMEOUT_MS }));

@@ -149,6 +149,7 @@ declare global {
       // Window controls
       minimize: () => void;
       toggleMaximize: () => void;
+      setWindowFullscreen?: (enabled: boolean) => Promise<boolean>;
       close: () => void;
       syncFocusReminderState?: (payload: {
         enabled: boolean;

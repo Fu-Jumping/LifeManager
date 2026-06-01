@@ -139,47 +139,6 @@ export const buildFigmaGreenhouseCalendarDb = (): DBData => ({
   aiExternalToolConfigs: [],
 });
 
-const buildFocusLogs = (long: boolean): FocusLog[] =>
-  Array.from({ length: long ? 36 : 6 }, (_, index) => {
-    const hour = 8 + (index % 10);
-    return {
-      id: `focus-${index}`,
-      date: FIGMA_GREENHOUSE_DATE,
-      startTime: `${String(hour).padStart(2, '0')}:00`,
-      endTime: `${String(hour).padStart(2, '0')}:45`,
-      duration: 45,
-      tag: index % 2 ? '复习' : '自主学习',
-    };
-  });
-
-const buildExportTasks = (long: boolean): Task[] =>
-  Array.from({ length: long ? 28 : 8 }, (_, index) =>
-    createDailyTask({
-      id: `task-${index}`,
-      title: `复习计划 ${index + 1}`,
-      status: index % 3 === 0 ? 'completed' : 'todo',
-      timeSpent: index % 3 === 0 ? 30 : 0,
-      dateMode: index % 5 === 0 ? 'progress' : undefined,
-      progressConfig: index % 5 === 0
-        ? { type: 'count', total: 10, currentCount: index % 10, unit: '次' }
-        : undefined,
-      startDate: index % 5 === 0 ? '2026-05-01' : undefined,
-    }),
-  );
-
-const buildHabits = (long: boolean): Habit[] =>
-  Array.from({ length: long ? 14 : 4 }, (_, index) => ({
-    id: `habit-${index}`,
-    title: `${7 + index}点起床`,
-    type: 'boolean',
-    goal: 1,
-    unit: '次',
-    frequency: { type: 'daily' },
-    archived: false,
-    createdAt: now,
-    updatedAt: now,
-  }));
-
 const buildHabitRecords = (habits: Habit[]): HabitRecord[] =>
   habits.map((habit, index) => ({
     id: `habit-record-${index}`,
@@ -210,9 +169,89 @@ const buildWaterRecord = (): DailyWater => ({
   updatedAt: now,
 });
 
-export const buildFigmaGreenhouseExportProps = (long = false): DailySummaryExportPropsForTest => {
-  const tasks = buildExportTasks(long);
-  const habits = buildHabits(long);
+type ExportFixtureScale = false | true | 'ultra';
+
+const resolveExportFixtureScale = (long: ExportFixtureScale) => {
+  if (long === 'ultra') {
+    return {
+      isLong: true,
+      focusCount: 72,
+      taskCount: 56,
+      habitCount: 28,
+      journalCount: 72,
+      tomorrowCount: 24,
+      wordCount: 36000,
+    };
+  }
+
+  if (long) {
+    return {
+      isLong: true,
+      focusCount: 36,
+      taskCount: 28,
+      habitCount: 14,
+      journalCount: 30,
+      tomorrowCount: 12,
+      wordCount: 18000,
+    };
+  }
+
+  return {
+    isLong: false,
+    focusCount: 6,
+    taskCount: 8,
+    habitCount: 4,
+    journalCount: 4,
+    tomorrowCount: 3,
+    wordCount: 9999,
+  };
+};
+
+const buildFocusLogsByCount = (count: number): FocusLog[] =>
+  Array.from({ length: count }, (_, index) => {
+    const hour = 8 + (index % 10);
+    return {
+      id: `focus-${index}`,
+      date: FIGMA_GREENHOUSE_DATE,
+      startTime: `${String(hour).padStart(2, '0')}:00`,
+      endTime: `${String(hour).padStart(2, '0')}:45`,
+      duration: 45,
+      tag: index % 2 ? '复习' : '自主学习',
+    };
+  });
+
+const buildExportTasksByCount = (count: number): Task[] =>
+  Array.from({ length: count }, (_, index) =>
+    createDailyTask({
+      id: `task-${index}`,
+      title: `复习计划 ${index + 1}`,
+      status: index % 3 === 0 ? 'completed' : 'todo',
+      timeSpent: index % 3 === 0 ? 30 : 0,
+      dateMode: index % 5 === 0 ? 'progress' : undefined,
+      progressConfig: index % 5 === 0
+        ? { type: 'count', total: 10, currentCount: index % 10, unit: '次' }
+        : undefined,
+      startDate: index % 5 === 0 ? '2026-05-01' : undefined,
+    }),
+  );
+
+const buildHabitsByCount = (count: number): Habit[] =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `habit-${index}`,
+    title: `${7 + index}点起床`,
+    type: 'boolean',
+    goal: 1,
+    unit: '次',
+    frequency: { type: 'daily' },
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+export const buildFigmaGreenhouseExportProps = (long: ExportFixtureScale = false): DailySummaryExportPropsForTest => {
+  const scale = resolveExportFixtureScale(long);
+  const tasks = buildExportTasksByCount(scale.taskCount);
+  const habits = buildHabitsByCount(scale.habitCount);
   const sleep: SleepRecord = {
     id: 'sleep-1',
     date: FIGMA_GREENHOUSE_DATE,
@@ -241,19 +280,19 @@ export const buildFigmaGreenhouseExportProps = (long = false): DailySummaryExpor
     date: FIGMA_GREENHOUSE_DATE,
     stats: {
       focus: '9h',
-      words: long ? 18000 : 9999,
+      words: scale.wordCount,
       completion: '1/1',
       tomorrow: 1,
     },
-    focusLogs: buildFocusLogs(long),
+    focusLogs: buildFocusLogsByCount(scale.focusCount),
     tasks,
     habits,
     habitRecords: buildHabitRecords(habits),
     journal: Array.from(
-      { length: long ? 30 : 4 },
+      { length: scale.journalCount },
       (_, index) => `今日学习记录第 ${index + 1} 条：保持复盘，继续推进。`,
     ).join('\n\n'),
-    tomorrowTasks: tasks.slice(0, long ? 12 : 3),
+    tomorrowTasks: tasks.slice(0, scale.tomorrowCount),
     sleep,
     dietRecords,
     waterRecord: buildWaterRecord(),

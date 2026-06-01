@@ -1,8 +1,8 @@
 :root {
-  --lm-passive-bubble-bg: #000;
-  --lm-passive-bubble-text: rgba(255, 255, 255, 0.96);
+  --lm-passive-bubble-bg: #fff8d7;
+  --lm-passive-bubble-text: #225735;
   --lm-passive-bubble-radius: 18px;
-  --lm-passive-bubble-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  --lm-passive-bubble-shadow: 0 14px 30px rgba(78, 96, 45, 0.18), inset 0 0 0 1px rgba(222, 211, 143, 0.76);
 }
 
 .ant-tooltip,
@@ -45,6 +45,19 @@
 
 .ant-popover:not(.ant-popconfirm) .ant-popover-title {
   border-bottom: none !important;
+}
+
+.ant-message .ant-message-notice-content {
+  background: var(--lm-passive-bubble-bg) !important;
+  color: var(--lm-passive-bubble-text) !important;
+  border: none !important;
+  border-radius: var(--lm-passive-bubble-radius) !important;
+  box-shadow: var(--lm-passive-bubble-shadow) !important;
+}
+
+.ant-message .ant-message-custom-content,
+.ant-message .anticon {
+  color: var(--lm-passive-bubble-text) !important;
 }
 
 .lm-global-ai-float:hover {

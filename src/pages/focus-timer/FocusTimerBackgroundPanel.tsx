@@ -34,31 +34,24 @@ type BackgroundGridItemProps = {
 };
 
 const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ background, isSelected, onSelect, onRemove }) => {
-  const itemHeight = 48;
-
   return (
     <div
+      className={`focus-background-panel__thumb${isSelected ? ' is-selected' : ''}`}
       title={background.name}
       onClick={() => onSelect(background.id)}
-      style={{
-        height: itemHeight,
-        borderRadius: 4,
-        background: 'var(--color-bg-subtle)',
-        cursor: 'pointer',
-        border: isSelected ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
-        opacity: isSelected ? 1 : 0.7,
-        position: 'relative',
-        overflow: 'hidden',
-      }}
+      data-focus-background-preset={background.isCustom ? 'false' : 'true'}
     >
-      <LocalMediaThumbnail
-        source={background.path}
-        alt={background.name}
-        width="100%"
-        height="100%"
-        size={128}
-        testId={`background-thumb-${background.id}`}
-      />
+      <div className="focus-background-panel__thumb-frame">
+        <LocalMediaThumbnail
+          source={background.path}
+          alt={background.name}
+          width="100%"
+          height="100%"
+          size={128}
+          testId={`background-thumb-${background.id}`}
+        />
+        {isSelected ? <span className="focus-background-panel__thumb-selected" /> : null}
+      </div>
       {background.isCustom ? (
         <Popconfirm
           title="移除这张背景图？"
@@ -77,23 +70,9 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
             size="small"
             icon={<DeleteOutlined />}
             onClick={(event) => event.stopPropagation()}
-            style={{
-              position: 'absolute',
-              top: 0,
-              right: 0,
-              padding: 0,
-              width: 22,
-              height: 22,
-              color: '#fff',
-              background: 'rgba(0,0,0,0.35)',
-            }}
+            className="focus-background-panel__thumb-remove"
           />
         </Popconfirm>
-      ) : null}
-      {isSelected ? (
-        <div
-          style={{ position: 'absolute', inset: 0, background: 'color-mix(in srgb, var(--color-primary), transparent 80%)', pointerEvents: 'none' }}
-        />
       ) : null}
     </div>
   );
@@ -104,25 +83,22 @@ type BackgroundGridProps = {
   currentBg: string | null;
   onSelect: (bgId: string) => void;
   onRemove: (bgId: string) => void;
-  makeThumbUrl: (src: string, size?: number) => string;
 };
 
-const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove, makeThumbUrl }) => {
+const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove }) => {
   const containerHeight = 300;
-  const itemHeight = 48;
-  const gap = 8;
   const backgroundScrollbar = useTransientScrollbar();
 
   return (
     <div
-      className={backgroundScrollbar.scrollbarClassName}
+      className={`${backgroundScrollbar.scrollbarClassName} focus-background-panel__thumb-scroll`}
       onScroll={backgroundScrollbar.handleScroll}
-      style={{ height: containerHeight, overflowY: 'auto', borderRadius: 14 }}
+      style={{ height: containerHeight }}
     >
       {backgrounds.length === 0 ? (
         <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景图，请导入</div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap }}>
+        <div className="focus-background-panel__thumb-grid">
           {backgrounds.map((background) => (
             <BackgroundGridItem
               key={background.id}
@@ -132,72 +108,6 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
               onRemove={onRemove}
             />
           ))}
-          {currentBg === '__legacy_disabled__'
-            ? backgrounds.map((background) => (
-                <div
-                  key={background.id}
-                  title={background.name}
-                  onClick={() => onSelect(background.id)}
-                  style={{
-                    height: itemHeight,
-                    borderRadius: 4,
-                    background: 'var(--color-bg-subtle)',
-                    cursor: 'pointer',
-                    border: currentBg === background.id ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
-                    opacity: currentBg === background.id ? 1 : 0.7,
-                    position: 'relative',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <img
-                    src={makeThumbUrl(background.path, 128)}
-                    alt={background.name}
-                    loading="lazy"
-                    decoding="async"
-                    width={96}
-                    height={48}
-                    draggable={false}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                  />
-                  {background.isCustom ? (
-                    <Popconfirm
-                      title="移除这张背景图？"
-                      description="仅从素材库中移除，不会删除原文件。"
-                      okText="移除"
-                      cancelText="取消"
-                      okType="danger"
-                      onConfirm={(event) => {
-                        event?.stopPropagation();
-                        onRemove(background.id);
-                      }}
-                      onCancel={(event) => event?.stopPropagation()}
-                    >
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<DeleteOutlined />}
-                        onClick={(event) => event.stopPropagation()}
-                        style={{
-                          position: 'absolute',
-                          top: 0,
-                          right: 0,
-                          padding: 0,
-                          width: 22,
-                          height: 22,
-                          color: '#fff',
-                          background: 'rgba(0,0,0,0.35)',
-                        }}
-                      />
-                    </Popconfirm>
-                  ) : null}
-                  {currentBg === background.id ? (
-                    <div
-                      style={{ position: 'absolute', inset: 0, background: 'color-mix(in srgb, var(--color-primary), transparent 80%)', pointerEvents: 'none' }}
-                    />
-                  ) : null}
-                </div>
-              ))
-            : null}
         </div>
       )}
     </div>
@@ -216,7 +126,6 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   onClearBackground,
   onSelectBackground,
   onRemoveBackground,
-  makeThumbUrl,
 }) => {
   const bgTimerSelectValue =
     bgTimerInterval === 0.5
@@ -231,6 +140,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
 
   return (
     <div
+      className="focus-background-panel"
       style={{
         padding: 16,
         width: 320,
@@ -316,7 +226,6 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
         currentBg={currentBg}
         onSelect={onSelectBackground}
         onRemove={onRemoveBackground}
-        makeThumbUrl={makeThumbUrl}
       />
     </div>
   );

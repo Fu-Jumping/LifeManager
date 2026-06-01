@@ -27,11 +27,12 @@ describe('expandedSyncNormalization sleep migration', () => {
         source: 'manual',
         sourceUpdatedAt: '2026-03-23T07:10:00.000Z',
         naps: [],
-        sleepLatencyMinutes: undefined,
-        nightAwakenings: undefined,
-        wakeEnergy: undefined,
       }),
     ]);
+    expect(normalized.sleepRecords[0]).not.toHaveProperty('memo');
+    expect(normalized.sleepRecords[0]).not.toHaveProperty('sleepLatencyMinutes');
+    expect(normalized.sleepRecords[0]).not.toHaveProperty('nightAwakenings');
+    expect(normalized.sleepRecords[0]).not.toHaveProperty('wakeEnergy');
   });
 
   it('keeps valid enhanced fields and normalizes invalid source to manual', () => {
@@ -83,3 +84,53 @@ describe('expandedSyncNormalization sleep migration', () => {
   });
 });
 
+describe('expandedSyncNormalization optional field stability', () => {
+  it('does not add undefined-valued optional fields to diet records or favorites', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      dietRecords: [
+        {
+          id: 'diet-1',
+          date: '2026-03-23',
+          time: '12:00',
+          type: 'lunch',
+          name: 'Lunch',
+          tags: [],
+          createdAt: '2026-03-23T12:00:00.000Z',
+          updatedAt: '2026-03-23T12:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      dietFavorites: [
+        {
+          id: 'favorite-1',
+          name: 'Lunch',
+          icons: [],
+          tags: [],
+          createdAt: '2026-03-23T12:00:00.000Z',
+          updatedAt: '2026-03-23T12:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+      ],
+    } as any);
+
+    expect(normalized.dietRecords[0]).toEqual({
+      id: 'diet-1',
+      date: '2026-03-23',
+      time: '12:00',
+      type: 'lunch',
+      name: 'Lunch',
+      tags: [],
+      createdAt: '2026-03-23T12:00:00.000Z',
+      updatedAt: '2026-03-23T12:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(normalized.dietRecords[0]).not.toHaveProperty('image');
+    expect(normalized.dietRecords[0]).not.toHaveProperty('icon');
+    expect(normalized.dietRecords[0]).not.toHaveProperty('icons');
+    expect(normalized.dietRecords[0]).not.toHaveProperty('feeling');
+    expect(normalized.dietRecords[0]).not.toHaveProperty('cost');
+    expect(normalized.dietRecords[0]).not.toHaveProperty('healthScore');
+    expect(normalized.dietFavorites[0]).not.toHaveProperty('feeling');
+  });
+});

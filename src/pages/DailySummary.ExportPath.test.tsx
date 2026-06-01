@@ -1,16 +1,17 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import DailySummary from './DailySummary';
 
-const { updateDeviceSettingsMock, capturedDailySummaryExportProps } = vi.hoisted(() => ({
+const { updateDeviceSettingsMock, capturedDailySummaryExportProps, captureElementToPngDataUrlMock } = vi.hoisted(() => ({
   updateDeviceSettingsMock: vi.fn(async () => ({
     settings: {
       general: { exportPath: 'D:\\Exports' },
     },
   })),
   capturedDailySummaryExportProps: [] as Record<string, any>[],
+  captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
 }));
 
 vi.mock('../commands/settings', () => ({
@@ -22,12 +23,39 @@ vi.mock('../hooks/useAphorism', () => ({ useDailyQuote: () => 'Test Quote' }));
 vi.mock('../components/DailySummaryExport', () => ({
   default: (props: Record<string, any>) => {
     capturedDailySummaryExportProps.push(props);
-    return <div data-testid="daily-summary-export" />;
+    return (
+      <div
+        data-testid="daily-summary-export"
+        ref={(node) => {
+          if (node) {
+            Object.defineProperty(node, 'scrollHeight', {
+              configurable: true,
+              value: 4321,
+            });
+            Object.defineProperty(node, 'scrollWidth', {
+              configurable: true,
+              value: 1761,
+            });
+            node.getBoundingClientRect = () => ({
+              x: 0,
+              y: 0,
+              top: 0,
+              left: 0,
+              right: 1600,
+              bottom: 4321,
+              width: 1600,
+              height: 4321,
+              toJSON: () => ({}),
+            });
+          }
+        }}
+      />
+    );
   },
 }));
 
 vi.mock('../utils/exportCapture', () => ({
-  captureElementToPngDataUrl: vi.fn(async () => 'data:image/png;base64,mock'),
+  captureElementToPngDataUrl: captureElementToPngDataUrlMock,
 }));
 
 vi.mock('../utils/defaultExportPathFlow', () => ({
@@ -60,9 +88,12 @@ if (!(globalThis as any).ResizeObserver) {
 }
 
 describe('DailySummary export path persistence', () => {
-  it('persists the selected export directory through settings command', async () => {
+  beforeEach(() => {
     capturedDailySummaryExportProps.length = 0;
+    captureElementToPngDataUrlMock.mockClear();
+  });
 
+  it('persists the selected export directory through settings command', async () => {
     const db: any = {
       tasks: [],
       habits: [],
@@ -154,5 +185,100 @@ describe('DailySummary export path persistence', () => {
         sleep: true,
       }),
     );
+  });
+
+  it('captures daily export with fixed 1600px width and content-driven height', async () => {
+    const db: any = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {
+        '2026-03-20': {
+          date: '2026-03-20',
+          lifeLog: '',
+        },
+      },
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        general: { username: 'Tester', theme: 'light' },
+        schedule: {
+          startHour: 8,
+          endHour: 22,
+          startOfWeek: 1,
+          dayStartHour: 0,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+        focus: {
+          defaultDuration: 30,
+          allowManualEntry: true,
+          sounds: { enabled: true, volume: 50 },
+        },
+        notifications: {
+          dailySummary: { enabled: false, time: '21:00' },
+          focusReminder: { enabled: false, interval: 30 },
+        },
+        interface: { showSplashScreen: false, closeAction: 'ask' },
+        diet: { dailyWaterGoal: 2000 },
+        dailySummary: {
+          sections: {
+            sleep: true,
+            focus: true,
+            diet: true,
+            journal: true,
+            tasks: true,
+            projectProgress: true,
+            habits: true,
+            tomorrowTasks: true,
+          },
+        },
+      },
+    };
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => db),
+      dbUpdate: vi.fn(async (key: string, value: any) => {
+        db[key] = value;
+        return db;
+      }),
+      saveImage: vi.fn(async () => ({ canceled: false, filePath: 'D:\\Exports\\summary.png' })),
+      selectMedia: vi.fn(async () => ({ canceled: false, filePaths: ['D:\\Exports'] })),
+    };
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('daily-summary-export-button'));
+
+    await waitFor(() => {
+      expect(captureElementToPngDataUrlMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dataset: expect.objectContaining({ testid: 'daily-summary-export' }),
+        }),
+        expect.objectContaining({
+          html2canvas: expect.objectContaining({
+            height: 4321,
+            windowHeight: 4321,
+            width: 1600,
+            windowWidth: 1600,
+            scrollX: 0,
+            scrollY: 0,
+          }),
+        }),
+      );
+    });
   });
 });

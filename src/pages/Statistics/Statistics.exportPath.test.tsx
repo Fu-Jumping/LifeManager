@@ -4,12 +4,13 @@ import "@testing-library/jest-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Statistics from "./index";
 
-const { updateDeviceSettingsMock } = vi.hoisted(() => ({
+const { updateDeviceSettingsMock, captureElementToPngDataUrlMock } = vi.hoisted(() => ({
   updateDeviceSettingsMock: vi.fn(async () => ({
     settings: {
       general: { exportPath: "D:\\Exports" },
     },
   })),
+  captureElementToPngDataUrlMock: vi.fn(async () => "data:image/png;base64,mock"),
 }));
 
 vi.mock("../../commands/settings", () => ({
@@ -17,11 +18,38 @@ vi.mock("../../commands/settings", () => ({
 }));
 
 vi.mock("../../utils/exportCapture", () => ({
-  captureElementToPngDataUrl: vi.fn(async () => "data:image/png;base64,mock"),
+  captureElementToPngDataUrl: captureElementToPngDataUrlMock,
 }));
 
 vi.mock("../../components/DailySummaryExport", () => ({
-  default: () => <div data-testid="daily-summary-export" />,
+  default: () => (
+    <div
+      data-testid="daily-summary-export"
+      ref={(node) => {
+        if (node) {
+          Object.defineProperty(node, "scrollHeight", {
+            configurable: true,
+            value: 6789,
+          });
+          Object.defineProperty(node, "scrollWidth", {
+            configurable: true,
+            value: 1761,
+          });
+          node.getBoundingClientRect = () => ({
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: 1600,
+            bottom: 6789,
+            width: 1600,
+            height: 6789,
+            toJSON: () => ({}),
+          });
+        }
+      }}
+    />
+  ),
 }));
 
 vi.mock("../../components/WeeklySummaryExport", () => ({
@@ -80,6 +108,7 @@ Object.defineProperty(window, "matchMedia", {
 describe("Statistics export path persistence", () => {
   beforeEach(() => {
     updateDeviceSettingsMock.mockClear();
+    captureElementToPngDataUrlMock.mockClear();
 
     const db: any = {
       tasks: [],
@@ -146,5 +175,38 @@ describe("Statistics export path persistence", () => {
       },
       { timeout: 5000 },
     );
+  });
+
+  it("captures daily statistics export with fixed 1600px width and content-driven height", async () => {
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole("radio", { name: /\u4eca\u65e5/ }));
+    fireEvent.click(screen.getByTestId("statistics-export-button"));
+
+    await waitFor(() => {
+      expect(captureElementToPngDataUrlMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dataset: expect.objectContaining({ testid: "daily-summary-export" }),
+        }),
+        expect.objectContaining({
+          html2canvas: expect.objectContaining({
+            height: 6789,
+            windowHeight: 6789,
+            width: 1600,
+            windowWidth: 1600,
+            scrollX: 0,
+            scrollY: 0,
+          }),
+        }),
+      );
+    });
   });
 });

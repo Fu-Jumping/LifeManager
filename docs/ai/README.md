@@ -213,7 +213,7 @@
 
 - 每日总结三态日期胶囊（今日/昨日/自选）与首屏后无闪屏切换
 - `.figma/24_295 / 35_183 / 35_508` 温室工作台重构：周历、笔记/日记共享 `src/styles/greenhouse.css` 背景/石墙贴边/浅色双边框；`DailySummaryExport` 改为 1600px 内容驱动高度长图，且不改应用内 DailySummary 六卡舞台
-- `.figma/37_210` 专注时钟温室执行台：FocusTimer 普通页进入 scenic/full-bleed，新增 `src/assets/figma-greenhouse/focus/` 与 focus asset manifest；底部小贴士横条不迁移，左右主卡底边贴近石墙；植物区为 `成长预览`，成就从真实 `focusLogs` 派生
+- `.figma/37_210` 专注时钟温室执行台：2026-05-27 已按从干净基线重做计划完成普通温室执行台与全屏沉浸窗；2026-05-28 又针对主卡坐标、右窗圆角、右侧面板嵌入、idle 动态进度、全屏图标按钮、模式菜单和设置 Popover 行为完成回归修正，并补充右侧栏折叠/展开能力。右侧专注主卡与全屏沉浸窗共享同一个氛围背景状态，默认预设顺序为 `植物温室`（`focustimerbackground.png`）优先、`沙漏背景`（`Defaultpicture.jpg`）第二。全屏沉浸窗必须通过 Electron `BrowserWindow.setFullScreen` 进入系统级全屏，覆盖 Windows 任务栏，并通过 `entering/exiting` 过渡态连接普通态与全屏态。执行计划见 `../plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md`，防复犯记录见 `GUARDRAILS.md` 的 FocusTimer 条目，视觉 QA 证据见 `../../artifacts/visual-qa/figma-greenhouse/focus-*.png` 与 `../../artifacts/visual-qa/figma-greenhouse/diff-notes.md`。后续改动仍必须遵守 FocusTimer 防复犯 Gate，不能复用已回退的失败 `focusTimerGarden.css` 思路。
 - WeekView 上方/全天/下方网格竖线对齐补偿与滚动条行为
 - TaskManager 日历月份下拉修复、甘特图左列拖拽改宽
 - 全局 transient scrollbar（滚动显隐）与黑色 tooltip/passive popover 样式基线

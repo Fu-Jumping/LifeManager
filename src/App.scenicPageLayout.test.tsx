@@ -13,7 +13,18 @@ vi.mock('./pages/TaskManager', () => ({
 }));
 
 vi.mock('./pages/FocusTimer', () => ({
-  default: () => <div data-testid="focus-page">FocusTimer</div>,
+  default: ({ onFullscreenChange }: { onFullscreenChange?: (isFullscreen: boolean) => void }) => (
+    <div data-testid="focus-page">
+      FocusTimer
+      <button
+        data-testid="mock-enter-focus-fullscreen"
+        type="button"
+        onClick={() => onFullscreenChange?.(true)}
+      >
+        enter fullscreen
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock('./pages/Statistics', () => ({
@@ -52,6 +63,14 @@ vi.mock('./pages/JournalLibrary', () => ({
 
 vi.mock('./pages/AIAssistant', () => ({
   default: () => <div>AIAssistant</div>,
+}));
+
+vi.mock('./components/DailySummaryExport', () => ({
+  default: ({ journal }: { journal?: string }) => (
+    <div data-testid="daily-summary-export-preview-node" data-journal-length={journal?.split(/\n\n/).length ?? 0}>
+      DailySummaryExportPreview
+    </div>
+  ),
 }));
 
 vi.mock('./components/SplashScreen', () => ({
@@ -152,6 +171,14 @@ const setupElectronApi = () => {
   };
 };
 
+const setupElectronApiWithOverrides = (overrides: Partial<Window['electronAPI']>) => {
+  setupElectronApi();
+  (window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI = {
+    ...window.electronAPI,
+    ...overrides,
+  };
+};
+
 const expectScenicShell = async () => {
   const content = await screen.findByTestId('lm-app-content');
   const viewport = screen.getByTestId('lm-page-viewport');
@@ -175,10 +202,14 @@ describe('App scenic page layout', () => {
     setupElectronApi();
   });
 
-  it('removes ordinary app spacing for DailySummary, Calendar, Notes, JournalLibrary, and Focus scenes', async () => {
+  it('removes ordinary app spacing for DailySummary, FocusTimer, Calendar, Notes, and JournalLibrary scenes', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
+    await expectScenicShell();
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
+    await screen.findByTestId('focus-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
@@ -189,9 +220,33 @@ describe('App scenic page layout', () => {
     await screen.findByTestId('notes-page');
     await expectScenicShell();
 
+  });
+
+  it('initializes dev visual Focus preview from query params', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=focus');
+    render(<App />);
+
+    expect(await screen.findByTestId('focus-page')).toBeInTheDocument();
+    await expectScenicShell();
+  });
+
+  it('hides the app header and keeps zero content margin when FocusTimer enters fullscreen', async () => {
+    render(<App />);
+
     fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
     await screen.findByTestId('focus-page');
-    await expectScenicShell();
+    fireEvent.click(screen.getByTestId('mock-enter-focus-fullscreen'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('TitlebarDate')).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('lm-app-content')).toHaveStyle({ margin: '0px' });
+    expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({
+      paddingRight: '0px',
+      paddingTop: '0px',
+      paddingBottom: '0px',
+    });
   });
 
   it('keeps ordinary spacing for non-scenic pages', async () => {
@@ -220,14 +275,6 @@ describe('App scenic page layout', () => {
     await expectScenicShell();
   });
 
-  it('initializes dev visual focus mode from query params', async () => {
-    window.history.pushState({}, '', '/?lmVisualPage=focus');
-    render(<App />);
-
-    await screen.findByTestId('focus-page');
-    await expectScenicShell();
-  });
-
   it('initializes dev visual journal mode from query params', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=journals');
     render(<App />);
@@ -236,5 +283,34 @@ describe('App scenic page layout', () => {
       expect(screen.getByTestId('notes-page')).toHaveTextContent('JournalMode');
     });
     await expectScenicShell();
+  });
+
+  it('initializes dev visual daily summary export preview and supports ultra-long fixtures', async () => {
+    window.history.pushState({}, '', '/?lmVisualPreview=daily-summary-export&long=2');
+    render(<App />);
+
+    const preview = await screen.findByTestId('daily-summary-export-preview');
+    expect(preview).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('daily-summary-export-preview-node')).toHaveAttribute('data-journal-length', '72');
+    });
+  });
+
+  it('cleans up the zoom-change listener so zoom toast handlers do not accumulate', () => {
+    const disposeZoomChanged = vi.fn();
+    const disposeMaximizedChanged = vi.fn();
+    const onZoomChanged = vi.fn(() => disposeZoomChanged);
+    const onMaximizedChange = vi.fn(() => disposeMaximizedChanged);
+    setupElectronApiWithOverrides({
+      onZoomChanged,
+      onMaximizedChange,
+    });
+
+    const { unmount } = render(<App />);
+    unmount();
+
+    expect(onZoomChanged).toHaveBeenCalledTimes(1);
+    expect(disposeZoomChanged).toHaveBeenCalledTimes(1);
+    expect(disposeMaximizedChanged).toHaveBeenCalledTimes(1);
   });
 });

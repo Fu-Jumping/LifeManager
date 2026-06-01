@@ -114,6 +114,11 @@ if (!(globalThis as any).ResizeObserver) {
   };
 }
 
+const openAudioSettings = async () => {
+  fireEvent.click(await screen.findByTitle('背景音设置'));
+  return screen.findByTestId('focus-volume-slider', undefined, { timeout: 5000 });
+};
+
 describe('FocusTimer volume settings persistence', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -167,7 +172,7 @@ describe('FocusTimer volume settings persistence', () => {
       </AntdApp>,
     );
 
-    const slider = await screen.findByTestId('focus-volume-slider');
+    const slider = await openAudioSettings();
     fireEvent.change(slider, { target: { value: '35' } });
     fireEvent.mouseUp(slider, { target: { value: '35' } });
 
@@ -197,7 +202,7 @@ describe('FocusTimer volume settings persistence', () => {
       </AntdApp>,
     );
 
-    const slider = await screen.findByTestId('focus-volume-slider');
+    const slider = await openAudioSettings();
     expect(slider).toHaveValue('50');
   });
 
@@ -208,7 +213,7 @@ describe('FocusTimer volume settings persistence', () => {
       </AntdApp>,
     );
 
-    await screen.findByTestId('focus-volume-slider');
+    await openAudioSettings();
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
     expect(cachedFocusSettings).not.toHaveProperty('volume');

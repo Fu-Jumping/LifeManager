@@ -81,36 +81,50 @@
 
 - 页面入口：
   - `src/pages/FocusTimer.tsx`
-  - `src/pages/focus-timer/*`
-  - `src/pages/focus-timer/focusTimerGarden.css`
+- Headless hooks：
+  - `src/pages/focus-timer/useFocusTimerController.ts`
+  - `src/pages/focus-timer/useFocusTimerMedia.ts`
+  - `src/pages/focus-timer/useFocusTargets.ts`
+  - `src/pages/focus-timer/useFocusRecords.ts`
+- Scene / UI components：
+  - `src/pages/focus-timer/FocusTimerGardenScene.tsx`
+  - `src/pages/focus-timer/FocusFullscreenScene.tsx`
+  - `src/pages/focus-timer/FocusMainCard.tsx`
+  - `src/pages/focus-timer/FocusGoalCard.tsx`
+  - `src/pages/focus-timer/FocusGrowthPanel.tsx`
+  - `src/pages/focus-timer/FocusContentPicker.tsx`
+  - `src/pages/focus-timer/FocusRecentRecords.tsx`
+  - `src/pages/focus-timer/FocusTargetRow.tsx`
 - 相关服务与工具：
   - `src/commands/focus.ts`
   - `src/utils/focusTimer.ts`
   - `src/hooks/useTransientScrollbar.ts`
   - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs`
 - 近期收口点：
-  - 2026-05-27 后普通页采用 `.figma/37_210` 温室执行台，App 内容区进入 scenic/full-bleed，左右主卡底边贴近背景石墙上沿
-  - 底部小贴士横条已确认移除，运行时代码不得复制或引用对应 Figma 素材
-  - `今日目标` 左卡承载今日任务、习惯打卡、最近专注；右侧复合计时主卡承载模式、内容选择、成长预览和专注成就
-  - 植物区是 `成长预览` 语义，不展示伪造等级/经验；成就从有效 `focusLogs` 累计 10/50/100 派生
-  - 侧边栏、选择器和最近专注列表滚动容器统一 transient scrollbar
-  - 背景/音频/显示设置面板保持懒加载；用户背景只作用于右侧计时氛围窗和全屏态
+  - 2026-05-27 已按 `.figma/37_210` 从干净基线重做为温室执行台：普通页 scenic/full-bleed，右侧复合计时主卡，左侧今日目标，成长预览与真实 `focusLogs` 派生成就
+  - 全屏态为独立沉浸窗，用户自选背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景
+  - Focus 视觉 QA 已纳入 `figma-greenhouse-parity.mjs`，截图覆盖 1920x1080、2048x1216、1180x860
+  - 背景/音频/显示设置面板保持懒加载
 - 典型测试：
+  - `src/pages/focus-timer/useFocusTimerController.test.tsx`
+  - `src/pages/focus-timer/useFocusTargets.test.tsx`
+  - `src/pages/focus-timer/useFocusRecords.test.tsx`
+  - `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
   - `src/pages/FocusTimer.visualContrast.test.tsx`
   - `src/pages/FocusTimer.settingsButtons.test.tsx`
   - `src/pages/FocusTimer.lazyPanels.test.tsx`
   - `src/pages/FocusTimer.pauseResume.test.tsx`
-  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
   - `src/App.scenicPageLayout.test.tsx`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - 适合搜索的关键词：
-  - `FOCUS_FOREGROUND_COLOR`
-  - `focus-garden-scene`
-  - `focus-growth-panel`
-  - `figmaGreenhouseAssetGroups.focus`
-  - `focusOverlayIconButtonStyle`
-  - `currentBg`
-  - `currentNoise`
-  - `useTransientScrollbar`
+  - `focus-greenhouse-scene`
+  - `focus-fullscreen-scene`
+  - `focus-control-buttons`
+  - `FocusControlButtons`
+  - `mpnkv0zl-z71efwx.svg`
+  - `成长预览`
+  - `refreshFocusRecords`
 
 ## 5. 习惯 HabitTracker
 

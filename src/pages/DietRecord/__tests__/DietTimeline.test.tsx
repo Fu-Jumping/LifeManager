@@ -100,4 +100,40 @@ describe('DietTimeline', () => {
       expect(softDeleteDietRecordMock).toHaveBeenCalledWith('r1');
     });
   });
+
+  it('uses dietRecords event payload to refresh the timeline without reading a stale snapshot', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      dietRecords: [],
+    });
+
+    render(
+      <App>
+        <DietTimeline date={date} />
+      </App>,
+    );
+
+    await screen.findByText('今天还没有记录哦，快去吃点好吃的吧！');
+
+    window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+      detail: {
+        key: 'dietRecords',
+        value: [
+          {
+            id: 'r2',
+            date,
+            time: '18:20',
+            type: 'dinner',
+            name: 'Event Dinner',
+            tags: [],
+            createdAt: '2026-03-01T18:20:00.000Z',
+            updatedAt: '2026-03-01T18:20:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      },
+    }));
+
+    expect(await screen.findByText('Event Dinner')).toBeInTheDocument();
+    expect(getDB).toHaveBeenCalledTimes(1);
+  });
 });

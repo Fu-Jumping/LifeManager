@@ -221,6 +221,59 @@ describe('db.getDB expanded sync backfill', () => {
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
   });
 
+  it('does not rewrite normalized diet records that simply omit optional fields', async () => {
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [
+        {
+          id: 'diet-1',
+          date: '2026-03-01',
+          time: '12:00',
+          type: 'lunch',
+          name: 'Meal',
+          tags: [],
+          createdAt: '2026-03-01T12:00:00.000Z',
+          updatedAt: '2026-03-01T12:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      dietFavorites: [
+        {
+          id: 'favorite-1',
+          name: 'Meal',
+          icons: [],
+          tags: [],
+          createdAt: '2026-03-01T12:00:00.000Z',
+          updatedAt: '2026-03-01T12:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+      ],
+      waterRecords: [],
+      settings: mergeSettings({}),
+    });
+
+    const db = await getDB();
+
+    expect(db.dietRecords[0]).toEqual({
+      id: 'diet-1',
+      date: '2026-03-01',
+      time: '12:00',
+      type: 'lunch',
+      name: 'Meal',
+      tags: [],
+      createdAt: '2026-03-01T12:00:00.000Z',
+      updatedAt: '2026-03-01T12:00:00.000Z',
+      deletedAt: null,
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+  });
+
   it('fills missing expanded-domain collections in memory without persisting empty arrays', async () => {
     (window as any).electronAPI.dbRead.mockResolvedValue({
       ...baseDb,

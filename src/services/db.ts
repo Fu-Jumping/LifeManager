@@ -29,6 +29,12 @@ export {
 
 const ensureArray = <T>(value: T[] | undefined | null): T[] => Array.isArray(value) ? value : [];
 
+const getComparableObjectEntries = (value: Record<string, unknown>) => (
+  Object.entries(value)
+    .filter(([, entryValue]) => entryValue !== undefined)
+    .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+);
+
 const isDeepEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) {
     return true;
@@ -48,12 +54,8 @@ const isDeepEqual = (left: unknown, right: unknown): boolean => {
     typeof left === 'object' &&
     typeof right === 'object'
   ) {
-    const leftEntries = Object.entries(left as Record<string, unknown>).sort(
-      ([leftKey], [rightKey]) => leftKey.localeCompare(rightKey),
-    );
-    const rightEntries = Object.entries(right as Record<string, unknown>).sort(
-      ([leftKey], [rightKey]) => leftKey.localeCompare(rightKey),
-    );
+    const leftEntries = getComparableObjectEntries(left as Record<string, unknown>);
+    const rightEntries = getComparableObjectEntries(right as Record<string, unknown>);
 
     if (leftEntries.length !== rightEntries.length) {
       return false;
@@ -279,38 +281,13 @@ export const getDB = async (): Promise<DBData> => {
 };
 
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
-  if (window.electronAPI) {
+  if (window.electronAPI?.dbUpdate) {
     const result = await window.electronAPI.dbUpdate(key, value);
     dispatchDBUpdated(key, value);
     return result;
   }
-  dispatchDBUpdated(key, value);
-  return {
-    tasks: [],
-    taskOccurrences: [],
-    habits: [],
-    habitRecords: [],
-    focusLogs: [],
-    progressRecords: [],
-    countdowns: [],
-    journals: {},
-    dailyStats: [],
-    courses: [],
-    courseExceptions: [],
-    semesters: [],
-    weeklyReviews: [],
-    sleepRecords: [],
-    dietRecords: [],
-    dietFavorites: [],
-    waterRecords: [],
-    aiChatSessions: [],
-    aiChatMessages: [],
-    aiActionProposals: [],
-    aiActionExecutions: [],
-    aiAssistantProfiles: [],
-    aiExternalToolConfigs: [],
-    settings: DEFAULT_SETTINGS,
-  };
+
+  throw new Error('Database persistence is unavailable');
 };
 
 export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData> => {

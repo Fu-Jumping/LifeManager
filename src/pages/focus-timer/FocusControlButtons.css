@@ -1,0 +1,119 @@
+.focus-control-buttons {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 1.4vw, 20px);
+}
+
+.focus-control-buttons__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 0;
+  border: 1px solid rgba(105, 135, 72, 0.42);
+  color: #155c37;
+  cursor: pointer;
+  backdrop-filter: blur(9px) saturate(1.08);
+  -webkit-backdrop-filter: blur(9px) saturate(1.08);
+  box-shadow:
+    0 16px 30px rgba(51, 87, 42, 0.22),
+    0 8px 18px rgba(27, 56, 22, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -8px 16px rgba(146, 167, 87, 0.12);
+  text-shadow: 0 1px 2px rgba(255, 255, 238, 0.84);
+  filter:
+    drop-shadow(0 8px 16px rgba(43, 76, 35, 0.2))
+    drop-shadow(0 12px 22px rgba(43, 76, 35, 0.24));
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease,
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.focus-control-buttons__button svg {
+  stroke-width: 2.7;
+  filter:
+    drop-shadow(0 1px 1px rgba(255, 255, 235, 0.62))
+    drop-shadow(0 5px 10px rgba(36, 74, 31, 0.12));
+}
+
+.focus-control-buttons__button--secondary {
+  width: clamp(54px, 4.8vw, 66px);
+  height: clamp(54px, 4.8vw, 66px);
+  background:
+    radial-gradient(circle at 42% 30%, rgba(255, 255, 244, 0.92), transparent 52%),
+    linear-gradient(180deg, rgba(248, 249, 217, 0.94), #edf5d5);
+}
+
+.focus-control-buttons__button--primary {
+  width: clamp(76px, 6vw, 92px);
+  height: clamp(76px, 6vw, 92px);
+  border: 4px solid rgba(246, 250, 221, 0.82);
+  background:
+    radial-gradient(circle at 42% 30%, rgba(120, 173, 100, 0.54), transparent 44%),
+    linear-gradient(180deg, #287345, #176335);
+  color: #f7fff2;
+  box-shadow:
+    0 22px 40px rgba(38, 86, 44, 0.34),
+    0 10px 24px rgba(18, 58, 25, 0.16),
+    0 0 0 1px rgba(255, 255, 236, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -12px 20px rgba(11, 58, 31, 0.22);
+  text-shadow: 0 2px 8px rgba(0, 42, 22, 0.28);
+}
+
+.focus-control-buttons__button:not(:disabled):hover {
+  border-color: rgba(65, 129, 65, 0.54);
+  box-shadow:
+    0 20px 36px rgba(51, 87, 42, 0.26),
+    0 10px 22px rgba(27, 56, 22, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -8px 16px rgba(146, 167, 87, 0.1);
+  transform: translateY(-2px);
+}
+
+.focus-control-buttons__button--primary:not(:disabled):hover {
+  box-shadow:
+    0 24px 42px rgba(38, 86, 44, 0.38),
+    0 12px 24px rgba(18, 58, 25, 0.18),
+    0 0 0 1px rgba(255, 255, 236, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -12px 20px rgba(11, 58, 31, 0.22);
+}
+
+.focus-control-buttons__button:not(:disabled):active {
+  transform: translateY(0) scale(0.98);
+}
+
+.focus-control-buttons__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
+  transform: none;
+}
+
+.focus-control-buttons__button[aria-disabled='true'] {
+  cursor: pointer;
+  opacity: 0.62;
+  filter: saturate(0.88);
+}
+
+.focus-control-buttons__button[aria-disabled='true']:hover {
+  border-color: rgba(119, 145, 80, 0.42);
+  box-shadow:
+    0 16px 30px rgba(51, 87, 42, 0.2),
+    0 0 0 3px rgba(255, 248, 205, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -8px 16px rgba(146, 167, 87, 0.12);
+  transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-control-buttons__button {
+    transition: none;
+  }
+}

@@ -50,13 +50,17 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`,
   }), [token.colorBgContainer, token.colorBorderSecondary]);
 
+  const applyRecords = (nextRecords: DietRecord[]) => {
+    const dayRecords = nextRecords
+      .filter(r => r.date === date && !r.deletedAt)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    setRecords(dayRecords);
+  };
+
   const fetchRecords = async () => {
     try {
       const db = await getDB();
-      const dayRecords = (db.dietRecords || [])
-        .filter(r => r.date === date && !r.deletedAt)
-        .sort((a, b) => a.time.localeCompare(b.time));
-      setRecords(dayRecords);
+      applyRecords(db.dietRecords || []);
     } catch (error) {
       console.error('Failed to fetch diet records:', error);
     }
@@ -68,6 +72,11 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     const handleDbUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail.key === 'dietRecords') {
+        if (Array.isArray(detail.value)) {
+          applyRecords(detail.value);
+          return;
+        }
+
         fetchRecords();
       }
     };

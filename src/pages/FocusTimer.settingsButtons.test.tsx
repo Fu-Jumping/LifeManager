@@ -1,6 +1,6 @@
 import React from 'react';
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,32 +10,6 @@ vi.mock('antd', async (importOriginal) => {
   const actual = await importOriginal<typeof import('antd')>();
   return {
     ...actual,
-    Popover: ({
-      children,
-      content,
-      onOpenChange,
-    }: {
-      children: React.ReactNode;
-      content: React.ReactNode;
-      onOpenChange?: (open: boolean) => void;
-    }) => {
-      const [open, setOpen] = React.useState(false);
-
-      return (
-        <div>
-          <div
-            onClick={() => {
-              const next = !open;
-              setOpen(next);
-              onOpenChange?.(next);
-            }}
-          >
-            {children}
-          </div>
-          {open ? content : null}
-        </div>
-      );
-    },
   };
 });
 
@@ -138,10 +112,11 @@ describe('FocusTimer settings buttons', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it('opens the display, audio, and background settings panels when their buttons are clicked', async () => {
+  it('opens one anchored settings panel at a time and closes it by toggle, Escape, or outside click', async () => {
     render(
       <AntdApp>
         <FocusTimer />
@@ -150,11 +125,58 @@ describe('FocusTimer settings buttons', () => {
 
     fireEvent.click(await screen.findByTitle('显示设置'));
     expect(await screen.findByText('focus-display-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-active-panel', 'display');
 
     fireEvent.click(screen.getByTitle('背景音设置'));
     expect(await screen.findByText('focus-audio-panel')).toBeInTheDocument();
+    expect(screen.queryByText('focus-display-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-active-panel', 'audio');
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'open');
+
+    fireEvent.click(screen.getByTitle('背景音设置'));
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'closing');
+    await waitFor(() => {
+      expect(screen.queryByText('focus-audio-panel')).not.toBeInTheDocument();
+    });
 
     fireEvent.click(screen.getByTitle('背景图设置'));
     expect(await screen.findByText('focus-background-panel')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'closing');
+    await waitFor(() => {
+      expect(screen.queryByText('focus-background-panel')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle('背景图设置'));
+    expect(await screen.findByText('focus-background-panel')).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'closing');
+    await waitFor(() => {
+      expect(screen.queryByText('focus-background-panel')).not.toBeInTheDocument();
+    });
+  });
+
+  it('keeps the settings panel open when interacting with AntD portal dropdowns inside it', async () => {
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTitle('背景图设置'));
+    expect(await screen.findByText('focus-background-panel')).toBeInTheDocument();
+
+    const selectDropdown = document.createElement('div');
+    selectDropdown.className = 'ant-select-dropdown';
+    document.body.appendChild(selectDropdown);
+
+    try {
+      fireEvent.pointerDown(selectDropdown);
+
+      expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'open');
+      expect(screen.getByText('focus-background-panel')).toBeInTheDocument();
+    } finally {
+      selectDropdown.remove();
+    }
   });
 });

@@ -684,12 +684,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const handleExport = async () => {
     try {
       const exportElement = await ensureExportTargetReady();
+      const exportWidth = Math.ceil(exportElement.getBoundingClientRect().width || 1600);
+      const exportHeight = Math.ceil(exportElement.scrollHeight || exportElement.getBoundingClientRect().height);
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: {
           useCORS: true,
           scale: 2,
-          height: exportElement.scrollHeight,
-          windowHeight: exportElement.scrollHeight,
+          width: exportWidth,
+          height: exportHeight,
+          windowWidth: exportWidth,
+          windowHeight: exportHeight,
+          scrollX: 0,
+          scrollY: 0,
           backgroundColor: null,
         },
       });

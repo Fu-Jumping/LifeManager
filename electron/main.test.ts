@@ -85,6 +85,10 @@ class BrowserWindowMock {
   setMenuBarVisibility = vi.fn();
   isDestroyed = vi.fn(() => false);
   isMinimized = vi.fn(() => false);
+  isFullScreen = vi.fn(() => false);
+  setFullScreen = vi.fn((enabled: boolean) => {
+    this.isFullScreen.mockReturnValue(enabled);
+  });
   restore = vi.fn();
   isVisible = vi.fn(() => true);
   show = vi.fn();
@@ -307,5 +311,27 @@ describe('main window bootstrap', () => {
     expect(win?.restore).toHaveBeenCalledTimes(1);
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('registers a native fullscreen IPC handler for the renderer focus scene', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    BrowserWindowMock.fromWebContents.mockReturnValue(win);
+    const handler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'window-control:set-fullscreen')?.[1] as
+      | ((event: { sender: unknown }, enabled: boolean) => boolean)
+      | undefined;
+
+    expect(handler).toBeTruthy();
+
+    const enterResult = handler?.({ sender: win?.webContents }, true);
+    expect(win?.setFullScreen).toHaveBeenCalledWith(true);
+    expect(enterResult).toBe(true);
+
+    const exitResult = handler?.({ sender: win?.webContents }, false);
+    expect(win?.setFullScreen).toHaveBeenCalledWith(false);
+    expect(exitResult).toBe(false);
   });
 });

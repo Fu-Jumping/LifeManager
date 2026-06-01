@@ -69,6 +69,15 @@ export const captureElementToPngDataUrl = async (
   const html2canvasOptions = (options.html2canvas ?? {}) as Html2CanvasOptions;
   const userOnclone = html2canvasOptions.onclone;
   const exportHost = element.closest<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ATTR}]`);
+  const exportHostWidth = exportHost
+    ? Math.ceil(
+        Number(html2canvasOptions.width)
+        || Number(html2canvasOptions.windowWidth)
+        || element.getBoundingClientRect().width
+        || exportHost.getBoundingClientRect().width
+        || exportHost.scrollWidth,
+      )
+    : 0;
 
   let captureId: string | null = null;
   let nextHtml2canvasOptions = html2canvasOptions;
@@ -97,6 +106,10 @@ export const captureElementToPngDataUrl = async (
             clonedHost.style.zIndex = '0';
             clonedHost.style.transform = 'none';
             clonedHost.style.margin = '0';
+            clonedHost.style.overflow = 'visible';
+            if (exportHostWidth > 0) {
+              clonedHost.style.width = `${exportHostWidth}px`;
+            }
           }
         }
 

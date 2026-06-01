@@ -18,6 +18,7 @@ import {
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { parseMarkdown, type Block } from '../utils/markdownUtils';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
 import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater, DailySummarySections } from '../types';
@@ -95,38 +96,159 @@ const ExportEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 const ExportSectionIcon: React.FC<{ fileName: keyof typeof exportAssets; label: string }> = ({ fileName, label }) => (
-  <img className="daily-summary-export-card__asset-icon" src={exportAssets[fileName]} alt={label} />
+  <img
+    className="daily-summary-export-card__asset-icon"
+    data-asset-name={fileName}
+    src={exportAssets[fileName]}
+    alt={label}
+  />
 );
 
 type ExportSectionDescriptor = {
   id: string;
-  preferredColumn: 'left' | 'right';
   estimatedWeight: number;
   node: React.ReactNode;
 };
 
-const balanceExportSections = (sections: ExportSectionDescriptor[]) => {
-  const left: ExportSectionDescriptor[] = [];
-  const right: ExportSectionDescriptor[] = [];
-  let leftWeight = 0;
-  let rightWeight = 0;
+const sumSectionWeights = (sections: ExportSectionDescriptor[]) =>
+  sections.reduce((total, section) => total + section.estimatedWeight, 0);
 
-  sections.forEach((section) => {
-    const preferredWeight = section.preferredColumn === 'left' ? leftWeight : rightWeight;
-    const alternateWeight = section.preferredColumn === 'left' ? rightWeight : leftWeight;
-    const shouldUsePreferred = preferredWeight <= alternateWeight + section.estimatedWeight * 0.55;
-    const target = shouldUsePreferred ? section.preferredColumn : section.preferredColumn === 'left' ? 'right' : 'left';
+const balanceMainExportSections = (
+  initialLeft: ExportSectionDescriptor[],
+  initialRight: ExportSectionDescriptor[],
+) => {
+  const left = [...initialLeft];
+  const movedFromLeft: ExportSectionDescriptor[] = [];
+  let rightWeight = sumSectionWeights(initialRight);
 
-    if (target === 'left') {
-      left.push(section);
-      leftWeight += section.estimatedWeight;
-    } else {
-      right.push(section);
-      rightWeight += section.estimatedWeight;
+  while (left.length > 0) {
+    const lastCardTop = sumSectionWeights(left.slice(0, -1));
+    if (rightWeight > lastCardTop + 0.35) {
+      break;
     }
-  });
 
-  return { left, right, leftWeight, rightWeight };
+    const moved = left.pop();
+    if (!moved) {
+      break;
+    }
+
+    movedFromLeft.unshift(moved);
+    rightWeight += moved.estimatedWeight;
+  }
+
+  const right = [...initialRight, ...movedFromLeft];
+
+  return {
+    left,
+    right,
+    leftWeight: sumSectionWeights(left),
+    rightWeight: sumSectionWeights(right),
+  };
+};
+
+const estimateListWeight = (count: number, base = 2.45, row = 0.74) =>
+  base + Math.max(count, 1) * row;
+
+const estimateTextLines = (text: string, charsPerLine = 42) =>
+  text
+    .split(/\r?\n/)
+    .reduce((total, line) => total + Math.max(1, Math.ceil(line.trim().length / charsPerLine)), 0);
+
+const estimateJournalWeight = (markdown: string) => {
+  if (!markdown.trim()) {
+    return 2.35;
+  }
+
+  const blocks = parseMarkdown(markdown);
+  const textUnits = blocks.reduce((total, block) => {
+    if (block.type === 'image') {
+      return total + 4.2;
+    }
+    if (!block.content) {
+      return total + 0.35;
+    }
+    const plainText = block.content.replace(/<[^>]+>/g, '');
+    const headingBoost = block.type === 'h1' ? 1.6 : block.type === 'h2' || block.type === 'h3' ? 1.25 : 1;
+    return total + Math.max(1, estimateTextLines(plainText, 38)) * headingBoost;
+  }, 0);
+
+  return 2.75 + Math.min(42, textUnits) * 0.58;
+};
+
+const renderInlineHtml = (content: string) => ({ __html: content });
+
+const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => {
+  const blocks = React.useMemo(() => parseMarkdown(markdown), [markdown]);
+  const elements: React.ReactNode[] = [];
+
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+
+    if (block.type === 'ul' || block.type === 'ol') {
+      const listType = block.type;
+      const items: Block[] = [];
+      while (blocks[index]?.type === listType) {
+        const item = blocks[index];
+        if (!item) {
+          break;
+        }
+        items.push(item);
+        index += 1;
+      }
+      index -= 1;
+
+      const ListTag = listType === 'ul' ? 'ul' : 'ol';
+      elements.push(
+        <ListTag className="daily-summary-export-markdown__list" key={items.map((item) => item.id).join('-')}>
+          {items.map((item) => (
+            <li key={item.id} dangerouslySetInnerHTML={renderInlineHtml(item.content)} />
+          ))}
+        </ListTag>,
+      );
+      continue;
+    }
+
+    if (block.type === 'checkbox') {
+      elements.push(
+        <div
+          className="daily-summary-export-markdown__task"
+          data-markdown-task-checked={block.checked ? 'true' : 'false'}
+          key={block.id}
+        >
+          <span aria-hidden="true">{block.checked ? '✓' : ''}</span>
+          <p dangerouslySetInnerHTML={renderInlineHtml(block.content)} />
+        </div>,
+      );
+      continue;
+    }
+
+    if (block.type === 'image') {
+      elements.push(
+        <figure className="daily-summary-export-markdown__image" key={block.id}>
+          <img src={block.src} alt={block.alt || ''} />
+          {block.alt ? <figcaption>{block.alt}</figcaption> : null}
+        </figure>,
+      );
+      continue;
+    }
+
+    if (!block.content) {
+      elements.push(<div className="daily-summary-export-markdown__spacer" key={block.id} />);
+      continue;
+    }
+
+    if (block.type === 'h1') {
+      elements.push(<h1 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
+    } else if (block.type === 'h2') {
+      elements.push(<h2 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
+    } else if (block.type === 'h3') {
+      elements.push(<h3 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
+    } else {
+      elements.push(<p key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
+    }
+  }
+
+  return <div className="daily-summary-export-markdown">{elements}</div>;
 };
 
 const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
@@ -157,6 +279,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     () => habitRecords.filter((record) => !record.deletedAt),
     [habitRecords],
   );
+  const exportTimeText = React.useMemo(() => dayjs().format('YYYY-MM-DD HH:mm'), []);
   const todayMeals = React.useMemo(
     () => (dietRecords || [])
       .filter((record) => !record.deletedAt && record.date === date)
@@ -196,6 +319,12 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
   }, [activeFocusLogs]);
+
+  const getFocusTagColor = React.useCallback((tag?: string) => {
+    const tagName = tag || '无标签';
+    const index = Math.max(0, pieData.findIndex((item) => item.name === tagName));
+    return CHART_COLORS[index % CHART_COLORS.length];
+  }, [pieData]);
 
   const regularTasks = tasks.filter((task) => !task.deletedAt && !isProjectTask(task));
   const completedTasks = regularTasks.filter((task) => task.status === 'completed');
@@ -247,10 +376,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderFocusDistribution = () => (
-    <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.focusPie} label="专注分布" />}>
+    <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.focusDistribution} label="专注分布" />}>
       {pieData.length ? (
         <div className="daily-summary-export-pie">
-          <ResponsiveContainer width="100%" height={280}>
+          <ResponsiveContainer width="100%" height={300}>
             <PieChart>
               <Pie
                 data={pieData}
@@ -268,14 +397,6 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               <Tooltip formatter={(value) => [`${value}min`, '专注']} />
             </PieChart>
           </ResponsiveContainer>
-          <div className="daily-summary-export-legend">
-            {pieData.map((item, index) => (
-              <span key={item.name}>
-                <i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
-                {item.name} {item.value}min
-              </span>
-            ))}
-          </div>
         </div>
       ) : (
         <ExportEmpty>暂无数据</ExportEmpty>
@@ -284,17 +405,17 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderTimeline = () => (
-    <ExportSection sectionId="timeline" title="时段分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.timeLine} label="时段分布" />}>
+    <ExportSection sectionId="timeline" title="时段分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.timeDistribution} label="时段分布" />}>
       <div className="daily-summary-export-line">
-        <ResponsiveContainer width="100%" height={230}>
+        <ResponsiveContainer width="100%" height={250}>
           <LineChart data={timelineData} margin={{ top: 14, right: 18, left: -4, bottom: 8 }}>
-            <CartesianGrid strokeDasharray="5 7" vertical={false} stroke="rgba(123, 137, 103, 0.26)" />
-            <ReferenceLine y={45} stroke="rgba(123, 137, 103, 0.32)" strokeDasharray="5 7" />
+            <CartesianGrid strokeDasharray="5 7" vertical={false} stroke="rgba(123, 137, 103, 0.38)" />
+            <ReferenceLine y={45} stroke="rgba(123, 137, 103, 0.52)" strokeDasharray="5 7" strokeWidth={2} />
             <XAxis
               dataKey="hour"
               interval={3}
               tickFormatter={(value) => `${value}`}
-              tick={{ fontSize: 18, fill: '#8fa083' }}
+              tick={{ fontSize: 22, fill: '#8fa083' }}
               axisLine={false}
               tickLine={false}
             />
@@ -302,7 +423,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               width={52}
               domain={[0, 60]}
               ticks={[0, 15, 30, 45, 60]}
-              tick={{ fontSize: 18, fill: '#8fa083' }}
+              tick={{ fontSize: 22, fill: '#8fa083' }}
               axisLine={false}
               tickLine={false}
             />
@@ -324,23 +445,29 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderFocusRecords = () => (
     <ExportSection sectionId="focus-records" title="专注记录" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.focusRecord} label="专注记录" />}>
-      {activeFocusLogs.length ? (
-        <div className="daily-summary-export-list">
-          {activeFocusLogs.slice(0, 8).map((item, index) => (
-            <div className="daily-summary-export-row" key={`${item.id}-${index}`}>
-              <span className="daily-summary-export-dot" style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
-              <strong>{item.tag || '专注'}</strong>
-              <span>{formatTimeRange(item.startTime, item.endTime)}</span>
-              <b>{formatDurationText(item.duration)}</b>
-            </div>
-          ))}
-          {activeFocusLogs.length > 8 ? (
-            <div className="daily-summary-export-more">还有 {activeFocusLogs.length - 8} 条记录</div>
-          ) : null}
-        </div>
-      ) : (
-        <ExportEmpty>暂无记录</ExportEmpty>
-      )}
+      <div className="daily-summary-export-focus-records">
+        {activeFocusLogs.length ? (
+          <div
+            className="daily-summary-export-list daily-summary-export-focus-record-list"
+            data-testid="daily-summary-export-focus-records-list"
+            data-focus-records-layout="two-column"
+          >
+            {activeFocusLogs.slice(0, 8).map((item, index) => (
+              <div className="daily-summary-export-row" key={`${item.id}-${index}`}>
+                <span className="daily-summary-export-dot" style={{ background: getFocusTagColor(item.tag) }} />
+                <strong>{item.tag || '专注'}</strong>
+                <span>{formatTimeRange(item.startTime, item.endTime)}</span>
+                <b>{formatDurationText(item.duration)}</b>
+              </div>
+            ))}
+            {activeFocusLogs.length > 8 ? (
+              <div className="daily-summary-export-more">还有 {activeFocusLogs.length - 8} 条记录</div>
+            ) : null}
+          </div>
+        ) : (
+          <ExportEmpty>暂无记录</ExportEmpty>
+        )}
+      </div>
     </ExportSection>
   );
 
@@ -393,7 +520,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     <ExportSection sectionId="journal" title="今日记录" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.journal} label="今日记录" />}>
       {journal ? (
         <div className="daily-summary-export-journal">
-          {journal}
+          <MarkdownExportContent markdown={journal} />
         </div>
       ) : (
         <ExportEmpty>今日未写日记</ExportEmpty>
@@ -468,83 +595,54 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     </ExportSection>
   );
 
-  const exportSections = React.useMemo<ExportSectionDescriptor[]>(() => {
-    const descriptors: ExportSectionDescriptor[] = [];
-    const journalLines = journal ? journal.split(/\r?\n/).filter(Boolean).length : 0;
+  const healthSections: ExportSectionDescriptor[] = [];
+  if (visibleSections.sleep) {
+    healthSections.push({ id: 'sleep', estimatedWeight: sleep ? 3.2 : 2.1, node: renderSleep() });
+  }
+  if (visibleSections.diet) {
+    healthSections.push({ id: 'diet', estimatedWeight: 2.4 + todayMeals.length * 0.5, node: renderDiet() });
+  }
 
-    if (visibleSections.sleep) {
-      descriptors.push({ id: 'sleep', preferredColumn: 'left', estimatedWeight: sleep ? 3.2 : 2.1, node: renderSleep() });
-    }
-    if (visibleSections.diet) {
-      descriptors.push({ id: 'diet', preferredColumn: 'right', estimatedWeight: 2.4 + todayMeals.length * 0.5, node: renderDiet() });
-    }
-    if (visibleSections.focus) {
-      descriptors.push({ id: 'focus-distribution', preferredColumn: 'left', estimatedWeight: 4.4, node: renderFocusDistribution() });
-    }
-    if (visibleSections.journal) {
-      descriptors.push({
-        id: 'journal',
-        preferredColumn: 'right',
-        estimatedWeight: 2.6 + Math.min(22, Math.max(journalLines, Math.ceil(journal.length / 72))) * 0.72,
-        node: renderJournal(),
-      });
-    }
-    if (visibleSections.focus) {
-      descriptors.push({ id: 'timeline', preferredColumn: 'left', estimatedWeight: 3.6, node: renderTimeline() });
-      descriptors.push({
-        id: 'focus-records',
-        preferredColumn: 'left',
-        estimatedWeight: 2.2 + Math.min(activeFocusLogs.length, 9) * 0.6,
-        node: renderFocusRecords(),
-      });
-    }
-    if (visibleSections.tasks) {
-      descriptors.push({
-        id: 'tasks',
-        preferredColumn: 'right',
-        estimatedWeight: 1.9 + Math.max(completedTasks.length, 1) * 0.68,
-        node: renderTasks(),
-      });
-    }
-    if (visibleSections.habits) {
-      descriptors.push({
-        id: 'habits',
-        preferredColumn: 'left',
-        estimatedWeight: 1.9 + Math.max(dueHabits.length, 1) * 0.68,
-        node: renderHabits(),
-      });
-    }
-    if (visibleSections.tomorrowTasks) {
-      descriptors.push({
-        id: 'tomorrow',
-        preferredColumn: 'right',
-        estimatedWeight: 1.9 + Math.max(tomorrowTasks.length, 1) * 0.68,
-        node: renderTomorrow(),
-      });
-    }
-    if (visibleSections.projectProgress) {
-      descriptors.push({
-        id: 'project-progress',
-        preferredColumn: 'right',
-        estimatedWeight: 2.4 + Math.max(progressTasks.length, 1) * 1.15,
-        node: renderProjectProgress(),
-      });
-    }
+  const mainLeftSections: ExportSectionDescriptor[] = [];
+  const mainRightSections: ExportSectionDescriptor[] = [];
 
-    return descriptors;
-  }, [
-    activeFocusLogs,
-    completedTasks,
-    dueHabits,
-    journal,
-    progressTasks,
-    sleep,
-    todayMeals,
-    tomorrowTasks,
-    visibleSections,
-  ]);
+  if (visibleSections.tasks) {
+    mainLeftSections.push({
+      id: 'tasks',
+      estimatedWeight: estimateListWeight(completedTasks.length),
+      node: renderTasks(),
+    });
+  }
+  if (visibleSections.habits) {
+    mainLeftSections.push({
+      id: 'habits',
+      estimatedWeight: estimateListWeight(dueHabits.length),
+      node: renderHabits(),
+    });
+  }
+  if (visibleSections.projectProgress) {
+    mainLeftSections.push({
+      id: 'project-progress',
+      estimatedWeight: 2.8 + Math.max(progressTasks.length, 1) * 1.32,
+      node: renderProjectProgress(),
+    });
+  }
+  if (visibleSections.tomorrowTasks) {
+    mainLeftSections.push({
+      id: 'tomorrow',
+      estimatedWeight: estimateListWeight(tomorrowTasks.length),
+      node: renderTomorrow(),
+    });
+  }
+  if (visibleSections.journal) {
+    mainRightSections.push({
+      id: 'journal',
+      estimatedWeight: estimateJournalWeight(journal),
+      node: renderJournal(),
+    });
+  }
 
-  const balancedSections = React.useMemo(() => balanceExportSections(exportSections), [exportSections]);
+  const balancedSections = balanceMainExportSections(mainLeftSections, mainRightSections);
   const renderedColumns = [
     { key: 'left', sections: balancedSections.left, weight: balancedSections.leftWeight },
     { key: 'right', sections: balancedSections.right, weight: balancedSections.rightWeight },
@@ -561,21 +659,37 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       <div className="daily-summary-export__bg" aria-hidden="true">
         <img
           data-testid="daily-summary-export-main-background"
+          data-background-role="original-vertical-export-background"
+          data-background-mode="cover-fixed-canvas-width"
           className="daily-summary-export__bg-main"
           src={exportAssets[exportAssetGroups.mainContentBackground]}
           alt=""
         />
-        <div className="daily-summary-export__bg-top" />
-        <div className="daily-summary-export__bg-middle" />
+        <img
+          data-testid="daily-summary-export-top-material"
+          data-material-role="export-top-foliage-material"
+          className="daily-summary-export__top-material"
+          src={exportAssets[exportAssetGroups.headerBackground]}
+          alt=""
+        />
+        <img
+          data-testid="daily-summary-export-bottom-material"
+          data-material-role="export-bottom-botanical-material"
+          className="daily-summary-export__bottom-material"
+          src={exportAssets[exportAssetGroups.sectionBackground]}
+          alt=""
+        />
       </div>
       <div className="daily-summary-export__side-decor" aria-hidden="true">
         <img
           data-testid="daily-summary-export-side-decor"
+          data-decor-anchor="left-top"
           src={exportAssets[exportAssetGroups.sideDecor.leftVine]}
           alt=""
         />
         <img
           data-testid="daily-summary-export-side-decor"
+          data-decor-anchor="right-mid"
           src={exportAssets[exportAssetGroups.sideDecor.rightVine]}
           alt=""
         />
@@ -589,8 +703,11 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           </div>
           <div className="daily-summary-export__date">
             <span>{dayjs(date).format('YYYY年MM月')}</span>
-            <strong>{dayjs(date).format('DD')}</strong>
-            <b>日 {dayjs(date).format('dddd')}</b>
+            <div className="daily-summary-export__date-dayline">
+              <strong>{dayjs(date).format('DD')}</strong>
+              <b>日</b>
+            </div>
+            <em>{dayjs(date).format('dddd')}</em>
           </div>
         </div>
 
@@ -606,32 +723,56 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           ))}
         </div>
 
-        <div className={`daily-summary-export__columns${renderedColumns.length === 1 ? ' is-single' : ''}`}>
-          {renderedColumns.map((column) => (
+        {healthSections.length ? (
+          <div className={`daily-summary-export__health-row${healthSections.length === 1 ? ' is-single' : ''}`}>
+            {healthSections.map((section) => (
+              <React.Fragment key={section.id}>{section.node}</React.Fragment>
+            ))}
+          </div>
+        ) : null}
+
+        {visibleSections.focus ? (
+          <div className="daily-summary-export__focus-area">
             <div
-              className="daily-summary-export__column"
-              data-testid="daily-summary-export-column"
-              data-estimated-weight={column.weight.toFixed(1)}
-              key={column.key}
+              className="daily-summary-export__focus-charts"
+              data-testid="daily-summary-export-focus-charts"
+              data-focus-chart-layout="timeline-left-distribution-right"
             >
-              {column.sections.map((section) => (
-                <React.Fragment key={section.id}>{section.node}</React.Fragment>
-              ))}
+              {renderTimeline()}
+              {renderFocusDistribution()}
             </div>
-          ))}
-        </div>
+            {renderFocusRecords()}
+          </div>
+        ) : null}
+
+        {renderedColumns.length ? (
+          <div className={`daily-summary-export__columns${renderedColumns.length === 1 ? ' is-single' : ''}`}>
+            {renderedColumns.map((column) => (
+              <div
+                className="daily-summary-export__column"
+                data-testid="daily-summary-export-column"
+                data-column-key={column.key}
+                data-estimated-weight={column.weight.toFixed(1)}
+                key={column.key}
+              >
+                {column.sections.map((section) => (
+                  <React.Fragment key={section.id}>{section.node}</React.Fragment>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <footer className="daily-summary-export__footer">
-          <span>
+          <span className="daily-summary-export__brand">
             <img src={exportAssets[exportAssetGroups.footer.logo]} alt="LifeManager" />
-            LifeManager Botanical
+            LifeManager
           </span>
-          <span>{username} · Generated on {dayjs().format('YYYY-MM-DD HH:mm')}</span>
+          <span className="daily-summary-export__export-time">导出时间 {exportTimeText}</span>
         </footer>
 
         <div className="daily-summary-export__bottom-decor" aria-hidden="true">
-          <img src={exportAssets[exportAssetGroups.sideDecor.leftVine]} alt="" />
-          <img src={exportAssets[exportAssetGroups.sideDecor.rightVine]} alt="" />
+          <span className="daily-summary-export__bottom-spacer" />
         </div>
       </div>
     </div>

@@ -40,6 +40,12 @@ const isSleepRecordSource = (value: unknown): value is SleepRecordSource =>
   || value === 'import-mapped'
   || value === 'sync';
 
+const omitUndefinedFields = <T extends Record<string, unknown>>(value: T): T => (
+  Object.fromEntries(
+    Object.entries(value).filter(([, fieldValue]) => fieldValue !== undefined),
+  ) as T
+);
+
 const normalizeOptionalNonNegativeInteger = (
   value: unknown,
 ): number | undefined => {
@@ -71,7 +77,7 @@ const normalizeSleepNapSession = (
   const startTime = isNonEmptyString(nap.startTime) ? nap.startTime : '00:00';
   const endTime = isNonEmptyString(nap.endTime) ? nap.endTime : '00:00';
 
-  return {
+  return omitUndefinedFields({
     id: isNonEmptyString(nap.id) ? nap.id : `nap-${index}`,
     startTime,
     endTime,
@@ -81,7 +87,7 @@ const normalizeSleepNapSession = (
         : 0,
     note: isNonEmptyString(nap.note) ? nap.note : undefined,
     source: isSleepRecordSource(nap.source) ? nap.source : 'manual',
-  };
+  });
 };
 
 const toDayStartIso = (date: string | undefined): string =>
@@ -108,7 +114,7 @@ const toDateTimeIso = (
 
 const normalizeCourse = (course: Partial<Course>): Course => {
   const createdAt = course.createdAt ?? EPOCH_ISO;
-  return {
+  return omitUndefinedFields({
     id: course.id ?? '',
     name: course.name ?? '',
     teacher: course.teacher,
@@ -119,7 +125,7 @@ const normalizeCourse = (course: Partial<Course>): Course => {
     createdAt,
     updatedAt: course.updatedAt ?? createdAt,
     deletedAt: course.deletedAt ?? null,
-  };
+  });
 };
 
 const normalizeCourseException = (
@@ -127,7 +133,7 @@ const normalizeCourseException = (
 ): CourseException => {
   const createdAt =
     exception.createdAt ?? toDayStartIso(exception.originalDate);
-  return {
+  return omitUndefinedFields({
     id: exception.id ?? '',
     courseId: exception.courseId ?? '',
     originalDate: exception.originalDate ?? '1970-01-01',
@@ -140,7 +146,7 @@ const normalizeCourseException = (
     createdAt,
     updatedAt: exception.updatedAt ?? createdAt,
     deletedAt: exception.deletedAt ?? null,
-  };
+  });
 };
 
 const normalizeSemester = (semester: Partial<Semester>): Semester => {
@@ -162,7 +168,7 @@ const normalizeSemester = (semester: Partial<Semester>): Semester => {
 
 const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
   const createdAt = review.createdAt ?? toDayStartIso(review.startDate);
-  return {
+  return omitUndefinedFields({
     id: review.id ?? '',
     startDate: review.startDate ?? '1970-01-01',
     endDate: review.endDate ?? review.startDate ?? '1970-01-01',
@@ -172,14 +178,14 @@ const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
     createdAt,
     updatedAt: review.updatedAt ?? createdAt,
     deletedAt: review.deletedAt ?? null,
-  };
+  });
 };
 
 const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
   const createdAt = record.createdAt ?? toDayStartIso(record.date);
   const updatedAt = record.updatedAt ?? createdAt;
   const source = isSleepRecordSource(record.source) ? record.source : 'manual';
-  return {
+  return omitUndefinedFields({
     id: record.id ?? '',
     date: record.date ?? '1970-01-01',
     bedTime: record.bedTime ?? '00:00',
@@ -205,14 +211,14 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
     createdAt,
     updatedAt,
     deletedAt: record.deletedAt ?? null,
-  };
+  });
 };
 
 const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
   const createdAt =
     record.createdAt ??
     toDateTimeIso(record.date, record.time, toDayStartIso(record.date));
-  return {
+  return omitUndefinedFields({
     id: record.id ?? '',
     date: record.date ?? '1970-01-01',
     time: record.time ?? '00:00',
@@ -228,14 +234,14 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
     createdAt,
     updatedAt: record.updatedAt ?? createdAt,
     deletedAt: record.deletedAt ?? null,
-  };
+  });
 };
 
 const normalizeDietFavorite = (
   favorite: Partial<DietFavorite>,
 ): DietFavorite => {
   const createdAt = favorite.createdAt ?? EPOCH_ISO;
-  return {
+  return omitUndefinedFields({
     id: favorite.id ?? '',
     name: favorite.name ?? '',
     icons: Array.isArray(favorite.icons) ? favorite.icons.filter(isNonEmptyString) : [],
@@ -245,7 +251,7 @@ const normalizeDietFavorite = (
     updatedAt: favorite.updatedAt ?? favorite.lastUsedAt ?? createdAt,
     deletedAt: favorite.deletedAt ?? null,
     lastUsedAt: favorite.lastUsedAt ?? null,
-  };
+  });
 };
 
 export const normalizeExpandedSyncCollections = (

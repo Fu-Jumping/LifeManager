@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-05-27
+最后更新时间：2026-05-30
 
 ## 1. 规则优先级与目标
 
@@ -230,6 +230,14 @@
 - 触发条件：重构表单初始化、切换默认值加载方式、调整 Modal body/wrapper overflow 策略时。
 - 防复犯检查项：新建睡眠记录默认禁止直接保存；填写任意字段后可保存且记录落库；弹窗开启后右侧不出现常驻底色滚动条；弹窗整体保持视觉居中。
 - 关联模块：SleepRecordModal / DailySummary / HealthRecord
+
+- 日期：2026-05-31
+- 错误现象：饮食记录点击保存后卡片短暂闪烁，但最终没有稳定落库，右侧时间线可能重新回到空态。
+- 错误方向：把 `getDB()` 读路径上的扩展同步标准化视作无害回填，同时在饮食/常吃/睡眠等选填字段上产出 `undefined` 键，导致本地 JSON 持久化丢键后每次读取都被误判为变化并可能写回旧快照。
+- 正确做法：读路径标准化不得制造 `undefined` 选填字段；比较已持久化快照与标准化结果时，缺失字段和 `undefined` 应视作等价；饮食保存必须等真实持久化成功后才反馈成功，并让已写入的 `dietRecords` 集合驱动时间线刷新。
+- 触发条件：修改 `expandedSyncNormalization`、`getDB()` 回填逻辑、健康记录写入链路、`DB_UPDATED_EVENT` 消费逻辑，或新增可同步健康集合的选填字段时。
+- 防复犯检查项：已规范饮食记录缺少 `image/icon/icons/feeling/cost/healthScore` 时连续读取不得调用 `dbUpdate('dietRecords', ...)`；常吃和睡眠增强选填字段不得产出 `undefined` 键；无 `window.electronAPI.dbUpdate` 时写入命令不得显示保存成功；时间线优先消费 `dietRecords` 事件 payload。
+- 关联模块：DietRecord / HealthRecord / db expanded sync normalization / wellness commands
 
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
@@ -463,6 +471,77 @@
 - 防复犯检查项：搜索运行时代码不得引用 `.figma/`；确认 `mpnkv0zu-c4ua86m.png` 未进入 focus runtime assets；`figmaAssetManifest.test.ts` 中 focus used+excluded 数量等于 45 且 used assets 有语义分组；截图覆盖 1920x1080、2048x1216、1180x860，核对小贴士横条无残留、两主卡贴近石墙、植物/水壶/玻璃罩/记录/成就贴图未被 overflow 裁切；搜索界面不得出现 `Lv.2` 或 `经验值`。
 - 关联模块：FocusTimer / App scenic layout / Figma 37_210 assets / focusTimerGarden.css
 
+- 日期：2026-05-27
+- 错误现象：FocusTimer 温室重构首版截图与 `.figma/37_210` 严重不符：三枚控制按钮重复且位置错误，`mpnkv0zl-6fh60of.png` 被误当成玻璃罩/装饰而不是控制底座，计时圆环变成巨大绿色弧线，贴图、文字边距和左右主卡结构混乱。
+- 错误方向：在没有逐层复刻 Figma JSX/SCSS 的情况下，沿用旧 AntD 计时 DOM 叠加温室素材；把自动测试、lint、build 通过误当成视觉还原完成；视觉 QA 只产出截图，没有把截图差异作为阻断条件。
+- 正确做法：后续重做 FocusTimer 时，先从干净原版重新搭普通页 DOM/CSS；每个 Figma 素材必须先确认语义和局部坐标，再接入运行时；右侧主卡应按 Figma 的计时圆环、控制底座、选择/植物/成就面板三块关系重建，不能在失败的 `focusTimerGarden.css` 上继续补丁。
+- 触发条件：重新实施 `.figma/37_210`、调整 FocusTimer 普通页布局、使用 `mpnkv0zl-6fh60of.png` / `mpnkv0zl-z71efwx.svg` / `mpnkv0zu-ey0ex9e.png` 等关键素材时。
+- 防复犯检查项：实现前截图对照 Figma；实现中分阶段截图右侧主卡、左卡、石墙贴边；视觉差异未收敛不得声称完成；交付说明必须区分“工程验证通过”和“视觉还原通过”。
+- 关联模块：FocusTimer / Figma 37_210 assets / visual QA / focusTimerGarden.css
+
+- 日期：2026-05-27
+- 完成记录：FocusTimer 已按 `docs/plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md` 从干净基线重做完成普通温室执行台与全屏沉浸窗。
+- 证据入口：截图 `artifacts/visual-qa/figma-greenhouse/focus-1920x1080.png`、`focus-2048x1216.png`、`focus-1180x860.png`；脚本 metadata `artifacts/visual-qa/figma-greenhouse/metadata.json`；差异记录 `artifacts/visual-qa/figma-greenhouse/diff-notes.md`。
+- 后续约束：`mpnkv0zl-6fh60of.png` 已因后续真实按钮修正移入 excluded，不得再作为透明热区控制底座恢复；`mpnkv0zl-z71efwx.svg` 继续只作为计时环语义资产；`mpnkv0zu-c4ua86m.png` 永不恢复；小视口需继续验证 1180x860 不裁切右侧成长/成就面板。
+- 防复犯检查项：运行 Focus hook/scene tests、App scenic tests、asset manifest tests 和 `node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://localhost:5173`；确认 metadata 中 Focus `mainCardBottomDelta <= 4`、`hasTipText=false`、`hasFakePlantState=false`、`hasSharedControls=true`、`hasLegacyControlDock=false`、`controlsBelowRing=true`。
+- 关联模块：FocusTimer / App scenic layout / visual QA / focus figma assets
+
+- 日期：2026-05-28
+- 错误现象：FocusTimer 温室重做后的首轮验收仍出现两个主卡整体偏下、右侧专注窗口没有圆角、右侧选择/成长/成就面板没有嵌入专注窗口而是顶到页面底部、默认未计时时进度条像已走过、全屏按钮使用 `音/景/显/退/下一首/结束` 文字缩写、模式下拉点击体验无效、设置面板不贴近触发按钮且打开后不会自然消失。
+- 错误方向：把“关键元素存在、资产文件名正确、左右底边相等、小贴士已去除”误当成设计结构成立；visual QA 没有阻断 Figma 坐标范围、右卡圆角裁切、右侧面板父子包含关系、动态进度语义、全屏图标按钮一致性、模式菜单真实交互、设置浮层锚定和关闭行为。
+- 正确做法：FocusTimer 普通页主卡布局必须用 `top + height` 与背景石墙上沿共同校准，不再用高屏 `bottom` clamp 把卡片压低；`.focus-main-card` 必须承担 Figma 右侧专注窗口的圆角和 `overflow: hidden`；右侧选择/成长/成就区域必须完全位于右主卡内部并保留底部安全间距；计时环必须由中性底环和动态 SVG 弧线渲染，正计时 idle 进度为 0；全屏态按钮必须复用普通态图标资产或 lucide 图标并只用 `title/aria-label` 提供可访问名称；模式切换使用真实可点击的拟真胶囊菜单；设置面板使用单一 `activePanel` 和按钮锚点，支持同键切换、跨键切换、外部点击和 Esc 关闭。
+- 触发条件：调整 FocusTimer 主卡坐标、右卡背景/圆角、右侧嵌入面板、计时环、全屏工具按钮、计时模式控件、音频/背景/显示设置面板宿主时。
+- 防复犯检查项：组件测试必须覆盖模式胶囊菜单打开与选择、idle progress `0`、设置面板单例切换/外部关闭/Esc 关闭、全屏按钮无可见文字缩写；visual QA metadata 必须检查 `leftTop/rightTop` 上限、`rightBorderRadius >= 16`、`sidePanelContained=true`、`sidePanelBottomGap` 保持安全值、`idleProgressValue='0'`、`settingsAnchorChecks.hasPopover=true` 且浮层在视口内并贴近触发按钮。交付前必须人工打开 `focus-1920x1080.png`、`focus-2048x1216.png`、`focus-1180x860.png` 对照 `.figma/image/screenshot_37_210.png`。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / FocusMainCard / FocusFullscreenScene / Focus settings popover / visual QA
+
+- 日期：2026-05-28
+- 错误现象：FocusTimer 回归修正后仍把 1920x1080 下主卡 `top=104 / bottom=874`、2048x1216 下 `top=111 / bottom=978` 视为合格，导致两个主卡相对背景下方石墙与 DailySummary/Figma 视觉节奏不一致，并且主卡上方留白偏多。
+- 错误方向：visual QA 只要求 `leftTop/rightTop <= 130`，这个阈值过宽；没有为 FocusTimer 建立接近 `.figma/37_210` 的 top/bottom 坐标带，也没有把 DailySummary 的“卡片下边缘贴近背景下方实墙上缘”的视觉经验转化为 Focus 阻断条件。
+- 正确做法：FocusTimer 主卡纵向锚点需复用 DailySummaryGardenScene 的舞台思路：场景层 full-bleed，内容舞台 `inset: 0`，主卡 `align-items: end`，通过 Focus 背景单独校准的 `stone top offset` 控制底边；不能继续用坏掉的 `top + height` 目标带。当前目标带为 1920x1080 `top≈70 / bottom≈869`、2048x1216 `top≈74 / bottom≈1004`、1180x860 `top≈60 / bottom≈748`，并额外用 2133x1200 覆盖 1920x1080 的 90% 等效视口 `top≈65 / bottom≈990`，左右主卡 bottom delta 仍为 0。
+- 触发条件：调整 FocusTimer 普通页背景、主卡高度、主卡 top/bottom、App scenic 内容区、底部小贴士移除后的留白策略时。
+- 防复犯检查项：`figma-greenhouse-parity.mjs` 必须同时检查主卡 top range 和 bottom range；不得只检查左右主卡是否相等或是否存在圆角。人工截图复核时重点看主卡上方留白和底边是否落在花丛/石墙视觉上沿，而不是压进下方区域。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummaryGardenScene reference
+
+- 日期：2026-05-29
+- 错误现象：用户在 100% 缩放下再次指出 FocusTimer 两个主卡底边仍明显偏下；此前台账和 visual QA 还把 1920x1080 `bottom≈911` 当成合格目标，导致“脚本通过但肉眼仍错”。
+- 错误方向：机械调 Focus 自己的 `top/height` clamp，没有真正复用 DailySummaryGardenScene 已验证的底部舞台锚定方式；同时没有回看 `.figma/37_210` 原始坐标，遗漏设计稿里 1920x1080 主卡高度约 `770px`、底边约 `858px` 的基准。
+- 正确做法：先量 Figma 原始坐标与 DailySummary 实现，再把 Focus 改为舞台底部锚定：`.focus-greenhouse-scene__content` 使用 `inset: 0`、单行 `grid-template-rows: minmax(0, 1fr)`、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`；主卡高度使用 `height: min(--focus-scene-card-height, 100%)`，避免 grid 自动行二次扣减 padding。1920x1080 必须接近 `top≈70 / bottom≈869 / height≈799`，不得回到 `bottom≈911`。
+- 触发条件：调整 FocusTimer 主卡坐标、响应式高度、100%/90% 缩放适配、visual QA 坐标带时。
+- 防复犯检查项：坐标脚本必须同时输出 content/card rect 和 CSS 变量；若用户反馈 100% 缩放异常，优先对照 DailySummary 舞台方式和 `.figma/37_210` 原始坐标，不得继续凭感觉微调。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummaryGardenScene reference / Figma 37_210
+
+- 日期：2026-05-29
+- 错误现象：FocusTimer 后续轻量可读性修正时，若用厚重遮罩、重复按钮壳、静态图片热区或外层 Popover 壳，容易再次造成右侧栏偏移、专注卡过重、设置面板右侧虚影、背景缩略图角被裁、全屏/普通态按钮不一致。
+- 错误方向：把“可读性增强”理解为增加大面积实体遮罩；把旧 `mpnkv0zl-6fh60of.png` 控制底座继续当成可点击控件；让设置浮层外壳和面板内容各画一层背景；删除或清空背景时不区分预设素材和用户自定义素材。
+- 正确做法：可读性只做轻量文字/图标阴影、背景轻微减淡/虚化，并恢复专注主卡的颗粒质感与玻璃层；普通态和全屏态底部控制统一走 `FocusControlButtons` 真实图标按钮；顶部工具按钮全部走同一个圆形按钮壳，显示设置若 Figma 资产自带 40px 圆形壳则不得直接塞进按钮，改用单一 SVG 齿轮图标；设置 Popover 外层只定位不画背景；背景缩略图用外层选中态 + 内层裁切框，避免圆角被选中边框吃掉；清除背景只回到 `植物温室` 默认预设，两个预设不可从素材库清除。
+- 触发条件：调整 FocusTimer 可读性、底部控制按钮、全屏控制、设置按钮、背景/音频/显示面板浮层、背景图素材管理、背景缩略图或左下水壶贴图位置时。
+- 防复犯检查项：组件测试必须确认普通/全屏共享 `.focus-control-buttons`，且顶部四个工具按钮都没有 `focus-main-card__tool-button--figma-shell` 特例；visual contrast 测试必须检查轻量玻璃颗粒层、单壳 Popover、背景缩略图内层 frame；媒体兼容测试必须确认“清除背景”后 `植物温室` 与 `沙漏背景` 仍在列表中且当前背景回到植物图；visual QA 必须检查 `hasLegacyControlDock=false`、`displayToolHasFigmaShell=false`、`displayToolImageCount=0`、`displayToolSvgCount=1`、`rightCardAfterAnimationName=focusCardGrainShift`。
+- 关联模块：FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / FocusTimerGardenScene.css / useFocusTimerMedia / visual QA
+
+- 日期：2026-05-28
+- 错误现象：FocusTimer 的 `今日任务 / 习惯打卡` tabs 和计时模式下拉虽然能切换，但没有过渡动画，表现为硬跳；模式菜单关闭时直接卸载，没有退出动画。
+- 错误方向：只验证按钮可点击和 `setMode/onTabChange` 被调用，没有把微交互纳入验收；tabs 只切换 `border-bottom` 和植物图标，缺少滑动指示器与内容区淡入；模式菜单只用 `open ? menu : null` 条件渲染，无法播放 close transition。
+- 正确做法：左侧 tabs 必须暴露 `data-active-tab`，用 `::before` 滑动指示器和 `focusGoalPanelIn` 内容淡入承接切换；模式菜单必须使用 `data-state="open|closing"`，关闭时保留短暂 mounted 状态并播放 `focusModeMenuOut` 后再卸载；同时支持 `prefers-reduced-motion: reduce`。
+- 触发条件：调整 FocusTimer 左侧 tabs、目标/习惯列表切换、`FocusModePill`、计时模式菜单、下拉/浮层关闭逻辑时。
+- 防复犯检查项：组件测试必须覆盖模式菜单关闭时先进入 `closing` 再卸载、tabs 切换时 `data-active-tab` 与 `.focus-goal-card__tab-panel` 同步更新；visual QA metadata 必须检查 `motionChecks.tabIndicatorTransform` 非 `none`、`panelAnimationName=focusGoalPanelIn`、`modeMenuOpenAnimationName=focusModeMenuIn`、`modeMenuClosingAnimationName=focusModeMenuOut`。
+- 关联模块：FocusTimer / FocusGoalCard / FocusModePill / FocusTimerGardenScene.css / visual QA
+
+- 日期：2026-05-28
+- 错误现象：FocusTimer 全屏模式只切换 React `isFullScreen` 并隐藏 App shell，Windows 桌面任务栏仍然可见；普通态和全屏态之间是硬切，没有进入/退出过渡动画。
+- 错误方向：把“页面内全屏布局”误当成“系统级沉浸全屏”，没有通过 preload/IPC 调用 Electron 主窗口能力，也没有给全屏切换建立可测试的过渡状态机。
+- 正确做法：进入全屏必须经由 `window.electronAPI.setWindowFullscreen(true)` -> `ipcMain.handle('window-control:set-fullscreen')` -> `BrowserWindow.setFullScreen(true)`；退出时先进入 `exiting` 过渡态，动画结束后再调用 `setWindowFullscreen(false)`，避免任务栏在退场动画中途出现。浏览器测试环境可降级为 React 全屏态，但桌面运行态不能只靠 CSS。
+- 触发条件：调整 FocusTimer 全屏入口、退出按钮、App shell 隐藏逻辑、全屏背景连续性、Electron 窗口控制 IPC 或 preload API 时。
+- 防复犯检查项：renderer 测试必须覆盖进入全屏调用 `setWindowFullscreen(true)`、退出动画结束后调用 `setWindowFullscreen(false)`、根节点 `data-fullscreen-transition="entering|exiting|idle"`；electron 测试必须覆盖 `window-control:set-fullscreen` 调用 `BrowserWindow.setFullScreen`。人工验证时在 Windows 桌面确认任务栏被全屏界面覆盖。
+- 关联模块：FocusTimer / FocusFullscreenScene / electron main/preload / App scenic layout
+
+- 日期：2026-05-30
+- 错误现象：每日总结导出图修正后反而更错：右侧列卡片超出 1600px 导出画布范围；原本用户认可的竖版导出背景被移除，视觉上变成软件主界面背景或错误的 poster 背景。
+- 错误方向：没有先锁定“导出图背景资产”和“导出画布宽度”两个核心合同；把 `ExportedImageBackground.png` 误判为可替换的旧背景并从运行时 manifest 中移除；同时用 `scrollWidth` 参与 html2canvas 宽度，导致装饰或外溢布局把截图宽度从固定 1600px 污染到更宽，右侧列随之被裁切或顶出边界。
+- 正确做法：每日总结导出图的主背景底图必须保留 `src/assets/figma-greenhouse/daily-summary-export/ExportedImageBackground.png` 这张原竖图；同时必须保留 Figma 顶端贴图 `mpjtpwxv-l35etev.svg` 和底端贴图 `mpjtpwxv-y0abchs.png` 作为独立 material overlay。禁止改用 `DailySummaryGardenScene` 主界面背景、`garden-ground.png` 或 `mpjtpwxv-dy6wyx1.svg` 作为整张导出主背景；导出捕获宽度必须来自显式合同或 `getBoundingClientRect().width`，不得用 `scrollWidth` 决定 `width/windowWidth`；所有卡片和装饰的左右边界都必须落在 `0..1600` 内。
+- 触发条件：调整 `DailySummaryExport` 背景层、Figma manifest、侧边装饰、导出捕获参数、Statistics 复用 daily 导出模板、或 html2canvas clone 宿主宽度时。
+- 防复犯检查项：组件测试确认 `daily-summary-export-main-background` 使用 `ExportedImageBackground.png`，`daily-summary-export-top-material` 使用 `mpjtpwxv-l35etev.svg`，`daily-summary-export-bottom-material` 使用 `mpjtpwxv-y0abchs.png`，并且 DOM 不包含 `daily-summary-garden` / `garden-ground` / poster/background region；导出路径测试在 `scrollWidth=1761` 时仍断言 `width/windowWidth=1600`；visual QA 必须检查 `scrollWidth === 1600`、主背景 src/role/mode、顶端/底端贴图素材、左右卡片和 side decor 均未越界。
+- 关联模块：DailySummaryExport / DailySummary / Statistics / exportCapture / figma asset manifest / figma-greenhouse visual QA
+
 ## 7.2 用户硬性例外台账（初始）
 
 - 日期：2026-05
@@ -472,6 +551,22 @@
 - 原因（产品设计视角）：保留产品个性化决策，防止规范化工具误伤业务决策。
 - 约束标签：非 bug / 禁止自动纠偏 / 改动前需二次确认
 - 关联模块：全局 UI
+
+- 日期：2026-05-30
+- 例外点：每日总结导出图背景不是普通页面背景，也不是可按软件主界面皮肤自动替换的背景。
+- 必须保持：导出图主背景底图必须使用原来的竖版 `ExportedImageBackground.png`，且顶端贴图 `mpjtpwxv-l35etev.svg` 与底端贴图 `mpjtpwxv-y0abchs.png` 必须作为独立素材层保留；禁止使用软件主界面背景、`DailySummaryGardenScene` 背景、`garden-ground.png` 或其它横向 poster 背景替代原竖图主背景。
+- 原因（用户视角）：导出图是独立长图作品，背景一旦被换成主界面背景，或顶端/底端贴图被删掉，都会直接破坏用户已认可的视觉结果和导出用途。
+- 原因（产品设计视角）：导出模板拥有独立视觉资产合同，原竖图主背景、顶端贴图、底端贴图分别承担不同视觉层级，不能被运行时场景页背景、裸背景方案或临时 poster 分层策略覆盖。
+- 约束标签：非 bug / 禁止自动纠偏 / 改动前需二次确认
+- 关联模块：DailySummaryExport / DailySummary export / Statistics daily export
+
+- 日期：2026-05-31
+- 例外点：每日总结导出图允许对原竖版背景做轻微减淡和顶部渐变羽化，但这不是替换背景或省略贴图素材的许可。
+- 必须保持：减淡只能作用于 `ExportedImageBackground.png` 这张主背景本身；顶部羽化必须作为轻量叠层放在主背景之上、顶端/底端贴图素材之下；`mpjtpwxv-l35etev.svg` 顶端贴图与 `mpjtpwxv-y0abchs.png` 底端贴图仍必须保留为独立素材层。
+- 原因（用户视角）：用户只要求画面更柔和、顶部过渡更自然，不接受再次把导出图换成软件主界面背景，或让顶端/底端贴图被羽化层吞掉。
+- 原因（产品设计视角）：这是导出模板的后期视觉调色层，不改变资产合同；主背景、羽化、顶端贴图、底端贴图需要保持清晰层级，避免视觉微调演变成结构重做。
+- 约束标签：非 bug / 禁止自动纠偏 / 改动前需二次确认
+- 关联模块：DailySummaryExport / DailySummary export / Statistics daily export
 
 ## 7.3 用户偏好台账（初始）
 
@@ -509,6 +604,20 @@
 - 默认继承范围：App 侧栏头像占位、FocusTimer 背景选择高亮、后续同类低风险交互强调。
 - 反例（不应采用）：把专注时钟主文案、白字、阴影或全屏沉浸层改成随主题变化的普通文字样式。
 - 关联模块：App / FocusTimer / ThemeProvider
+
+- 日期：2026-05-29
+- 偏好类型：视觉/交互
+- 偏好内容：FocusTimer 可读性增强优先采用文字、按钮、图标轻量阴影，以及背景轻微减淡/虚化；专注主卡需要颗粒质感和玻璃效果，但不得使用厚重遮罩导致右侧栏偏移或界面变脏。
+- 默认继承范围：FocusTimer 普通温室执行台、全屏沉浸窗、后续专注卡背景图适配。
+- 反例（不应采用）：给专注主卡加大面积深色/白色遮罩、重复嵌套按钮背景、用透明图片热区替代真实按钮、让全屏态和普通态控制按钮分裂。
+- 关联模块：FocusTimer / FocusControlButtons / FocusTimerGardenScene.css
+
+- 日期：2026-05-29
+- 偏好类型：视觉/交互
+- 偏好内容：FocusTimer 全屏模式中的“尚未选择专注内容/已选专注内容”位置只允许文字本体阴影，不允许再添加胶囊、玻璃片、卡片或任何承托底板；全屏设置抽屉位于左侧，是一个可收起/展开的横条，只收纳 `背景音设置 / 背景图设置 / 显示设置` 三个横向图标按钮；`退出全屏` 必须单独固定在右上角。
+- 默认继承范围：FocusTimer 全屏沉浸窗、后续全屏工具区和可读性修正。
+- 反例（不应采用）：在选择内容文案外再包一层半透明壳；把背景音/背景图/显示/退出四个按钮一起塞进同一个抽屉；把设置抽屉放回右上角或改成竖排；用文字简写代替图标按钮。
+- 关联模块：FocusTimer / FocusFullscreenScene / FocusTimer.visualContrast.test.tsx
 
 - 日期：2026-05
 - 偏好类型：视觉
@@ -865,6 +974,188 @@
 - 日期：2026-05-27
 - 对话类型：关键修改 / 关键约束
 - 对话摘要：用户要求按 `.figma/37_210` 重构专注时钟，并特别强调去除底部小贴士横条、内容主卡底边响应式贴近背景石墙上沿、参考 DailySummary/周历/笔记日记已完成 UI 重构案例，同时分析设计稿中意义不明或无现有逻辑的板块并给出真实业务适配。
-- 落地动作：将 FocusTimer 纳入 App scenic/full-bleed 页面；新增 focus Figma 资产 manifest 与运行时资产目录；普通页改为温室执行台，左侧为 `今日目标 + 最近专注`，右侧为复合计时主卡与 `成长预览 / 专注成就`；小贴士横条不复制不使用；成就从已有 `focusLogs` 派生，植物区不展示伪造等级或经验。
-- 后续约束：后续再调 FocusTimer 时，先核对 `.figma/37_210` 资产清单和 FocusTimer 防复犯记录；用户背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景；全屏态不显示日期；补录入口继续遵循 `settings.focus.allowManualEntry`；暂停中的会话不得被外部快捷开始改写标签。
+- 落地动作：首版实现因视觉与设计稿严重不符，已在 2026-05-27 回退到重构前干净 FocusTimer 界面；保留这条记录作为后续重做 `.figma/37_210` 的约束来源，而不是当前已完成状态。
+- 后续约束：后续再重做 FocusTimer 时，先核对 `.figma/37_210` 资产清单和 FocusTimer 防复犯记录；不要复用已回退的失败 DOM/CSS；用户背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景；补录入口继续遵循 `settings.focus.allowManualEntry`；暂停中的会话不得被外部快捷开始改写标签。
 - 关联模块：FocusTimer / App scenic layout / focus figma assets / focusLogs / UserOptions focus settings
+
+- 日期：2026-05-27
+- 对话类型：关键修改 / 完成证据
+- 对话摘要：用户要求重新从计划文档执行 FocusTimer 温室执行台实现，直到完成构建、截图 QA 和文档同步。
+- 落地动作：FocusTimer 拆出 controller/media/targets/records hooks 与 GardenScene/FullscreenScene；普通页接入 App scenic/full-bleed，保留 App 侧栏顶栏；全屏态隐藏 App shell；补录、详情弹层和设置面板懒加载边界继续保留；成就由 `focusLogs` 派生，成长区不展示伪等级。
+- 后续约束：后续调整 FocusTimer 必须同步检查 `docs/plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md`、本 Guardrails 记录和 Focus visual QA 截图，不得只用 lint/build 代替视觉验收。
+- 关联模块：FocusTimer / App scenic layout / focus visual QA / focusLogs / UserOptions focus settings
+
+- 日期：2026-05-28
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出 FocusTimer 温室重做仍存在主卡偏下、右窗口无圆角、右侧面板不在专注窗口内、idle 进度被静态画死、全屏按钮文字化、模式下拉无效、设置弹窗位置和关闭行为错误等问题，并要求先排查检讨再按修正方案实施。
+- 落地动作：新增 `FocusTimerProgressRing` 动态进度环、`FocusModePill` 拟真模式菜单，重排右主卡内部结构和圆角裁切，设置面板改为单一锚定浮层，全屏态按钮改为图标化；同步扩展 Focus 组件测试和 visual QA 坐标/包含/进度/浮层检查。
+- 后续约束：以后不能用“元素存在 + 资产名正确 + lint/build 通过”替代 Figma 视觉合同；FocusTimer 交付前必须同时验证坐标范围、圆角裁切、右侧嵌套关系、动态计时语义、图标按钮一致性、模式菜单真实可用、设置 Popover 可关闭。
+- 关联模块：FocusTimer / FocusTimerGardenScene / FocusMainCard / FocusFullscreenScene / Focus visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户继续指出 FocusTimer 两个主卡相对背景下方位置与 DailySummary 不一致，整体大幅偏下，且两个主卡上方留白边距过多。
+- 落地动作：该轮曾先收紧 Focus visual QA 并微调 `.focus-greenhouse-scene__content` 的 `top/height`，但后续证明 1920x1080 `bottom≈911` 仍偏下；2026-05-29 已改为 DailySummary 式底部舞台锚定。
+- 后续约束：FocusTimer 后续验收不能只看 `mainCardBottomDelta=0`，必须同时看主卡整体是否贴近 Figma/DailySummary 的背景石墙节奏，上方留白过多或 100% 缩放底边回到 `bottom≈911` 都算失败。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummary reference
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户明确指出 100% 缩放下主卡下边缘依然非常往下，并强调 DailySummary 已有正确实现，应复用其方式而不是继续单独微调 Focus 坐标。
+- 落地动作：对照 `.figma/37_210/index.module.scss` 和 `DailySummaryGardenScene.css`，确认 Focus Figma 1920x1080 主卡约 `height=770 / bottom=858`；将 `.focus-greenhouse-scene__content` 改为 `inset: 0` 舞台、单行 grid、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`，并把 visual QA 坐标带改为 1920x1080 `top≈70 / bottom≈869`、2048x1216 `top≈74 / bottom≈1004`、1180x860 `top≈60 / bottom≈748`。
+- 后续约束：以后遇到 FocusTimer 石墙贴边反馈，先量 Figma 原坐标、DailySummary 参考页和当前截图 metadata，再改 CSS；禁止把过宽 visual QA 当成完成证据。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummary reference / Figma 37_210
+
+- 日期：2026-05-28
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出 `今日任务 / 习惯打卡` 的切换和专注模式下拉框都没有过渡动画。
+- 落地动作：`FocusGoalCard` tabs 增加 `data-active-tab`、滑动指示器和内容 panel 淡入；`FocusModePill` 改为 open/closing 状态机，关闭时保留 160ms 退出动画后再卸载；visual QA 增加 `motionChecks`，阻断缺失 tab transform、panel animation、mode menu enter/exit animation 的回归。
+- 后续约束：后续 FocusTimer 交互验收必须同时看“能切换”和“切换有质感”；短切换控件不能只用硬切 class 或立即 unmount 的条件渲染。
+- 关联模块：FocusTimer / FocusGoalCard / FocusModePill / visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出计时模式按钮左侧有一个无意义的死箭头。
+- 落地动作：移除 `FocusModePill` 左侧 `modePillDecor` 装饰图，只保留右侧真实下拉箭头；将该 PNG 从 Focus runtime used manifest 移到 excluded，并在组件测试与 Focus visual QA 中增加“模式按钮只渲染一个 `.focus-mode-pill__arrow`”检查。
+- 后续约束：后续拟真按钮不得为了贴图完整性把无语义素材塞进交互控件；下拉、展开、播放等 affordance 只保留一个明确图标，装饰图若会被误读为按钮或状态必须排除。
+- 关联模块：FocusTimer / FocusModePill / figma asset manifest / visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键修改 / 关键偏好
+- 对话摘要：用户要求将计时模式按钮右侧贴图图标替换为会旋转的下拉框箭头。
+- 落地动作：`FocusModePill` 改用 `lucide-react` 的 `ChevronDown`，展开态通过 `.focus-main-card__mode-pill[aria-expanded='true'] .focus-mode-pill__arrow` 旋转；原 Figma 右箭头贴图 `mpnkv0zl-u0yda4t.svg` 从 used manifest 移到 excluded，并从运行时资产删除；组件测试和 visual QA 改为检查按钮内无 `img`、只有一个 SVG 下拉箭头，且打开菜单后箭头 transform 生效。
+- 后续约束：下拉控件优先使用标准图标组件表达交互语义；除非设计稿贴图具备不可替代的品牌/拟真价值，否则不要用静态 Figma 小图替代常规控件图标。
+- 关联模块：FocusTimer / FocusModePill / figma asset manifest / visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键修改
+- 对话摘要：用户指定 `src/assets/figma-greenhouse/focus/focustimerbackground.png` 作为右侧专注主卡的新背景。
+- 落地动作：先将 `FocusMainCard` 临时改为该运行时资产；随后用户补充普通态/全屏态必须连续后，已将该图上移为 `植物温室` 默认氛围背景预设，并通过 `data-focus-background-asset="focustimerbackground.png"` 声明当前背景来源；Focus 组件测试和 visual QA 均增加右卡背景来源检查。
+- 后续约束：右侧专注主卡默认背景以后以 `focustimerbackground.png` 为准；不要再用旧 `mpnkv0zu-ey0ex9e.png` 或 `Defaultpicture.jpg` 覆盖该主卡默认背景。该图是用户指定运行时 override，不并入原 Figma 45 引用 used/excluded 等式；但它现在同时属于 Focus 氛围背景预设，普通态右卡和全屏态必须共享选择结果。
+- 关联模块：FocusTimer / FocusMainCard / focus runtime assets / visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键修改 / 关键交互
+- 对话摘要：用户要求 FocusTimer 右侧边栏可折叠隐藏。
+- 落地动作：`FocusMainCard` 增加本地折叠状态、右缘图标按钮、`data-side-panel-state` 与 `aria-hidden/aria-expanded`；折叠时隐藏 `选择专注内容 / 成长预览 / 专注成就` 侧栏，计时区保留并扩展可用空间；组件测试和 Focus visual QA 增加默认展开、点击折叠、再次恢复的检查。
+- 后续约束：右侧栏默认保持展开；折叠只影响主卡内部视觉布局，不清空当前专注选择、不改变计时状态、不新增持久化字段。后续改动不得把该区域恢复成不可折叠固定栏，也不得用可见文字按钮替代图标折叠控件。
+- 关联模块：FocusTimer / FocusMainCard / FocusTimerGardenScene.css / visual QA
+
+- 日期：2026-05-28
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户指出 FocusTimer 普通态和全屏态背景不连续，要求普通态右侧专注卡使用的植物风格背景成为默认氛围背景之一，并且优先级高于原沙漏预设；原 `Defaultpicture.jpg` 沙漏背景降级为第二个可选项。
+- 落地动作：新增 Focus 默认背景源统一层，将 `focustimerbackground.png` 登记为 `植物温室` 第一预设，将 `Defaultpicture.jpg` 登记为 `沙漏背景` 第二预设；普通态 `FocusMainCard` 和全屏态 `FocusFullscreenScene` 都改为读取 `media.selectedAtmosphereBackgroundUrl`，不再分别硬编码不同 fallback；旧 `default-focus-background` 缓存迁移到植物温室默认项。
+- 后续约束：FocusTimer 的普通态右侧计时氛围窗和全屏沉浸窗在逻辑上是同一个氛围背景状态；后续不得再让普通态写死植物图、全屏态写死沙漏图。背景设置中的选择、自定义导入和定时随机都必须同时影响普通态右卡与全屏态；清除背景只表示清除自选状态并回到 `植物温室` 第一默认，不允许持久化为空白默认。
+- 关联模块：FocusTimer / useFocusTimerMedia / FocusMainCard / FocusFullscreenScene / focus background presets
+
+- 日期：2026-05-28
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出 FocusTimer 当前默认背景图仍然是空的，而不是新加入的专注时钟植物背景。
+- 落地动作：第一轮排查确认旧 `focusSettings.backgroundCleared=true` / `lastBgId=null` 本地缓存优先级高于新默认背景；更新媒体设置迁移逻辑，让空/清除历史缓存回到 `植物温室` 默认，并将背景面板的“清除背景”改为重置到第一默认预设。第二轮用户继续指出背景仍为空且列表没有该图，进一步定位到 `urlUtils` 把 Vite 应用资产 `/src/assets/.../focustimerbackground.png` 误判为本地绝对路径并转成 `lifemanager-file:///src/assets/...`，导致缩略图和右卡背景都无法加载；已补测试并让 `/src/assets/`、`/assets/`、`/@fs/` 这类应用资产绕过本地媒体桥。
+- 后续约束：默认氛围背景不得为空；旧缓存、清除操作、异常空值都必须落到 `植物温室`，除非未来产品重新设计明确需要“无背景”模式并提供独立显式选项。运行时代码导入的应用内资产不得进入 `lifemanager-file://` 本地媒体授权/缩略图管线；只有真实磁盘路径、`file://` 和旧 `lifemanager-file://` 才应规范化为本地媒体 URL。
+- 关联模块：FocusTimer / useFocusTimerMedia / FocusTimerBackgroundPanel / focus localStorage migration / urlUtils / LocalMediaThumbnail
+
+- 日期：2026-05-28
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户指出 FocusTimer 全屏模式必须是真正的沉浸式系统全屏，连 Windows 桌面下方任务栏都不应显示，并且普通态与全屏态之间必须有过渡动画。
+- 落地动作：新增 `window.electronAPI.setWindowFullscreen` preload API 与 `window-control:set-fullscreen` IPC handler，由 Electron 主进程调用 `BrowserWindow.setFullScreen`；`FocusTimer` 增加 `idle / entering / exiting` 全屏过渡状态，进入时请求系统全屏，退出时先播放退场动画再关闭系统全屏；补 renderer 与 electron 定向测试。
+- 后续约束：后续不得再把 FocusTimer 全屏实现为单纯隐藏 App shell 或 CSS 全屏；全屏态必须覆盖 Windows 任务栏，普通态/全屏态共享氛围背景且切换有动效；交付时需同时说明自动化验证与 Windows 人工复核要求。
+- 关联模块：FocusTimer / FocusFullscreenScene / electron main/preload / App scenic layout
+
+- 日期：2026-05-29
+- 对话类型：关键修改 / 关键偏好 / 关键纠偏
+- 对话摘要：用户选择 FocusTimer 可读性采用“文字、按钮、图标加阴影 + 背景稍微减淡或虚化”的轻量方式，并要求专注主卡恢复颗粒质感和玻璃效果；底部三个按钮改回 UI 重构前的真实按钮样式但贴合淡黄和绿色，普通态与全屏态统一；显示设置按钮只能一层；设置弹窗右侧虚影、背景缩略图裁角、预设背景被清除、水壶位置、主卡石墙对齐都需要修正。
+- 落地动作：新增 `FocusControlButtons` 共享组件替代旧透明图片热区；`mpnkv0zl-6fh60of.png` 移入 Focus excluded 并删除运行时文件；`FocusTimerGardenScene.css` 增加轻量玻璃/颗粒层、文字阴影、单壳设置浮层、背景缩略图内层 frame 和新主卡坐标；`useFocusTimerMedia.removeBackground` 对预设背景做保护；补充 renderer、media compatibility、visual contrast 和 asset manifest 测试。
+- 后续约束：后续 FocusTimer 可读性不得使用厚重遮罩；普通态和全屏态控制按钮必须继续共享；清除背景只能回到 `植物温室` 默认，不得持久化为空白，也不得从素材库删除 `植物温室 / 沙漏背景` 两个预设；设置浮层外层只定位不画背景；主卡位置修改必须同步更新 visual QA 坐标带。
+- 关联模块：FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / useFocusTimerMedia / Focus visual QA
+
+- 日期：2026-05-29
+- 对话类型：关键修改 / 关键偏好 / 关键纠偏
+- 对话摘要：用户继续指出缩放倍率气泡不消失、背景缩略图选中框被裁、设置弹窗需要出现/消失动画、未选专注内容点击开始应出现提示气泡、全屏选中内容文字阴影被裁切、自定义倒计时模式会把整体界面往下顶、以及全局提示气泡应改为当前淡黄色设计风格。
+- 落地动作：修复 `App.tsx` 缩放监听清理并统一缩放提示样式；将全局 tooltip / passive popover / message 气泡改为淡黄色令牌；`FocusControlButtons` 改为在未选内容时保留点击并通过 `messageApi.warning('请先选择专注内容')` 给出反馈；`FocusTimerBackgroundPanel` 增加缩略图区安全内边距；`FocusTimer` 设置浮层新增 `open/closing` 状态与出入场动画；`FocusFullscreenScene` 选中内容文本改为外层胶囊 + 内层省略容器，避免阴影矩形裁切；`FocusMainCard` 改为稳定模式区，避免自定义倒计时挤压下方按钮和右侧栏。
+- 后续约束：后续 FocusTimer 的“不可开始”主按钮不能只依赖原生 `disabled` 静默拦截，必须给用户即时提示；背景缩略图选中框必须有安全边距，首列/末列不能被容器圆角裁掉；设置浮层与模式菜单都需要 close animation，不能一键立即 unmount；全局轻提示默认继承淡黄色气泡风格；全屏内容名若带文字阴影，裁切应只发生在内层文本，不得裁掉外层阴影。
+- 关联模块：App / src/index.css / FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / FocusFullscreenScene / visual QA
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户再次指出 FocusTimer 普通态 `专注时刻 / 保持专注，成就更好的自己` 两行文字肉眼看不出阴影，全屏态 `尚未选择专注内容` 文字下方仍有被裁成矩形边界的阴影残留。
+- 落地动作：将普通态主标题/副标题阴影改为更明确的深色文字阴影；修正全屏内容名阴影继承链，让 `.focus-fullscreen-scene__selection` 显式 `text-shadow: none`，只保留外层 `drop-shadow`，并增加不可见 padding 作为阴影安全区；同步更新 visual contrast 回归测试。
+- 后续约束：后续修 FocusTimer 文字可读性时，不能只检查 CSS 是否存在 `text-shadow`，还要确认实际参数在浅背景上可见；带省略裁切的文字外层若需要阴影，必须阻断父级 `text-shadow` 继承，否则内层 `overflow: hidden` 会继续裁出矩形残影。
+- 关联模块：FocusTimer / FocusTimerGardenScene.css / FocusFullscreenScene.css / visual contrast tests
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出 FocusTimer 左卡区域除左下前景大水壶外，还有一个水壶素材没有放到正确位置，导致视觉上像左侧多出一个错位水壶。
+- 落地动作：确认 `mpnkv0zu-zl78zq4.png` 是设计稿 `frame12` 中的下方右侧小绿水壶，而 `mpnkv0zu-nark7vl.png` 是左下前景大水壶；将小绿水壶从旧的 `right: -4px / bottom: -22px / width: 132px` 粗略贴边改为 Figma 下方右侧坐标规则，并补充 FocusGoalCard 回归测试。
+- 后续约束：后续调整 FocusTimer 左卡装饰时，必须区分藤条、水壶、前景大植物三类素材；`mpnkv0zu-zl78zq4.png` 不应被当作左侧悬浮装饰，也不能用百分比或负 bottom 粗略锚定导致缩放/高度变化后漂移。
+- 关联模块：FocusTimer / FocusGoalCard / FocusTimerGardenScene.css / visual QA
+
+- 日期：2026-05-29
+- 对话类型：用户偏好 / 关键纠偏
+- 对话摘要：用户进一步明确：左侧多出来的那个小绿水壶不应继续放在左卡区域，而应移动到整个界面的右下角。
+- 落地动作：将 `mpnkv0zu-zl78zq4.png` 从 `FocusGoalCard` 内部移出，改为 `figmaGreenhouseAssetGroups.focus.sceneDecor.lowerRightWateringCan`，由 `FocusTimerGardenScene` 作为场景级右下角装饰渲染；删除旧的 `.focus-goal-card__decor--bottom` 定位，并补充右下角场景装饰回归测试。
+- 后续约束：`mpnkv0zu-zl78zq4.png` 后续应被视为 FocusTimer 场景级右下角水壶，不再作为左卡内部装饰；调整左卡藤蔓或左下前景大水壶时，不得顺手把该素材迁回左侧卡片或用旧的 `bottomVine` 语义命名。
+- 关联模块：FocusTimer / FocusTimerGardenScene / FocusGoalCard / figmaAssetManifest
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出 FocusTimer 背景音在开头几秒反复循环，背景图定时随机的“自定义”下拉选择会让设置弹窗立刻消失，同时要求普通态主标题、副标题、计时数字改成白字黑影，并将右下角水壶再向右下移动。
+- 落地动作：`useFocusTimerMedia` 改用已加载音频源引用追踪当前 src，避免父组件 rerender 或浏览器归一化 `audio.src` 导致重复赋值重播；设置浮层点击外部逻辑新增 AntD portal 下拉层白名单；普通态专注标题/副标题/计时数字改为白色文字与黑色阴影；右下角小水壶改为更贴近右下角的 clamp 定位；补充音频、浮层、视觉样式回归测试。
+- 后续约束：背景音播放状态不得通过反复设置 `audio.src` 维持，比较时不能只信任浏览器返回的归一化 `audio.src`；FocusTimer 设置浮层内的 Select / InputNumber 等 AntD portal 交互不得触发外部点击关闭；普通态计时主视觉若用户要求白字黑影，不能再用 JSX inline 绿色覆盖 CSS。
+- 关联模块：FocusTimer / useFocusTimerMedia / FocusTimer settings popover / FocusTimerGardenScene
+
+- 日期：2026-05-29
+- 对话类型：关键修改 / 关键偏好
+- 对话摘要：用户指出每日总结导出图中间背景与下方底图之间的空白偏大，并说明底图中部即使画面较空也属于底图范畴，因此应让底图整体上移，让底图两侧叶子覆盖部分中间背景，从视觉上缩短中景下边界与底图空白之间的距离。
+- 落地动作：`DailySummaryExport.css` 将底图层参数化，底图区域提高到 `1120px`，底图图片上移 `72px`，遮罩实体起点提前到 `12%`；`DailySummaryExport.test.tsx` 增加底图上移合同测试；`figma-greenhouse-parity.mjs` 增加导出长图底图区域高度、底图与中景重叠量、底图图片上移量检查。
+- 后续约束：后续调整 DailySummaryExport botanical long poster 时，不要把底图空白简单当成应避开的空区域；底图可向上覆盖中景来减少断层，但必须保持 1600px 固定宽、内容驱动高度、top/middle/bottom 三段背景不混用，并继续跑导出视觉 QA 覆盖普通、长图、超长图。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / figma-greenhouse-parity
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出普通每日总结导出整图仍像中间背景铺满整张图，上方和下方贴图存在感太弱；长图底部空白虽有改善但仍不够紧，需要继续让底图更紧凑地压上来。
+- 落地动作：`DailySummaryExport.css` 将中景背景透明度降为 `0.34`，上/下贴图区域增加浅色基底隔离，底图区域提高到 `1320px`，底图图片上移 `180px`，遮罩实体起点提前到 `6%`，并压缩 footer 与底部 spacer；组件测试和 `figma-greenhouse-parity.mjs` 同步加严中景透明度、底图区域高度、底图重叠量和上移量阈值。
+- 后续约束：该 poster 分层调优记录已被 2026-05-30 背景硬约束覆盖；后续调整 DailySummaryExport 时，不得再为了读出 poster 层次而替换原竖版 `ExportedImageBackground.png`。底部收紧要同时检查普通、长图、超长图三种内容高度，但必须建立在原竖图主背景合同不变的前提上。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / figma-greenhouse-parity
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出上一轮把底图图片上移并给底部区域加浅色底后，反而让中间背景图下方羽化边缘到下方底图空白之间的空白变大；用户明确目标是缩小这段空白，并判断原因是中间背景图下边界放得太靠上。
+- 落地动作：`DailySummaryExport.css` 将中景下边界从 `620px` 收到 `180px`，中景透明度调到 `0.42`，底图图片重新贴住画布底边 `bottom: 0px`，底部背景区域改为透明，只保留底图 PNG 自身叠加；组件测试和 `figma-greenhouse-parity.mjs` 改为检查中景下边界、透明底部区域、底图贴底和普通/长/超长图重叠量。
+- 后续约束：后续不要用“抬高底图图片本身”解决 DailySummaryExport 底部空白问题；要优先检查中景区域 `bottom`、底部区域是否有实体白底、以及底图 PNG 是否仍贴住画布底边。视觉验收必须看中景羽化边缘到下方贴图空白的距离，而不是只看底部叶子是否覆盖中景。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / figma-greenhouse-parity
+
+- 日期：2026-05-29
+- 对话类型：关键修改 / 关键纠偏
+- 对话摘要：用户明确切换 DailySummaryExport 底部背景方案：中间背景图下边界应直接放到导出图片最底端；最底部贴图素材也放在最底下，并且层级放在最上方覆盖。
+- 落地动作：当时曾将 `DailySummaryExport.css` 的中景区域 `bottom` 改为 `0px`，关闭中景底部羽化，并让底部 PNG 继续贴住画布底边且 `.daily-summary-export__bg-bottom` 层级高于内容层；该分层方案已被 2026-05-30 原竖图主背景合同覆盖，不再作为当前实现依据。
+- 后续约束：后续 DailySummaryExport 不再以“middle 背景铺到整张导出图底部 + bottom PNG 最上层前景覆盖”为主方案；若需要底部紧凑度优化，必须先确认不替换 `ExportedImageBackground.png`，不恢复 `.daily-summary-export__bg-middle` / `.daily-summary-export__bg-bottom` / bottom-art 分层。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / figma-greenhouse-parity
+
+- 日期：2026-05-29
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出即使 DOM 中景已经铺到底，截图仍然像中景没到画布底部；根因是底部 `mpjtpwxv-y0abchs.png` 中央自带大面积半透明浅色空区，整张 PNG 置顶会把中景洗淡，视觉上重新制造空白。
+- 落地动作：`DailySummaryExport` 不再渲染单张全幅底部 PNG，改为同源 PNG 的 `left / strip / right` 三个 CSS 裁切前景层；保留中景 `bottom: 0px` 和底部羽化关闭；组件测试和 `figma-greenhouse-parity.mjs` 改为阻断全幅空白覆盖层，并检查三个裁切层贴底存在。
+- 后续约束：后续 DailySummaryExport 底部“贴图盖在上面”只表示真实叶子、水壶、石墙、草地等可见装饰覆盖中景，不包含 PNG 中间半透明浅色空区；若继续调底部紧凑度，优先调裁切窗口尺寸和贴底锚点，不恢复整张底图覆盖。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / figma-greenhouse-parity
+
+- 日期：2026-05-30
+- 对话类型：关键错误 / 关键纠偏
+- 对话摘要：用户指出每日总结导出 PNG 右侧一列卡片被画布裁掉；顶部贴图到中景之间混入疑似软件主界面背景；随后进一步明确上一轮纠偏完全错误：右侧列卡片直接超出图片范围，原来的竖版背景图被换没了，导出图禁止使用软件主界面背景，必须用原来的竖图。
+- 落地动作：撤销上一轮“移除 `ExportedImageBackground.png`、改用 `mpjtpwxv-dy6wyx1.svg` poster 作为完整背景”的错误方向；将 `ExportedImageBackground.png` 恢复为 `DailySummaryExport` 主背景底图，并保留顶端 `mpjtpwxv-l35etev.svg` 与底端 `mpjtpwxv-y0abchs.png` 两层贴图素材；manifest、组件测试和 visual QA 均加约束；`DailySummary` 与 `Statistics` 的 daily 导出捕获宽度改为按 `getBoundingClientRect().width` / 显式 `width/windowWidth` 固定 1600，`scrollWidth` 只保留为最末兜底，避免外溢污染画布宽度。
+- 后续约束：每日总结 daily export 必须保持固定 `1600px` 画布合同，导出捕获不得省略 `width/windowWidth`，高度由内容 `scrollHeight/windowHeight` 驱动；导出主背景底图必须是原竖版 `ExportedImageBackground.png`，顶端和底端贴图素材不得省略；不得混入 `DailySummaryGardenScene` 主界面背景、`garden-ground` 或把 `mpjtpwxv-dy6wyx1.svg` 当整图主背景；右侧最外卡片和装饰边界必须始终落在 `0..1600` 画布内。
+- 关联模块：DailySummary / Statistics / DailySummaryExport / exportCapture / figma asset manifest / visual QA
+
+- 日期：2026-05-31
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户要求重排每日总结导出图：专注区改为上方独立模块，`时段分布` 左宽、`专注分布` 右窄且同一行，饼图图例下沉并与 `专注记录` 合并；主内容左列初始为 `待办清单 / 习惯打卡 / 项目进度 / 明日计划`，右列为 `今日记录`，再按估算高度从左列底部向右列移动；今日记录必须静态渲染 Markdown；整体字号继续放大，外层卡片淡黄色，内层容器保持圆角，`时段分布` 使用时钟图标资源。
+- 落地动作：`DailySummaryExport` 拆为健康行、专注图表行、专注记录合并卡、主内容两列；新增静态 `MarkdownExportContent`；将 `balanceExportSections` 替换为固定分区 + 底部移动估算规则；组件测试覆盖专注行顺序、图例位置、主列默认顺序、短今日记录移动、Markdown 渲染、时钟图标和页脚合同。
+- 后续约束：后续不要再用全局贪心平衡算法打散所有导出卡片；不要把专注图例放回饼图卡；不要把 `今日记录` 导出成原始 Markdown 文本或交互编辑器；`明日计划` 命名继续保持，不改成每日计划；布局调整仍必须先守住 1600px 固定宽、原竖图背景、顶端/底端贴图素材和视觉 QA。
+- 关联模块：DailySummaryExport / DailySummary export visual QA / DailySummaryExport.test
+
+- 日期：2026-05-31
+- 对话类型：关键修改 / 关键约束
+- 对话摘要：用户继续要求每日总结导出图细节调优：顶部标题和金句加大，页脚 logo 和 `LifeManager` 加大并下移，旁边新增中文导出时间；`专注记录` 删除短图例 chips，只保留带时段记录并改两列；`专注记录` 图标使用 `mpjtpwxv-seqz5gs.svg`，`专注分布` 图标使用 `mpjtpwxv-cz5v00j.svg`；今日记录正文单独放大；顶部羽化范围下移加大；卡片黄底向黄绿色调整；时段分布横向参考线增强。
+- 落地动作：`DailySummaryExport` 页脚新增 `导出时间 YYYY-MM-DD HH:mm`，保留无 `Generated on` 合同；专注记录列表增加两列导出布局并移除 legend chips；manifest 语义图标修正；CSS 更新标题、Markdown 正文、footer、顶部羽化和黄绿色卡片材质；Recharts grid/reference line 不透明度和 `strokeWidth` 加强；组件测试覆盖这些视觉合同。
+- 后续约束：后续不要把 `专注记录` 的短图例 chips 恢复到记录卡，也不要让记录图标再次与睡眠图标重复；页脚可显示中文导出时间，但不得恢复英文 `Generated on`；卡片色应保持浅黄绿色而非高饱和偏黄；背景羽化只能作为原竖图上的叠层，不改变 `ExportedImageBackground.png`、顶端贴图和底端贴图合同。
+- 关联模块：DailySummaryExport / figma asset manifest / DailySummaryExport.test / DailySummary export visual QA

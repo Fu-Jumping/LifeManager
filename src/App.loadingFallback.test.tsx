@@ -113,8 +113,10 @@ describe('App page loading fallback', () => {
   });
 
   it('defines unified passive bubble and transient scrollbar global styles', () => {
-    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-bg:\s*#000/i);
+    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-bg:\s*#fff8d7/i);
+    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-text:\s*#225735/i);
     expect(indexCssSnapshot).toMatch(/\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{/);
+    expect(indexCssSnapshot).toMatch(/\.ant-message\s+\.ant-message-notice-content\s*\{/);
     expect(indexCssSnapshot).toMatch(/border:\s*none\s*!important\s*;/);
     expect(indexCssSnapshot).toMatch(/\.transient-scrollbars\s*\{/);
     expect(indexCssSnapshot).toMatch(/scrollbar-color:\s*transparent transparent\s*;/);

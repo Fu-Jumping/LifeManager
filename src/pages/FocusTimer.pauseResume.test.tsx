@@ -75,15 +75,7 @@ const mountWithDb = (db: Record<string, unknown>) => {
   return renderFocusTimer();
 };
 
-const getMainTimerButtonByIcon = (iconClass: string) => {
-  const button = screen
-    .getAllByRole('button')
-    .find((candidate) => candidate.style.width === '80px' && candidate.querySelector(`.${iconClass}`));
-  if (!button) {
-    throw new Error(`Timer button with icon ${iconClass} not found`);
-  }
-  return button;
-};
+const getTimerButtonByTitle = (title: string) => screen.getByTitle(title);
 
 describe('FocusTimer pause and resume', () => {
   beforeEach(() => {
@@ -126,7 +118,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:03')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-pause-circle'));
+      fireEvent.click(getTimerButtonByTitle('暂停计时'));
       await Promise.resolve();
     });
 
@@ -138,7 +130,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:03')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-play-circle'));
+      fireEvent.click(getTimerButtonByTitle('继续专注'));
       await Promise.resolve();
     });
 
@@ -153,44 +145,35 @@ describe('FocusTimer pause and resume', () => {
   it('continues countdown timing after pause and resume', async () => {
     vi.setSystemTime(new Date('2026-03-22T11:00:00'));
 
-    const view = mountWithDb(createDb());
+    mountWithDb(createDb());
     await flushPromises();
 
-    const modeTrigger = view.container.querySelector('.focus-mode-select') as HTMLElement | null;
-    if (!modeTrigger) {
-      throw new Error('Timer mode select trigger not found');
-    }
-
     await act(async () => {
-      fireEvent.mouseDown(modeTrigger);
+      fireEvent.click(screen.getByRole('button', { name: /计时模式：正计时/ }));
       await Promise.resolve();
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/自定义倒计时/));
+      fireEvent.click(screen.getByRole('menuitem', { name: '自定义倒计时' }));
       await Promise.resolve();
     });
 
-    const focusTypeTrigger =
-      (view.container.querySelector('.focus-content-picker .ant-select-selector') as HTMLElement | null) ||
-      (view.container.querySelector('.focus-content-picker .ant-select') as HTMLElement | null);
-    if (!focusTypeTrigger) {
-      throw new Error('Focus type select trigger not found');
-    }
-
     await act(async () => {
-      fireEvent.mouseDown(focusTypeTrigger);
+      fireEvent.click(screen.getByText('自定义'));
       await Promise.resolve();
     });
 
-    fireEvent.click(screen.getByText('自定义内容'));
-
-    fireEvent.change(screen.getByPlaceholderText('输入自定义内容...'), {
-      target: { value: 'Resume Countdown' },
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('输入你要专注的内容'), {
+        target: { value: 'Resume Countdown' },
+      });
+      await Promise.resolve();
     });
 
+    expect(getTimerButtonByTitle('开始专注')).not.toBeDisabled();
+
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-play-circle'));
+      fireEvent.click(getTimerButtonByTitle('开始专注'));
       await Promise.resolve();
     });
 
@@ -202,7 +185,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:58')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-pause-circle'));
+      fireEvent.click(getTimerButtonByTitle('暂停计时'));
       await Promise.resolve();
     });
 
@@ -214,7 +197,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:58')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-play-circle'));
+      fireEvent.click(getTimerButtonByTitle('继续专注'));
       await Promise.resolve();
     });
 
@@ -259,7 +242,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.queryByText('Resume Task B')).not.toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-pause-circle'));
+      fireEvent.click(getTimerButtonByTitle('暂停计时'));
       await Promise.resolve();
     });
 
@@ -271,7 +254,7 @@ describe('FocusTimer pause and resume', () => {
     });
 
     await act(async () => {
-      fireEvent.click(getMainTimerButtonByIcon('anticon-play-circle'));
+      fireEvent.click(getTimerButtonByTitle('继续专注'));
       await Promise.resolve();
     });
 

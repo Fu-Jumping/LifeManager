@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
@@ -32,6 +32,16 @@ const renderFocusTimer = () =>
       <FocusTimer />
     </AntdApp>,
   );
+
+const getControlButton = (title: string) =>
+  within(screen.getByLabelText('专注控制')).getByTitle(title);
+
+const flushEffects = async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
 
 describe('FocusTimer notification sync', () => {
   beforeEach(() => {
@@ -108,6 +118,7 @@ describe('FocusTimer notification sync', () => {
       await Promise.resolve();
     });
 
+    await flushEffects();
     expect(syncFocusReminderState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         enabled: true,
@@ -118,21 +129,13 @@ describe('FocusTimer notification sync', () => {
       }),
     );
 
-    const timerButtonByIcon = (iconClass: string) => {
-      const button = screen
-        .getAllByRole('button')
-        .find((candidate) => candidate.style.width === '80px' && candidate.querySelector(`.${iconClass}`));
-      if (!button) throw new Error(`Timer button with icon ${iconClass} not found`);
-      return button;
-    };
-
     await act(async () => {
       vi.advanceTimersByTime(3000);
       await Promise.resolve();
     });
 
     await act(async () => {
-      fireEvent.click(timerButtonByIcon('anticon-pause-circle'));
+      fireEvent.click(getControlButton('暂停计时'));
       await Promise.resolve();
     });
 
@@ -152,10 +155,11 @@ describe('FocusTimer notification sync', () => {
     });
 
     await act(async () => {
-      fireEvent.click(timerButtonByIcon('anticon-play-circle'));
+      fireEvent.click(getControlButton('继续专注'));
       await Promise.resolve();
     });
 
+    await flushEffects();
     expect(syncFocusReminderState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         enabled: true,
@@ -166,9 +170,7 @@ describe('FocusTimer notification sync', () => {
       }),
     );
 
-    const stopButton = screen
-      .getAllByRole('button')
-      .find((button) => button.style.width === '80px' && button.querySelector('.anticon-stop'));
+    const stopButton = getControlButton('结束专注');
     expect(stopButton).toBeTruthy();
 
     await act(async () => {
@@ -178,7 +180,7 @@ describe('FocusTimer notification sync', () => {
 
     const confirmButton = screen
       .getAllByRole('button')
-      .find((button) => button.textContent?.replace(/\s+/g, '') === '确定结束');
+      .find((button) => button.textContent?.replace(/\s+/g, '') === '结束');
     expect(confirmButton).toBeTruthy();
 
     await act(async () => {

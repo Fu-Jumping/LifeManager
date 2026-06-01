@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getDB } from './db';
+import { getDB, updateDB } from './db';
 
 describe('db.getDB diet fields', () => {
   const baseDb = {
@@ -68,5 +68,13 @@ describe('db.getDB diet fields', () => {
     expect(db.taskOccurrences).toEqual([]);
     expect(db.habits).toEqual([]);
     expect(db.focusLogs).toEqual([]);
+  });
+
+  it('rejects write attempts when database persistence is unavailable', async () => {
+    delete (window as any).electronAPI;
+
+    await expect(updateDB('dietRecords', [])).rejects.toThrow(
+      'Database persistence is unavailable',
+    );
   });
 });

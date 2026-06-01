@@ -10,6 +10,18 @@ const safeDecodeURIComponent = (value: string) => {
 
 const normalizeSlashes = (filePath: string) => String(filePath).replace(/\\/g, '/');
 
+const APP_ASSET_PATH_PREFIXES = ['/assets/', '/src/assets/', '/@fs/'];
+
+const isBundledAppAssetUrl = (value: string) => {
+  if (APP_ASSET_PATH_PREFIXES.some((prefix) => value.startsWith(prefix))) return true;
+  try {
+    const url = new URL(value, window.location.href);
+    return APP_ASSET_PATH_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
+  } catch {
+    return false;
+  }
+};
+
 const encodePathSegments = (filePath: string) =>
   normalizeSlashes(filePath)
     .split('/')
@@ -74,6 +86,7 @@ export const filePathToLifeManagerFileUrl = (filePath: string) => {
 export const localMediaSourceToFilePath = (source?: string | null) => {
   const value = String(source || '').trim();
   if (!value) return null;
+  if (isBundledAppAssetUrl(value)) return null;
 
   if (WINDOWS_ABSOLUTE_PATH_RE.test(value) || value.startsWith('/')) {
     return normalizeSlashes(value);

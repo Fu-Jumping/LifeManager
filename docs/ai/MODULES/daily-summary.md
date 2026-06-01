@@ -86,6 +86,12 @@
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
 - 当前导出图采用 `.figma/35_508` 的独立 botanical long poster：运行时根宽固定 `1600px`，高度必须由内容撑开，截图时读取 `scrollHeight/windowHeight`
 - 该导出长图只影响 `DailySummaryExport` 与导出捕获宿主，不得反向改应用内 `DailySummaryGardenScene` 六卡舞台
+- `DailySummaryExport` 当前信息结构：
+  - 睡眠 / 饮食作为独立健康行，不参与主内容列平衡。
+  - 专注区在主内容之前：`时段分布` 左侧宽卡，`专注分布` 右侧窄卡；`专注记录` 不再渲染单独图例 chips，只保留带时段和时长的记录列表，并以两列排版承载。
+  - 主内容列初始规则固定为左列 `待办清单 / 习惯打卡 / 项目进度 / 明日计划`，右列 `今日记录`；当右列较短时，只从左列底部开始按估算高度移动卡片到右列。
+  - `今日记录` 导出使用静态 Markdown 渲染，不能复用可交互编辑器，也不能退回纯文本输出。
+  - 导出页脚显示 `LifeManager` 和中文 `导出时间 YYYY-MM-DD HH:mm`，不显示英文 `Generated on`。
 
 ### 2.6 DailySummary 到 AI 的上下文摘要
 
@@ -239,6 +245,7 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 
 - `DailySummary.tsx` 与 `Statistics/index.tsx` 的 daily hidden export host 宽度应保持 `1600`
 - daily export 捕获必须继续使用内容驱动高度，不要恢复 `800px` 旧图或固定高度
+- 修改 `DailySummaryExport` 时必须同步检查原竖图背景 `ExportedImageBackground.png`、顶端贴图 `mpjtpwxv-l35etev.svg`、底端贴图 `mpjtpwxv-y0abchs.png`、专注区一行两卡、两列专注记录、Markdown 今日记录、页脚 `LifeManager + 导出时间` 这些合同。
 
 ## 5. 高频测试入口
 

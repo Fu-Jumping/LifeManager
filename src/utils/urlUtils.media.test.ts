@@ -28,4 +28,13 @@ describe('local media url helpers', () => {
       'lifemanager-file://C/Users/sky/Pictures/bg.png?thumb=1&size=256',
     );
   });
+
+  it('keeps bundled app asset urls out of the local media bridge', () => {
+    expect(resolveLocalMediaDisplayUrl('/src/assets/figma-greenhouse/focus/focustimerbackground.png')).toBe(
+      '/src/assets/figma-greenhouse/focus/focustimerbackground.png',
+    );
+    expect(toLifeManagerThumbnailUrl('/assets/focustimerbackground-BGcMHM_E.png', 128)).toBe(
+      '/assets/focustimerbackground-BGcMHM_E.png',
+    );
+  });
 });

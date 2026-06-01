@@ -134,6 +134,61 @@ describe('wellness commands', () => {
     ]);
   });
 
+  it('saves new diet records and returns the same collection that was persisted', async () => {
+    const existing = createDietRecord({
+      id: 'diet-existing',
+      time: '08:00',
+      type: 'breakfast',
+      name: 'Breakfast',
+    });
+    const draft = createDietRecord({
+      id: 'diet-new',
+      time: '12:30',
+      type: 'lunch',
+      name: 'Saved Lunch',
+      createdAt: undefined,
+      updatedAt: undefined,
+      deletedAt: undefined,
+    } as Partial<DietRecord>);
+    const writeDietRecords = vi.fn(async (records: DietRecord[]) => records);
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (records) => records,
+        readDietRecords: async () => [existing],
+        writeDietRecords,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const result = await commands.saveDietRecord(
+      draft,
+      '2026-03-01T12:30:00.000Z',
+    );
+
+    const persistedRecords = writeDietRecords.mock.calls[0]?.[0];
+    expect(result.created).toBe(true);
+    expect(result.record).toEqual(
+      expect.objectContaining({
+        id: 'diet-new',
+        name: 'Saved Lunch',
+        createdAt: '2026-03-01T12:30:00.000Z',
+        updatedAt: '2026-03-01T12:30:00.000Z',
+      }),
+    );
+    expect(result.records).toEqual(persistedRecords);
+    expect(result.records).toEqual([
+      existing,
+      expect.objectContaining({
+        id: 'diet-new',
+        name: 'Saved Lunch',
+      }),
+    ]);
+  });
+
   it('adds water intake with waterModel merge semantics and persists records', async () => {
     const writeWaterRecords = vi.fn(async (records: DailyWater[]) => records);
     const commands = createWellnessCommands({

@@ -12,7 +12,7 @@ const expectedCounts: Record<AssetModule, number> = {
   calendar: 42,
   notes: 40,
   dailySummaryExport: 24,
-  focus: 27,
+  focus: 24,
 };
 
 const expectedReferenceCounts: Record<AssetModule, number> = {
@@ -255,10 +255,43 @@ describe('figma greenhouse asset manifest', () => {
       'mpnkv0zk-tf57o9l.svg',
       'mpnkv0zk-u43er0g.svg',
       'mpnkv0zk-zpqpc0s.svg',
+      'mpnkv0zl-6fh60of.png',
+      'mpnkv0zl-u0yda4t.svg',
+      'mpnkv0zl-uhvsdum.png',
       'mpnkv0zu-btfsqga.png',
       'mpnkv0zu-c4ua86m.png',
       'mpnkv0zu-wp2o2qb.png',
     ]);
+  });
+
+  it('keeps DailySummaryExport on the original vertical export background and rejects app-page backdrops', () => {
+    const dailySummaryExportGroups = figmaGreenhouseAssetGroups.dailySummaryExport;
+    const dailySummaryExportManifestSource = JSON.stringify(dailySummaryExportGroups);
+
+    expect(figmaGreenhouseAssetNames.dailySummaryExport).toContain('ExportedImageBackground.png');
+    expect(dailySummaryExportGroups.mainContentBackground).toBe('ExportedImageBackground.png');
+    expect(dailySummaryExportGroups.posterTopBackground).toBe('mpjtpwxv-dy6wyx1.svg');
+    expect(dailySummaryExportGroups.sectionBackground).toBe('mpjtpwxv-y0abchs.png');
+    expect(dailySummaryExportManifestSource).toContain('ExportedImageBackground.png');
+    expect(dailySummaryExportManifestSource).not.toContain('DailySummaryGardenScene');
+    expect(dailySummaryExportManifestSource).not.toContain('garden-ground');
+  });
+
+  it('names critical Focus assets by their real visual role', () => {
+    const focusGroups = figmaGreenhouseAssetGroups.focus;
+    const focusManifestSource = JSON.stringify(focusGroups);
+
+    expect(focusGroups.sceneBackground).toBe('mpnkv0zt-gvfap97.png');
+    expect(focusGroups.timerScene.boardBackground).toBe('mpnkv0zu-ey0ex9e.png');
+    expect(focusGroups.timerScene.timerRing).toBe('mpnkv0zl-z71efwx.svg');
+    expect(focusGroups.sceneDecor.lowerRightWateringCan).toBe('mpnkv0zu-zl78zq4.png');
+    expect(focusGroups.leftCardDecor.foregroundPlant).toBe('mpnkv0zu-nark7vl.png');
+    expect(figmaGreenhouseExcludedAssetNames.focus).toContain('mpnkv0zl-6fh60of.png');
+    expect(figmaGreenhouseExcludedAssetNames.focus).toContain('mpnkv0zu-c4ua86m.png');
+    expect(figmaGreenhouseAssetNames.focus).not.toContain('mpnkv0zu-c4ua86m.png');
+    expect(focusManifestSource).not.toContain('bottomVine');
+    expect(focusManifestSource).not.toContain('glassDome');
+    expect(focusManifestSource).not.toContain('taskSprout');
   });
 
   it('does not leave placeholder markers in the manifest', () => {
