@@ -1,0 +1,239 @@
+.focus-floating-window-body {
+  width: 260px;
+  height: 128px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.focus-floating-window-body #root {
+  width: 260px;
+  height: 128px;
+  overflow: hidden;
+}
+
+.focus-floating-window {
+  position: relative;
+  box-sizing: border-box;
+  width: 260px;
+  height: 128px;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 98px 1fr;
+  gap: 0;
+  padding: 12px 12px 10px 10px;
+  color: #fff;
+  border: 1px solid rgba(230, 255, 238, 0.76);
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0) 31%),
+    linear-gradient(138deg, rgba(181, 231, 195, 0.86), rgba(107, 176, 132, 0.68) 54%, rgba(71, 133, 100, 0.72));
+  box-shadow:
+    0 14px 32px rgba(28, 69, 48, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(31, 95, 65, 0.16);
+  -webkit-app-region: drag;
+  user-select: none;
+  font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+
+.focus-floating-window *,
+.focus-floating-window *::before,
+.focus-floating-window *::after {
+  box-sizing: border-box;
+}
+
+.focus-floating-window[data-status="running"] {
+  animation: focusFloatingBreathe 3.4s ease-in-out infinite;
+}
+
+.focus-floating-window[data-status="paused"] {
+  background:
+    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 31%),
+    linear-gradient(138deg, rgba(244, 218, 149, 0.9), rgba(192, 143, 65, 0.68) 58%, rgba(126, 95, 43, 0.72));
+}
+
+.focus-floating-window[data-status="completed"] {
+  background:
+    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0) 31%),
+    linear-gradient(138deg, rgba(248, 230, 162, 0.94), rgba(213, 174, 84, 0.72) 58%, rgba(139, 110, 54, 0.7));
+}
+
+.focus-floating-window__decor {
+  position: absolute;
+  pointer-events: none;
+}
+
+.focus-floating-window__decor--leaf {
+  width: 44px;
+  height: 21px;
+  right: 25px;
+  top: 7px;
+  border-radius: 100% 0 100% 0;
+  background: rgba(236, 255, 226, 0.28);
+  transform: rotate(-21deg);
+}
+
+.focus-floating-window__decor--dew {
+  width: 7px;
+  height: 7px;
+  right: 62px;
+  bottom: 19px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.48);
+  box-shadow: 22px -42px 0 rgba(255, 255, 255, 0.22);
+}
+
+.focus-floating-window__icon-button {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #f8fff8;
+  border: 1px solid rgba(255, 255, 255, 0.44);
+  border-radius: 999px;
+  background: rgba(31, 83, 57, 0.22);
+  box-shadow: 0 5px 11px rgba(23, 67, 47, 0.18);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.focus-floating-window__icon-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.focus-floating-window__icon-button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+
+.focus-floating-window__close {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 5;
+  width: 24px;
+  height: 24px;
+}
+
+.focus-floating-window__ring {
+  position: relative;
+  width: 88px;
+  height: 98px;
+  align-self: center;
+}
+
+.focus-floating-window__ring-svg {
+  width: 86px;
+  height: 86px;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 5px 10px rgba(21, 67, 46, 0.22));
+}
+
+.focus-floating-window__ring-track,
+.focus-floating-window__ring-value {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.focus-floating-window__ring-track {
+  stroke: rgba(255, 255, 255, 0.28);
+}
+
+.focus-floating-window__ring-value {
+  stroke: rgba(241, 255, 236, 0.92);
+  transition: stroke-dashoffset 240ms ease;
+}
+
+.focus-floating-window__time {
+  position: absolute;
+  inset: 0 2px 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.focus-floating-window__time strong {
+  font-size: 21px;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+
+.focus-floating-window__time span {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.focus-floating-window__content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 23px 0 1px;
+}
+
+.focus-floating-window__target {
+  width: 130px;
+  min-height: 22px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  text-shadow: 0 2px 7px rgba(0, 0, 0, 0.48);
+  white-space: nowrap;
+}
+
+.focus-floating-window__target span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.focus-floating-window__target.is-marquee span {
+  max-width: none;
+  min-width: 100%;
+  padding-right: 34px;
+  animation: focusFloatingMarquee 8s linear infinite;
+}
+
+.focus-floating-window__actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 22px;
+  -webkit-app-region: no-drag;
+}
+
+@keyframes focusFloatingBreathe {
+  0%,
+  100% {
+    box-shadow:
+      0 14px 32px rgba(28, 69, 48, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.62),
+      inset 0 -1px 0 rgba(31, 95, 65, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 16px 36px rgba(28, 91, 55, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.7),
+      inset 0 -1px 0 rgba(31, 95, 65, 0.12);
+  }
+}
+
+@keyframes focusFloatingMarquee {
+  0%,
+  18% {
+    transform: translateX(0);
+  }
+  82%,
+  100% {
+    transform: translateX(calc(-100% + 126px));
+  }
+}

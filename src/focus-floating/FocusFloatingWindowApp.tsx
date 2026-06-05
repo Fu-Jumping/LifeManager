@@ -1,0 +1,187 @@
+import React from 'react';
+import { ExternalLink, Pause, Play, X } from 'lucide-react';
+import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
+import './FocusFloatingWindowApp.css';
+
+const RING_SIZE = 86;
+const RING_STROKE = 6;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+const clampProgress = (value: number): number =>
+  Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+
+const getTargetLabel = (selection: ReturnType<typeof useFocusSessionBridge>['snapshot']['selection']) => {
+  const label = selection?.label?.trim();
+  return label || '选择专注内容';
+};
+
+const getPrimaryButtonMeta = (
+  status: ReturnType<typeof useFocusSessionBridge>['snapshot']['status'],
+) => {
+  if (status === 'running') {
+    return {
+      title: '暂停计时',
+      icon: <Pause aria-hidden="true" size={16} />,
+      disabled: false,
+    };
+  }
+
+  if (status === 'paused') {
+    return {
+      title: '继续专注',
+      icon: <Play aria-hidden="true" size={16} />,
+      disabled: false,
+    };
+  }
+
+  return {
+    title: '暂无可控制的专注会话',
+    icon: <Play aria-hidden="true" size={16} />,
+    disabled: true,
+  };
+};
+
+const useOverflowMarquee = (text: string) => {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = React.useState(false);
+
+  React.useEffect(() => {
+    const element = ref.current;
+    if (!element) return undefined;
+
+    const update = () => {
+      setIsOverflowing(element.scrollWidth > element.clientWidth + 1);
+    };
+
+    update();
+
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(update);
+    observer?.observe(element);
+    window.addEventListener('resize', update);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [text]);
+
+  return { ref, isOverflowing };
+};
+
+const FocusFloatingWindowApp: React.FC = () => {
+  const bridge = useFocusSessionBridge();
+  const snapshot = bridge.snapshot;
+  const targetLabel = getTargetLabel(snapshot.selection);
+  const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
+  const progress = clampProgress(snapshot.progressPercent);
+  const strokeOffset = RING_CIRCUMFERENCE * (1 - progress / 100);
+  const primary = getPrimaryButtonMeta(snapshot.status);
+
+  React.useEffect(() => {
+    document.body.classList.add('focus-floating-window-body');
+    return () => {
+      document.body.classList.remove('focus-floating-window-body');
+    };
+  }, []);
+
+  const handlePrimary = () => {
+    if (snapshot.status === 'running') {
+      void bridge.pause();
+      return;
+    }
+
+    if (snapshot.status === 'paused') {
+      void bridge.resume();
+    }
+  };
+
+  return (
+    <main
+      className="focus-floating-window"
+      data-testid="focus-floating-window"
+      data-status={snapshot.status}
+      aria-label="专注悬浮窗"
+    >
+      <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
+      <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
+
+      <button
+        type="button"
+        className="focus-floating-window__icon-button focus-floating-window__close"
+        title="隐藏悬浮窗"
+        aria-label="隐藏悬浮窗"
+        onClick={() => void window.electronAPI?.focusFloatingHide?.()}
+      >
+        <X aria-hidden="true" size={15} />
+      </button>
+
+      <section className="focus-floating-window__ring" aria-label="专注进度">
+        <svg
+          className="focus-floating-window__ring-svg"
+          viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+          role="img"
+          aria-label={`专注进度 ${Math.round(progress)}%`}
+        >
+          <circle
+            className="focus-floating-window__ring-track"
+            cx={RING_SIZE / 2}
+            cy={RING_SIZE / 2}
+            r={RING_RADIUS}
+            strokeWidth={RING_STROKE}
+          />
+          <circle
+            className="focus-floating-window__ring-value"
+            cx={RING_SIZE / 2}
+            cy={RING_SIZE / 2}
+            r={RING_RADIUS}
+            strokeWidth={RING_STROKE}
+            strokeDasharray={RING_CIRCUMFERENCE}
+            strokeDashoffset={strokeOffset}
+          />
+        </svg>
+        <div className="focus-floating-window__time" aria-live="polite">
+          <strong>{snapshot.displayTime}</strong>
+          <span>{snapshot.statusLabel}</span>
+        </div>
+      </section>
+
+      <div className="focus-floating-window__content">
+        <div
+          ref={targetRef}
+          data-testid="focus-floating-target-text"
+          className={`focus-floating-window__target${isOverflowing ? ' is-marquee' : ''}`}
+          title={targetLabel}
+        >
+          <span>{targetLabel}</span>
+        </div>
+
+        <div className="focus-floating-window__actions" aria-label="悬浮窗控制">
+          <button
+            type="button"
+            className="focus-floating-window__icon-button"
+            title={primary.title}
+            aria-label={primary.title}
+            disabled={primary.disabled}
+            onClick={handlePrimary}
+          >
+            {primary.icon}
+          </button>
+          <button
+            type="button"
+            className="focus-floating-window__icon-button"
+            title="返回专注时钟"
+            aria-label="返回专注时钟"
+            onClick={() => void window.electronAPI?.focusFloatingRevealMain?.()}
+          >
+            <ExternalLink aria-hidden="true" size={16} />
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+};
+
+export default FocusFloatingWindowApp;

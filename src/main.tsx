@@ -4,14 +4,21 @@ import './index.css'
 
 const MainApp = lazy(() => import('./App.tsx'))
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
+const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
 
-const isNotesExportView = new URLSearchParams(window.location.search).get('notes-export') === '1';
+const searchParams = new URLSearchParams(window.location.search);
+const isNotesExportView = searchParams.get('notes-export') === '1';
+const isFocusFloatingView = searchParams.get('focusFloating') === '1';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isNotesExportView ? (
       <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
+      </Suspense>
+    ) : isFocusFloatingView ? (
+      <Suspense fallback={null}>
+        <FocusFloatingWindowApp />
       </Suspense>
     ) : (
       <Suspense fallback={null}>
