@@ -1,12 +1,14 @@
 import React from 'react';
 import { ExternalLink, Pause, Play, X } from 'lucide-react';
 import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
+import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
 import './FocusFloatingWindowApp.css';
 
 const RING_SIZE = 86;
 const RING_STROKE = 6;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const COMPLETION_NOTICE_DURATION_MS = 2200;
 
 const clampProgress = (value: number): number =>
   Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
@@ -74,6 +76,8 @@ const useOverflowMarquee = (text: string) => {
 const FocusFloatingWindowApp: React.FC = () => {
   const bridge = useFocusSessionBridge();
   const snapshot = bridge.snapshot;
+  const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
+  const completionNoticeTimerRef = React.useRef<number | null>(null);
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
   const progress = clampProgress(snapshot.progressPercent);
@@ -84,6 +88,33 @@ const FocusFloatingWindowApp: React.FC = () => {
     document.body.classList.add('focus-floating-window-body');
     return () => {
       document.body.classList.remove('focus-floating-window-body');
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const clearCompletionNoticeTimer = () => {
+      if (completionNoticeTimerRef.current === null) {
+        return;
+      }
+
+      window.clearTimeout(completionNoticeTimerRef.current);
+      completionNoticeTimerRef.current = null;
+    };
+
+    const unsubscribe = subscribeFocusCompletionReminder({
+      showToast: () => {
+        clearCompletionNoticeTimer();
+        setCompletionNoticeVisible(true);
+        completionNoticeTimerRef.current = window.setTimeout(() => {
+          setCompletionNoticeVisible(false);
+          completionNoticeTimerRef.current = null;
+        }, COMPLETION_NOTICE_DURATION_MS);
+      },
+    });
+
+    return () => {
+      unsubscribe();
+      clearCompletionNoticeTimer();
     };
   }, []);
 
@@ -107,6 +138,12 @@ const FocusFloatingWindowApp: React.FC = () => {
     >
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
       <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
+
+      {completionNoticeVisible ? (
+        <div className="focus-floating-window__notice" role="status" aria-live="polite">
+          本次专注已完成
+        </div>
+      ) : null}
 
       <button
         type="button"

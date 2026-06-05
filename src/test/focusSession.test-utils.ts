@@ -41,6 +41,7 @@ export const createFocusSessionElectronApiMock = (
 ) => {
   let snapshot = initialSnapshot;
   const listeners = new Set<(snapshot: FocusSessionSnapshot) => void>();
+  const completedListeners = new Set<(snapshot: FocusSessionSnapshot) => void>();
 
   const emit = (nextSnapshot: FocusSessionSnapshot) => {
     snapshot = nextSnapshot;
@@ -103,6 +104,10 @@ export const createFocusSessionElectronApiMock = (
         listeners.add(callback);
         return () => listeners.delete(callback);
       }),
+      focusSessionOnCompleted: vi.fn((callback: (snapshot: FocusSessionSnapshot) => void) => {
+        completedListeners.add(callback);
+        return () => completedListeners.delete(callback);
+      }),
       focusSessionStart: start,
       focusSessionPause: pause,
       focusSessionResume: resume,
@@ -113,6 +118,9 @@ export const createFocusSessionElectronApiMock = (
       focusFloatingRevealMain: vi.fn(async () => true),
     },
     emit,
+    emitCompleted: (nextSnapshot: FocusSessionSnapshot) => {
+      completedListeners.forEach((listener) => listener(nextSnapshot));
+    },
     getSnapshot: () => snapshot,
     setSnapshot: (nextSnapshot: FocusSessionSnapshot) => {
       snapshot = nextSnapshot;

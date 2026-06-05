@@ -83,6 +83,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('focus-session:snapshot', listener);
     return () => ipcRenderer.removeListener('focus-session:snapshot', listener);
   },
+  focusSessionOnCompleted: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+    const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+    ipcRenderer.on('focus-session:completed', listener);
+    return () => ipcRenderer.removeListener('focus-session:completed', listener);
+  },
   focusSessionStart: (input: FocusSessionStartInput): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:start', input),
   focusSessionPause: (): Promise<FocusSessionSnapshot> =>

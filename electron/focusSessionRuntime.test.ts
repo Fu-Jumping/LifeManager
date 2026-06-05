@@ -121,4 +121,32 @@ describe('focus session runtime', () => {
       displayTime: '00:00',
     }));
   });
+
+  it('does not round a 59-second manual stop up to a persisted minute', async () => {
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot: vi.fn(),
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '误触测试' },
+      soundsEnabled: true,
+    });
+
+    vi.advanceTimersByTime(59_000);
+    await runtime.stop({ save: true });
+
+    expect(addFocusSession).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
+      status: 'idle',
+      displayTime: '00:00',
+    }));
+  });
 });

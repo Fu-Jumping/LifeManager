@@ -87,8 +87,6 @@ export const useFocusTimerController = (
     if (completedEventKeyRef.current === eventKey) return;
 
     completedEventKeyRef.current = eventKey;
-    options.playSfx('end');
-    options.onSuccess('本次专注已完成');
     options.onSessionCompleted?.();
   }, [options, snapshot.completedAtMs, snapshot.lastEvent, snapshot.startedAtMs, snapshot.status]);
 

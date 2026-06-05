@@ -249,7 +249,7 @@ describe('useFocusTimerController', () => {
     expect(bridgeStop).toHaveBeenCalledWith({ save: true });
   });
 
-  it('announces a completed snapshot once and asks the page to refresh data', () => {
+  it('reacts to a completed snapshot once and leaves global reminder playback to the app shell', () => {
     const onSessionCompleted = vi.fn();
     const playSfx = vi.fn();
     const onSuccess = vi.fn();
@@ -278,8 +278,8 @@ describe('useFocusTimerController', () => {
     } as Partial<UseFocusTimerControllerOptions>);
     rerender();
 
-    expect(playSfx).toHaveBeenCalledWith('end');
-    expect(onSuccess).toHaveBeenCalledWith('本次专注已完成');
+    expect(playSfx).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
     expect(onSessionCompleted).toHaveBeenCalledTimes(1);
   });
 

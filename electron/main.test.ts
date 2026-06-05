@@ -398,6 +398,120 @@ describe('main window bootstrap', () => {
     }));
   });
 
+  it('sends a completed focus notification to the main window when it is visible', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const main = browserWindowInstances[0];
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
+      | ((event: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const floating = browserWindowInstances[1];
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    await stopHandler?.({}, { save: false, completed: true });
+
+    expect(main?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
+      status: 'completed',
+      lastEvent: 'completed',
+    }));
+    expect(floating?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
+  });
+
+  it('falls back to the floating window for completed focus notification when the main window is hidden', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const main = browserWindowInstances[0];
+    main?.isVisible.mockReturnValue(false);
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
+      | ((event: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const floating = browserWindowInstances[1];
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    await stopHandler?.({}, { save: false, completed: true });
+
+    expect(main?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
+    expect(floating?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
+      status: 'completed',
+      lastEvent: 'completed',
+    }));
+  });
+
+  it('falls back to the hidden main window for completed focus notification when no visible window exists', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const main = browserWindowInstances[0];
+    main?.isVisible.mockReturnValue(false);
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
+      | ((event: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    const hideFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:hide')?.[1] as
+      | (() => unknown)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const floating = browserWindowInstances[1];
+    floating?.isVisible.mockReturnValue(false);
+    hideFloatingHandler?.();
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    await stopHandler?.({}, { save: false, completed: true });
+
+    expect(main?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
+      status: 'completed',
+      lastEvent: 'completed',
+    }));
+    expect(floating?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
+  });
+
   it('prompts before quitting while a focus session is running', async () => {
     await import('./main');
     await Promise.resolve();

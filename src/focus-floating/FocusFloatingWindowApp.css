@@ -117,6 +117,35 @@
   height: 24px;
 }
 
+.focus-floating-window__notice {
+  position: absolute;
+  z-index: 6;
+  right: 12px;
+  bottom: 42px;
+  max-width: 136px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  overflow: hidden;
+  color: #5d4515;
+  border: 1px solid rgba(255, 249, 211, 0.84);
+  border-radius: 999px;
+  background: rgba(255, 239, 169, 0.9);
+  box-shadow:
+    0 8px 16px rgba(74, 60, 25, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  animation: focusFloatingNoticeIn 180ms ease-out both;
+}
+
 .focus-floating-window__ring {
   position: relative;
   width: 88px;
@@ -235,5 +264,16 @@
   82%,
   100% {
     transform: translateX(calc(-100% + 126px));
+  }
+}
+
+@keyframes focusFloatingNoticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }

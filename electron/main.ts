@@ -71,6 +71,7 @@ let focusSessionRuntime: FocusSessionRuntime | null = null;
 let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
 let focusQuitConfirmInFlight = false;
 let focusQuitConfirmed = false;
+let lastFocusCompletionNotificationKey: string | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const restoreMainWindow = () => {
@@ -200,6 +201,38 @@ const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
     sentWindowIds.add(targetWindow.id);
     targetWindow.webContents.send('focus-session:snapshot', snapshot);
   });
+
+  notifyFocusSessionCompleted(snapshot);
+};
+
+const getFocusCompletionNotificationTarget = (): ElectronBrowserWindow | null => {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    return mainWindow;
+  }
+
+  const floatingWindow = focusFloatingWindowManager?.getWindow() ?? null;
+  if (floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible()) {
+    return floatingWindow;
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return mainWindow;
+  }
+
+  return null;
+};
+
+const notifyFocusSessionCompleted = (snapshot: FocusSessionSnapshot) => {
+  if (snapshot.status !== 'completed' || snapshot.lastEvent !== 'completed') return;
+
+  const eventKey = `${snapshot.startedAtMs ?? 'unknown'}:${snapshot.completedAtMs ?? 'completed'}`;
+  if (lastFocusCompletionNotificationKey === eventKey) return;
+  lastFocusCompletionNotificationKey = eventKey;
+
+  const targetWindow = getFocusCompletionNotificationTarget();
+  if (!targetWindow || targetWindow.isDestroyed()) return;
+
+  targetWindow.webContents.send('focus-session:completed', snapshot);
 };
 
 const loadRendererWindowUrl = async (

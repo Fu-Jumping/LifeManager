@@ -34,6 +34,7 @@ import TitlebarDate from './components/TitlebarDate';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { registerGlobalToastHandler } from './services/globalToast';
+import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import type { AppSettings } from './types';
 import type {
@@ -403,6 +404,8 @@ const AppInner: React.FC = () => {
       });
     });
   }, [messageApi]);
+
+  useEffect(() => subscribeFocusCompletionReminder(), []);
 
   useEffect(() => {
     // Initial fetch of settings

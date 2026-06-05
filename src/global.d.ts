@@ -158,6 +158,7 @@ declare global {
       close: () => void;
       focusSessionGetSnapshot?: () => Promise<FocusSessionSnapshot | null>;
       focusSessionSubscribe?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+      focusSessionOnCompleted?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
       focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
       focusSessionPause?: () => Promise<FocusSessionSnapshot>;
       focusSessionResume?: () => Promise<FocusSessionSnapshot>;

@@ -8,6 +8,7 @@ import {
 } from '../test/focusSession.test-utils';
 
 let resizeObserverCallback: ResizeObserverCallback | null = null;
+let audioPlayMock: ReturnType<typeof vi.fn>;
 
 class MockResizeObserver {
   constructor(callback: ResizeObserverCallback) {
@@ -17,6 +18,14 @@ class MockResizeObserver {
   observe = vi.fn();
   unobserve = vi.fn();
   disconnect = vi.fn();
+}
+
+class MockAudio {
+  volume = 0;
+
+  play = audioPlayMock;
+
+  constructor(_src: string) {}
 }
 
 const mountFloatingApp = (
@@ -41,6 +50,8 @@ const flushEffects = async () => {
 describe('FocusFloatingWindowApp', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', MockResizeObserver);
+    audioPlayMock = vi.fn(async () => undefined);
+    vi.stubGlobal('Audio', MockAudio);
     resizeObserverCallback = null;
   });
 
@@ -93,6 +104,53 @@ describe('FocusFloatingWindowApp', () => {
 
     expect(screen.getByText('09:00')).toBeInTheDocument();
     expect(screen.getByText('暂停中')).toBeInTheDocument();
+  });
+
+  it('subscribes to completed focus notifications as the floating-window fallback surface', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '00:30',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    expect(focusSession.api.focusSessionOnCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a compact in-window completion notice when the fallback completion event is received', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '00:30',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    await act(async () => {
+      focusSession.emitCompleted(createFocusSessionSnapshot({
+        status: 'completed',
+        selection: { type: 'custom', label: '写计划' },
+        hasStarted: false,
+        isActive: false,
+        displayTime: '01:00',
+        statusLabel: '已完成',
+        modeStatusLabel: '自定义倒计时 · 已完成',
+        progressPercent: 100,
+        completedAtMs: new Date('2026-06-05T09:01:00').getTime(),
+        lastEvent: 'completed',
+      }));
+      await Promise.resolve();
+    });
+
+    expect(audioPlayMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('本次专注已完成');
   });
 
   it('forwards pause, resume, hide, and reveal actions to preload APIs', async () => {

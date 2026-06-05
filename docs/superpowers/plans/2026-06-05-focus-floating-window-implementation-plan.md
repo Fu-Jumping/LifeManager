@@ -809,3 +809,48 @@ Expected: Electron 应用能启动。若端口占用，按 `docs/ai/TESTING.md` 
 - [ ] 跨午夜、任务耗时、习惯记录、dailyStats、progress 派生测试通过。
 - [ ] 文档已更新。
 - [ ] `lint/test/build/dev` 验证完成。
+
+## 8. 2026-06-05 收尾缺陷修正计划
+
+### 8.1 修正手动停止低于 1 分钟仍可能保存
+
+**问题：** `electron/focusSessionRuntime.ts` 当前保存时长使用 `Math.round`，导致 30-59 秒手动停止可能四舍五入为 1 分钟并写入专注记录。
+
+**用户使用角度：** 误触开始后半分钟结束，不应污染今日专注记录、任务耗时或习惯记录。
+
+**产品经理设计角度：** “低于 1 分钟不保存”是专注记录可信度边界，派生数据必须以完整分钟为门槛。
+
+**原子步骤：**
+
+- [x] 在 `electron/focusSessionRuntime.test.ts` 增加 59 秒手动停止不保存的失败测试。
+- [x] 将手动停止保存时长从四舍五入改为向下取整。
+- [x] 保持倒计时自动完成仍至少保存 1 分钟。
+- [x] 运行 `npx vitest run --config vitest.electron.config.ts electron/focusSessionRuntime.test.ts --reporter=verbose`。
+
+### 8.2 修正只打开悬浮窗时完成提醒可能缺失
+
+**问题：** 完成音与完成提示目前绑定在 `useFocusTimerController`，当主窗口不在专注页或 controller 未挂载时，主进程完成事件仍会进入 completed，但 renderer 可能没有播放完成音。
+
+**用户使用角度：** 用户只看悬浮窗工作时，倒计时完成也必须听到现有完成音并看到轻提示。
+
+**产品经理设计角度：** 专注会话 source of truth 已迁到主进程，完成提醒也应由全局 renderer 订阅承接，不依赖某个页面实例是否挂载。
+
+**原子步骤：**
+
+- [x] 在 `electron/main.test.ts` 增加完成事件只向一个可提醒 renderer 发送 `focus-session:completed` 的失败测试。
+- [x] 在 `electron/main.ts` 中根据 `FocusSessionSnapshot.lastEvent/status/completedAtMs/startedAtMs` 去重，优先通知主窗口；主窗口不存在时通知悬浮窗，避免双响。
+- [x] 在 `electron/preload.ts` 与 `src/global.d.ts` 暴露 `focusSessionOnCompleted(callback)`。
+- [x] 在 `src/App.tsx` 增加全局完成监听，按现有 `focus.sounds.enabled/volume` 播放 `sounds/end.wav` 并显示“本次专注已完成”。
+- [x] 在 `src/focus-floating/FocusFloatingWindowApp.tsx` 增加同一监听，作为主窗口不可用时的兜底提醒。
+- [x] 移除 `useFocusTimerController` 中完成事件播放音效和成功提示，只保留 `onSessionCompleted` 数据刷新触发，避免主页面与全局监听双重提示。
+- [x] 更新相关 renderer 测试，确认完成事件只触发刷新，不再由 controller 直接播放完成音。
+- [x] 补充双窗口不可见兜底：可见主窗优先、可见小窗次之；若主窗口与小窗都不可见但主窗口未销毁，仍投递给主窗口播放完成音，避免托盘隐藏且小窗关闭时漏提醒。
+- [x] 若完成事件没有任何可投递窗口，仍记录去重 key，避免后续重复 snapshot 产生延迟补响。
+- [x] 运行定向测试：`npx vitest run --config vitest.electron.config.ts electron/main.test.ts electron/focusSessionRuntime.test.ts --reporter=verbose` 与 `npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx --reporter=verbose`。
+
+### 8.3 提交与验证
+
+- [ ] 若上述修复通过定向测试，提交 `fix: 修正专注悬浮窗完成提醒与短时保存`，正文使用中文无序列表。
+- [ ] 之后重新运行最终验证链：`npm run lint`、`npm run test`、`npm run build`。
+- [ ] 检查 `git status --short`，不提交构建产物。
+- [ ] 最后额外运行 `npm run dev` 作为启动验证。

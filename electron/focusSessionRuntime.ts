@@ -185,8 +185,8 @@ export const createFocusSessionRuntime = ({
 
     const elapsedSeconds = Math.max(0, Math.floor(snapshot.elapsedMs / 1000));
     const duration = snapshot.mode === 'stopwatch'
-      ? Math.round(elapsedSeconds / 60)
-      : Math.round((snapshot.initialTimeSeconds - snapshot.timeSeconds) / 60);
+      ? Math.floor(elapsedSeconds / 60)
+      : Math.floor((snapshot.initialTimeSeconds - snapshot.timeSeconds) / 60);
 
     if (duration < 1 && !completed) return;
 

@@ -181,6 +181,7 @@ describe('App AI assistant surface', () => {
       onMaximizedChange: vi.fn(() => () => {}),
       onZoomChanged: vi.fn(() => () => {}),
       onOpenPage: vi.fn(() => () => {}),
+      focusSessionOnCompleted: vi.fn(() => () => {}),
     };
   });
 
@@ -246,5 +247,14 @@ describe('App AI assistant surface', () => {
     render(<App />);
 
     expect(await screen.findByTestId('sidebar-user-options-entry-hint')).toBeInTheDocument();
+  });
+
+  it('subscribes to global completed focus notifications outside the focus page', async () => {
+    const api = window.electronAPI;
+
+    render(<App />);
+
+    expect(await screen.findByText('DailySummary')).toBeInTheDocument();
+    expect(api.focusSessionOnCompleted).toHaveBeenCalledTimes(1);
   });
 });
