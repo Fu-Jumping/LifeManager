@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-05-27
+最后更新时间：2026-06-05
 
 建议先读：`LOCATIONS.md`
 
@@ -82,11 +82,13 @@
 - 页面入口：
   - `src/pages/FocusTimer.tsx`
 - Headless hooks：
+  - `src/pages/focus-timer/useFocusSessionBridge.ts`
   - `src/pages/focus-timer/useFocusTimerController.ts`
   - `src/pages/focus-timer/useFocusTimerMedia.ts`
   - `src/pages/focus-timer/useFocusTargets.ts`
   - `src/pages/focus-timer/useFocusRecords.ts`
 - Scene / UI components：
+  - `src/focus-floating/FocusFloatingWindowApp.tsx`
   - `src/pages/focus-timer/FocusTimerGardenScene.tsx`
   - `src/pages/focus-timer/FocusFullscreenScene.tsx`
   - `src/pages/focus-timer/FocusMainCard.tsx`
@@ -96,28 +98,48 @@
   - `src/pages/focus-timer/FocusRecentRecords.tsx`
   - `src/pages/focus-timer/FocusTargetRow.tsx`
 - 相关服务与工具：
+  - `src/shared/focusSessionTypes.ts`
   - `src/commands/focus.ts`
   - `src/utils/focusTimer.ts`
   - `src/hooks/useTransientScrollbar.ts`
   - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
   - `scripts/visual-qa/figma-greenhouse-parity.mjs`
+- 主进程：
+  - `electron/focusSessionRuntime.ts`
+  - `electron/focusSessionCommandAdapter.ts`
+  - `electron/focusFloatingWindow.ts`
+  - `electron/main.ts`
+  - `electron/preload.ts`
 - 近期收口点：
   - 2026-05-27 已按 `.figma/37_210` 从干净基线重做为温室执行台：普通页 scenic/full-bleed，右侧复合计时主卡，左侧今日目标，成长预览与真实 `focusLogs` 派生成就
   - 全屏态为独立沉浸窗，用户自选背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景
   - Focus 视觉 QA 已纳入 `figma-greenhouse-parity.mjs`，截图覆盖 1920x1080、2048x1216、1180x860
   - 背景/音频/显示设置面板保持懒加载
+  - 2026-06-05 新增 Electron 专注悬浮窗：主卡可手动打开，独立 renderer surface 通过 `focusFloating=1` 分流，固定 `260x128`、置顶、关闭只隐藏，并与主页面订阅同一个主进程 session snapshot
+  - 专注会话保存从 renderer 页面移到主进程 runtime + command adapter，必须继续复用 `src/commands/focus.ts` 的跨午夜、dailyStats、任务耗时、习惯记录和 progress 派生链路
 - 典型测试：
+  - `electron/focusSessionRuntime.test.ts`
+  - `electron/focusSessionCommandAdapter.test.ts`
+  - `electron/focusFloatingWindow.test.ts`
   - `src/pages/focus-timer/useFocusTimerController.test.tsx`
+  - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
   - `src/pages/focus-timer/useFocusTargets.test.tsx`
   - `src/pages/focus-timer/useFocusRecords.test.tsx`
   - `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
+  - `src/focus-floating/FocusFloatingWindowApp.test.tsx`
   - `src/pages/FocusTimer.visualContrast.test.tsx`
   - `src/pages/FocusTimer.settingsButtons.test.tsx`
   - `src/pages/FocusTimer.lazyPanels.test.tsx`
   - `src/pages/FocusTimer.pauseResume.test.tsx`
+  - `src/pages/FocusTimer.notificationSync.test.tsx`
+  - `src/pages/FocusTimer.crossMidnight.test.tsx`
   - `src/App.scenicPageLayout.test.tsx`
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - 适合搜索的关键词：
+  - `FocusSessionSnapshot`
+  - `focus-floating-window`
+  - `focusFloating`
+  - `focus-session:snapshot`
   - `focus-greenhouse-scene`
   - `focus-fullscreen-scene`
   - `focus-control-buttons`

@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-05-27
+最后更新时间：2026-06-05
 
 ## 1. 我想改导航或页面入口
 
@@ -94,11 +94,13 @@
 - `fallback`
 - `16`
 
-## 7. 我想改专注时钟视觉、习惯按钮或设置面板
+## 7. 我想改专注时钟、悬浮窗、视觉、习惯按钮或设置面板
 
 看：
 
 - `src/pages/FocusTimer.tsx`
+- `src/shared/focusSessionTypes.ts`
+- `src/pages/focus-timer/useFocusSessionBridge.ts`
 - `src/pages/focus-timer/useFocusTimerController.ts`
 - `src/pages/focus-timer/useFocusTimerMedia.ts`
 - `src/pages/focus-timer/useFocusTargets.ts`
@@ -112,11 +114,23 @@
 - `src/pages/focus-timer/FocusTimerBackgroundPanel.tsx`
 - `src/pages/focus-timer/FocusTimerAudioPanel.tsx`
 - `src/pages/focus-timer/FocusTimerDisplayPanel.tsx`
+- `src/focus-floating/FocusFloatingWindowApp.tsx`
+- `src/focus-floating/FocusFloatingWindowApp.css`
+- `electron/focusSessionRuntime.ts`
+- `electron/focusSessionCommandAdapter.ts`
+- `electron/focusFloatingWindow.ts`
+- `electron/preload.ts`
+- `electron/main.ts`
 - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
 - `scripts/visual-qa/figma-greenhouse-parity.mjs`
 
 搜索：
 
+- `FocusSessionSnapshot`
+- `focusSessionGetSnapshot`
+- `focus-session:snapshot`
+- `focusFloating`
+- `focus-floating-window`
 - `focus-greenhouse-scene`
 - `focus-main-card`
 - `focus-control-buttons`
@@ -129,6 +143,9 @@
 注意：
 
 - 2026-05-27 的 `.figma/37_210` 温室执行台已按干净基线重做完成；普通页是温室执行台，全屏态是独立沉浸窗。
+- 2026-06-05 后专注会话运行态不再属于 renderer 页面本地 hook；主进程 `focusSessionRuntime` 是唯一 source of truth，主页面和悬浮窗都只能订阅 snapshot 并通过 IPC 发起 start/pause/resume/stop。
+- 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1`。
+- 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
 - 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈

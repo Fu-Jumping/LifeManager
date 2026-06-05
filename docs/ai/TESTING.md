@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-05-09
+最后更新时间：2026-06-05
 
 ## 1. 常用命令
 
@@ -75,7 +75,38 @@ npm run dev
 - `src/services/progressRecords.test.ts`
 - `src/components/ProgressTask*.test.tsx`
 
-### 3.6 WeekView / 课程
+### 3.4 FocusTimer / 专注悬浮窗
+
+优先看：
+
+- `electron/focusSessionRuntime.test.ts`
+- `electron/focusSessionCommandAdapter.test.ts`
+- `electron/focusFloatingWindow.test.ts`
+- `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
+- `src/pages/focus-timer/useFocusTimerController.test.tsx`
+- `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
+- `src/focus-floating/FocusFloatingWindowApp.test.tsx`
+- `src/pages/FocusTimer.pauseResume.test.tsx`
+- `src/pages/FocusTimer.notificationSync.test.tsx`
+- `src/pages/FocusTimer.crossMidnight.test.tsx`
+- `src/main.lazy.test.tsx`
+
+推荐定向命令：
+
+```powershell
+npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx src/main.lazy.test.tsx --reporter=verbose
+npx vitest run src/pages/focus-timer/useFocusSessionBridge.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx src/pages/focus-timer/FocusTimerGardenScene.test.tsx --reporter=verbose
+npx vitest run src/pages/FocusTimer.pauseResume.test.tsx src/pages/FocusTimer.notificationSync.test.tsx src/pages/FocusTimer.crossMidnight.test.tsx --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
+```
+
+测试边界：
+
+- renderer 测试用 `src/test/focusSession.test-utils.ts` 模拟 `focusSessionSubscribe` 推送 snapshot。
+- 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
+- 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
+
+### 3.5 WeekView / 课程
 
 优先看：
 
@@ -83,7 +114,7 @@ npm run dev
 - `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`
 - `src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx`
 
-### 3.4 Theme / Settings
+### 3.6 Theme / Settings
 
 优先看：
 
@@ -91,7 +122,7 @@ npm run dev
 - Notes 主题绑定测试
 - 主题相关 snapshot / regression 测试
 
-### 3.5 Sync / Release
+### 3.7 Sync / Release
 
 优先看：
 

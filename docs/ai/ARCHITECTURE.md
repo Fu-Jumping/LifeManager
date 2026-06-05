@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-05-09
+最后更新时间：2026-06-05
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -31,6 +31,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 注册更新相关事件
 - 注册媒体授权与图片保存相关能力
 - 注册 AI 解析与 provider 校验相关 IPC
+- 注册专注会话运行态与专注悬浮窗 IPC
 - 初始化 DB
 - 连接 Notes 和 JournalLibrary handler
 
@@ -40,6 +41,9 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `electron/db.ts`
 - `electron/notes.ts`
 - `electron/journalLibrary.ts`
+- `electron/focusSessionRuntime.ts`
+- `electron/focusSessionCommandAdapter.ts`
+- `electron/focusFloatingWindow.ts`
 
 ## 3. 预加载职责
 
@@ -57,6 +61,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `ai:validate-connection`
 - `ai:discover-models`
 - 窗口控制
+- 专注会话与专注悬浮窗控制
 - 更新相关事件
 - 媒体选择、授权、保存图片
 
@@ -187,6 +192,24 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 3. `electron/ai/parseInput.ts` 负责 provider 调用、schema 规范化、日期规则补全
 4. `src/shared/ai/schemas.ts` / `src/shared/ai/taskDateResolution.ts` 提供共享规范化与日期解析
 
+### 5.6 专注会话与悬浮窗流
+
+典型路径：
+
+1. `src/pages/FocusTimer.tsx` 或 `src/focus-floating/FocusFloatingWindowApp.tsx` 调用 `window.electronAPI.focusSession*`
+2. `electron/preload.ts` 将 start/pause/resume/stop/getSnapshot/subscribe 暴露给 renderer
+3. `electron/main.ts` 把 IPC 转发给 `electron/focusSessionRuntime.ts`
+4. `focusSessionRuntime` 负责 tick、暂停恢复、完成只触发一次、状态 snapshot 广播
+5. 保存专注记录时，runtime 通过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`
+6. `electron/focusFloatingWindow.ts` 负责固定 `260x128` 置顶小窗创建、隐藏、位置保存、全屏隐藏/恢复和返回主窗口
+
+约束：
+
+- 专注会话运行态的唯一 source of truth 是主进程 runtime，renderer 不再自行维护 interval 或直接保存 focus log。
+- 主页面和悬浮窗都订阅 `focus-session:snapshot`，UI 状态来自同一份 `FocusSessionSnapshot`。
+- 悬浮窗位置属于设备本地偏好，存储键为 `focusFloatingWindow.bounds`，不进入同步合同。
+- 主窗口全屏沉浸时，悬浮窗由主进程隐藏；退出全屏后按用户本轮打开状态恢复。
+
 ## 6. 当前关键边界
 
 ### 6.1 Source of truth
@@ -194,6 +217,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `DBData.journals` 是日记主数据
 - Journal Markdown 文件是镜像层
 - Notes 文件系统是独立工作区
+- 专注会话运行态是主进程 `focusSessionRuntime`，专注记录持久化仍落回 lowdb 并复用 `src/commands/focus.ts`
 
 ### 6.2 页面复用边界
 
