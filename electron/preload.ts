@@ -20,6 +20,11 @@ import type {
   SyncStatePatch,
 } from '../src/types/sync';
 import type { StartupThemeSnapshot } from '../src/types';
+import type {
+  FocusSessionSnapshot,
+  FocusSessionStartInput,
+  FocusSessionStopOptions,
+} from '../src/shared/focusSessionTypes';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
@@ -71,6 +76,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setWindowFullscreen: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('window-control:set-fullscreen', enabled),
   close: () => ipcRenderer.send('window-control:close'),
+  focusSessionGetSnapshot: (): Promise<FocusSessionSnapshot | null> =>
+    ipcRenderer.invoke('focus-session:get-snapshot'),
+  focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+    const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+    ipcRenderer.on('focus-session:snapshot', listener);
+    return () => ipcRenderer.removeListener('focus-session:snapshot', listener);
+  },
+  focusSessionStart: (input: FocusSessionStartInput): Promise<FocusSessionSnapshot> =>
+    ipcRenderer.invoke('focus-session:start', input),
+  focusSessionPause: (): Promise<FocusSessionSnapshot> =>
+    ipcRenderer.invoke('focus-session:pause'),
+  focusSessionResume: (): Promise<FocusSessionSnapshot> =>
+    ipcRenderer.invoke('focus-session:resume'),
+  focusSessionStop: (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> =>
+    ipcRenderer.invoke('focus-session:stop', options),
+  focusFloatingShow: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:show'),
+  focusFloatingHide: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:hide'),
+  focusFloatingToggle: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:toggle'),
+  focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
   syncFocusReminderState: (payload: {
     enabled: boolean;
     intervalMinutes: number;

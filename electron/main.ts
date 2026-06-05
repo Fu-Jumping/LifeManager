@@ -37,10 +37,21 @@ import { createNotificationManager, type FocusReminderStatePayload } from './not
 import { createTrayManager, type CloseAction } from './trayManager';
 import { installSafeMainProcessLogging } from './safeMainProcessLogging';
 import { registerSingleInstanceGuard } from './singleInstance';
+import { createFocusSessionRuntime, type FocusSessionRuntime } from './focusSessionRuntime';
+import { createMainProcessFocusSessionCommands } from './focusSessionCommandAdapter';
+import {
+  createFocusFloatingWindowManager,
+  type FocusFloatingWindowManager,
+} from './focusFloatingWindow';
 import { buildStartupThemeSnapshot } from '../src/shared/startupTheme';
 import type { StartupThemeSnapshot } from '../src/types';
+import type {
+  FocusSessionSnapshot,
+  FocusSessionStartInput,
+  FocusSessionStopOptions,
+} from '../src/shared/focusSessionTypes';
 
-const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog } = electron;
+const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
 installSafeMainProcessLogging();
 
 const store = new Store({ projectName: 'lifemanager' });
@@ -52,9 +63,14 @@ if (UPDATES_ENABLED) {
 }
 
 let windowIpcRegistered = false;
+let focusIpcRegistered = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
+let focusSessionRuntime: FocusSessionRuntime | null = null;
+let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
+let focusQuitConfirmInFlight = false;
+let focusQuitConfirmed = false;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const restoreMainWindow = () => {
@@ -75,6 +91,12 @@ const revealMainWindow = () => {
   }
 
   restoreMainWindow();
+};
+
+const revealFocusTimerInMainWindow = () => {
+  revealMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('lifemanager:open-page', 'focus-timer');
 };
 
 const getAppIconPath = () => (
@@ -158,7 +180,85 @@ function registerWindowIpc () {
 
     const nextFullscreen = enabled === true;
     window.setFullScreen(nextFullscreen);
+    focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
     return window.isFullScreen();
+  });
+}
+
+const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
+  const targets = [
+    mainWindow,
+    focusFloatingWindowManager?.getWindow() ?? null,
+  ];
+  const sentWindowIds = new Set<number>();
+
+  targets.forEach((targetWindow) => {
+    if (!targetWindow || targetWindow.isDestroyed() || sentWindowIds.has(targetWindow.id)) {
+      return;
+    }
+
+    sentWindowIds.add(targetWindow.id);
+    targetWindow.webContents.send('focus-session:snapshot', snapshot);
+  });
+};
+
+const loadRendererWindowUrl = async (
+  targetWindow: ElectronBrowserWindow,
+  params: Record<string, string>,
+) => {
+  if (process.env.VITE_DEV_SERVER_URL) {
+    const url = new URL(process.env.VITE_DEV_SERVER_URL);
+    Object.entries(params).forEach(([key, value]) => {
+      url.searchParams.set(key, value);
+    });
+    await targetWindow.loadURL(url.toString());
+    return;
+  }
+
+  await targetWindow.loadFile('dist/index.html', { query: params });
+};
+
+const setupFocusSessionRuntime = () => {
+  const focusCommands = createMainProcessFocusSessionCommands();
+  focusSessionRuntime = createFocusSessionRuntime({
+    addFocusSession: focusCommands.addFocusSession,
+    emitSnapshot: broadcastFocusSessionSnapshot,
+  });
+};
+
+const setupFocusFloatingWindowManager = () => {
+  focusFloatingWindowManager = createFocusFloatingWindowManager({
+    BrowserWindowCtor: BrowserWindow,
+    screen,
+    store,
+    loadWindowUrl: loadRendererWindowUrl,
+    revealMainWindow: revealFocusTimerInMainWindow,
+    iconPath: getAppIconPath(),
+    preloadPath: path.join(__dirname, 'preload.mjs'),
+  });
+};
+
+function registerFocusIpc () {
+  if (focusIpcRegistered) return;
+  focusIpcRegistered = true;
+
+  ipcMain.handle('focus-session:get-snapshot', () => focusSessionRuntime?.getSnapshot() ?? null);
+  ipcMain.handle('focus-session:start', async (_event, input: FocusSessionStartInput) =>
+    focusSessionRuntime?.start(input));
+  ipcMain.handle('focus-session:pause', () => focusSessionRuntime?.pause());
+  ipcMain.handle('focus-session:resume', () => focusSessionRuntime?.resume());
+  ipcMain.handle('focus-session:stop', async (_event, options: FocusSessionStopOptions) =>
+    focusSessionRuntime?.stop(options));
+  ipcMain.handle('focus-floating:show', async () => Boolean(await focusFloatingWindowManager?.show()));
+  ipcMain.handle('focus-floating:hide', () => {
+    focusFloatingWindowManager?.hide();
+    return false;
+  });
+  ipcMain.handle('focus-floating:toggle', async () =>
+    focusFloatingWindowManager?.toggle() ?? false);
+  ipcMain.handle('focus-floating:reveal-main', () => {
+    focusFloatingWindowManager?.revealMainWindow();
+    return true;
   });
 }
 
@@ -374,6 +474,8 @@ if (acquiredSingleInstanceLock) {
 
   setupJournalLibraryHandlers();
   setupNotesHandlers();
+  setupFocusSessionRuntime();
+  setupFocusFloatingWindowManager();
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
   const readExtraRoots = () => readAuthorizedMediaRoots(mediaRootsPath);
   const addExtraRoots = (roots: string[]) => addAuthorizedMediaRoots(mediaRootsPath, roots);
@@ -668,6 +770,7 @@ if (acquiredSingleInstanceLock) {
   });
 
   registerWindowIpc();
+  registerFocusIpc();
   createWindow();
 
   app.on('activate', () => {
@@ -691,10 +794,45 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  const focusSnapshot = focusSessionRuntime?.getSnapshot();
+  const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
+
+  if (hasRunningFocusSession && !focusQuitConfirmed) {
+    event.preventDefault();
+    if (focusQuitConfirmInFlight) return;
+
+    focusQuitConfirmInFlight = true;
+    void dialog.showMessageBox(mainWindow ?? undefined, {
+      type: 'question',
+      buttons: ['退出并结束专注', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+      title: '退出 LifeManager',
+      message: '当前有进行中的专注计时，确定要退出吗？',
+      detail: '退出会结束本次专注会话；选择取消可继续计时。',
+      noLink: true,
+    }).then(async (result) => {
+      if (result.response !== 0) {
+        return;
+      }
+
+      await focusSessionRuntime?.stop({ save: true });
+      focusQuitConfirmed = true;
+      app.quit();
+    }).finally(() => {
+      focusQuitConfirmInFlight = false;
+    });
+    return;
+  }
+
   trayManager?.markQuitting();
   notificationManager?.dispose();
   notificationManager = null;
+  focusSessionRuntime?.dispose();
+  focusSessionRuntime = null;
+  focusFloatingWindowManager?.dispose();
+  focusFloatingWindowManager = null;
   trayManager?.dispose();
   trayManager = null;
 });

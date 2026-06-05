@@ -66,6 +66,21 @@ const nativeImageMock = {
   })),
 };
 
+const screenMock = {
+  getAllDisplays: vi.fn(() => [
+    {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    },
+  ]),
+  getPrimaryDisplay: vi.fn(() => ({
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+  })),
+};
+
 class BrowserWindowMock {
   static getAllWindows = vi.fn(() => browserWindowInstances);
   static fromWebContents = vi.fn();
@@ -89,9 +104,14 @@ class BrowserWindowMock {
   setFullScreen = vi.fn((enabled: boolean) => {
     this.isFullScreen.mockReturnValue(enabled);
   });
+  setAlwaysOnTop = vi.fn();
+  setSkipTaskbar = vi.fn();
+  getBounds = vi.fn(() => ({ x: 100, y: 100, width: 260, height: 128 }));
+  setPosition = vi.fn();
   restore = vi.fn();
   isVisible = vi.fn(() => true);
   show = vi.fn();
+  hide = vi.fn();
   focus = vi.fn();
 
   constructor(public options: Record<string, unknown>) {
@@ -107,6 +127,7 @@ vi.mock('electron', () => {
     protocol: protocolMock,
     nativeImage: nativeImageMock,
     dialog: dialogMock,
+    screen: screenMock,
   };
 
   return {
@@ -333,5 +354,110 @@ describe('main window bootstrap', () => {
     const exitResult = handler?.({ sender: win?.webContents }, false);
     expect(win?.setFullScreen).toHaveBeenCalledWith(false);
     expect(exitResult).toBe(false);
+  });
+
+  it('registers focus session and floating window IPC handlers', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ipcMainMock.handle.mock.calls.map(([channel]) => channel)).toEqual(expect.arrayContaining([
+      'focus-session:get-snapshot',
+      'focus-session:start',
+      'focus-session:pause',
+      'focus-session:resume',
+      'focus-session:stop',
+      'focus-floating:show',
+      'focus-floating:hide',
+      'focus-floating:toggle',
+      'focus-floating:reveal-main',
+    ]));
+  });
+
+  it('broadcasts focus session snapshots to renderer windows after session actions', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+
+    await startHandler?.({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+
+    expect(win?.webContents.send).toHaveBeenCalledWith('focus-session:snapshot', expect.objectContaining({
+      status: 'running',
+      displayTime: '00:00',
+    }));
+  });
+
+  it('prompts before quitting while a focus session is running', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    const beforeQuitEvent = { preventDefault: vi.fn() };
+    dialogMock.showMessageBox.mockResolvedValue({ response: 1 });
+
+    await startHandler?.({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    beforeQuitListener?.(beforeQuitEvent);
+    await Promise.resolve();
+
+    expect(beforeQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(dialogMock.showMessageBox).toHaveBeenCalledWith(browserWindowInstances[0], expect.objectContaining({
+      buttons: ['退出并结束专注', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    }));
+    expect(trayManagerInstance.markQuitting).not.toHaveBeenCalled();
+    expect(appMock.quit).not.toHaveBeenCalled();
+  });
+
+  it('ends the running focus session and retries quit when the quit confirmation is accepted', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    const beforeQuitEvent = { preventDefault: vi.fn() };
+    dialogMock.showMessageBox.mockResolvedValue({ response: 0 });
+
+    await startHandler?.({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    beforeQuitListener?.(beforeQuitEvent);
+
+    expect(beforeQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -25,6 +25,11 @@ import type {
   AIAssistantParseResult,
 } from './types/ai';
 import type { StartupThemeSnapshot } from './types';
+import type {
+  FocusSessionSnapshot,
+  FocusSessionStartInput,
+  FocusSessionStopOptions,
+} from './shared/focusSessionTypes';
 
 export {};
 
@@ -151,6 +156,16 @@ declare global {
       toggleMaximize: () => void;
       setWindowFullscreen?: (enabled: boolean) => Promise<boolean>;
       close: () => void;
+      focusSessionGetSnapshot?: () => Promise<FocusSessionSnapshot | null>;
+      focusSessionSubscribe?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+      focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
+      focusSessionPause?: () => Promise<FocusSessionSnapshot>;
+      focusSessionResume?: () => Promise<FocusSessionSnapshot>;
+      focusSessionStop?: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+      focusFloatingShow?: () => Promise<boolean>;
+      focusFloatingHide?: () => Promise<boolean>;
+      focusFloatingToggle?: () => Promise<boolean>;
+      focusFloatingRevealMain?: () => Promise<boolean>;
       syncFocusReminderState?: (payload: {
         enabled: boolean;
         intervalMinutes: number;
