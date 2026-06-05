@@ -22,7 +22,7 @@ export interface FocusTimerControllerState {
   startedAtMs: number | null;
   elapsedMs: number;
   displayTime: string;
-  statusLabel: '未开始' | '专注中' | '暂停中';
+  statusLabel: '未开始' | '专注中' | '暂停中' | '已完成';
   modeStatusLabel: string;
   selection: FocusSelection;
   canStart: boolean;
@@ -34,13 +34,13 @@ export interface UseFocusTimerControllerOptions {
   soundsEnabled: boolean;
   selection: FocusSelection;
   onSelectionChange: (selection: FocusSelection) => void;
-  onSaveFocusLog: (log: Omit<FocusLog, 'id'>) => Promise<void>;
   onInfo: (message: string) => void;
   onWarning: (message: string) => void;
   onSuccess: (message: string) => void;
   onError: (message: string) => void;
   confirmStop: (options: { onOk: () => Promise<void> }) => void;
   playSfx: (fileName: 'start' | 'end' | 'break') => void;
+  onSessionCompleted?: () => void;
 }
 
 export interface UseFocusTimerControllerResult {
@@ -54,6 +54,8 @@ export interface UseFocusTimerControllerResult {
   requestStop: () => void;
   reset: () => void;
   rejectExternalStartIfBusy: () => boolean;
+  showFloating: () => Promise<boolean>;
+  toggleFloating: () => Promise<boolean>;
 }
 
 export type FocusRecentRecordPlantAsset =

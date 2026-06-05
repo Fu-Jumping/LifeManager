@@ -49,6 +49,8 @@ const createController = (
   requestStop: vi.fn(),
   reset: vi.fn(),
   rejectExternalStartIfBusy: vi.fn(() => false),
+  showFloating: vi.fn(async () => true),
+  toggleFloating: vi.fn(async () => true),
 });
 
 const createMedia = (): UseFocusTimerMediaResult => ({
@@ -345,7 +347,7 @@ describe('FocusTimer greenhouse scene right card', () => {
     const topTools = screen.getByLabelText('专注设置');
     const toolButtons = within(topTools).getAllByRole('button');
 
-    expect(toolButtons).toHaveLength(4);
+    expect(toolButtons).toHaveLength(5);
     toolButtons.forEach((button) => {
       expect(button).toHaveClass('focus-main-card__tool-button');
       expect(button).not.toHaveClass('focus-main-card__tool-button--figma-shell');
@@ -354,6 +356,7 @@ describe('FocusTimer greenhouse scene right card', () => {
     fireEvent.click(screen.getByTitle('背景音设置'));
     fireEvent.click(screen.getByTitle('背景图设置'));
     fireEvent.click(screen.getByTitle('显示设置'));
+    fireEvent.click(screen.getByTitle('打开悬浮窗'));
     fireEvent.click(screen.getByTitle('切换下一首背景音'));
     fireEvent.click(screen.getByTitle('开始专注'));
     fireEvent.click(screen.getByTitle('结束专注'));
@@ -361,6 +364,7 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(onOpenAudioPanel).toHaveBeenCalled();
     expect(onOpenBackgroundPanel).toHaveBeenCalled();
     expect(onOpenDisplayPanel).toHaveBeenCalled();
+    expect(controller.toggleFloating).toHaveBeenCalled();
     expect(media.nextTrack).toHaveBeenCalled();
     expect(controller.start).toHaveBeenCalled();
     expect(controller.requestStop).not.toHaveBeenCalled();
@@ -556,6 +560,18 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(onStartUnavailable).toHaveBeenCalledTimes(1);
     expect(controller.start).not.toHaveBeenCalled();
     expect(screen.getByTitle('结束专注')).toBeDisabled();
+  });
+
+  it('keeps the floating window entry reachable but warns when no focus content is selected', () => {
+    const onStartUnavailable = vi.fn();
+    const controller = createController({ selection: null, canStart: false });
+
+    renderRightCard(null, controller, { onStartUnavailable });
+
+    fireEvent.click(screen.getByTitle('打开悬浮窗'));
+
+    expect(onStartUnavailable).toHaveBeenCalledTimes(1);
+    expect(controller.toggleFloating).not.toHaveBeenCalled();
   });
 
   it('renders content picker modes and emits task, habit, and custom selections', () => {

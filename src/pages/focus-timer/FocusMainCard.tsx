@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, PictureInPicture2, Settings } from 'lucide-react';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
@@ -56,6 +56,15 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
     controller.resume();
   };
 
+  const handleFloatingToggle = () => {
+    if (!state.hasStarted && !state.canStart) {
+      onStartUnavailable?.();
+      return;
+    }
+
+    void controller.toggleFloating();
+  };
+
   return (
     <section
       data-testid="focus-main-card"
@@ -99,6 +108,15 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
         >
           <Settings aria-hidden="true" size={18} />
+        </button>
+        <button
+          type="button"
+          className="focus-main-card__tool-button"
+          title="打开悬浮窗"
+          aria-label="打开悬浮窗"
+          onClick={handleFloatingToggle}
+        >
+          <PictureInPicture2 aria-hidden="true" size={18} />
         </button>
         <button
           type="button"

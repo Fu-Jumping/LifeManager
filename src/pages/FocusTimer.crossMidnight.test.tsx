@@ -3,6 +3,10 @@ import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import FocusTimer from './FocusTimer';
+import {
+  createFocusSessionElectronApiMock,
+  createFocusSessionSnapshot,
+} from '../test/focusSession.test-utils';
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -33,6 +37,14 @@ const renderFocusTimer = () =>
     </AntdApp>,
   );
 
+const flushEffects = async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
+
 describe('FocusTimer cross-midnight behavior', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -48,6 +60,7 @@ describe('FocusTimer cross-midnight behavior', () => {
 
   it('switches the sidebar task list to the new date after midnight', async () => {
     vi.setSystemTime(new Date('2026-03-19T23:59:58'));
+    const focusSession = createFocusSessionElectronApiMock();
 
     const db: any = {
       tasks: [
@@ -79,6 +92,7 @@ describe('FocusTimer cross-midnight behavior', () => {
 
     (window as any).__test_db__ = db;
     (window as any).electronAPI = {
+      ...focusSession.api,
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: any) => {
         db[key] = value;
@@ -105,8 +119,9 @@ describe('FocusTimer cross-midnight behavior', () => {
     expect(within(goalCard).queryByText('Task Before Midnight')).not.toBeInTheDocument();
   }, 10000);
 
-  it('saves two focus logs when a running session crosses midnight', async () => {
+  it('refreshes records from the shared session after a completed session crosses midnight', async () => {
     vi.setSystemTime(new Date('2026-03-19T23:50:00'));
+    const focusSession = createFocusSessionElectronApiMock();
 
     const task = {
       id: 't-focus',
@@ -130,6 +145,7 @@ describe('FocusTimer cross-midnight behavior', () => {
 
     (window as any).__test_db__ = db;
     (window as any).electronAPI = {
+      ...focusSession.api,
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: any) => {
         db[key] = value;
@@ -149,6 +165,9 @@ describe('FocusTimer cross-midnight behavior', () => {
     });
 
     expect(screen.getAllByText('Midnight Task').length).toBeGreaterThan(0);
+    expect(focusSession.api.focusSessionStart).toHaveBeenCalledWith(expect.objectContaining({
+      selection: { type: 'task', taskId: task.id, label: task.title },
+    }));
 
     await act(async () => {
       vi.advanceTimersByTime(20 * 60 * 1000);
@@ -174,9 +193,61 @@ describe('FocusTimer cross-midnight behavior', () => {
       await Promise.resolve();
     });
 
-    expect(db.focusLogs.map((log: any) => [log.date, log.duration])).toEqual([
-      ['2026-03-19', 10],
-      ['2026-03-20', 10],
-    ]);
+    expect(focusSession.api.focusSessionStop).toHaveBeenCalledWith({ save: true });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalledWith('focusLogs', expect.anything());
+
+    db.focusLogs = [
+      {
+        id: 'focus-before-midnight',
+        date: '2026-03-19',
+        startTime: '23:50',
+        endTime: '23:59',
+        duration: 10,
+        tag: 'Midnight Task',
+        taskId: task.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: 'focus-after-midnight',
+        date: '2026-03-20',
+        startTime: '00:00',
+        endTime: '00:10',
+        duration: 10,
+        tag: 'Midnight Task',
+        taskId: task.id,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+
+    await act(async () => {
+      focusSession.emit(createFocusSessionSnapshot({
+        status: 'completed',
+        mode: 'stopwatch',
+        customMinutes: 25,
+        selection: { type: 'task', taskId: task.id, label: task.title },
+        hasStarted: false,
+        isActive: false,
+        timeSeconds: 20 * 60,
+        initialTimeSeconds: 0,
+        elapsedMs: 20 * 60 * 1000,
+        startedAtMs: new Date('2026-03-19T23:50:00').getTime(),
+        startedDate: '2026-03-19',
+        startedTime: '23:50',
+        displayTime: '20:00',
+        statusLabel: '已完成',
+        modeStatusLabel: '正计时 · 已完成',
+        progressPercent: 100,
+        completedAtMs: new Date('2026-03-20T00:10:00').getTime(),
+        lastEvent: 'completed',
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flushEffects();
+
+    expect(screen.getAllByTestId('focus-recent-record')).toHaveLength(2);
+    expect(screen.getAllByTestId('focus-recent-record')[0]).toHaveAttribute('title', 'Midnight Task · 10 分钟');
   }, 10000);
 });

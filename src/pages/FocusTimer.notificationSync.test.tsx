@@ -3,6 +3,10 @@ import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import FocusTimer from './FocusTimer';
+import {
+  createFocusSessionElectronApiMock,
+  createFocusSessionSnapshot,
+} from '../test/focusSession.test-utils';
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -92,9 +96,11 @@ describe('FocusTimer notification sync', () => {
     };
 
     const syncFocusReminderState = vi.fn();
+    const focusSession = createFocusSessionElectronApiMock();
 
     (window as any).__test_db__ = db;
     (window as any).electronAPI = {
+      ...focusSession.api,
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: any) => {
         db[key] = value;
@@ -131,6 +137,18 @@ describe('FocusTimer notification sync', () => {
 
     await act(async () => {
       vi.advanceTimersByTime(3000);
+      focusSession.emit(createFocusSessionSnapshot({
+        ...focusSession.getSnapshot(),
+        status: 'running',
+        hasStarted: true,
+        isActive: true,
+        startedAtMs: new Date('2026-03-22T10:00:00').getTime(),
+        elapsedMs: 3000,
+        timeSeconds: 3,
+        displayTime: '00:03',
+        statusLabel: '专注中',
+        modeStatusLabel: '正计时 · 专注中',
+      }));
       await Promise.resolve();
     });
 
@@ -139,6 +157,7 @@ describe('FocusTimer notification sync', () => {
       await Promise.resolve();
     });
 
+    await flushEffects();
     expect(syncFocusReminderState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         enabled: true,
@@ -189,9 +208,7 @@ describe('FocusTimer notification sync', () => {
       await Promise.resolve();
     });
 
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await flushEffects();
 
     expect(syncFocusReminderState).toHaveBeenLastCalledWith(
       expect.objectContaining({

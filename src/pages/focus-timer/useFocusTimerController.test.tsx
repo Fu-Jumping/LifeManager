@@ -1,11 +1,42 @@
 import React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FocusSessionSnapshot } from '../../shared/focusSessionTypes';
 import type { FocusSelection, UseFocusTimerControllerOptions } from './types';
 import { useFocusTimerController } from './useFocusTimerController';
+import { focusSessionFallbackSnapshot } from './useFocusSessionBridge';
 
 const taskSelection: FocusSelection = { type: 'task', taskId: 'task-1', label: '规划下一天' };
 const customSelection: FocusSelection = { type: 'custom', label: '阅读' };
+
+let bridgeSnapshot: FocusSessionSnapshot = focusSessionFallbackSnapshot;
+const bridgeStart = vi.fn();
+const bridgePause = vi.fn();
+const bridgeResume = vi.fn();
+const bridgeStop = vi.fn();
+const bridgeShowFloating = vi.fn();
+const bridgeToggleFloating = vi.fn();
+
+vi.mock('./useFocusSessionBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./useFocusSessionBridge')>();
+  return {
+    ...actual,
+    useFocusSessionBridge: () => ({
+      snapshot: bridgeSnapshot,
+      start: bridgeStart,
+      pause: bridgePause,
+      resume: bridgeResume,
+      stop: bridgeStop,
+      showFloating: bridgeShowFloating,
+      toggleFloating: bridgeToggleFloating,
+    }),
+  };
+});
+
+const createSnapshot = (overrides: Partial<FocusSessionSnapshot> = {}): FocusSessionSnapshot => ({
+  ...focusSessionFallbackSnapshot,
+  ...overrides,
+});
 
 const createOptions = (
   selection: FocusSelection,
@@ -17,7 +48,6 @@ const createOptions = (
   soundsEnabled: true,
   selection,
   onSelectionChange,
-  onSaveFocusLog: vi.fn(async () => void 0),
   onInfo: vi.fn(),
   onWarning: vi.fn(),
   onSuccess: vi.fn(),
@@ -34,7 +64,6 @@ const renderController = (
   overrides: Partial<UseFocusTimerControllerOptions> = {},
 ) => {
   const optionRefs = {
-    onSaveFocusLog: overrides.onSaveFocusLog ?? vi.fn(async () => void 0),
     onInfo: overrides.onInfo ?? vi.fn(),
     onWarning: overrides.onWarning ?? vi.fn(),
     onSuccess: overrides.onSuccess ?? vi.fn(),
@@ -68,7 +97,7 @@ const renderController = (
     return useFocusTimerController(createOptions(context.selection, context.setSelection, {
       ...overrides,
       ...optionRefs,
-      }));
+    }));
   }, { wrapper: Wrapper });
 
   return { ...rendered, ...optionRefs };
@@ -76,13 +105,18 @@ const renderController = (
 
 describe('useFocusTimerController', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-05-27T10:00:00'));
+    bridgeSnapshot = focusSessionFallbackSnapshot;
+    bridgeStart.mockResolvedValue(focusSessionFallbackSnapshot);
+    bridgePause.mockResolvedValue(focusSessionFallbackSnapshot);
+    bridgeResume.mockResolvedValue(focusSessionFallbackSnapshot);
+    bridgeStop.mockResolvedValue(focusSessionFallbackSnapshot);
+    bridgeShowFloating.mockResolvedValue(true);
+    bridgeToggleFloating.mockResolvedValue(true);
     localStorage.clear();
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    vi.clearAllMocks();
     vi.restoreAllMocks();
     localStorage.clear();
   });
@@ -98,23 +132,13 @@ describe('useFocusTimerController', () => {
 
   it('restores the last valid mode from localStorage', () => {
     localStorage.setItem('focusTimerLastMode', 'pomodoro');
-
     const { result } = renderController();
 
     expect(result.current.state.mode).toBe('pomodoro');
     expect(result.current.state.timeSeconds).toBe(25 * 60);
   });
 
-  it('falls back to stopwatch when saved mode is invalid', () => {
-    localStorage.setItem('focusTimerLastMode', 'invalid');
-
-    const { result } = renderController();
-
-    expect(result.current.state.mode).toBe('stopwatch');
-    expect(result.current.state.timeSeconds).toBe(0);
-  });
-
-  it('uses custom minutes for custom countdown', () => {
+  it('uses custom minutes for custom countdown while idle', () => {
     const { result } = renderController(customSelection);
 
     act(() => {
@@ -127,131 +151,161 @@ describe('useFocusTimerController', () => {
     expect(result.current.state.timeSeconds).toBe(5 * 60);
   });
 
-  it('syncs unloaded default duration into custom countdown before a session starts', () => {
-    const onSelectionChange = vi.fn();
-    const { result, rerender } = renderHook(
-      ({ defaultDurationMinutes }: { defaultDurationMinutes: number }) => useFocusTimerController(
-        createOptions(customSelection, onSelectionChange, { defaultDurationMinutes }),
-      ),
-      { initialProps: { defaultDurationMinutes: 25 } },
-    );
-
-    rerender({ defaultDurationMinutes: 1 });
-
-    act(() => {
-      result.current.setMode('custom');
+  it('maps a running bridge snapshot into the existing controller state shape', () => {
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      mode: 'stopwatch',
+      customMinutes: 25,
+      selection: taskSelection,
+      hasStarted: true,
+      isActive: true,
+      timeSeconds: 7,
+      initialTimeSeconds: 0,
+      elapsedMs: 7000,
+      startedAtMs: new Date('2026-05-27T10:00:00').getTime(),
+      displayTime: '00:07',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+      lastEvent: 'started',
     });
 
-    expect(result.current.state.customMinutes).toBe(1);
-    expect(result.current.state.initialTimeSeconds).toBe(60);
-    expect(result.current.state.timeSeconds).toBe(60);
+    const { result } = renderController(null);
+
+    expect(result.current.state).toEqual(expect.objectContaining({
+      mode: 'stopwatch',
+      hasStarted: true,
+      isActive: true,
+      timeSeconds: 7,
+      elapsedMs: 7000,
+      displayTime: '00:07',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+      selection: taskSelection,
+    }));
   });
 
-  it('does not start without selected focus content', () => {
-    const { result, onWarning } = renderController(null);
+  it('starts through the shared bridge and keeps record saving out of the renderer controller', async () => {
+    const playSfx = vi.fn();
+    const { result } = renderController(taskSelection, { playSfx });
 
-    act(() => {
-      result.current.start();
+    await act(async () => {
+      await result.current.start();
     });
 
-    expect(result.current.state.hasStarted).toBe(false);
+    expect(bridgeStart).toHaveBeenCalledWith({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: taskSelection,
+      soundsEnabled: true,
+    });
+    expect(playSfx).toHaveBeenCalledWith('start');
+  });
+
+  it('does not start without selected focus content', async () => {
+    const { result, onWarning } = renderController(null);
+
+    await act(async () => {
+      await result.current.start();
+    });
+
+    expect(bridgeStart).not.toHaveBeenCalled();
     expect(onWarning).toHaveBeenCalledWith('请先选择专注内容');
   });
 
-  it('freezes elapsed stopwatch time while paused', () => {
-    const { result } = renderController(taskSelection);
-
-    act(() => {
-      result.current.start();
-      vi.advanceTimersByTime(3000);
+  it('forwards pause, resume, and stop to the shared bridge', async () => {
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      statusLabel: '专注中',
     });
-
-    expect(result.current.state.timeSeconds).toBe(3);
-
-    act(() => {
-      result.current.pause();
-      vi.advanceTimersByTime(5000);
-    });
-
-    expect(result.current.state.timeSeconds).toBe(3);
-    expect(result.current.state.modeStatusLabel).toBe('正计时 · 暂停中');
-  });
-
-  it('continues elapsed stopwatch time after resume', () => {
-    const { result } = renderController(taskSelection);
-
-    act(() => {
-      result.current.start();
-      vi.advanceTimersByTime(3000);
-    });
-
-    act(() => {
-      result.current.pause();
-      vi.advanceTimersByTime(5000);
-    });
-
-    act(() => {
-      result.current.resume();
-      vi.advanceTimersByTime(2000);
-    });
-
-    expect(result.current.state.timeSeconds).toBe(5);
-  });
-
-  it('confirms stop and saves the focus log once', async () => {
-    const onSaveFocusLog = vi.fn(async () => void 0);
-    const { result } = renderController(taskSelection, { onSaveFocusLog });
+    const { result, rerender, confirmStop, playSfx } = renderController(taskSelection);
 
     await act(async () => {
-      result.current.start();
-      vi.advanceTimersByTime(60_000);
+      await result.current.pause();
     });
 
+    bridgeSnapshot = createSnapshot({
+      status: 'paused',
+      hasStarted: true,
+      isActive: false,
+      selection: taskSelection,
+      statusLabel: '暂停中',
+    });
+    rerender();
+
     await act(async () => {
+      await result.current.resume();
       result.current.requestStop();
       await Promise.resolve();
     });
 
-    expect(onSaveFocusLog).toHaveBeenCalledTimes(1);
-    expect(onSaveFocusLog).toHaveBeenCalledWith(expect.objectContaining({
-      date: '2026-05-27',
-      duration: 1,
-      tag: '规划下一天',
-      taskId: 'task-1',
-    }));
-    expect(result.current.state.hasStarted).toBe(false);
+    expect(bridgePause).toHaveBeenCalledTimes(1);
+    expect(bridgeResume).toHaveBeenCalledTimes(1);
+    expect(confirmStop).toHaveBeenCalledTimes(1);
+    expect(playSfx).toHaveBeenCalledWith('end');
+    expect(bridgeStop).toHaveBeenCalledWith({ save: true });
   });
 
-  it('saves once and resets when countdown completes', async () => {
-    const onSaveFocusLog = vi.fn(async () => void 0);
-    const { result } = renderController(customSelection, { onSaveFocusLog });
-
-    await act(async () => {
-      result.current.setMode('custom');
-      result.current.setCustomMinutes(1);
-      result.current.start();
-      vi.advanceTimersByTime(61_000);
-      await Promise.resolve();
+  it('announces a completed snapshot once and asks the page to refresh data', () => {
+    const onSessionCompleted = vi.fn();
+    const playSfx = vi.fn();
+    const onSuccess = vi.fn();
+    bridgeSnapshot = createSnapshot({
+      status: 'completed',
+      mode: 'custom',
+      customMinutes: 1,
+      selection: customSelection,
+      hasStarted: false,
+      isActive: false,
+      timeSeconds: 0,
+      initialTimeSeconds: 60,
+      elapsedMs: 60_000,
+      displayTime: '01:00',
+      statusLabel: '已完成',
+      modeStatusLabel: '自定义倒计时 · 已完成',
+      progressPercent: 100,
+      completedAtMs: new Date('2026-05-27T10:01:00').getTime(),
+      lastEvent: 'completed',
     });
 
-    expect(onSaveFocusLog).toHaveBeenCalledTimes(1);
-    expect(onSaveFocusLog).toHaveBeenCalledWith(expect.objectContaining({
-      duration: 1,
-      tag: '阅读',
-    }));
-    expect(result.current.state.hasStarted).toBe(false);
+    const { rerender } = renderController(customSelection, {
+      onSessionCompleted,
+      onSuccess,
+      playSfx,
+    } as Partial<UseFocusTimerControllerOptions>);
+    rerender();
+
+    expect(playSfx).toHaveBeenCalledWith('end');
+    expect(onSuccess).toHaveBeenCalledWith('本次专注已完成');
+    expect(onSessionCompleted).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects external quick-start while a paused session exists', () => {
+  it('rejects external quick-start while a paused shared session exists', () => {
+    bridgeSnapshot = createSnapshot({
+      status: 'paused',
+      hasStarted: true,
+      isActive: false,
+      selection: taskSelection,
+      statusLabel: '暂停中',
+    });
     const { result, onInfo } = renderController(taskSelection);
-
-    act(() => {
-      result.current.start();
-      vi.advanceTimersByTime(3000);
-      result.current.pause();
-    });
 
     expect(result.current.rejectExternalStartIfBusy()).toBe(true);
     expect(onInfo).toHaveBeenCalledWith('请先结束当前专注');
+  });
+
+  it('forwards floating window commands through the bridge', async () => {
+    const { result } = renderController(taskSelection);
+
+    await act(async () => {
+      await result.current.showFloating();
+      await result.current.toggleFloating();
+    });
+
+    expect(bridgeShowFloating).toHaveBeenCalledTimes(1);
+    expect(bridgeToggleFloating).toHaveBeenCalledTimes(1);
   });
 });

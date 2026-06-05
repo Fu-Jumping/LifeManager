@@ -1,6 +1,5 @@
 import React from 'react';
 import { App as AntdApp } from 'antd';
-import { addFocusSession } from '../commands/focus';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import type { AppSettings, FocusLog, Task } from '../types';
@@ -82,6 +81,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const fullscreenTransitionTimerRef = React.useRef<number | null>(null);
   const nativeFullscreenRequestedRef = React.useRef(false);
   const onFullscreenChangeRef = React.useRef(onFullscreenChange);
+  const refreshAfterSessionCompletedRef = React.useRef<() => void>(() => {});
 
   React.useEffect(() => {
     onFullscreenChangeRef.current = onFullscreenChange;
@@ -215,7 +215,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     soundsEnabled: appSettings?.focus?.sounds?.enabled !== false,
     selection,
     onSelectionChange: setSelection,
-    onSaveFocusLog: addFocusSession,
     onInfo: (message) => messageApi.info(message),
     onWarning: (message) => messageApi.warning(message),
     onSuccess: (message) => messageApi.success(message),
@@ -230,6 +229,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       });
     },
     playSfx,
+    onSessionCompleted: () => refreshAfterSessionCompletedRef.current(),
   });
 
   const records = useFocusRecords();
@@ -248,6 +248,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     rejectExternalStartIfBusy: controller.rejectExternalStartIfBusy,
     onOpenTaskDetail: setSelectedTaskForDetail,
   });
+
+  React.useEffect(() => {
+    refreshAfterSessionCompletedRef.current = () => {
+      void records.refreshFocusRecords();
+      void targets.refreshTargets();
+    };
+  }, [records.refreshFocusRecords, targets.refreshTargets]);
 
   React.useEffect(() => {
     const pendingSelection = pendingStartSelectionRef.current;
