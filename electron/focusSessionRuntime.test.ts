@@ -1,0 +1,124 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFocusSessionRuntime } from './focusSessionRuntime';
+
+describe('focus session runtime', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T09:00:00'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('completes a countdown once and persists through the injected focus command', async () => {
+    const addFocusSession = vi.fn(async () => {});
+    const emitSnapshot = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+
+    vi.advanceTimersByTime(61_000);
+    await Promise.resolve();
+
+    expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
+      status: 'completed',
+      hasStarted: false,
+      isActive: false,
+      displayTime: '01:00',
+      progressPercent: 100,
+    }));
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-06-05',
+      startTime: '09:00',
+      duration: 1,
+      tag: '写计划',
+    }));
+
+    vi.advanceTimersByTime(5_000);
+    await Promise.resolve();
+
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(emitSnapshot).toHaveBeenCalledWith(expect.objectContaining({
+      lastEvent: 'completed',
+    }));
+  });
+
+  it('does not count elapsed time while paused and resumes from the paused value', async () => {
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      emitSnapshot: vi.fn(),
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'task', taskId: 'task-1', label: '阅读论文' },
+      soundsEnabled: true,
+    });
+
+    vi.advanceTimersByTime(3_000);
+    runtime.pause();
+    vi.advanceTimersByTime(5_000);
+
+    expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
+      status: 'paused',
+      displayTime: '00:03',
+      elapsedMs: 3000,
+    }));
+
+    runtime.resume();
+    vi.advanceTimersByTime(2_000);
+
+    expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
+      status: 'running',
+      displayTime: '00:05',
+    }));
+  });
+
+  it('does not persist a manual stop shorter than one minute', async () => {
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot: vi.fn(),
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'habit', habitId: 'habit-1', label: '冥想' },
+      soundsEnabled: true,
+    });
+
+    vi.advanceTimersByTime(20_000);
+    await runtime.stop({ save: true });
+
+    expect(addFocusSession).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
+      status: 'idle',
+      displayTime: '00:00',
+    }));
+  });
+});

@@ -1,16 +1,16 @@
 import type React from 'react';
 import type { Dayjs } from 'dayjs';
 import type { FocusLog, Habit, HabitRecord, Task } from '../../types';
+import type {
+  FocusSessionMode,
+  FocusSessionSelection,
+} from '../../shared/focusSessionTypes';
 
-export type FocusTimerMode = 'pomodoro' | 'custom' | 'stopwatch';
+export type FocusTimerMode = FocusSessionMode;
 
 export type FocusSettingsPanelKey = 'audio' | 'background' | 'display';
 
-export type FocusSelection =
-  | { type: 'task'; taskId: string; label: string }
-  | { type: 'habit'; habitId: string; label: string }
-  | { type: 'custom'; label: string }
-  | null;
+export type FocusSelection = FocusSessionSelection;
 
 export interface FocusTimerControllerState {
   mode: FocusTimerMode;
