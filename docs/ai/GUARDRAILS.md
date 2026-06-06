@@ -282,10 +282,10 @@
 
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗宽高设置后，桌面窗口边缘仍可被鼠标拖拽缩放；显示设置中的宽高滑块反向拖动会被旧 IPC 响应覆盖，表现为只增不减；不同宽高下内容没有明显重排或缩放，真实时钟长文本还会被裁切。
-- 错误方向：只给悬浮窗增加可配置 `width/height` 和少量 CSS 断点，却没有禁用 Windows frameless window 的 `thickFrame` 边缘 resize affordance；没有把 Slider 拆成本地 draft 与完成提交；没有处理并发保存的响应顺序；响应式只看 class，不验证元素实际边界和安全字号。
-- 正确做法：Electron 悬浮窗使用 `resizable: false` + `thickFrame: false` + `roundedCorners: true`，创建和程序化改尺寸后都 `setResizable(false)` 并把 min/max 锁到当前实际尺寸；程序化改尺寸前临时开放到支持范围；设置面板 Slider 拖动只更新本地 draft，`onChangeComplete` 才提交，hook 只接受最后一次 IPC 响应；renderer 用实际宽高生成 `bar / stack / standard` metrics、圆环尺寸、按钮尺寸、间距和安全字号。
+- 错误方向：只给悬浮窗增加可配置 `width/height` 和少量 CSS 断点，却没有把尺寸交互合同、设置面板 draft、IPC 响应顺序和真实尺寸驱动的 renderer metrics 一起收束。注意：其中“桌面边缘不可缩放”是 2026-06-06 早前旧合同，已被同日后续用户确认的“允许边缘缩放”新合同覆盖。
+- 正确做法：当前合同为 Electron 悬浮窗允许桌面边缘 resize，但必须保留透明、圆角、无任务栏、置顶和全局 min/max 尺寸限制；边缘 resize 后必须把实际宽高写回 `focusFloatingWindow.display` 并广播给主窗口与悬浮窗。设置面板 Slider 拖动只更新本地 draft，`onChangeComplete` 才提交，hook 只接受最后一次 IPC 响应；renderer 用实际宽高生成 `bar / stack / standard` metrics、圆环尺寸、按钮尺寸、间距、padding、任务名高度和安全字号。
 - 触发条件：调整 `focusFloatingWindow.display.width/height`、Electron 悬浮窗尺寸参数、显示设置宽高控件、`useFocusFloatingDisplaySettings` 保存链路、悬浮窗响应式排版或真实时钟显示格式时。
-- 防复犯检查项：测试必须覆盖 `thickFrame: false`、当前尺寸 min/max 锁定、设置尺寸仍可程序化调整；Slider 必须能从大值回退到小值并丢弃 stale IPC 响应；响应式不能只断言 class，需用自动化或 Playwright 检查横条按钮右置、窄高按钮下移、时间文字不裁切、任务名与按钮不重叠。
+- 防复犯检查项：测试必须覆盖 `resizable: true`、全局 min/max 尺寸限制、边缘 resize 后写回本地 display 设置并广播、设置尺寸仍可程序化调整；Slider 必须能从大值回退到小值并丢弃 stale IPC 响应；响应式不能只断言 class，需用自动化或 Playwright 检查横条按钮右置、窄高三行不裁切、窗口变大后元素同步放大、时间文字不裁切、任务名与按钮不重叠。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / focusFloatingDisplaySettings / useFocusFloatingDisplaySettings / FocusTimerDisplayPanel / electron focusFloatingWindow
 
 - 日期：2026-05
@@ -808,7 +808,14 @@
 - 对话类型：关键错误 / 关键约束
 - 对话摘要：用户继续指出悬浮窗尺寸控制逻辑和响应式逻辑不正确：悬浮窗不能在桌面边缘用鼠标拖拽调整宽高；显示设置里的宽高 Slider 无论怎么拖都只会增加且回不去；宽高变化后布局没有明显变化，元素不缩放，时间文字会被裁切。
 - 落地动作：补充主进程窗口尺寸锁定、设置面板 draft Slider、过期 IPC 响应丢弃、实际尺寸驱动的响应式 metrics 和长时间文本安全字号；定向测试覆盖 Electron 窗口参数、滑块回退、stale 响应、`bar/stack/standard` 排版和主时间不裁切。
-- 后续约束：后续凡是调整悬浮窗尺寸、版式或时间文字，都必须同时验证“桌面边缘不可缩放、设置中可增可减、元素随实际宽高重排和缩放、长真实时钟不裁切”；不能只通过 CSS class 名称或 preset 名称判断响应式完成。
+- 后续约束：此条中的“桌面边缘不可缩放”是同日早前旧合同，已被后续“允许边缘缩放”新合同覆盖；其余约束继续有效：设置中可增可减、元素随实际宽高重排和缩放、长真实时钟不裁切，不能只通过 CSS class 名称或 preset 名称判断响应式完成。
+- 关联模块：FocusTimer / focus floating window / FocusFloatingWindowApp / FocusTimerDisplayPanel / useFocusFloatingDisplaySettings / electron focusFloatingWindow
+
+- 日期：2026-06-06
+- 对话类型：关键错误 / 关键修改
+- 对话摘要：用户指出在特定悬浮窗宽高下，计时圆环、任务名和两个按钮分别位于三行时，下方按钮会被裁切；窗口继续加大后元素没有随着整体放大；并确认悬浮窗应允许通过桌面边缘拖拽改变窗口大小。
+- 落地动作：覆盖上一轮“不可边缘缩放”旧合同，改为 `BrowserWindow` 可边缘 resize 且受全局 min/max 限制；边缘 resize 后写回 `focusFloatingWindow.display.width/height` 并广播给主窗口与悬浮窗；renderer 用预算化 metrics 输出 padding、圆环、任务名、按钮、间距和安全字号，stack 三行布局不得超过窗口高度。
+- 后续约束：后续凡是调整专注悬浮窗尺寸、版式或时间文字，都必须验证“边缘可缩放但受限且持久化、设置面板与边缘 resize 尺寸同步、三行 stack 不裁切、大尺寸元素明显放大、横条按钮右置、长真实时钟不裁切、无白底和圆角正常”。
 - 关联模块：FocusTimer / focus floating window / FocusFloatingWindowApp / FocusTimerDisplayPanel / useFocusFloatingDisplaySettings / electron focusFloatingWindow
 
 - 日期：2026-05

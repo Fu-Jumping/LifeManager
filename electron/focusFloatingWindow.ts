@@ -39,9 +39,6 @@ interface StoreLike {
 
 interface BrowserWindowLike extends ElectronBrowserWindow {
   setSkipTaskbar?: (skip: boolean) => void;
-  setResizable?: (resizable: boolean) => void;
-  setMinimumSize?: (width: number, height: number) => void;
-  setMaximumSize?: (width: number, height: number) => void;
 }
 
 type BrowserWindowCtor = new (options: BrowserWindowConstructorOptions) => BrowserWindowLike;
@@ -52,6 +49,7 @@ export interface FocusFloatingWindowManagerDeps {
   store: StoreLike;
   loadWindowUrl: (window: ElectronBrowserWindow, params: Record<string, string>) => Promise<void>;
   revealMainWindow: () => void;
+  onDisplaySettingsChanged?: (settings: FocusFloatingDisplaySettings) => void;
   iconPath: string;
   preloadPath: string;
 }
@@ -93,26 +91,6 @@ const containsPoint = (
   x <= display.bounds.x + display.bounds.width &&
   y <= display.bounds.y + display.bounds.height
 );
-
-const lockWindowToCurrentSize = (
-  targetWindow: BrowserWindowLike,
-  size: Pick<Bounds, 'width' | 'height'>,
-) => {
-  targetWindow.setResizable?.(false);
-  targetWindow.setMinimumSize?.(size.width, size.height);
-  targetWindow.setMaximumSize?.(size.width, size.height);
-};
-
-const unlockWindowForProgrammaticResize = (targetWindow: BrowserWindowLike) => {
-  targetWindow.setMinimumSize?.(
-    FOCUS_FLOATING_SIZE_LIMITS.minWidth,
-    FOCUS_FLOATING_SIZE_LIMITS.minHeight,
-  );
-  targetWindow.setMaximumSize?.(
-    FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
-    FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
-  );
-};
 
 export const constrainBoundsToDisplay = (
   bounds: Bounds | null,
@@ -159,6 +137,7 @@ export const createFocusFloatingWindowManager = ({
   store,
   loadWindowUrl,
   revealMainWindow,
+  onDisplaySettingsChanged,
   iconPath,
   preloadPath,
 }: FocusFloatingWindowManagerDeps): FocusFloatingWindowManager => {
@@ -180,6 +159,20 @@ export const createFocusFloatingWindowManager = ({
     getCurrentSize(),
   );
 
+  const broadcastDisplaySettings = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    floatingWindow.webContents.send('focus-floating:display-settings', displaySettings);
+  };
+
+  const notifyDisplaySettingsChanged = () => {
+    if (onDisplaySettingsChanged) {
+      onDisplaySettingsChanged({ ...displaySettings });
+      return;
+    }
+
+    broadcastDisplaySettings();
+  };
+
   const persistBounds = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const bounds = floatingWindow.getBounds();
@@ -189,6 +182,38 @@ export const createFocusFloatingWindowManager = ({
       width: bounds.width,
       height: bounds.height,
     });
+  };
+
+  const persistDisplaySizeFromBounds = (bounds: Bounds) => {
+    const nextDisplaySettings = mergeFocusFloatingDisplaySettings(displaySettings, {
+      width: bounds.width,
+      height: bounds.height,
+    });
+
+    if (
+      nextDisplaySettings.layoutPreset === displaySettings.layoutPreset &&
+      nextDisplaySettings.showTargetName === displaySettings.showTargetName &&
+      nextDisplaySettings.width === displaySettings.width &&
+      nextDisplaySettings.height === displaySettings.height
+    ) {
+      return;
+    }
+
+    displaySettings = nextDisplaySettings;
+    store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
+    notifyDisplaySettingsChanged();
+  };
+
+  const persistResizedWindowState = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    const bounds = floatingWindow.getBounds();
+    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    });
+    persistDisplaySizeFromBounds(bounds);
   };
 
   const createWindow = async () => {
@@ -206,8 +231,7 @@ export const createFocusFloatingWindowManager = ({
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
-      resizable: false,
-      thickFrame: false,
+      resizable: true,
       roundedCorners: true,
       maximizable: false,
       minimizable: false,
@@ -229,9 +253,8 @@ export const createFocusFloatingWindowManager = ({
 
     floatingWindow.setAlwaysOnTop(true, 'floating');
     floatingWindow.setSkipTaskbar?.(true);
-    lockWindowToCurrentSize(floatingWindow, size);
     floatingWindow.on('moved', persistBounds);
-    floatingWindow.on('resized', persistBounds);
+    floatingWindow.on('resized', persistResizedWindowState);
     floatingWindow.on('closed', () => {
       floatingWindow = null;
       hiddenForMainFullscreen = false;
@@ -241,15 +264,9 @@ export const createFocusFloatingWindowManager = ({
     return floatingWindow;
   };
 
-  const broadcastDisplaySettings = () => {
-    if (!floatingWindow || floatingWindow.isDestroyed()) return;
-    floatingWindow.webContents.send('focus-floating:display-settings', displaySettings);
-  };
-
   const applyWindowSizeAndBounds = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const size = getCurrentSize();
-    unlockWindowForProgrammaticResize(floatingWindow);
     floatingWindow.setSize(size.width, size.height);
     const nextBounds = constrainBoundsToDisplay(
       floatingWindow.getBounds(),
@@ -258,7 +275,6 @@ export const createFocusFloatingWindowManager = ({
       size,
     );
     floatingWindow.setPosition(nextBounds.x, nextBounds.y);
-    lockWindowToCurrentSize(floatingWindow, size);
     store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
   };
 
@@ -311,7 +327,7 @@ export const createFocusFloatingWindowManager = ({
       displaySettings = mergeFocusFloatingDisplaySettings(displaySettings, patch);
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
       applyWindowSizeAndBounds();
-      broadcastDisplaySettings();
+      notifyDisplaySettingsChanged();
       return { ...displaySettings };
     },
     setMainFullscreen: (active) => {

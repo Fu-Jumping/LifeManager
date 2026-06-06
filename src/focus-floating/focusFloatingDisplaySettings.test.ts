@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
   FOCUS_FLOATING_SIZE_LIMITS,
+  type FocusFloatingResponsiveMetrics,
   buildFocusFloatingResponsiveMetrics,
   getFocusFloatingLayoutSize,
   getFocusFloatingResponsiveLayout,
@@ -9,6 +10,27 @@ import {
   mergeFocusFloatingDisplaySettings,
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
+
+type BudgetAwareMetrics = FocusFloatingResponsiveMetrics & {
+  paddingBlock: number;
+  targetHeight: number;
+};
+
+const buildDefaultMetrics = (
+  width: number,
+  height: number,
+  primaryText = '00:00',
+) => buildFocusFloatingResponsiveMetrics({
+  layoutPreset: 'standard',
+  showTargetName: true,
+  width,
+  height,
+}, {
+  primaryText,
+  timeSize: 'normal',
+  hasSecondaryText: false,
+  showTargetName: true,
+});
 
 describe('focus floating display settings', () => {
   it('normalizes the standard preset with an explicit 260 by 128 window size', () => {
@@ -164,6 +186,31 @@ describe('focus floating display settings', () => {
     }));
   });
 
+  it('keeps the stacked three-row layout inside the available vertical budget', () => {
+    const metrics = buildDefaultMetrics(220, 136) as BudgetAwareMetrics;
+
+    expect(metrics.responsiveLayout).toBe('stack');
+    const verticalBudget = (
+      metrics.paddingBlock * 2 +
+      metrics.ringSize +
+      metrics.targetHeight +
+      metrics.actionSize +
+      metrics.gap * 2
+    );
+
+    expect(verticalBudget).toBeLessThanOrEqual(136);
+  });
+
+  it('scales ring, time, controls, and spacing up for larger floating-window dimensions', () => {
+    const small = buildDefaultMetrics(220, 136);
+    const large = buildDefaultMetrics(420, 220);
+
+    expect(large.ringSize).toBeGreaterThan(small.ringSize);
+    expect(large.primaryFontSize).toBeGreaterThan(small.primaryFontSize);
+    expect(large.actionSize).toBeGreaterThan(small.actionSize);
+    expect(large.gap).toBeGreaterThan(small.gap);
+  });
+
   it('shrinks the primary time font to fit long real-clock text inside the ring', () => {
     const metrics = buildFocusFloatingResponsiveMetrics({
       layoutPreset: 'compact',
@@ -179,6 +226,23 @@ describe('focus floating display settings', () => {
 
     expect(metrics.primaryMaxWidth).toBeGreaterThan(0);
     expect(metrics.primaryFontSize).toBeLessThan(20);
+    expect(metrics.primaryFontSize * '12:59:59 PM'.length * 0.58)
+      .toBeLessThanOrEqual(metrics.primaryMaxWidth + 1);
+  });
+
+  it('keeps long real-clock text within the primary time width at larger sizes', () => {
+    const metrics = buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 420,
+      height: 220,
+    }, {
+      primaryText: '12:59:59 PM',
+      timeSize: 'large',
+      hasSecondaryText: true,
+      showTargetName: true,
+    });
+
     expect(metrics.primaryFontSize * '12:59:59 PM'.length * 0.58)
       .toBeLessThanOrEqual(metrics.primaryMaxWidth + 1);
   });

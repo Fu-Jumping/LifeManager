@@ -462,6 +462,15 @@ describe('main window bootstrap', () => {
       width: 320,
       height: 72,
     });
+    expect(browserWindowInstances[0]?.webContents.send).toHaveBeenCalledWith(
+      'focus-floating:display-settings',
+      {
+        layoutPreset: 'bar',
+        showTargetName: false,
+        width: 320,
+        height: 72,
+      },
+    );
     expect(getDisplaySettingsHandler?.()).toEqual({
       layoutPreset: 'bar',
       showTargetName: false,

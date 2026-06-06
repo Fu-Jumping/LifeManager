@@ -314,6 +314,7 @@ const setupFocusFloatingWindowManager = () => {
     store,
     loadWindowUrl: loadRendererWindowUrl,
     revealMainWindow: revealFocusTimerInMainWindow,
+    onDisplaySettingsChanged: broadcastFocusFloatingDisplaySettings,
     iconPath: getAppIconPath(),
     preloadPath: path.join(__dirname, 'preload.mjs'),
   });
@@ -345,7 +346,6 @@ function registerFocusIpc () {
     focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
   ipcMain.handle('focus-floating:update-display-settings', (_event, patch: Partial<FocusFloatingDisplaySettings>) => {
     const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
-    broadcastFocusFloatingDisplaySettings(settings);
     return settings;
   });
 }

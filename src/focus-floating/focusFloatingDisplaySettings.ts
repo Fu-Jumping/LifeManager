@@ -37,6 +37,26 @@ const isFiniteNumber = (value: unknown): value is number =>
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(value, max));
 
+const roundedLerp = (min: number, max: number, amount: number): number =>
+  Math.round(min + (max - min) * amount);
+
+const getSizeScale = (width: number, height: number): number => {
+  const widthScale = clamp(
+    (width - FOCUS_FLOATING_SIZE_LIMITS.minWidth) /
+      (FOCUS_FLOATING_SIZE_LIMITS.maxWidth - FOCUS_FLOATING_SIZE_LIMITS.minWidth),
+    0,
+    1,
+  );
+  const heightScale = clamp(
+    (height - FOCUS_FLOATING_SIZE_LIMITS.minHeight) /
+      (FOCUS_FLOATING_SIZE_LIMITS.maxHeight - FOCUS_FLOATING_SIZE_LIMITS.minHeight),
+    0,
+    1,
+  );
+
+  return clamp((widthScale + heightScale) / 2, 0, 1);
+};
+
 export type FocusFloatingDensity = 'compact' | 'normal' | 'comfortable';
 
 export interface FocusFloatingResponsiveMetrics {
@@ -48,6 +68,10 @@ export interface FocusFloatingResponsiveMetrics {
   statusFontSize: number;
   actionSize: number;
   gap: number;
+  paddingInline: number;
+  paddingBlock: number;
+  targetHeight: number;
+  targetFontSize: number;
   primaryMaxWidth: number;
 }
 
@@ -148,7 +172,7 @@ export const getFocusFloatingResponsiveLayout = (
     return 'bar';
   }
 
-  if (width <= 250 && height >= 136) {
+  if (width <= 250 && height >= 128) {
     return 'stack';
   }
 
@@ -173,6 +197,7 @@ const getDensity = (
 const getBasePrimaryFontSize = (
   layout: FocusFloatingResponsiveLayout,
   timeSize: FocusTimeSize,
+  scale: number,
 ): number => {
   const base = {
     compact: 18,
@@ -185,14 +210,59 @@ const getBasePrimaryFontSize = (
       compact: 18,
       normal: 20,
       large: 22,
-    }[timeSize];
+    }[timeSize] + roundedLerp(0, 2, scale);
   }
 
   if (layout === 'stack') {
-    return base - 1;
+    return base - 1 + roundedLerp(0, 4, scale);
   }
 
-  return base;
+  return base + roundedLerp(0, 5, scale);
+};
+
+const buildLayoutBoxMetrics = (
+  layout: FocusFloatingResponsiveLayout,
+  width: number,
+  height: number,
+  showTargetName: boolean,
+) => {
+  const scale = getSizeScale(width, height);
+
+  if (layout === 'bar') {
+    const barScale = height <= 80 ? 0 : scale;
+    return {
+      scale: barScale,
+      paddingInline: roundedLerp(8, 12, barScale),
+      paddingBlock: roundedLerp(7, 9, barScale),
+      targetHeight: showTargetName ? roundedLerp(18, 22, barScale) : 0,
+      targetFontSize: roundedLerp(12, 13, barScale),
+      actionSize: roundedLerp(26, 30, barScale),
+      gap: roundedLerp(6, 8, barScale),
+    };
+  }
+
+  if (layout === 'stack') {
+    const stackScale = clamp((height - 136) / 84, 0, 1);
+    return {
+      scale,
+      paddingInline: roundedLerp(12, 16, stackScale),
+      paddingBlock: roundedLerp(6, 11, stackScale),
+      targetHeight: showTargetName ? roundedLerp(16, 20, stackScale) : 0,
+      targetFontSize: roundedLerp(11, 13, stackScale),
+      actionSize: roundedLerp(24, 30, stackScale),
+      gap: roundedLerp(4, 8, stackScale),
+    };
+  }
+
+  return {
+    scale,
+    paddingInline: roundedLerp(10, 14, scale),
+    paddingBlock: roundedLerp(9, 13, scale),
+    targetHeight: showTargetName ? roundedLerp(20, 24, scale) : 0,
+    targetFontSize: roundedLerp(12, 14, scale),
+    actionSize: roundedLerp(28, 34, scale),
+    gap: roundedLerp(8, 11, scale),
+  };
 };
 
 const getRingSize = (
@@ -200,20 +270,40 @@ const getRingSize = (
   width: number,
   height: number,
   hasSecondaryText: boolean,
+  box: ReturnType<typeof buildLayoutBoxMetrics>,
 ): number => {
   if (layout === 'bar') {
     if (height <= 80) {
       return 56;
     }
 
-    return Math.round(clamp(height - (hasSecondaryText ? 34 : 28), 58, 74));
+    return Math.round(clamp(height - (hasSecondaryText ? 34 : 28), 58, 86));
   }
 
   if (layout === 'stack') {
-    return Math.round(clamp(Math.min(width - 48, height - 76), 70, 92));
+    const textBudget = box.targetHeight > 0
+      ? box.targetHeight + box.gap * 2
+      : box.gap;
+    const availableRingHeight = (
+      height -
+      box.paddingBlock * 2 -
+      box.actionSize -
+      textBudget
+    );
+    const availableRingWidth = width - box.paddingInline * 2;
+
+    return Math.round(clamp(
+      Math.min(availableRingWidth, availableRingHeight),
+      54,
+      116,
+    ));
   }
 
-  return Math.round(clamp(Math.min(86, height - 42), 66, 86));
+  return Math.round(clamp(
+    Math.min(width - box.paddingInline * 2 - 128, height - box.paddingBlock * 2),
+    66,
+    108,
+  ));
 };
 
 export const buildFocusFloatingResponsiveMetrics = (
@@ -223,22 +313,33 @@ export const buildFocusFloatingResponsiveMetrics = (
   const { width, height } = getFocusFloatingWindowSize(settings);
   const responsiveLayout = getFocusFloatingResponsiveLayout(settings);
   const density = getDensity(responsiveLayout, height);
+  const box = buildLayoutBoxMetrics(
+    responsiveLayout,
+    width,
+    height,
+    options.showTargetName,
+  );
   const ringSize = getRingSize(
     responsiveLayout,
     width,
     height,
     options.hasSecondaryText,
+    box,
   );
-  const basePrimaryFontSize = getBasePrimaryFontSize(responsiveLayout, options.timeSize);
+  const basePrimaryFontSize = getBasePrimaryFontSize(
+    responsiveLayout,
+    options.timeSize,
+    box.scale,
+  );
   const estimatedCharacterCount = Math.max(1, options.primaryText.trim().length);
   const maxReadableTimeWidth = responsiveLayout === 'bar'
-    ? 78
+    ? roundedLerp(78, 90, box.scale)
     : responsiveLayout === 'stack'
-      ? Math.min(width - 28, Math.max(88, ringSize + 2))
-      : Math.min(width - ringSize - 34, Math.max(74, ringSize - 8));
+      ? Math.min(width - box.paddingInline * 2, Math.max(78, ringSize + 4))
+      : Math.min(width - ringSize - box.paddingInline * 2 - 22, Math.max(86, ringSize + 8));
   const primaryMaxWidth = Math.max(
     40,
-    Math.round(Math.min(width - 16, Math.max(ringSize - 12, maxReadableTimeWidth))),
+    Math.round(Math.min(width - box.paddingInline * 2, Math.max(ringSize - 12, maxReadableTimeWidth))),
   );
   const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
   const primaryFontSize = Math.round(clamp(
@@ -252,10 +353,22 @@ export const buildFocusFloatingResponsiveMetrics = (
     density,
     ringSize,
     primaryFontSize,
-    secondaryFontSize: responsiveLayout === 'bar' ? 10 : density === 'comfortable' ? 11 : 10,
-    statusFontSize: responsiveLayout === 'bar' ? 10 : density === 'comfortable' ? 11 : 10,
-    actionSize: responsiveLayout === 'standard' ? 28 : 26,
-    gap: responsiveLayout === 'bar' ? 6 : 8,
+    secondaryFontSize: responsiveLayout === 'bar'
+      ? roundedLerp(10, 11, box.scale)
+      : density === 'comfortable'
+        ? 12
+        : 10,
+    statusFontSize: responsiveLayout === 'bar'
+      ? roundedLerp(10, 11, box.scale)
+      : density === 'comfortable'
+        ? 12
+        : 10,
+    actionSize: box.actionSize,
+    gap: box.gap,
+    paddingInline: box.paddingInline,
+    paddingBlock: box.paddingBlock,
+    targetHeight: box.targetHeight,
+    targetFontSize: box.targetFontSize,
     primaryMaxWidth,
   };
 };

@@ -34,7 +34,7 @@ class BrowserWindowMock {
   setResizable = vi.fn();
   setMinimumSize = vi.fn();
   setMaximumSize = vi.fn();
-  isResizable = vi.fn(() => false);
+  isResizable = vi.fn(() => true);
   setPosition = vi.fn((x: number, y: number) => {
     this.bounds = { ...this.bounds, x, y };
   });
@@ -119,18 +119,18 @@ describe('focus floating window manager', () => {
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
-      resizable: false,
-      thickFrame: false,
+      resizable: true,
       roundedCorners: true,
       skipTaskbar: true,
       show: false,
     }));
+    expect(win?.options).not.toHaveProperty('thickFrame');
     expect(win?.options).not.toHaveProperty('parent');
     expect(win?.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
     expect(win?.setSkipTaskbar).toHaveBeenCalledWith(true);
-    expect(win?.setResizable).toHaveBeenCalledWith(false);
-    expect(win?.setMinimumSize).toHaveBeenCalledWith(260, 128);
-    expect(win?.setMaximumSize).toHaveBeenCalledWith(260, 128);
+    expect(win?.setResizable).not.toHaveBeenCalledWith(false);
+    expect(win?.setMinimumSize).not.toHaveBeenCalledWith(260, 128);
+    expect(win?.setMaximumSize).not.toHaveBeenCalledWith(260, 128);
     expect(loadWindowUrlMock).toHaveBeenCalledWith(win, { focusFloating: '1' });
     expect(win?.show).toHaveBeenCalled();
   });
@@ -225,18 +225,66 @@ describe('focus floating window manager', () => {
       height: 160,
     });
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
-    expect(win.setMinimumSize).toHaveBeenCalledWith(220, 72);
-    expect(win.setMaximumSize).toHaveBeenCalledWith(420, 220);
     expect(win.setSize).toHaveBeenCalledWith(220, 160);
-    expect(win.setMinimumSize).toHaveBeenCalledWith(220, 160);
-    expect(win.setMaximumSize).toHaveBeenCalledWith(220, 160);
-    expect(win.setResizable).toHaveBeenCalledWith(false);
+    expect(win.setMinimumSize).not.toHaveBeenCalledWith(220, 160);
+    expect(win.setMaximumSize).not.toHaveBeenCalledWith(220, 160);
+    expect(win.setResizable).not.toHaveBeenCalledWith(false);
     expect(win.setPosition).toHaveBeenCalledWith(1660, 880);
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
       x: 1660,
       y: 880,
       width: 220,
       height: 160,
+    });
+  });
+
+  it('persists edge-resized dimensions to device-local display settings and broadcasts them', async () => {
+    const manager = createManager();
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+    win.webContents.send.mockClear();
+
+    win.bounds = { x: 120, y: 140, width: 360, height: 180 };
+    win.emit('resized');
+
+    const settings = {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 360,
+      height: 180,
+    };
+    expect(manager.getDisplaySettings()).toEqual(settings);
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 120,
+      y: 140,
+      width: 360,
+      height: 180,
+    });
+    expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
+  });
+
+  it('clamps out-of-range edge-resized dimensions before persisting display settings', async () => {
+    const manager = createManager();
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+
+    win.bounds = { x: 120, y: 140, width: 999, height: 20 };
+    win.emit('resized');
+
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 420,
+      height: 72,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 420,
+      height: 72,
     });
   });
 

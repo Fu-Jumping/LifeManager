@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import FocusFloatingWindowApp from './FocusFloatingWindowApp';
@@ -530,7 +530,9 @@ describe('FocusFloatingWindowApp', () => {
     }));
 
     const root = await screen.findByTestId('focus-floating-window');
-    expect(root).toHaveAttribute('data-status', 'completed');
+    await waitFor(() => {
+      expect(root).toHaveAttribute('data-status', 'completed');
+    });
     expect(screen.getByText('已完成')).toBeInTheDocument();
     expect(screen.getByText('完成设计收口')).toBeInTheDocument();
     expect(screen.getByTitle('暂无可控制的专注会话')).toBeDisabled();
@@ -582,11 +584,16 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('--focus-floating-ring-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-time-primary-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-action-size');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-padding-block');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-padding-inline');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-target-height');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-target-size');
     expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
     expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
     expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
     expect(focusFloatingWindowCss).not.toContain('width: var(--floating-width)');
     expect(focusFloatingWindowCss).not.toContain('height: var(--floating-height)');
+    expect(focusFloatingWindowCss).not.toContain('grid-template-rows: auto minmax(0, 1fr)');
     expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__time strong\s*\{[^}]*overflow:\s*hidden;/s);
   });
 });

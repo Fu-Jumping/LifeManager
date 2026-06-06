@@ -128,17 +128,25 @@ const FocusFloatingWindowApp: React.FC = () => {
     '--focus-floating-status-size': `${responsiveMetrics.statusFontSize}px`,
     '--focus-floating-action-size': `${responsiveMetrics.actionSize}px`,
     '--focus-floating-gap': `${responsiveMetrics.gap}px`,
+    '--focus-floating-padding-inline': `${responsiveMetrics.paddingInline}px`,
+    '--focus-floating-padding-block': `${responsiveMetrics.paddingBlock}px`,
+    '--focus-floating-target-height': `${responsiveMetrics.targetHeight}px`,
+    '--focus-floating-target-size': `${responsiveMetrics.targetFontSize}px`,
     '--focus-floating-primary-max-width': `${responsiveMetrics.primaryMaxWidth}px`,
   }) as React.CSSProperties, [
     floatingDisplaySettings.height,
     floatingDisplaySettings.width,
     responsiveMetrics.actionSize,
     responsiveMetrics.gap,
+    responsiveMetrics.paddingBlock,
+    responsiveMetrics.paddingInline,
     responsiveMetrics.primaryFontSize,
     responsiveMetrics.primaryMaxWidth,
     responsiveMetrics.ringSize,
     responsiveMetrics.secondaryFontSize,
     responsiveMetrics.statusFontSize,
+    responsiveMetrics.targetFontSize,
+    responsiveMetrics.targetHeight,
   ]);
 
   const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
