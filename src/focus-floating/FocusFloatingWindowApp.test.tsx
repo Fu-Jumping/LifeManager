@@ -267,4 +267,17 @@ describe('FocusFloatingWindowApp', () => {
 
     expect(target).toHaveClass('is-marquee');
   });
+
+  it('uses rounded transparent-window chrome without the old hard white border', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusFloatingWindowCss = readFileSync(
+      'src/focus-floating/FocusFloatingWindowApp.css',
+      'utf8',
+    ) as string;
+
+    expect(focusFloatingWindowCss).toContain('border-radius: 10px');
+    expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
+    expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
+  });
 });
