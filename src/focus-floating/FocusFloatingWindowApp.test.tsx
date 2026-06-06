@@ -2,10 +2,24 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import FocusFloatingWindowApp from './FocusFloatingWindowApp';
+import type { FocusFloatingDisplaySettings } from '../types';
+import { mergeSettings } from '../shared/settings';
+import {
+  DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  normalizeFocusFloatingDisplaySettings,
+} from './focusFloatingDisplaySettings';
 import {
   createFocusSessionElectronApiMock,
   createFocusSessionSnapshot,
 } from '../test/focusSession.test-utils';
+
+const { readSettingsSnapshotMock } = vi.hoisted(() => ({
+  readSettingsSnapshotMock: vi.fn(),
+}));
+
+vi.mock('../services/settingsSnapshot', () => ({
+  readSettingsSnapshot: readSettingsSnapshotMock,
+}));
 
 let resizeObserverCallback: ResizeObserverCallback | null = null;
 let audioPlayMock: ReturnType<typeof vi.fn>;
@@ -30,13 +44,43 @@ class MockAudio {
 
 const mountFloatingApp = (
   initialSnapshot = createFocusSessionSnapshot(),
+  options: {
+    floatingDisplaySettings?: FocusFloatingDisplaySettings;
+  } = {},
 ) => {
   const focusSession = createFocusSessionElectronApiMock(initialSnapshot);
+  let floatingDisplaySettings = normalizeFocusFloatingDisplaySettings(
+    options.floatingDisplaySettings ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  );
+  const floatingDisplayListeners = new Set<(settings: FocusFloatingDisplaySettings) => void>();
+  const dbUpdatedListeners = new Set<(payload: { key: string; value: unknown }) => void>();
+  Object.assign(focusSession.api, {
+    dbSubscribeUpdated: vi.fn((callback: (payload: { key: string; value: unknown }) => void) => {
+      dbUpdatedListeners.add(callback);
+      return () => dbUpdatedListeners.delete(callback);
+    }),
+    focusFloatingGetDisplaySettings: vi.fn(async () => floatingDisplaySettings),
+    focusFloatingUpdateDisplaySettings: vi.fn(async (patch: Partial<FocusFloatingDisplaySettings>) => {
+      floatingDisplaySettings = normalizeFocusFloatingDisplaySettings({
+        ...floatingDisplaySettings,
+        ...patch,
+      });
+      floatingDisplayListeners.forEach((listener) => listener(floatingDisplaySettings));
+      return floatingDisplaySettings;
+    }),
+    focusFloatingSubscribeDisplaySettings: vi.fn((callback: (settings: FocusFloatingDisplaySettings) => void) => {
+      floatingDisplayListeners.add(callback);
+      return () => floatingDisplayListeners.delete(callback);
+    }),
+  });
   (window as any).electronAPI = focusSession.api;
   const rendered = render(<FocusFloatingWindowApp />);
   return {
     ...rendered,
     focusSession,
+    emitDbUpdated: (payload: { key: string; value: unknown }) => {
+      dbUpdatedListeners.forEach((listener) => listener(payload));
+    },
   };
 };
 
@@ -53,10 +97,12 @@ describe('FocusFloatingWindowApp', () => {
     audioPlayMock = vi.fn(async () => undefined);
     vi.stubGlobal('Audio', MockAudio);
     resizeObserverCallback = null;
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({}));
   });
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     delete (window as any).electronAPI;
@@ -104,6 +150,125 @@ describe('FocusFloatingWindowApp', () => {
 
     expect(screen.getByText('09:00')).toBeInTheDocument();
     expect(screen.getByText('暂停中')).toBeInTheDocument();
+  });
+
+  it('uses shared clock display settings instead of the raw session display time', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-06T14:05:09'));
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({
+      focus: {
+        display: {
+          clockMode: 'clock',
+          clockHourCycle: '24h',
+          showClockSeconds: false,
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          timeSize: 'large',
+        },
+      },
+    }));
+
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '05:09',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    expect(screen.getByText('14:05')).toBeInTheDocument();
+    expect(screen.queryByText('05:09')).not.toBeInTheDocument();
+    const timeNode = document.querySelector('.focus-floating-window__time strong') as HTMLElement;
+    expect(timeNode).toHaveAttribute('data-time-size', 'large');
+    expect(timeNode.style.fontFamily).toContain('Georgia');
+  });
+
+  it('renders timer as primary and real clock as secondary in both mode', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-06T14:05:09'));
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({
+      focus: {
+        display: {
+          clockMode: 'both',
+          clockHourCycle: '24h',
+          showClockSeconds: true,
+        },
+      },
+    }));
+
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '05:09',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    expect(screen.getByText('05:09')).toBeInTheDocument();
+    expect(document.querySelector('.focus-floating-window__secondary-time')).toHaveTextContent('14:05:09');
+  });
+
+  it('updates shared display settings from main-process db update broadcasts', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-06T14:05:09'));
+    const { emitDbUpdated } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '写计划' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '05:09',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    expect(screen.getByText('05:09')).toBeInTheDocument();
+
+    await act(async () => {
+      emitDbUpdated({
+        key: 'settings',
+        value: mergeSettings({
+          focus: {
+            display: {
+              clockMode: 'clock',
+              clockHourCycle: '24h',
+              showClockSeconds: false,
+            },
+          },
+        }),
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('14:05')).toBeInTheDocument();
+    expect(screen.queryByText('05:09')).not.toBeInTheDocument();
+  });
+
+  it('applies device-local layout preset and can hide the target name', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '隐私任务名称' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '05:09',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }), {
+      floatingDisplaySettings: {
+        layoutPreset: 'compact',
+        showTargetName: false,
+      },
+    });
+    await flushEffects();
+
+    expect(await screen.findByTestId('focus-floating-window')).toHaveAttribute('data-layout-preset', 'compact');
+    expect(screen.queryByTestId('focus-floating-target-text')).not.toBeInTheDocument();
+    expect(screen.queryByText('隐私任务名称')).not.toBeInTheDocument();
   });
 
   it('subscribes to completed focus notifications as the floating-window fallback surface', async () => {

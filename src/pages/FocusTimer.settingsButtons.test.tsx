@@ -42,7 +42,26 @@ vi.mock('../components/media/LocalMediaThumbnail', () => ({
 }));
 
 vi.mock('./focus-timer/FocusTimerDisplayPanel', () => ({
-  default: () => <div>focus-display-panel</div>,
+  default: (props: {
+    floatingLayoutPreset: string;
+    floatingShowTargetName: boolean;
+    onFloatingLayoutPresetChange: (value: 'bar') => void;
+    onFloatingShowTargetNameChange: (value: boolean) => void;
+  }) => (
+    <div>
+      <div>focus-display-panel</div>
+      <div data-testid="mock-floating-layout">{props.floatingLayoutPreset}</div>
+      <div data-testid="mock-floating-target-visible">
+        {props.floatingShowTargetName ? 'visible' : 'hidden'}
+      </div>
+      <button type="button" onClick={() => props.onFloatingLayoutPresetChange('bar')}>
+        mock-set-floating-bar
+      </button>
+      <button type="button" onClick={() => props.onFloatingShowTargetNameChange(false)}>
+        mock-hide-floating-target
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock('./focus-timer/FocusTimerAudioPanel', () => ({
@@ -108,6 +127,15 @@ describe('FocusTimer settings buttons', () => {
         (db as Record<string, unknown>)[key] = value;
         return db;
       }),
+      focusFloatingGetDisplaySettings: vi.fn(async () => ({
+        layoutPreset: 'compact',
+        showTargetName: true,
+      })),
+      focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => ({
+        layoutPreset: patch.layoutPreset ?? 'compact',
+        showTargetName: patch.showTargetName ?? true,
+      })),
+      focusFloatingSubscribeDisplaySettings: vi.fn(() => () => undefined),
     };
   });
 
@@ -178,5 +206,34 @@ describe('FocusTimer settings buttons', () => {
     } finally {
       selectDropdown.remove();
     }
+  });
+
+  it('wires display panel floating window controls to device-local floating settings IPC', async () => {
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTitle('显示设置'));
+
+    expect(await screen.findByText('focus-display-panel')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-floating-layout')).toHaveTextContent('compact');
+    });
+
+    fireEvent.click(screen.getByText('mock-set-floating-bar'));
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        layoutPreset: 'bar',
+      });
+    });
+
+    fireEvent.click(screen.getByText('mock-hide-floating-target'));
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        showTargetName: false,
+      });
+    });
   });
 });

@@ -2,6 +2,7 @@ import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
 import path from 'path';
+import type { WebContents as ElectronWebContents } from 'electron';
 import type { DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
 import {
   applyUserSettingsPathMetadata,
@@ -12,9 +13,31 @@ import { applySyncRecordsToSnapshot } from '../src/services/syncApply';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
 
-const { app, ipcMain } = electron;
+const { app, BrowserWindow, ipcMain } = electron;
+
+const DB_UPDATED_CHANNEL = 'db:updated';
 
 const cloneDBData = (data: DBData): DBData => JSON.parse(JSON.stringify(data));
+const cloneDBValue = <T>(value: T): T => (
+  value === undefined ? value : JSON.parse(JSON.stringify(value)) as T
+);
+
+const broadcastDBUpdated = <K extends keyof DBData>(
+  sender: ElectronWebContents | null,
+  key: K,
+  value: DBData[K],
+) => {
+  const payload = {
+    key,
+    value: cloneDBValue(value),
+  };
+
+  BrowserWindow.getAllWindows().forEach((window) => {
+    if (window.isDestroyed()) return;
+    if (sender && window.webContents === sender) return;
+    window.webContents.send(DB_UPDATED_CHANNEL, payload);
+  });
+};
 
 const withDeletedAt = <T extends { deletedAt?: string | null }>(value: T): T & { deletedAt: string | null } => ({
   ...value,
@@ -310,7 +333,7 @@ export const setupDB = async () => {
     return cloneDBData(db.data);
   });
 
-  ipcMain.handle('db:update', async (_, key: keyof DBData, value: any) => {
+  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
     db.data = normalizeStoredDBSnapshot({
       ...db.data,
       [key]:
@@ -319,7 +342,9 @@ export const setupDB = async () => {
           : value,
     });
     await db.write();
-    return cloneDBData(db.data);
+    const nextSnapshot = cloneDBData(db.data);
+    broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
+    return nextSnapshot;
   });
 
   ipcMain.handle('db:replace-all', async (_, snapshot: Partial<DBData>) => replaceAllDBData(db, snapshot));

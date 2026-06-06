@@ -43,6 +43,7 @@ import {
   createFocusFloatingWindowManager,
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
+import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { buildStartupThemeSnapshot } from '../src/shared/startupTheme';
 import type { StartupThemeSnapshot } from '../src/types';
 import type {
@@ -50,6 +51,7 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
+import type { FocusFloatingDisplaySettings } from '../src/types';
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
 installSafeMainProcessLogging();
@@ -262,6 +264,25 @@ const notifyFocusSessionCompleted = (snapshot: FocusSessionSnapshot) => {
   targetWindow.webContents.send('focus-session:completed', snapshot);
 };
 
+const broadcastFocusFloatingDisplaySettings = (
+  settings: FocusFloatingDisplaySettings,
+) => {
+  const targets = [
+    mainWindow,
+    focusFloatingWindowManager?.getWindow() ?? null,
+  ];
+  const sentWindowIds = new Set<number>();
+
+  targets.forEach((targetWindow) => {
+    if (!targetWindow || targetWindow.isDestroyed() || sentWindowIds.has(targetWindow.id)) {
+      return;
+    }
+
+    sentWindowIds.add(targetWindow.id);
+    targetWindow.webContents.send('focus-floating:display-settings', settings);
+  });
+};
+
 const loadRendererWindowUrl = async (
   targetWindow: ElectronBrowserWindow,
   params: Record<string, string>,
@@ -319,6 +340,13 @@ function registerFocusIpc () {
   ipcMain.handle('focus-floating:reveal-main', () => {
     focusFloatingWindowManager?.revealMainWindow();
     return true;
+  });
+  ipcMain.handle('focus-floating:get-display-settings', () =>
+    focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
+  ipcMain.handle('focus-floating:update-display-settings', (_event, patch: Partial<FocusFloatingDisplaySettings>) => {
+    const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
+    broadcastFocusFloatingDisplaySettings(settings);
+    return settings;
   });
 }
 

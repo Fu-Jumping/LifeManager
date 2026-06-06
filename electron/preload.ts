@@ -19,7 +19,7 @@ import type {
   SyncRecordEnvelope,
   SyncStatePatch,
 } from '../src/types/sync';
-import type { StartupThemeSnapshot } from '../src/types';
+import type { DBData, FocusFloatingDisplaySettings, StartupThemeSnapshot } from '../src/types';
 import type {
   FocusSessionSnapshot,
   FocusSessionStartInput,
@@ -34,6 +34,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
+  dbSubscribeUpdated: (
+    callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
+  ) => {
+    const listener = (
+      _event: unknown,
+      payload: { key: keyof DBData; value: DBData[keyof DBData] },
+    ) => callback(payload);
+    ipcRenderer.on('db:updated', listener);
+    return () => ipcRenderer.removeListener('db:updated', listener);
+  },
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
   dbApplySyncRecords: (records: SyncRecordEnvelope[]): Promise<SyncApplyResult> =>
@@ -100,6 +110,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   focusFloatingHide: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:hide'),
   focusFloatingToggle: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:toggle'),
   focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
+  focusFloatingGetDisplaySettings: (): Promise<FocusFloatingDisplaySettings> =>
+    ipcRenderer.invoke('focus-floating:get-display-settings'),
+  focusFloatingUpdateDisplaySettings: (
+    patch: Partial<FocusFloatingDisplaySettings>,
+  ): Promise<FocusFloatingDisplaySettings> =>
+    ipcRenderer.invoke('focus-floating:update-display-settings', patch),
+  focusFloatingSubscribeDisplaySettings: (
+    callback: (settings: FocusFloatingDisplaySettings) => void,
+  ) => {
+    const listener = (_event: unknown, settings: FocusFloatingDisplaySettings) => callback(settings);
+    ipcRenderer.on('focus-floating:display-settings', listener);
+    return () => ipcRenderer.removeListener('focus-floating:display-settings', listener);
+  },
   syncFocusReminderState: (payload: {
     enabled: boolean;
     intervalMinutes: number;

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createFocusFloatingWindowManager,
   FOCUS_FLOATING_WINDOW_BOUNDS_KEY,
+  FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
   FOCUS_FLOATING_WINDOW_HEIGHT,
   FOCUS_FLOATING_WINDOW_WIDTH,
 } from './focusFloatingWindow';
@@ -32,6 +33,9 @@ class BrowserWindowMock {
   getBounds = vi.fn(() => this.bounds);
   setPosition = vi.fn((x: number, y: number) => {
     this.bounds = { ...this.bounds, x, y };
+  });
+  setSize = vi.fn((width: number, height: number) => {
+    this.bounds = { ...this.bounds, width, height };
   });
   on = vi.fn((eventName: string, listener: () => void) => {
     const current = this.listeners.get(eventName) ?? [];
@@ -118,6 +122,71 @@ describe('focus floating window manager', () => {
     expect(win?.setSkipTaskbar).toHaveBeenCalledWith(true);
     expect(loadWindowUrlMock).toHaveBeenCalledWith(win, { focusFloating: '1' });
     expect(win?.show).toHaveBeenCalled();
+  });
+
+  it('reads default device-local display settings without adding them to synced settings', () => {
+    const manager = createManager();
+
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+    });
+    expect(storeSetMock).not.toHaveBeenCalledWith(
+      FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
+      expect.anything(),
+    );
+  });
+
+  it('creates the compact preset with fixed 220 by 96 bounds', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY
+        ? { layoutPreset: 'compact', showTargetName: false }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+
+    const win = browserWindowInstances[0];
+    expect(win?.options).toEqual(expect.objectContaining({
+      width: 220,
+      height: 96,
+      minWidth: 220,
+      maxWidth: 220,
+      minHeight: 96,
+      maxHeight: 96,
+    }));
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'compact',
+      showTargetName: false,
+    });
+  });
+
+  it('resizes and reclamps an existing window when the layout preset changes', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 1660, y: 912, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    const settings = manager.updateDisplaySettings({ layoutPreset: 'bar' });
+
+    expect(settings).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: true,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
+    expect(win.setSize).toHaveBeenCalledWith(320, 72);
+    expect(win.setPosition).toHaveBeenCalledWith(1600, 912);
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 1600,
+      y: 912,
+      width: 320,
+      height: 72,
+    });
   });
 
   it('restores saved bounds when they are inside the current display work area', async () => {

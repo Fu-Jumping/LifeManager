@@ -426,7 +426,42 @@ describe('main window bootstrap', () => {
       'focus-floating:hide',
       'focus-floating:toggle',
       'focus-floating:reveal-main',
+      'focus-floating:get-display-settings',
+      'focus-floating:update-display-settings',
     ]));
+  });
+
+  it('serves and updates focus floating display settings through IPC', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const getDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'focus-floating:get-display-settings',
+    )?.[1] as
+      | (() => unknown)
+      | undefined;
+    const updateDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'focus-floating:update-display-settings',
+    )?.[1] as
+      | ((_event: unknown, patch: unknown) => unknown)
+      | undefined;
+
+    expect(getDisplaySettingsHandler?.()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+    });
+    expect(updateDisplaySettingsHandler?.({}, {
+      layoutPreset: 'bar',
+      showTargetName: false,
+    })).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: false,
+    });
+    expect(getDisplaySettingsHandler?.()).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: false,
+    });
   });
 
   it('broadcasts focus session snapshots to renderer windows after session actions', async () => {

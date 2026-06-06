@@ -1,7 +1,18 @@
 import React from 'react';
+import dayjs from 'dayjs';
 import { ExternalLink, Pause, Play, X } from 'lucide-react';
 import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
+import {
+  buildFocusTimeDisplay,
+  normalizeFocusDisplaySettings,
+} from '../pages/focus-timer/focusDisplaySettings';
+import {
+  DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  normalizeFocusFloatingDisplaySettings,
+} from './focusFloatingDisplaySettings';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
+import { readSettingsSnapshot } from '../services/settingsSnapshot';
+import type { AppSettings, FocusDisplaySettings, FocusFloatingDisplaySettings } from '../types';
 import './FocusFloatingWindowApp.css';
 
 const RING_SIZE = 86;
@@ -76,6 +87,14 @@ const useOverflowMarquee = (text: string) => {
 const FocusFloatingWindowApp: React.FC = () => {
   const bridge = useFocusSessionBridge();
   const snapshot = bridge.snapshot;
+  const [displaySettings, setDisplaySettings] = React.useState<FocusDisplaySettings>(
+    () => normalizeFocusDisplaySettings(null),
+  );
+  const [floatingDisplaySettings, setFloatingDisplaySettings] =
+    React.useState<FocusFloatingDisplaySettings>(
+      () => ({ ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS }),
+    );
+  const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
   const targetLabel = getTargetLabel(snapshot.selection);
@@ -83,11 +102,84 @@ const FocusFloatingWindowApp: React.FC = () => {
   const progress = clampProgress(snapshot.progressPercent);
   const strokeOffset = RING_CIRCUMFERENCE * (1 - progress / 100);
   const primary = getPrimaryButtonMeta(snapshot.status);
+  const timeDisplay = React.useMemo(
+    () => buildFocusTimeDisplay(snapshot, displaySettings, currentTime),
+    [snapshot, displaySettings, currentTime],
+  );
+  const showTargetName = floatingDisplaySettings.showTargetName;
+
+  const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
+    setDisplaySettings(normalizeFocusDisplaySettings(settings?.focus?.display));
+  }, []);
 
   React.useEffect(() => {
     document.body.classList.add('focus-floating-window-body');
     return () => {
       document.body.classList.remove('focus-floating-window-body');
+    };
+  }, []);
+
+  React.useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const syncToSecond = () => {
+      const delay = 1000 - dayjs().millisecond();
+      timeoutId = setTimeout(() => {
+        setCurrentTime(dayjs());
+        intervalId = setInterval(() => setCurrentTime(dayjs()), 1000);
+      }, delay);
+    };
+
+    syncToSecond();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+
+    void readSettingsSnapshot()
+      .then((settings) => {
+        if (!cancelled) {
+          applySettingsSnapshot(settings);
+        }
+      })
+      .catch(() => undefined);
+
+    const unsubscribe = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+      if (payload.key === 'settings') {
+        applySettingsSnapshot(payload.value as AppSettings);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [applySettingsSnapshot]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+
+    void window.electronAPI?.focusFloatingGetDisplaySettings?.()
+      .then((settings) => {
+        if (!cancelled) {
+          setFloatingDisplaySettings(normalizeFocusFloatingDisplaySettings(settings));
+        }
+      })
+      .catch(() => undefined);
+
+    const unsubscribe = window.electronAPI?.focusFloatingSubscribeDisplaySettings?.((settings) => {
+      setFloatingDisplaySettings(normalizeFocusFloatingDisplaySettings(settings));
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
     };
   }, []);
 
@@ -134,6 +226,10 @@ const FocusFloatingWindowApp: React.FC = () => {
       className="focus-floating-window"
       data-testid="focus-floating-window"
       data-status={snapshot.status}
+      data-layout-preset={floatingDisplaySettings.layoutPreset}
+      data-target-visible={showTargetName ? 'true' : 'false'}
+      data-time-size={timeDisplay.timeSize}
+      data-clock-mode={timeDisplay.clockMode}
       aria-label="专注悬浮窗"
     >
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
@@ -180,20 +276,34 @@ const FocusFloatingWindowApp: React.FC = () => {
           />
         </svg>
         <div className="focus-floating-window__time" aria-live="polite">
-          <strong>{snapshot.displayTime}</strong>
-          <span>{snapshot.statusLabel}</span>
+          <strong
+            data-time-size={timeDisplay.timeSize}
+            style={{ fontFamily: timeDisplay.fontFamily }}
+          >
+            {timeDisplay.primaryText}
+          </strong>
+          {timeDisplay.secondaryText ? (
+            <span className="focus-floating-window__secondary-time">
+              {timeDisplay.secondaryText}
+            </span>
+          ) : null}
+          <span className="focus-floating-window__status">
+            {timeDisplay.statusText}
+          </span>
         </div>
       </section>
 
       <div className="focus-floating-window__content">
-        <div
-          ref={targetRef}
-          data-testid="focus-floating-target-text"
-          className={`focus-floating-window__target${isOverflowing ? ' is-marquee' : ''}`}
-          title={targetLabel}
-        >
-          <span>{targetLabel}</span>
-        </div>
+        {showTargetName ? (
+          <div
+            ref={targetRef}
+            data-testid="focus-floating-target-text"
+            className={`focus-floating-window__target${isOverflowing ? ' is-marquee' : ''}`}
+            title={targetLabel}
+          >
+            <span>{targetLabel}</span>
+          </div>
+        ) : null}
 
         <div className="focus-floating-window__actions" aria-label="悬浮窗控制">
           <button

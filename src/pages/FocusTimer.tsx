@@ -11,6 +11,7 @@ import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
 import { FocusTimerGardenScene } from './focus-timer/FocusTimerGardenScene';
 import { buildFocusTimeDisplay } from './focus-timer/focusDisplaySettings';
 import { useFocusDisplaySettings } from './focus-timer/useFocusDisplaySettings';
+import { useFocusFloatingDisplaySettings } from './focus-timer/useFocusFloatingDisplaySettings';
 import { useFocusRecords } from './focus-timer/useFocusRecords';
 import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
@@ -176,6 +177,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   });
   const focusDisplay = useFocusDisplaySettings(appSettings);
   const { displaySettings } = focusDisplay;
+  const focusFloatingDisplay = useFocusFloatingDisplaySettings();
   const {
     audioRef,
     backgrounds,
@@ -526,15 +528,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 showClockSeconds={displaySettings.showClockSeconds}
                 timeSize={displaySettings.timeSize}
                 fontFamily={displaySettings.fontFamily}
-                floatingLayoutPreset="standard"
-                floatingShowTargetName
+                floatingLayoutPreset={focusFloatingDisplay.displaySettings.layoutPreset}
+                floatingShowTargetName={focusFloatingDisplay.displaySettings.showTargetName}
                 onClockModeChange={focusDisplay.setClockMode}
                 onClockHourCycleChange={focusDisplay.setClockHourCycle}
                 onShowClockSecondsChange={focusDisplay.setShowClockSeconds}
                 onTimeSizeChange={focusDisplay.setTimeSize}
                 onFontFamilyChange={focusDisplay.setFontFamily}
-                onFloatingLayoutPresetChange={() => undefined}
-                onFloatingShowTargetNameChange={() => undefined}
+                onFloatingLayoutPresetChange={focusFloatingDisplay.setLayoutPreset}
+                onFloatingShowTargetNameChange={focusFloatingDisplay.setShowTargetName}
               />
             </Suspense>
           ) : null}

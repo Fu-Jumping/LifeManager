@@ -3,10 +3,17 @@ import type {
   BrowserWindowConstructorOptions,
   Display,
 } from 'electron';
+import type { FocusFloatingDisplaySettings } from '../src/types';
+import {
+  getFocusFloatingLayoutSize,
+  normalizeFocusFloatingDisplaySettings,
+} from '../src/focus-floating/focusFloatingDisplaySettings';
 
-export const FOCUS_FLOATING_WINDOW_WIDTH = 260;
-export const FOCUS_FLOATING_WINDOW_HEIGHT = 128;
+const STANDARD_FLOATING_SIZE = getFocusFloatingLayoutSize('standard');
+export const FOCUS_FLOATING_WINDOW_WIDTH = STANDARD_FLOATING_SIZE.width;
+export const FOCUS_FLOATING_WINDOW_HEIGHT = STANDARD_FLOATING_SIZE.height;
 export const FOCUS_FLOATING_WINDOW_BOUNDS_KEY = 'focusFloatingWindow.bounds';
+export const FOCUS_FLOATING_WINDOW_DISPLAY_KEY = 'focusFloatingWindow.display';
 
 const FLOATING_WINDOW_MARGIN = 24;
 
@@ -49,6 +56,8 @@ export interface FocusFloatingWindowManager {
   toggle: () => Promise<boolean>;
   revealMainWindow: () => void;
   setMainFullscreen: (active: boolean) => void;
+  getDisplaySettings: () => FocusFloatingDisplaySettings;
+  updateDisplaySettings: (patch: Partial<FocusFloatingDisplaySettings>) => FocusFloatingDisplaySettings;
   getWindow: () => ElectronBrowserWindow | null;
   isVisible: () => boolean;
   dispose: () => void;
@@ -83,12 +92,16 @@ export const constrainBoundsToDisplay = (
   bounds: Bounds | null,
   displays: Array<Pick<Display, 'bounds' | 'workArea'>>,
   primaryDisplay: Pick<Display, 'bounds' | 'workArea'>,
-): Bounds => {
-  const fallbackBounds: Bounds = {
-    x: primaryDisplay.workArea.x + primaryDisplay.workArea.width - FOCUS_FLOATING_WINDOW_WIDTH - FLOATING_WINDOW_MARGIN,
-    y: primaryDisplay.workArea.y + primaryDisplay.workArea.height - FOCUS_FLOATING_WINDOW_HEIGHT - FLOATING_WINDOW_MARGIN,
+  size: Pick<Bounds, 'width' | 'height'> = {
     width: FOCUS_FLOATING_WINDOW_WIDTH,
     height: FOCUS_FLOATING_WINDOW_HEIGHT,
+  },
+): Bounds => {
+  const fallbackBounds: Bounds = {
+    x: primaryDisplay.workArea.x + primaryDisplay.workArea.width - size.width - FLOATING_WINDOW_MARGIN,
+    y: primaryDisplay.workArea.y + primaryDisplay.workArea.height - size.height - FLOATING_WINDOW_MARGIN,
+    width: size.width,
+    height: size.height,
   };
 
   if (!bounds) {
@@ -103,14 +116,14 @@ export const constrainBoundsToDisplay = (
     return fallbackBounds;
   }
 
-  const maxX = display.workArea.x + display.workArea.width - FOCUS_FLOATING_WINDOW_WIDTH;
-  const maxY = display.workArea.y + display.workArea.height - FOCUS_FLOATING_WINDOW_HEIGHT;
+  const maxX = display.workArea.x + display.workArea.width - size.width;
+  const maxY = display.workArea.y + display.workArea.height - size.height;
 
   return {
     x: Math.round(Math.max(display.workArea.x, Math.min(bounds.x, maxX))),
     y: Math.round(Math.max(display.workArea.y, Math.min(bounds.y, maxY))),
-    width: FOCUS_FLOATING_WINDOW_WIDTH,
-    height: FOCUS_FLOATING_WINDOW_HEIGHT,
+    width: size.width,
+    height: size.height,
   };
 };
 
@@ -126,6 +139,11 @@ export const createFocusFloatingWindowManager = ({
   let floatingWindow: BrowserWindowLike | null = null;
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
+  let displaySettings = normalizeFocusFloatingDisplaySettings(
+    store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
+  );
+
+  const getCurrentSize = () => getFocusFloatingLayoutSize(displaySettings.layoutPreset);
 
   const getInitialBounds = () => constrainBoundsToDisplay(
     isBounds(store.get(FOCUS_FLOATING_WINDOW_BOUNDS_KEY))
@@ -133,6 +151,7 @@ export const createFocusFloatingWindowManager = ({
       : null,
     screen.getAllDisplays(),
     screen.getPrimaryDisplay(),
+    getCurrentSize(),
   );
 
   const persistBounds = () => {
@@ -148,15 +167,16 @@ export const createFocusFloatingWindowManager = ({
 
   const createWindow = async () => {
     const initialBounds = getInitialBounds();
+    const size = getCurrentSize();
     floatingWindow = new BrowserWindowCtor({
       x: initialBounds.x,
       y: initialBounds.y,
-      width: FOCUS_FLOATING_WINDOW_WIDTH,
-      height: FOCUS_FLOATING_WINDOW_HEIGHT,
-      minWidth: FOCUS_FLOATING_WINDOW_WIDTH,
-      maxWidth: FOCUS_FLOATING_WINDOW_WIDTH,
-      minHeight: FOCUS_FLOATING_WINDOW_HEIGHT,
-      maxHeight: FOCUS_FLOATING_WINDOW_HEIGHT,
+      width: size.width,
+      height: size.height,
+      minWidth: size.width,
+      maxWidth: size.width,
+      minHeight: size.height,
+      maxHeight: size.height,
       frame: false,
       transparent: true,
       resizable: false,
@@ -191,6 +211,25 @@ export const createFocusFloatingWindowManager = ({
     return floatingWindow;
   };
 
+  const broadcastDisplaySettings = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    floatingWindow.webContents.send('focus-floating:display-settings', displaySettings);
+  };
+
+  const applyWindowSizeAndBounds = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    const size = getCurrentSize();
+    floatingWindow.setSize(size.width, size.height);
+    const nextBounds = constrainBoundsToDisplay(
+      floatingWindow.getBounds(),
+      screen.getAllDisplays(),
+      screen.getPrimaryDisplay(),
+      size,
+    );
+    floatingWindow.setPosition(nextBounds.x, nextBounds.y);
+    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
+  };
+
   const show = async () => {
     userOpenedInThisRun = true;
     hiddenForMainFullscreen = false;
@@ -203,6 +242,7 @@ export const createFocusFloatingWindowManager = ({
       return null;
     }
 
+    broadcastDisplaySettings();
     floatingWindow.show();
     floatingWindow.focus();
     return floatingWindow;
@@ -234,6 +274,17 @@ export const createFocusFloatingWindowManager = ({
       return true;
     },
     revealMainWindow,
+    getDisplaySettings: () => ({ ...displaySettings }),
+    updateDisplaySettings: (patch) => {
+      displaySettings = normalizeFocusFloatingDisplaySettings({
+        ...displaySettings,
+        ...patch,
+      });
+      store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
+      applyWindowSizeAndBounds();
+      broadcastDisplaySettings();
+      return { ...displaySettings };
+    },
     setMainFullscreen: (active) => {
       if (active) {
         if (isVisible()) {

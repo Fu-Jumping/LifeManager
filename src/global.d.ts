@@ -3,7 +3,7 @@ import type {
   AuthSessionInput,
   AuthSessionSnapshot,
 } from './types/auth';
-import { DBData, DailyJournal } from './types';
+import type { DBData, DailyJournal, FocusFloatingDisplaySettings } from './types';
 import type {
   SyncApplyResult,
   SyncRecordEnvelope,
@@ -117,6 +117,9 @@ declare global {
       dbRead: () => Promise<DBData>;
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
+      dbSubscribeUpdated?: (
+        callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
+      ) => (() => void);
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
       dbApplySyncRecords?: (
@@ -167,6 +170,13 @@ declare global {
       focusFloatingHide?: () => Promise<boolean>;
       focusFloatingToggle?: () => Promise<boolean>;
       focusFloatingRevealMain?: () => Promise<boolean>;
+      focusFloatingGetDisplaySettings?: () => Promise<FocusFloatingDisplaySettings>;
+      focusFloatingUpdateDisplaySettings?: (
+        patch: Partial<FocusFloatingDisplaySettings>,
+      ) => Promise<FocusFloatingDisplaySettings>;
+      focusFloatingSubscribeDisplaySettings?: (
+        callback: (settings: FocusFloatingDisplaySettings) => void,
+      ) => (() => void);
       syncFocusReminderState?: (payload: {
         enabled: boolean;
         intervalMinutes: number;
