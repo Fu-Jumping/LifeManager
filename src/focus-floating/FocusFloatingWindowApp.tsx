@@ -7,8 +7,8 @@ import {
   normalizeFocusDisplaySettings,
 } from '../pages/focus-timer/focusDisplaySettings';
 import {
+  buildFocusFloatingResponsiveMetrics,
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
-  getFocusFloatingResponsiveLayout,
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
@@ -110,14 +110,36 @@ const FocusFloatingWindowApp: React.FC = () => {
     [snapshot, displaySettings, currentTime],
   );
   const showTargetName = floatingDisplaySettings.showTargetName;
-  const responsiveLayout = React.useMemo(
-    () => getFocusFloatingResponsiveLayout(floatingDisplaySettings),
-    [floatingDisplaySettings],
+  const responsiveMetrics = React.useMemo(
+    () => buildFocusFloatingResponsiveMetrics(floatingDisplaySettings, {
+      primaryText: timeDisplay.primaryText,
+      timeSize: timeDisplay.timeSize,
+      hasSecondaryText: Boolean(timeDisplay.secondaryText),
+      showTargetName,
+    }),
+    [floatingDisplaySettings, showTargetName, timeDisplay.primaryText, timeDisplay.secondaryText, timeDisplay.timeSize],
   );
   const floatingWindowStyle = React.useMemo(() => ({
     '--focus-floating-setting-width': `${floatingDisplaySettings.width}px`,
     '--focus-floating-setting-height': `${floatingDisplaySettings.height}px`,
-  }) as React.CSSProperties, [floatingDisplaySettings.height, floatingDisplaySettings.width]);
+    '--focus-floating-ring-size': `${responsiveMetrics.ringSize}px`,
+    '--focus-floating-time-primary-size': `${responsiveMetrics.primaryFontSize}px`,
+    '--focus-floating-time-secondary-size': `${responsiveMetrics.secondaryFontSize}px`,
+    '--focus-floating-status-size': `${responsiveMetrics.statusFontSize}px`,
+    '--focus-floating-action-size': `${responsiveMetrics.actionSize}px`,
+    '--focus-floating-gap': `${responsiveMetrics.gap}px`,
+    '--focus-floating-primary-max-width': `${responsiveMetrics.primaryMaxWidth}px`,
+  }) as React.CSSProperties, [
+    floatingDisplaySettings.height,
+    floatingDisplaySettings.width,
+    responsiveMetrics.actionSize,
+    responsiveMetrics.gap,
+    responsiveMetrics.primaryFontSize,
+    responsiveMetrics.primaryMaxWidth,
+    responsiveMetrics.ringSize,
+    responsiveMetrics.secondaryFontSize,
+    responsiveMetrics.statusFontSize,
+  ]);
 
   const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
     setDisplaySettings(normalizeFocusDisplaySettings(settings?.focus?.display));
@@ -247,7 +269,8 @@ const FocusFloatingWindowApp: React.FC = () => {
       data-testid="focus-floating-window"
       data-status={snapshot.status}
       data-layout-preset={floatingDisplaySettings.layoutPreset}
-      data-responsive-layout={responsiveLayout}
+      data-responsive-layout={responsiveMetrics.responsiveLayout}
+      data-density={responsiveMetrics.density}
       data-target-visible={showTargetName ? 'true' : 'false'}
       data-time-size={timeDisplay.timeSize}
       data-clock-mode={timeDisplay.clockMode}

@@ -2,6 +2,7 @@ import type {
   FocusFloatingDisplaySettings,
   FocusFloatingLayoutPreset,
   FocusFloatingResponsiveLayout,
+  FocusTimeSize,
 } from '../types';
 
 export const FOCUS_FLOATING_LAYOUT_SIZES: Record<
@@ -35,6 +36,27 @@ const isFiniteNumber = (value: unknown): value is number =>
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(value, max));
+
+export type FocusFloatingDensity = 'compact' | 'normal' | 'comfortable';
+
+export interface FocusFloatingResponsiveMetrics {
+  responsiveLayout: FocusFloatingResponsiveLayout;
+  density: FocusFloatingDensity;
+  ringSize: number;
+  primaryFontSize: number;
+  secondaryFontSize: number;
+  statusFontSize: number;
+  actionSize: number;
+  gap: number;
+  primaryMaxWidth: number;
+}
+
+export interface FocusFloatingResponsiveMetricOptions {
+  primaryText: string;
+  timeSize: FocusTimeSize;
+  hasSecondaryText: boolean;
+  showTargetName: boolean;
+}
 
 export const normalizeFocusFloatingLayoutPreset = (
   value: unknown,
@@ -120,14 +142,120 @@ export const getFocusFloatingResponsiveLayout = (
   settings: FocusFloatingDisplaySettings,
 ): FocusFloatingResponsiveLayout => {
   const { width, height } = getFocusFloatingWindowSize(settings);
+  const aspectRatio = width / Math.max(1, height);
 
-  if (height <= 88) {
+  if (height <= 96 || (height <= 128 && (aspectRatio >= 3.2 || width >= 320))) {
     return 'bar';
   }
 
-  if (width <= 240 && height >= 132) {
+  if (width <= 250 && height >= 136) {
     return 'stack';
   }
 
   return 'standard';
+};
+
+const getDensity = (
+  layout: FocusFloatingResponsiveLayout,
+  height: number,
+): FocusFloatingDensity => {
+  if (layout === 'bar' || height <= 104) {
+    return 'compact';
+  }
+
+  if (layout === 'stack' || height >= 156) {
+    return 'comfortable';
+  }
+
+  return 'normal';
+};
+
+const getBasePrimaryFontSize = (
+  layout: FocusFloatingResponsiveLayout,
+  timeSize: FocusTimeSize,
+): number => {
+  const base = {
+    compact: 18,
+    normal: 21,
+    large: 24,
+  }[timeSize];
+
+  if (layout === 'bar') {
+    return {
+      compact: 18,
+      normal: 20,
+      large: 22,
+    }[timeSize];
+  }
+
+  if (layout === 'stack') {
+    return base - 1;
+  }
+
+  return base;
+};
+
+const getRingSize = (
+  layout: FocusFloatingResponsiveLayout,
+  width: number,
+  height: number,
+  hasSecondaryText: boolean,
+): number => {
+  if (layout === 'bar') {
+    if (height <= 80) {
+      return 56;
+    }
+
+    return Math.round(clamp(height - (hasSecondaryText ? 34 : 28), 58, 74));
+  }
+
+  if (layout === 'stack') {
+    return Math.round(clamp(Math.min(width - 48, height - 76), 70, 92));
+  }
+
+  return Math.round(clamp(Math.min(86, height - 42), 66, 86));
+};
+
+export const buildFocusFloatingResponsiveMetrics = (
+  settings: FocusFloatingDisplaySettings,
+  options: FocusFloatingResponsiveMetricOptions,
+): FocusFloatingResponsiveMetrics => {
+  const { width, height } = getFocusFloatingWindowSize(settings);
+  const responsiveLayout = getFocusFloatingResponsiveLayout(settings);
+  const density = getDensity(responsiveLayout, height);
+  const ringSize = getRingSize(
+    responsiveLayout,
+    width,
+    height,
+    options.hasSecondaryText,
+  );
+  const basePrimaryFontSize = getBasePrimaryFontSize(responsiveLayout, options.timeSize);
+  const estimatedCharacterCount = Math.max(1, options.primaryText.trim().length);
+  const maxReadableTimeWidth = responsiveLayout === 'bar'
+    ? 78
+    : responsiveLayout === 'stack'
+      ? Math.min(width - 28, Math.max(88, ringSize + 2))
+      : Math.min(width - ringSize - 34, Math.max(74, ringSize - 8));
+  const primaryMaxWidth = Math.max(
+    40,
+    Math.round(Math.min(width - 16, Math.max(ringSize - 12, maxReadableTimeWidth))),
+  );
+  const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
+  const primaryFontSize = Math.round(clamp(
+    Math.min(basePrimaryFontSize, fittedFontSize),
+    12,
+    basePrimaryFontSize,
+  ));
+
+  return {
+    responsiveLayout,
+    density,
+    ringSize,
+    primaryFontSize,
+    secondaryFontSize: responsiveLayout === 'bar' ? 10 : density === 'comfortable' ? 11 : 10,
+    statusFontSize: responsiveLayout === 'bar' ? 10 : density === 'comfortable' ? 11 : 10,
+    actionSize: responsiveLayout === 'standard' ? 28 : 26,
+    gap: responsiveLayout === 'bar' ? 6 : 8,
+    primaryMaxWidth,
+  };
 };

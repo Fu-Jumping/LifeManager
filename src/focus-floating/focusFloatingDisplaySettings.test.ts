@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
   FOCUS_FLOATING_SIZE_LIMITS,
+  buildFocusFloatingResponsiveMetrics,
   getFocusFloatingLayoutSize,
   getFocusFloatingResponsiveLayout,
   getFocusFloatingWindowSize,
@@ -106,6 +107,79 @@ describe('focus floating display settings', () => {
       showTargetName: true,
       width: 320,
       height: 128,
-    })).toBe('standard');
+    })).toBe('bar');
+    expect(getFocusFloatingResponsiveLayout({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 420,
+      height: 128,
+    })).toBe('bar');
+  });
+
+  it('builds responsive metrics from the actual floating window dimensions', () => {
+    expect(buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 320,
+      height: 72,
+    }, {
+      primaryText: '25:00',
+      timeSize: 'normal',
+      hasSecondaryText: false,
+      showTargetName: true,
+    })).toEqual(expect.objectContaining({
+      responsiveLayout: 'bar',
+      density: 'compact',
+    }));
+
+    expect(buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 220,
+      height: 160,
+    }, {
+      primaryText: '25:00',
+      timeSize: 'normal',
+      hasSecondaryText: false,
+      showTargetName: true,
+    })).toEqual(expect.objectContaining({
+      responsiveLayout: 'stack',
+      density: 'comfortable',
+      actionSize: 26,
+    }));
+
+    expect(buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    }, {
+      primaryText: '25:00',
+      timeSize: 'normal',
+      hasSecondaryText: false,
+      showTargetName: true,
+    })).toEqual(expect.objectContaining({
+      responsiveLayout: 'standard',
+      density: 'normal',
+    }));
+  });
+
+  it('shrinks the primary time font to fit long real-clock text inside the ring', () => {
+    const metrics = buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'compact',
+      showTargetName: true,
+      width: 220,
+      height: 96,
+    }, {
+      primaryText: '12:59:59 PM',
+      timeSize: 'large',
+      hasSecondaryText: true,
+      showTargetName: true,
+    });
+
+    expect(metrics.primaryMaxWidth).toBeGreaterThan(0);
+    expect(metrics.primaryFontSize).toBeLessThan(20);
+    expect(metrics.primaryFontSize * '12:59:59 PM'.length * 0.58)
+      .toBeLessThanOrEqual(metrics.primaryMaxWidth + 1);
   });
 });

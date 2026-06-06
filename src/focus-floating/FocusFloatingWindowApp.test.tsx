@@ -269,9 +269,9 @@ describe('FocusFloatingWindowApp', () => {
     });
     await flushEffects();
 
-    const root = await screen.findByTestId('focus-floating-window');
+    const root = screen.getByTestId('focus-floating-window');
     expect(root).toHaveAttribute('data-layout-preset', 'compact');
-    expect(root).toHaveAttribute('data-responsive-layout', 'standard');
+    expect(root).toHaveAttribute('data-responsive-layout', 'bar');
     expect(root).toHaveStyle({
       '--focus-floating-setting-width': '220px',
       '--focus-floating-setting-height': '96px',
@@ -305,6 +305,36 @@ describe('FocusFloatingWindowApp', () => {
     expect(root).toHaveStyle({
       '--focus-floating-setting-width': '320px',
       '--focus-floating-setting-height': '72px',
+      '--focus-floating-ring-size': '56px',
+      '--focus-floating-time-primary-size': '20px',
+      '--focus-floating-action-size': '26px',
+    });
+  });
+
+  it('uses a horizontal layout for wide custom dimensions', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '宽横条专注内容' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '14:52',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }), {
+      floatingDisplaySettings: {
+        layoutPreset: 'standard',
+        showTargetName: true,
+        width: 420,
+        height: 128,
+      },
+    });
+    await flushEffects();
+
+    const root = await screen.findByTestId('focus-floating-window');
+    expect(root).toHaveAttribute('data-responsive-layout', 'bar');
+    expect(root).toHaveStyle({
+      '--focus-floating-setting-width': '420px',
+      '--focus-floating-setting-height': '128px',
     });
   });
 
@@ -329,7 +359,46 @@ describe('FocusFloatingWindowApp', () => {
 
     const root = await screen.findByTestId('focus-floating-window');
     expect(root).toHaveAttribute('data-responsive-layout', 'stack');
+    expect(root.style.getPropertyValue('--focus-floating-ring-size')).not.toBe('');
+    expect(root.style.getPropertyValue('--focus-floating-time-primary-size')).not.toBe('');
     expect(screen.getByText('窄高专注内容')).toBeInTheDocument();
+  });
+
+  it('shrinks long real-clock text instead of clipping it inside the ring', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({
+      focus: {
+        display: {
+          clockMode: 'clock',
+          clockHourCycle: '12h',
+          showClockSeconds: true,
+          timeSize: 'large',
+        },
+      },
+    }));
+
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '长时间文本测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '14:52',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }), {
+      floatingDisplaySettings: {
+        layoutPreset: 'compact',
+        showTargetName: true,
+        width: 220,
+        height: 96,
+      },
+    });
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    const timeNode = document.querySelector('.focus-floating-window__time strong') as HTMLElement;
+    expect(timeNode.textContent).toMatch(/\d{2}:\d{2}:\d{2} [AP]M/);
+    expect(Number.parseFloat(root.style.getPropertyValue('--focus-floating-time-primary-size'))).toBeLessThan(20);
+    expect(root.style.getPropertyValue('--focus-floating-primary-max-width')).not.toBe('');
   });
 
   it('subscribes to completed focus notifications as the floating-window fallback surface', async () => {
@@ -510,10 +579,14 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('height: 100vh;');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="bar"');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="stack"');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-ring-size');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-time-primary-size');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-action-size');
     expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
     expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
     expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
     expect(focusFloatingWindowCss).not.toContain('width: var(--floating-width)');
     expect(focusFloatingWindowCss).not.toContain('height: var(--floating-height)');
+    expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__time strong\s*\{[^}]*overflow:\s*hidden;/s);
   });
 });

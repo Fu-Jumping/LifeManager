@@ -39,6 +39,7 @@ export const useFocusFloatingDisplaySettings =
         () => ({ ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS }),
       );
     const displaySettingsRef = React.useRef(displaySettings);
+    const updateSequenceRef = React.useRef(0);
 
     const setDisplaySettings = React.useCallback((nextValue: unknown) => {
       const nextSettings = normalizeFocusFloatingDisplaySettings(nextValue);
@@ -60,13 +61,21 @@ export const useFocusFloatingDisplaySettings =
 
       const previousSettings = displaySettingsRef.current;
       const optimisticSettings = mergeFocusFloatingDisplaySettings(previousSettings, patch);
+      const sequence = updateSequenceRef.current + 1;
+      updateSequenceRef.current = sequence;
       setDisplaySettings(optimisticSettings);
 
       void api.focusFloatingUpdateDisplaySettings(patch)
-        .then(setDisplaySettings)
+        .then((settings) => {
+          if (sequence === updateSequenceRef.current) {
+            setDisplaySettings(settings);
+          }
+        })
         .catch((error) => {
           console.error('Failed to save focus floating display settings', error);
-          setDisplaySettings(previousSettings);
+          if (sequence === updateSequenceRef.current) {
+            setDisplaySettings(previousSettings);
+          }
         });
     }, [setDisplaySettings]);
 

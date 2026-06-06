@@ -47,9 +47,51 @@ const SizeControl: React.FC<SizeControlProps> = ({
   value,
   onChange,
 }) => {
-  const handleChange = (nextValue: number | null) => {
+  const normalizeSizeValue = React.useCallback((nextValue: number) => {
+    const clamped = Math.max(min, Math.min(nextValue, max));
+    return Math.round((clamped - min) / step) * step + min;
+  }, [max, min, step]);
+  const [draftValue, setDraftValue] = React.useState(() => normalizeSizeValue(value));
+  const [isSliding, setIsSliding] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isSliding) {
+      setDraftValue(normalizeSizeValue(value));
+    }
+  }, [isSliding, normalizeSizeValue, value]);
+
+  const commitValue = React.useCallback((nextValue: number) => {
+    const normalizedValue = normalizeSizeValue(nextValue);
+    setDraftValue(normalizedValue);
+    onChange(normalizedValue);
+  }, [normalizeSizeValue, onChange]);
+
+  const getSingleValue = (nextValue: number | number[] | null): number | null => {
     if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
-      onChange(nextValue);
+      return nextValue;
+    }
+    return null;
+  };
+
+  const handleSliderChange = (nextValue: number | number[]) => {
+    const singleValue = getSingleValue(nextValue);
+    if (singleValue === null) return;
+    setIsSliding(true);
+    setDraftValue(normalizeSizeValue(singleValue));
+  };
+
+  const handleSliderChangeComplete = (nextValue: number | number[]) => {
+    const singleValue = getSingleValue(nextValue);
+    setIsSliding(false);
+    if (singleValue !== null) {
+      commitValue(singleValue);
+    }
+  };
+
+  const handleInputChange = (nextValue: number | null) => {
+    const singleValue = getSingleValue(nextValue);
+    if (singleValue !== null) {
+      commitValue(singleValue);
     }
   };
 
@@ -63,8 +105,9 @@ const SizeControl: React.FC<SizeControlProps> = ({
           min={min}
           max={max}
           step={step}
-          value={value}
-          onChange={onChange}
+          value={draftValue}
+          onChange={handleSliderChange}
+          onChangeComplete={handleSliderChangeComplete}
           tooltip={{ formatter: (nextValue) => `${nextValue}px` }}
         />
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 4 }}>
@@ -74,9 +117,9 @@ const SizeControl: React.FC<SizeControlProps> = ({
             min={min}
             max={max}
             step={step}
-            value={value}
+            value={draftValue}
             controls
-            onChange={handleChange}
+            onChange={handleInputChange}
             style={{ width: '100%' }}
           />
           <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>px</span>

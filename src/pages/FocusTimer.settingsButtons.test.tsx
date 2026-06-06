@@ -69,6 +69,15 @@ vi.mock('./focus-timer/FocusTimerDisplayPanel', () => ({
       <button type="button" onClick={() => props.onFloatingWidthChange(300)}>
         mock-set-floating-width
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          props.onFloatingWidthChange(420);
+          props.onFloatingWidthChange(260);
+        }}
+      >
+        mock-set-floating-width-down
+      </button>
       <button type="button" onClick={() => props.onFloatingHeightChange(160)}>
         mock-set-floating-height
       </button>
@@ -267,6 +276,13 @@ describe('FocusTimer settings buttons', () => {
     await waitFor(() => {
       expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
         height: 160,
+      });
+    });
+
+    fireEvent.click(screen.getByText('mock-set-floating-width-down'));
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenLastCalledWith({
+        width: 260,
       });
     });
   });

@@ -19,10 +19,9 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window {
-  --floating-ring-size: clamp(66px, calc(100vh - 38px), 86px);
-  --floating-time-compact: 18px;
-  --floating-time-normal: 21px;
-  --floating-time-large: 24px;
+  --floating-ring-size: var(--focus-floating-ring-size, 76px);
+  --floating-action-size: var(--focus-floating-action-size, 28px);
+  --floating-gap: var(--focus-floating-gap, 8px);
 
   position: relative;
   box-sizing: border-box;
@@ -32,9 +31,9 @@ html.focus-floating-window-html body,
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(78px, calc(var(--floating-ring-size) + 12px)) minmax(0, 1fr);
-  gap: 0;
-  padding: clamp(8px, 9vh, 12px) 12px clamp(8px, 8vh, 10px) 10px;
+  grid-template-columns: calc(var(--floating-ring-size) + 12px) minmax(0, 1fr);
+  gap: var(--floating-gap);
+  padding: 10px 12px 10px 10px;
   color: #fff;
   border-radius: 10px;
   background:
@@ -51,20 +50,11 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-layout-preset="compact"] {
-  --floating-ring-size: clamp(58px, calc(100vh - 26px), 70px);
-  --floating-time-compact: 16px;
-  --floating-time-normal: 18px;
-  --floating-time-large: 20px;
-  grid-template-columns: minmax(68px, calc(var(--floating-ring-size) + 10px)) minmax(0, 1fr);
   padding: 8px 10px 7px 8px;
 }
 
 .focus-floating-window[data-responsive-layout="bar"] {
-  --floating-ring-size: clamp(50px, calc(100vh - 16px), 58px);
-  --floating-time-compact: 17px;
-  --floating-time-normal: 20px;
-  --floating-time-large: 22px;
-  grid-template-columns: calc(var(--floating-ring-size) + 10px) minmax(0, 1fr);
+  grid-template-columns: calc(var(--floating-ring-size) + 8px) minmax(0, 1fr);
   padding: 7px 9px 7px 8px;
 }
 
@@ -116,9 +106,9 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window__icon-button {
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
+  width: var(--floating-action-size);
+  height: var(--floating-action-size);
+  flex: 0 0 var(--floating-action-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -222,30 +212,20 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window__time strong {
-  max-width: calc(var(--floating-ring-size) - 14px);
-  overflow: hidden;
-  font-size: var(--floating-time-normal);
+  max-width: var(--focus-floating-primary-max-width, calc(var(--floating-ring-size) - 14px));
+  font-size: var(--focus-floating-time-primary-size, 21px);
   line-height: 1;
   font-weight: 800;
   letter-spacing: 0;
   white-space: nowrap;
-  text-overflow: clip;
-}
-
-.focus-floating-window__time strong[data-time-size="compact"] {
-  font-size: var(--floating-time-compact);
-}
-
-.focus-floating-window__time strong[data-time-size="large"] {
-  font-size: var(--floating-time-large);
 }
 
 .focus-floating-window__status,
 .focus-floating-window__secondary-time {
-  max-width: calc(var(--floating-ring-size) - 12px);
-  margin-top: 5px;
+  max-width: var(--focus-floating-primary-max-width, calc(var(--floating-ring-size) - 12px));
+  margin-top: 4px;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--focus-floating-status-size, 11px);
   line-height: 1;
   color: rgba(255, 255, 255, 0.88);
   text-overflow: ellipsis;
@@ -253,8 +233,8 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window__secondary-time {
-  margin-top: 4px;
-  font-size: 10px;
+  margin-top: 3px;
+  font-size: var(--focus-floating-time-secondary-size, 10px);
   color: rgba(255, 255, 255, 0.78);
 }
 
@@ -263,7 +243,7 @@ html.focus-floating-window-html body,
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: clamp(18px, 18vh, 23px) 0 1px;
+  padding: 18px 0 1px;
 }
 
 .focus-floating-window[data-target-visible="false"] .focus-floating-window__content {
@@ -299,9 +279,9 @@ html.focus-floating-window-html body,
 
 .focus-floating-window__actions {
   display: flex;
-  gap: 8px;
+  gap: var(--floating-gap);
   align-items: center;
-  margin-top: clamp(10px, 15vh, 22px);
+  margin-top: 12px;
   -webkit-app-region: no-drag;
 }
 
@@ -312,12 +292,6 @@ html.focus-floating-window-html body,
   width: 22px;
   height: 22px;
   flex-basis: 22px;
-}
-
-.focus-floating-window[data-layout-preset="compact"] .focus-floating-window__status,
-.focus-floating-window[data-layout-preset="compact"] .focus-floating-window__secondary-time {
-  margin-top: 3px;
-  font-size: 10px;
 }
 
 .focus-floating-window[data-layout-preset="compact"] .focus-floating-window__content {
@@ -332,15 +306,7 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-layout-preset="compact"] .focus-floating-window__actions {
-  gap: 7px;
   margin-top: 12px;
-}
-
-.focus-floating-window[data-layout-preset="compact"] .focus-floating-window__icon-button,
-.focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__icon-button {
-  width: 26px;
-  height: 26px;
-  flex-basis: 26px;
 }
 
 .focus-floating-window[data-layout-preset="compact"][data-target-visible="false"] .focus-floating-window__content {
@@ -351,21 +317,15 @@ html.focus-floating-window-html body,
   opacity: 0.74;
 }
 
-.focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__secondary-time,
-.focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__status {
-  margin-top: 3px;
-  font-size: 10px;
-}
-
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__content {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: 1fr;
-  column-gap: 8px;
+  column-gap: var(--floating-gap);
   align-items: center;
   justify-content: initial;
-  padding: 12px 28px 0 0;
+  padding: 8px 24px 0 0;
 }
 
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__target {
@@ -376,7 +336,6 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__actions {
-  gap: 6px;
   margin-top: 0;
 }
 
@@ -387,10 +346,6 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-responsive-layout="stack"] {
-  --floating-ring-size: clamp(70px, calc(100vh - 82px), 92px);
-  --floating-time-compact: 17px;
-  --floating-time-normal: 20px;
-  --floating-time-large: 22px;
   grid-template-columns: 1fr;
   grid-template-rows: auto minmax(0, 1fr);
   justify-items: center;
@@ -422,7 +377,6 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-responsive-layout="stack"] .focus-floating-window__actions {
-  gap: 8px;
   justify-content: center;
   margin-top: 8px;
 }

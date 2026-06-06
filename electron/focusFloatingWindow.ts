@@ -39,6 +39,9 @@ interface StoreLike {
 
 interface BrowserWindowLike extends ElectronBrowserWindow {
   setSkipTaskbar?: (skip: boolean) => void;
+  setResizable?: (resizable: boolean) => void;
+  setMinimumSize?: (width: number, height: number) => void;
+  setMaximumSize?: (width: number, height: number) => void;
 }
 
 type BrowserWindowCtor = new (options: BrowserWindowConstructorOptions) => BrowserWindowLike;
@@ -90,6 +93,26 @@ const containsPoint = (
   x <= display.bounds.x + display.bounds.width &&
   y <= display.bounds.y + display.bounds.height
 );
+
+const lockWindowToCurrentSize = (
+  targetWindow: BrowserWindowLike,
+  size: Pick<Bounds, 'width' | 'height'>,
+) => {
+  targetWindow.setResizable?.(false);
+  targetWindow.setMinimumSize?.(size.width, size.height);
+  targetWindow.setMaximumSize?.(size.width, size.height);
+};
+
+const unlockWindowForProgrammaticResize = (targetWindow: BrowserWindowLike) => {
+  targetWindow.setMinimumSize?.(
+    FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+    FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+  );
+  targetWindow.setMaximumSize?.(
+    FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
+    FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
+  );
+};
 
 export const constrainBoundsToDisplay = (
   bounds: Bounds | null,
@@ -184,6 +207,8 @@ export const createFocusFloatingWindowManager = ({
       transparent: true,
       backgroundColor: '#00000000',
       resizable: false,
+      thickFrame: false,
+      roundedCorners: true,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
@@ -204,6 +229,7 @@ export const createFocusFloatingWindowManager = ({
 
     floatingWindow.setAlwaysOnTop(true, 'floating');
     floatingWindow.setSkipTaskbar?.(true);
+    lockWindowToCurrentSize(floatingWindow, size);
     floatingWindow.on('moved', persistBounds);
     floatingWindow.on('resized', persistBounds);
     floatingWindow.on('closed', () => {
@@ -223,6 +249,7 @@ export const createFocusFloatingWindowManager = ({
   const applyWindowSizeAndBounds = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const size = getCurrentSize();
+    unlockWindowForProgrammaticResize(floatingWindow);
     floatingWindow.setSize(size.width, size.height);
     const nextBounds = constrainBoundsToDisplay(
       floatingWindow.getBounds(),
@@ -231,6 +258,7 @@ export const createFocusFloatingWindowManager = ({
       size,
     );
     floatingWindow.setPosition(nextBounds.x, nextBounds.y);
+    lockWindowToCurrentSize(floatingWindow, size);
     store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
   };
 
