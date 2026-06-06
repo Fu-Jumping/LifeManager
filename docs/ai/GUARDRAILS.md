@@ -304,6 +304,14 @@
 - 防复犯检查项：测试必须覆盖“根节点边缘不是 resize handle 事件目标时仍能显示 resize cursor 并进入 resize-by-delta”、“window 级 pointermove 不经过 React 根节点时仍能显示 resize cursor”、“事件目标是 resize handle 本身时不被交互控件过滤掉”；CSS 合同必须检查存在独立 resize layer、layer 覆盖全窗且 `pointer-events:none`、边热区 `22px`、角热区 `32px`、handle `pointer-events:auto`、`touch-action:none`、极低透明背景、按钮层级高于热区；真实 QA 必须检查上下左右和四角的 cursor、`elementFromPoint` 命中 resize handle、拖动后 `focusFloatingGetDebugSnapshot().contentBounds`、renderer `window.innerWidth/innerHeight`、根节点 bounding box、`focusFloatingWindow.display` 与设置面板数值一致；`windowBounds` 可用于观察 Windows 外框 / DPI 漂移，但不得替代内容区尺寸判断；窄高 stack 还要分别覆盖任务名显示和隐藏两种预算，避免按钮因少算 gap 被裁切。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / FocusFloatingWindowApp.css / electron focusFloatingWindow / FocusTimerDisplayPanel
 
+- 日期：2026-06-07
+- 错误现象：仓库最新 `dist` 和 `release/2.3.0/win-unpacked/LifeManager.exe` 的真实运行时 QA 已能通过悬浮窗设置缩小、八向边缘 cursor 和拖拽缩放，但用户通过桌面 `LifeManager.lnk` 测试仍看到旧问题。
+- 错误方向：只验证仓库源码、`dist` 或最新 `release/win-unpacked`，没有核对用户桌面快捷方式实际指向的安装目录；本次桌面快捷方式指向 `G:\software\LifeManager\LifeManager.exe`，其 `resources/app.asar` 缺少 `focus-floating:get-debug-snapshot`、`setContentBounds`、`thickFrame:true` 和 `focus-floating:resize-by-delta` 等修复代码。
+- 正确做法：用户反馈“我双击桌面快捷方式测试仍失败”时，必须把实际安装目录视为被测对象；先解析 `.lnk` 的 `TargetPath/WorkingDirectory`，检查运行中 `LifeManager.exe` 的 `CommandLine/ExecutablePath`，再用 `@electron/asar` 或 `npx asar` 检查该安装目录的 `resources/app.asar` 是否包含当前修复关键字。确认用户实际安装目录落后时，应先更新安装目录或让快捷方式指向最新已验证产物，再复测安装目录自身。
+- 触发条件：桌面端打包后用户通过快捷方式、开始菜单或安装目录测试；用户反馈与仓库最新源码/自动化 QA 结论矛盾；同版本号重复打包但未重新安装。
+- 防复犯检查项：真实运行时 QA 必须记录 `process.execPath` 或快捷方式 `TargetPath`、`app.isPackaged`、窗口 URL、安装目录 `app.asar` 关键字、`focusFloatingGetDebugSnapshot().url`；如果验证的是 `release/2.3.0/win-unpacked`，不得直接推断用户桌面快捷方式也已更新；交付给用户前应明确“已验证的可执行文件路径”和“桌面快捷方式当前指向路径”。
+- 关联模块：Electron packaging / release / FocusTimer / focus floating window / desktop shortcut
+
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
 - 错误方向：为了省事继续复用旧 AntD 卡片壳和通用响应式 grid，把设计素材当装饰图而不是结构外框；没有先按 Figma 截图反复对照真实排布和窗口边界。
