@@ -1070,7 +1070,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(target.style.getPropertyValue('--focus-floating-target-width')).toBe('96px');
   });
 
-  it('uses rounded renderer-resizable chrome without the old hard white border', async () => {
+  it('uses rounded native-resizable chrome with renderer resize fallback and no hard white border', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const focusFloatingWindowCss = readFileSync(
@@ -1116,6 +1116,9 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/s);
     expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*top:\s*var\(--floating-resize-corner-block-size\);/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*var\(--floating-resize-corner-inline-size\);[^}]*height:\s*var\(--floating-resize-corner-block-size\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\[data-responsive-layout="stack"\]\s*\{[^}]*grid-template-rows:\s*var\(--floating-ring-size\)\s+max-content;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\[data-responsive-layout="stack"\]\s+\.focus-floating-window__content\s*\{[^}]*flex:\s*0\s+0\s+auto;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\[data-responsive-layout="stack"\]\s+\.focus-floating-window__actions\s*\{[^}]*flex:\s*0\s+0\s+var\(--floating-action-size\);/s);
     expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
     expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
     expect(focusFloatingWindowCss).toContain('cursor: nwse-resize');

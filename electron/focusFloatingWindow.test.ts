@@ -120,7 +120,7 @@ describe('focus floating window manager', () => {
     screenMock.getPrimaryDisplay.mockClear();
   });
 
-  it('creates a renderer-resizable always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
+  it('creates a natively resizable always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
     const manager = createManager();
 
     await manager.show();
@@ -139,7 +139,7 @@ describe('focus floating window manager', () => {
       backgroundColor: '#6BAB84',
       resizable: true,
       roundedCorners: true,
-      thickFrame: false,
+      thickFrame: true,
       skipTaskbar: true,
       show: false,
     }));

@@ -176,6 +176,10 @@ export const getFocusFloatingResponsiveLayout = (
     return 'stack';
   }
 
+  if (width <= 280 && height >= 156 && aspectRatio <= 1.75) {
+    return 'stack';
+  }
+
   return 'standard';
 };
 
@@ -249,7 +253,7 @@ const buildLayoutBoxMetrics = (
       paddingBlock: roundedLerp(6, 11, stackScale),
       targetHeight: showTargetName ? roundedLerp(16, 20, stackScale) : 0,
       targetFontSize: roundedLerp(11, 13, stackScale),
-      actionSize: roundedLerp(24, 30, stackScale),
+      actionSize: roundedLerp(26, 34, stackScale),
       gap: roundedLerp(4, 8, stackScale),
     };
   }

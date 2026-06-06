@@ -608,7 +608,7 @@ export const createFocusFloatingWindowManager = ({
       backgroundColor: '#6BAB84',
       resizable: true,
       roundedCorners: true,
-      thickFrame: false,
+      thickFrame: true,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,

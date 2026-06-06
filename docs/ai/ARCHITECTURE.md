@@ -219,7 +219,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 悬浮窗位置和悬浮窗本地显示偏好属于设备本地偏好，存储键为 `focusFloatingWindow.bounds` 和 `focusFloatingWindow.display`，不进入同步合同。
 - `focusFloatingWindow.display` 包含 `layoutPreset / showTargetName / width / height`；三档预设为 `compact 220x96`、`standard 260x128`、`bar 320x72`，切换预设时会重置实际宽高。
 - 悬浮窗宽高范围限制为 `220..420` 与 `72..220`，主进程按实际尺寸重新约束 bounds；renderer 由实际尺寸推导 `bar / stack / standard` 响应式布局。
-- 透明悬浮窗必须在入口层和 renderer 层同时保证 `html / body / #root / main` 透明且填满视口，避免圆角外露出全局浅色背景。
+- 悬浮窗窗口本体使用非透明、非白色背景以保留 Windows 原生边缘缩放命中；入口层和 renderer 层仍必须保证 `html / body / #root / main` 透明且填满视口，避免圆角内外露出全局浅色背景。
 - 主窗口全屏沉浸时，悬浮窗由主进程隐藏；退出全屏后按用户本轮打开状态恢复。
 
 ## 6. 当前关键边界

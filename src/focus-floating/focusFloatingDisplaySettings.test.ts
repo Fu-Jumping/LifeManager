@@ -184,7 +184,7 @@ describe('focus floating display settings', () => {
     })).toEqual(expect.objectContaining({
       responsiveLayout: 'stack',
       density: 'comfortable',
-      actionSize: 26,
+      actionSize: 28,
     }));
 
     expect(buildFocusFloatingResponsiveMetrics({
@@ -240,6 +240,30 @@ describe('focus floating display settings', () => {
     expect(large.primaryFontSize).toBeGreaterThan(small.primaryFontSize);
     expect(large.actionSize).toBeGreaterThan(small.actionSize);
     expect(large.gap).toBeGreaterThan(small.gap);
+  });
+
+  it('does not shrink visual elements when the same-width floating window gets taller', () => {
+    const standard = buildDefaultMetrics(260, 128);
+    const taller = buildDefaultMetrics(260, 180);
+
+    expect(taller.ringSize).toBeGreaterThan(standard.ringSize);
+    expect(taller.primaryFontSize).toBeGreaterThanOrEqual(standard.primaryFontSize);
+    expect(taller.actionSize).toBeGreaterThanOrEqual(standard.actionSize);
+  });
+
+  it('uses a stacked layout for narrow-tall dimensions so controls get their own row', () => {
+    const metrics = buildDefaultMetrics(260, 180);
+
+    expect(metrics.responsiveLayout).toBe('stack');
+    const verticalBudget = (
+      metrics.paddingBlock * 2 +
+      metrics.ringSize +
+      metrics.targetHeight +
+      metrics.actionSize +
+      metrics.gap * 2
+    );
+
+    expect(verticalBudget).toBeLessThanOrEqual(180);
   });
 
   it('keeps standard-layout ring size scaling across standard custom dimensions', () => {

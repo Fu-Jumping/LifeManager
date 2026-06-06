@@ -443,7 +443,8 @@ html.focus-floating-window-html body,
 
 .focus-floating-window[data-responsive-layout="stack"] {
   grid-template-columns: 1fr;
-  grid-template-rows: var(--floating-ring-size) auto;
+  grid-template-rows: var(--floating-ring-size) max-content;
+  align-content: center;
   justify-items: center;
 }
 
@@ -458,6 +459,7 @@ html.focus-floating-window-html body,
 .focus-floating-window[data-responsive-layout="stack"] .focus-floating-window__content {
   width: 100%;
   min-height: 0;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: start;
   padding: 0;
@@ -469,6 +471,7 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-responsive-layout="stack"] .focus-floating-window__actions {
+  flex: 0 0 var(--floating-action-size);
   justify-content: center;
 }
 

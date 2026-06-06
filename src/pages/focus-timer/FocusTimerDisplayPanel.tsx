@@ -53,16 +53,6 @@ const SizeControl: React.FC<SizeControlProps> = ({
   }, [max, min, step]);
   const [draftValue, setDraftValue] = React.useState(() => normalizeSizeValue(value));
   const [isSliding, setIsSliding] = React.useState(false);
-  const sliderCommitTimerRef = React.useRef<number | null>(null);
-
-  const clearSliderCommitTimer = React.useCallback(() => {
-    if (sliderCommitTimerRef.current === null) {
-      return;
-    }
-
-    window.clearTimeout(sliderCommitTimerRef.current);
-    sliderCommitTimerRef.current = null;
-  }, []);
 
   React.useEffect(() => {
     if (!isSliding) {
@@ -70,23 +60,12 @@ const SizeControl: React.FC<SizeControlProps> = ({
     }
   }, [isSliding, normalizeSizeValue, value]);
 
-  React.useEffect(() => clearSliderCommitTimer, [clearSliderCommitTimer]);
-
   const commitValue = React.useCallback((nextValue: number) => {
     const normalizedValue = normalizeSizeValue(nextValue);
-    clearSliderCommitTimer();
     setIsSliding(false);
     setDraftValue(normalizedValue);
     onChange(normalizedValue);
-  }, [clearSliderCommitTimer, normalizeSizeValue, onChange]);
-
-  const scheduleSliderCommit = React.useCallback((nextValue: number) => {
-    clearSliderCommitTimer();
-    sliderCommitTimerRef.current = window.setTimeout(() => {
-      sliderCommitTimerRef.current = null;
-      commitValue(nextValue);
-    }, 180);
-  }, [clearSliderCommitTimer, commitValue]);
+  }, [normalizeSizeValue, onChange]);
 
   const getSingleValue = (nextValue: number | number[] | null): number | null => {
     if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
@@ -101,7 +80,6 @@ const SizeControl: React.FC<SizeControlProps> = ({
     const normalizedValue = normalizeSizeValue(singleValue);
     setIsSliding(true);
     setDraftValue(normalizedValue);
-    scheduleSliderCommit(normalizedValue);
   };
 
   const handleSliderChangeComplete = (nextValue: number | number[]) => {
@@ -112,7 +90,6 @@ const SizeControl: React.FC<SizeControlProps> = ({
     }
 
     setIsSliding(false);
-    clearSliderCommitTimer();
   };
 
   const handleInputChange = (nextValue: number | null) => {
