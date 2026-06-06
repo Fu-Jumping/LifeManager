@@ -143,6 +143,62 @@ describe('shared settings sync metadata', () => {
     expect(normalized.userSettingsEnvelope.metadata.userSettingsPathOperations['focus.defaultDuration']).toBeNull();
   });
 
+  it('normalizes focus display settings as syncable user settings', () => {
+    const normalized = normalizeSettings({});
+
+    expect(normalized.settings.focus.display).toEqual({
+      clockMode: 'timer',
+      clockHourCycle: '24h',
+      showClockSeconds: false,
+      fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+      timeSize: 'normal',
+    });
+    expect(normalized.userSettings.focus.display).toEqual(normalized.settings.focus.display);
+  });
+
+  it('tracks focus display settings as independent user settings paths', () => {
+    const before = normalizeSettings({}).settings;
+    const after = applyUserSettingsPathMetadata(before, {
+      focus: {
+        display: {
+          clockMode: 'both',
+          clockHourCycle: '12h',
+          showClockSeconds: true,
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          timeSize: 'large',
+        },
+      },
+    }, '2026-06-06T03:00:00.000Z');
+
+    expect(after.focus.display).toEqual({
+      clockMode: 'both',
+      clockHourCycle: '12h',
+      showClockSeconds: true,
+      fontFamily: "'Georgia', 'Times New Roman', serif",
+      timeSize: 'large',
+    });
+    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.clockMode']).toBe(
+      '2026-06-06T03:00:00.000Z',
+    );
+    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.clockHourCycle']).toBe(
+      '2026-06-06T03:00:00.000Z',
+    );
+    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.showClockSeconds']).toBe(
+      '2026-06-06T03:00:00.000Z',
+    );
+    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.fontFamily']).toBe(
+      '2026-06-06T03:00:00.000Z',
+    );
+    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.timeSize']).toBe(
+      '2026-06-06T03:00:00.000Z',
+    );
+    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.clockMode']).toBe('upsert');
+    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.clockHourCycle']).toBe('upsert');
+    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.showClockSeconds']).toBe('upsert');
+    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.fontFamily']).toBe('upsert');
+    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.timeSize']).toBe('upsert');
+  });
+
   it('updates metadata only for changed syncable user settings paths', () => {
     const before = normalizeSettings({
       general: {

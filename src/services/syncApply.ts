@@ -109,6 +109,16 @@ const getSettingsPathValue = (
       return settings.focus.allowManualEntry;
     case 'focus.sounds.enabled':
       return settings.focus.sounds.enabled;
+    case 'focus.display.clockMode':
+      return settings.focus.display.clockMode;
+    case 'focus.display.clockHourCycle':
+      return settings.focus.display.clockHourCycle;
+    case 'focus.display.showClockSeconds':
+      return settings.focus.display.showClockSeconds;
+    case 'focus.display.fontFamily':
+      return settings.focus.display.fontFamily;
+    case 'focus.display.timeSize':
+      return settings.focus.display.timeSize;
     case 'notifications.dailySummary.enabled':
       return settings.notifications.dailySummary.enabled;
     case 'notifications.dailySummary.time':
@@ -184,6 +194,16 @@ const getDefaultSettingsPathValue = (path: UserSettingsPath): unknown => {
       return DEFAULT_USER_SETTINGS.focus.allowManualEntry;
     case 'focus.sounds.enabled':
       return DEFAULT_USER_SETTINGS.focus.sounds.enabled;
+    case 'focus.display.clockMode':
+      return DEFAULT_USER_SETTINGS.focus.display.clockMode;
+    case 'focus.display.clockHourCycle':
+      return DEFAULT_USER_SETTINGS.focus.display.clockHourCycle;
+    case 'focus.display.showClockSeconds':
+      return DEFAULT_USER_SETTINGS.focus.display.showClockSeconds;
+    case 'focus.display.fontFamily':
+      return DEFAULT_USER_SETTINGS.focus.display.fontFamily;
+    case 'focus.display.timeSize':
+      return DEFAULT_USER_SETTINGS.focus.display.timeSize;
     case 'notifications.dailySummary.enabled':
       return DEFAULT_USER_SETTINGS.notifications.dailySummary.enabled;
     case 'notifications.dailySummary.time':
@@ -296,6 +316,26 @@ const setSettingsPathValue = (
     case 'focus.sounds.enabled':
       settings.focus.sounds.enabled =
         value as AppSettings['focus']['sounds']['enabled'];
+      return;
+    case 'focus.display.clockMode':
+      settings.focus.display.clockMode =
+        value as AppSettings['focus']['display']['clockMode'];
+      return;
+    case 'focus.display.clockHourCycle':
+      settings.focus.display.clockHourCycle =
+        value as AppSettings['focus']['display']['clockHourCycle'];
+      return;
+    case 'focus.display.showClockSeconds':
+      settings.focus.display.showClockSeconds =
+        value as AppSettings['focus']['display']['showClockSeconds'];
+      return;
+    case 'focus.display.fontFamily':
+      settings.focus.display.fontFamily =
+        value as AppSettings['focus']['display']['fontFamily'];
+      return;
+    case 'focus.display.timeSize':
+      settings.focus.display.timeSize =
+        value as AppSettings['focus']['display']['timeSize'];
       return;
     case 'notifications.dailySummary.enabled':
       settings.notifications.dailySummary.enabled =

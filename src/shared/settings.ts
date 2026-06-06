@@ -51,6 +51,11 @@ export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
   'focus.defaultDuration',
   'focus.allowManualEntry',
   'focus.sounds.enabled',
+  'focus.display.clockMode',
+  'focus.display.clockHourCycle',
+  'focus.display.showClockSeconds',
+  'focus.display.fontFamily',
+  'focus.display.timeSize',
   'notifications.dailySummary.enabled',
   'notifications.dailySummary.time',
   'notifications.focusReminder.enabled',
@@ -75,6 +80,14 @@ export const DEFAULT_DAILY_SUMMARY_SECTIONS: AppSettings['dailySummary']['sectio
   projectProgress: true,
   habits: true,
   tomorrowTasks: true,
+};
+
+export const DEFAULT_FOCUS_DISPLAY_SETTINGS: AppSettings['focus']['display'] = {
+  clockMode: 'timer',
+  clockHourCycle: '24h',
+  showClockSeconds: false,
+  fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+  timeSize: 'normal',
 };
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -108,6 +121,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     sounds: {
       enabled: true,
     },
+    display: { ...DEFAULT_FOCUS_DISPLAY_SETTINGS },
   },
   notifications: {
     dailySummary: {
@@ -574,6 +588,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       ...base.focus.sounds,
       ...settings?.focus?.sounds,
     },
+    display: {
+      ...base.focus.display,
+      ...settings?.focus?.display,
+    },
   },
   notifications: {
     ...base.notifications,
@@ -674,6 +692,7 @@ const buildUserSettings = (settings: AppSettings): UserSettings => ({
     sounds: {
       enabled: settings.focus.sounds.enabled,
     },
+    display: { ...settings.focus.display },
   },
   notifications: {
     dailySummary: { ...settings.notifications.dailySummary },
@@ -756,6 +775,16 @@ const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath
       return settings.focus.allowManualEntry;
     case 'focus.sounds.enabled':
       return settings.focus.sounds.enabled;
+    case 'focus.display.clockMode':
+      return settings.focus.display.clockMode;
+    case 'focus.display.clockHourCycle':
+      return settings.focus.display.clockHourCycle;
+    case 'focus.display.showClockSeconds':
+      return settings.focus.display.showClockSeconds;
+    case 'focus.display.fontFamily':
+      return settings.focus.display.fontFamily;
+    case 'focus.display.timeSize':
+      return settings.focus.display.timeSize;
     case 'notifications.dailySummary.enabled':
       return settings.notifications.dailySummary.enabled;
     case 'notifications.dailySummary.time':

@@ -410,6 +410,24 @@ export interface DailySummarySections {
   tomorrowTasks: boolean;
 }
 
+export type FocusClockDisplayMode = 'timer' | 'clock' | 'both';
+export type FocusClockHourCycle = '24h' | '12h';
+export type FocusTimeSize = 'compact' | 'normal' | 'large';
+export type FocusFloatingLayoutPreset = 'compact' | 'standard' | 'bar';
+
+export interface FocusDisplaySettings {
+  clockMode: FocusClockDisplayMode;
+  clockHourCycle: FocusClockHourCycle;
+  showClockSeconds: boolean;
+  fontFamily: string;
+  timeSize: FocusTimeSize;
+}
+
+export interface FocusFloatingDisplaySettings {
+  layoutPreset: FocusFloatingLayoutPreset;
+  showTargetName: boolean;
+}
+
 export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky';
 
 export interface StartupThemeSnapshot {
@@ -456,6 +474,7 @@ export interface AppSettings {
       enabled?: boolean;
       volume: number;
     };
+    display: FocusDisplaySettings;
   };
   notifications: {
     dailySummary: {
@@ -515,6 +534,11 @@ export type UserSettingsPath =
   | 'focus.defaultDuration'
   | 'focus.allowManualEntry'
   | 'focus.sounds.enabled'
+  | 'focus.display.clockMode'
+  | 'focus.display.clockHourCycle'
+  | 'focus.display.showClockSeconds'
+  | 'focus.display.fontFamily'
+  | 'focus.display.timeSize'
   | 'notifications.dailySummary.enabled'
   | 'notifications.dailySummary.time'
   | 'notifications.focusReminder.enabled'
@@ -550,8 +574,9 @@ export type AppSettingsPatch = {
   general?: Partial<AppSettings['general']>;
   companion?: Partial<AppSettings['companion']>;
   schedule?: Partial<AppSettings['schedule']>;
-  focus?: Partial<Omit<AppSettings['focus'], 'sounds'>> & {
+  focus?: Partial<Omit<AppSettings['focus'], 'sounds' | 'display'>> & {
     sounds?: Partial<AppSettings['focus']['sounds']>;
+    display?: Partial<AppSettings['focus']['display']>;
   };
   notifications?: Partial<Omit<AppSettings['notifications'], 'dailySummary' | 'focusReminder'>> & {
     dailySummary?: Partial<AppSettings['notifications']['dailySummary']>;
@@ -575,6 +600,7 @@ export type UserSettings = {
     defaultDuration: AppSettings['focus']['defaultDuration'];
     allowManualEntry: AppSettings['focus']['allowManualEntry'];
     sounds: Pick<AppSettings['focus']['sounds'], 'enabled'>;
+    display: AppSettings['focus']['display'];
   };
   notifications: AppSettings['notifications'];
   diet: AppSettings['diet'];
