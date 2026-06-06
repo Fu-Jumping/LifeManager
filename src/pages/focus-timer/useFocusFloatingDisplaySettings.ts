@@ -32,6 +32,8 @@ const getElectronAPI = () => (
   typeof window === 'undefined' ? undefined : window.electronAPI
 );
 
+const STALE_BROADCAST_GUARD_MS = 3_000;
+
 export const useFocusFloatingDisplaySettings =
   (): UseFocusFloatingDisplaySettingsResult => {
     const [displaySettings, setDisplaySettingsState] =
@@ -40,6 +42,46 @@ export const useFocusFloatingDisplaySettings =
       );
     const displaySettingsRef = React.useRef(displaySettings);
     const updateSequenceRef = React.useRef(0);
+    const pendingUpdateRef = React.useRef<{
+      sequence: number;
+      optimisticSettings: FocusFloatingDisplaySettings;
+    } | null>(null);
+    const staleBroadcastGuardsRef = React.useRef<Array<{
+      settings: FocusFloatingDisplaySettings;
+      expiresAt: number;
+    }>>([]);
+
+    const pruneStaleBroadcastGuards = React.useCallback(() => {
+      const now = Date.now();
+      staleBroadcastGuardsRef.current = staleBroadcastGuardsRef.current
+        .filter((item) => item.expiresAt > now);
+      return staleBroadcastGuardsRef.current;
+    }, []);
+
+    const rememberStaleBroadcastGuard = React.useCallback((
+      settings: FocusFloatingDisplaySettings,
+    ) => {
+      const guards = pruneStaleBroadcastGuards()
+        .filter((item) => !isSameFloatingDisplaySettings(item.settings, settings));
+      guards.push({
+        settings,
+        expiresAt: Date.now() + STALE_BROADCAST_GUARD_MS,
+      });
+      staleBroadcastGuardsRef.current = guards.slice(-8);
+    }, [pruneStaleBroadcastGuards]);
+
+    const forgetStaleBroadcastGuard = React.useCallback((
+      settings: FocusFloatingDisplaySettings,
+    ) => {
+      staleBroadcastGuardsRef.current = pruneStaleBroadcastGuards()
+        .filter((item) => !isSameFloatingDisplaySettings(item.settings, settings));
+    }, [pruneStaleBroadcastGuards]);
+
+    const isGuardedStaleBroadcast = React.useCallback((
+      settings: FocusFloatingDisplaySettings,
+    ) => pruneStaleBroadcastGuards()
+      .some((item) => isSameFloatingDisplaySettings(item.settings, settings)),
+    [pruneStaleBroadcastGuards]);
 
     const setDisplaySettings = React.useCallback((nextValue: unknown) => {
       const nextSettings = normalizeFocusFloatingDisplaySettings(nextValue);
@@ -61,23 +103,39 @@ export const useFocusFloatingDisplaySettings =
 
       const previousSettings = displaySettingsRef.current;
       const optimisticSettings = mergeFocusFloatingDisplaySettings(previousSettings, patch);
+      const pendingUpdate = pendingUpdateRef.current;
+      if (
+        pendingUpdate &&
+        !isSameFloatingDisplaySettings(pendingUpdate.optimisticSettings, optimisticSettings)
+      ) {
+        rememberStaleBroadcastGuard(pendingUpdate.optimisticSettings);
+      }
+      forgetStaleBroadcastGuard(optimisticSettings);
+
       const sequence = updateSequenceRef.current + 1;
       updateSequenceRef.current = sequence;
+      pendingUpdateRef.current = {
+        sequence,
+        optimisticSettings,
+      };
       setDisplaySettings(optimisticSettings);
 
       void api.focusFloatingUpdateDisplaySettings(patch)
         .then((settings) => {
           if (sequence === updateSequenceRef.current) {
+            pendingUpdateRef.current = null;
+            forgetStaleBroadcastGuard(normalizeFocusFloatingDisplaySettings(settings));
             setDisplaySettings(settings);
           }
         })
         .catch((error) => {
           console.error('Failed to save focus floating display settings', error);
           if (sequence === updateSequenceRef.current) {
+            pendingUpdateRef.current = null;
             setDisplaySettings(previousSettings);
           }
         });
-    }, [setDisplaySettings]);
+    }, [forgetStaleBroadcastGuard, rememberStaleBroadcastGuard, setDisplaySettings]);
 
     React.useEffect(() => {
       const api = getElectronAPI();
@@ -92,14 +150,30 @@ export const useFocusFloatingDisplaySettings =
         .catch(() => undefined);
 
       const unsubscribe = api?.focusFloatingSubscribeDisplaySettings?.((settings) => {
-        setDisplaySettings(settings);
+        const nextSettings = normalizeFocusFloatingDisplaySettings(settings);
+        const pendingUpdate = pendingUpdateRef.current;
+
+        if (pendingUpdate) {
+          if (isSameFloatingDisplaySettings(nextSettings, pendingUpdate.optimisticSettings)) {
+            pendingUpdateRef.current = null;
+            forgetStaleBroadcastGuard(nextSettings);
+            setDisplaySettings(nextSettings);
+          }
+          return;
+        }
+
+        if (isGuardedStaleBroadcast(nextSettings)) {
+          return;
+        }
+
+        setDisplaySettings(nextSettings);
       });
 
       return () => {
         cancelled = true;
         unsubscribe?.();
       };
-    }, [setDisplaySettings]);
+    }, [forgetStaleBroadcastGuard, isGuardedStaleBroadcast, setDisplaySettings]);
 
     return {
       displaySettings,

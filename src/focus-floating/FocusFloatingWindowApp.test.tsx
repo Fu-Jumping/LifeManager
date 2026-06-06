@@ -708,6 +708,9 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
     expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle');
     expect(focusFloatingWindowCss).toContain('-webkit-app-region: no-drag');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*pointer-events:\s*auto;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*touch-action:\s*none;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(0,\s*0,\s*0,\s*0\.01\);/s);
     expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
     expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
     expect(focusFloatingWindowCss).toContain('cursor: nesw-resize');

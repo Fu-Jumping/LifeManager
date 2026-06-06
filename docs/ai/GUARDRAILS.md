@@ -291,9 +291,9 @@
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗设置面板中减小宽度或高度后，真实窗口仍不能可靠缩小；鼠标移到透明无边框悬浮窗边缘时没有 resize 光标，也无法通过边缘/四角拖动调整大小。
 - 错误方向：只把 Electron `BrowserWindow` 设为 `resizable: true`，并用 mock `resized` 事件证明尺寸会持久化；这不能证明 Windows 透明无边框窗口真实边缘命中可用，也会被整卡 `-webkit-app-region: drag` 吞掉鼠标命中。
-- 正确做法：透明无边框悬浮窗必须使用 renderer 自定义八向 resize handle，handle 区域设置 `-webkit-app-region: no-drag` 和对应 cursor；renderer 只发送 `edge + delta`，主进程通过 `focus-floating:resize-by-delta` 统一 `setBounds`、clamp 到 `220..420 / 72..220`、写回 `focusFloatingWindow.display` 和 bounds，并广播给主窗口与悬浮窗。
+- 正确做法：透明无边框悬浮窗必须使用 renderer 自定义八向 resize handle，handle 区域设置 `-webkit-app-region: no-drag`、`pointer-events: auto`、对应 cursor 和极低透明度可命中背景，避免完全透明命中层在真实 Electron/Windows 下不稳定；renderer 只发送 `edge + delta`，主进程通过 `focus-floating:resize-by-delta` 统一 `setBounds`、clamp 到 `220..420 / 72..220`、写回 `focusFloatingWindow.display` 和 bounds，并广播给主窗口与悬浮窗。
 - 触发条件：调整 Electron 透明窗口、悬浮窗可拖拽/可缩放区域、`-webkit-app-region`、窗口尺寸持久化、preload IPC、设置面板宽高或悬浮窗响应式布局时。
-- 防复犯检查项：必须同时验证 8 个 handle DOM、四类 cursor、pointer delta IPC、主进程 `setBounds` 缩放、左/上边拖动时 x/y 语义、设置面板从大尺寸回退到小尺寸、尺寸广播与本地持久化；不得只用 `resizable: true` 或模拟 `resized` 事件作为交付证据。
+- 防复犯检查项：必须同时验证 8 个 handle DOM、四类 cursor、handle 可命中背景、pointer delta IPC、主进程 `setBounds` 缩放、左/上边拖动时 x/y 语义、设置面板从大尺寸回退到小尺寸、旧尺寸广播不得覆盖新的本地尺寸意图、尺寸广播与本地持久化；不得只用 `resizable: true` 或模拟 `resized` 事件作为交付证据。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / electron focusFloatingWindow / electron preload / electron main / focusFloatingDisplaySettings
 
 - 日期：2026-05

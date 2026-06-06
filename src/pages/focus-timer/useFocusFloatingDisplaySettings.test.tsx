@@ -227,6 +227,69 @@ describe('useFocusFloatingDisplaySettings', () => {
     expect(result.current.displaySettings.width).toBe(220);
   });
 
+  it('ignores stale floating display broadcasts while a newer local size update is pending', async () => {
+    const firstUpdate = createDeferred<FocusFloatingDisplaySettings>();
+    const secondUpdate = createDeferred<FocusFloatingDisplaySettings>();
+    const firstResponse = normalizeFocusFloatingDisplaySettings({
+      ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+      width: 420,
+    });
+    const secondResponse = normalizeFocusFloatingDisplaySettings({
+      ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+      width: 220,
+    });
+    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+      focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
+      focusFloatingUpdateDisplaySettings: vi.fn((patch) => {
+        currentSettings = mergeFocusFloatingDisplaySettings(currentSettings, patch);
+        if ((window.electronAPI?.focusFloatingUpdateDisplaySettings as ReturnType<typeof vi.fn>).mock.calls.length === 1) {
+          return firstUpdate.promise;
+        }
+        return secondUpdate.promise;
+      }),
+      focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
+        displayListener = callback;
+        return unsubscribe;
+      }),
+    };
+
+    const { result } = renderHook(() => useFocusFloatingDisplaySettings());
+
+    await waitFor(() => {
+      expect(result.current.displaySettings).toEqual(DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
+    });
+
+    act(() => {
+      result.current.setWidth(420);
+    });
+    expect(result.current.displaySettings.width).toBe(420);
+
+    act(() => {
+      result.current.setWidth(220);
+    });
+    expect(result.current.displaySettings.width).toBe(220);
+
+    act(() => {
+      displayListener?.(firstResponse);
+    });
+
+    expect(result.current.displaySettings.width).toBe(220);
+
+    await act(async () => {
+      secondUpdate.resolve(secondResponse);
+      await secondUpdate.promise;
+      await Promise.resolve();
+    });
+
+    expect(result.current.displaySettings.width).toBe(220);
+
+    act(() => {
+      displayListener?.(firstResponse);
+    });
+
+    expect(result.current.displaySettings.width).toBe(220);
+  });
+
   it('allows width and height to move down after larger optimistic values', async () => {
     (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
