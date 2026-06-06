@@ -29,8 +29,10 @@ const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-const RESIZE_EDGE_HIT_SIZE = 22;
-const RESIZE_CORNER_HIT_SIZE = 32;
+const RESIZE_EDGE_HIT_SIZE = 28;
+const RESIZE_CORNER_INLINE_HIT_SIZE = 42;
+const RESIZE_CORNER_BLOCK_MAX_HIT_SIZE = 42;
+const RESIZE_CORNER_BLOCK_HEIGHT_RATIO = 0.4;
 const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
   n: 'ns-resize',
   s: 'ns-resize',
@@ -148,14 +150,18 @@ const getResizeEdgeFromPoint = (
     return null;
   }
 
+  const cornerBlockHitSize = Math.min(
+    RESIZE_CORNER_BLOCK_MAX_HIT_SIZE,
+    bounds.height * RESIZE_CORNER_BLOCK_HEIGHT_RATIO,
+  );
   const nearTop = clientY - bounds.top <= RESIZE_EDGE_HIT_SIZE;
   const nearBottom = bounds.bottom - clientY <= RESIZE_EDGE_HIT_SIZE;
   const nearLeft = clientX - bounds.left <= RESIZE_EDGE_HIT_SIZE;
   const nearRight = bounds.right - clientX <= RESIZE_EDGE_HIT_SIZE;
-  const nearTopCorner = clientY - bounds.top <= RESIZE_CORNER_HIT_SIZE;
-  const nearBottomCorner = bounds.bottom - clientY <= RESIZE_CORNER_HIT_SIZE;
-  const nearLeftCorner = clientX - bounds.left <= RESIZE_CORNER_HIT_SIZE;
-  const nearRightCorner = bounds.right - clientX <= RESIZE_CORNER_HIT_SIZE;
+  const nearTopCorner = clientY - bounds.top <= cornerBlockHitSize;
+  const nearBottomCorner = bounds.bottom - clientY <= cornerBlockHitSize;
+  const nearLeftCorner = clientX - bounds.left <= RESIZE_CORNER_INLINE_HIT_SIZE;
+  const nearRightCorner = bounds.right - clientX <= RESIZE_CORNER_INLINE_HIT_SIZE;
 
   if (nearTopCorner && nearLeftCorner) return 'nw';
   if (nearTopCorner && nearRightCorner) return 'ne';

@@ -1070,7 +1070,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(target.style.getPropertyValue('--focus-floating-target-width')).toBe('96px');
   });
 
-  it('uses rounded native-resizable chrome without the old hard white border', async () => {
+  it('uses rounded renderer-resizable chrome without the old hard white border', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const focusFloatingWindowCss = readFileSync(
@@ -1106,10 +1106,16 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-layer\s*\{[^}]*pointer-events:\s*none;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*pointer-events:\s*auto;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*touch-action:\s*none;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.001\);/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*22px;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*22px;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*32px;[^}]*height:\s*32px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.02\);/s);
+    expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.00[0-9]\);/s);
+    expect(focusFloatingWindowCss).toContain('--floating-resize-edge-size: 28px');
+    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-inline-size: 42px');
+    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-block-size: min(42px, 40vh)');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*var\(--floating-resize-edge-size\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*var\(--floating-resize-edge-size\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/s);
+    expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*top:\s*var\(--floating-resize-corner-block-size\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*var\(--floating-resize-corner-inline-size\);[^}]*height:\s*var\(--floating-resize-corner-block-size\);/s);
     expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
     expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
     expect(focusFloatingWindowCss).toContain('cursor: nwse-resize');
