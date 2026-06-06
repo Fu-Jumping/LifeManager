@@ -512,8 +512,11 @@ describe('FocusFloatingWindowApp', () => {
     }));
     await flushEffects();
 
+    expect(document.querySelector('.focus-floating-window__resize-layer')).toBeInTheDocument();
     (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const).forEach((edge) => {
-      expect(screen.getByTestId(`focus-floating-resize-${edge}`)).toBeInTheDocument();
+      const handle = screen.getByTestId(`focus-floating-resize-${edge}`);
+      expect(handle).toBeInTheDocument();
+      expect(handle.closest('.focus-floating-window__resize-layer')).toBeInTheDocument();
     });
   });
 
@@ -1092,18 +1095,21 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
     expect(focusFloatingWindowCss).toContain('-webkit-app-region: no-drag');
     expect(focusFloatingWindowCss).toContain('data-dragging="true"');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-layer');
     expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle');
     expect(focusFloatingWindowCss).toContain('data-resize-edge');
     expect(focusFloatingWindowCss).toContain('data-hover-resize-edge');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="n"]');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="se"]');
     expect(focusFloatingWindowCss).toContain('[data-hover-resize-edge="n"]');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-layer\s*\{[^}]*inset:\s*0;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-layer\s*\{[^}]*pointer-events:\s*none;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*pointer-events:\s*auto;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*touch-action:\s*none;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(0,\s*0,\s*0,\s*0\.01\);/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*(1[4-9]|2\d)px;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*(1[4-9]|2\d)px;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*(2[2-9]|3\d)px;[^}]*height:\s*(2[2-9]|3\d)px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.001\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*22px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*22px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*32px;[^}]*height:\s*32px;/s);
     expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
     expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
     expect(focusFloatingWindowCss).toContain('cursor: nwse-resize');

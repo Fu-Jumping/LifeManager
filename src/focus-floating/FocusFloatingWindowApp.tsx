@@ -29,8 +29,8 @@ const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-const RESIZE_EDGE_HIT_SIZE = 18;
-const RESIZE_CORNER_HIT_SIZE = 28;
+const RESIZE_EDGE_HIT_SIZE = 22;
+const RESIZE_CORNER_HIT_SIZE = 32;
 const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
   n: 'ns-resize',
   s: 'ns-resize',
@@ -343,6 +343,17 @@ const useFocusFloatingWindowChrome = () => {
     startResize(edge, event, { allowResizeHandleTarget: true });
   }, [startResize]);
 
+  const handleResizePointerHover = React.useCallback((
+    edge: FocusFloatingResizeEdge,
+    event: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (event.buttons !== 0 || activeMoveRef.current || activeResizeRef.current) {
+      return;
+    }
+
+    setHoverResizeEdge(edge);
+  }, []);
+
   const handleWindowMovePointerDown = React.useCallback((
     event: React.PointerEvent<HTMLElement>,
   ) => {
@@ -398,6 +409,7 @@ const useFocusFloatingWindowChrome = () => {
     handleWindowHoverPointerMove,
     handleWindowHoverPointerLeave,
     handleResizePointerDown,
+    handleResizePointerHover,
   };
 };
 
@@ -422,6 +434,7 @@ const FocusFloatingWindowApp: React.FC = () => {
     handleWindowHoverPointerMove,
     handleWindowHoverPointerLeave,
     handleResizePointerDown,
+    handleResizePointerHover,
   } = useFocusFloatingWindowChrome();
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
@@ -626,16 +639,19 @@ const FocusFloatingWindowApp: React.FC = () => {
       onPointerMove={handleWindowHoverPointerMove}
       onPointerLeave={handleWindowHoverPointerLeave}
     >
-      {RESIZE_EDGES.map((edge) => (
-        <div
-          key={edge}
-          aria-hidden="true"
-          className={`focus-floating-window__resize-handle focus-floating-window__resize-handle--${edge}`}
-          data-edge={edge}
-          data-testid={`focus-floating-resize-${edge}`}
-          onPointerDown={(event) => handleResizePointerDown(edge, event)}
-        />
-      ))}
+      <div className="focus-floating-window__resize-layer" aria-hidden="true">
+        {RESIZE_EDGES.map((edge) => (
+          <div
+            key={edge}
+            className={`focus-floating-window__resize-handle focus-floating-window__resize-handle--${edge}`}
+            data-edge={edge}
+            data-testid={`focus-floating-resize-${edge}`}
+            onPointerEnter={(event) => handleResizePointerHover(edge, event)}
+            onPointerMove={(event) => handleResizePointerHover(edge, event)}
+            onPointerDown={(event) => handleResizePointerDown(edge, event)}
+          />
+        ))}
+      </div>
 
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
       <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
