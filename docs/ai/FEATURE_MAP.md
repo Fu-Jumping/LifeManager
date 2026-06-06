@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-06-05
+最后更新时间：2026-06-06
 
 建议先读：`LOCATIONS.md`
 
@@ -84,6 +84,8 @@
 - Headless hooks：
   - `src/pages/focus-timer/useFocusSessionBridge.ts`
   - `src/pages/focus-timer/useFocusTimerController.ts`
+  - `src/pages/focus-timer/useFocusDisplaySettings.ts`
+  - `src/pages/focus-timer/useFocusFloatingDisplaySettings.ts`
   - `src/pages/focus-timer/useFocusTimerMedia.ts`
   - `src/pages/focus-timer/useFocusTargets.ts`
   - `src/pages/focus-timer/useFocusRecords.ts`
@@ -99,6 +101,8 @@
   - `src/pages/focus-timer/FocusTargetRow.tsx`
 - 相关服务与工具：
   - `src/shared/focusSessionTypes.ts`
+  - `src/pages/focus-timer/focusDisplaySettings.ts`
+  - `src/focus-floating/focusFloatingDisplaySettings.ts`
   - `src/commands/focus.ts`
   - `src/utils/focusTimer.ts`
   - `src/hooks/useTransientScrollbar.ts`
@@ -115,12 +119,17 @@
   - 全屏态为独立沉浸窗，用户自选背景只作用于右侧计时氛围窗和全屏态，不替换整页温室背景
   - Focus 视觉 QA 已纳入 `figma-greenhouse-parity.mjs`，截图覆盖 1920x1080、2048x1216、1180x860
   - 背景/音频/显示设置面板保持懒加载
-  - 2026-06-05 新增 Electron 专注悬浮窗：主卡可手动打开，独立 renderer surface 通过 `focusFloating=1` 分流，固定 `260x128`、置顶、关闭只隐藏，并与主页面订阅同一个主进程 session snapshot
+  - 2026-06-05 新增 Electron 专注悬浮窗：主卡可手动打开，独立 renderer surface 通过 `focusFloating=1` 分流，置顶、关闭只隐藏，并与主页面订阅同一个主进程 session snapshot
+  - 2026-06-06 修复专注显示设置消费链路：`settings.focus.display` 统一影响普通主卡、全屏沉浸窗和悬浮窗；支持计时 / 真实时钟 / 双显、12/24 小时制、真实时钟秒数、字体和主时间字号
+  - 悬浮窗本地显示偏好保存在 `focusFloatingWindow.display`，支持 `compact 220x96`、`standard 260x128`、`bar 320x72` 三档固定版式和任务名显隐，不进入同步合同
   - 专注会话保存从 renderer 页面移到主进程 runtime + command adapter，必须继续复用 `src/commands/focus.ts` 的跨午夜、dailyStats、任务耗时、习惯记录和 progress 派生链路
 - 典型测试：
   - `electron/focusSessionRuntime.test.ts`
   - `electron/focusSessionCommandAdapter.test.ts`
   - `electron/focusFloatingWindow.test.ts`
+  - `src/pages/focus-timer/focusDisplaySettings.test.ts`
+  - `src/pages/focus-timer/useFocusDisplaySettings.test.tsx`
+  - `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
   - `src/pages/focus-timer/useFocusTimerController.test.tsx`
   - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
   - `src/pages/focus-timer/useFocusTargets.test.tsx`
@@ -137,6 +146,9 @@
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - 适合搜索的关键词：
   - `FocusSessionSnapshot`
+  - `focus.display`
+  - `focusFloatingWindow.display`
+  - `buildFocusTimeDisplay`
   - `focus-floating-window`
   - `focusFloating`
   - `focus-session:snapshot`

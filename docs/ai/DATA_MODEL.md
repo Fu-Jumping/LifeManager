@@ -2,7 +2,7 @@
 
 适用范围：理解 DB 结构、主数据源和镜像层
 
-最后更新时间：2026-05-09
+最后更新时间：2026-06-06
 
 建议先读：`ARCHITECTURE.md`
 
@@ -100,6 +100,13 @@ export interface DailyJournal {
   - `focus.sounds.volume`
   - `interface.*`
   - `sync.serverBaseUrl`
+- 当前明确属于 `userSettings` / 可同步偏好的典型字段包括：
+  - `schedule.*`
+  - `focus.allowManualEntry`
+  - `focus.sounds.enabled`
+  - `focus.display.*`
+  - `notifications.*`
+  - `dailySummary.sections.*`
 - `userSettings` 的同步语义依赖 `syncMetadata.userSettingsPathUpdatedAt` 与 `syncMetadata.userSettingsPathOperations`
 - 因此后续新增设置项时，第一步不是“往 settings 里加字段”，而是先判断它属于 `userSettings` 还是 `deviceSettings`
 
@@ -124,7 +131,18 @@ export interface DailyJournal {
 
 - `schedule.dayStartHour`
 - `focus.sounds`
+- `focus.display`
 - `interface.showSplashScreen`
+
+`focus.display` 是专注时钟的基础显示偏好，属于跨设备 userSettings：
+
+- `clockMode`：专注计时 / 真实时钟 / 双显
+- `clockHourCycle`：`24h` 或 `12h`
+- `showClockSeconds`：真实时钟是否显示秒数
+- `fontFamily`：主时间数字字体风格
+- `timeSize`：主时间数字字号档位
+
+悬浮窗版式和任务名显隐不属于 `DBData.settings`，也不进入 userSettings；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset` 和 `showTargetName`。
 
 ### 2.5 DietRecord / DietFavorite
 
@@ -170,6 +188,8 @@ export interface DailyJournal {
 - 本地背景图 / 本地音频素材路径
 - 默认导出目录
 - 窗口 / 托盘 / 启动页等设备行为偏好
+- 专注悬浮窗位置 `focusFloatingWindow.bounds`
+- 专注悬浮窗本地显示偏好 `focusFloatingWindow.display`
 
 这些内容即使出现在 `settings`、preload bridge 或本地主进程能力中，也不进入当前跨端第一波同步真源。
 

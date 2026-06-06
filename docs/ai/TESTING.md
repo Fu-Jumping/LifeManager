@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-06-05
+最后更新时间：2026-06-06
 
 ## 1. 常用命令
 
@@ -82,6 +82,11 @@ npm run dev
 - `electron/focusSessionRuntime.test.ts`
 - `electron/focusSessionCommandAdapter.test.ts`
 - `electron/focusFloatingWindow.test.ts`
+- `electron/db.handlers.test.ts`
+- `src/shared/settings.test.ts`
+- `src/pages/focus-timer/focusDisplaySettings.test.ts`
+- `src/pages/focus-timer/useFocusDisplaySettings.test.tsx`
+- `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
 - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
 - `src/pages/focus-timer/useFocusTimerController.test.tsx`
 - `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
@@ -94,15 +99,19 @@ npm run dev
 推荐定向命令：
 
 ```powershell
+npx vitest run src/shared/settings.test.ts src/pages/focus-timer/focusDisplaySettings.test.ts src/pages/focus-timer/useFocusDisplaySettings.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx --reporter=verbose
 npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx src/main.lazy.test.tsx --reporter=verbose
 npx vitest run src/pages/focus-timer/useFocusSessionBridge.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx src/pages/focus-timer/FocusTimerGardenScene.test.tsx --reporter=verbose
 npx vitest run src/pages/FocusTimer.pauseResume.test.tsx src/pages/FocusTimer.notificationSync.test.tsx src/pages/FocusTimer.crossMidnight.test.tsx --reporter=verbose
-npx vitest run --config vitest.electron.config.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
 ```
 
 测试边界：
 
 - renderer 测试用 `src/test/focusSession.test-utils.ts` 模拟 `focusSessionSubscribe` 推送 snapshot。
+- 显示设置回归必须同时覆盖 `settings.focus.display`、旧 `localStorage.focusDisplaySettings` 迁移、`clockMode / clockHourCycle / showClockSeconds / fontFamily / timeSize`、以及普通主卡 / 全屏 / 悬浮窗三处消费。
+- 悬浮窗本地设置回归必须覆盖 `focusFloatingWindow.display`，确认 `compact 220x96`、`standard 260x128`、`bar 320x72` 的窗口尺寸与 bounds clamp，不得进入 userSettings envelope。
+- 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
 - 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
 - 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。

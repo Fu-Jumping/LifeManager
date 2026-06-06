@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-05-30
+最后更新时间：2026-06-06
 
 ## 1. 规则优先级与目标
 
@@ -50,8 +50,9 @@
 - 标题格式为 `<type>: <中文摘要>`，例如 `feat: 添加专注悬浮窗运行态`。
 - 正文必须使用中文无序列表描述关键改动、验证或风险。
 - 常用英文关键字包括 `feat`、`fix`、`docs`、`test`、`refactor`、`chore`。
-- 提交频次默认不要过高：除非用户明确要求更细粒度保存，否则应在一个较完整、可验证的阶段完成后再提交。
-- 推荐提交粒度是“较大的功能阶段 / 一组强相关改动 / 一个完整 bug 修复闭环”，不要因为修改了少量文件或刚通过一个小型测试就立刻提交。
+- 提交频次默认不要过高：除非用户明确要求更细粒度保存，否则应在一个较完整、可验证的功能阶段完成后再提交。
+- 推荐提交粒度是“较大的功能阶段 / 一组强相关改动 / 一个完整 bug 修复闭环”，不要因为修改了少量文件、刚通过一个小型测试、或刚完成一个很小的实现切片就立刻提交。
+- 对正在进行的大功能，应优先把“模型/API + 主要 UI 接入 + 定向验证”这类可一起回滚的强相关改动合并为同一阶段提交；计划文档可以单独提交，但普通实现过程不按原子步骤高频提交。
 - 若本轮按阶段多次提交，每次提交都必须遵守该格式。
 
 ### 2.4 架构演进 Gate
@@ -262,6 +263,14 @@
 - 触发条件：修改 `expandedSyncNormalization`、`getDB()` 回填逻辑、健康记录写入链路、`DB_UPDATED_EVENT` 消费逻辑，或新增可同步健康集合的选填字段时。
 - 防复犯检查项：已规范饮食记录缺少 `image/icon/icons/feeling/cost/healthScore` 时连续读取不得调用 `dbUpdate('dietRecords', ...)`；常吃和睡眠增强选填字段不得产出 `undefined` 键；无 `window.electronAPI.dbUpdate` 时写入命令不得显示保存成功；时间线优先消费 `dietRecords` 事件 payload。
 - 关联模块：DietRecord / HealthRecord / db expanded sync normalization / wellness commands
+
+- 日期：2026-06-06
+- 错误现象：专注时钟显示设置保存后，普通主卡、全屏沉浸窗和悬浮窗的时间文字没有跟随变化；独立悬浮窗也无法实时响应主窗口 settings 更新。
+- 错误方向：只在本地 hook 或 localStorage 中保存显示设置，却让 UI 继续直接渲染 `snapshot.displayTime`；独立 renderer 试图依赖主窗口内部状态，而不是通过持久化设置和主进程广播同步。
+- 正确做法：基础显示偏好进入 `settings.focus.display` 和 userSettings 路径级 metadata；普通主卡、全屏和悬浮窗都通过 `focusDisplaySettings.ts` 组合 session snapshot 与显示设置；悬浮窗本地版式和任务名显隐存入 `focusFloatingWindow.display`，并通过 IPC 与主进程广播更新。
+- 触发条件：修改 FocusTimer 显示设置、计时文字、真实时钟、悬浮窗 renderer、跨窗口 settings 广播或 focus session snapshot 渲染时。
+- 防复犯检查项：同时检查普通主卡、全屏沉浸窗、悬浮窗三处是否消费 `buildFocusTimeDisplay`；检查 `clockMode / clockHourCycle / showClockSeconds / fontFamily / timeSize` 是否生效；确认独立悬浮窗不依赖主窗口 localStorage；确认 `focusFloatingWindow.display` 不进入 userSettings envelope。
+- 关联模块：FocusTimer / FocusFloatingWindowApp / focusDisplaySettings / settings sync metadata / electron db broadcast
 
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
@@ -762,6 +771,13 @@
 - 默认继承范围：当前会话后续的 DailySummary 细节样式调整与同类高频视觉微调回合。
 - 反例（不应采用）：每改一次玻璃、边框、间距、材质就自动跑一轮 `lint/test/build/dev`，打断设计收口节奏。
 - 关联模块：DailySummary / 协作流程
+
+- 日期：2026-06-06
+- 偏好类型：协作 / Git
+- 偏好内容：提交频次不要过高；除计划文档等天然独立切片外，默认在较完整、可验证的功能阶段、一组强相关改动、或一个完整 bug 修复闭环完成后再提交。
+- 默认继承范围：本仓库后续所有代码开发、bug 修复、文档同步和收尾提交。
+- 反例（不应采用）：完成一个原子步骤、少量文件变化、或单个小型测试刚通过就立即提交，导致提交噪声过多且回滚粒度过碎。
+- 关联模块：Git workflow / 全局协作规则
 
 ## 7.4 关键对话记录（初始）
 

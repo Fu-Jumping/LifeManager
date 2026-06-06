@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-06-05
+最后更新时间：2026-06-06
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -145,6 +145,11 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 3. 主进程 `electron/db.ts` 写入 lowdb
 4. 渲染进程通过自定义事件刷新本地状态
 
+补充约束：
+
+- 主进程 `db:update` 写入后会通过 `db:updated` 把 `{ key, value }` 广播给其它 renderer window；发起窗口仍由 `src/services/db.ts` 本地派发 `DB_UPDATED_EVENT`。
+- 这个跨窗口广播目前用于独立专注悬浮窗实时响应主窗口里的 `settings` 变更，不能替代同步协议或 command 层 source of truth。
+
 ### 5.2 Notes 文件系统流
 
 典型路径：
@@ -201,13 +206,18 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 3. `electron/main.ts` 把 IPC 转发给 `electron/focusSessionRuntime.ts`
 4. `focusSessionRuntime` 负责 tick、暂停恢复、完成只触发一次、状态 snapshot 广播
 5. 保存专注记录时，runtime 通过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`
-6. `electron/focusFloatingWindow.ts` 负责固定 `260x128` 置顶小窗创建、隐藏、位置保存、全屏隐藏/恢复和返回主窗口
+6. `src/pages/focus-timer/focusDisplaySettings.ts` 把 session snapshot 与 `settings.focus.display` 组合为主时间、副时间和状态文案
+7. `electron/focusFloatingWindow.ts` 负责置顶小窗创建、隐藏、位置保存、三档尺寸切换、全屏隐藏/恢复和返回主窗口
+8. 悬浮窗本地显示偏好通过 `focus-floating:get-display-settings` / `focus-floating:update-display-settings` IPC 与 `focusFloatingWindow.display` 设备本地 store 读写
 
 约束：
 
 - 专注会话运行态的唯一 source of truth 是主进程 runtime，renderer 不再自行维护 interval 或直接保存 focus log。
 - 主页面和悬浮窗都订阅 `focus-session:snapshot`，UI 状态来自同一份 `FocusSessionSnapshot`。
-- 悬浮窗位置属于设备本地偏好，存储键为 `focusFloatingWindow.bounds`，不进入同步合同。
+- 基础显示偏好属于 `settings.focus.display`，进入 userSettings 路径级同步；普通主卡、全屏沉浸窗和悬浮窗必须消费同一显示计算结果。
+- `FocusSessionSnapshot` 不承载字体、真实时钟、秒数、字号或悬浮窗版式等 UI 偏好，避免 runtime 混入 renderer 显示策略。
+- 悬浮窗位置和悬浮窗本地显示偏好属于设备本地偏好，存储键为 `focusFloatingWindow.bounds` 和 `focusFloatingWindow.display`，不进入同步合同。
+- 悬浮窗固定三档尺寸：`compact 220x96`、`standard 260x128`、`bar 320x72`；切换版式时主进程按新尺寸重新约束 bounds。
 - 主窗口全屏沉浸时，悬浮窗由主进程隐藏；退出全屏后按用户本轮打开状态恢复。
 
 ## 6. 当前关键边界
