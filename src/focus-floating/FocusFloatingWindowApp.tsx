@@ -27,6 +27,16 @@ const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+};
 
 const clampProgress = (value: number): number =>
   Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
@@ -94,11 +104,40 @@ const useOverflowMarquee = (text: string) => {
 };
 
 const useFocusFloatingResizeHandles = () => {
+  const [resizeCursorEdge, setResizeCursorEdge] =
+    React.useState<FocusFloatingResizeEdge | null>(null);
   const activeResizeRef = React.useRef<{
     edge: FocusFloatingResizeEdge;
     lastScreenX: number;
     lastScreenY: number;
   } | null>(null);
+
+  React.useEffect(() => {
+    const htmlElement = document.documentElement;
+    const bodyElement = document.body;
+    const previousHtmlCursor = htmlElement.style.cursor;
+    const previousBodyCursor = bodyElement.style.cursor;
+
+    if (resizeCursorEdge) {
+      const cursor = RESIZE_CURSOR_BY_EDGE[resizeCursorEdge];
+      htmlElement.dataset.focusFloatingResizeEdge = resizeCursorEdge;
+      bodyElement.dataset.focusFloatingResizeEdge = resizeCursorEdge;
+      htmlElement.style.cursor = cursor;
+      bodyElement.style.cursor = cursor;
+    } else {
+      delete htmlElement.dataset.focusFloatingResizeEdge;
+      delete bodyElement.dataset.focusFloatingResizeEdge;
+      htmlElement.style.cursor = previousHtmlCursor;
+      bodyElement.style.cursor = previousBodyCursor;
+    }
+
+    return () => {
+      delete htmlElement.dataset.focusFloatingResizeEdge;
+      delete bodyElement.dataset.focusFloatingResizeEdge;
+      htmlElement.style.cursor = previousHtmlCursor;
+      bodyElement.style.cursor = previousBodyCursor;
+    };
+  }, [resizeCursorEdge]);
 
   React.useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -123,6 +162,7 @@ const useFocusFloatingResizeHandles = () => {
 
     const clearActiveResize = () => {
       activeResizeRef.current = null;
+      setResizeCursorEdge(null);
     };
 
     window.addEventListener('pointermove', handlePointerMove);
@@ -138,11 +178,12 @@ const useFocusFloatingResizeHandles = () => {
     };
   }, []);
 
-  return React.useCallback((edge: FocusFloatingResizeEdge) => (
+  const getPointerDownHandler = React.useCallback((edge: FocusFloatingResizeEdge) => (
     event: React.PointerEvent<HTMLElement>,
   ) => {
     event.preventDefault();
     event.stopPropagation();
+    setResizeCursorEdge(edge);
     activeResizeRef.current = {
       edge,
       lastScreenX: event.screenX,
@@ -150,6 +191,23 @@ const useFocusFloatingResizeHandles = () => {
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }, []);
+
+  const getPointerEnterHandler = React.useCallback((edge: FocusFloatingResizeEdge) => () => {
+    setResizeCursorEdge(edge);
+  }, []);
+
+  const handlePointerLeave = React.useCallback(() => {
+    if (!activeResizeRef.current) {
+      setResizeCursorEdge(null);
+    }
+  }, []);
+
+  return {
+    resizeCursorEdge,
+    getPointerDownHandler,
+    getPointerEnterHandler,
+    handlePointerLeave,
+  };
 };
 
 const FocusFloatingWindowApp: React.FC = () => {
@@ -165,7 +223,12 @@ const FocusFloatingWindowApp: React.FC = () => {
   const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
-  const getResizePointerDownHandler = useFocusFloatingResizeHandles();
+  const {
+    resizeCursorEdge,
+    getPointerDownHandler: getResizePointerDownHandler,
+    getPointerEnterHandler: getResizePointerEnterHandler,
+    handlePointerLeave: handleResizePointerLeave,
+  } = useFocusFloatingResizeHandles();
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
   const progress = clampProgress(snapshot.progressPercent);
@@ -348,6 +411,7 @@ const FocusFloatingWindowApp: React.FC = () => {
       data-target-visible={showTargetName ? 'true' : 'false'}
       data-time-size={timeDisplay.timeSize}
       data-clock-mode={timeDisplay.clockMode}
+      data-resize-edge={resizeCursorEdge ?? undefined}
       style={floatingWindowStyle}
       aria-label="专注悬浮窗"
     >
@@ -358,6 +422,8 @@ const FocusFloatingWindowApp: React.FC = () => {
           className={`focus-floating-window__resize-handle focus-floating-window__resize-handle--${edge}`}
           title={`调整悬浮窗大小 ${edge}`}
           aria-label={`调整悬浮窗大小 ${edge}`}
+          onPointerEnter={getResizePointerEnterHandler(edge)}
+          onPointerLeave={handleResizePointerLeave}
           onPointerDown={getResizePointerDownHandler(edge)}
         />
       ))}

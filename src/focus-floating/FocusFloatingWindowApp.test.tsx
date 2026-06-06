@@ -521,6 +521,72 @@ describe('FocusFloatingWindowApp', () => {
     });
   });
 
+  it('keeps the resize cursor active while hovering and dragging transparent window handles', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '光标反馈测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    const handle = screen.getByTestId('focus-floating-resize-se');
+
+    await act(async () => {
+      fireEvent.pointerEnter(handle);
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-resize-edge', 'se');
+    expect(document.documentElement.dataset.focusFloatingResizeEdge).toBe('se');
+    expect(document.body.dataset.focusFloatingResizeEdge).toBe('se');
+    expect(document.documentElement.style.cursor).toBe('nwse-resize');
+    expect(document.body.style.cursor).toBe('nwse-resize');
+
+    await act(async () => {
+      fireEvent.pointerLeave(handle);
+      await Promise.resolve();
+    });
+
+    expect(root).not.toHaveAttribute('data-resize-edge');
+    expect(document.documentElement.dataset.focusFloatingResizeEdge).toBeUndefined();
+    expect(document.body.style.cursor).toBe('');
+
+    await act(async () => {
+      fireEvent.pointerDown(handle, {
+        clientX: 100,
+        clientY: 100,
+        screenX: 100,
+        screenY: 100,
+        pointerId: 1,
+      });
+      fireEvent.pointerLeave(handle);
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-resize-edge', 'se');
+    expect(document.body.style.cursor).toBe('nwse-resize');
+
+    await act(async () => {
+      fireEvent.pointerUp(window, {
+        clientX: 100,
+        clientY: 100,
+        screenX: 100,
+        screenY: 100,
+        pointerId: 1,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).not.toHaveAttribute('data-resize-edge');
+    expect(document.documentElement.dataset.focusFloatingResizeEdge).toBeUndefined();
+    expect(document.body.style.cursor).toBe('');
+  });
+
   it('sends pointer deltas from a resize handle to the preload API until pointerup', async () => {
     const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
       status: 'running',
@@ -698,6 +764,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('height: 100vh;');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="bar"');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="stack"');
+    expect(focusFloatingWindowCss).toContain('data-resize-edge="se"');
     expect(focusFloatingWindowCss).toContain('--focus-floating-ring-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-time-primary-size');
     expect(focusFloatingWindowCss).toContain('--focus-floating-action-size');

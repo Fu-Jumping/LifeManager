@@ -57,6 +57,26 @@ html.focus-floating-window-html body,
   grid-template-columns: calc(var(--floating-ring-size) + var(--floating-gap)) minmax(0, 1fr);
 }
 
+.focus-floating-window[data-resize-edge="n"],
+.focus-floating-window[data-resize-edge="s"] {
+  cursor: ns-resize;
+}
+
+.focus-floating-window[data-resize-edge="e"],
+.focus-floating-window[data-resize-edge="w"] {
+  cursor: ew-resize;
+}
+
+.focus-floating-window[data-resize-edge="ne"],
+.focus-floating-window[data-resize-edge="sw"] {
+  cursor: nesw-resize;
+}
+
+.focus-floating-window[data-resize-edge="nw"],
+.focus-floating-window[data-resize-edge="se"] {
+  cursor: nwse-resize;
+}
+
 .focus-floating-window *,
 .focus-floating-window *::before,
 .focus-floating-window *::after {
@@ -96,9 +116,9 @@ html.focus-floating-window-html body,
 
 .focus-floating-window__resize-handle--n,
 .focus-floating-window__resize-handle--s {
-  left: 14px;
-  right: 14px;
-  height: 8px;
+  left: 18px;
+  right: 18px;
+  height: 12px;
   cursor: ns-resize;
 }
 
@@ -112,9 +132,9 @@ html.focus-floating-window-html body,
 
 .focus-floating-window__resize-handle--e,
 .focus-floating-window__resize-handle--w {
-  top: 14px;
-  bottom: 14px;
-  width: 8px;
+  top: 18px;
+  bottom: 18px;
+  width: 12px;
   cursor: ew-resize;
 }
 
@@ -130,8 +150,8 @@ html.focus-floating-window-html body,
 .focus-floating-window__resize-handle--nw,
 .focus-floating-window__resize-handle--se,
 .focus-floating-window__resize-handle--sw {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 
 .focus-floating-window__resize-handle--ne {
