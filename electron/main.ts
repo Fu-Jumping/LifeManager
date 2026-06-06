@@ -847,6 +847,7 @@ app.on('before-quit', (event) => {
       noLink: true,
     }).then(async (result) => {
       if (result.response !== 0) {
+        trayManager?.cancelQuit();
         return;
       }
 

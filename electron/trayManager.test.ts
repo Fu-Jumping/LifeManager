@@ -240,6 +240,39 @@ describe('tray manager close behavior', () => {
     expect(quitApp).toHaveBeenCalledTimes(1);
   });
 
+  it('can cancel a pending quit so the next close is intercepted again', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const quitApp = vi.fn();
+    const manager = createTrayManager({
+      getCloseAction: () => 'quit',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp,
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+    const firstEvent = { preventDefault: vi.fn() } as any;
+    const secondEvent = { preventDefault: vi.fn() } as any;
+
+    await manager.handleWindowClose(firstEvent, win);
+    expect(firstEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(quitApp).toHaveBeenCalledTimes(1);
+    expect(manager.isQuitting()).toBe(true);
+
+    manager.cancelQuit();
+    expect(manager.isQuitting()).toBe(false);
+
+    await manager.handleWindowClose(secondEvent, win);
+    expect(secondEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(quitApp).toHaveBeenCalledTimes(2);
+  });
+
   it('allows dispose to be called repeatedly and rebuilds a fresh tray afterward', async () => {
     const { createTrayManager } = await import('./trayManager');
 

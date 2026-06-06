@@ -19,6 +19,7 @@ const trayManagerInstance = {
     win.focus();
   }),
   markQuitting: vi.fn(),
+  cancelQuit: vi.fn(),
   dispose: vi.fn(),
 };
 
@@ -113,6 +114,12 @@ class BrowserWindowMock {
   show = vi.fn();
   hide = vi.fn();
   focus = vi.fn();
+  close = vi.fn(() => {
+    const closeListener = this.on.mock.calls.find(([eventName]) => eventName === 'close')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    closeListener?.({ preventDefault: vi.fn() });
+  });
 
   constructor(public options: Record<string, unknown>) {
     browserWindowInstances.push(this);
@@ -542,6 +549,37 @@ describe('main window bootstrap', () => {
       defaultId: 1,
       cancelId: 1,
     }));
+    expect(trayManagerInstance.markQuitting).not.toHaveBeenCalled();
+    expect(appMock.quit).not.toHaveBeenCalled();
+  });
+
+  it('restores quit interception after cancelling the focus quit confirmation', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    const beforeQuitEvent = { preventDefault: vi.fn() };
+    dialogMock.showMessageBox.mockResolvedValue({ response: 1 });
+
+    await startHandler?.({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+    beforeQuitListener?.(beforeQuitEvent);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(beforeQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.cancelQuit).toHaveBeenCalledTimes(1);
     expect(trayManagerInstance.markQuitting).not.toHaveBeenCalled();
     expect(appMock.quit).not.toHaveBeenCalled();
   });

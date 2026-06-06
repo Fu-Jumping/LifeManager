@@ -129,6 +129,10 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     isQuitting = true;
   };
 
+  const cancelQuit = () => {
+    isQuitting = false;
+  };
+
   const dispose = () => {
     disposeTray();
   };
@@ -140,6 +144,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     hideToTray,
     quitApp,
     markQuitting,
+    cancelQuit,
     dispose,
     isQuitting: () => isQuitting,
   };
