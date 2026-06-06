@@ -385,7 +385,7 @@
 
 .focus-floating-window[data-layout-preset="bar"] .focus-floating-window__actions {
   gap: 7px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .focus-floating-window[data-layout-preset="bar"] .focus-floating-window__icon-button {
