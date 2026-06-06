@@ -75,11 +75,18 @@ let lastFocusCompletionNotificationKey: string | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const restoreMainWindow = () => {
+  let wasRecreated = false;
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow();
+    wasRecreated = true;
+  }
+
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
-  if (!mainWindow.isVisible()) {
+  if (wasRecreated || !mainWindow.isVisible()) {
     mainWindow.show();
   }
   mainWindow.focus();

@@ -3,27 +3,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const browserWindowInstances: BrowserWindowMock[] = [];
 let capturedSecondInstanceHandler: (() => void) | null = null;
+let capturedTrayRestoreMainWindow: (() => void) | null = null;
 
 const trayManagerInstance = {
   attachWindow: vi.fn(),
   handleWindowClose: vi.fn(async () => {}),
   showMainWindow: vi.fn(() => {
-    const win = browserWindowInstances[0];
-    if (!win) return;
-    if (win.isMinimized()) {
-      win.restore();
-    }
-    if (!win.isVisible()) {
-      win.show();
-    }
-    win.focus();
+    capturedTrayRestoreMainWindow?.();
   }),
   markQuitting: vi.fn(),
   cancelQuit: vi.fn(),
   dispose: vi.fn(),
 };
 
-const createTrayManagerMock = vi.fn(() => trayManagerInstance);
+const createTrayManagerMock = vi.fn((options: { restoreMainWindow?: () => void }) => {
+  capturedTrayRestoreMainWindow = options.restoreMainWindow ?? null;
+  return trayManagerInstance;
+});
 const registerSingleInstanceGuardMock = vi.fn((_app: unknown, restoreMainWindow: () => void) => {
   capturedSecondInstanceHandler = restoreMainWindow;
   return true;
@@ -270,6 +266,7 @@ describe('main window bootstrap', () => {
     vi.clearAllMocks();
     vi.resetModules();
     capturedSecondInstanceHandler = null;
+    capturedTrayRestoreMainWindow = null;
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173';
   });
 
@@ -339,6 +336,47 @@ describe('main window bootstrap', () => {
     expect(win?.restore).toHaveBeenCalledTimes(1);
     expect(win?.show).toHaveBeenCalledTimes(1);
     expect(win?.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('recreates the main window from the second instance callback when the previous main window was closed', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const firstWindow = browserWindowInstances[0];
+    const closedListener = firstWindow?.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+      | (() => void)
+      | undefined;
+    closedListener?.();
+
+    capturedSecondInstanceHandler?.();
+
+    expect(browserWindowInstances).toHaveLength(2);
+    expect(browserWindowInstances[1]?.show).toHaveBeenCalledTimes(1);
+    expect(browserWindowInstances[1]?.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('recreates the main window from the floating reveal action and opens FocusTimer when the main window was closed', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const firstWindow = browserWindowInstances[0];
+    const closedListener = firstWindow?.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+      | (() => void)
+      | undefined;
+    closedListener?.();
+
+    const revealHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:reveal-main')?.[1] as
+      | (() => boolean)
+      | undefined;
+    revealHandler?.();
+
+    const recreated = browserWindowInstances[1];
+    expect(recreated).toBeTruthy();
+    expect(recreated?.show).toHaveBeenCalledTimes(1);
+    expect(recreated?.focus).toHaveBeenCalledTimes(1);
+    expect(recreated?.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
   });
 
   it('registers a native fullscreen IPC handler for the renderer focus scene', async () => {
