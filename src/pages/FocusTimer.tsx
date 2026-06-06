@@ -1,4 +1,5 @@
 import React from 'react';
+import dayjs from 'dayjs';
 import { App as AntdApp } from 'antd';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
@@ -8,6 +9,8 @@ import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types'
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
 import { FocusTimerGardenScene } from './focus-timer/FocusTimerGardenScene';
+import { normalizeLegacyFocusDisplaySettings } from './focus-timer/focusDisplaySettings';
+import { useFocusDisplaySettings } from './focus-timer/useFocusDisplaySettings';
 import { useFocusRecords } from './focus-timer/useFocusRecords';
 import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
@@ -56,6 +59,17 @@ const sameSelection = (left: FocusSelection, right: FocusSelection): boolean => 
 const isSettingsPanelPortalTarget = (target: HTMLElement): boolean =>
   Boolean(target.closest(SETTINGS_PANEL_PORTAL_SELECTOR));
 
+const toLegacyClockFormat = (
+  hourCycle: AppSettings['focus']['display']['clockHourCycle'],
+  showSeconds: boolean,
+): string => {
+  if (hourCycle === '12h') {
+    return showSeconds ? 'hh:mm:ss A' : 'hh:mm A';
+  }
+
+  return showSeconds ? 'HH:mm:ss' : 'HH:mm';
+};
+
 const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const { message: messageApi, modal: modalApi } = AntdApp.useApp();
   const [appSettings, setAppSettings] = React.useState<AppSettings | null>(null);
@@ -73,6 +87,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [settingsPanelMotion, setSettingsPanelMotion] =
     React.useState<FocusSettingsPanelMotionState>('open');
   const [settingsPanelPosition, setSettingsPanelPosition] = React.useState({ top: 76, left: 32 });
+  const [currentTime, setCurrentTime] = React.useState(dayjs());
 
   const pendingStartSelectionRef = React.useRef<Exclude<FocusSelection, null> | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -170,6 +185,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       });
     },
   });
+  const focusDisplay = useFocusDisplaySettings(appSettings);
+  const { displaySettings } = focusDisplay;
   const {
     audioRef,
     backgrounds,
@@ -181,18 +198,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     audioMode,
     bgMode,
     bgTimerInterval,
-    clockMode,
-    clockFormat,
-    fontFamily,
-    currentTime,
     setCurrentBg,
     setVolume,
     setAudioMode,
     setBgMode,
     setBgTimerInterval,
-    setClockMode,
-    setClockFormat,
-    setFontFamily,
     startNoise,
     pauseNoise,
     playNoise,
@@ -201,6 +211,35 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     removeNoise,
     makeThumbUrl,
   } = media;
+
+  React.useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+
+    const syncToSecond = () => {
+      const delay = 1000 - dayjs().millisecond();
+      timeoutId = setTimeout(() => {
+        setCurrentTime(dayjs());
+        intervalId = setInterval(() => setCurrentTime(dayjs()), 1000);
+      }, delay);
+    };
+
+    syncToSecond();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, []);
+
+  const handleLegacyClockFormatChange = React.useCallback((clockFormat: string) => {
+    const nextSettings = normalizeLegacyFocusDisplaySettings({
+      ...displaySettings,
+      clockFormat,
+    });
+    focusDisplay.setClockHourCycle(nextSettings.clockHourCycle);
+    focusDisplay.setShowClockSeconds(nextSettings.showClockSeconds);
+  }, [displaySettings, focusDisplay]);
 
   const playSfx = React.useCallback((fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
@@ -495,12 +534,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           {renderedSettingsPanel === 'display' ? (
             <Suspense fallback={dialogFallback}>
               <FocusTimerDisplayPanel
-                clockMode={clockMode}
-                clockFormat={clockFormat}
-                fontFamily={fontFamily}
-                onClockModeChange={setClockMode}
-                onClockFormatChange={setClockFormat}
-                onFontFamilyChange={setFontFamily}
+                clockMode={displaySettings.clockMode}
+                clockFormat={toLegacyClockFormat(
+                  displaySettings.clockHourCycle,
+                  displaySettings.showClockSeconds,
+                )}
+                fontFamily={displaySettings.fontFamily}
+                onClockModeChange={focusDisplay.setClockMode}
+                onClockFormatChange={handleLegacyClockFormatChange}
+                onFontFamilyChange={focusDisplay.setFontFamily}
               />
             </Suspense>
           ) : null}

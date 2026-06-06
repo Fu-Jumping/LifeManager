@@ -1,0 +1,149 @@
+import React from 'react';
+import type { AppSettings, FocusDisplaySettings } from '../../types';
+import { updateUserSettings } from '../../commands/settings';
+import { DB_UPDATED_EVENT } from '../../services/db';
+import {
+  normalizeFocusDisplaySettings,
+  normalizeLegacyFocusDisplaySettings,
+} from './focusDisplaySettings';
+
+const LEGACY_FOCUS_DISPLAY_SETTINGS_KEY = 'focusDisplaySettings';
+
+export interface UseFocusDisplaySettingsResult {
+  displaySettings: FocusDisplaySettings;
+  setClockMode: (mode: FocusDisplaySettings['clockMode']) => void;
+  setClockHourCycle: (hourCycle: FocusDisplaySettings['clockHourCycle']) => void;
+  setShowClockSeconds: (showSeconds: boolean) => void;
+  setFontFamily: (fontFamily: string) => void;
+  setTimeSize: (timeSize: FocusDisplaySettings['timeSize']) => void;
+}
+
+const readDisplaySettingsFromAppSettings = (
+  appSettings: AppSettings | null | undefined,
+): FocusDisplaySettings => normalizeFocusDisplaySettings(appSettings?.focus?.display);
+
+const isSameDisplaySettings = (
+  left: FocusDisplaySettings,
+  right: FocusDisplaySettings,
+): boolean =>
+  left.clockMode === right.clockMode &&
+  left.clockHourCycle === right.clockHourCycle &&
+  left.showClockSeconds === right.showClockSeconds &&
+  left.fontFamily === right.fontFamily &&
+  left.timeSize === right.timeSize;
+
+export const useFocusDisplaySettings = (
+  appSettings: AppSettings | null | undefined,
+): UseFocusDisplaySettingsResult => {
+  const [displaySettings, setDisplaySettingsState] = React.useState<FocusDisplaySettings>(
+    () => readDisplaySettingsFromAppSettings(appSettings),
+  );
+  const displaySettingsRef = React.useRef(displaySettings);
+  const appSettingsDisplayRef = React.useRef(displaySettings);
+  const migrationAttemptedRef = React.useRef(false);
+
+  const setDisplaySettings = React.useCallback((nextSettings: FocusDisplaySettings) => {
+    if (isSameDisplaySettings(displaySettingsRef.current, nextSettings)) {
+      return;
+    }
+    displaySettingsRef.current = nextSettings;
+    setDisplaySettingsState(nextSettings);
+  }, []);
+
+  const persistDisplaySettings = React.useCallback((nextSettings: FocusDisplaySettings) => {
+    const normalizedSettings = normalizeFocusDisplaySettings(nextSettings);
+    const previousSettings = displaySettingsRef.current;
+
+    setDisplaySettings(normalizedSettings);
+
+    return updateUserSettings({
+      focus: {
+        display: normalizedSettings,
+      },
+    }).then((result) => {
+      setDisplaySettings(readDisplaySettingsFromAppSettings(result.settings));
+      return result;
+    }).catch((error) => {
+      console.error('Failed to save focus display settings', error);
+      setDisplaySettings(previousSettings);
+      throw error;
+    });
+  }, [setDisplaySettings]);
+
+  const patchDisplaySettings = React.useCallback((patch: Partial<FocusDisplaySettings>) => {
+    const nextSettings = normalizeFocusDisplaySettings({
+      ...displaySettingsRef.current,
+      ...patch,
+    });
+    void persistDisplaySettings(nextSettings).catch(() => undefined);
+  }, [persistDisplaySettings]);
+
+  React.useEffect(() => {
+    const nextAppDisplaySettings = readDisplaySettingsFromAppSettings(appSettings);
+    if (isSameDisplaySettings(appSettingsDisplayRef.current, nextAppDisplaySettings)) {
+      return;
+    }
+    appSettingsDisplayRef.current = nextAppDisplaySettings;
+    setDisplaySettings(nextAppDisplaySettings);
+  }, [appSettings, setDisplaySettings]);
+
+  React.useEffect(() => {
+    if (migrationAttemptedRef.current) return;
+    migrationAttemptedRef.current = true;
+
+    const legacyValue = localStorage.getItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+    if (!legacyValue) return;
+
+    let parsedLegacyValue: unknown = {};
+    try {
+      parsedLegacyValue = JSON.parse(legacyValue);
+    } catch (error) {
+      console.error('Failed to parse legacy focus display settings', error);
+    }
+
+    const migratedSettings = normalizeLegacyFocusDisplaySettings(parsedLegacyValue);
+    void persistDisplaySettings(migratedSettings)
+      .then(() => {
+        localStorage.removeItem(LEGACY_FOCUS_DISPLAY_SETTINGS_KEY);
+      })
+      .catch(() => undefined);
+  }, [persistDisplaySettings]);
+
+  React.useEffect(() => {
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent).detail as {
+        key?: string;
+        value?: unknown;
+      } | undefined;
+
+      if (detail?.key !== 'settings') return;
+      const nextAppDisplaySettings = readDisplaySettingsFromAppSettings(
+        detail.value as AppSettings | null | undefined,
+      );
+      appSettingsDisplayRef.current = nextAppDisplaySettings;
+      setDisplaySettings(nextAppDisplaySettings);
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated);
+  }, [setDisplaySettings]);
+
+  return {
+    displaySettings,
+    setClockMode: React.useCallback((mode) => {
+      patchDisplaySettings({ clockMode: mode });
+    }, [patchDisplaySettings]),
+    setClockHourCycle: React.useCallback((hourCycle) => {
+      patchDisplaySettings({ clockHourCycle: hourCycle });
+    }, [patchDisplaySettings]),
+    setShowClockSeconds: React.useCallback((showSeconds) => {
+      patchDisplaySettings({ showClockSeconds: showSeconds });
+    }, [patchDisplaySettings]),
+    setFontFamily: React.useCallback((fontFamily) => {
+      patchDisplaySettings({ fontFamily });
+    }, [patchDisplaySettings]),
+    setTimeSize: React.useCallback((timeSize) => {
+      patchDisplaySettings({ timeSize });
+    }, [patchDisplaySettings]),
+  };
+};

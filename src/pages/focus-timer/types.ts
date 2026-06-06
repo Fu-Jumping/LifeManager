@@ -1,5 +1,4 @@
 import type React from 'react';
-import type { Dayjs } from 'dayjs';
 import type { FocusLog, Habit, HabitRecord, Task } from '../../types';
 import type {
   FocusSessionMode,
@@ -172,10 +171,6 @@ export interface UseFocusTimerMediaResult {
   bgMode: 'static' | 'random_timer';
   bgTimerInterval: number;
   cardOpacity: number;
-  clockMode: 'timer' | 'clock' | 'both';
-  clockFormat: string;
-  fontFamily: string;
-  currentTime: Dayjs;
   selectedAtmosphereBackgroundUrl: string | null;
   makeThumbUrl: (src: string, size?: number) => string;
   setCurrentBg: (id: string | null) => void;
@@ -185,9 +180,6 @@ export interface UseFocusTimerMediaResult {
   setBgMode: (mode: 'static' | 'random_timer') => void;
   setBgTimerInterval: (minutes: number) => void;
   setCardOpacity: (opacity: number) => void;
-  setClockMode: (mode: 'timer' | 'clock' | 'both') => void;
-  setClockFormat: (format: string) => void;
-  setFontFamily: (fontFamily: string) => void;
   startNoise: () => void;
   pauseNoise: () => void;
   playNoise: (noiseId: string) => void;

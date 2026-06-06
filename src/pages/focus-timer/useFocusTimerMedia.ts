@@ -1,5 +1,4 @@
 import React from 'react';
-import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { updateDeviceSettings } from '../../commands/settings';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../../services/mediaAuthorization';
@@ -119,10 +118,6 @@ export const useFocusTimerMedia = ({
   const [bgMode, setBgMode] = React.useState<BgMode>('static');
   const [bgTimerInterval, setBgTimerInterval] = React.useState(1);
   const [cardOpacity, setCardOpacity] = React.useState(80);
-  const [currentTime, setCurrentTime] = React.useState(dayjs());
-  const [clockMode, setClockMode] = React.useState<'timer' | 'clock' | 'both'>('timer');
-  const [clockFormat, setClockFormat] = React.useState('HH:mm:ss');
-  const [fontFamily, setFontFamily] = React.useState("'JetBrains Mono', 'Roboto Mono', monospace");
   const [mediaSettingsLoaded, setMediaSettingsLoaded] = React.useState(false);
 
   const bgTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
@@ -220,27 +215,6 @@ export const useFocusTimerMedia = ({
   }, []);
 
   React.useEffect(() => {
-    const savedDisplaySettings = localStorage.getItem('focusDisplaySettings');
-    if (!savedDisplaySettings) return;
-    try {
-      const settings = JSON.parse(savedDisplaySettings) as {
-        clockMode?: 'timer' | 'clock' | 'both';
-        clockFormat?: string;
-        fontFamily?: string;
-      };
-      if (settings.clockMode) setClockMode(settings.clockMode);
-      if (settings.clockFormat) setClockFormat(settings.clockFormat);
-      if (settings.fontFamily) setFontFamily(settings.fontFamily);
-    } catch (error) {
-      console.error('Failed to load display settings', error);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    localStorage.setItem('focusDisplaySettings', JSON.stringify({ clockMode, clockFormat, fontFamily }));
-  }, [clockFormat, clockMode, fontFamily]);
-
-  React.useEffect(() => {
     if (!mediaSettingsLoaded) return;
     localStorage.setItem('focusSettings', JSON.stringify({
       audioMode,
@@ -251,26 +225,6 @@ export const useFocusTimerMedia = ({
       lastAudioId: currentNoise,
     }));
   }, [audioMode, bgMode, bgTimerInterval, currentBg, currentNoise, mediaSettingsLoaded]);
-
-  React.useEffect(() => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-
-    const syncToSecond = () => {
-      const delay = 1000 - dayjs().millisecond();
-      timeoutId = setTimeout(() => {
-        setCurrentTime(dayjs());
-        intervalId = setInterval(() => setCurrentTime(dayjs()), 1000);
-      }, delay);
-    };
-
-    syncToSecond();
-
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (intervalId) clearInterval(intervalId);
-    };
-  }, []);
 
   React.useEffect(() => {
     if (audioRef.current) {
@@ -539,10 +493,6 @@ export const useFocusTimerMedia = ({
     bgMode,
     bgTimerInterval,
     cardOpacity,
-    clockMode,
-    clockFormat,
-    fontFamily,
-    currentTime,
     selectedAtmosphereBackgroundUrl,
     makeThumbUrl,
     setCurrentBg,
@@ -552,9 +502,6 @@ export const useFocusTimerMedia = ({
     setBgMode,
     setBgTimerInterval,
     setCardOpacity,
-    setClockMode,
-    setClockFormat,
-    setFontFamily,
     startNoise,
     pauseNoise,
     playNoise,
