@@ -409,3 +409,132 @@ Expected:
 - 最后 `npm run dev` 能启动 Vite 并检测到 Electron 进程。
 
 - [ ] Step 5：如果验证期间有修复，按对应切片补 commit；最终说明列出提交、验证命令、Playwright screenshot 路径和残余风险。
+
+## 7. Task G：复核后补强托盘退出取消与重建后导航时序
+
+**Trigger:** 规格复核发现两个剩余风险：
+- 从托盘菜单点击 `退出` 后，如果 `before-quit` 因运行中/暂停中专注被取消，`trayManager.cancelQuit()` 只回滚 `isQuitting`，没有恢复已销毁的托盘入口。
+- 悬浮窗 `返回专注时钟` 在 `mainWindow` 缺失时会先重建窗口再立即 `webContents.send('lifemanager:open-page', 'focus-timer')`；新窗口加载异步，存在 renderer 尚未注册 listener 导致导航事件丢失的风险。
+
+**Files:**
+- Modify: `electron/trayManager.ts`
+- Modify: `electron/trayManager.test.ts`
+- Modify: `electron/main.ts`
+- Modify: `electron/main.test.ts`
+- Optional Modify: `docs/ai/GUARDRAILS.md`
+- Optional Modify: `docs/ai/TESTING.md`
+
+- [ ] Step 1：在 `electron/trayManager.test.ts` 添加失败测试：隐藏到托盘后从托盘菜单点击 `退出`，再调用 `cancelQuit()`，应恢复一个新的托盘入口，避免应用仍运行但托盘入口消失。
+
+```ts
+it('restores the tray entry when a tray-menu quit is cancelled', async () => {
+  const { createTrayManager } = await import('./trayManager');
+
+  const quitApp = vi.fn();
+  const win = {
+    hide: vi.fn(),
+    isDestroyed: () => false,
+  } as any;
+  const manager = createTrayManager({
+    getCloseAction: () => 'tray',
+    saveCloseAction: vi.fn(),
+    confirmCloseAction: vi.fn(),
+    quitApp,
+    restoreMainWindow: vi.fn(),
+    iconPath: 'build/icon.ico',
+  });
+
+  manager.attachWindow(win);
+  manager.hideToTray();
+  const firstTray = trayInstances[0];
+  const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
+  const quitMenuItem = menuTemplate?.find((item) => item.label === '退出');
+
+  quitMenuItem?.click?.();
+  expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+
+  manager.cancelQuit();
+
+  expect(manager.isQuitting()).toBe(false);
+  expect(trayCtorMock).toHaveBeenCalledTimes(2);
+  expect(trayInstances).toHaveLength(2);
+});
+```
+
+- [ ] Step 2：运行测试确认失败。
+
+```powershell
+npx vitest run --config vitest.electron.config.ts electron/trayManager.test.ts --reporter=verbose
+```
+
+Expected: FAIL，原因是 `cancelQuit()` 不会恢复托盘。
+
+- [ ] Step 3：实现 `trayManager` 的可恢复退出意图：
+  - 在 `quitApp()` 中记录本次退出前是否存在托盘，例如 `shouldRestoreTrayOnCancel = Boolean(tray)`。
+  - `cancelQuit()` 回滚 `isQuitting` 后，如果 `shouldRestoreTrayOnCancel` 为 true，则调用 `ensureTray()` 重建托盘入口。
+  - 重建后清空 `shouldRestoreTrayOnCancel`，避免普通 close-quit 取消时意外创建托盘。
+  - `markQuitting()` 和 `dispose()` 应清空该恢复意图。
+
+- [ ] Step 4：在 `electron/main.test.ts` 添加失败测试：`focus-floating:reveal-main` 因主窗口缺失而重建窗口时，不应在窗口加载完成前发送 `lifemanager:open-page`；应等新窗口 `did-finish-load` 后发送，确保实际进入专注页。
+
+```ts
+it('waits for a recreated main window to load before opening FocusTimer from the floating reveal action', async () => {
+  await import('./main');
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const firstWindow = browserWindowInstances[0];
+  const closedListener = firstWindow?.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+    | (() => void)
+    | undefined;
+  closedListener?.();
+
+  const revealHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:reveal-main')?.[1] as
+    | (() => boolean)
+    | undefined;
+  revealHandler?.();
+
+  const recreated = browserWindowInstances[1];
+  expect(recreated?.webContents.send).not.toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+
+  const didFinishLoadListener = recreated?.webContents.on.mock.calls.find(([eventName]) => eventName === 'did-finish-load')?.[1] as
+    | (() => void)
+    | undefined;
+  didFinishLoadListener?.();
+
+  expect(recreated?.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+});
+```
+
+- [ ] Step 5：运行测试确认失败。
+
+```powershell
+npx vitest run --config vitest.electron.config.ts electron/main.test.ts --reporter=verbose
+```
+
+Expected: FAIL，原因是当前重建后立即发送 `open-page`。
+
+- [ ] Step 6：实现主窗口恢复结果与延迟导航：
+  - 让 `restoreMainWindow()` 返回 `{ window, recreated }` 或等价信息。
+  - `revealMainWindow()` 经过 trayManager 时也应通过同一个 restore callback 拿到当前窗口状态，避免重复逻辑。
+  - `revealFocusTimerInMainWindow()` 如果窗口是本次重建的，则注册一次性 `did-finish-load` 回调后再发送 `lifemanager:open-page`；如果窗口已存在，则保持立即发送。
+  - 若 Electron mock / runtime 不支持 `webContents.once`，可使用 `webContents.once?.(...) ?? webContents.on(...)`，测试中要覆盖实际使用路径。
+
+- [ ] Step 7：补强 `electron/main.test.ts` 中取消退出集成测试：取消 `before-quit` 后，再触发第二次窗口 `close`，断言仍会委托 `trayManager.handleWindowClose(closeEvent2, win)`。
+
+- [ ] Step 8：运行定向回归。
+
+```powershell
+npx vitest run --config vitest.electron.config.ts electron/trayManager.test.ts electron/main.test.ts electron/focusFloatingWindow.test.ts --reporter=verbose
+```
+
+Expected: PASS。
+
+- [ ] Step 9：提交切片。
+
+```powershell
+git add electron/trayManager.ts electron/trayManager.test.ts electron/main.ts electron/main.test.ts docs/superpowers/plans/2026-06-06-focus-floating-quit-and-polish-fix-plan.md
+git commit -m "fix: 补强悬浮窗退出取消恢复链路" -m "- 恢复托盘菜单退出取消后的托盘入口
+- 等待重建主窗口加载完成后再打开专注页
+- 补强退出取消和悬浮窗返回回归测试"
+```
