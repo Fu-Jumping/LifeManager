@@ -3,7 +3,7 @@ import type {
   BrowserWindowConstructorOptions,
   Display,
 } from 'electron';
-import type { FocusFloatingDisplaySettings } from '../src/types';
+import type { FocusFloatingDisplaySettings, FocusFloatingResizeEdge } from '../src/types';
 import {
   FOCUS_FLOATING_SIZE_LIMITS,
   getFocusFloatingLayoutSize,
@@ -62,6 +62,10 @@ export interface FocusFloatingWindowManager {
   setMainFullscreen: (active: boolean) => void;
   getDisplaySettings: () => FocusFloatingDisplaySettings;
   updateDisplaySettings: (patch: Partial<FocusFloatingDisplaySettings>) => FocusFloatingDisplaySettings;
+  resizeByDelta: (
+    edge: FocusFloatingResizeEdge,
+    delta: { deltaX: number; deltaY: number },
+  ) => FocusFloatingDisplaySettings;
   getWindow: () => ElectronBrowserWindow | null;
   isVisible: () => boolean;
   dispose: () => void;
@@ -80,6 +84,66 @@ const isBounds = (value: unknown): value is Bounds => {
     isFiniteNumber(candidate.height)
   );
 };
+
+const normalizeDeltaValue = (value: unknown): number =>
+  isFiniteNumber(value) ? value : 0;
+
+const normalizeResizeDelta = (
+  delta: { deltaX?: unknown; deltaY?: unknown } | null | undefined,
+) => ({
+  deltaX: normalizeDeltaValue(delta?.deltaX),
+  deltaY: normalizeDeltaValue(delta?.deltaY),
+});
+
+const clampSize = (
+  width: number,
+  height: number,
+) => ({
+  width: Math.round(Math.max(
+    FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+    Math.min(width, FOCUS_FLOATING_SIZE_LIMITS.maxWidth),
+  )),
+  height: Math.round(Math.max(
+    FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+    Math.min(height, FOCUS_FLOATING_SIZE_LIMITS.maxHeight),
+  )),
+});
+
+const resizeBoundsByDelta = (
+  bounds: Bounds,
+  edge: FocusFloatingResizeEdge,
+  delta: { deltaX: number; deltaY: number },
+): Bounds => {
+  const wantsWest = edge.includes('w');
+  const wantsEast = edge.includes('e');
+  const wantsNorth = edge.includes('n');
+  const wantsSouth = edge.includes('s');
+
+  const rawWidth = bounds.width + (
+    wantsEast ? delta.deltaX : wantsWest ? -delta.deltaX : 0
+  );
+  const rawHeight = bounds.height + (
+    wantsSouth ? delta.deltaY : wantsNorth ? -delta.deltaY : 0
+  );
+  const nextSize = clampSize(rawWidth, rawHeight);
+
+  return {
+    x: Math.round(wantsWest ? bounds.x + bounds.width - nextSize.width : bounds.x),
+    y: Math.round(wantsNorth ? bounds.y + bounds.height - nextSize.height : bounds.y),
+    width: nextSize.width,
+    height: nextSize.height,
+  };
+};
+
+const isFocusFloatingResizeEdge = (value: unknown): value is FocusFloatingResizeEdge =>
+  value === 'n' ||
+  value === 's' ||
+  value === 'e' ||
+  value === 'w' ||
+  value === 'ne' ||
+  value === 'nw' ||
+  value === 'se' ||
+  value === 'sw';
 
 const containsPoint = (
   display: Pick<Display, 'bounds' | 'workArea'>,
@@ -216,6 +280,34 @@ export const createFocusFloatingWindowManager = ({
     persistDisplaySizeFromBounds(bounds);
   };
 
+  const applyBounds = (bounds: Bounds) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return null;
+
+    const size = clampSize(bounds.width, bounds.height);
+    const nextBounds = constrainBoundsToDisplay(
+      {
+        x: bounds.x,
+        y: bounds.y,
+        width: size.width,
+        height: size.height,
+      },
+      screen.getAllDisplays(),
+      screen.getPrimaryDisplay(),
+      size,
+    );
+
+    if (typeof floatingWindow.setBounds === 'function') {
+      floatingWindow.setBounds(nextBounds);
+    } else {
+      floatingWindow.setSize(nextBounds.width, nextBounds.height);
+      floatingWindow.setPosition(nextBounds.x, nextBounds.y);
+    }
+
+    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
+    persistDisplaySizeFromBounds(nextBounds);
+    return nextBounds;
+  };
+
   const createWindow = async () => {
     const initialBounds = getInitialBounds();
     const size = getCurrentSize();
@@ -267,15 +359,11 @@ export const createFocusFloatingWindowManager = ({
   const applyWindowSizeAndBounds = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const size = getCurrentSize();
-    floatingWindow.setSize(size.width, size.height);
-    const nextBounds = constrainBoundsToDisplay(
-      floatingWindow.getBounds(),
-      screen.getAllDisplays(),
-      screen.getPrimaryDisplay(),
-      size,
-    );
-    floatingWindow.setPosition(nextBounds.x, nextBounds.y);
-    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
+    applyBounds({
+      ...floatingWindow.getBounds(),
+      width: size.width,
+      height: size.height,
+    });
   };
 
   const show = async () => {
@@ -328,6 +416,19 @@ export const createFocusFloatingWindowManager = ({
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
       applyWindowSizeAndBounds();
       notifyDisplaySettingsChanged();
+      return { ...displaySettings };
+    },
+    resizeByDelta: (edge, delta) => {
+      if (!floatingWindow || floatingWindow.isDestroyed() || !isFocusFloatingResizeEdge(edge)) {
+        return { ...displaySettings };
+      }
+
+      const nextBounds = resizeBoundsByDelta(
+        floatingWindow.getBounds(),
+        edge,
+        normalizeResizeDelta(delta),
+      );
+      applyBounds(nextBounds);
       return { ...displaySettings };
     },
     setMainFullscreen: (active) => {

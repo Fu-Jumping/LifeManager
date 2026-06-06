@@ -19,7 +19,12 @@ import type {
   SyncRecordEnvelope,
   SyncStatePatch,
 } from '../src/types/sync';
-import type { DBData, FocusFloatingDisplaySettings, StartupThemeSnapshot } from '../src/types';
+import type {
+  DBData,
+  FocusFloatingDisplaySettings,
+  FocusFloatingResizeEdge,
+  StartupThemeSnapshot,
+} from '../src/types';
 import type {
   FocusSessionSnapshot,
   FocusSessionStartInput,
@@ -116,6 +121,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     patch: Partial<FocusFloatingDisplaySettings>,
   ): Promise<FocusFloatingDisplaySettings> =>
     ipcRenderer.invoke('focus-floating:update-display-settings', patch),
+  focusFloatingResizeByDelta: (
+    edge: FocusFloatingResizeEdge,
+    delta: { deltaX: number; deltaY: number },
+  ): Promise<FocusFloatingDisplaySettings> =>
+    ipcRenderer.invoke('focus-floating:resize-by-delta', edge, delta),
   focusFloatingSubscribeDisplaySettings: (
     callback: (settings: FocusFloatingDisplaySettings) => void,
   ) => {

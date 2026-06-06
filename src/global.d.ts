@@ -3,7 +3,12 @@ import type {
   AuthSessionInput,
   AuthSessionSnapshot,
 } from './types/auth';
-import type { DBData, DailyJournal, FocusFloatingDisplaySettings } from './types';
+import type {
+  DBData,
+  DailyJournal,
+  FocusFloatingDisplaySettings,
+  FocusFloatingResizeEdge,
+} from './types';
 import type {
   SyncApplyResult,
   SyncRecordEnvelope,
@@ -173,6 +178,10 @@ declare global {
       focusFloatingGetDisplaySettings?: () => Promise<FocusFloatingDisplaySettings>;
       focusFloatingUpdateDisplaySettings?: (
         patch: Partial<FocusFloatingDisplaySettings>,
+      ) => Promise<FocusFloatingDisplaySettings>;
+      focusFloatingResizeByDelta?: (
+        edge: FocusFloatingResizeEdge,
+        delta: { deltaX: number; deltaY: number },
       ) => Promise<FocusFloatingDisplaySettings>;
       focusFloatingSubscribeDisplaySettings?: (
         callback: (settings: FocusFloatingDisplaySettings) => void,

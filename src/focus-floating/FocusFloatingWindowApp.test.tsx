@@ -500,6 +500,123 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusSession.api.focusFloatingRevealMain).toHaveBeenCalledTimes(1);
   });
 
+  it('renders eight custom resize handles for transparent frameless window resizing', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const).forEach((edge) => {
+      const handle = screen.getByTestId(`focus-floating-resize-${edge}`);
+      expect(handle).toHaveAttribute('aria-label', `调整悬浮窗大小 ${edge}`);
+      expect(handle).toHaveAttribute('title', `调整悬浮窗大小 ${edge}`);
+      expect(handle).toHaveClass('focus-floating-window__resize-handle');
+      expect(handle).toHaveClass(`focus-floating-window__resize-handle--${edge}`);
+    });
+  });
+
+  it('sends pointer deltas from a resize handle to the preload API until pointerup', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const handle = screen.getByTestId('focus-floating-resize-se');
+
+    await act(async () => {
+      fireEvent.pointerDown(handle, {
+        clientX: 100,
+        clientY: 100,
+        screenX: 100,
+        screenY: 100,
+        pointerId: 1,
+      });
+      fireEvent.pointerMove(window, {
+        clientX: 112,
+        clientY: 116,
+        screenX: 112,
+        screenY: 116,
+        pointerId: 1,
+      });
+      await Promise.resolve();
+    });
+
+    expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledWith('se', {
+      deltaX: 12,
+      deltaY: 16,
+    });
+
+    await act(async () => {
+      fireEvent.pointerUp(window, {
+        clientX: 112,
+        clientY: 116,
+        screenX: 112,
+        screenY: 116,
+        pointerId: 1,
+      });
+      fireEvent.pointerMove(window, {
+        clientX: 140,
+        clientY: 150,
+        screenX: 140,
+        screenY: 150,
+        pointerId: 1,
+      });
+      await Promise.resolve();
+    });
+
+    expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses screen coordinates for resize deltas so moved left and top edges keep tracking', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '左上缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const handle = screen.getByTestId('focus-floating-resize-nw');
+
+    await act(async () => {
+      fireEvent.pointerDown(handle, {
+        clientX: 8,
+        clientY: 8,
+        screenX: 500,
+        screenY: 400,
+        pointerId: 1,
+      });
+      fireEvent.pointerMove(window, {
+        clientX: 8,
+        clientY: 8,
+        screenX: 512,
+        screenY: 416,
+        pointerId: 1,
+      });
+      await Promise.resolve();
+    });
+
+    expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledWith('nw', {
+      deltaX: 12,
+      deltaY: 16,
+    });
+  });
+
   it('shows idle state without triggering pause or resume actions', async () => {
     const { focusSession } = mountFloatingApp();
     await flushEffects();
@@ -589,6 +706,14 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('--focus-floating-target-height');
     expect(focusFloatingWindowCss).toContain('--focus-floating-target-size');
     expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle');
+    expect(focusFloatingWindowCss).toContain('-webkit-app-region: no-drag');
+    expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
+    expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
+    expect(focusFloatingWindowCss).toContain('cursor: nesw-resize');
+    expect(focusFloatingWindowCss).toContain('cursor: nwse-resize');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*z-index:\s*8;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__close\s*\{[^}]*z-index:\s*9;/s);
     expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
     expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
     expect(focusFloatingWindowCss).not.toContain('width: var(--floating-width)');

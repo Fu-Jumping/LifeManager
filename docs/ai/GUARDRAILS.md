@@ -288,6 +288,14 @@
 - 防复犯检查项：测试必须覆盖 `resizable: true`、全局 min/max 尺寸限制、边缘 resize 后写回本地 display 设置并广播、设置尺寸仍可程序化调整；Slider 必须能从大值回退到小值并丢弃 stale IPC 响应；响应式不能只断言 class，需用自动化或 Playwright 检查横条按钮右置、窄高三行不裁切、窗口变大后元素同步放大、时间文字不裁切、任务名与按钮不重叠。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / focusFloatingDisplaySettings / useFocusFloatingDisplaySettings / FocusTimerDisplayPanel / electron focusFloatingWindow
 
+- 日期：2026-06-06
+- 错误现象：专注悬浮窗设置面板中减小宽度或高度后，真实窗口仍不能可靠缩小；鼠标移到透明无边框悬浮窗边缘时没有 resize 光标，也无法通过边缘/四角拖动调整大小。
+- 错误方向：只把 Electron `BrowserWindow` 设为 `resizable: true`，并用 mock `resized` 事件证明尺寸会持久化；这不能证明 Windows 透明无边框窗口真实边缘命中可用，也会被整卡 `-webkit-app-region: drag` 吞掉鼠标命中。
+- 正确做法：透明无边框悬浮窗必须使用 renderer 自定义八向 resize handle，handle 区域设置 `-webkit-app-region: no-drag` 和对应 cursor；renderer 只发送 `edge + delta`，主进程通过 `focus-floating:resize-by-delta` 统一 `setBounds`、clamp 到 `220..420 / 72..220`、写回 `focusFloatingWindow.display` 和 bounds，并广播给主窗口与悬浮窗。
+- 触发条件：调整 Electron 透明窗口、悬浮窗可拖拽/可缩放区域、`-webkit-app-region`、窗口尺寸持久化、preload IPC、设置面板宽高或悬浮窗响应式布局时。
+- 防复犯检查项：必须同时验证 8 个 handle DOM、四类 cursor、pointer delta IPC、主进程 `setBounds` 缩放、左/上边拖动时 x/y 语义、设置面板从大尺寸回退到小尺寸、尺寸广播与本地持久化；不得只用 `resizable: true` 或模拟 `resized` 事件作为交付证据。
+- 关联模块：FocusTimer / FocusFloatingWindowApp / electron focusFloatingWindow / electron preload / electron main / focusFloatingDisplaySettings
+
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
 - 错误方向：为了省事继续复用旧 AntD 卡片壳和通用响应式 grid，把设计素材当装饰图而不是结构外框；没有先按 Figma 截图反复对照真实排布和窗口边界。

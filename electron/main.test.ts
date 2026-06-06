@@ -104,8 +104,17 @@ class BrowserWindowMock {
   });
   setAlwaysOnTop = vi.fn();
   setSkipTaskbar = vi.fn();
-  getBounds = vi.fn(() => ({ x: 100, y: 100, width: 260, height: 128 }));
-  setPosition = vi.fn();
+  bounds: { x: number; y: number; width: number; height: number };
+  getBounds = vi.fn(() => this.bounds);
+  setBounds = vi.fn((bounds: { x: number; y: number; width: number; height: number }) => {
+    this.bounds = { ...bounds };
+  });
+  setSize = vi.fn((width: number, height: number) => {
+    this.bounds = { ...this.bounds, width, height };
+  });
+  setPosition = vi.fn((x: number, y: number) => {
+    this.bounds = { ...this.bounds, x, y };
+  });
   restore = vi.fn();
   isVisible = vi.fn(() => true);
   show = vi.fn();
@@ -119,6 +128,12 @@ class BrowserWindowMock {
   });
 
   constructor(public options: Record<string, unknown>) {
+    this.bounds = {
+      x: Number(options.x ?? 100),
+      y: Number(options.y ?? 100),
+      width: Number(options.width ?? 260),
+      height: Number(options.height ?? 128),
+    };
     browserWindowInstances.push(this);
   }
 }
@@ -428,6 +443,7 @@ describe('main window bootstrap', () => {
       'focus-floating:reveal-main',
       'focus-floating:get-display-settings',
       'focus-floating:update-display-settings',
+      'focus-floating:resize-by-delta',
     ]));
   });
 
@@ -477,6 +493,43 @@ describe('main window bootstrap', () => {
       width: 320,
       height: 72,
     });
+  });
+
+  it('resizes the focus floating window through the custom resize IPC handler', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    const resizeByDeltaHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:resize-by-delta')?.[1] as
+      | ((_event: unknown, edge: unknown, delta: unknown) => unknown)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const main = browserWindowInstances[0];
+    const floating = browserWindowInstances[1];
+    main?.webContents.send.mockClear();
+    floating?.webContents.send.mockClear();
+
+    expect(resizeByDeltaHandler).toBeTruthy();
+    const settings = resizeByDeltaHandler?.({}, 'se', { deltaX: 30, deltaY: 20 });
+
+    expect(settings).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 290,
+      height: 148,
+    });
+    expect(floating?.setBounds).toHaveBeenCalledWith({
+      x: 1630,
+      y: 888,
+      width: 290,
+      height: 148,
+    });
+    expect(main?.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
+    expect(floating?.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
   });
 
   it('broadcasts focus session snapshots to renderer windows after session actions', async () => {

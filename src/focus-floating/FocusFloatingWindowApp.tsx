@@ -13,7 +13,12 @@ import {
 } from './focusFloatingDisplaySettings';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
-import type { AppSettings, FocusDisplaySettings, FocusFloatingDisplaySettings } from '../types';
+import type {
+  AppSettings,
+  FocusDisplaySettings,
+  FocusFloatingDisplaySettings,
+  FocusFloatingResizeEdge,
+} from '../types';
 import './FocusFloatingWindowApp.css';
 
 const RING_SIZE = 86;
@@ -21,6 +26,7 @@ const RING_STROKE = 6;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
+const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
 const clampProgress = (value: number): number =>
   Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
@@ -87,6 +93,65 @@ const useOverflowMarquee = (text: string) => {
   return { ref, isOverflowing };
 };
 
+const useFocusFloatingResizeHandles = () => {
+  const activeResizeRef = React.useRef<{
+    edge: FocusFloatingResizeEdge;
+    lastScreenX: number;
+    lastScreenY: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const activeResize = activeResizeRef.current;
+      if (!activeResize) return;
+
+      const deltaX = event.screenX - activeResize.lastScreenX;
+      const deltaY = event.screenY - activeResize.lastScreenY;
+      if (deltaX === 0 && deltaY === 0) return;
+
+      event.preventDefault();
+      activeResizeRef.current = {
+        ...activeResize,
+        lastScreenX: event.screenX,
+        lastScreenY: event.screenY,
+      };
+      void window.electronAPI?.focusFloatingResizeByDelta?.(activeResize.edge, {
+        deltaX,
+        deltaY,
+      });
+    };
+
+    const clearActiveResize = () => {
+      activeResizeRef.current = null;
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', clearActiveResize);
+    window.addEventListener('pointercancel', clearActiveResize);
+    window.addEventListener('blur', clearActiveResize);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', clearActiveResize);
+      window.removeEventListener('pointercancel', clearActiveResize);
+      window.removeEventListener('blur', clearActiveResize);
+    };
+  }, []);
+
+  return React.useCallback((edge: FocusFloatingResizeEdge) => (
+    event: React.PointerEvent<HTMLElement>,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    activeResizeRef.current = {
+      edge,
+      lastScreenX: event.screenX,
+      lastScreenY: event.screenY,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }, []);
+};
+
 const FocusFloatingWindowApp: React.FC = () => {
   const bridge = useFocusSessionBridge();
   const snapshot = bridge.snapshot;
@@ -100,6 +165,7 @@ const FocusFloatingWindowApp: React.FC = () => {
   const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
+  const getResizePointerDownHandler = useFocusFloatingResizeHandles();
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
   const progress = clampProgress(snapshot.progressPercent);
@@ -285,6 +351,17 @@ const FocusFloatingWindowApp: React.FC = () => {
       style={floatingWindowStyle}
       aria-label="专注悬浮窗"
     >
+      {RESIZE_EDGES.map((edge) => (
+        <span
+          key={edge}
+          data-testid={`focus-floating-resize-${edge}`}
+          className={`focus-floating-window__resize-handle focus-floating-window__resize-handle--${edge}`}
+          title={`调整悬浮窗大小 ${edge}`}
+          aria-label={`调整悬浮窗大小 ${edge}`}
+          onPointerDown={getResizePointerDownHandler(edge)}
+        />
+      ))}
+
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
       <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
 
