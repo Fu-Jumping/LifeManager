@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FocusFloatingDisplaySettings } from '../../types';
-import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../../focus-floating/focusFloatingDisplaySettings';
+import {
+  DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  getFocusFloatingLayoutSize,
+  normalizeFocusFloatingDisplaySettings,
+} from '../../focus-floating/focusFloatingDisplaySettings';
 import { useFocusFloatingDisplaySettings } from './useFocusFloatingDisplaySettings';
 
 describe('useFocusFloatingDisplaySettings', () => {
@@ -30,13 +34,18 @@ describe('useFocusFloatingDisplaySettings', () => {
     act(() => {
       result.current.setLayoutPreset('bar');
       result.current.setShowTargetName(false);
+      result.current.setWidth(300);
+      result.current.setHeight(160);
     });
 
     expect(result.current.displaySettings).toEqual(DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
   });
 
   it('loads device-local floating display settings and subscribes to updates', async () => {
-    currentSettings = { layoutPreset: 'compact', showTargetName: false };
+    currentSettings = normalizeFocusFloatingDisplaySettings({
+      layoutPreset: 'compact',
+      showTargetName: false,
+    });
     (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
@@ -51,16 +60,23 @@ describe('useFocusFloatingDisplaySettings', () => {
       expect(result.current.displaySettings).toEqual({
         layoutPreset: 'compact',
         showTargetName: false,
+        width: 220,
+        height: 96,
       });
     });
 
     act(() => {
-      displayListener?.({ layoutPreset: 'bar', showTargetName: true });
+      displayListener?.(normalizeFocusFloatingDisplaySettings({
+        layoutPreset: 'bar',
+        showTargetName: true,
+      }));
     });
 
     expect(result.current.displaySettings).toEqual({
       layoutPreset: 'bar',
       showTargetName: true,
+      width: 320,
+      height: 72,
     });
 
     unmount();
@@ -72,10 +88,10 @@ describe('useFocusFloatingDisplaySettings', () => {
     (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => {
-        currentSettings = {
+        currentSettings = normalizeFocusFloatingDisplaySettings({
           ...currentSettings,
           ...patch,
-        };
+        });
         return currentSettings;
       }),
       focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
@@ -99,6 +115,7 @@ describe('useFocusFloatingDisplaySettings', () => {
     await waitFor(() => {
       expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
         layoutPreset: 'bar',
+        ...getFocusFloatingLayoutSize('bar'),
       });
     });
 
@@ -111,6 +128,30 @@ describe('useFocusFloatingDisplaySettings', () => {
     await waitFor(() => {
       expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
         showTargetName: false,
+      });
+    });
+
+    act(() => {
+      result.current.setWidth(300);
+    });
+
+    expect(result.current.displaySettings.width).toBe(300);
+
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        width: 300,
+      });
+    });
+
+    act(() => {
+      result.current.setHeight(160);
+    });
+
+    expect(result.current.displaySettings.height).toBe(160);
+
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        height: 160,
       });
     });
   });

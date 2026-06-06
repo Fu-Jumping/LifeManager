@@ -6,6 +6,8 @@ describe('main entry lazy export app loading', () => {
     vi.resetModules();
     vi.unstubAllGlobals();
     window.history.pushState({}, '', '/');
+    document.documentElement.classList.remove('focus-floating-window-html');
+    document.body.classList.remove('focus-floating-window-body');
     document.body.innerHTML = '';
   });
 
@@ -93,6 +95,8 @@ describe('main entry lazy export app loading', () => {
     }));
 
     await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(document.documentElement).toHaveClass('focus-floating-window-html');
+    expect(document.body).toHaveClass('focus-floating-window-body');
     expect(await screen.findByTestId('focus-floating-window-app')).toBeInTheDocument();
   });
 

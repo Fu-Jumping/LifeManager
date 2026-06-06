@@ -530,6 +530,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 fontFamily={displaySettings.fontFamily}
                 floatingLayoutPreset={focusFloatingDisplay.displaySettings.layoutPreset}
                 floatingShowTargetName={focusFloatingDisplay.displaySettings.showTargetName}
+                floatingWidth={focusFloatingDisplay.displaySettings.width}
+                floatingHeight={focusFloatingDisplay.displaySettings.height}
                 onClockModeChange={focusDisplay.setClockMode}
                 onClockHourCycleChange={focusDisplay.setClockHourCycle}
                 onShowClockSecondsChange={focusDisplay.setShowClockSeconds}
@@ -537,6 +539,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 onFontFamilyChange={focusDisplay.setFontFamily}
                 onFloatingLayoutPresetChange={focusFloatingDisplay.setLayoutPreset}
                 onFloatingShowTargetNameChange={focusFloatingDisplay.setShowTargetName}
+                onFloatingWidthChange={focusFloatingDisplay.setWidth}
+                onFloatingHeightChange={focusFloatingDisplay.setHeight}
               />
             </Suspense>
           ) : null}

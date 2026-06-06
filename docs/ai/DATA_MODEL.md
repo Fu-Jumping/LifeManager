@@ -142,7 +142,7 @@ export interface DailyJournal {
 - `fontFamily`：主时间数字字体风格
 - `timeSize`：主时间数字字号档位
 
-悬浮窗版式和任务名显隐不属于 `DBData.settings`，也不进入 userSettings；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset` 和 `showTargetName`。
+悬浮窗版式、任务名显隐和实际宽高不属于 `DBData.settings`，也不进入 userSettings；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset`、`showTargetName`、`width` 和 `height`。三档预设只是快捷入口，实际窗口尺寸以 `width / height` 为准。
 
 ### 2.5 DietRecord / DietFavorite
 

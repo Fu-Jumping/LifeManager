@@ -1,5 +1,5 @@
 import React from 'react';
-import { Radio, Select, Switch } from 'antd';
+import { InputNumber, Radio, Select, Slider, Switch } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import type {
   FocusClockDisplayMode,
@@ -7,6 +7,7 @@ import type {
   FocusFloatingLayoutPreset,
   FocusTimeSize,
 } from '../../types';
+import { FOCUS_FLOATING_SIZE_LIMITS } from '../../focus-floating/focusFloatingDisplaySettings';
 
 type FocusTimerDisplayPanelProps = {
   clockMode: FocusClockDisplayMode;
@@ -16,6 +17,8 @@ type FocusTimerDisplayPanelProps = {
   fontFamily: string;
   floatingLayoutPreset: FocusFloatingLayoutPreset;
   floatingShowTargetName: boolean;
+  floatingWidth: number;
+  floatingHeight: number;
   onClockModeChange: (mode: FocusClockDisplayMode) => void;
   onClockHourCycleChange: (value: FocusClockHourCycle) => void;
   onShowClockSecondsChange: (value: boolean) => void;
@@ -23,6 +26,64 @@ type FocusTimerDisplayPanelProps = {
   onFontFamilyChange: (value: string) => void;
   onFloatingLayoutPresetChange: (value: FocusFloatingLayoutPreset) => void;
   onFloatingShowTargetNameChange: (value: boolean) => void;
+  onFloatingWidthChange: (value: number) => void;
+  onFloatingHeightChange: (value: number) => void;
+};
+
+type SizeControlProps = {
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (value: number) => void;
+};
+
+const SizeControl: React.FC<SizeControlProps> = ({
+  label,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+}) => {
+  const handleChange = (nextValue: number | null) => {
+    if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
+      onChange(nextValue);
+    }
+  };
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>
+        {label}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 86px', gap: 10, alignItems: 'center' }}>
+        <Slider
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={onChange}
+          tooltip={{ formatter: (nextValue) => `${nextValue}px` }}
+        />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 4 }}>
+          <InputNumber
+            aria-label={label}
+            size="small"
+            min={min}
+            max={max}
+            step={step}
+            value={value}
+            controls
+            onChange={handleChange}
+            style={{ width: '100%' }}
+          />
+          <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>px</span>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
@@ -33,6 +94,8 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
   fontFamily,
   floatingLayoutPreset,
   floatingShowTargetName,
+  floatingWidth,
+  floatingHeight,
   onClockModeChange,
   onClockHourCycleChange,
   onShowClockSecondsChange,
@@ -40,6 +103,8 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
   onFontFamilyChange,
   onFloatingLayoutPresetChange,
   onFloatingShowTargetNameChange,
+  onFloatingWidthChange,
+  onFloatingHeightChange,
 }) => (
   <div
     style={{
@@ -154,6 +219,24 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
         </Radio.Button>
       </Radio.Group>
     </div>
+
+    <SizeControl
+      label="悬浮窗宽度"
+      min={FOCUS_FLOATING_SIZE_LIMITS.minWidth}
+      max={FOCUS_FLOATING_SIZE_LIMITS.maxWidth}
+      step={10}
+      value={floatingWidth}
+      onChange={onFloatingWidthChange}
+    />
+
+    <SizeControl
+      label="悬浮窗高度"
+      min={FOCUS_FLOATING_SIZE_LIMITS.minHeight}
+      max={FOCUS_FLOATING_SIZE_LIMITS.maxHeight}
+      step={4}
+      value={floatingHeight}
+      onChange={onFloatingHeightChange}
+    />
 
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
       <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>悬浮窗任务名</div>

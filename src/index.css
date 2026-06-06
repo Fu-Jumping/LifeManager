@@ -22,6 +22,17 @@ body {
   z-index: 1;
 }
 
+html.focus-floating-window-html,
+html.focus-floating-window-html body,
+body.focus-floating-window-body,
+body.focus-floating-window-body #root {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
 :root {
   --lm-passive-bubble-bg: #fff8d7;
   --lm-passive-bubble-text: #225735;

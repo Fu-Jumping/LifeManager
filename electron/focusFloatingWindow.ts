@@ -5,7 +5,10 @@ import type {
 } from 'electron';
 import type { FocusFloatingDisplaySettings } from '../src/types';
 import {
+  FOCUS_FLOATING_SIZE_LIMITS,
   getFocusFloatingLayoutSize,
+  getFocusFloatingWindowSize,
+  mergeFocusFloatingDisplaySettings,
   normalizeFocusFloatingDisplaySettings,
 } from '../src/focus-floating/focusFloatingDisplaySettings';
 
@@ -143,7 +146,7 @@ export const createFocusFloatingWindowManager = ({
     store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
   );
 
-  const getCurrentSize = () => getFocusFloatingLayoutSize(displaySettings.layoutPreset);
+  const getCurrentSize = () => getFocusFloatingWindowSize(displaySettings);
 
   const getInitialBounds = () => constrainBoundsToDisplay(
     isBounds(store.get(FOCUS_FLOATING_WINDOW_BOUNDS_KEY))
@@ -173,12 +176,13 @@ export const createFocusFloatingWindowManager = ({
       y: initialBounds.y,
       width: size.width,
       height: size.height,
-      minWidth: size.width,
-      maxWidth: size.width,
-      minHeight: size.height,
-      maxHeight: size.height,
+      minWidth: FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+      maxWidth: FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
+      minHeight: FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+      maxHeight: FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
       frame: false,
       transparent: true,
+      backgroundColor: '#00000000',
       resizable: false,
       maximizable: false,
       minimizable: false,
@@ -276,10 +280,7 @@ export const createFocusFloatingWindowManager = ({
     revealMainWindow,
     getDisplaySettings: () => ({ ...displaySettings }),
     updateDisplaySettings: (patch) => {
-      displaySettings = normalizeFocusFloatingDisplaySettings({
-        ...displaySettings,
-        ...patch,
-      });
+      displaySettings = mergeFocusFloatingDisplaySettings(displaySettings, patch);
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);
       applyWindowSizeAndBounds();
       broadcastDisplaySettings();

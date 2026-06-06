@@ -8,6 +8,7 @@ import {
 } from '../pages/focus-timer/focusDisplaySettings';
 import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  getFocusFloatingResponsiveLayout,
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
@@ -64,6 +65,7 @@ const useOverflowMarquee = (text: string) => {
     if (!element) return undefined;
 
     const update = () => {
+      element.style.setProperty('--focus-floating-target-width', `${element.clientWidth}px`);
       setIsOverflowing(element.scrollWidth > element.clientWidth + 1);
     };
 
@@ -78,6 +80,7 @@ const useOverflowMarquee = (text: string) => {
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', update);
+      element.style.removeProperty('--focus-floating-target-width');
     };
   }, [text]);
 
@@ -107,15 +110,32 @@ const FocusFloatingWindowApp: React.FC = () => {
     [snapshot, displaySettings, currentTime],
   );
   const showTargetName = floatingDisplaySettings.showTargetName;
+  const responsiveLayout = React.useMemo(
+    () => getFocusFloatingResponsiveLayout(floatingDisplaySettings),
+    [floatingDisplaySettings],
+  );
+  const floatingWindowStyle = React.useMemo(() => ({
+    '--focus-floating-setting-width': `${floatingDisplaySettings.width}px`,
+    '--focus-floating-setting-height': `${floatingDisplaySettings.height}px`,
+  }) as React.CSSProperties, [floatingDisplaySettings.height, floatingDisplaySettings.width]);
 
   const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
     setDisplaySettings(normalizeFocusDisplaySettings(settings?.focus?.display));
   }, []);
 
   React.useEffect(() => {
+    const hadHtmlClass = document.documentElement.classList.contains('focus-floating-window-html');
+    const hadBodyClass = document.body.classList.contains('focus-floating-window-body');
+
+    document.documentElement.classList.add('focus-floating-window-html');
     document.body.classList.add('focus-floating-window-body');
     return () => {
-      document.body.classList.remove('focus-floating-window-body');
+      if (!hadHtmlClass) {
+        document.documentElement.classList.remove('focus-floating-window-html');
+      }
+      if (!hadBodyClass) {
+        document.body.classList.remove('focus-floating-window-body');
+      }
     };
   }, []);
 
@@ -227,9 +247,11 @@ const FocusFloatingWindowApp: React.FC = () => {
       data-testid="focus-floating-window"
       data-status={snapshot.status}
       data-layout-preset={floatingDisplaySettings.layoutPreset}
+      data-responsive-layout={responsiveLayout}
       data-target-visible={showTargetName ? 'true' : 'false'}
       data-time-size={timeDisplay.timeSize}
       data-clock-mode={timeDisplay.clockMode}
+      style={floatingWindowStyle}
       aria-label="专注悬浮窗"
     >
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />

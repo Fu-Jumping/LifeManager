@@ -207,7 +207,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 4. `focusSessionRuntime` 负责 tick、暂停恢复、完成只触发一次、状态 snapshot 广播
 5. 保存专注记录时，runtime 通过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`
 6. `src/pages/focus-timer/focusDisplaySettings.ts` 把 session snapshot 与 `settings.focus.display` 组合为主时间、副时间和状态文案
-7. `electron/focusFloatingWindow.ts` 负责置顶小窗创建、隐藏、位置保存、三档尺寸切换、全屏隐藏/恢复和返回主窗口
+7. `electron/focusFloatingWindow.ts` 负责置顶小窗创建、隐藏、位置保存、三档预设与自定义宽高同步、全屏隐藏/恢复和返回主窗口
 8. 悬浮窗本地显示偏好通过 `focus-floating:get-display-settings` / `focus-floating:update-display-settings` IPC 与 `focusFloatingWindow.display` 设备本地 store 读写
 
 约束：
@@ -217,7 +217,9 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 基础显示偏好属于 `settings.focus.display`，进入 userSettings 路径级同步；普通主卡、全屏沉浸窗和悬浮窗必须消费同一显示计算结果。
 - `FocusSessionSnapshot` 不承载字体、真实时钟、秒数、字号或悬浮窗版式等 UI 偏好，避免 runtime 混入 renderer 显示策略。
 - 悬浮窗位置和悬浮窗本地显示偏好属于设备本地偏好，存储键为 `focusFloatingWindow.bounds` 和 `focusFloatingWindow.display`，不进入同步合同。
-- 悬浮窗固定三档尺寸：`compact 220x96`、`standard 260x128`、`bar 320x72`；切换版式时主进程按新尺寸重新约束 bounds。
+- `focusFloatingWindow.display` 包含 `layoutPreset / showTargetName / width / height`；三档预设为 `compact 220x96`、`standard 260x128`、`bar 320x72`，切换预设时会重置实际宽高。
+- 悬浮窗宽高范围限制为 `220..420` 与 `72..220`，主进程按实际尺寸重新约束 bounds；renderer 由实际尺寸推导 `bar / stack / standard` 响应式布局。
+- 透明悬浮窗必须在入口层和 renderer 层同时保证 `html / body / #root / main` 透明且填满视口，避免圆角外露出全局浅色背景。
 - 主窗口全屏沉浸时，悬浮窗由主进程隐藏；退出全屏后按用户本轮打开状态恢复。
 
 ## 6. 当前关键边界

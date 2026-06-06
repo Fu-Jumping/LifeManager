@@ -45,12 +45,18 @@ vi.mock('./focus-timer/FocusTimerDisplayPanel', () => ({
   default: (props: {
     floatingLayoutPreset: string;
     floatingShowTargetName: boolean;
+    floatingWidth: number;
+    floatingHeight: number;
     onFloatingLayoutPresetChange: (value: 'bar') => void;
     onFloatingShowTargetNameChange: (value: boolean) => void;
+    onFloatingWidthChange: (value: number) => void;
+    onFloatingHeightChange: (value: number) => void;
   }) => (
     <div>
       <div>focus-display-panel</div>
       <div data-testid="mock-floating-layout">{props.floatingLayoutPreset}</div>
+      <div data-testid="mock-floating-width">{props.floatingWidth}</div>
+      <div data-testid="mock-floating-height">{props.floatingHeight}</div>
       <div data-testid="mock-floating-target-visible">
         {props.floatingShowTargetName ? 'visible' : 'hidden'}
       </div>
@@ -59,6 +65,12 @@ vi.mock('./focus-timer/FocusTimerDisplayPanel', () => ({
       </button>
       <button type="button" onClick={() => props.onFloatingShowTargetNameChange(false)}>
         mock-hide-floating-target
+      </button>
+      <button type="button" onClick={() => props.onFloatingWidthChange(300)}>
+        mock-set-floating-width
+      </button>
+      <button type="button" onClick={() => props.onFloatingHeightChange(160)}>
+        mock-set-floating-height
       </button>
     </div>
   ),
@@ -130,10 +142,14 @@ describe('FocusTimer settings buttons', () => {
       focusFloatingGetDisplaySettings: vi.fn(async () => ({
         layoutPreset: 'compact',
         showTargetName: true,
+        width: 220,
+        height: 96,
       })),
       focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => ({
         layoutPreset: patch.layoutPreset ?? 'compact',
         showTargetName: patch.showTargetName ?? true,
+        width: patch.width ?? 220,
+        height: patch.height ?? 96,
       })),
       focusFloatingSubscribeDisplaySettings: vi.fn(() => () => undefined),
     };
@@ -220,12 +236,16 @@ describe('FocusTimer settings buttons', () => {
     expect(await screen.findByText('focus-display-panel')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('mock-floating-layout')).toHaveTextContent('compact');
+      expect(screen.getByTestId('mock-floating-width')).toHaveTextContent('220');
+      expect(screen.getByTestId('mock-floating-height')).toHaveTextContent('96');
     });
 
     fireEvent.click(screen.getByText('mock-set-floating-bar'));
     await waitFor(() => {
       expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
         layoutPreset: 'bar',
+        width: 320,
+        height: 72,
       });
     });
 
@@ -233,6 +253,20 @@ describe('FocusTimer settings buttons', () => {
     await waitFor(() => {
       expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
         showTargetName: false,
+      });
+    });
+
+    fireEvent.click(screen.getByText('mock-set-floating-width'));
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        width: 300,
+      });
+    });
+
+    fireEvent.click(screen.getByText('mock-set-floating-height'));
+    await waitFor(() => {
+      expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+        height: 160,
       });
     });
   });

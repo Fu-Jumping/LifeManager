@@ -110,7 +110,8 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 
 - renderer 测试用 `src/test/focusSession.test-utils.ts` 模拟 `focusSessionSubscribe` 推送 snapshot。
 - 显示设置回归必须同时覆盖 `settings.focus.display`、旧 `localStorage.focusDisplaySettings` 迁移、`clockMode / clockHourCycle / showClockSeconds / fontFamily / timeSize`、以及普通主卡 / 全屏 / 悬浮窗三处消费。
-- 悬浮窗本地设置回归必须覆盖 `focusFloatingWindow.display`，确认 `compact 220x96`、`standard 260x128`、`bar 320x72` 的窗口尺寸与 bounds clamp，不得进入 userSettings envelope。
+- 悬浮窗本地设置回归必须覆盖 `focusFloatingWindow.display`，确认 `compact 220x96`、`standard 260x128`、`bar 320x72` 三档预设、自定义 `width / height`、窗口尺寸与 bounds clamp，不得进入 userSettings envelope。
+- 悬浮窗透明和响应式回归必须覆盖入口层 `html/body` class、`html / body / #root / main` 透明填满视口、横条按钮右置、圆环文字居中、窄高尺寸下任务名和按钮下移。
 - 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
 - 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。

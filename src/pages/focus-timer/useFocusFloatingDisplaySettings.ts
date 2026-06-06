@@ -5,6 +5,8 @@ import type {
 } from '../../types';
 import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  getFocusFloatingLayoutSize,
+  mergeFocusFloatingDisplaySettings,
   normalizeFocusFloatingDisplaySettings,
 } from '../../focus-floating/focusFloatingDisplaySettings';
 
@@ -12,6 +14,9 @@ export interface UseFocusFloatingDisplaySettingsResult {
   displaySettings: FocusFloatingDisplaySettings;
   setLayoutPreset: (layoutPreset: FocusFloatingLayoutPreset) => void;
   setShowTargetName: (showTargetName: boolean) => void;
+  setWidth: (width: number) => void;
+  setHeight: (height: number) => void;
+  setSize: (width: number, height: number) => void;
 }
 
 const isSameFloatingDisplaySettings = (
@@ -19,7 +24,9 @@ const isSameFloatingDisplaySettings = (
   right: FocusFloatingDisplaySettings,
 ): boolean =>
   left.layoutPreset === right.layoutPreset &&
-  left.showTargetName === right.showTargetName;
+  left.showTargetName === right.showTargetName &&
+  left.width === right.width &&
+  left.height === right.height;
 
 const getElectronAPI = () => (
   typeof window === 'undefined' ? undefined : window.electronAPI
@@ -52,10 +59,7 @@ export const useFocusFloatingDisplaySettings =
       }
 
       const previousSettings = displaySettingsRef.current;
-      const optimisticSettings = normalizeFocusFloatingDisplaySettings({
-        ...previousSettings,
-        ...patch,
-      });
+      const optimisticSettings = mergeFocusFloatingDisplaySettings(previousSettings, patch);
       setDisplaySettings(optimisticSettings);
 
       void api.focusFloatingUpdateDisplaySettings(patch)
@@ -91,10 +95,22 @@ export const useFocusFloatingDisplaySettings =
     return {
       displaySettings,
       setLayoutPreset: React.useCallback((layoutPreset) => {
-        persistDisplaySettings({ layoutPreset });
+        persistDisplaySettings({
+          layoutPreset,
+          ...getFocusFloatingLayoutSize(layoutPreset),
+        });
       }, [persistDisplaySettings]),
       setShowTargetName: React.useCallback((showTargetName) => {
         persistDisplaySettings({ showTargetName });
+      }, [persistDisplaySettings]),
+      setWidth: React.useCallback((width) => {
+        persistDisplaySettings({ width });
+      }, [persistDisplaySettings]),
+      setHeight: React.useCallback((height) => {
+        persistDisplaySettings({ height });
+      }, [persistDisplaySettings]),
+      setSize: React.useCallback((width, height) => {
+        persistDisplaySettings({ width, height });
       }, [persistDisplaySettings]),
     };
   };

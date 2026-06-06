@@ -121,12 +121,14 @@
   - 背景/音频/显示设置面板保持懒加载
   - 2026-06-05 新增 Electron 专注悬浮窗：主卡可手动打开，独立 renderer surface 通过 `focusFloating=1` 分流，置顶、关闭只隐藏，并与主页面订阅同一个主进程 session snapshot
   - 2026-06-06 修复专注显示设置消费链路：`settings.focus.display` 统一影响普通主卡、全屏沉浸窗和悬浮窗；支持计时 / 真实时钟 / 双显、12/24 小时制、真实时钟秒数、字体和主时间字号
-  - 悬浮窗本地显示偏好保存在 `focusFloatingWindow.display`，支持 `compact 220x96`、`standard 260x128`、`bar 320x72` 三档固定版式和任务名显隐，不进入同步合同
+  - 悬浮窗本地显示偏好保存在 `focusFloatingWindow.display`，支持 `compact 220x96`、`standard 260x128`、`bar 320x72` 三档预设、任务名显隐和 `220..420` / `72..220` 自定义宽高，不进入同步合同
+  - 悬浮窗 renderer 通过实际宽高推导 `bar / stack / standard` 响应式布局，并在入口层提前设置透明根节点，避免圆角外白底
   - 专注会话保存从 renderer 页面移到主进程 runtime + command adapter，必须继续复用 `src/commands/focus.ts` 的跨午夜、dailyStats、任务耗时、习惯记录和 progress 派生链路
 - 典型测试：
   - `electron/focusSessionRuntime.test.ts`
   - `electron/focusSessionCommandAdapter.test.ts`
   - `electron/focusFloatingWindow.test.ts`
+  - `src/focus-floating/focusFloatingDisplaySettings.test.ts`
   - `src/pages/focus-timer/focusDisplaySettings.test.ts`
   - `src/pages/focus-timer/useFocusDisplaySettings.test.tsx`
   - `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`

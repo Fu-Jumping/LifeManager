@@ -163,6 +163,8 @@ describe('FocusTimer visual contrast and display copy', () => {
       timeSize: 'normal' as const,
       floatingLayoutPreset: 'standard' as const,
       floatingShowTargetName: true,
+      floatingWidth: 260,
+      floatingHeight: 128,
       onClockModeChange: () => void 0,
       onClockHourCycleChange: () => void 0,
       onShowClockSecondsChange: () => void 0,
@@ -170,6 +172,8 @@ describe('FocusTimer visual contrast and display copy', () => {
       onFontFamilyChange: () => void 0,
       onFloatingLayoutPresetChange: () => void 0,
       onFloatingShowTargetNameChange: () => void 0,
+      onFloatingWidthChange: () => void 0,
+      onFloatingHeightChange: () => void 0,
     };
     const { rerender } = render(
       <FocusTimerDisplayPanel
@@ -220,6 +224,8 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(screen.getByText('全部')).toBeInTheDocument();
     expect(screen.getAllByText('紧凑')).toHaveLength(2);
     expect(screen.getByText('经典衬线')).toBeInTheDocument();
+    expect(screen.getByText('悬浮窗宽度')).toBeInTheDocument();
+    expect(screen.getByText('悬浮窗高度')).toBeInTheDocument();
   });
 
   it('keeps ordinary page controls as visible shared icon buttons', async () => {

@@ -272,6 +272,14 @@
 - 防复犯检查项：同时检查普通主卡、全屏沉浸窗、悬浮窗三处是否消费 `buildFocusTimeDisplay`；检查 `clockMode / clockHourCycle / showClockSeconds / fontFamily / timeSize` 是否生效；确认独立悬浮窗不依赖主窗口 localStorage；确认 `focusFloatingWindow.display` 不进入 userSettings envelope。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / focusDisplaySettings / settings sync metadata / electron db broadcast
 
+- 日期：2026-06-06
+- 错误现象：专注悬浮窗虽然加了圆角，但圆角外仍露出白色背景；切换紧凑或横条后白底区域随窗口尺寸变化显现。横条状态下时间数字和状态文字不在圆环中心，暂停/返回按钮仍挤在任务名下方。
+- 错误方向：只修改悬浮窗卡片圆角和局部 body 背景，没有把 `html / body / #root / main` 全链路透明并填满真实视口；同时把 `layoutPreset` 当成固定布局状态，忽略用户调整实际宽高后应按尺寸响应式重排。
+- 正确做法：透明悬浮窗入口在 `src/main.tsx` 判断 `focusFloating=1` 时立即添加 `html/body` 专用 class，`src/index.css` 与悬浮窗 CSS 都保证根链路透明、无外层白底、`main` 填满 `100vw/100vh`；`focusFloatingWindow.display` 保存 `layoutPreset / showTargetName / width / height`，由实际宽高推导 `bar / stack / standard` 布局。
+- 触发条件：调整 Electron 透明窗口、悬浮窗圆角/背景、悬浮窗 preset、宽高设置、横条布局、任务名跑马灯或响应式重排时。
+- 防复犯检查项：Playwright 或人工 QA 必须覆盖 `standard 260x128`、`compact 220x96`、`bar 320x72`、`220x160` 窄高和 `420x128` 宽尺寸；检查无白色外圈、横条按钮在任务名右侧、圆环文字居中、窄高按钮和任务名下移、长任务名只在溢出时滚动；测试需覆盖入口层 class、窗口 min/max、bounds clamp 和 `focusFloatingWindow.display` 不进入同步合同。
+- 关联模块：FocusTimer / FocusFloatingWindowApp / focusFloatingDisplaySettings / electron focusFloatingWindow / main entry / global CSS
+
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
 - 错误方向：为了省事继续复用旧 AntD 卡片壳和通用响应式 grid，把设计素材当装饰图而不是结构外框；没有先按 Figma 截图反复对照真实排布和窗口边界。
@@ -780,6 +788,13 @@
 - 关联模块：Git workflow / 全局协作规则
 
 ## 7.4 关键对话记录（初始）
+
+- 日期：2026-06-06
+- 对话类型：关键错误 / 关键修改
+- 对话摘要：用户指出专注悬浮窗加圆角后仍有白色背景区域，切换版式或缩小窗口时白底会露出；横条状态下圆环内时间和状态文字不居中，底部按钮应移到文字右侧；同时要求支持悬浮窗横向宽度和竖向高度设置，并让内容随尺寸响应式重排且保留最大/最小限制。
+- 落地动作：新增 `focusFloatingWindow.display.width/height` 本地偏好，主进程按实际尺寸创建/调整窗口并重新 clamp bounds；renderer 入口提前添加透明根节点 class，CSS 让 `html/body/#root/main` 全链路透明并填满视口；横条、窄高和标准布局由实际尺寸推导，横条按钮右置，窄高任务名和按钮下移。
+- 后续约束：后续调整专注悬浮窗时，不能只改卡片本体圆角或预设名称；必须同时检查 Electron `transparent/backgroundColor`、入口层 class、全局 CSS 根背景、悬浮窗 CSS、实际窗口尺寸、响应式布局推导、长任务名滚动和 `focusFloatingWindow.display` 本地存储边界。
+- 关联模块：FocusTimer / focus floating window / FocusFloatingWindowApp / focusFloatingDisplaySettings / electron main/preload
 
 - 日期：2026-05
 - 对话类型：关键错误

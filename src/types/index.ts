@@ -414,6 +414,7 @@ export type FocusClockDisplayMode = 'timer' | 'clock' | 'both';
 export type FocusClockHourCycle = '24h' | '12h';
 export type FocusTimeSize = 'compact' | 'normal' | 'large';
 export type FocusFloatingLayoutPreset = 'compact' | 'standard' | 'bar';
+export type FocusFloatingResponsiveLayout = 'standard' | 'bar' | 'stack';
 
 export interface FocusDisplaySettings {
   clockMode: FocusClockDisplayMode;
@@ -426,6 +427,8 @@ export interface FocusDisplaySettings {
 export interface FocusFloatingDisplaySettings {
   layoutPreset: FocusFloatingLayoutPreset;
   showTargetName: boolean;
+  width: number;
+  height: number;
 }
 
 export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky';

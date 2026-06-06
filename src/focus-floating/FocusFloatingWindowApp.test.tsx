@@ -129,6 +129,7 @@ describe('FocusFloatingWindowApp', () => {
 
     expect(await screen.findByText('10:00')).toBeInTheDocument();
     expect(document.body).toHaveClass('focus-floating-window-body');
+    expect(document.documentElement).toHaveClass('focus-floating-window-html');
     expect(screen.getByText('专注中')).toBeInTheDocument();
     expect(screen.getByText('写悬浮窗方案')).toBeInTheDocument();
 
@@ -262,13 +263,73 @@ describe('FocusFloatingWindowApp', () => {
       floatingDisplaySettings: {
         layoutPreset: 'compact',
         showTargetName: false,
+        width: 220,
+        height: 96,
       },
     });
     await flushEffects();
 
-    expect(await screen.findByTestId('focus-floating-window')).toHaveAttribute('data-layout-preset', 'compact');
+    const root = await screen.findByTestId('focus-floating-window');
+    expect(root).toHaveAttribute('data-layout-preset', 'compact');
+    expect(root).toHaveAttribute('data-responsive-layout', 'standard');
+    expect(root).toHaveStyle({
+      '--focus-floating-setting-width': '220px',
+      '--focus-floating-setting-height': '96px',
+    });
     expect(screen.queryByTestId('focus-floating-target-text')).not.toBeInTheDocument();
     expect(screen.queryByText('隐私任务名称')).not.toBeInTheDocument();
+  });
+
+  it('marks the bar preset as a horizontal responsive layout', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '横条专注内容' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '14:52',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }), {
+      floatingDisplaySettings: {
+        layoutPreset: 'bar',
+        showTargetName: true,
+        width: 320,
+        height: 72,
+      },
+    });
+    await flushEffects();
+
+    const root = await screen.findByTestId('focus-floating-window');
+    expect(root).toHaveAttribute('data-layout-preset', 'bar');
+    expect(root).toHaveAttribute('data-responsive-layout', 'bar');
+    expect(root).toHaveStyle({
+      '--focus-floating-setting-width': '320px',
+      '--focus-floating-setting-height': '72px',
+    });
+  });
+
+  it('switches to a stacked responsive layout for narrow and tall custom sizes', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '窄高专注内容' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '08:00',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }), {
+      floatingDisplaySettings: {
+        layoutPreset: 'standard',
+        showTargetName: true,
+        width: 220,
+        height: 160,
+      },
+    });
+    await flushEffects();
+
+    const root = await screen.findByTestId('focus-floating-window');
+    expect(root).toHaveAttribute('data-responsive-layout', 'stack');
+    expect(screen.getByText('窄高专注内容')).toBeInTheDocument();
   });
 
   it('subscribes to completed focus notifications as the floating-window fallback surface', async () => {
@@ -431,6 +492,7 @@ describe('FocusFloatingWindowApp', () => {
     });
 
     expect(target).toHaveClass('is-marquee');
+    expect(target.style.getPropertyValue('--focus-floating-target-width')).toBe('96px');
   });
 
   it('uses rounded transparent-window chrome without the old hard white border', async () => {
@@ -442,7 +504,16 @@ describe('FocusFloatingWindowApp', () => {
     ) as string;
 
     expect(focusFloatingWindowCss).toContain('border-radius: 10px');
+    expect(focusFloatingWindowCss).toContain('html.focus-floating-window-html');
+    expect(focusFloatingWindowCss).toContain('background: transparent !important');
+    expect(focusFloatingWindowCss).toContain('width: 100vw;');
+    expect(focusFloatingWindowCss).toContain('height: 100vh;');
+    expect(focusFloatingWindowCss).toContain('data-responsive-layout="bar"');
+    expect(focusFloatingWindowCss).toContain('data-responsive-layout="stack"');
+    expect(focusFloatingWindowCss).toContain('var(--focus-floating-target-width, 100%)');
     expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
     expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
+    expect(focusFloatingWindowCss).not.toContain('width: var(--floating-width)');
+    expect(focusFloatingWindowCss).not.toContain('height: var(--floating-height)');
   });
 });

@@ -450,6 +450,8 @@ describe('main window bootstrap', () => {
     expect(getDisplaySettingsHandler?.()).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
+      width: 260,
+      height: 128,
     });
     expect(updateDisplaySettingsHandler?.({}, {
       layoutPreset: 'bar',
@@ -457,10 +459,14 @@ describe('main window bootstrap', () => {
     })).toEqual({
       layoutPreset: 'bar',
       showTargetName: false,
+      width: 320,
+      height: 72,
     });
     expect(getDisplaySettingsHandler?.()).toEqual({
       layoutPreset: 'bar',
       showTargetName: false,
+      width: 320,
+      height: 72,
     });
   });
 

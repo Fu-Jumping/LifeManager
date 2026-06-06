@@ -10,6 +10,11 @@ const searchParams = new URLSearchParams(window.location.search);
 const isNotesExportView = searchParams.get('notes-export') === '1';
 const isFocusFloatingView = searchParams.get('focusFloating') === '1';
 
+if (isFocusFloatingView && !isNotesExportView) {
+  document.documentElement.classList.add('focus-floating-window-html');
+  document.body.classList.add('focus-floating-window-body');
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isNotesExportView ? (

@@ -99,7 +99,7 @@ describe('focus floating window manager', () => {
     screenMock.getPrimaryDisplay.mockClear();
   });
 
-  it('creates a fixed always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
+  it('creates a transparent always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
     const manager = createManager();
 
     await manager.show();
@@ -108,11 +108,13 @@ describe('focus floating window manager', () => {
     expect(win?.options).toEqual(expect.objectContaining({
       width: 260,
       height: 128,
-      minWidth: 260,
-      maxWidth: 260,
-      minHeight: 128,
-      maxHeight: 128,
+      minWidth: 220,
+      maxWidth: 420,
+      minHeight: 72,
+      maxHeight: 220,
       frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
       resizable: false,
       skipTaskbar: true,
       show: false,
@@ -130,6 +132,8 @@ describe('focus floating window manager', () => {
     expect(manager.getDisplaySettings()).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
+      width: 260,
+      height: 128,
     });
     expect(storeSetMock).not.toHaveBeenCalledWith(
       FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
@@ -152,13 +156,15 @@ describe('focus floating window manager', () => {
       width: 220,
       height: 96,
       minWidth: 220,
-      maxWidth: 220,
-      minHeight: 96,
-      maxHeight: 96,
+      maxWidth: 420,
+      minHeight: 72,
+      maxHeight: 220,
     }));
     expect(manager.getDisplaySettings()).toEqual({
       layoutPreset: 'compact',
       showTargetName: false,
+      width: 220,
+      height: 96,
     });
   });
 
@@ -177,6 +183,8 @@ describe('focus floating window manager', () => {
     expect(settings).toEqual({
       layoutPreset: 'bar',
       showTargetName: true,
+      width: 320,
+      height: 72,
     });
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
     expect(win.setSize).toHaveBeenCalledWith(320, 72);
@@ -186,6 +194,35 @@ describe('focus floating window manager', () => {
       y: 912,
       width: 320,
       height: 72,
+    });
+  });
+
+  it('resizes and reclamps an existing window when custom dimensions change', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 1740, y: 900, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    const settings = manager.updateDisplaySettings({ width: 220, height: 160 });
+
+    expect(settings).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 220,
+      height: 160,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
+    expect(win.setSize).toHaveBeenCalledWith(220, 160);
+    expect(win.setPosition).toHaveBeenCalledWith(1660, 880);
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 1660,
+      y: 880,
+      width: 220,
+      height: 160,
     });
   });
 
