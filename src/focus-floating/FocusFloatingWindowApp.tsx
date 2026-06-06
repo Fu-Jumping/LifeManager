@@ -30,6 +30,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 const RESIZE_EDGE_HIT_SIZE = 18;
+const RESIZE_CORNER_HIT_SIZE = 28;
 const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
   n: 'ns-resize',
   s: 'ns-resize',
@@ -121,6 +122,13 @@ const isInteractiveWindowTarget = (target: EventTarget | null): boolean => {
   ].join(',')));
 };
 
+const blocksResizeHoverTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof Element)) return false;
+  if (target.closest('.focus-floating-window__resize-handle')) return false;
+
+  return isInteractiveWindowTarget(target);
+};
+
 const getResizeEdgeFromPoint = (
   element: HTMLElement,
   clientX: number,
@@ -144,11 +152,15 @@ const getResizeEdgeFromPoint = (
   const nearBottom = bounds.bottom - clientY <= RESIZE_EDGE_HIT_SIZE;
   const nearLeft = clientX - bounds.left <= RESIZE_EDGE_HIT_SIZE;
   const nearRight = bounds.right - clientX <= RESIZE_EDGE_HIT_SIZE;
+  const nearTopCorner = clientY - bounds.top <= RESIZE_CORNER_HIT_SIZE;
+  const nearBottomCorner = bounds.bottom - clientY <= RESIZE_CORNER_HIT_SIZE;
+  const nearLeftCorner = clientX - bounds.left <= RESIZE_CORNER_HIT_SIZE;
+  const nearRightCorner = bounds.right - clientX <= RESIZE_CORNER_HIT_SIZE;
 
-  if (nearTop && nearLeft) return 'nw';
-  if (nearTop && nearRight) return 'ne';
-  if (nearBottom && nearLeft) return 'sw';
-  if (nearBottom && nearRight) return 'se';
+  if (nearTopCorner && nearLeftCorner) return 'nw';
+  if (nearTopCorner && nearRightCorner) return 'ne';
+  if (nearBottomCorner && nearLeftCorner) return 'sw';
+  if (nearBottomCorner && nearRightCorner) return 'se';
   if (nearTop) return 'n';
   if (nearBottom) return 's';
   if (nearLeft) return 'w';
@@ -240,6 +252,12 @@ const useFocusFloatingWindowChrome = () => {
         if (activeMoveRef.current || activeResizeRef.current) {
           clearActiveChrome();
         }
+        const root = document.querySelector<HTMLElement>('.focus-floating-window');
+        if (!root || blocksResizeHoverTarget(event.target)) {
+          setHoverResizeEdge(null);
+          return;
+        }
+        setHoverResizeEdge(getResizeEdgeFromPoint(root, event.clientX, event.clientY));
         return;
       }
 
@@ -355,7 +373,7 @@ const useFocusFloatingWindowChrome = () => {
       return;
     }
 
-    if (isInteractiveWindowTarget(event.target)) {
+    if (blocksResizeHoverTarget(event.target)) {
       setHoverResizeEdge(null);
       return;
     }

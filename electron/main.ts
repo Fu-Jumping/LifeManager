@@ -348,6 +348,16 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-floating:get-display-settings', () =>
     focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
+  ipcMain.handle('focus-floating:get-debug-snapshot', () =>
+    focusFloatingWindowManager?.getDebugSnapshot() ?? {
+      displaySettings: DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+      windowBounds: null,
+      contentBounds: null,
+      visible: false,
+      destroyed: true,
+      pendingProgrammaticResize: null,
+      url: null,
+    });
   ipcMain.handle('focus-floating:update-display-settings', (_event, patch: Partial<FocusFloatingDisplaySettings>) => {
     const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
     return settings;

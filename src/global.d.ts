@@ -6,6 +6,7 @@ import type {
 import type {
   DBData,
   DailyJournal,
+  FocusFloatingDebugSnapshot,
   FocusFloatingDisplaySettings,
   FocusFloatingWindowDelta,
   FocusFloatingWindowResizeDelta,
@@ -177,6 +178,7 @@ declare global {
       focusFloatingToggle?: () => Promise<boolean>;
       focusFloatingRevealMain?: () => Promise<boolean>;
       focusFloatingGetDisplaySettings?: () => Promise<FocusFloatingDisplaySettings>;
+      focusFloatingGetDebugSnapshot?: () => Promise<FocusFloatingDebugSnapshot>;
       focusFloatingUpdateDisplaySettings?: (
         patch: Partial<FocusFloatingDisplaySettings>,
       ) => Promise<FocusFloatingDisplaySettings>;

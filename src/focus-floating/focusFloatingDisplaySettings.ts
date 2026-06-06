@@ -281,9 +281,7 @@ const getRingSize = (
   }
 
   if (layout === 'stack') {
-    const textBudget = box.targetHeight > 0
-      ? box.targetHeight + box.gap * 2
-      : box.gap;
+    const textBudget = box.targetHeight + box.gap * 2;
     const availableRingHeight = (
       height -
       box.paddingBlock * 2 -

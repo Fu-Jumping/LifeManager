@@ -701,6 +701,146 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusSession.api.focusFloatingMoveByDelta).not.toHaveBeenCalled();
   });
 
+  it('detects resize hover from document pointer movement when a content child is the event target', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '内容层边缘缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    Object.defineProperty(root, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 260,
+        bottom: 128,
+        width: 260,
+        height: 128,
+        toJSON: () => ({}),
+      }),
+    });
+
+    const content = document.querySelector('.focus-floating-window__content') as HTMLElement;
+    expect(content).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.pointerMove(content, {
+        buttons: 0,
+        clientX: 257,
+        clientY: 126,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 14,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-hover-resize-edge', 'se');
+    expect(document.documentElement.style.cursor).toBe('nwse-resize');
+    expect(document.body.style.cursor).toBe('nwse-resize');
+  });
+
+  it('detects resize hover from window-level pointer movement when the event does not bubble through React root', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '窗口级边缘缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    Object.defineProperty(root, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 260,
+        bottom: 128,
+        width: 260,
+        height: 128,
+        toJSON: () => ({}),
+      }),
+    });
+
+    await act(async () => {
+      window.dispatchEvent(new PointerEvent('pointermove', {
+        buttons: 0,
+        clientX: 258,
+        clientY: 126,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 15,
+      }));
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-hover-resize-edge', 'se');
+    expect(document.documentElement.style.cursor).toBe('nwse-resize');
+    expect(document.body.style.cursor).toBe('nwse-resize');
+  });
+
+  it('keeps resize hover when the invisible resize handle is the event target', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '热区层缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    Object.defineProperty(root, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 260,
+        bottom: 128,
+        width: 260,
+        height: 128,
+        toJSON: () => ({}),
+      }),
+    });
+
+    const handle = screen.getByTestId('focus-floating-resize-se');
+
+    await act(async () => {
+      fireEvent.pointerMove(handle, {
+        buttons: 0,
+        clientX: 258,
+        clientY: 126,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 16,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-hover-resize-edge', 'se');
+    expect(document.documentElement.style.cursor).toBe('nwse-resize');
+    expect(document.body.style.cursor).toBe('nwse-resize');
+  });
+
   it('drags the floating window body through the custom move preload API until pointerup', async () => {
     const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
       status: 'running',

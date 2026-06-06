@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-06-06
+最后更新时间：2026-06-07
 
 ## 1. 规则优先级与目标
 
@@ -298,10 +298,10 @@
 
 - 日期：2026-06-07
 - 错误现象：上一轮悬浮窗 resize 参数与单元测试均通过，但真实使用时鼠标移动到悬浮窗边缘仍没有 resize 光标，边缘拖动无法调整大小；设置缩小时也缺少真实 bounds 和 hit-test 证据来证明窗口实际变小。
-- 错误方向：把 `BrowserWindow` 参数、8 个不可见 resize handle 是否渲染、以及模拟 `resize/resized` 事件当成交付证据；没有验证根节点边缘区域本身是否能命中、完全透明/过窄 handle 是否被真实 Electron hit-test 吞掉，也没有用 `elementFromPoint`、cursor、`getBounds()` 和 `window.innerWidth/innerHeight` 串起真实链路。
-- 正确做法：悬浮窗 renderer 必须同时提供两层边缘缩放入口：一是可见边缘内侧稳定命中的 8 向 resize 热区，热区不应完全不可命中，需有 `pointer-events:auto`、`touch-action:none`、极低透明背景和足够尺寸；二是根节点根据 pointer 坐标计算 hover/active resize edge，保证即使事件目标是根节点也能显示对应 resize cursor 并发送 `focus-floating:resize-by-delta`。按钮、关闭和输入控件继续优先拦截，非边缘根区域仍走移动窗口。主进程仍是唯一 bounds 计算、clamp、持久化和广播入口。
+- 错误方向：把 `BrowserWindow` 参数、8 个不可见 resize handle 是否渲染、以及模拟 `resize/resized` 事件当成交付证据；没有验证根节点边缘区域本身是否能命中、完全透明/过窄 handle 是否被真实 Electron hit-test 吞掉，也没有用 `focusFloatingGetDebugSnapshot()`、`elementFromPoint`、cursor、`contentBounds` 和 `window.innerWidth/innerHeight` 串起真实内容区链路。
+- 正确做法：悬浮窗 renderer 必须同时提供两层边缘缩放入口：一是可见边缘内侧稳定命中的 8 向 resize 热区，热区不应完全不可命中，需有 `pointer-events:auto`、`touch-action:none`、极低透明背景和足够尺寸；二是 window/document 级 pointermove 兜底根据 `.focus-floating-window` 真实 bounding box 计算 hover edge，保证事件没有经过 React 根节点、事件目标是内容子元素或 resize handle 本身时仍显示对应 resize cursor。按钮、关闭和输入控件继续优先拦截，非边缘根区域仍走移动窗口。主进程仍是唯一 bounds 计算、clamp、持久化和广播入口；程序化缩小时要用 debug snapshot 核对 display、contentBounds 和 renderer inner size，旧的大尺寸 resize 事件不得写回。
 - 触发条件：调整悬浮窗边缘缩放、无边框窗口 hit-test、resize handle 尺寸/透明度/z-index、根节点拖动逻辑、窗口尺寸同步或真实 QA 脚本时。
-- 防复犯检查项：测试必须覆盖“根节点边缘不是 resize handle 事件目标时仍能显示 resize cursor 并进入 resize-by-delta”；CSS 合同必须检查边热区不小于约 14px、角热区不小于约 22px、`pointer-events:auto`、`touch-action:none`、极低透明背景、按钮层级高于热区；真实 QA 必须检查上下左右和四角的 cursor、`elementFromPoint` 命中、拖动后 `BrowserWindow.getBounds()`、renderer `innerWidth/innerHeight`、`focusFloatingWindow.display` 与设置面板数值一致。
+- 防复犯检查项：测试必须覆盖“根节点边缘不是 resize handle 事件目标时仍能显示 resize cursor 并进入 resize-by-delta”、“window 级 pointermove 不经过 React 根节点时仍能显示 resize cursor”、“事件目标是 resize handle 本身时不被交互控件过滤掉”；CSS 合同必须检查边热区不小于 18px、角热区不小于 28px、`pointer-events:auto`、`touch-action:none`、极低透明背景、按钮层级高于热区；真实 QA 必须检查上下左右和四角的 cursor、`elementFromPoint` 命中、拖动后 `focusFloatingGetDebugSnapshot().contentBounds`、renderer `window.innerWidth/innerHeight`、根节点 bounding box、`focusFloatingWindow.display` 与设置面板数值一致；`windowBounds` 可用于观察 Windows 外框 / DPI 漂移，但不得替代内容区尺寸判断；窄高 stack 还要分别覆盖任务名显示和隐藏两种预算，避免按钮因少算 gap 被裁切。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / FocusFloatingWindowApp.css / electron focusFloatingWindow / FocusTimerDisplayPanel
 
 - 日期：2026-05

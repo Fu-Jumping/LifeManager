@@ -88,6 +88,7 @@ class BrowserWindowMock {
     setZoomFactor: vi.fn(),
     setZoomLevel: vi.fn(),
     getZoomFactor: vi.fn(() => 1),
+    getURL: vi.fn(() => 'http://localhost:5173/?focusFloating=1'),
     on: vi.fn(),
     once: vi.fn(),
     openDevTools: vi.fn(),
@@ -105,15 +106,28 @@ class BrowserWindowMock {
   setAlwaysOnTop = vi.fn();
   setSkipTaskbar = vi.fn();
   bounds: { x: number; y: number; width: number; height: number };
+  contentBounds: { x: number; y: number; width: number; height: number };
   getBounds = vi.fn(() => this.bounds);
+  getContentBounds = vi.fn(() => this.contentBounds);
   setBounds = vi.fn((bounds: { x: number; y: number; width: number; height: number }) => {
     this.bounds = { ...bounds };
+    this.contentBounds = { ...bounds };
   });
   setSize = vi.fn((width: number, height: number) => {
     this.bounds = { ...this.bounds, width, height };
+    this.contentBounds = { ...this.contentBounds, width, height };
+  });
+  setContentSize = vi.fn((width: number, height: number) => {
+    this.bounds = { ...this.bounds, width, height };
+    this.contentBounds = { ...this.contentBounds, width, height };
+  });
+  setContentBounds = vi.fn((bounds: { x: number; y: number; width: number; height: number }) => {
+    this.bounds = { ...bounds };
+    this.contentBounds = { ...bounds };
   });
   setPosition = vi.fn((x: number, y: number) => {
     this.bounds = { ...this.bounds, x, y };
+    this.contentBounds = { ...this.contentBounds, x, y };
   });
   restore = vi.fn();
   isVisible = vi.fn(() => true);
@@ -134,6 +148,7 @@ class BrowserWindowMock {
       width: Number(options.width ?? 260),
       height: Number(options.height ?? 128),
     };
+    this.contentBounds = { ...this.bounds };
     browserWindowInstances.push(this);
   }
 }
@@ -442,6 +457,7 @@ describe('main window bootstrap', () => {
       'focus-floating:toggle',
       'focus-floating:reveal-main',
       'focus-floating:get-display-settings',
+      'focus-floating:get-debug-snapshot',
       'focus-floating:update-display-settings',
       'focus-floating:move-by-delta',
       'focus-floating:resize-by-delta',
@@ -496,6 +512,50 @@ describe('main window bootstrap', () => {
     });
   });
 
+  it('serves focus floating debug snapshots through IPC', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    const getDebugSnapshotHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'focus-floating:get-debug-snapshot',
+    )?.[1] as
+      | (() => unknown)
+      | undefined;
+    const updateDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'focus-floating:update-display-settings',
+    )?.[1] as
+      | ((_event: unknown, patch: unknown) => unknown)
+      | undefined;
+
+    await showFloatingHandler?.();
+    updateDisplaySettingsHandler?.({}, { width: 220, height: 72 });
+
+    expect(getDebugSnapshotHandler?.()).toEqual({
+      displaySettings: {
+        layoutPreset: 'standard',
+        showTargetName: true,
+        width: 220,
+        height: 72,
+      },
+      windowBounds: expect.objectContaining({
+        width: 220,
+        height: 72,
+      }),
+      contentBounds: expect.objectContaining({
+        width: 220,
+        height: 72,
+      }),
+      visible: true,
+      destroyed: false,
+      pendingProgrammaticResize: expect.any(Object),
+      url: 'http://localhost:5173/?focusFloating=1',
+    });
+  });
+
   it('moves the focus floating window through the custom move IPC handler', async () => {
     await import('./main');
     await Promise.resolve();
@@ -516,13 +576,13 @@ describe('main window bootstrap', () => {
     const moved = moveByDeltaHandler?.({}, { deltaX: 30, deltaY: 20 });
 
     expect(moved).toBe(true);
-    expect(floating?.setBounds).toHaveBeenCalledWith({
+    expect(floating?.setPosition).toHaveBeenCalledWith(1660, 908);
+    expect(floating?.setBounds).not.toHaveBeenCalledWith({
       x: 1660,
       y: 908,
       width: 260,
       height: 128,
     });
-    expect(floating?.setPosition).not.toHaveBeenCalled();
     expect(floating?.webContents.send).not.toHaveBeenCalledWith(
       'focus-floating:display-settings',
       expect.anything(),
@@ -554,7 +614,7 @@ describe('main window bootstrap', () => {
     const resized = resizeByDeltaHandler?.({}, { edge: 'se', deltaX: 60, deltaY: 52 });
 
     expect(resized).toBe(true);
-    expect(floating?.setBounds).toHaveBeenCalledWith({
+    expect(floating?.setContentBounds).toHaveBeenCalledWith({
       x: 100,
       y: 100,
       width: 320,

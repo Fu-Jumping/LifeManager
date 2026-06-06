@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-06-06
+最后更新时间：2026-06-07
 
 ## 1. 常用命令
 
@@ -111,9 +111,10 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - renderer 测试用 `src/test/focusSession.test-utils.ts` 模拟 `focusSessionSubscribe` 推送 snapshot。
 - 显示设置回归必须同时覆盖 `settings.focus.display`、旧 `localStorage.focusDisplaySettings` 迁移、`clockMode / clockHourCycle / showClockSeconds / fontFamily / timeSize`、以及普通主卡 / 全屏 / 悬浮窗三处消费。
 - 悬浮窗本地设置回归必须覆盖 `focusFloatingWindow.display`，确认 `compact 220x96`、`standard 260x128`、`bar 320x72` 三档预设、自定义 `width / height`、窗口尺寸与 bounds clamp，不得进入 userSettings envelope。
-- 悬浮窗尺寸控制和响应式回归必须覆盖入口层 `html/body` class、`html / body / #root / main` 填满视口且无外层白底、根节点不使用整卡 `-webkit-app-region: drag`、根节点自定义拖动 cursor、`BrowserWindow` 原生 `resizable: true`、`transparent:false`、`thickFrame:true`、全局 `220..420` / `72..220` min/max、renderer 8 向贴边 resize 热区兜底、根节点边缘 pointer 坐标兜底、`focus-floating:resize-by-delta` IPC 只传 `edge + delta` 并由主进程统一计算 bounds、真实 OS 边缘/四角或贴边热区 resize 后写回 `focusFloatingWindow.display` 并广播、程序化尺寸更新仍会 clamp bounds 且旧的大尺寸 resize 事件不得覆盖新小尺寸、主进程移动只写 bounds 不改 display、横条按钮右置、圆环文字居中、窄高三行 stack 不裁切、窗口变大后元素明显放大。
+- 悬浮窗尺寸控制和响应式回归必须覆盖入口层 `html/body` class、`html / body / #root / main` 填满视口且无外层白底、根节点不使用整卡 `-webkit-app-region: drag`、根节点自定义拖动 cursor、`BrowserWindow` 原生 `resizable: true`、`transparent:false`、`thickFrame:true`、全局 `220..420` / `72..220` min/max、renderer 8 向贴边 resize 热区兜底、根节点边缘 pointer 坐标兜底、window/document 级 pointermove 兜底、resize handle 自身不被交互控件过滤、`focus-floating:resize-by-delta` IPC 只传 `edge + delta` 并由主进程统一计算 bounds、真实 OS 边缘/四角或贴边热区 resize 后写回 `focusFloatingWindow.display` 并广播、程序化尺寸更新仍会 clamp bounds 且旧的大尺寸 resize 事件不得覆盖新小尺寸、主进程移动只写 bounds 不改 display、横条按钮右置、圆环文字居中、窄高三行 stack 显示/隐藏任务名都不裁切、窗口变大后元素明显放大。
 - 悬浮窗宽高设置回归必须覆盖 `FocusTimerDisplayPanel.test.tsx` 中 Slider 从大值回退到小值、只触发 `onChange` 时的延迟提交兜底、InputNumber 增减、过期 IPC 响应丢弃、旧尺寸广播不得覆盖新的本地尺寸意图；不能只验证最终 patch 被调用一次，也不能只依赖 `onChangeComplete`。
-- 悬浮窗视觉 QA 不得只断言 `data-responsive-layout` class，也不得只模拟 `BrowserWindow.resized` 事件证明缩放可用；必须在 Playwright、Electron 自动化或人工复核中检查主时间、任务名、按钮、圆环的 bounding box，验证 Slider 点击/拖动轨道能从大值回小值，真实窗口边缘/四角出现系统 resize 光标并触发尺寸变化，贴边热区和根节点边缘 `elementFromPoint` / pointer 坐标兜底均可命中 resize，拖动后 `BrowserWindow.getBounds()`、renderer `window.innerWidth/innerHeight`、`focusFloatingWindow.display` 与设置面板数值一致，非按钮区域可拖动移动窗口且不改变宽高设置：时间文字不裁切，任务名与按钮不重叠，横条按钮位于文字右侧，窄高按钮位于圆环/任务名下方。
+- 悬浮窗视觉 QA 不得只断言 `data-responsive-layout` class，也不得只模拟 `BrowserWindow.resized` 事件证明缩放可用；必须在 Playwright、Electron 自动化或人工复核中检查主时间、任务名、按钮、圆环的 bounding box，验证 Slider 点击/拖动轨道能从大值回小值，真实窗口边缘/四角出现系统 resize 光标并触发尺寸变化，贴边热区和根节点边缘 `elementFromPoint` / pointer 坐标兜底均可命中 resize，拖动后 `focusFloatingGetDebugSnapshot()` 中的 `displaySettings/contentBounds/pendingProgrammaticResize/url`、renderer `window.innerWidth/innerHeight`、根节点 bounding box、`focusFloatingWindow.display` 与设置面板数值一致，非按钮区域可拖动移动窗口且不改变宽高设置：时间文字不裁切，任务名与按钮不重叠，横条按钮位于文字右侧，窄高按钮位于圆环/任务名下方。`windowBounds` 只作为 Windows 外框 / DPI 漂移辅助字段，不作为内容区尺寸 source of truth。
+- 悬浮窗真实缩放 QA 推荐采集字段：`focusFloatingGetDisplaySettings()`、`focusFloatingGetDebugSnapshot()`、悬浮窗 renderer `window.innerWidth/window.innerHeight`、`.focus-floating-window` bounding box、各边/角 `document.elementFromPoint()`、对应元素 `getComputedStyle(...).cursor`、拖动前后的 debug snapshot。程序化缩小至少覆盖 `420x220 -> 220x72`，边缘拖动至少覆盖右下角增大和左上角减小；尺寸一致性优先比较 `displaySettings`、`contentBounds` 和 renderer inner size。
 - 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
 - 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。

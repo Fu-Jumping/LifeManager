@@ -21,6 +21,7 @@ import type {
 } from '../src/types/sync';
 import type {
   DBData,
+  FocusFloatingDebugSnapshot,
   FocusFloatingDisplaySettings,
   FocusFloatingWindowDelta,
   FocusFloatingWindowResizeDelta,
@@ -118,6 +119,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
   focusFloatingGetDisplaySettings: (): Promise<FocusFloatingDisplaySettings> =>
     ipcRenderer.invoke('focus-floating:get-display-settings'),
+  focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
+    ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
   focusFloatingUpdateDisplaySettings: (
     patch: Partial<FocusFloatingDisplaySettings>,
   ): Promise<FocusFloatingDisplaySettings> =>

@@ -140,10 +140,11 @@ export const useFocusFloatingDisplaySettings =
     React.useEffect(() => {
       const api = getElectronAPI();
       let cancelled = false;
+      const initialLoadSequence = updateSequenceRef.current;
 
       void api?.focusFloatingGetDisplaySettings?.()
         .then((settings) => {
-          if (!cancelled) {
+          if (!cancelled && updateSequenceRef.current === initialLoadSequence) {
             setDisplaySettings(settings);
           }
         })

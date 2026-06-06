@@ -450,6 +450,34 @@ export interface FocusFloatingDisplaySettings {
   height: number;
 }
 
+export interface FocusFloatingDebugSnapshot {
+  displaySettings: FocusFloatingDisplaySettings;
+  windowBounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null;
+  contentBounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null;
+  visible: boolean;
+  destroyed: boolean;
+  pendingProgrammaticResize: {
+    bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
+    expiresAtMs: number;
+  } | null;
+  url: string | null;
+}
+
 export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky';
 
 export interface StartupThemeSnapshot {

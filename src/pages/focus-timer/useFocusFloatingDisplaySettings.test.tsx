@@ -227,6 +227,52 @@ describe('useFocusFloatingDisplaySettings', () => {
     expect(result.current.displaySettings.width).toBe(220);
   });
 
+  it('does not let a delayed initial load overwrite a newer local shrink intent', async () => {
+    const initialLoad = createDeferred<FocusFloatingDisplaySettings>();
+    const shrinkResponse = normalizeFocusFloatingDisplaySettings({
+      ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+      width: 220,
+      height: 72,
+    });
+    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+      focusFloatingGetDisplaySettings: vi.fn(() => initialLoad.promise),
+      focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => {
+        currentSettings = mergeFocusFloatingDisplaySettings(currentSettings, patch);
+        return currentSettings;
+      }),
+      focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
+        displayListener = callback;
+        return unsubscribe;
+      }),
+    };
+
+    const { result } = renderHook(() => useFocusFloatingDisplaySettings());
+
+    expect(result.current.displaySettings).toEqual(DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
+
+    act(() => {
+      result.current.setSize(220, 72);
+    });
+
+    expect(result.current.displaySettings).toEqual(shrinkResponse);
+
+    await act(async () => {
+      initialLoad.resolve(normalizeFocusFloatingDisplaySettings({
+        ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+        width: 420,
+        height: 220,
+      }));
+      await initialLoad.promise;
+      await Promise.resolve();
+    });
+
+    expect(result.current.displaySettings).toEqual(shrinkResponse);
+    expect(window.electronAPI?.focusFloatingUpdateDisplaySettings).toHaveBeenCalledWith({
+      width: 220,
+      height: 72,
+    });
+  });
+
   it('ignores stale floating display broadcasts while a newer local size update is pending', async () => {
     const firstUpdate = createDeferred<FocusFloatingDisplaySettings>();
     const secondUpdate = createDeferred<FocusFloatingDisplaySettings>();

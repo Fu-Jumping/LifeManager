@@ -32,6 +32,23 @@ const buildDefaultMetrics = (
   showTargetName: true,
 });
 
+const buildMetrics = (
+  width: number,
+  height: number,
+  showTargetName: boolean,
+  primaryText = '00:00',
+) => buildFocusFloatingResponsiveMetrics({
+  layoutPreset: 'standard',
+  showTargetName,
+  width,
+  height,
+}, {
+  primaryText,
+  timeSize: 'normal',
+  hasSecondaryText: false,
+  showTargetName,
+});
+
 describe('focus floating display settings', () => {
   it('normalizes the standard preset with an explicit 260 by 128 window size', () => {
     expect(normalizeFocusFloatingDisplaySettings(null)).toEqual({
@@ -199,6 +216,20 @@ describe('focus floating display settings', () => {
     );
 
     expect(verticalBudget).toBeLessThanOrEqual(136);
+  });
+
+  it('keeps stacked controls inside the vertical budget when the target name is hidden', () => {
+    const metrics = buildMetrics(220, 128, false) as BudgetAwareMetrics;
+
+    expect(metrics.responsiveLayout).toBe('stack');
+    const verticalBudget = (
+      metrics.paddingBlock * 2 +
+      metrics.ringSize +
+      metrics.actionSize +
+      metrics.gap * 2
+    );
+
+    expect(verticalBudget).toBeLessThanOrEqual(128);
   });
 
   it('scales ring, time, controls, and spacing up for larger floating-window dimensions', () => {
