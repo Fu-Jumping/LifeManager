@@ -18,6 +18,7 @@ import type {
   FocusDisplaySettings,
   FocusFloatingDisplaySettings,
   FocusFloatingResizeEdge,
+  FocusFloatingWindowDelta,
 } from '../types';
 import './FocusFloatingWindowApp.css';
 
@@ -103,14 +104,41 @@ const useOverflowMarquee = (text: string) => {
   return { ref, isOverflowing };
 };
 
-const useFocusFloatingResizeHandles = () => {
+const isInteractiveWindowTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof Element)) return false;
+
+  return Boolean(target.closest([
+    '.focus-floating-window__resize-handle',
+    '.focus-floating-window__icon-button',
+    'button',
+    '[role="button"]',
+    'input',
+    'select',
+    'textarea',
+    'a',
+  ].join(',')));
+};
+
+const useFocusFloatingWindowChrome = () => {
   const [resizeCursorEdge, setResizeCursorEdge] =
     React.useState<FocusFloatingResizeEdge | null>(null);
+  const [isDraggingWindow, setIsDraggingWindow] = React.useState(false);
   const activeResizeRef = React.useRef<{
     edge: FocusFloatingResizeEdge;
     lastScreenX: number;
     lastScreenY: number;
   } | null>(null);
+  const activeMoveRef = React.useRef<{
+    lastScreenX: number;
+    lastScreenY: number;
+  } | null>(null);
+
+  const clearActiveChrome = React.useCallback(() => {
+    activeResizeRef.current = null;
+    activeMoveRef.current = null;
+    setResizeCursorEdge(null);
+    setIsDraggingWindow(false);
+  }, []);
 
   React.useEffect(() => {
     const htmlElement = document.documentElement;
@@ -124,9 +152,16 @@ const useFocusFloatingResizeHandles = () => {
       bodyElement.dataset.focusFloatingResizeEdge = resizeCursorEdge;
       htmlElement.style.cursor = cursor;
       bodyElement.style.cursor = cursor;
+    } else if (isDraggingWindow) {
+      htmlElement.dataset.focusFloatingDragging = 'true';
+      bodyElement.dataset.focusFloatingDragging = 'true';
+      htmlElement.style.cursor = 'grabbing';
+      bodyElement.style.cursor = 'grabbing';
     } else {
       delete htmlElement.dataset.focusFloatingResizeEdge;
       delete bodyElement.dataset.focusFloatingResizeEdge;
+      delete htmlElement.dataset.focusFloatingDragging;
+      delete bodyElement.dataset.focusFloatingDragging;
       htmlElement.style.cursor = previousHtmlCursor;
       bodyElement.style.cursor = previousBodyCursor;
     }
@@ -134,48 +169,86 @@ const useFocusFloatingResizeHandles = () => {
     return () => {
       delete htmlElement.dataset.focusFloatingResizeEdge;
       delete bodyElement.dataset.focusFloatingResizeEdge;
+      delete htmlElement.dataset.focusFloatingDragging;
+      delete bodyElement.dataset.focusFloatingDragging;
       htmlElement.style.cursor = previousHtmlCursor;
       bodyElement.style.cursor = previousBodyCursor;
     };
-  }, [resizeCursorEdge]);
+  }, [isDraggingWindow, resizeCursorEdge]);
 
   React.useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
+      if (event.buttons === 0) {
+        if (activeResizeRef.current || activeMoveRef.current) {
+          clearActiveChrome();
+        }
+        return;
+      }
+
       const activeResize = activeResizeRef.current;
-      if (!activeResize) return;
+      if (activeResize) {
+        const deltaX = event.screenX - activeResize.lastScreenX;
+        const deltaY = event.screenY - activeResize.lastScreenY;
+        if (deltaX === 0 && deltaY === 0) return;
 
-      const deltaX = event.screenX - activeResize.lastScreenX;
-      const deltaY = event.screenY - activeResize.lastScreenY;
-      if (deltaX === 0 && deltaY === 0) return;
+        event.preventDefault();
+        activeResizeRef.current = {
+          ...activeResize,
+          lastScreenX: event.screenX,
+          lastScreenY: event.screenY,
+        };
+        void window.electronAPI?.focusFloatingResizeByDelta?.(activeResize.edge, {
+          deltaX,
+          deltaY,
+        });
+        return;
+      }
 
+      const activeMove = activeMoveRef.current;
+      if (!activeMove) return;
+
+      const delta: FocusFloatingWindowDelta = {
+        deltaX: event.screenX - activeMove.lastScreenX,
+        deltaY: event.screenY - activeMove.lastScreenY,
+      };
+      if (delta.deltaX === 0 && delta.deltaY === 0) return;
       event.preventDefault();
-      activeResizeRef.current = {
-        ...activeResize,
+      activeMoveRef.current = {
         lastScreenX: event.screenX,
         lastScreenY: event.screenY,
       };
-      void window.electronAPI?.focusFloatingResizeByDelta?.(activeResize.edge, {
-        deltaX,
-        deltaY,
-      });
-    };
-
-    const clearActiveResize = () => {
-      activeResizeRef.current = null;
-      setResizeCursorEdge(null);
+      void window.electronAPI?.focusFloatingMoveByDelta?.(delta);
     };
 
     window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', clearActiveResize);
-    window.addEventListener('pointercancel', clearActiveResize);
-    window.addEventListener('blur', clearActiveResize);
+    window.addEventListener('pointerup', clearActiveChrome);
+    window.addEventListener('pointercancel', clearActiveChrome);
+    window.addEventListener('blur', clearActiveChrome);
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', clearActiveResize);
-      window.removeEventListener('pointercancel', clearActiveResize);
-      window.removeEventListener('blur', clearActiveResize);
+      window.removeEventListener('pointerup', clearActiveChrome);
+      window.removeEventListener('pointercancel', clearActiveChrome);
+      window.removeEventListener('blur', clearActiveChrome);
     };
+  }, [clearActiveChrome]);
+
+  const handleWindowMovePointerDown = React.useCallback((
+    event: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (event.button !== 0 || isInteractiveWindowTarget(event.target)) {
+      return;
+    }
+
+    event.preventDefault();
+    activeResizeRef.current = null;
+    setResizeCursorEdge(null);
+    activeMoveRef.current = {
+      lastScreenX: event.screenX,
+      lastScreenY: event.screenY,
+    };
+    setIsDraggingWindow(true);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   }, []);
 
   const getPointerDownHandler = React.useCallback((edge: FocusFloatingResizeEdge) => (
@@ -204,6 +277,8 @@ const useFocusFloatingResizeHandles = () => {
 
   return {
     resizeCursorEdge,
+    isDraggingWindow,
+    handleWindowMovePointerDown,
     getPointerDownHandler,
     getPointerEnterHandler,
     handlePointerLeave,
@@ -225,10 +300,12 @@ const FocusFloatingWindowApp: React.FC = () => {
   const completionNoticeTimerRef = React.useRef<number | null>(null);
   const {
     resizeCursorEdge,
+    isDraggingWindow,
+    handleWindowMovePointerDown,
     getPointerDownHandler: getResizePointerDownHandler,
     getPointerEnterHandler: getResizePointerEnterHandler,
     handlePointerLeave: handleResizePointerLeave,
-  } = useFocusFloatingResizeHandles();
+  } = useFocusFloatingWindowChrome();
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
   const progress = clampProgress(snapshot.progressPercent);
@@ -412,8 +489,10 @@ const FocusFloatingWindowApp: React.FC = () => {
       data-time-size={timeDisplay.timeSize}
       data-clock-mode={timeDisplay.clockMode}
       data-resize-edge={resizeCursorEdge ?? undefined}
+      data-dragging={isDraggingWindow ? 'true' : undefined}
       style={floatingWindowStyle}
       aria-label="专注悬浮窗"
+      onPointerDown={handleWindowMovePointerDown}
     >
       {RESIZE_EDGES.map((edge) => (
         <span

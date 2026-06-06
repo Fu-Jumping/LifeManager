@@ -211,6 +211,18 @@ describe('focus floating display settings', () => {
     expect(large.gap).toBeGreaterThan(small.gap);
   });
 
+  it('keeps standard-layout ring size scaling across standard custom dimensions', () => {
+    const standard = buildDefaultMetrics(260, 128);
+    const roomy = buildDefaultMetrics(320, 180);
+    const large = buildDefaultMetrics(420, 220);
+
+    expect(standard.responsiveLayout).toBe('standard');
+    expect(roomy.responsiveLayout).toBe('standard');
+    expect(large.responsiveLayout).toBe('standard');
+    expect(roomy.ringSize).toBeGreaterThan(standard.ringSize);
+    expect(large.ringSize).toBeGreaterThan(roomy.ringSize);
+  });
+
   it('shrinks the primary time font to fit long real-clock text inside the ring', () => {
     const metrics = buildFocusFloatingResponsiveMetrics({
       layoutPreset: 'compact',

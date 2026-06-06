@@ -122,16 +122,16 @@ describe('focus floating window manager', () => {
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
-      resizable: true,
+      resizable: false,
+      thickFrame: false,
       roundedCorners: true,
       skipTaskbar: true,
       show: false,
     }));
-    expect(win?.options).not.toHaveProperty('thickFrame');
     expect(win?.options).not.toHaveProperty('parent');
     expect(win?.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
     expect(win?.setSkipTaskbar).toHaveBeenCalledWith(true);
-    expect(win?.setResizable).not.toHaveBeenCalledWith(false);
+    expect(win?.setResizable).toHaveBeenCalledWith(false);
     expect(win?.setMinimumSize).not.toHaveBeenCalledWith(260, 128);
     expect(win?.setMaximumSize).not.toHaveBeenCalledWith(260, 128);
     expect(loadWindowUrlMock).toHaveBeenCalledWith(win, { focusFloating: '1' });
@@ -243,7 +243,7 @@ describe('focus floating window manager', () => {
     expect(win.setSize).not.toHaveBeenCalled();
     expect(win.setMinimumSize).not.toHaveBeenCalledWith(220, 160);
     expect(win.setMaximumSize).not.toHaveBeenCalledWith(220, 160);
-    expect(win.setResizable).not.toHaveBeenCalledWith(false);
+    expect(win.setResizable).toHaveBeenCalledWith(false);
     expect(win.setPosition).not.toHaveBeenCalled();
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
       x: 1660,
@@ -352,6 +352,114 @@ describe('focus floating window manager', () => {
       y: 156,
       width: 220,
       height: 72,
+    });
+  });
+
+  it('moves by screen delta and persists bounds without changing display settings', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 100, y: 100, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+    win.webContents.send.mockClear();
+
+    manager.moveByDelta({ deltaX: 30, deltaY: 26 });
+
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 130,
+      y: 126,
+      width: 260,
+      height: 128,
+    });
+    expect(win.setPosition).not.toHaveBeenCalled();
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 130,
+      y: 126,
+      width: 260,
+      height: 128,
+    });
+    expect(storeSetMock).not.toHaveBeenCalledWith(
+      FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
+      expect.anything(),
+    );
+    expect(win.webContents.send).not.toHaveBeenCalledWith(
+      'focus-floating:display-settings',
+      expect.anything(),
+    );
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+  });
+
+  it('keeps the configured display size while moving if Electron reports rounded bounds', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 100, y: 100, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    win.bounds = { x: 100, y: 100, width: 266, height: 135 };
+    storeSetMock.mockClear();
+
+    manager.moveByDelta({ deltaX: 36, deltaY: 34 });
+
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 136,
+      y: 134,
+      width: 260,
+      height: 128,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 136,
+      y: 134,
+      width: 260,
+      height: 128,
+    });
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+  });
+
+  it('clamps custom move deltas to the current display work area', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 40, y: 40, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+
+    manager.moveByDelta({ deltaX: -200, deltaY: 1200 });
+
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 0,
+      y: 912,
+      width: 260,
+      height: 128,
+    });
+    expect(win.setPosition).not.toHaveBeenCalled();
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 0,
+      y: 912,
+      width: 260,
+      height: 128,
     });
   });
 

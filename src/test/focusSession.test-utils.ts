@@ -116,6 +116,7 @@ export const createFocusSessionElectronApiMock = (
       focusFloatingHide: vi.fn(async () => false),
       focusFloatingToggle: vi.fn(async () => true),
       focusFloatingRevealMain: vi.fn(async () => true),
+      focusFloatingMoveByDelta: vi.fn(async () => true),
       focusFloatingResizeByDelta: vi.fn(async () => ({
         layoutPreset: 'standard',
         showTargetName: true,

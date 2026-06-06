@@ -299,10 +299,16 @@ const getRingSize = (
     ));
   }
 
+  const contentReserveWidth = roundedLerp(128, 160, box.scale);
+  const standardRingMax = roundedLerp(108, 142, box.scale);
+
   return Math.round(clamp(
-    Math.min(width - box.paddingInline * 2 - 128, height - box.paddingBlock * 2),
+    Math.min(
+      width - box.paddingInline * 2 - contentReserveWidth,
+      height - box.paddingBlock * 2,
+    ),
     66,
-    108,
+    standardRingMax,
   ));
 };
 
@@ -342,11 +348,11 @@ export const buildFocusFloatingResponsiveMetrics = (
     Math.round(Math.min(width - box.paddingInline * 2, Math.max(ringSize - 12, maxReadableTimeWidth))),
   );
   const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
-  const primaryFontSize = Math.round(clamp(
+  const primaryFontSize = Math.max(12, Math.floor(clamp(
     Math.min(basePrimaryFontSize, fittedFontSize),
     12,
     basePrimaryFontSize,
-  ));
+  )));
 
   return {
     responsiveLayout,

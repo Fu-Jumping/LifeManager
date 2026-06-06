@@ -51,7 +51,11 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
-import type { FocusFloatingDisplaySettings, FocusFloatingResizeEdge } from '../src/types';
+import type {
+  FocusFloatingDisplaySettings,
+  FocusFloatingResizeEdge,
+  FocusFloatingWindowDelta,
+} from '../src/types';
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
 installSafeMainProcessLogging();
@@ -351,9 +355,14 @@ function registerFocusIpc () {
   ipcMain.handle('focus-floating:resize-by-delta', (
     _event,
     edge: FocusFloatingResizeEdge,
-    delta: { deltaX: number; deltaY: number },
+    delta: FocusFloatingWindowDelta,
   ) =>
     focusFloatingWindowManager?.resizeByDelta(edge, delta) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
+  ipcMain.handle('focus-floating:move-by-delta', (
+    _event,
+    delta: FocusFloatingWindowDelta,
+  ) =>
+    focusFloatingWindowManager?.moveByDelta(delta) ?? false);
 }
 
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {

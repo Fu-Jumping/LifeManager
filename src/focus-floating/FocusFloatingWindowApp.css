@@ -48,13 +48,18 @@ html.focus-floating-window-html body,
     inset 0 0 0 1px rgba(235, 255, 241, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.48),
     inset 0 -1px 0 rgba(31, 95, 65, 0.14);
-  -webkit-app-region: drag;
+  cursor: grab;
+  -webkit-app-region: no-drag;
   user-select: none;
   font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
 }
 
 .focus-floating-window[data-responsive-layout="bar"] {
   grid-template-columns: calc(var(--floating-ring-size) + var(--floating-gap)) minmax(0, 1fr);
+}
+
+.focus-floating-window[data-dragging="true"] {
+  cursor: grabbing;
 }
 
 .focus-floating-window[data-resize-edge="n"],

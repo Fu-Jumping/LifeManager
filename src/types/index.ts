@@ -417,6 +417,11 @@ export type FocusFloatingLayoutPreset = 'compact' | 'standard' | 'bar';
 export type FocusFloatingResponsiveLayout = 'standard' | 'bar' | 'stack';
 export type FocusFloatingResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
+export interface FocusFloatingWindowDelta {
+  deltaX: number;
+  deltaY: number;
+}
+
 export interface FocusDisplaySettings {
   clockMode: FocusClockDisplayMode;
   clockHourCycle: FocusClockHourCycle;

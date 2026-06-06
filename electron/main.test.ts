@@ -444,6 +444,7 @@ describe('main window bootstrap', () => {
       'focus-floating:get-display-settings',
       'focus-floating:update-display-settings',
       'focus-floating:resize-by-delta',
+      'focus-floating:move-by-delta',
     ]));
   });
 
@@ -530,6 +531,39 @@ describe('main window bootstrap', () => {
     });
     expect(main?.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
     expect(floating?.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
+  });
+
+  it('moves the focus floating window through the custom move IPC handler', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    const moveByDeltaHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:move-by-delta')?.[1] as
+      | ((_event: unknown, delta: unknown) => unknown)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const floating = browserWindowInstances[1];
+    floating?.webContents.send.mockClear();
+
+    expect(moveByDeltaHandler).toBeTruthy();
+    const moved = moveByDeltaHandler?.({}, { deltaX: 30, deltaY: 20 });
+
+    expect(moved).toBe(true);
+    expect(floating?.setBounds).toHaveBeenCalledWith({
+      x: 1660,
+      y: 908,
+      width: 260,
+      height: 128,
+    });
+    expect(floating?.setPosition).not.toHaveBeenCalled();
+    expect(floating?.webContents.send).not.toHaveBeenCalledWith(
+      'focus-floating:display-settings',
+      expect.anything(),
+    );
   });
 
   it('broadcasts focus session snapshots to renderer windows after session actions', async () => {
