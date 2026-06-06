@@ -7,6 +7,7 @@ import type {
   FocusFloatingDisplaySettings,
   FocusFloatingResizeEdge,
   FocusFloatingWindowDelta,
+  FocusFloatingWindowResizeDelta,
 } from '../src/types';
 import {
   FOCUS_FLOATING_SIZE_LIMITS,
@@ -23,6 +24,7 @@ export const FOCUS_FLOATING_WINDOW_BOUNDS_KEY = 'focusFloatingWindow.bounds';
 export const FOCUS_FLOATING_WINDOW_DISPLAY_KEY = 'focusFloatingWindow.display';
 
 const FLOATING_WINDOW_MARGIN = 24;
+const PROGRAMMATIC_RESIZE_GUARD_MS = 800;
 
 interface Bounds {
   x: number;
@@ -66,11 +68,8 @@ export interface FocusFloatingWindowManager {
   setMainFullscreen: (active: boolean) => void;
   getDisplaySettings: () => FocusFloatingDisplaySettings;
   updateDisplaySettings: (patch: Partial<FocusFloatingDisplaySettings>) => FocusFloatingDisplaySettings;
-  resizeByDelta: (
-    edge: FocusFloatingResizeEdge,
-    delta: FocusFloatingWindowDelta,
-  ) => FocusFloatingDisplaySettings;
   moveByDelta: (delta: FocusFloatingWindowDelta) => boolean;
+  resizeByDelta: (delta: FocusFloatingWindowResizeDelta) => boolean;
   getWindow: () => ElectronBrowserWindow | null;
   isVisible: () => boolean;
   dispose: () => void;
@@ -111,6 +110,23 @@ const moveBoundsByDelta = (
   height: size.height,
 });
 
+const normalizeResizeEdge = (value: unknown): FocusFloatingResizeEdge | null => {
+  if (
+    value === 'n' ||
+    value === 's' ||
+    value === 'e' ||
+    value === 'w' ||
+    value === 'ne' ||
+    value === 'nw' ||
+    value === 'se' ||
+    value === 'sw'
+  ) {
+    return value;
+  }
+
+  return null;
+};
+
 const clampSize = (
   width: number,
   height: number,
@@ -128,38 +144,24 @@ const clampSize = (
 const resizeBoundsByDelta = (
   bounds: Bounds,
   edge: FocusFloatingResizeEdge,
-  delta: { deltaX: number; deltaY: number },
+  delta: FocusFloatingWindowDelta,
 ): Bounds => {
-  const wantsWest = edge.includes('w');
-  const wantsEast = edge.includes('e');
-  const wantsNorth = edge.includes('n');
-  const wantsSouth = edge.includes('s');
-
-  const rawWidth = bounds.width + (
-    wantsEast ? delta.deltaX : wantsWest ? -delta.deltaX : 0
+  const touchesWest = edge.includes('w');
+  const touchesEast = edge.includes('e');
+  const touchesNorth = edge.includes('n');
+  const touchesSouth = edge.includes('s');
+  const nextSize = clampSize(
+    bounds.width + (touchesEast ? delta.deltaX : 0) - (touchesWest ? delta.deltaX : 0),
+    bounds.height + (touchesSouth ? delta.deltaY : 0) - (touchesNorth ? delta.deltaY : 0),
   );
-  const rawHeight = bounds.height + (
-    wantsSouth ? delta.deltaY : wantsNorth ? -delta.deltaY : 0
-  );
-  const nextSize = clampSize(rawWidth, rawHeight);
 
   return {
-    x: Math.round(wantsWest ? bounds.x + bounds.width - nextSize.width : bounds.x),
-    y: Math.round(wantsNorth ? bounds.y + bounds.height - nextSize.height : bounds.y),
+    x: touchesWest ? Math.round(bounds.x + bounds.width - nextSize.width) : bounds.x,
+    y: touchesNorth ? Math.round(bounds.y + bounds.height - nextSize.height) : bounds.y,
     width: nextSize.width,
     height: nextSize.height,
   };
 };
-
-const isFocusFloatingResizeEdge = (value: unknown): value is FocusFloatingResizeEdge =>
-  value === 'n' ||
-  value === 's' ||
-  value === 'e' ||
-  value === 'w' ||
-  value === 'ne' ||
-  value === 'nw' ||
-  value === 'se' ||
-  value === 'sw';
 
 const containsPoint = (
   display: Pick<Display, 'bounds' | 'workArea'>,
@@ -243,11 +245,28 @@ export const createFocusFloatingWindowManager = ({
   let floatingWindow: BrowserWindowLike | null = null;
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
+  let pendingProgrammaticResize: { bounds: Bounds; expiresAtMs: number } | null = null;
   let displaySettings = normalizeFocusFloatingDisplaySettings(
     store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
   );
 
   const getCurrentSize = () => getFocusFloatingWindowSize(displaySettings);
+
+  const getActiveProgrammaticResize = () => {
+    if (!pendingProgrammaticResize) return null;
+    if (pendingProgrammaticResize.expiresAtMs <= Date.now()) {
+      pendingProgrammaticResize = null;
+      return null;
+    }
+    return pendingProgrammaticResize;
+  };
+
+  const armProgrammaticResizeGuard = (bounds: Bounds) => {
+    pendingProgrammaticResize = {
+      bounds,
+      expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+    };
+  };
 
   const getInitialBounds = () => constrainBoundsToDisplay(
     isBounds(store.get(FOCUS_FLOATING_WINDOW_BOUNDS_KEY))
@@ -306,13 +325,58 @@ export const createFocusFloatingWindowManager = ({
   const persistResizedWindowState = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const bounds = floatingWindow.getBounds();
-    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
-      x: bounds.x,
-      y: bounds.y,
-      width: bounds.width,
-      height: bounds.height,
-    });
-    persistDisplaySizeFromBounds(bounds);
+    const pendingResize = getActiveProgrammaticResize();
+    if (
+      pendingResize &&
+      (bounds.width !== pendingResize.bounds.width || bounds.height !== pendingResize.bounds.height)
+    ) {
+      if (typeof floatingWindow.setBounds === 'function') {
+        floatingWindow.setBounds(pendingResize.bounds);
+      } else {
+        floatingWindow.setSize(pendingResize.bounds.width, pendingResize.bounds.height);
+        floatingWindow.setPosition(pendingResize.bounds.x, pendingResize.bounds.y);
+      }
+      store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, pendingResize.bounds);
+      return;
+    }
+
+    if (
+      pendingResize &&
+      bounds.width === pendingResize.bounds.width &&
+      bounds.height === pendingResize.bounds.height
+    ) {
+      pendingProgrammaticResize = null;
+    }
+
+    const size = clampSize(bounds.width, bounds.height);
+    const nextBounds = constrainBoundsToDisplay(
+      {
+        x: bounds.x,
+        y: bounds.y,
+        width: size.width,
+        height: size.height,
+      },
+      screen.getAllDisplays(),
+      screen.getPrimaryDisplay(),
+      size,
+    );
+
+    if (
+      nextBounds.x !== bounds.x ||
+      nextBounds.y !== bounds.y ||
+      nextBounds.width !== bounds.width ||
+      nextBounds.height !== bounds.height
+    ) {
+      if (typeof floatingWindow.setBounds === 'function') {
+        floatingWindow.setBounds(nextBounds);
+      } else {
+        floatingWindow.setSize(nextBounds.width, nextBounds.height);
+        floatingWindow.setPosition(nextBounds.x, nextBounds.y);
+      }
+    }
+
+    store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
+    persistDisplaySizeFromBounds(nextBounds);
   };
 
   const applyBounds = (bounds: Bounds) => {
@@ -332,8 +396,10 @@ export const createFocusFloatingWindowManager = ({
     );
 
     if (typeof floatingWindow.setBounds === 'function') {
+      armProgrammaticResizeGuard(nextBounds);
       floatingWindow.setBounds(nextBounds);
     } else {
+      armProgrammaticResizeGuard(nextBounds);
       floatingWindow.setSize(nextBounds.width, nextBounds.height);
       floatingWindow.setPosition(nextBounds.x, nextBounds.y);
     }
@@ -377,11 +443,11 @@ export const createFocusFloatingWindowManager = ({
       minHeight: FOCUS_FLOATING_SIZE_LIMITS.minHeight,
       maxHeight: FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
       frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      resizable: false,
-      thickFrame: false,
+      transparent: false,
+      backgroundColor: '#6BAB84',
+      resizable: true,
       roundedCorners: true,
+      thickFrame: true,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
@@ -402,8 +468,8 @@ export const createFocusFloatingWindowManager = ({
 
     floatingWindow.setAlwaysOnTop(true, 'floating');
     floatingWindow.setSkipTaskbar?.(true);
-    floatingWindow.setResizable?.(false);
     floatingWindow.on('moved', persistBounds);
+    floatingWindow.on('resize', persistResizedWindowState);
     floatingWindow.on('resized', persistResizedWindowState);
     floatingWindow.on('closed', () => {
       floatingWindow = null;
@@ -476,19 +542,6 @@ export const createFocusFloatingWindowManager = ({
       notifyDisplaySettingsChanged();
       return { ...displaySettings };
     },
-    resizeByDelta: (edge, delta) => {
-      if (!floatingWindow || floatingWindow.isDestroyed() || !isFocusFloatingResizeEdge(edge)) {
-        return { ...displaySettings };
-      }
-
-      const nextBounds = resizeBoundsByDelta(
-        floatingWindow.getBounds(),
-        edge,
-        normalizeResizeDelta(delta),
-      );
-      applyBounds(nextBounds);
-      return { ...displaySettings };
-    },
     moveByDelta: (delta) => {
       if (!floatingWindow || floatingWindow.isDestroyed()) {
         return false;
@@ -498,6 +551,23 @@ export const createFocusFloatingWindowManager = ({
         floatingWindow.getBounds(),
         normalizeResizeDelta(delta),
         getCurrentSize(),
+      ));
+      return true;
+    },
+    resizeByDelta: (delta) => {
+      if (!floatingWindow || floatingWindow.isDestroyed()) {
+        return false;
+      }
+
+      const edge = normalizeResizeEdge(delta?.edge);
+      if (!edge) {
+        return false;
+      }
+
+      applyBounds(resizeBoundsByDelta(
+        floatingWindow.getBounds(),
+        edge,
+        normalizeResizeDelta(delta),
       ));
       return true;
     },
@@ -521,6 +591,7 @@ export const createFocusFloatingWindowManager = ({
     isVisible,
     dispose: () => {
       hide();
+      pendingProgrammaticResize = null;
       floatingWindow = null;
     },
   };

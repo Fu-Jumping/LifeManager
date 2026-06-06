@@ -22,8 +22,8 @@ import type {
 import type {
   DBData,
   FocusFloatingDisplaySettings,
-  FocusFloatingResizeEdge,
   FocusFloatingWindowDelta,
+  FocusFloatingWindowResizeDelta,
   StartupThemeSnapshot,
 } from '../src/types';
 import type {
@@ -122,15 +122,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     patch: Partial<FocusFloatingDisplaySettings>,
   ): Promise<FocusFloatingDisplaySettings> =>
     ipcRenderer.invoke('focus-floating:update-display-settings', patch),
-  focusFloatingResizeByDelta: (
-    edge: FocusFloatingResizeEdge,
-    delta: FocusFloatingWindowDelta,
-  ): Promise<FocusFloatingDisplaySettings> =>
-    ipcRenderer.invoke('focus-floating:resize-by-delta', edge, delta),
   focusFloatingMoveByDelta: (
     delta: FocusFloatingWindowDelta,
   ): Promise<boolean> =>
     ipcRenderer.invoke('focus-floating:move-by-delta', delta),
+  focusFloatingResizeByDelta: (
+    delta: FocusFloatingWindowResizeDelta,
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('focus-floating:resize-by-delta', delta),
   focusFloatingSubscribeDisplaySettings: (
     callback: (settings: FocusFloatingDisplaySettings) => void,
   ) => {

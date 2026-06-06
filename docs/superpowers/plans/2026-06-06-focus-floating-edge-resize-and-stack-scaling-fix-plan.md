@@ -1,117 +1,170 @@
-# 专注悬浮窗边缘缩放与响应式放大修复 Implementation Plan
+# 专注悬浮窗原生边缘缩放与响应式放大修复 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use systematic-debugging, test-driven-development, electron-development, frontend-design, and verification-before-completion to execute this plan task-by-task.
 
-**Goal:** 修复专注悬浮窗窄高三行布局按钮裁切、大尺寸元素不随窗口放大、以及窗口边缘不能拖拽调整大小的问题。
+**Goal:** 修复专注悬浮窗真实窗口边缘不能拖拽缩放、设置面板宽高不能可靠回退、窄高三行布局按钮裁切，以及大尺寸下元素不明显放大的问题。
 
-**Architecture:** 专注会话状态继续由主进程 `focusSessionRuntime` 负责；悬浮窗尺寸继续作为设备本地偏好保存在 `focusFloatingWindow.display`。本轮产品合同改为允许用户拖动悬浮窗边缘 resize，但后续真实 Windows 验证证明透明无边框 `BrowserWindow` 原生 resize 会接管内容区拖动并造成宽高漂移；最终实现合同改为 `BrowserWindow` 本体保持 `resizable: false` / `thickFrame: false`，由 renderer 自定义八向 handle 发送 resize IPC，主进程负责限制尺寸、更新窗口 bounds、写回本地设置；renderer 负责用真实宽高生成不裁切、可放大的布局 metrics。
+**Architecture:** 专注会话状态仍由主进程 `focusSessionRuntime` 负责；悬浮窗尺寸偏好仍保存在设备本地 `focusFloatingWindow.display`。本轮产品合同以用户最新确认的“允许用户拖动悬浮窗上下左右边缘和四角调整大小”为准，覆盖上一轮“不可边缘缩放”的旧合同。Electron `BrowserWindow` 保持非透明、无边框、圆角、原生可 resize，并提供系统级 min/max 限制；同时由于用户实测单靠 Windows frameless 原生命中仍可能不出现 resize 光标，renderer 在可见窗口最外圈提供 8 向贴边 resize 热区作为可靠兜底，只负责采集 edge + delta，真实 bounds 计算、clamp、持久化和广播全部在主进程完成。内容区自定义移动只覆盖非边缘区域，避免抢占边缘/四角 resize。
 
-**Tech Stack:** Electron 40 `BrowserWindow`、React 19、TypeScript 5.9、Vitest、Playwright fallback 视觉 QA、现有 AntD/Lucide/CSS。
+**Tech Stack:** Electron 40 `BrowserWindow`、IPC、React 19、TypeScript 5.9、Vitest、Playwright/Electron 真实窗口 QA、现有 AntD/Lucide/CSS。
 
 ---
 
-## 1. 根因与决策
+## 1. 根因与新合同
 
-- 用户最新确认“允许边缘缩放”，覆盖上一轮“桌面边缘不可缩放”的旧合同。
-- 早期根因判断认为主进程 `resizable: false`、`thickFrame: false`、`setResizable(false)` 会直接导致边缘无法 resize；执行中进一步验证后确认，透明无边框窗口不能可靠依赖系统原生 resize，因此当前正确方向是保留 `resizable: false` / `thickFrame: false`，用 renderer 自定义 handle 实现用户可感知的边缘缩放。
-- `stack` 布局当前使用 `grid-template-rows: auto minmax(0, 1fr)`，内容区高度不足时按钮被根容器 `overflow: hidden` 裁切。
-- 响应式 metrics 当前上限偏低：`stack` 圆环最大约 `92px`，按钮多为 `26px`，字号也受固定基础值限制，窗口变大时元素放大不明显。
-- 本轮采用结构性修复：主进程尺寸合同、设备本地设置回写、renderer metrics、CSS 布局、测试和文档同步一起调整。
+- 用户使用角度：
+  - 当前鼠标移动到悬浮窗上下左右边缘不会出现可缩放状态，说明上一轮只放在 WebContents 内部的自定义 handle 没有满足“窗口边缘”用户心智。
+  - 设置面板拖动宽高滑块后仍可能只增不减，说明主窗口设置 draft、IPC 返回、主进程实际窗口尺寸、悬浮窗广播之间还存在旧值覆盖或尺寸回写不一致风险。
+  - 窄高三行布局下底部按钮会被 `overflow: hidden` 裁切；窗口变大后圆环、时间、按钮和间距没有跟着明显变大。
+- 产品经理设计角度：
+  - 本轮合同是“设置面板宽高”和“窗口边缘拖拽”两个入口等价，最终都写入 `focusFloatingWindow.display.width/height`。
+  - 尺寸限制固定为宽 `220..420`、高 `72..220`。
+  - `focusFloatingWindow.bounds` 继续保存位置和最近真实 bounds；尺寸偏好 source of truth 仍归 `focusFloatingWindow.display`。
+  - Renderer 提供贴边 resize 热区作为原生边缘命中的兜底；热区只发送 edge + delta，不在 renderer 计算最终窗口尺寸。
 
-## 2. 涉及文件与职责
+## 2. 方案取舍
+
+- 只改 DOM 样式路线：继续扩大旧 DOM handle、提高 z-index、修改 cursor，但不改变主进程尺寸 source of truth。
+  - 风险：透明无边框窗口边缘外侧不一定进入 WebContents；用户把鼠标放到真实窗口边缘时仍可能看不到 resize 光标。
+  - 结论：不采用这种“只改前端”的方式。
+- 结构性修复路线：保留 Electron 原生受限 resize，主进程监听真实 resize 并回写本地设置；同时提供贴边 renderer 热区作为可靠兜底，热区 resize 也统一进入主进程 bounds 计算。
+  - 收益：符合用户“鼠标移到窗口边缘”的直觉；min/max 由系统窗口层和主进程双层兜底；resize 事件覆盖系统边缘拖拽，renderer 热区覆盖 frameless 原生命中不稳定的可见边缘。
+  - 风险：Electron 透明窗口不支持可靠 resize，必须放弃 `transparent:true`，改为非透明窗口背景 + renderer 圆角卡片填满视口来消除白底。
+  - 结论：采用该路线，并用真实 Electron QA 验证 OS 边缘命中。
+
+## 3. 涉及文件与职责
 
 - Modify: `electron/focusFloatingWindow.ts`
-  - 保持透明无边框 `BrowserWindow` 不使用系统原生 resize，设置 `resizable: false`、`thickFrame: false` 并创建后 `setResizable(false)`。
-  - 通过 `resizeByDelta(edge, delta)` 接收 renderer 自定义 handle 的缩放意图，统一 `setBounds`、clamp 尺寸、写回 `focusFloatingWindow.display`，同时保留 bounds 持久化。
+  - `BrowserWindow` 改为 `resizable: true`，设置全局 `minWidth/maxWidth/minHeight/maxHeight`。
+  - 移除创建后 `setResizable(false)` 和任何当前尺寸 min/max 锁死逻辑。
+  - 明确设置 `transparent:false`、非白色 `backgroundColor`、`thickFrame:true`；保留 Windows 原生 resize 命中区。
+  - 监听 `resize` / `resized`，归一化真实 bounds 后写回 `focusFloatingWindow.display`，并广播。
+  - 程序化改小时使用短时 guard 忽略旧的大尺寸 resize 事件，避免宽高只增不减。
+  - `updateDisplaySettings` 程序化改尺寸后调用 `setBounds`，由同一持久化链路保持一致。
+  - 内容区 `moveByDelta` 仍只移动窗口，不改 display 宽高。
 - Modify: `electron/focusFloatingWindow.test.ts`
-  - 覆盖 BrowserWindow 不使用原生 resize、自定义边缘 resize 后设置持久化与广播。
+  - 更新窗口创建合同为原生可 resize。
+  - 覆盖 min/max、resize 后 display 回写、越界 clamp、移动不改尺寸设置。
+- Modify: `electron/main.test.ts`
+  - 更新 floating window 创建与 IPC 相关断言，避免继续要求 `resizable:false/thickFrame:false`。
 - Modify: `src/focus-floating/focusFloatingDisplaySettings.ts`
-  - 重做 `buildFocusFloatingResponsiveMetrics`，输出不裁切的预算化 stack metrics 和更明显的大尺寸缩放。
+  - 预算化 `bar/stack/standard` metrics，保证 stack 三行不裁切，并提高大尺寸上限。
 - Modify: `src/focus-floating/focusFloatingDisplaySettings.test.ts`
-  - 覆盖紧张 stack 高度不裁切、大尺寸 metrics 放大、长时间文本安全字号。
+  - 补 tight stack 垂直预算、大尺寸放大、长真实时钟安全字号测试。
+- Modify: `src/focus-floating/FocusFloatingWindowApp.tsx`
+  - 继续消费 metrics CSS 变量。
+  - 保留内容区自定义移动；新增贴边 resize 热区，按钮区和热区都不触发移动。
 - Modify: `src/focus-floating/FocusFloatingWindowApp.css`
-  - 改写 `bar/stack/standard` 的尺寸变量消费，避免三行裁切，保持透明圆角和无白底。
+  - 修复 stack 三行布局，不依赖会吞掉按钮空间的 `minmax(0, 1fr)`。
+  - 保持非白色窗口背景、圆角裁切、bar 按钮右置、stack 按钮下移。
 - Modify: `src/focus-floating/FocusFloatingWindowApp.test.tsx`
-  - 覆盖 CSS 变量、布局属性和透明窗口基础合同。
+  - 更新 CSS/DOM 合同测试，强调响应式、入口根背景和 8 向贴边 resize 热区兜底。
+- Modify: `src/pages/focus-timer/FocusTimerDisplayPanel.tsx`
+  - 复查 Slider/InputNumber draft 逻辑，保证宽高能从大值回退到小值。
+- Modify: `src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx`
+  - 补 Slider `onChangeComplete`、仅 `onChange` fallback、InputNumber 回退测试。
+- Modify: `src/pages/focus-timer/useFocusFloatingDisplaySettings.ts`
+  - 复查 pending sequence/stale broadcast guard，必要时修正旧响应覆盖新小值的问题。
+- Modify: `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
+  - 补旧广播/旧 Promise 返回不得覆盖新宽高意图的测试。
 - Modify: `docs/ai/GUARDRAILS.md`
-  - 回填本轮关键纠偏：悬浮窗现在允许边缘 resize，但必须受限、持久化、响应式验证。
+  - 回填本轮纠偏：旧的“不可边缘缩放/只靠自定义 handle”合同已废止。
 - Modify: `docs/ai/TESTING.md`
-  - 更新 FocusTimer 悬浮窗尺寸测试边界，废止“不可桌面边缘 resize”旧断言。
+  - 更新 FocusTimer 悬浮窗尺寸 QA 边界。
 - Modify: `docs/product/modules/focus-timer.md`
-  - 更新产品说明：悬浮窗支持设置面板和边缘拖拽两种尺寸调整方式。
+  - 更新置顶悬浮窗尺寸交互说明。
 
-## 3. Task A：计划文档 Gate
+## 4. Task A：计划文档 Gate
 
 **Files:**
-- Create: `docs/superpowers/plans/2026-06-06-focus-floating-edge-resize-and-stack-scaling-fix-plan.md`
+- Modify: `docs/superpowers/plans/2026-06-06-focus-floating-edge-resize-and-stack-scaling-fix-plan.md`
 
-- [ ] Step 1：创建本计划文档，记录新合同、根因、涉及文件、测试和提交策略。
-- [ ] Step 2：自检计划覆盖三项用户反馈：按钮裁切、元素不放大、边缘不能 resize。
+- [ ] Step 1：把既有旧计划改为当前新合同：原生边缘 resize + 本地尺寸回写 + 响应式预算。
+- [ ] Step 2：自检计划覆盖四项用户反馈：边缘不能缩放、宽高不能减小、三行按钮裁切、大尺寸不放大。
 - [ ] Step 3：确认计划不含 `TBD`、不存在路径、模糊验证命令或“以后补”式占位。
-- [ ] Step 4：提交计划文档。
 
 Run:
 
 ```powershell
-git status --short
-git add docs/superpowers/plans/2026-06-06-focus-floating-edge-resize-and-stack-scaling-fix-plan.md
-git commit -m "docs: 规划悬浮窗边缘缩放与响应式修复" -m "- 记录悬浮窗边缘缩放新合同和旧规则覆盖关系
-- 明确按钮裁切、元素不放大和尺寸持久化的修复步骤
-- 规划 Electron、renderer、文档和验证的完整闭环"
+rg -n "TBD|TODO|以后补|不可边缘缩放|resizable: false|thickFrame: false" docs/superpowers/plans/2026-06-06-focus-floating-edge-resize-and-stack-scaling-fix-plan.md
 ```
 
-Expected: 计划文档作为独立提交进入 git 历史，工作树回到干净或仅有后续实现改动。
+Expected: 不出现占位；若出现旧合同文字，必须明确标注为“旧合同已废止”。
 
-## 4. Task B：写失败测试锁定自定义边缘 resize 新合同
+## 5. Task B：写失败测试锁定 Electron 原生 resize 合同
 
 **Files:**
 - Modify: `electron/focusFloatingWindow.test.ts`
+- Modify: `electron/main.test.ts`
 
-- [ ] Step 1：更新创建窗口测试，期望：
-  - `resizable: false`
-  - `thickFrame: false`
-  - `minWidth/maxWidth/minHeight/maxHeight` 仍为 `220/420/72/220`
-  - 创建后调用 `setResizable(false)`，不使用当前尺寸 `setMinimumSize/setMaximumSize` 锁死逻辑。
-- [ ] Step 2：更新自定义尺寸变更测试，期望程序化 `setBounds({ width: 220, height: 160 })` 后仍保持窗口本体不可原生 resize，尺寸变化走主进程 `applyBounds` 链路。
-- [ ] Step 3：新增“自定义边缘 resize 后保存 display 设置”的测试：
-  - 初始显示窗口。
-  - 调用 `resizeByDelta('se', { deltaX: 100, deltaY: 52 })`。
-  - 期望写入 `focusFloatingWindow.display` 为 `{ layoutPreset: 'standard', showTargetName: true, width: 360, height: 180 }`。
-  - 期望写入 `focusFloatingWindow.bounds` 为当前 bounds。
-  - 期望 `webContents.send('focus-floating:display-settings', settings)` 被调用。
-- [ ] Step 4：新增“自定义边缘 resize 超出范围会归一化并回写”的测试：
-  - 调用 `resizeByDelta('se', { deltaX: 999, deltaY: -999 })`。
-  - 期望 display 宽高被 clamp 为 `420x72`。
+- [ ] Step 1：更新 floating window 创建测试：
+  - 期望 `resizable: true`。
+  - 期望 `minWidth/maxWidth/minHeight/maxHeight` 为 `220/420/72/220`。
+  - 期望 `transparent:false`、非白色 `backgroundColor`、`thickFrame:true`。
+  - 期望不调用 `setResizable(false)`。
+- [ ] Step 2：新增或更新“native resize persists display settings”测试：
+  - show 后把 mock window bounds 改为 `{ width: 360, height: 180 }`。
+  - 触发 `resize` 或 `resized`。
+  - 期望写入 `FOCUS_FLOATING_WINDOW_DISPLAY_KEY` 为 `360x180`。
+  - 期望广播 `focus-floating:display-settings`。
+- [ ] Step 3：新增或更新“out-of-range native resize clamps before persisting”测试：
+  - mock bounds 为 `{ width: 999, height: 20 }`。
+  - 触发 resize。
+  - 期望 display 宽高为 `420x72`。
+- [ ] Step 4：保留“moveByDelta 不改变 display 设置”测试。
+- [ ] Step 5：更新 `electron/main.test.ts` 中对 floating IPC 行为的窗口参数断言，避免旧合同继续阻止原生 resize。
 
 Run:
 
 ```powershell
-npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
 ```
 
-Expected: 当前实现下失败，失败点集中在缺少自定义 resize delta 链路、当前尺寸锁定调用或缺少 display 回写。
+Expected: 修改测试后当前实现失败，失败点集中在 `transparent:true`、`resizable:false`、`thickFrame:false`、`setResizable(false)` 和程序化缩小旧事件覆盖等旧合同。
 
-## 5. Task C：写失败测试锁定 renderer 响应式 metrics
+## 6. Task C：写失败测试锁定设置宽高回退
+
+**Files:**
+- Modify: `src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx`
+- Modify: `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
+
+- [ ] Step 1：在 `FocusTimerDisplayPanel.test.tsx` 扩展 Slider mock 支持 `onChangeComplete`。
+- [ ] Step 2：新增测试：宽度 Slider 从 `420` 拖到 `260`，`onChangeComplete(260)` 后调用 `onFloatingWidthChange(260)`。
+- [ ] Step 3：新增测试：高度 InputNumber 从 `220` 改到 `136` 后调用 `onFloatingHeightChange(136)`。
+- [ ] Step 4：保留已有“Slider 只 emit onChange 时延迟提交”的 fallback 测试。
+- [ ] Step 5：在 hook 测试确认：
+  - 先发 `setWidth(420)`，再发 `setWidth(260)`。
+  - 旧 Promise 或旧广播返回 `420` 时不得覆盖当前 `260`。
+  - 最新返回 `260` 后状态稳定。
+
+Run:
+
+```powershell
+npx vitest run src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx --reporter=verbose
+```
+
+Expected: 如当前代码仍有旧响应覆盖风险，测试失败；否则作为回归网保留。
+
+## 7. Task D：写失败测试锁定响应式预算与放大
 
 **Files:**
 - Modify: `src/focus-floating/focusFloatingDisplaySettings.test.ts`
 - Modify: `src/focus-floating/FocusFloatingWindowApp.test.tsx`
 
-- [ ] Step 1：在 `focusFloatingDisplaySettings.test.ts` 新增 tight stack 预算测试：
-  - 输入 `width=220,height=136,showTargetName=true,primaryText='00:00',timeSize='normal'`。
-  - 期望 `responsiveLayout` 为 `stack`。
-  - 计算 `verticalBudget = paddingBlock * 2 + ringSize + targetHeight + actionSize + gap * 2`。
-  - 期望 `verticalBudget <= 136`。
-- [ ] Step 2：新增大尺寸放大测试：
+- [ ] Step 1：tight stack 预算测试：
+  - 输入 `width=220,height=136,showTargetName=true,primaryText='00:00'`。
+  - 期望 `responsiveLayout='stack'`。
+  - 计算 `paddingBlock * 2 + ringSize + targetHeight + actionSize + gap * 2 <= 136`。
+- [ ] Step 2：大尺寸放大测试：
   - 比较 `220x136` 与 `420x220`。
-  - 期望大尺寸的 `ringSize`、`primaryFontSize`、`actionSize`、`gap` 均大于小尺寸。
-- [ ] Step 3：新增长时间文本测试：
-  - 输入 `primaryText='12:59:59 PM'`、`timeSize='large'`、`hasSecondaryText=true`。
-  - 期望 `primaryFontSize * text.length * 0.58 <= primaryMaxWidth + 1`。
-- [ ] Step 4：在 `FocusFloatingWindowApp.test.tsx` 更新 CSS 合同测试：
-  - 期望 CSS 包含 stack 专用尺寸变量，例如 `--focus-floating-padding-block`、`--focus-floating-target-height`。
-  - 期望不再使用会吞掉按钮空间的 `grid-template-rows: auto minmax(0, 1fr)`。
-  - 期望仍包含透明根、圆角、bar/stack 布局选择器。
+  - 期望大尺寸 `ringSize / primaryFontSize / actionSize / gap` 均更大。
+- [ ] Step 3：长真实时钟测试：
+  - `primaryText='12:59:59 PM'`、`timeSize='large'`、`hasSecondaryText=true`。
+  - 期望估算文本宽度不超过 `primaryMaxWidth + 1`。
+- [ ] Step 4：CSS 合同测试：
+  - `stack` 不使用 `grid-template-rows: auto minmax(0, 1fr)`。
+  - `bar` content 使用文字 + actions 右侧列。
+  - 根链路保持透明、圆角、无白底。
 
 Run:
 
@@ -119,147 +172,112 @@ Run:
 npx vitest run src/focus-floating/focusFloatingDisplaySettings.test.ts src/focus-floating/FocusFloatingWindowApp.test.tsx --reporter=verbose
 ```
 
-Expected: 当前实现下 tight stack 预算和大尺寸放大测试失败。
+Expected: 当前 metrics 若预算不足或放大不明显，测试失败。
 
-## 6. Task D：实现自定义边缘 resize 与尺寸持久化
+## 8. Task E：实现 Electron 原生受限 resize
 
 **Files:**
 - Modify: `electron/focusFloatingWindow.ts`
 
-- [ ] Step 1：删除 `lockWindowToCurrentSize` 和 `unlockWindowForProgrammaticResize`，或停止使用当前尺寸 min/max 锁死逻辑。
-- [ ] Step 2：创建窗口时设置：
-  - `resizable: false`
-  - `thickFrame: false`
+- [ ] Step 1：窗口创建参数改为：
+  - `resizable: true`
+  - `minWidth: 220`
+  - `maxWidth: 420`
+  - `minHeight: 72`
+  - `maxHeight: 220`
   - 保留 `frame: false`
-  - 保留 `transparent: true`
-  - 保留 `backgroundColor: '#00000000'`
+  - 改为 `transparent: false`
+  - 改为非白色 `backgroundColor: '#6BAB84'`
   - 保留 `roundedCorners: true`
-  - 保留全局 `minWidth/maxWidth/minHeight/maxHeight`
-  - 创建后显式 `setResizable(false)`，避免 Windows 透明无边框窗口原生命中接管内容区拖动。
-- [ ] Step 3：新增 `persistDisplaySizeFromBounds(bounds)`：
-  - 使用 `mergeFocusFloatingDisplaySettings(displaySettings, { width: bounds.width, height: bounds.height })` 归一化。
-  - 如果归一化后的宽高或其它字段与当前 `displaySettings` 不同，更新内存、写入 `FOCUS_FLOATING_WINDOW_DISPLAY_KEY`，并广播。
-- [ ] Step 4：新增 `resizeByDelta(edge, delta)`：
-  - 根据当前 bounds 和 `edge + delta` 计算新 bounds。
-  - 使用 `setBounds` 原子更新窗口大小和位置。
-  - 统一调用 `persistDisplaySizeFromBounds` 和 bounds 持久化。
-- [ ] Step 5：修改 `persistBounds`：
-  - 继续写入 `FOCUS_FLOATING_WINDOW_BOUNDS_KEY`。
-  - `resized` 事件只作为程序化或平台事件兜底，不能作为用户边缘缩放的唯一证据。
-- [ ] Step 6：`updateDisplaySettings` 的程序化尺寸变更继续：
-  - 先写 `FOCUS_FLOATING_WINDOW_DISPLAY_KEY`。
-  - 调用 `setBounds({ ...currentBounds, width: size.width, height: size.height })`。
-  - clamp 位置并写 bounds。
-  - 广播 display settings。
-  - 不再把 min/max 锁到当前尺寸。
-- [ ] Step 7：运行 Electron 定向测试并修正 mock 或断言。
+  - 明确设置 `thickFrame: true`
+- [ ] Step 2：删除或停止调用 `setResizable(false)`。
+- [ ] Step 3：新增 `syncDisplaySizeFromWindowBounds()`：
+  - 读取 `floatingWindow.getBounds()`。
+  - 使用 `clampSize` 归一化宽高。
+  - 若 Electron 返回越界尺寸，调用 `setBounds` 拉回 min/max。
+  - 写入 `FOCUS_FLOATING_WINDOW_BOUNDS_KEY`。
+  - 若 display 宽高变化，写入 `FOCUS_FLOATING_WINDOW_DISPLAY_KEY` 并广播。
+- [ ] Step 4：监听 `resize` 和 `resized`，两者都走同一个同步函数；避免只在某个平台事件名下生效。
+- [ ] Step 5：`updateDisplaySettings` 程序化尺寸变更走 `applyBounds`，不要靠锁定 min/max 实现。
+- [ ] Step 6：保留 `focus-floating:resize-by-delta` preload/main IPC 与 renderer 8 向贴边 resize 热区，作为 Windows frameless 原生边缘命中不稳定时的兜底；IPC 只允许传 `edge + delta`，真实尺寸计算、clamp、bounds/display 持久化和广播必须由主进程统一完成。
+- [ ] Step 7：`moveByDelta` 继续只改 bounds 位置，尺寸使用当前 display 设置或当前窗口真实 size 中的归一化值，不能把移动误写成 resize。
 
 Run:
 
 ```powershell
-npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
 ```
 
-Expected: Electron 悬浮窗测试通过。
+Expected: Electron 定向测试通过。
 
-## 7. Task E：实现预算化响应式 metrics
+## 9. Task F：实现设置回退与响应式布局修复
 
 **Files:**
+- Modify: `src/pages/focus-timer/FocusTimerDisplayPanel.tsx`
+- Modify: `src/pages/focus-timer/useFocusFloatingDisplaySettings.ts`
 - Modify: `src/focus-floating/focusFloatingDisplaySettings.ts`
-
-- [ ] Step 1：扩展 `FocusFloatingResponsiveMetrics`：
-  - `paddingInline`
-  - `paddingBlock`
-  - `targetHeight`
-  - `targetFontSize`
-- [ ] Step 2：让 `getFocusFloatingResponsiveLayout` 在 `width <= 250 && height >= 128` 时进入 `stack`，覆盖用户截图中“高度不太高但已三行”的场景。
-- [ ] Step 3：为 `bar`、`standard`、`stack` 分别计算 scale：
-  - 宽 scale：`(width - 220) / 200`
-  - 高 scale：`(height - 72) / 148`
-  - 综合 scale 使用 `clamp((widthScale + heightScale) / 2, 0, 1)`
-- [ ] Step 4：`stack` 先定预算：
-  - 初始 `paddingBlock = 8..14`
-  - 初始 `gap = 4..10`
-  - 初始 `actionSize = 24..32`
-  - 初始 `targetHeight = showTargetName ? 16..22 : 0`
-  - 可用圆环高度为 `height - paddingBlock * 2 - gapBudget - actionSize - targetHeight`
-  - `ringSize = clamp(min(width - paddingInline * 2, availableRingHeight), 54, 116)`
-  - 如果预算仍超过高度，按顺序降低 `gap`、`actionSize`、`targetHeight`、`ringSize`，最终保证预算不超高。
-- [ ] Step 5：`standard` 和 `bar` 也提高大尺寸上限：
-  - `standard` 圆环最大提高到约 `108`。
-  - `bar` 圆环随高度可到约 `86`。
-  - `actionSize` 可从 `24/26/28` 放大到 `32/34`。
-  - 主时间基础字号随 scale 增长，仍受文本宽度安全约束。
-- [ ] Step 6：`primaryMaxWidth` 继续按布局计算，并用文本长度压缩主时间字号，禁止长真实时钟裁切。
-
-Run:
-
-```powershell
-npx vitest run src/focus-floating/focusFloatingDisplaySettings.test.ts --reporter=verbose
-```
-
-Expected: metrics 测试通过。
-
-## 8. Task F：实现 CSS 布局修复
-
-**Files:**
 - Modify: `src/focus-floating/FocusFloatingWindowApp.tsx`
 - Modify: `src/focus-floating/FocusFloatingWindowApp.css`
 
-- [ ] Step 1：在 TSX style 变量中注入新 metrics：
-  - `--focus-floating-padding-inline`
-  - `--focus-floating-padding-block`
-  - `--focus-floating-target-height`
-  - `--focus-floating-target-size`
-- [ ] Step 2：根容器 padding 改用 metrics 变量。
-- [ ] Step 3：`stack` 改为：
-  - `grid-template-rows: var(--floating-ring-size) auto`
-  - content 不使用 `minmax(0, 1fr)`。
-  - target 高度、actions margin 和按钮尺寸全部来自变量。
-- [ ] Step 4：`bar` 保持按钮在文字右侧：
-  - content 使用 `grid-template-columns: minmax(0, 1fr) auto`。
-  - actions `margin-top: 0`。
-- [ ] Step 5：所有布局保持：
-  - `html/body/#root` 透明、满视口、圆角、`overflow: hidden`。
-  - 时间文字不设置 `overflow: hidden`。
-  - 按钮区 `-webkit-app-region: no-drag`。
+- [ ] Step 1：确认 `SizeControl` 是受控 draft：
+  - 拖动中只更新 `draftValue`。
+  - `onChangeComplete` 提交最终值。
+  - 没有 `onChangeComplete` 的测试环境通过 180ms fallback 提交。
+  - InputNumber 改动立即归一化提交。
+- [ ] Step 2：确认 hook 只接受最新 sequence：
+  - pending 更新期间旧广播若不等于 optimistic settings，则被忽略或短期 guard。
+  - 后发的小值不被先发的大值 Promise 覆盖。
+- [ ] Step 3：重做 stack metrics：
+  - 先算 padding、gap、targetHeight、actionSize。
+  - 用高度预算推导 ringSize。
+  - 若预算仍超高，按 gap、targetHeight、actionSize、ringSize 顺序压缩。
+- [ ] Step 4：提高大尺寸上限：
+  - `420x220` 下 ringSize、primaryFontSize、actionSize、gap 明显大于 `220x136`。
+  - `320x180` 和 `420x220` 的 standard 布局也有可见差异。
+- [ ] Step 5：CSS stack 改为明确两行：
+  - `grid-template-rows: var(--floating-ring-size) auto`。
+  - content 使用显式 targetHeight 和 actionSize。
+  - 不依赖 `minmax(0, 1fr)`。
+- [ ] Step 6：bar 保持按钮在文字右侧。
+- [ ] Step 7：全链路保持无外层白底和圆角裁切；Electron 窗口本体为非透明温室底色，renderer 根链路填满视口并负责卡片圆角。
 
 Run:
 
 ```powershell
-npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx --reporter=verbose
+npx vitest run src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx src/focus-floating/focusFloatingDisplaySettings.test.ts src/focus-floating/FocusFloatingWindowApp.test.tsx --reporter=verbose
 ```
 
-Expected: 悬浮窗 renderer 测试通过。
+Expected: renderer 定向测试通过。
 
-## 9. Task G：文档同步与台账回填
+## 10. Task G：文档同步与防复犯
 
 **Files:**
 - Modify: `docs/ai/GUARDRAILS.md`
 - Modify: `docs/ai/TESTING.md`
 - Modify: `docs/product/modules/focus-timer.md`
 
-- [ ] Step 1：在 `docs/ai/GUARDRAILS.md` 增加本轮关键纠偏记录：
-  - 旧规则“不可边缘缩放”被用户新确认覆盖。
-  - 新规则是“允许边缘 resize，但必须受 min/max 限制、写回本地 display 设置、广播给 renderer、通过边界框 QA 验证不裁切”。
-- [ ] Step 2：把既有 FocusTimer 条目中“桌面边缘不可缩放”改为新合同，避免未来代理继续按旧规则修回去。
-- [ ] Step 3：在 `docs/ai/TESTING.md` 更新 FocusTimer 悬浮窗尺寸测试边界：
-  - 覆盖 renderer 自定义边缘 resize、尺寸持久化、设置面板与边缘 resize 同步。
-  - 删除“不可桌面边缘 resize”和“当前尺寸 min/max 锁定”旧要求。
-- [ ] Step 4：在 `docs/product/modules/focus-timer.md` 更新置顶悬浮窗说明：
-  - 支持三档预设。
-  - 支持显示设置调整宽高。
-  - 支持拖动边缘在 `220..420`、`72..220` 范围内直接 resize。
+- [ ] Step 1：在 `GUARDRAILS.md` 误改踩坑台账新增记录：
+  - 错误方向：把透明无边框窗口设置为不可原生 resize，并试图只靠 WebContents 内部 handle 满足边缘缩放。
+  - 正确方向：当前合同为 Electron 原生边缘 resize + min/max 限制 + resize 后回写本地 display 设置；renderer 8 向贴边热区只能是兜底，最终尺寸仍由主进程计算。
+- [ ] Step 2：修改现有 FocusTimer 条目，删除或标注旧的 `resizable:false/thickFrame:false` 当前规则。
+- [ ] Step 3：在 `TESTING.md` 更新 QA：
+  - 必须验证 OS 边缘/四角出现 resize 光标。
+  - 必须验证拖动边缘改变窗口尺寸并同步设置面板。
+  - 必须验证内容区拖动移动窗口，不误改宽高。
+- [ ] Step 4：在产品文档中说明：
+  - 悬浮窗可通过显示设置和窗口边缘两种方式调整尺寸。
+  - 调整范围仍是 `220..420`、`72..220`。
+  - 响应式布局必须避免裁切并随尺寸放大。
 
 Run:
 
 ```powershell
-rg -n "不可桌面边缘|不可缩放|边缘 resize|边缘缩放|setResizable\\(false\\)|thickFrame: false|当前尺寸 min/max" docs/ai/GUARDRAILS.md docs/ai/TESTING.md docs/product/modules/focus-timer.md
+rg -n "resizable: false|thickFrame: false|不可边缘缩放|不可缩放|当前尺寸 min/max|自定义 handle 负责" docs/ai/GUARDRAILS.md docs/ai/TESTING.md docs/product/modules/focus-timer.md
 ```
 
-Expected: 仅剩历史描述或明确标注已被本轮新合同覆盖的文字；当前规则不再要求悬浮窗边缘不可缩放。
+Expected: 搜索结果只剩历史踩坑记录，并明确标注旧合同已废止；当前规则为原生边缘 resize。
 
-## 10. Task H：定向与全量验证
+## 11. Task H：真实 QA 与收尾验证
 
 **Files:**
 - No code files unless verification reveals a bug.
@@ -267,20 +285,23 @@ Expected: 仅剩历史描述或明确标注已被本轮新合同覆盖的文字�
 - [ ] Step 1：运行 Electron 定向测试。
 
 ```powershell
-npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
 ```
 
 - [ ] Step 2：运行 renderer 定向测试。
 
 ```powershell
-npx vitest run src/focus-floating/focusFloatingDisplaySettings.test.ts src/focus-floating/FocusFloatingWindowApp.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx src/pages/FocusTimer.settingsButtons.test.tsx --reporter=verbose
+npx vitest run src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx src/focus-floating/focusFloatingDisplaySettings.test.ts src/focus-floating/FocusFloatingWindowApp.test.tsx --reporter=verbose
 ```
 
-- [ ] Step 3：运行 Playwright fallback 视觉 QA。
-  - Browser plugin 当前未列出，按 Build Web Apps 规则记录为 `Browser plugin not available`。
-  - 启动 Vite renderer，打开 `http://127.0.0.1:5180/?focusFloating=1`。
-  - 覆盖 viewport：`220x96`、`220x136`、`220x160`、`260x128`、`320x72`、`320x180`、`420x220`。
-  - 检查根容器非白底、圆角保留、按钮不裁切、bar 按钮右置、stack 按钮位于圆环/任务名下方、大尺寸元素明显放大。
+- [ ] Step 3：运行真实 Electron / Playwright fallback QA：
+  - 打开悬浮窗。
+  - 设置 `420x220` 后再设置 `220x72`，确认真实窗口可减小。
+  - 鼠标移动到上下左右边缘和四角，确认出现系统 resize 光标。
+  - 拖动右下角，确认真实窗口尺寸变化并写回 `focusFloatingWindow.display`。
+  - 拖动内容区中心，确认只移动窗口，不改变 display 宽高。
+  - 覆盖 viewport/窗口尺寸：`220x96`、`220x136`、`220x160`、`260x128`、`320x72`、`320x180`、`420x220`。
+  - 检查无白底、圆角正常、bar 按钮右置、stack 按钮不裁切、大尺寸元素放大、中文无乱码。
 - [ ] Step 4：运行收尾命令。
 
 ```powershell
@@ -290,44 +311,41 @@ npm run build
 npm run dev
 ```
 
-Expected: `lint/test/build` 通过；`npm run dev` 能启动到可访问状态后停止验证进程。
+Expected: 定向测试、`lint/test/build` 通过；最终 `npm run dev` 能启动到可访问状态后停止验证进程。
 
-## 11. 提交策略
+## 12. 提交策略
 
-- [ ] Commit 1：计划文档。
-
-```powershell
-git commit -m "docs: 规划悬浮窗边缘缩放与响应式修复" -m "- 记录悬浮窗边缘缩放新合同和旧规则覆盖关系
-- 明确按钮裁切、元素不放大和尺寸持久化的修复步骤
-- 规划 Electron、renderer、文档和验证的完整闭环"
-```
-
-- [ ] Commit 2：完整修复、测试和文档同步。
+- 本轮减少提交频次，不再按每个小测试提交。
+- 计划文档和完整修复可合并为一个完整 bug 修复闭环提交；若实际工作很长，也允许计划文档单独提交一次。
+- 提交标题格式：`fix: 修复悬浮窗原生边缘缩放与响应式裁切`
+- 提交正文必须使用中文无序列表，例如：
 
 ```powershell
-git add electron/focusFloatingWindow.ts electron/focusFloatingWindow.test.ts src/focus-floating/focusFloatingDisplaySettings.ts src/focus-floating/focusFloatingDisplaySettings.test.ts src/focus-floating/FocusFloatingWindowApp.tsx src/focus-floating/FocusFloatingWindowApp.css src/focus-floating/FocusFloatingWindowApp.test.tsx docs/ai/GUARDRAILS.md docs/ai/TESTING.md docs/product/modules/focus-timer.md
-git commit -m "fix: 修复悬浮窗边缘缩放与响应式裁切" -m "- 允许悬浮窗边缘在限制范围内缩放并同步本地尺寸设置
-- 重做悬浮窗响应式 metrics 和 stack 布局，避免按钮裁切并支持大尺寸放大
+git commit -m "fix: 修复悬浮窗原生边缘缩放与响应式裁切" -m "- 恢复悬浮窗原生受限边缘缩放并同步本地宽高设置
+- 修复宽高设置回退、窄高三行裁切和大尺寸元素不放大
 - 更新 FocusTimer 悬浮窗测试边界、产品说明和防复犯台账"
 ```
 
-## 12. 验收清单
+## 13. 验收清单
 
-- [ ] 悬浮窗边缘可在 Windows 桌面通过自定义八向 handle 直接拖拽 resize。
-- [ ] resize 结果限制在宽 `220..420`、高 `72..220`。
-- [ ] resize 后 `focusFloatingWindow.display.width/height` 立即写回设备本地偏好。
-- [ ] 显示设置里的 Slider/InputNumber 与边缘 resize 后的实际宽高保持一致。
-- [ ] 窄高三行 stack 布局不裁切底部按钮。
-- [ ] 大尺寸下圆环、时间、按钮和间距有明显放大。
-- [ ] 横条布局按钮位于文字区域右侧。
-- [ ] 长真实时钟和双显模式不裁切主时间。
-- [ ] 悬浮窗仍无白底、圆角正常、按钮区不可拖动。
-- [ ] 文档不再把“桌面边缘不可缩放”作为当前规则。
+- [ ] 鼠标移动到悬浮窗上下左右边缘和四角时出现 resize 光标。
+- [ ] 拖动边缘和四角可改变真实窗口尺寸。
+- [ ] 尺寸始终限制在宽 `220..420`、高 `72..220`。
+- [ ] 边缘 resize 后 `focusFloatingWindow.display.width/height` 写回设备本地偏好。
+- [ ] 显示设置面板宽高值与边缘 resize 后的真实尺寸保持一致。
+- [ ] 设置面板 Slider/InputNumber 能从大值回退到小值。
+- [ ] `220x136` / `220x160` 等窄高 stack 布局底部按钮不被裁切。
+- [ ] `420x220` 下圆环、时间、按钮和间距比小尺寸明显放大。
+- [ ] `320x72` 横条布局按钮位于文字区域右侧。
+- [ ] 长真实时钟、带秒数、12 小时制和双显模式不裁切主时间。
+- [ ] 悬浮窗无白底、圆角正常，非透明窗口底色与 renderer 根链路填满视口正常。
+- [ ] 内容区拖动只移动窗口，不误改宽高设置。
+- [ ] 文档不再把“不可边缘缩放 / `resizable:false` / `thickFrame:false`”作为当前规则。
 - [ ] 定向测试、`npm run lint`、`npm run test`、`npm run build`、最终 `npm run dev` 完成。
 
-## 13. 自检
+## 14. 自检
 
-- 需求覆盖：已覆盖边缘 resize、三行裁切、大尺寸放大、尺寸限制、持久化、文档更新和验证。
-- 路径检查：涉及文件均存在于当前仓库，新增文件路径位于 `docs/superpowers/plans/`。
-- 占位检查：本文没有待补实现占位、未定义文件路径或模糊验证命令。
-- 规则冲突处理：本轮用户明确确认“允许边缘缩放”，因此覆盖上一轮不可边缘缩放旧合同，并要求同步回填 Guardrails。
+- 需求覆盖：已覆盖用户本轮反馈的边缘不能缩放、宽高不能减小、三行按钮裁切、大尺寸不放大。
+- 路径检查：涉及文件均存在于当前仓库。
+- 占位检查：本文没有 `TBD`、不存在路径、模糊验证命令或“以后补”式表达。
+- 规则冲突处理：本轮明确以用户最新“允许边缘缩放”合同为准，覆盖同日早前“不可边缘缩放 / 只靠自定义 handle”的旧规则，并要求回填 `GUARDRAILS.md`。

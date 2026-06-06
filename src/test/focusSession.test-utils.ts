@@ -117,12 +117,7 @@ export const createFocusSessionElectronApiMock = (
       focusFloatingToggle: vi.fn(async () => true),
       focusFloatingRevealMain: vi.fn(async () => true),
       focusFloatingMoveByDelta: vi.fn(async () => true),
-      focusFloatingResizeByDelta: vi.fn(async () => ({
-        layoutPreset: 'standard',
-        showTargetName: true,
-        width: 260,
-        height: 128,
-      })),
+      focusFloatingResizeByDelta: vi.fn(async () => true),
     },
     emit,
     emitCompleted: (nextSnapshot: FocusSessionSnapshot) => {

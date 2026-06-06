@@ -275,25 +275,25 @@
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗虽然加了圆角，但圆角外仍露出白色背景；切换紧凑或横条后白底区域随窗口尺寸变化显现。横条状态下时间数字和状态文字不在圆环中心，暂停/返回按钮仍挤在任务名下方。
 - 错误方向：只修改悬浮窗卡片圆角和局部 body 背景，没有把 `html / body / #root / main` 全链路透明并填满真实视口；同时把 `layoutPreset` 当成固定布局状态，忽略用户调整实际宽高后应按尺寸响应式重排。
-- 正确做法：透明悬浮窗入口在 `src/main.tsx` 判断 `focusFloating=1` 时立即添加 `html/body` 专用 class，`src/index.css` 与悬浮窗 CSS 都保证根链路透明、无外层白底、`main` 填满 `100vw/100vh`；`focusFloatingWindow.display` 保存 `layoutPreset / showTargetName / width / height`，由实际宽高推导 `bar / stack / standard` 布局。
-- 触发条件：调整 Electron 透明窗口、悬浮窗圆角/背景、悬浮窗 preset、宽高设置、横条布局、任务名跑马灯或响应式重排时。
+- 正确做法：悬浮窗入口在 `src/main.tsx` 判断 `focusFloating=1` 时立即添加 `html/body` 专用 class，`src/index.css` 与悬浮窗 CSS 都保证根链路无外层白底、`main` 填满 `100vw/100vh`；Electron 窗口本体为非透明原生可缩放窗口，renderer 卡片负责圆角和温室背景；`focusFloatingWindow.display` 保存 `layoutPreset / showTargetName / width / height`，由实际宽高推导 `bar / stack / standard` 布局。
+- 触发条件：调整 Electron 悬浮窗背景/圆角、悬浮窗 preset、宽高设置、横条布局、任务名跑马灯或响应式重排时。
 - 防复犯检查项：Playwright 或人工 QA 必须覆盖 `standard 260x128`、`compact 220x96`、`bar 320x72`、`220x160` 窄高和 `420x128` 宽尺寸；检查无白色外圈、横条按钮在任务名右侧、圆环文字居中、窄高按钮和任务名下移、长任务名只在溢出时滚动；测试需覆盖入口层 class、窗口 min/max、bounds clamp 和 `focusFloatingWindow.display` 不进入同步合同。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / focusFloatingDisplaySettings / electron focusFloatingWindow / main entry / global CSS
 
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗宽高设置后，桌面窗口边缘仍可被鼠标拖拽缩放；显示设置中的宽高滑块反向拖动会被旧 IPC 响应覆盖，表现为只增不减；不同宽高下内容没有明显重排或缩放，真实时钟长文本还会被裁切。
 - 错误方向：只给悬浮窗增加可配置 `width/height` 和少量 CSS 断点，却没有把尺寸交互合同、设置面板 draft、IPC 响应顺序和真实尺寸驱动的 renderer metrics 一起收束。注意：其中“桌面边缘不可缩放”是 2026-06-06 早前旧合同，已被同日后续用户确认的“允许边缘缩放”新合同覆盖。
-- 正确做法：当前合同为用户可在悬浮窗边缘拖拽调整尺寸，但实现层不得依赖透明无边框 `BrowserWindow` 的系统原生 resize；窗口本体应保持 `resizable: false` / `thickFrame: false`，边缘与四角命中区由 renderer 自定义 handle 负责，并通过 IPC 写回 `focusFloatingWindow.display` 后广播给主窗口与悬浮窗。设置面板 Slider 拖动只更新本地 draft，`onChangeComplete` 才提交，hook 只接受最后一次 IPC 响应；renderer 用实际宽高生成 `bar / stack / standard` metrics、圆环尺寸、按钮尺寸、间距、padding、任务名高度和安全字号。
+- 正确做法：当前合同为用户可在悬浮窗边缘拖拽调整尺寸，窗口本体应使用 Electron 原生受限 resize，`BrowserWindow` 保持全局 `minWidth/maxWidth/minHeight/maxHeight`、`transparent:false`、非白色背景和 `thickFrame:true`，真实 `resize/resized` 后把宽高写回 `focusFloatingWindow.display` 并广播给主窗口与悬浮窗；同时 renderer 必须在可见边缘内侧提供 8 向贴边 resize 热区作为 Windows frameless 原生命中不稳定时的兜底，热区只发送 `edge + delta` 到 `focus-floating:resize-by-delta`，真实 `setBounds`、clamp、bounds/display 持久化和广播都由主进程 `focusFloatingWindow` 完成。设置面板 Slider 拖动只更新本地 draft，`onChangeComplete` 才提交，hook 只接受最后一次 IPC 响应；renderer 用实际宽高生成 `bar / stack / standard` metrics、圆环尺寸、按钮尺寸、间距、padding、任务名高度和安全字号。
 - 触发条件：调整 `focusFloatingWindow.display.width/height`、Electron 悬浮窗尺寸参数、显示设置宽高控件、`useFocusFloatingDisplaySettings` 保存链路、悬浮窗响应式排版或真实时钟显示格式时。
-- 防复犯检查项：测试必须覆盖 `resizable: false`、`thickFrame: false`、全局 min/max 尺寸限制、自定义 handle 边缘 resize 后写回本地 display 设置并广播、设置尺寸仍可程序化调整；Slider 必须能从大值回退到小值并丢弃 stale IPC 响应；响应式不能只断言 class，需用自动化或 Playwright 检查横条按钮右置、窄高三行不裁切、窗口变大后元素同步放大、时间文字不裁切、任务名与按钮不重叠。
+- 防复犯检查项：测试必须覆盖 `BrowserWindow` 原生 `resizable: true`、全局 min/max 尺寸限制、原生边缘 resize 后写回本地 display 设置并广播、设置尺寸仍可程序化调整；Slider 必须能从大值回退到小值并丢弃 stale IPC 响应；响应式不能只断言 class，需用自动化或 Playwright 检查横条按钮右置、窄高三行不裁切、窗口变大后元素同步放大、时间文字不裁切、任务名与按钮不重叠。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / focusFloatingDisplaySettings / useFocusFloatingDisplaySettings / FocusTimerDisplayPanel / electron focusFloatingWindow
 
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗设置面板中减小宽度或高度后，真实窗口仍不能可靠缩小；鼠标移到透明无边框悬浮窗边缘时没有 resize 光标，也无法通过边缘/四角拖动调整大小。
-- 错误方向：只把 Electron `BrowserWindow` 设为 `resizable: true`，并用 mock `resized` 事件证明尺寸会持久化；这不能证明 Windows 透明无边框窗口真实边缘命中可用，也会被整卡 `-webkit-app-region: drag` 吞掉鼠标命中。
-- 正确做法：透明无边框悬浮窗必须废止整卡 `-webkit-app-region: drag`，根节点保持 `-webkit-app-region: no-drag` 并用 renderer 自定义拖动走 `focus-floating:move-by-delta`；`BrowserWindow` 本体保持 `resizable: false` / `thickFrame: false`，避免 Windows 原生透明窗口边框接管内容区拖动并造成宽高漂移。八向 resize handle 也必须走 renderer 自定义缩放，handle 区域设置 `pointer-events: auto`、对应 cursor 和极低透明度可命中背景，避免完全透明命中层在真实 Electron/Windows 下不稳定；hover 或拖动 handle 时还要在根节点与 `html/body` 显式保持 resize 状态和全局 cursor，避免透明窗口命中差异让用户看不到缩放状态。renderer 缩放只发送 `edge + delta`，主进程通过 `focus-floating:resize-by-delta` 统一 `setBounds`、clamp 到 `220..420 / 72..220`、写回 `focusFloatingWindow.display` 和 bounds，并广播给主窗口与悬浮窗；renderer 移动只发送 `delta`，主进程用完整 `setBounds` 保持当前 `focusFloatingWindow.display` 宽高，只写 `focusFloatingWindow.bounds`，不得误改 display 设置，也不得把高 DPI 下 `getBounds()` 返回的舍入漂移宽高带入下一次移动。
-- 触发条件：调整 Electron 透明窗口、悬浮窗可拖拽/可缩放区域、`-webkit-app-region`、窗口尺寸持久化、preload IPC、设置面板宽高或悬浮窗响应式布局时。
-- 防复犯检查项：必须同时验证 8 个 handle DOM、`BrowserWindow` 本体 `resizable: false` / `thickFrame: false`、根节点不含整卡 `-webkit-app-region: drag`、根节点自定义拖动 cursor、四类 resize cursor、hover/drag 时 `html/body` 全局 cursor、handle 可命中背景、move/resize pointer delta IPC、主进程 `setBounds` 缩放、主进程移动只持久化 bounds 不改 display、移动时即使 Electron `getBounds()` 返回高 DPI 舍入后的漂移宽高也要继续使用 display 宽高、左/上边拖动时 x/y 语义、设置面板从大尺寸回退到小尺寸、旧尺寸广播不得覆盖新的本地尺寸意图、尺寸广播与本地持久化；设置面板 Slider 不能只依赖 `onChangeComplete`，真实 AntD/浏览器交互还要覆盖只触发 `onChange` 时的延迟提交兜底；不得只用 `resizable: true`、模拟 `resized` 事件或只检查 handle 局部 CSS 作为交付证据。
+- 错误方向：把透明无边框窗口设为不可原生 resize，或试图只靠 WebContents 内部不可见 handle 满足用户“鼠标移到窗口边缘缩放”的心智；Electron 官方类型说明中 `thickFrame:false` 会禁用 Windows 边缘拖拽 resize，透明窗口也不适合作为可靠 resize 方案。
+- 正确做法：悬浮窗必须废止整卡 `-webkit-app-region: drag`，根节点保持 `-webkit-app-region: no-drag` 并用 renderer 自定义拖动走 `focus-floating:move-by-delta`；`BrowserWindow` 本体使用非透明、无边框、圆角、`resizable:true`、`thickFrame:true` 和全局 min/max 限制，让 Windows 边缘/四角命中尽可能可用。由于用户实测 frameless 原生边缘命中仍可能失败，renderer 还必须保留贴在可见边缘内侧的 8 向 resize 热区，鼠标移入热区时显示对应 resize 光标，拖动时通过 `focus-floating:resize-by-delta` 把 `edge + delta` 交给主进程。`resize/resized` 事件和 renderer 热区 resize 都必须统一读取/计算真实 bounds、clamp 到 `220..420 / 72..220`、写回 `focusFloatingWindow.display` 和 bounds，并广播给主窗口与悬浮窗；程序化改小时必须短时忽略旧的大尺寸 resize 事件，避免宽高只增不减。renderer 移动只发送 `delta`，主进程用完整 `setBounds` 保持当前 `focusFloatingWindow.display` 宽高，只写 `focusFloatingWindow.bounds`，不得误改 display 设置，也不得把高 DPI 下 `getBounds()` 返回的舍入漂移宽高带入下一次移动。
+- 触发条件：调整 Electron 悬浮窗窗口参数、可拖拽/可缩放区域、`-webkit-app-region`、窗口尺寸持久化、preload IPC、设置面板宽高或悬浮窗响应式布局时。
+- 防复犯检查项：必须同时验证 `BrowserWindow` 本体 `resizable: true`、`transparent:false`、`thickFrame:true`、全局 min/max、根节点不含整卡 `-webkit-app-region: drag`、根节点自定义拖动 cursor、renderer 8 向贴边 resize 热区、`focus-floating:resize-by-delta` IPC 只发送 `edge + delta` 且主进程统一 `setBounds`、真实 OS 边缘/四角或贴边热区出现 resize 光标、拖动边缘后 `focusFloatingWindow.display` 与 bounds 持久化、主进程移动只持久化 bounds 不改 display、移动时即使 Electron `getBounds()` 返回高 DPI 舍入后的漂移宽高也要继续使用 display 宽高、设置面板从大尺寸回退到小尺寸、旧尺寸广播不得覆盖新的本地尺寸意图、尺寸广播与本地持久化；设置面板 Slider 不能只依赖 `onChangeComplete`，真实 AntD/浏览器交互还要覆盖只触发 `onChange` 时的延迟提交兜底；不得只用 DOM handle 局部 CSS 或单纯模拟 `resized` 事件作为交付证据。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / electron focusFloatingWindow / electron preload / electron main / focusFloatingDisplaySettings
 
 - 日期：2026-05
@@ -808,8 +808,8 @@
 - 日期：2026-06-06
 - 对话类型：关键错误 / 关键修改
 - 对话摘要：用户指出专注悬浮窗加圆角后仍有白色背景区域，切换版式或缩小窗口时白底会露出；横条状态下圆环内时间和状态文字不居中，底部按钮应移到文字右侧；同时要求支持悬浮窗横向宽度和竖向高度设置，并让内容随尺寸响应式重排且保留最大/最小限制。
-- 落地动作：新增 `focusFloatingWindow.display.width/height` 本地偏好，主进程按实际尺寸创建/调整窗口并重新 clamp bounds；renderer 入口提前添加透明根节点 class，CSS 让 `html/body/#root/main` 全链路透明并填满视口；横条、窄高和标准布局由实际尺寸推导，横条按钮右置，窄高任务名和按钮下移。
-- 后续约束：后续调整专注悬浮窗时，不能只改卡片本体圆角或预设名称；必须同时检查 Electron `transparent/backgroundColor`、入口层 class、全局 CSS 根背景、悬浮窗 CSS、实际窗口尺寸、响应式布局推导、长任务名滚动和 `focusFloatingWindow.display` 本地存储边界。
+- 落地动作：新增 `focusFloatingWindow.display.width/height` 本地偏好，主进程按实际尺寸创建/调整窗口并重新 clamp bounds；renderer 入口提前添加专用 class，CSS 让 `html/body/#root/main` 填满视口且无外层白底；横条、窄高和标准布局由实际尺寸推导，横条按钮右置，窄高任务名和按钮下移。
+- 后续约束：后续调整专注悬浮窗时，不能只改卡片本体圆角或预设名称；必须同时检查 Electron `transparent:false/backgroundColor/thickFrame`、入口层 class、全局 CSS 根背景、悬浮窗 CSS、实际窗口尺寸、响应式布局推导、长任务名滚动和 `focusFloatingWindow.display` 本地存储边界。
 - 关联模块：FocusTimer / focus floating window / FocusFloatingWindowApp / focusFloatingDisplaySettings / electron main/preload
 
 - 日期：2026-06-06
@@ -822,7 +822,7 @@
 - 日期：2026-06-06
 - 对话类型：关键错误 / 关键修改
 - 对话摘要：用户指出在特定悬浮窗宽高下，计时圆环、任务名和两个按钮分别位于三行时，下方按钮会被裁切；窗口继续加大后元素没有随着整体放大；并确认悬浮窗应允许通过桌面边缘拖拽改变窗口大小。
-- 落地动作：覆盖上一轮“不可边缘缩放”旧合同，改为用户可通过悬浮窗边缘与四角拖拽调整尺寸；后续真实 Windows 验证发现透明无边框 `BrowserWindow` 原生 resize 会接管内容区拖动并造成宽高漂移，因此当前实现以 `resizable: false` / `thickFrame: false` 关闭系统原生边框，边缘 resize 统一由 renderer 自定义 handle 写回 `focusFloatingWindow.display.width/height` 并广播给主窗口与悬浮窗；renderer 用预算化 metrics 输出 padding、圆环、任务名、按钮、间距和安全字号，stack 三行布局不得超过窗口高度。
+- 落地动作：覆盖上一轮“不可边缘缩放”的旧合同，改为用户可通过悬浮窗边缘与四角拖拽调整尺寸；`BrowserWindow` 使用非透明原生受限 resize，`resize/resized` 后把真实宽高写回 `focusFloatingWindow.display.width/height` 并广播给主窗口与悬浮窗；renderer 继续负责内容区自定义移动、预算化 metrics 和 8 向贴边 resize 热区兜底，热区通过 `focus-floating:resize-by-delta` 把 `edge + delta` 交给主进程统一计算 bounds、clamp、持久化和广播，stack 三行布局不得超过窗口高度。
 - 后续约束：后续凡是调整专注悬浮窗尺寸、版式或时间文字，都必须验证“边缘可缩放但受限且持久化、设置面板与边缘 resize 尺寸同步、内容区拖动只移动位置不改变宽高、三行 stack 不裁切、大尺寸元素明显放大、横条按钮右置、长真实时钟不裁切、无白底和圆角正常”。
 - 关联模块：FocusTimer / focus floating window / FocusFloatingWindowApp / FocusTimerDisplayPanel / useFocusFloatingDisplaySettings / electron focusFloatingWindow
 

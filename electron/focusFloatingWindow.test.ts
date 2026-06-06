@@ -106,7 +106,7 @@ describe('focus floating window manager', () => {
     screenMock.getPrimaryDisplay.mockClear();
   });
 
-  it('creates a transparent always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
+  it('creates a native-resizable always-on-top tool window outside taskbar and alt-tab surfaces', async () => {
     const manager = createManager();
 
     await manager.show();
@@ -120,22 +120,62 @@ describe('focus floating window manager', () => {
       minHeight: 72,
       maxHeight: 220,
       frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      resizable: false,
-      thickFrame: false,
+      transparent: false,
+      backgroundColor: '#6BAB84',
+      resizable: true,
       roundedCorners: true,
+      thickFrame: true,
       skipTaskbar: true,
       show: false,
     }));
     expect(win?.options).not.toHaveProperty('parent');
     expect(win?.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
     expect(win?.setSkipTaskbar).toHaveBeenCalledWith(true);
-    expect(win?.setResizable).toHaveBeenCalledWith(false);
+    expect(win?.setResizable).not.toHaveBeenCalledWith(false);
     expect(win?.setMinimumSize).not.toHaveBeenCalledWith(260, 128);
     expect(win?.setMaximumSize).not.toHaveBeenCalledWith(260, 128);
     expect(loadWindowUrlMock).toHaveBeenCalledWith(win, { focusFloating: '1' });
     expect(win?.show).toHaveBeenCalled();
+  });
+
+  it('ignores stale larger resize events while a programmatic shrink is being applied', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 1400, y: 760, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    manager.updateDisplaySettings({ width: 420, height: 220 });
+    storeSetMock.mockClear();
+    win.webContents.send.mockClear();
+
+    const settings = manager.updateDisplaySettings({ width: 220, height: 72 });
+    win.bounds = { x: 1400, y: 760, width: 420, height: 220 };
+    win.emit('resize');
+
+    expect(manager.getDisplaySettings()).toEqual(settings);
+    expect(settings).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 220,
+      height: 72,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
+    expect(storeSetMock).not.toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 420,
+      height: 220,
+    });
+    expect(win.webContents.send).not.toHaveBeenCalledWith('focus-floating:display-settings', {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 420,
+      height: 220,
+    });
   });
 
   it('reads default device-local display settings without adding them to synced settings', () => {
@@ -243,7 +283,7 @@ describe('focus floating window manager', () => {
     expect(win.setSize).not.toHaveBeenCalled();
     expect(win.setMinimumSize).not.toHaveBeenCalledWith(220, 160);
     expect(win.setMaximumSize).not.toHaveBeenCalledWith(220, 160);
-    expect(win.setResizable).toHaveBeenCalledWith(false);
+    expect(win.setResizable).not.toHaveBeenCalledWith(false);
     expect(win.setPosition).not.toHaveBeenCalled();
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
       x: 1660,
@@ -287,7 +327,7 @@ describe('focus floating window manager', () => {
     });
   });
 
-  it('resizes from the south-east custom handle and persists the new size', async () => {
+  it('persists a larger native window resize and broadcasts the new size', async () => {
     storeGetMock.mockImplementation((key: string) => (
       key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
         ? { x: 120, y: 140, width: 260, height: 128 }
@@ -299,20 +339,17 @@ describe('focus floating window manager', () => {
     const win = browserWindowInstances[0]!;
     storeSetMock.mockClear();
     win.webContents.send.mockClear();
-    const settings = manager.resizeByDelta('se', { deltaX: 40, deltaY: 32 });
+    win.bounds = { x: 120, y: 140, width: 300, height: 160 };
+    win.emit('resize');
 
+    const settings = manager.getDisplaySettings();
     expect(settings).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
       width: 300,
       height: 160,
     });
-    expect(win.setBounds).toHaveBeenCalledWith({
-      x: 120,
-      y: 140,
-      width: 300,
-      height: 160,
-    });
+    expect(win.setBounds).not.toHaveBeenCalled();
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, settings);
     expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
       x: 120,
@@ -323,7 +360,7 @@ describe('focus floating window manager', () => {
     expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
   });
 
-  it('resizes from the north-west custom handle, clamps to minimum size, and moves the origin', async () => {
+  it('clamps a too-small native window resize and persists the minimum size', async () => {
     storeGetMock.mockImplementation((key: string) => (
       key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
         ? { x: 100, y: 100, width: 260, height: 128 }
@@ -333,8 +370,10 @@ describe('focus floating window manager', () => {
 
     await manager.show();
     const win = browserWindowInstances[0]!;
-    const settings = manager.resizeByDelta('nw', { deltaX: 100, deltaY: 80 });
+    win.bounds = { x: 140, y: 156, width: 180, height: 40 };
+    win.emit('resize');
 
+    const settings = manager.getDisplaySettings();
     expect(settings).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
@@ -397,6 +436,103 @@ describe('focus floating window manager', () => {
       width: 260,
       height: 128,
     });
+  });
+
+  it('resizes by renderer edge delta and persists display settings through the shared bounds path', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 100, y: 100, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+    win.webContents.send.mockClear();
+
+    const resized = manager.resizeByDelta({ edge: 'se', deltaX: 60, deltaY: 52 });
+
+    expect(resized).toBe(true);
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 100,
+      y: 100,
+      width: 320,
+      height: 180,
+    });
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 320,
+      height: 180,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 100,
+      y: 100,
+      width: 320,
+      height: 180,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 320,
+      height: 180,
+    });
+    expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 320,
+      height: 180,
+    });
+  });
+
+  it('resizes from north west while keeping the opposite corner fixed and clamps to the minimum size', async () => {
+    storeGetMock.mockImplementation((key: string) => (
+      key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY
+        ? { x: 100, y: 100, width: 260, height: 128 }
+        : undefined
+    ));
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+
+    const resized = manager.resizeByDelta({ edge: 'nw', deltaX: 120, deltaY: 90 });
+
+    expect(resized).toBe(true);
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 140,
+      y: 156,
+      width: 220,
+      height: 72,
+    });
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 220,
+      height: 72,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 140,
+      y: 156,
+      width: 220,
+      height: 72,
+    });
+  });
+
+  it('ignores invalid renderer resize edges', async () => {
+    const manager = createManager();
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    storeSetMock.mockClear();
+
+    const resized = manager.resizeByDelta({ edge: 'bad', deltaX: 60, deltaY: 52 } as never);
+
+    expect(resized).toBe(false);
+    expect(win.setBounds).not.toHaveBeenCalled();
+    expect(storeSetMock).not.toHaveBeenCalled();
   });
 
   it('keeps the configured display size while moving if Electron reports rounded bounds', async () => {
@@ -463,7 +599,7 @@ describe('focus floating window manager', () => {
     });
   });
 
-  it('persists edge-resized dimensions to device-local display settings and broadcasts them', async () => {
+  it('persists native edge-resized dimensions to device-local display settings and broadcasts them', async () => {
     const manager = createManager();
     await manager.show();
     const win = browserWindowInstances[0]!;
@@ -471,6 +607,7 @@ describe('focus floating window manager', () => {
     win.webContents.send.mockClear();
 
     win.bounds = { x: 120, y: 140, width: 360, height: 180 };
+    win.emit('resize');
     win.emit('resized');
 
     const settings = {
@@ -490,18 +627,25 @@ describe('focus floating window manager', () => {
     expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', settings);
   });
 
-  it('clamps out-of-range edge-resized dimensions before persisting display settings', async () => {
+  it('clamps out-of-range native edge-resized dimensions before persisting display settings', async () => {
     const manager = createManager();
     await manager.show();
     const win = browserWindowInstances[0]!;
     storeSetMock.mockClear();
 
     win.bounds = { x: 120, y: 140, width: 999, height: 20 };
+    win.emit('resize');
     win.emit('resized');
 
     expect(manager.getDisplaySettings()).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
+      width: 420,
+      height: 72,
+    });
+    expect(win.setBounds).toHaveBeenCalledWith({
+      x: 120,
+      y: 140,
       width: 420,
       height: 72,
     });

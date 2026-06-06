@@ -7,8 +7,8 @@ import type {
   DBData,
   DailyJournal,
   FocusFloatingDisplaySettings,
-  FocusFloatingResizeEdge,
   FocusFloatingWindowDelta,
+  FocusFloatingWindowResizeDelta,
 } from './types';
 import type {
   SyncApplyResult,
@@ -180,12 +180,11 @@ declare global {
       focusFloatingUpdateDisplaySettings?: (
         patch: Partial<FocusFloatingDisplaySettings>,
       ) => Promise<FocusFloatingDisplaySettings>;
-      focusFloatingResizeByDelta?: (
-        edge: FocusFloatingResizeEdge,
-        delta: FocusFloatingWindowDelta,
-      ) => Promise<FocusFloatingDisplaySettings>;
       focusFloatingMoveByDelta?: (
         delta: FocusFloatingWindowDelta,
+      ) => Promise<boolean>;
+      focusFloatingResizeByDelta?: (
+        delta: FocusFloatingWindowResizeDelta,
       ) => Promise<boolean>;
       focusFloatingSubscribeDisplaySettings?: (
         callback: (settings: FocusFloatingDisplaySettings) => void,
