@@ -65,15 +65,17 @@ html.focus-floating-window-html body,
 .focus-floating-window__resize-handle {
   position: absolute;
   z-index: 8;
-  opacity: 0;
+  pointer-events: auto;
+  touch-action: none;
+  background: rgba(0, 0, 0, 0.01);
   -webkit-app-region: no-drag;
 }
 
 .focus-floating-window__resize-handle--n,
 .focus-floating-window__resize-handle--s {
-  left: 10px;
-  right: 10px;
-  height: 8px;
+  left: 18px;
+  right: 18px;
+  height: 16px;
   cursor: ns-resize;
 }
 
@@ -87,9 +89,9 @@ html.focus-floating-window-html body,
 
 .focus-floating-window__resize-handle--e,
 .focus-floating-window__resize-handle--w {
-  top: 10px;
-  bottom: 10px;
-  width: 8px;
+  top: 18px;
+  bottom: 18px;
+  width: 16px;
   cursor: ew-resize;
 }
 
@@ -105,8 +107,8 @@ html.focus-floating-window-html body,
 .focus-floating-window__resize-handle--nw,
 .focus-floating-window__resize-handle--se,
 .focus-floating-window__resize-handle--sw {
-  width: 14px;
-  height: 14px;
+  width: 24px;
+  height: 24px;
 }
 
 .focus-floating-window__resize-handle--ne {
@@ -134,22 +136,30 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-resize-edge="n"],
-.focus-floating-window[data-resize-edge="s"] {
+.focus-floating-window[data-resize-edge="s"],
+.focus-floating-window[data-hover-resize-edge="n"],
+.focus-floating-window[data-hover-resize-edge="s"] {
   cursor: ns-resize;
 }
 
 .focus-floating-window[data-resize-edge="e"],
-.focus-floating-window[data-resize-edge="w"] {
+.focus-floating-window[data-resize-edge="w"],
+.focus-floating-window[data-hover-resize-edge="e"],
+.focus-floating-window[data-hover-resize-edge="w"] {
   cursor: ew-resize;
 }
 
 .focus-floating-window[data-resize-edge="nw"],
-.focus-floating-window[data-resize-edge="se"] {
+.focus-floating-window[data-resize-edge="se"],
+.focus-floating-window[data-hover-resize-edge="nw"],
+.focus-floating-window[data-hover-resize-edge="se"] {
   cursor: nwse-resize;
 }
 
 .focus-floating-window[data-resize-edge="ne"],
-.focus-floating-window[data-resize-edge="sw"] {
+.focus-floating-window[data-resize-edge="sw"],
+.focus-floating-window[data-hover-resize-edge="ne"],
+.focus-floating-window[data-hover-resize-edge="sw"] {
   cursor: nesw-resize;
 }
 

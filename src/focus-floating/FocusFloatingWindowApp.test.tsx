@@ -628,6 +628,79 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledTimes(1);
   });
 
+  it('detects resize intent from the root edge when an invisible handle is not the event target', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '根边缘缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    Object.defineProperty(root, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 260,
+        bottom: 128,
+        width: 260,
+        height: 128,
+        toJSON: () => ({}),
+      }),
+    });
+
+    await act(async () => {
+      fireEvent.pointerMove(root, {
+        buttons: 0,
+        clientX: 258,
+        clientY: 126,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 13,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-hover-resize-edge', 'se');
+    expect(root).toHaveStyle({ cursor: 'nwse-resize' });
+
+    await act(async () => {
+      fireEvent.pointerDown(root, {
+        button: 0,
+        buttons: 1,
+        clientX: 258,
+        clientY: 126,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 13,
+      });
+      fireEvent.pointerMove(window, {
+        buttons: 1,
+        clientX: 274,
+        clientY: 146,
+        screenX: 656,
+        screenY: 500,
+        pointerId: 13,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-resize-edge', 'se');
+    expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledWith({
+      edge: 'se',
+      deltaX: 16,
+      deltaY: 20,
+    });
+    expect(focusSession.api.focusFloatingMoveByDelta).not.toHaveBeenCalled();
+  });
+
   it('drags the floating window body through the custom move preload API until pointerup', async () => {
     const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
       status: 'running',
@@ -881,8 +954,16 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('data-dragging="true"');
     expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle');
     expect(focusFloatingWindowCss).toContain('data-resize-edge');
+    expect(focusFloatingWindowCss).toContain('data-hover-resize-edge');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="n"]');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="se"]');
+    expect(focusFloatingWindowCss).toContain('[data-hover-resize-edge="n"]');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*pointer-events:\s*auto;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*touch-action:\s*none;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(0,\s*0,\s*0,\s*0\.01\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*(1[4-9]|2\d)px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*(1[4-9]|2\d)px;/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--ne,\s*\n\.focus-floating-window__resize-handle--nw,\s*\n\.focus-floating-window__resize-handle--se,\s*\n\.focus-floating-window__resize-handle--sw\s*\{[^}]*width:\s*(2[2-9]|3\d)px;[^}]*height:\s*(2[2-9]|3\d)px;/s);
     expect(focusFloatingWindowCss).toContain('cursor: ew-resize');
     expect(focusFloatingWindowCss).toContain('cursor: ns-resize');
     expect(focusFloatingWindowCss).toContain('cursor: nwse-resize');

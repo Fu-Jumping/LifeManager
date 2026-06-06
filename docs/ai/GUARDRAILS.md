@@ -296,6 +296,14 @@
 - 防复犯检查项：必须同时验证 `BrowserWindow` 本体 `resizable: true`、`transparent:false`、`thickFrame:true`、全局 min/max、根节点不含整卡 `-webkit-app-region: drag`、根节点自定义拖动 cursor、renderer 8 向贴边 resize 热区、`focus-floating:resize-by-delta` IPC 只发送 `edge + delta` 且主进程统一 `setBounds`、真实 OS 边缘/四角或贴边热区出现 resize 光标、拖动边缘后 `focusFloatingWindow.display` 与 bounds 持久化、主进程移动只持久化 bounds 不改 display、移动时即使 Electron `getBounds()` 返回高 DPI 舍入后的漂移宽高也要继续使用 display 宽高、设置面板从大尺寸回退到小尺寸、旧尺寸广播不得覆盖新的本地尺寸意图、尺寸广播与本地持久化；设置面板 Slider 不能只依赖 `onChangeComplete`，真实 AntD/浏览器交互还要覆盖只触发 `onChange` 时的延迟提交兜底；不得只用 DOM handle 局部 CSS 或单纯模拟 `resized` 事件作为交付证据。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / electron focusFloatingWindow / electron preload / electron main / focusFloatingDisplaySettings
 
+- 日期：2026-06-07
+- 错误现象：上一轮悬浮窗 resize 参数与单元测试均通过，但真实使用时鼠标移动到悬浮窗边缘仍没有 resize 光标，边缘拖动无法调整大小；设置缩小时也缺少真实 bounds 和 hit-test 证据来证明窗口实际变小。
+- 错误方向：把 `BrowserWindow` 参数、8 个不可见 resize handle 是否渲染、以及模拟 `resize/resized` 事件当成交付证据；没有验证根节点边缘区域本身是否能命中、完全透明/过窄 handle 是否被真实 Electron hit-test 吞掉，也没有用 `elementFromPoint`、cursor、`getBounds()` 和 `window.innerWidth/innerHeight` 串起真实链路。
+- 正确做法：悬浮窗 renderer 必须同时提供两层边缘缩放入口：一是可见边缘内侧稳定命中的 8 向 resize 热区，热区不应完全不可命中，需有 `pointer-events:auto`、`touch-action:none`、极低透明背景和足够尺寸；二是根节点根据 pointer 坐标计算 hover/active resize edge，保证即使事件目标是根节点也能显示对应 resize cursor 并发送 `focus-floating:resize-by-delta`。按钮、关闭和输入控件继续优先拦截，非边缘根区域仍走移动窗口。主进程仍是唯一 bounds 计算、clamp、持久化和广播入口。
+- 触发条件：调整悬浮窗边缘缩放、无边框窗口 hit-test、resize handle 尺寸/透明度/z-index、根节点拖动逻辑、窗口尺寸同步或真实 QA 脚本时。
+- 防复犯检查项：测试必须覆盖“根节点边缘不是 resize handle 事件目标时仍能显示 resize cursor 并进入 resize-by-delta”；CSS 合同必须检查边热区不小于约 14px、角热区不小于约 22px、`pointer-events:auto`、`touch-action:none`、极低透明背景、按钮层级高于热区；真实 QA 必须检查上下左右和四角的 cursor、`elementFromPoint` 命中、拖动后 `BrowserWindow.getBounds()`、renderer `innerWidth/innerHeight`、`focusFloatingWindow.display` 与设置面板数值一致。
+- 关联模块：FocusTimer / FocusFloatingWindowApp / FocusFloatingWindowApp.css / electron focusFloatingWindow / FocusTimerDisplayPanel
+
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
 - 错误方向：为了省事继续复用旧 AntD 卡片壳和通用响应式 grid，把设计素材当装饰图而不是结构外框；没有先按 Figma 截图反复对照真实排布和窗口边界。
