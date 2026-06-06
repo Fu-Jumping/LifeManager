@@ -24,7 +24,7 @@ type TrayManagerOptions = {
   saveCloseAction: (action: Exclude<CloseAction, 'ask'>) => Promise<void> | void;
   confirmCloseAction: () => Promise<ConfirmCloseActionResult>;
   quitApp: () => void;
-  restoreMainWindow: () => void;
+  restoreMainWindow: () => unknown;
   iconPath: string;
 };
 
@@ -32,6 +32,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   let tray: ElectronTray | null = null;
   let attachedWindow: BrowserWindowLike | null = null;
   let isQuitting = false;
+  let shouldRestoreTrayOnCancel = false;
 
   const disposeTray = () => {
     tray?.destroy();
@@ -40,11 +41,12 @@ export const createTrayManager = (options: TrayManagerOptions) => {
 
   const restoreAndDisposeTray = () => {
     disposeTray();
-    options.restoreMainWindow();
+    return options.restoreMainWindow();
   };
 
   const quitApp = () => {
     isQuitting = true;
+    shouldRestoreTrayOnCancel = Boolean(tray);
     disposeTray();
     options.quitApp();
   };
@@ -122,18 +124,25 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const showMainWindow = () => {
-    restoreAndDisposeTray();
+    return restoreAndDisposeTray();
   };
 
   const markQuitting = () => {
     isQuitting = true;
+    shouldRestoreTrayOnCancel = false;
   };
 
   const cancelQuit = () => {
+    const restoreTrayOnCancel = shouldRestoreTrayOnCancel;
     isQuitting = false;
+    shouldRestoreTrayOnCancel = false;
+    if (restoreTrayOnCancel) {
+      ensureTray();
+    }
   };
 
   const dispose = () => {
+    shouldRestoreTrayOnCancel = false;
     disposeTray();
   };
 

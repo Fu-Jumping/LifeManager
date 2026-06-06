@@ -105,7 +105,7 @@ npx vitest run --config vitest.electron.config.ts electron/focusSessionRuntime.t
 - renderer 测试用 `src/test/focusSession.test-utils.ts` 模拟 `focusSessionSubscribe` 推送 snapshot。
 - 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
-- 关闭/退出相关回归必须把主窗口 close、托盘退出、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面并打开专注时钟。
+- 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。
 
 ### 3.5 WeekView / 课程
 

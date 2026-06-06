@@ -74,7 +74,12 @@ let focusQuitConfirmed = false;
 let lastFocusCompletionNotificationKey: string | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
-const restoreMainWindow = () => {
+type RestoreMainWindowResult = {
+  window: ElectronBrowserWindow | null;
+  recreated: boolean;
+};
+
+const restoreMainWindow = (): RestoreMainWindowResult => {
   let wasRecreated = false;
 
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -82,7 +87,9 @@ const restoreMainWindow = () => {
     wasRecreated = true;
   }
 
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { window: null, recreated: wasRecreated };
+  }
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
@@ -90,21 +97,34 @@ const restoreMainWindow = () => {
     mainWindow.show();
   }
   mainWindow.focus();
+  return { window: mainWindow, recreated: wasRecreated };
 };
 
-const revealMainWindow = () => {
+const revealMainWindow = (): RestoreMainWindowResult => {
   if (trayManager) {
-    trayManager.showMainWindow();
-    return;
+    const result = trayManager.showMainWindow() as RestoreMainWindowResult | undefined;
+    return result ?? restoreMainWindow();
   }
 
-  restoreMainWindow();
+  return restoreMainWindow();
 };
 
 const revealFocusTimerInMainWindow = () => {
-  revealMainWindow();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('lifemanager:open-page', 'focus-timer');
+  const { window: targetWindow, recreated } = revealMainWindow();
+  if (!targetWindow || targetWindow.isDestroyed()) return;
+
+  const openFocusTimer = () => {
+    if (!targetWindow.isDestroyed()) {
+      targetWindow.webContents.send('lifemanager:open-page', 'focus-timer');
+    }
+  };
+
+  if (recreated) {
+    targetWindow.webContents.once('did-finish-load', openFocusTimer);
+    return;
+  }
+
+  openFocusTimer();
 };
 
 const getAppIconPath = () => (

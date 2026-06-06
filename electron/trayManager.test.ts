@@ -273,6 +273,40 @@ describe('tray manager close behavior', () => {
     expect(quitApp).toHaveBeenCalledTimes(2);
   });
 
+  it('restores the tray entry when a tray-menu quit is cancelled', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const quitApp = vi.fn();
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+    const manager = createTrayManager({
+      getCloseAction: () => 'tray',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp,
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    manager.attachWindow(win);
+    manager.hideToTray();
+    const firstTray = trayInstances[0];
+    const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
+    const quitMenuItem = menuTemplate?.find((item) => item.label === '退出');
+
+    quitMenuItem?.click?.();
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+    expect(quitApp).toHaveBeenCalledTimes(1);
+
+    manager.cancelQuit();
+
+    expect(manager.isQuitting()).toBe(false);
+    expect(trayCtorMock).toHaveBeenCalledTimes(2);
+    expect(trayInstances).toHaveLength(2);
+  });
+
   it('allows dispose to be called repeatedly and rebuilds a fresh tray afterward', async () => {
     const { createTrayManager } = await import('./trayManager');
 

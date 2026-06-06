@@ -9,7 +9,7 @@ const trayManagerInstance = {
   attachWindow: vi.fn(),
   handleWindowClose: vi.fn(async () => {}),
   showMainWindow: vi.fn(() => {
-    capturedTrayRestoreMainWindow?.();
+    return capturedTrayRestoreMainWindow?.();
   }),
   markQuitting: vi.fn(),
   cancelQuit: vi.fn(),
@@ -89,6 +89,7 @@ class BrowserWindowMock {
     setZoomLevel: vi.fn(),
     getZoomFactor: vi.fn(() => 1),
     on: vi.fn(),
+    once: vi.fn(),
     openDevTools: vi.fn(),
   };
   on = vi.fn();
@@ -356,7 +357,7 @@ describe('main window bootstrap', () => {
     expect(browserWindowInstances[1]?.focus).toHaveBeenCalledTimes(1);
   });
 
-  it('recreates the main window from the floating reveal action and opens FocusTimer when the main window was closed', async () => {
+  it('waits for a recreated main window to load before opening FocusTimer from the floating reveal action', async () => {
     await import('./main');
     await Promise.resolve();
     await Promise.resolve();
@@ -376,6 +377,15 @@ describe('main window bootstrap', () => {
     expect(recreated).toBeTruthy();
     expect(recreated?.show).toHaveBeenCalledTimes(1);
     expect(recreated?.focus).toHaveBeenCalledTimes(1);
+    expect(recreated?.webContents.send).not.toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+
+    const didFinishLoadListener = recreated?.webContents.once.mock.calls.find(([eventName]) => eventName === 'did-finish-load')?.[1] as
+      | (() => void)
+      | undefined;
+    expect(didFinishLoadListener).toBeTruthy();
+
+    didFinishLoadListener?.();
+
     expect(recreated?.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
   });
 
@@ -596,6 +606,10 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    const win = browserWindowInstances[0];
+    const closeListener = win?.on.mock.calls.find(([eventName]) => eventName === 'close')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
     const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
       | ((event: unknown, input: unknown) => Promise<unknown>)
       | undefined;
@@ -616,8 +630,12 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    const closeEvent = { preventDefault: vi.fn() };
+    closeListener?.(closeEvent);
+
     expect(beforeQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
     expect(trayManagerInstance.cancelQuit).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.handleWindowClose).toHaveBeenCalledWith(closeEvent, win);
     expect(trayManagerInstance.markQuitting).not.toHaveBeenCalled();
     expect(appMock.quit).not.toHaveBeenCalled();
   });

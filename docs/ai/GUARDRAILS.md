@@ -559,9 +559,9 @@
 - 日期：2026-06-06
 - 错误现象：专注悬浮窗运行中触发应用关闭确认后，用户取消退出，主进程仍停留在 `quitting` 状态；随后再次关闭可能销毁主窗口，只剩悬浮窗和后台进程残留，托盘图标、second-instance 唤起或悬浮窗 `返回专注时钟` 都无法稳定恢复主界面。
 - 错误方向：把托盘 quit 意图当作不可回滚终态，只处理 `before-quit` 的阻止退出分支，没有把取消退出视为必须回滚的状态转换；同时只单测关闭确认，遗漏关闭、托盘、second-instance、悬浮窗返回之间共享同一主窗口恢复链路。
-- 正确做法：退出确认被取消时必须同步回滚 `quitting` / pending quit 状态，应用继续保持可交互；所有“回到主界面”入口都应走同一个 ensure/show main window 路径，主窗口存在时显示并聚焦，主窗口缺失时重建主界面；悬浮窗返回不得依赖旧 `mainWindow` 引用仍然有效。
+- 正确做法：退出确认被取消时必须同步回滚 `quitting` / pending quit 状态，应用继续保持可交互；如果退出来自托盘菜单且退出前已有托盘入口，取消后必须重建托盘入口；所有“回到主界面”入口都应走同一个 ensure/show main window 路径，主窗口存在时显示并聚焦，主窗口缺失时重建主界面；悬浮窗返回不得依赖旧 `mainWindow` 引用仍然有效，重建窗口后必须等 `did-finish-load` 再发送打开专注页事件。
 - 触发条件：调整 Electron 主窗口关闭流程、托盘显示、second-instance 处理、专注悬浮窗返回按钮、`focusFloatingWindow` 管理、`quitting` 状态或主窗口创建/恢复逻辑时。
-- 防复犯检查项：Electron 测试必须同时覆盖关闭取消后 `quitting` 回滚、关闭/托盘/second-instance/悬浮窗返回共用恢复主窗口路径、主窗口缺失时悬浮窗返回会重建主界面；人工验证需覆盖运行中或暂停中专注 -> 关闭应用 -> 取消退出 -> 再次关闭仍弹确认 -> 托盘恢复 / second-instance 唤起 / 悬浮窗返回专注时钟。
+- 防复犯检查项：Electron 测试必须同时覆盖关闭取消后 `quitting` 回滚、托盘菜单退出取消后恢复托盘入口、关闭/托盘/second-instance/悬浮窗返回共用恢复主窗口路径、主窗口缺失时悬浮窗返回会重建主界面且等待加载完成后再打开专注页；人工验证需覆盖运行中或暂停中专注 -> 关闭应用 -> 取消退出 -> 再次关闭仍弹确认 -> 托盘恢复 / second-instance 唤起 / 悬浮窗返回专注时钟。
 - 关联模块：FocusTimer / focus floating window / electron main / tray / second-instance / app quit lifecycle
 
 - 日期：2026-05-30
