@@ -152,9 +152,41 @@
 .focus-fullscreen-scene__time {
   margin-top: 26px;
   font-family: "JetBrains Mono", "Roboto Mono", monospace;
-  font-size: clamp(76px, 12vw, 168px);
+  font-size: 118px;
   font-weight: 800;
   line-height: 1;
+  letter-spacing: 0;
+  text-shadow:
+    0 3px 6px rgba(0, 0, 0, 0.76),
+    0 14px 30px rgba(0, 0, 0, 0.44),
+    0 28px 54px rgba(0, 0, 0, 0.34);
+  white-space: nowrap;
+}
+
+.focus-fullscreen-scene__time[data-time-size='compact'] {
+  font-size: 92px;
+}
+
+.focus-fullscreen-scene__time[data-time-size='normal'] {
+  font-size: 118px;
+}
+
+.focus-fullscreen-scene__time[data-time-size='large'] {
+  font-size: 144px;
+}
+
+.focus-fullscreen-scene__secondary-time {
+  margin-top: 16px;
+  color: rgba(247, 255, 242, 0.84);
+  font-family: "JetBrains Mono", "Roboto Mono", monospace;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.1;
+  text-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.68),
+    0 12px 26px rgba(0, 0, 0, 0.36);
+  white-space: nowrap;
 }
 
 .focus-fullscreen-scene__selection {

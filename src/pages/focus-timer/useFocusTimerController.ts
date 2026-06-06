@@ -163,6 +163,7 @@ export const useFocusTimerController = (
 
   const activeState = isSharedSessionVisible
     ? {
+        status: snapshot.status,
         mode: snapshot.mode,
         customMinutes: snapshot.customMinutes,
         hasStarted: snapshot.hasStarted,
@@ -178,6 +179,7 @@ export const useFocusTimerController = (
         canStart: canStartFocus(snapshot.selection),
       }
     : {
+        status: 'idle' as const,
         mode,
         customMinutes,
         hasStarted: false,

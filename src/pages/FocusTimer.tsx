@@ -9,7 +9,7 @@ import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types'
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
 import { FocusTimerGardenScene } from './focus-timer/FocusTimerGardenScene';
-import { normalizeLegacyFocusDisplaySettings } from './focus-timer/focusDisplaySettings';
+import { buildFocusTimeDisplay } from './focus-timer/focusDisplaySettings';
 import { useFocusDisplaySettings } from './focus-timer/useFocusDisplaySettings';
 import { useFocusRecords } from './focus-timer/useFocusRecords';
 import { useFocusTargets } from './focus-timer/useFocusTargets';
@@ -58,17 +58,6 @@ const sameSelection = (left: FocusSelection, right: FocusSelection): boolean => 
 
 const isSettingsPanelPortalTarget = (target: HTMLElement): boolean =>
   Boolean(target.closest(SETTINGS_PANEL_PORTAL_SELECTOR));
-
-const toLegacyClockFormat = (
-  hourCycle: AppSettings['focus']['display']['clockHourCycle'],
-  showSeconds: boolean,
-): string => {
-  if (hourCycle === '12h') {
-    return showSeconds ? 'hh:mm:ss A' : 'hh:mm A';
-  }
-
-  return showSeconds ? 'HH:mm:ss' : 'HH:mm';
-};
 
 const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const { message: messageApi, modal: modalApi } = AntdApp.useApp();
@@ -232,15 +221,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
   }, []);
 
-  const handleLegacyClockFormatChange = React.useCallback((clockFormat: string) => {
-    const nextSettings = normalizeLegacyFocusDisplaySettings({
-      ...displaySettings,
-      clockFormat,
-    });
-    focusDisplay.setClockHourCycle(nextSettings.clockHourCycle);
-    focusDisplay.setShowClockSeconds(nextSettings.showClockSeconds);
-  }, [displaySettings, focusDisplay]);
-
   const playSfx = React.useCallback((fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
     const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
@@ -270,6 +250,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     playSfx,
     onSessionCompleted: () => refreshAfterSessionCompletedRef.current(),
   });
+
+  const timeDisplay = React.useMemo(
+    () => buildFocusTimeDisplay(controller.state, displaySettings, currentTime),
+    [controller.state, displaySettings, currentTime],
+  );
 
   const records = useFocusRecords();
 
@@ -493,6 +478,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         <FocusFullscreenScene
           controller={controller}
           media={media}
+          timeDisplay={timeDisplay}
           activeSettingsPanel={activeSettingsPanel}
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
@@ -504,6 +490,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         <FocusTimerGardenScene
           controller={controller}
           media={media}
+          timeDisplay={timeDisplay}
           targets={targets}
           records={records}
           allowManualEntry={allowManualEntry}
@@ -535,14 +522,19 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
             <Suspense fallback={dialogFallback}>
               <FocusTimerDisplayPanel
                 clockMode={displaySettings.clockMode}
-                clockFormat={toLegacyClockFormat(
-                  displaySettings.clockHourCycle,
-                  displaySettings.showClockSeconds,
-                )}
+                clockHourCycle={displaySettings.clockHourCycle}
+                showClockSeconds={displaySettings.showClockSeconds}
+                timeSize={displaySettings.timeSize}
                 fontFamily={displaySettings.fontFamily}
+                floatingLayoutPreset="standard"
+                floatingShowTargetName
                 onClockModeChange={focusDisplay.setClockMode}
-                onClockFormatChange={handleLegacyClockFormatChange}
+                onClockHourCycleChange={focusDisplay.setClockHourCycle}
+                onShowClockSecondsChange={focusDisplay.setShowClockSeconds}
+                onTimeSizeChange={focusDisplay.setTimeSize}
                 onFontFamilyChange={focusDisplay.setFontFamily}
+                onFloatingLayoutPresetChange={() => undefined}
+                onFloatingShowTargetNameChange={() => undefined}
               />
             </Suspense>
           ) : null}

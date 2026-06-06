@@ -20,6 +20,7 @@ import { FocusGrowthPanel } from './FocusGrowthPanel';
 import { FocusFullscreenScene } from './FocusFullscreenScene';
 import { FocusTimerGardenScene } from './FocusTimerGardenScene';
 import { FocusMainCard } from './FocusMainCard';
+import type { FocusTimeDisplayState } from './focusDisplaySettings';
 
 const createController = (
   overrides: Partial<UseFocusTimerControllerResult['state']> = {},
@@ -36,6 +37,7 @@ const createController = (
     displayTime: '00:00',
     statusLabel: '未开始',
     modeStatusLabel: '正计时 · 未开始',
+    status: 'idle',
     selection: null,
     canStart: false,
     ...overrides,
@@ -71,10 +73,6 @@ const createMedia = (): UseFocusTimerMediaResult => ({
   bgMode: 'static',
   bgTimerInterval: 1,
   cardOpacity: 80,
-  clockMode: 'timer',
-  clockFormat: 'HH:mm:ss',
-  fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
-  currentTime: {} as UseFocusTimerMediaResult['currentTime'],
   selectedAtmosphereBackgroundUrl: '/src/assets/figma-greenhouse/focus/focustimerbackground.png',
   makeThumbUrl: vi.fn((src: string) => src),
   setCurrentBg: vi.fn(),
@@ -84,9 +82,6 @@ const createMedia = (): UseFocusTimerMediaResult => ({
   setBgMode: vi.fn(),
   setBgTimerInterval: vi.fn(),
   setCardOpacity: vi.fn(),
-  setClockMode: vi.fn(),
-  setClockFormat: vi.fn(),
-  setFontFamily: vi.fn(),
   startNoise: vi.fn(),
   pauseNoise: vi.fn(),
   playNoise: vi.fn(),
@@ -96,6 +91,20 @@ const createMedia = (): UseFocusTimerMediaResult => ({
   importMedia: vi.fn(async () => void 0),
   removeBackground: vi.fn(),
   removeNoise: vi.fn(),
+});
+
+const createTimeDisplay = (
+  overrides: Partial<FocusTimeDisplayState> = {},
+): FocusTimeDisplayState => ({
+  primaryText: '00:00',
+  secondaryText: null,
+  statusText: '未开始',
+  modeStatusText: '正计时 · 未开始',
+  clockText: '14:05',
+  clockMode: 'timer',
+  fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+  timeSize: 'normal',
+  ...overrides,
 });
 
 const achievements: FocusAchievementView[] = [
@@ -222,7 +231,7 @@ const createRecordsResult = (): UseFocusRecordsResult => ({
 const renderRightCard = (
   selection: FocusSelection = { type: 'task', taskId: 'task-1', label: '写计划' },
   controller = createController({ selection, canStart: Boolean(selection) }),
-  options: { onStartUnavailable?: () => void } = {},
+  options: { onStartUnavailable?: () => void; timeDisplay?: FocusTimeDisplayState } = {},
 ) => {
   const onOpenAudioPanel = vi.fn();
   const onOpenBackgroundPanel = vi.fn();
@@ -230,11 +239,17 @@ const renderRightCard = (
   const onFullscreen = vi.fn();
   const onSelectionChange = vi.fn();
   const media = createMedia();
+  const timeDisplay = options.timeDisplay ?? createTimeDisplay({
+    primaryText: controller.state.displayTime,
+    statusText: controller.state.statusLabel,
+    modeStatusText: controller.state.modeStatusLabel,
+  });
 
   render(
     <FocusMainCard
       controller={controller}
       media={media}
+      timeDisplay={timeDisplay}
       activeSettingsPanel={null}
       onStartUnavailable={options.onStartUnavailable}
       onOpenAudioPanel={onOpenAudioPanel}
@@ -272,11 +287,46 @@ const renderRightCard = (
 };
 
 describe('FocusTimer greenhouse scene right card', () => {
+  it('renders the shared display result instead of the raw controller display time', () => {
+    renderRightCard(
+      { type: 'task', taskId: 'task-1', label: '写计划' },
+      createController({
+        displayTime: '05:09',
+        modeStatusLabel: '正计时 · 专注中',
+        statusLabel: '专注中',
+        selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+        canStart: true,
+      }),
+      {
+        timeDisplay: createTimeDisplay({
+          primaryText: '14:05',
+          secondaryText: '05:09',
+          statusText: '专注中',
+          modeStatusText: '时钟 · 专注中',
+          clockMode: 'clock',
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          timeSize: 'large',
+        }),
+      },
+    );
+
+    const timeNode = document.querySelector('.focus-main-card__time') as HTMLElement;
+    const secondaryNode = document.querySelector('.focus-main-card__secondary-time') as HTMLElement;
+
+    expect(timeNode).toHaveTextContent('14:05');
+    expect(timeNode).not.toHaveTextContent('05:09');
+    expect(timeNode).toHaveAttribute('data-time-size', 'large');
+    expect(timeNode.style.fontFamily).toContain('Georgia');
+    expect(secondaryNode).toHaveTextContent('05:09');
+    expect(screen.getByText('时钟 · 专注中')).toBeInTheDocument();
+  });
+
   it('renders the full greenhouse scene root with the Focus background and no tip strip', () => {
     render(
       <FocusTimerGardenScene
         controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
         media={createMedia()}
+        timeDisplay={createTimeDisplay()}
         targets={createTargetsResult()}
         records={createRecordsResult()}
         allowManualEntry={false}
@@ -386,6 +436,14 @@ describe('FocusTimer greenhouse scene right card', () => {
       <FocusFullscreenScene
         controller={controller}
         media={media}
+        timeDisplay={createTimeDisplay({
+          primaryText: '14:05',
+          secondaryText: '05:09',
+          statusText: '专注中',
+          modeStatusText: '时钟 · 专注中',
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          timeSize: 'large',
+        })}
         activeSettingsPanel={null}
         onOpenAudioPanel={vi.fn()}
         onOpenBackgroundPanel={vi.fn()}
@@ -398,6 +456,12 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(screen.queryByTitle('背景图设置')).not.toBeInTheDocument();
     expect(screen.queryByTitle('显示设置')).not.toBeInTheDocument();
     expect(screen.getByTitle('退出全屏')).toBeInTheDocument();
+    const fullscreenTime = document.querySelector('.focus-fullscreen-scene__time') as HTMLElement;
+    expect(fullscreenTime).toHaveTextContent('14:05');
+    expect(fullscreenTime).not.toHaveTextContent('05:09');
+    expect(fullscreenTime).toHaveAttribute('data-time-size', 'large');
+    expect(fullscreenTime.style.fontFamily).toContain('Georgia');
+    expect(document.querySelector('.focus-fullscreen-scene__secondary-time')).toHaveTextContent('05:09');
 
     fireEvent.click(screen.getByTitle('展开设置抽屉'));
     const tools = screen.getByLabelText('专注设置');
@@ -685,6 +749,7 @@ describe('FocusTimer greenhouse scene left goal card', () => {
       <FocusTimerGardenScene
         controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
         media={createMedia()}
+        timeDisplay={createTimeDisplay()}
         targets={createTargetsResult()}
         records={createRecordsResult()}
         allowManualEntry={false}

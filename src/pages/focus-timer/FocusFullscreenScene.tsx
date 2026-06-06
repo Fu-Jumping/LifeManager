@@ -4,11 +4,13 @@ import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
 import { FocusControlButtons } from './FocusControlButtons';
+import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import './FocusFullscreenScene.css';
 
 export interface FocusFullscreenSceneProps {
   controller: UseFocusTimerControllerResult;
   media: UseFocusTimerMediaResult;
+  timeDisplay: FocusTimeDisplayState;
   activeSettingsPanel: FocusSettingsPanelKey | null;
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
@@ -29,6 +31,7 @@ const getSelectionLabel = (controller: UseFocusTimerControllerResult): string =>
 export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   controller,
   media,
+  timeDisplay,
   activeSettingsPanel,
   onOpenAudioPanel,
   onOpenBackgroundPanel,
@@ -177,11 +180,20 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       </button>
 
       <div className="focus-fullscreen-scene__center">
-        <div className="focus-fullscreen-scene__eyebrow">{state.modeStatusLabel}</div>
+        <div className="focus-fullscreen-scene__eyebrow">{timeDisplay.modeStatusText}</div>
         <h1 style={{ color: '#f7fff2' }}>专注时刻</h1>
-        <div className="focus-fullscreen-scene__time" style={{ color: '#f7fff2' }}>
-          {state.displayTime}
+        <div
+          className="focus-fullscreen-scene__time"
+          data-time-size={timeDisplay.timeSize}
+          style={{ color: '#f7fff2', fontFamily: timeDisplay.fontFamily }}
+        >
+          {timeDisplay.primaryText}
         </div>
+        {timeDisplay.secondaryText ? (
+          <div className="focus-fullscreen-scene__secondary-time">
+            {timeDisplay.secondaryText}
+          </div>
+        ) : null}
         <div className="focus-fullscreen-scene__selection" title={selectionLabel}>
           <span className="focus-fullscreen-scene__selection-text">{selectionLabel}</span>
         </div>

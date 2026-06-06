@@ -7,11 +7,13 @@ import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTime
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusModePill } from './FocusModePill';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
+import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import './FocusTimerGardenScene.css';
 
 export interface FocusMainCardProps {
   controller: UseFocusTimerControllerResult;
   media: UseFocusTimerMediaResult;
+  timeDisplay: FocusTimeDisplayState;
   contentPicker: React.ReactNode;
   growthPanel: React.ReactNode;
   activeSettingsPanel: FocusSettingsPanelKey | null;
@@ -28,6 +30,7 @@ const focusGroups = figmaGreenhouseAssetGroups.focus;
 export const FocusMainCard: React.FC<FocusMainCardProps> = ({
   controller,
   media,
+  timeDisplay,
   contentPicker,
   growthPanel,
   activeSettingsPanel,
@@ -171,8 +174,19 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
             timeSeconds={state.timeSeconds}
             assetName={focusGroups.timerScene.timerRing}
           />
-          <div className="focus-main-card__time">{state.displayTime}</div>
-          <div className="focus-main-card__status">{state.modeStatusLabel}</div>
+          <div
+            className="focus-main-card__time"
+            data-time-size={timeDisplay.timeSize}
+            style={{ fontFamily: timeDisplay.fontFamily }}
+          >
+            {timeDisplay.primaryText}
+          </div>
+          {timeDisplay.secondaryText ? (
+            <div className="focus-main-card__secondary-time">
+              {timeDisplay.secondaryText}
+            </div>
+          ) : null}
+          <div className="focus-main-card__status">{timeDisplay.modeStatusText}</div>
         </div>
 
         <div className="focus-main-card__controls-wrap">

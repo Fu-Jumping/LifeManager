@@ -636,17 +636,58 @@
 
 .focus-main-card__time {
   position: absolute;
+  top: 50%;
+  left: 50%;
   z-index: 2;
+  max-width: none;
   color: #fff;
   font-family: "JetBrains Mono", "Roboto Mono", monospace;
-  font-size: clamp(54px, 5.4vw, 80px);
+  font-size: 60px;
   font-weight: 800;
   letter-spacing: 0;
+  line-height: 1;
+  text-align: center;
   text-shadow:
     0 2px 3px rgba(0, 0, 0, 0.78),
     0 8px 18px rgba(0, 0, 0, 0.42),
     0 18px 34px rgba(0, 0, 0, 0.34),
     0 0 2px rgba(0, 0, 0, 0.84);
+  transform: translate(-50%, -55%);
+  white-space: nowrap;
+}
+
+.focus-main-card__time[data-time-size='compact'] {
+  font-size: 48px;
+}
+
+.focus-main-card__time[data-time-size='normal'] {
+  font-size: 60px;
+}
+
+.focus-main-card__time[data-time-size='large'] {
+  font-size: 72px;
+}
+
+.focus-main-card__secondary-time {
+  position: absolute;
+  top: calc(50% + 40px);
+  left: 50%;
+  z-index: 2;
+  max-width: 92%;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.92);
+  font-family: "JetBrains Mono", "Roboto Mono", monospace;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 2px 3px rgba(0, 0, 0, 0.7),
+    0 8px 18px rgba(0, 0, 0, 0.36);
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .focus-main-card__status {
@@ -970,10 +1011,6 @@
   .focus-main-card__timer-ring {
     width: clamp(230px, 21vw, 280px);
     height: clamp(230px, 21vw, 280px);
-  }
-
-  .focus-main-card__time {
-    font-size: clamp(48px, 5vw, 64px);
   }
 
   .focus-main-card__status {

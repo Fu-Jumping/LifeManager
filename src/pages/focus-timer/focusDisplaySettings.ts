@@ -19,6 +19,11 @@ export interface FocusTimeDisplayState {
   timeSize: FocusTimeSize;
 }
 
+export type FocusTimeDisplaySource = Pick<
+  FocusSessionSnapshot,
+  'status' | 'displayTime' | 'statusLabel' | 'modeStatusLabel'
+>;
+
 type LegacyFocusDisplaySettings = Partial<FocusDisplaySettings> & {
   clockFormat?: unknown;
 };
@@ -125,7 +130,7 @@ export const formatFocusClockTime = (
 };
 
 export const buildFocusTimeDisplay = (
-  snapshot: FocusSessionSnapshot,
+  snapshot: FocusTimeDisplaySource,
   settings: FocusDisplaySettings,
   now: Dayjs,
 ): FocusTimeDisplayState => {

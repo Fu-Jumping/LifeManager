@@ -157,45 +157,68 @@ describe('FocusTimer visual contrast and display copy', () => {
   });
 
   it('uses Chinese labels in the display settings panel', () => {
+    const baseProps = {
+      clockHourCycle: '24h' as const,
+      showClockSeconds: false,
+      timeSize: 'normal' as const,
+      floatingLayoutPreset: 'standard' as const,
+      floatingShowTargetName: true,
+      onClockModeChange: () => void 0,
+      onClockHourCycleChange: () => void 0,
+      onShowClockSecondsChange: () => void 0,
+      onTimeSizeChange: () => void 0,
+      onFontFamilyChange: () => void 0,
+      onFloatingLayoutPresetChange: () => void 0,
+      onFloatingShowTargetNameChange: () => void 0,
+    };
     const { rerender } = render(
       <FocusTimerDisplayPanel
+        {...baseProps}
         clockMode="timer"
-        clockFormat="HH:mm:ss"
         fontFamily="'JetBrains Mono', 'Roboto Mono', monospace"
-        onClockModeChange={() => void 0}
-        onClockFormatChange={() => void 0}
-        onFontFamilyChange={() => void 0}
       />,
     );
 
+    expect(screen.getByText('显示内容')).toBeInTheDocument();
     expect(screen.getByText('计时器')).toBeInTheDocument();
+    expect(screen.getByText('时钟制式')).toBeInTheDocument();
+    expect(screen.getByText('显示秒数')).toBeInTheDocument();
+    expect(screen.getByText('时间字号')).toBeInTheDocument();
     expect(screen.getByText('等宽字体')).toBeInTheDocument();
+    expect(screen.getByText('悬浮窗版式')).toBeInTheDocument();
+    expect(screen.getByText('悬浮窗任务名')).toBeInTheDocument();
 
     rerender(
       <FocusTimerDisplayPanel
+        {...baseProps}
         clockMode="clock"
-        clockFormat="HH:mm:ss"
+        clockHourCycle="12h"
+        showClockSeconds
+        timeSize="large"
+        floatingLayoutPreset="bar"
+        floatingShowTargetName={false}
         fontFamily="'Inter', 'Helvetica Neue', Arial, sans-serif"
-        onClockModeChange={() => void 0}
-        onClockFormatChange={() => void 0}
-        onFontFamilyChange={() => void 0}
       />,
     );
 
     expect(screen.getByText('时钟')).toBeInTheDocument();
+    expect(screen.getByText('12 小时制')).toBeInTheDocument();
+    expect(screen.getByText('放大')).toBeInTheDocument();
+    expect(screen.getByText('横条')).toBeInTheDocument();
     expect(screen.getByText('现代无衬线')).toBeInTheDocument();
 
     rerender(
       <FocusTimerDisplayPanel
+        {...baseProps}
         clockMode="both"
-        clockFormat="HH:mm:ss"
+        timeSize="compact"
+        floatingLayoutPreset="compact"
         fontFamily="'Georgia', 'Times New Roman', serif"
-        onClockModeChange={() => void 0}
-        onClockFormatChange={() => void 0}
-        onFontFamilyChange={() => void 0}
       />,
     );
 
+    expect(screen.getByText('全部')).toBeInTheDocument();
+    expect(screen.getAllByText('紧凑')).toHaveLength(2);
     expect(screen.getByText('经典衬线')).toBeInTheDocument();
   });
 

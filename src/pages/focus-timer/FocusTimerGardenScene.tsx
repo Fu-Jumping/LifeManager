@@ -11,11 +11,13 @@ import { FocusContentPicker } from './FocusContentPicker';
 import { FocusGoalCard } from './FocusGoalCard';
 import { FocusGrowthPanel } from './FocusGrowthPanel';
 import { FocusMainCard } from './FocusMainCard';
+import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import './FocusTimerGardenScene.css';
 
 export interface FocusTimerGardenSceneProps {
   controller: UseFocusTimerControllerResult;
   media: UseFocusTimerMediaResult;
+  timeDisplay: FocusTimeDisplayState;
   targets: UseFocusTargetsResult;
   records: UseFocusRecordsResult;
   allowManualEntry: boolean;
@@ -35,6 +37,7 @@ const focusFigmaGroups = figmaGreenhouseAssetGroups.focus;
 export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
   controller,
   media,
+  timeDisplay,
   targets,
   records,
   allowManualEntry,
@@ -68,6 +71,7 @@ export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
       <FocusMainCard
         controller={controller}
         media={media}
+        timeDisplay={timeDisplay}
         activeSettingsPanel={activeSettingsPanel}
         onOpenAudioPanel={onOpenAudioPanel}
         onOpenBackgroundPanel={onOpenBackgroundPanel}

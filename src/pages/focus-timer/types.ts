@@ -3,6 +3,7 @@ import type { FocusLog, Habit, HabitRecord, Task } from '../../types';
 import type {
   FocusSessionMode,
   FocusSessionSelection,
+  FocusSessionStatus,
 } from '../../shared/focusSessionTypes';
 
 export type FocusTimerMode = FocusSessionMode;
@@ -12,6 +13,7 @@ export type FocusSettingsPanelKey = 'audio' | 'background' | 'display';
 export type FocusSelection = FocusSessionSelection;
 
 export interface FocusTimerControllerState {
+  status: FocusSessionStatus;
   mode: FocusTimerMode;
   customMinutes: number;
   hasStarted: boolean;
