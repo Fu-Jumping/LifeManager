@@ -320,6 +320,14 @@
 - 防复犯检查项：真实 OS cursor 报告必须同时包含快捷方式 `TargetPath`、运行进程 `ExecutablePath`、安装目录 `app.asar` 关键字、Electron debug snapshot、Win32 `GetWindowRect`、`GetDpiForWindow`、`WindowFromPoint` 命中结果和八向 cursor；如果 `WindowFromPoint` 命中的 PID 不是 LifeManager，必须先修正坐标换算，禁止据此修改生产 resize 逻辑。
 - 关联模块：Electron packaging / FocusFloatingWindowApp / electron focusFloatingWindow / Playwright QA / Windows DPI
 
+- 日期：2026-06-07
+- 错误现象：专注悬浮窗显示设置里的宽高 Slider 在真实交互中拖到更小值后，松手、失焦或键盘结束路径没有稳定提交最终 draft，表现为设置面板数值看似变化但窗口不缩小或随后回弹。
+- 错误方向：只依赖 AntD `Slider.onChangeComplete` 作为唯一提交时机，且测试只覆盖理想提交路径，遗漏 `onAfterChange` 兼容事件以及 `pointerup / blur / keyup` 这类真实结束交互；同时如果拖动中高频提交 IPC，仍可能把用户反向拖动的小值覆盖掉。
+- 正确做法：`FocusTimerDisplayPanel` 的宽高控件必须使用本地 draft 受控值，拖动中只更新 draft，不高频 IPC；最终提交必须覆盖 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur` 和 `keyup`，并通过 committed ref 避免重复提交同一值。提交后仍由 `useFocusFloatingDisplaySettings` 的序号 / stale guard 保证只接受最新 IPC 返回。
+- 触发条件：修改悬浮窗宽高 Slider/InputNumber、AntD Slider mock、显示设置面板 Popover 交互、悬浮窗本地设置 hook 或 IPC 回流逻辑时。
+- 防复犯检查项：`FocusTimerDisplayPanel.test.tsx` 必须覆盖从大值拖回小值后通过 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur`、`keyup` 提交；测试还要确认拖动中不调用最终提交，避免中间值高频 IPC 覆盖用户反向拖动。
+- 关联模块：FocusTimer / FocusTimerDisplayPanel / useFocusFloatingDisplaySettings / AntD Slider / focus floating window
+
 - 日期：2026-05
 - 错误现象：DailySummary 数字花园改版后，主内容区与真实可显示区域不对齐，四主卡会换列或整页下滚，今日记录外框素材被当成普通卡内图片使用，顶部 Hero 过高且窗景图没有满铺裁切。
 - 错误方向：为了省事继续复用旧 AntD 卡片壳和通用响应式 grid，把设计素材当装饰图而不是结构外框；没有先按 Figma 截图反复对照真实排布和窗口边界。

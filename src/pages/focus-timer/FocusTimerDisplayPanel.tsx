@@ -53,19 +53,37 @@ const SizeControl: React.FC<SizeControlProps> = ({
   }, [max, min, step]);
   const [draftValue, setDraftValue] = React.useState(() => normalizeSizeValue(value));
   const [isSliding, setIsSliding] = React.useState(false);
+  const draftValueRef = React.useRef(draftValue);
+  const committedValueRef = React.useRef(normalizeSizeValue(value));
+  const isSlidingRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!isSliding) {
-      setDraftValue(normalizeSizeValue(value));
+      const normalizedValue = normalizeSizeValue(value);
+      setDraftValue(normalizedValue);
+      draftValueRef.current = normalizedValue;
+      committedValueRef.current = normalizedValue;
     }
   }, [isSliding, normalizeSizeValue, value]);
 
   const commitValue = React.useCallback((nextValue: number) => {
     const normalizedValue = normalizeSizeValue(nextValue);
     setIsSliding(false);
+    isSlidingRef.current = false;
     setDraftValue(normalizedValue);
+    draftValueRef.current = normalizedValue;
+    if (committedValueRef.current === normalizedValue) {
+      return;
+    }
+
+    committedValueRef.current = normalizedValue;
     onChange(normalizedValue);
   }, [normalizeSizeValue, onChange]);
+
+  const commitDraftValue = React.useCallback(() => {
+    if (!isSlidingRef.current) return;
+    commitValue(draftValueRef.current);
+  }, [commitValue]);
 
   const getSingleValue = (nextValue: number | number[] | null): number | null => {
     if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
@@ -79,7 +97,9 @@ const SizeControl: React.FC<SizeControlProps> = ({
     if (singleValue === null) return;
     const normalizedValue = normalizeSizeValue(singleValue);
     setIsSliding(true);
+    isSlidingRef.current = true;
     setDraftValue(normalizedValue);
+    draftValueRef.current = normalizedValue;
   };
 
   const handleSliderChangeComplete = (nextValue: number | number[]) => {
@@ -105,15 +125,22 @@ const SizeControl: React.FC<SizeControlProps> = ({
         {label}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 86px', gap: 10, alignItems: 'center' }}>
-        <Slider
-          min={min}
-          max={max}
-          step={step}
-          value={draftValue}
-          onChange={handleSliderChange}
-          onChangeComplete={handleSliderChangeComplete}
-          tooltip={{ formatter: (nextValue) => `${nextValue}px` }}
-        />
+        <div
+          onPointerUpCapture={commitDraftValue}
+          onBlurCapture={commitDraftValue}
+          onKeyUpCapture={commitDraftValue}
+        >
+          <Slider
+            min={min}
+            max={max}
+            step={step}
+            value={draftValue}
+            onChange={handleSliderChange}
+            onChangeComplete={handleSliderChangeComplete}
+            onAfterChange={handleSliderChangeComplete}
+            tooltip={{ formatter: (nextValue) => `${nextValue}px` }}
+          />
+        </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 4 }}>
           <InputNumber
             aria-label={label}

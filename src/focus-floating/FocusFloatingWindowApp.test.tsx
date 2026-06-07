@@ -631,6 +631,66 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledTimes(1);
   });
 
+  it('sends resize deltas for every edge and corner fallback handle', async () => {
+    const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '八向缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const cases = [
+      { edge: 'n', dx: 0, dy: -14 },
+      { edge: 's', dx: 0, dy: 18 },
+      { edge: 'e', dx: 22, dy: 0 },
+      { edge: 'w', dx: -20, dy: 0 },
+      { edge: 'ne', dx: 16, dy: -12 },
+      { edge: 'nw', dx: -16, dy: -12 },
+      { edge: 'se', dx: 18, dy: 14 },
+      { edge: 'sw', dx: -18, dy: 14 },
+    ] as const;
+
+    for (const item of cases) {
+      const handle = screen.getByTestId(`focus-floating-resize-${item.edge}`);
+
+      await act(async () => {
+        fireEvent.pointerDown(handle, {
+          button: 0,
+          buttons: 1,
+          clientX: 120,
+          clientY: 60,
+          screenX: 640,
+          screenY: 480,
+          pointerId: 20,
+        });
+        fireEvent.pointerMove(window, {
+          buttons: 1,
+          clientX: 120 + item.dx,
+          clientY: 60 + item.dy,
+          screenX: 640 + item.dx,
+          screenY: 480 + item.dy,
+          pointerId: 20,
+        });
+        fireEvent.pointerUp(window, { pointerId: 20 });
+        await Promise.resolve();
+      });
+    }
+
+    expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenCalledTimes(cases.length);
+    cases.forEach((item, index) => {
+      expect(focusSession.api.focusFloatingResizeByDelta).toHaveBeenNthCalledWith(index + 1, {
+        edge: item.edge,
+        deltaX: item.dx,
+        deltaY: item.dy,
+      });
+    });
+    expect(focusSession.api.focusFloatingMoveByDelta).not.toHaveBeenCalled();
+  });
+
   it('detects resize intent from the root edge when an invisible handle is not the event target', async () => {
     const { focusSession } = mountFloatingApp(createFocusSessionSnapshot({
       status: 'running',

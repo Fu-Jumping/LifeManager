@@ -28,10 +28,18 @@ vi.mock('antd', () => ({
     value,
     onChange,
     onChangeComplete,
+    onAfterChange,
+    onBlur,
+    onKeyUp,
+    onPointerUp,
   }: {
     value: number;
     onChange?: (value: number) => void;
     onChangeComplete?: (value: number) => void;
+    onAfterChange?: (value: number) => void;
+    onBlur?: React.FocusEventHandler<HTMLInputElement>;
+    onKeyUp?: React.KeyboardEventHandler<HTMLInputElement>;
+    onPointerUp?: React.PointerEventHandler<HTMLInputElement>;
   }) => (
     <div>
       <input
@@ -39,6 +47,9 @@ vi.mock('antd', () => ({
         type="number"
         value={value}
         onChange={(event) => onChange?.(Number(event.currentTarget.value))}
+        onBlur={onBlur}
+        onKeyUp={onKeyUp}
+        onPointerUp={onPointerUp}
       />
       <button
         type="button"
@@ -46,6 +57,13 @@ vi.mock('antd', () => ({
         onClick={() => onChangeComplete?.(value)}
       >
         commit
+      </button>
+      <button
+        type="button"
+        aria-label="mock-slider-after-change"
+        onClick={() => onAfterChange?.(value)}
+      >
+        after
       </button>
     </div>
   ),
@@ -122,6 +140,55 @@ describe('FocusTimerDisplayPanel', () => {
     await act(async () => {
       fireEvent.click(widthCommit);
       fireEvent.click(heightCommit);
+      await Promise.resolve();
+    });
+
+    expect(props.onFloatingWidthChange).toHaveBeenCalledWith(220);
+    expect(props.onFloatingHeightChange).toHaveBeenCalledWith(72);
+  });
+
+  it('commits a smaller draft when the width and height sliders end via pointerup or blur', async () => {
+    const props = {
+      ...defaultProps,
+      onFloatingWidthChange: vi.fn(),
+      onFloatingHeightChange: vi.fn(),
+    };
+    const { default: FocusTimerDisplayPanel } = await import('./FocusTimerDisplayPanel');
+
+    render(<FocusTimerDisplayPanel {...props} />);
+
+    const [widthSlider, heightSlider] = screen.getAllByLabelText('mock-slider');
+
+    await act(async () => {
+      fireEvent.change(widthSlider, { target: { value: '220' } });
+      fireEvent.pointerUp(widthSlider);
+      fireEvent.change(heightSlider, { target: { value: '72' } });
+      fireEvent.blur(heightSlider);
+      await Promise.resolve();
+    });
+
+    expect(props.onFloatingWidthChange).toHaveBeenCalledWith(220);
+    expect(props.onFloatingHeightChange).toHaveBeenCalledWith(72);
+  });
+
+  it('commits a smaller draft through the Slider onAfterChange compatibility hook', async () => {
+    const props = {
+      ...defaultProps,
+      onFloatingWidthChange: vi.fn(),
+      onFloatingHeightChange: vi.fn(),
+    };
+    const { default: FocusTimerDisplayPanel } = await import('./FocusTimerDisplayPanel');
+
+    render(<FocusTimerDisplayPanel {...props} />);
+
+    const [widthSlider, heightSlider] = screen.getAllByLabelText('mock-slider');
+    const [widthAfterChange, heightAfterChange] = screen.getAllByLabelText('mock-slider-after-change');
+
+    await act(async () => {
+      fireEvent.change(widthSlider, { target: { value: '220' } });
+      fireEvent.click(widthAfterChange);
+      fireEvent.change(heightSlider, { target: { value: '72' } });
+      fireEvent.click(heightAfterChange);
       await Promise.resolve();
     });
 
