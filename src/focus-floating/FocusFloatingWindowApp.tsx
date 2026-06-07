@@ -9,6 +9,7 @@ import {
 import {
   buildFocusFloatingResponsiveMetrics,
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+  FOCUS_FLOATING_SIZE_LIMITS,
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
 import {
@@ -21,9 +22,6 @@ import type {
   AppSettings,
   FocusDisplaySettings,
   FocusFloatingDisplaySettings,
-  FocusFloatingResizeEdge,
-  FocusFloatingWindowDelta,
-  FocusFloatingWindowResizeDelta,
 } from '../types';
 import './FocusFloatingWindowApp.css';
 
@@ -32,21 +30,6 @@ const RING_STROKE = 6;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
-const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-const RESIZE_EDGE_HIT_SIZE = 36;
-const RESIZE_CORNER_INLINE_HIT_SIZE = 56;
-const RESIZE_CORNER_BLOCK_MAX_HIT_SIZE = 56;
-const RESIZE_CORNER_BLOCK_HEIGHT_RATIO = 0.48;
-const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
-  n: 'ns-resize',
-  s: 'ns-resize',
-  e: 'ew-resize',
-  w: 'ew-resize',
-  ne: 'nesw-resize',
-  sw: 'nesw-resize',
-  nw: 'nwse-resize',
-  se: 'nwse-resize',
-};
 
 const clampProgress = (value: number): number =>
   Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
@@ -113,316 +96,73 @@ const useOverflowMarquee = (text: string) => {
   return { ref, isOverflowing };
 };
 
-const isInteractiveWindowTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof Element)) return false;
+const isSupportedFloatingViewportSize = (width: number, height: number): boolean => (
+  width >= FOCUS_FLOATING_SIZE_LIMITS.minWidth &&
+  width <= FOCUS_FLOATING_SIZE_LIMITS.maxWidth &&
+  height >= FOCUS_FLOATING_SIZE_LIMITS.minHeight &&
+  height <= FOCUS_FLOATING_SIZE_LIMITS.maxHeight
+);
 
-  return Boolean(target.closest([
-    '.focus-floating-window__resize-handle',
-    '.focus-floating-window__icon-button',
-    'button',
-    '[role="button"]',
-    'input',
-    'select',
-    'textarea',
-    'a',
-  ].join(',')));
-};
+const readFloatingViewportSize = (
+  fallback: Pick<FocusFloatingDisplaySettings, 'width' | 'height'>,
+) => {
+  const width = Math.round(window.innerWidth);
+  const height = Math.round(window.innerHeight);
 
-const blocksResizeHoverTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof Element)) return false;
-  if (target.closest('.focus-floating-window__resize-handle')) return false;
-
-  return isInteractiveWindowTarget(target);
-};
-
-const getResizeEdgeFromPoint = (
-  element: HTMLElement,
-  clientX: number,
-  clientY: number,
-): FocusFloatingResizeEdge | null => {
-  const bounds = element.getBoundingClientRect();
-  if (bounds.width <= 0 || bounds.height <= 0) {
-    return null;
+  if (Number.isFinite(width) && Number.isFinite(height) && isSupportedFloatingViewportSize(width, height)) {
+    return { width, height };
   }
-
-  if (
-    clientX < bounds.left ||
-    clientX > bounds.right ||
-    clientY < bounds.top ||
-    clientY > bounds.bottom
-  ) {
-    return null;
-  }
-
-  const cornerBlockHitSize = Math.min(
-    RESIZE_CORNER_BLOCK_MAX_HIT_SIZE,
-    bounds.height * RESIZE_CORNER_BLOCK_HEIGHT_RATIO,
-  );
-  const nearTop = clientY - bounds.top <= RESIZE_EDGE_HIT_SIZE;
-  const nearBottom = bounds.bottom - clientY <= RESIZE_EDGE_HIT_SIZE;
-  const nearLeft = clientX - bounds.left <= RESIZE_EDGE_HIT_SIZE;
-  const nearRight = bounds.right - clientX <= RESIZE_EDGE_HIT_SIZE;
-  const nearTopCorner = clientY - bounds.top <= cornerBlockHitSize;
-  const nearBottomCorner = bounds.bottom - clientY <= cornerBlockHitSize;
-  const nearLeftCorner = clientX - bounds.left <= RESIZE_CORNER_INLINE_HIT_SIZE;
-  const nearRightCorner = bounds.right - clientX <= RESIZE_CORNER_INLINE_HIT_SIZE;
-
-  if (nearTopCorner && nearLeftCorner) return 'nw';
-  if (nearTopCorner && nearRightCorner) return 'ne';
-  if (nearBottomCorner && nearLeftCorner) return 'sw';
-  if (nearBottomCorner && nearRightCorner) return 'se';
-  if (nearTop) return 'n';
-  if (nearBottom) return 's';
-  if (nearLeft) return 'w';
-  if (nearRight) return 'e';
-
-  return null;
-};
-
-const useFocusFloatingWindowChrome = () => {
-  const [isDraggingWindow, setIsDraggingWindow] = React.useState(false);
-  const [activeResizeEdge, setActiveResizeEdge] =
-    React.useState<FocusFloatingResizeEdge | null>(null);
-  const [hoverResizeEdge, setHoverResizeEdge] =
-    React.useState<FocusFloatingResizeEdge | null>(null);
-  const activeMoveRef = React.useRef<{
-    lastScreenX: number;
-    lastScreenY: number;
-  } | null>(null);
-  const activeResizeRef = React.useRef<{
-    edge: FocusFloatingResizeEdge;
-    lastScreenX: number;
-    lastScreenY: number;
-  } | null>(null);
-
-  const clearActiveChrome = React.useCallback(() => {
-    activeMoveRef.current = null;
-    activeResizeRef.current = null;
-    setIsDraggingWindow(false);
-    setActiveResizeEdge(null);
-  }, []);
-
-  React.useEffect(() => {
-    const htmlElement = document.documentElement;
-    const bodyElement = document.body;
-    const previousHtmlCursor = htmlElement.style.cursor;
-    const previousBodyCursor = bodyElement.style.cursor;
-
-    const visibleResizeEdge = activeResizeEdge ?? hoverResizeEdge;
-
-    if (visibleResizeEdge) {
-      const resizeCursor = RESIZE_CURSOR_BY_EDGE[visibleResizeEdge];
-      if (activeResizeEdge) {
-        htmlElement.dataset.focusFloatingResizeEdge = activeResizeEdge;
-        bodyElement.dataset.focusFloatingResizeEdge = activeResizeEdge;
-      } else {
-        delete htmlElement.dataset.focusFloatingResizeEdge;
-        delete bodyElement.dataset.focusFloatingResizeEdge;
-      }
-      if (hoverResizeEdge) {
-        htmlElement.dataset.focusFloatingHoverResizeEdge = hoverResizeEdge;
-        bodyElement.dataset.focusFloatingHoverResizeEdge = hoverResizeEdge;
-      } else {
-        delete htmlElement.dataset.focusFloatingHoverResizeEdge;
-        delete bodyElement.dataset.focusFloatingHoverResizeEdge;
-      }
-      htmlElement.style.cursor = resizeCursor;
-      bodyElement.style.cursor = resizeCursor;
-    } else if (isDraggingWindow) {
-      htmlElement.dataset.focusFloatingDragging = 'true';
-      bodyElement.dataset.focusFloatingDragging = 'true';
-      htmlElement.style.cursor = 'grabbing';
-      bodyElement.style.cursor = 'grabbing';
-    } else {
-      delete htmlElement.dataset.focusFloatingResizeEdge;
-      delete bodyElement.dataset.focusFloatingResizeEdge;
-      delete htmlElement.dataset.focusFloatingHoverResizeEdge;
-      delete bodyElement.dataset.focusFloatingHoverResizeEdge;
-      delete htmlElement.dataset.focusFloatingDragging;
-      delete bodyElement.dataset.focusFloatingDragging;
-      htmlElement.style.cursor = previousHtmlCursor;
-      bodyElement.style.cursor = previousBodyCursor;
-    }
-
-    return () => {
-      delete htmlElement.dataset.focusFloatingResizeEdge;
-      delete bodyElement.dataset.focusFloatingResizeEdge;
-      delete htmlElement.dataset.focusFloatingHoverResizeEdge;
-      delete bodyElement.dataset.focusFloatingHoverResizeEdge;
-      delete htmlElement.dataset.focusFloatingDragging;
-      delete bodyElement.dataset.focusFloatingDragging;
-      htmlElement.style.cursor = previousHtmlCursor;
-      bodyElement.style.cursor = previousBodyCursor;
-    };
-  }, [activeResizeEdge, hoverResizeEdge, isDraggingWindow]);
-
-  React.useEffect(() => {
-    const handlePointerMove = (event: PointerEvent) => {
-      if (event.buttons === 0) {
-        if (activeMoveRef.current || activeResizeRef.current) {
-          clearActiveChrome();
-        }
-        const root = document.querySelector<HTMLElement>('.focus-floating-window');
-        if (!root) {
-          setHoverResizeEdge(null);
-          return;
-        }
-        const edge = getResizeEdgeFromPoint(root, event.clientX, event.clientY);
-        setHoverResizeEdge(edge ?? null);
-        return;
-      }
-
-      const activeResize = activeResizeRef.current;
-      if (activeResize) {
-        const delta: FocusFloatingWindowResizeDelta = {
-          edge: activeResize.edge,
-          deltaX: event.screenX - activeResize.lastScreenX,
-          deltaY: event.screenY - activeResize.lastScreenY,
-        };
-        if (delta.deltaX === 0 && delta.deltaY === 0) return;
-        event.preventDefault();
-        activeResizeRef.current = {
-          edge: activeResize.edge,
-          lastScreenX: event.screenX,
-          lastScreenY: event.screenY,
-        };
-        void window.electronAPI?.focusFloatingResizeByDelta?.(delta);
-        return;
-      }
-
-      const activeMove = activeMoveRef.current;
-      if (!activeMove) return;
-
-      const delta: FocusFloatingWindowDelta = {
-        deltaX: event.screenX - activeMove.lastScreenX,
-        deltaY: event.screenY - activeMove.lastScreenY,
-      };
-      if (delta.deltaX === 0 && delta.deltaY === 0) return;
-      event.preventDefault();
-      activeMoveRef.current = {
-        lastScreenX: event.screenX,
-        lastScreenY: event.screenY,
-      };
-      void window.electronAPI?.focusFloatingMoveByDelta?.(delta);
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', clearActiveChrome);
-    window.addEventListener('pointercancel', clearActiveChrome);
-    window.addEventListener('blur', clearActiveChrome);
-
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', clearActiveChrome);
-      window.removeEventListener('pointercancel', clearActiveChrome);
-      window.removeEventListener('blur', clearActiveChrome);
-    };
-  }, [clearActiveChrome]);
-
-  const startResize = React.useCallback((
-    edge: FocusFloatingResizeEdge,
-    event: React.PointerEvent<HTMLElement>,
-    options: { allowResizeHandleTarget?: boolean } = {},
-  ) => {
-    const isResizeHandleTarget = event.target instanceof Element &&
-      Boolean(event.target.closest('.focus-floating-window__resize-handle'));
-    if (
-      event.button !== 0 ||
-      (isInteractiveWindowTarget(event.target) &&
-        !(options.allowResizeHandleTarget && isResizeHandleTarget))
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    activeMoveRef.current = null;
-    activeResizeRef.current = {
-      edge,
-      lastScreenX: event.screenX,
-      lastScreenY: event.screenY,
-    };
-    setIsDraggingWindow(false);
-    setActiveResizeEdge(edge);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }, []);
-
-  const handleResizePointerDown = React.useCallback((
-    edge: FocusFloatingResizeEdge,
-    event: React.PointerEvent<HTMLElement>,
-  ) => {
-    startResize(edge, event, { allowResizeHandleTarget: true });
-  }, [startResize]);
-
-  const handleResizePointerHover = React.useCallback((
-    edge: FocusFloatingResizeEdge,
-    event: React.PointerEvent<HTMLElement>,
-  ) => {
-    if (event.buttons !== 0 || activeMoveRef.current || activeResizeRef.current) {
-      return;
-    }
-
-    setHoverResizeEdge(edge);
-  }, []);
-
-  const handleWindowMovePointerDown = React.useCallback((
-    event: React.PointerEvent<HTMLElement>,
-  ) => {
-    if (event.button !== 0 || isInteractiveWindowTarget(event.target)) {
-      return;
-    }
-
-    const edge = getResizeEdgeFromPoint(event.currentTarget, event.clientX, event.clientY);
-    if (edge) {
-      startResize(edge, event);
-      return;
-    }
-
-    event.preventDefault();
-    activeMoveRef.current = {
-      lastScreenX: event.screenX,
-      lastScreenY: event.screenY,
-    };
-    setIsDraggingWindow(true);
-    setHoverResizeEdge(null);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }, [startResize]);
-
-  const handleWindowHoverPointerMove = React.useCallback((
-    event: React.PointerEvent<HTMLElement>,
-  ) => {
-    if (event.buttons !== 0 || activeMoveRef.current || activeResizeRef.current) {
-      return;
-    }
-
-    const edge = getResizeEdgeFromPoint(
-      event.currentTarget,
-      event.clientX,
-      event.clientY,
-    );
-    if (!edge && blocksResizeHoverTarget(event.target)) {
-      setHoverResizeEdge(null);
-      return;
-    }
-
-    setHoverResizeEdge(edge);
-  }, []);
-
-  const handleWindowHoverPointerLeave = React.useCallback(() => {
-    if (activeResizeRef.current) return;
-    setHoverResizeEdge(null);
-  }, []);
 
   return {
-    isDraggingWindow,
-    activeResizeEdge,
-    hoverResizeEdge,
-    handleWindowMovePointerDown,
-    handleWindowHoverPointerMove,
-    handleWindowHoverPointerLeave,
-    handleResizePointerDown,
-    handleResizePointerHover,
+    width: fallback.width,
+    height: fallback.height,
   };
+};
+
+const hasSupportedFloatingViewportSize = (): boolean => (
+  isSupportedFloatingViewportSize(
+    Math.round(window.innerWidth),
+    Math.round(window.innerHeight),
+  )
+);
+
+const useFocusFloatingViewportSize = (
+  fallback: Pick<FocusFloatingDisplaySettings, 'width' | 'height'>,
+) => {
+  const [viewportSize, setViewportSize] = React.useState(() => readFloatingViewportSize(fallback));
+
+  React.useEffect(() => {
+    let frameId: number | null = null;
+
+    const commitViewportSize = () => {
+      frameId = null;
+      const nextSize = readFloatingViewportSize(fallback);
+      setViewportSize((previous) => (
+        previous.width === nextSize.width && previous.height === nextSize.height
+          ? previous
+          : nextSize
+      ));
+    };
+
+    const scheduleViewportSizeUpdate = () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      frameId = window.requestAnimationFrame(commitViewportSize);
+    };
+
+    scheduleViewportSizeUpdate();
+    window.addEventListener('resize', scheduleViewportSizeUpdate);
+
+    return () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      window.removeEventListener('resize', scheduleViewportSizeUpdate);
+    };
+  }, [fallback.height, fallback.width]);
+
+  return hasSupportedFloatingViewportSize() ? viewportSize : fallback;
 };
 
 const FocusFloatingWindowApp: React.FC = () => {
@@ -438,16 +178,6 @@ const FocusFloatingWindowApp: React.FC = () => {
   const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
-  const {
-    isDraggingWindow,
-    activeResizeEdge,
-    hoverResizeEdge,
-    handleWindowMovePointerDown,
-    handleWindowHoverPointerMove,
-    handleWindowHoverPointerLeave,
-    handleResizePointerDown,
-    handleResizePointerHover,
-  } = useFocusFloatingWindowChrome();
   const targetLabel = getTargetLabel(snapshot.selection);
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
   const progress = clampProgress(snapshot.progressPercent);
@@ -458,23 +188,30 @@ const FocusFloatingWindowApp: React.FC = () => {
     [snapshot, displaySettings, currentTime],
   );
   const showTargetName = floatingDisplaySettings.showTargetName;
+  const viewportSize = useFocusFloatingViewportSize(floatingDisplaySettings);
+  const responsiveSettings = React.useMemo(
+    () => normalizeFocusFloatingDisplaySettings({
+      ...floatingDisplaySettings,
+      width: viewportSize.width,
+      height: viewportSize.height,
+    }),
+    [floatingDisplaySettings, viewportSize.height, viewportSize.width],
+  );
   const responsiveMetrics = React.useMemo(
-    () => buildFocusFloatingResponsiveMetrics(floatingDisplaySettings, {
+    () => buildFocusFloatingResponsiveMetrics(responsiveSettings, {
       primaryText: timeDisplay.primaryText,
       timeSize: timeDisplay.timeSize,
       hasSecondaryText: Boolean(timeDisplay.secondaryText),
       showTargetName,
     }),
-    [floatingDisplaySettings, showTargetName, timeDisplay.primaryText, timeDisplay.secondaryText, timeDisplay.timeSize],
+    [responsiveSettings, showTargetName, timeDisplay.primaryText, timeDisplay.secondaryText, timeDisplay.timeSize],
   );
   const floatingWindowStyle = React.useMemo(() => {
-    const visibleResizeEdge = activeResizeEdge ?? hoverResizeEdge;
-
     return {
       '--floating-window-chrome-background': FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
       '--floating-native-corner-radius': `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
-      '--focus-floating-setting-width': `${floatingDisplaySettings.width}px`,
-      '--focus-floating-setting-height': `${floatingDisplaySettings.height}px`,
+      '--focus-floating-setting-width': `${responsiveSettings.width}px`,
+      '--focus-floating-setting-height': `${responsiveSettings.height}px`,
       '--focus-floating-ring-size': `${responsiveMetrics.ringSize}px`,
       '--focus-floating-time-primary-size': `${responsiveMetrics.primaryFontSize}px`,
       '--focus-floating-time-secondary-size': `${responsiveMetrics.secondaryFontSize}px`,
@@ -486,21 +223,10 @@ const FocusFloatingWindowApp: React.FC = () => {
       '--focus-floating-target-height': `${responsiveMetrics.targetHeight}px`,
       '--focus-floating-target-size': `${responsiveMetrics.targetFontSize}px`,
       '--focus-floating-primary-max-width': `${responsiveMetrics.primaryMaxWidth}px`,
-      '--focus-floating-resize-cursor': visibleResizeEdge
-        ? RESIZE_CURSOR_BY_EDGE[visibleResizeEdge]
-        : undefined,
-      cursor: visibleResizeEdge
-        ? RESIZE_CURSOR_BY_EDGE[visibleResizeEdge]
-        : isDraggingWindow
-          ? 'grabbing'
-          : undefined,
     } as React.CSSProperties;
   }, [
-    activeResizeEdge,
-    floatingDisplaySettings.height,
-    floatingDisplaySettings.width,
-    hoverResizeEdge,
-    isDraggingWindow,
+    responsiveSettings.height,
+    responsiveSettings.width,
     responsiveMetrics.actionSize,
     responsiveMetrics.gap,
     responsiveMetrics.paddingBlock,
@@ -695,29 +421,9 @@ const FocusFloatingWindowApp: React.FC = () => {
       data-target-visible={showTargetName ? 'true' : 'false'}
       data-time-size={timeDisplay.timeSize}
       data-clock-mode={timeDisplay.clockMode}
-      data-dragging={isDraggingWindow ? 'true' : undefined}
-      data-resize-edge={activeResizeEdge ?? undefined}
-      data-hover-resize-edge={hoverResizeEdge ?? undefined}
       style={floatingWindowStyle}
       aria-label="专注悬浮窗"
-      onPointerDown={handleWindowMovePointerDown}
-      onPointerMove={handleWindowHoverPointerMove}
-      onPointerLeave={handleWindowHoverPointerLeave}
     >
-      <div className="focus-floating-window__resize-layer" aria-hidden="true">
-        {RESIZE_EDGES.map((edge) => (
-          <div
-            key={edge}
-            className={`focus-floating-window__resize-handle focus-floating-window__resize-handle--${edge}`}
-            data-edge={edge}
-            data-testid={`focus-floating-resize-${edge}`}
-            onPointerEnter={(event) => handleResizePointerHover(edge, event)}
-            onPointerMove={(event) => handleResizePointerHover(edge, event)}
-            onPointerDown={(event) => handleResizePointerDown(edge, event)}
-          />
-        ))}
-      </div>
-
       <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
       <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
 

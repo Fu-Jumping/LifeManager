@@ -27,6 +27,7 @@ export const FOCUS_FLOATING_WINDOW_DISPLAY_KEY = 'focusFloatingWindow.display';
 
 const FLOATING_WINDOW_MARGIN = 24;
 const PROGRAMMATIC_RESIZE_GUARD_MS = 800;
+const NATIVE_RESIZE_COMMIT_DELAY_MS = 180;
 
 interface Bounds {
   x: number;
@@ -283,6 +284,7 @@ export const createFocusFloatingWindowManager = ({
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
   let pendingProgrammaticResize: { bounds: Bounds; expiresAtMs: number } | null = null;
+  let nativeResizeCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let displaySettings = normalizeFocusFloatingDisplaySettings(
     store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
   );
@@ -535,6 +537,25 @@ export const createFocusFloatingWindowManager = ({
     persistDisplaySizeFromBounds(nextBounds);
   };
 
+  const clearNativeResizeCommitTimer = () => {
+    if (nativeResizeCommitTimer === null) return;
+    clearTimeout(nativeResizeCommitTimer);
+    nativeResizeCommitTimer = null;
+  };
+
+  const scheduleNativeResizeCommit = () => {
+    clearNativeResizeCommitTimer();
+    nativeResizeCommitTimer = setTimeout(() => {
+      nativeResizeCommitTimer = null;
+      persistResizedWindowState();
+    }, NATIVE_RESIZE_COMMIT_DELAY_MS);
+  };
+
+  const commitNativeResizeState = () => {
+    clearNativeResizeCommitTimer();
+    persistResizedWindowState();
+  };
+
   const applyBounds = (
     bounds: Bounds,
     options: { guardProgrammaticResize?: boolean } = { guardProgrammaticResize: true },
@@ -636,9 +657,10 @@ export const createFocusFloatingWindowManager = ({
     floatingWindow.setAlwaysOnTop(true, 'floating');
     floatingWindow.setSkipTaskbar?.(true);
     floatingWindow.on('moved', persistBounds);
-    floatingWindow.on('resize', persistResizedWindowState);
-    floatingWindow.on('resized', persistResizedWindowState);
+    floatingWindow.on('resize', scheduleNativeResizeCommit);
+    floatingWindow.on('resized', commitNativeResizeState);
     floatingWindow.on('closed', () => {
+      clearNativeResizeCommitTimer();
       floatingWindow = null;
       hiddenForMainFullscreen = false;
     });
@@ -815,6 +837,7 @@ export const createFocusFloatingWindowManager = ({
     isVisible,
     dispose: () => {
       hide();
+      clearNativeResizeCommitTimer();
       pendingProgrammaticResize = null;
       floatingWindow = null;
     },
