@@ -325,6 +325,52 @@ describe('focus floating window manager', () => {
     });
   });
 
+  it('reapplies saved display size after creating a window when the real content bounds drift larger', async () => {
+    storeGetMock.mockImplementation((key: string) => {
+      if (key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY) {
+        return { layoutPreset: 'bar', showTargetName: true, width: 220, height: 72 };
+      }
+      if (key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY) {
+        return { x: 1400, y: 760, width: 220, height: 72 };
+      }
+      return undefined;
+    });
+    loadWindowUrlMock.mockImplementationOnce(async (win) => {
+      const floating = win as unknown as BrowserWindowMock;
+      floating.bounds = { x: 1400, y: 760, width: 334, height: 113 };
+      floating.contentBounds = { x: 1400, y: 760, width: 333, height: 112 };
+    });
+    const manager = createManager();
+
+    await manager.show();
+
+    const win = browserWindowInstances[0]!;
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 220,
+      height: 72,
+    });
+    expect(win.setContentBounds).toHaveBeenCalledWith({
+      x: 1400,
+      y: 760,
+      width: 220,
+      height: 72,
+    });
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 1400,
+      y: 760,
+      width: 220,
+      height: 72,
+    });
+    expect(manager.getDebugSnapshot().contentBounds).toEqual({
+      x: 1400,
+      y: 760,
+      width: 220,
+      height: 72,
+    });
+  });
+
   it('resizes and reclamps an existing window when the layout preset changes', async () => {
     storeGetMock.mockImplementation((key: string) => (
       key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY

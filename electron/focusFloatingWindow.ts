@@ -534,7 +534,10 @@ export const createFocusFloatingWindowManager = ({
     persistDisplaySizeFromBounds(nextBounds);
   };
 
-  const applyBounds = (bounds: Bounds) => {
+  const applyBounds = (
+    bounds: Bounds,
+    options: { guardProgrammaticResize?: boolean } = { guardProgrammaticResize: true },
+  ) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return null;
 
     const size = clampSize(bounds.width, bounds.height);
@@ -550,7 +553,9 @@ export const createFocusFloatingWindowManager = ({
       size,
     );
 
-    armProgrammaticResizeGuard(nextBounds);
+    if (options.guardProgrammaticResize !== false) {
+      armProgrammaticResizeGuard(nextBounds);
+    }
     applyWindowBounds(nextBounds);
 
     store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, nextBounds);
@@ -638,17 +643,20 @@ export const createFocusFloatingWindowManager = ({
     });
 
     await loadWindowUrl(floatingWindow, { focusFloating: '1' });
+    applyWindowSizeAndBounds({ guardProgrammaticResize: false });
     return floatingWindow;
   };
 
-  const applyWindowSizeAndBounds = () => {
+  const applyWindowSizeAndBounds = (
+    options: { guardProgrammaticResize?: boolean } = { guardProgrammaticResize: true },
+  ) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const size = getCurrentSize();
     applyBounds({
       ...floatingWindow.getBounds(),
       width: size.width,
       height: size.height,
-    });
+    }, options);
   };
 
   const show = async () => {

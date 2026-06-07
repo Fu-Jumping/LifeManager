@@ -313,6 +313,14 @@
 - 关联模块：Electron packaging / release / FocusTimer / focus floating window / desktop shortcut
 
 - 日期：2026-06-07
+- 错误现象：悬浮窗本地显示设置已经保存为最小尺寸 `220x72`，但新打开悬浮窗时真实 `contentBounds` 和 renderer `innerWidth/innerHeight` 会漂到更大的约 `333x112`；再次通过设置接口写入同样的 `220x72` 后才恢复正确尺寸。
+- 错误方向：只验证“设置面板更新尺寸”或“边缘拖拽更新尺寸”两条运行中路径，没有验证 `BrowserWindow` 创建、加载 URL、显示前后的初始真实内容区是否仍等于 `focusFloatingWindow.display`；同时从开发终端启动打包版 Electron QA 时没有清理 `ELECTRON_RUN_AS_NODE`，可能导致调试脚本误判应用没有正常启动。
+- 正确做法：悬浮窗创建并 `loadWindowUrl(... focusFloating=1)` 完成后，必须再次按当前 `focusFloatingWindow.display.width/height` 对真实内容区执行一次尺寸校正，确保首次显示前 `displaySettings`、debug `contentBounds`、renderer `window.innerWidth/innerHeight` 和根节点 bounding box 一致。真实安装入口 QA 从开发终端启动打包版时，必须从子进程环境中移除 `ELECTRON_RUN_AS_NODE`，避免 Electron 被当成 Node 运行。
+- 触发条件：调整 `electron/focusFloatingWindow.ts` 的 `createWindow`、`show`、`loadWindowUrl`、程序化尺寸应用、debug snapshot、真实 QA 脚本或安装版启动验证时。
+- 防复犯检查项：Electron 测试必须覆盖“创建窗口后真实 content bounds 漂大时，会在首次显示前重新应用保存的 display size”；真实 QA 必须在打开悬浮窗后的初始探针就记录 `focusFloatingGetDisplaySettings()`、`focusFloatingGetDebugSnapshot().contentBounds`、renderer `window.innerWidth/window.innerHeight` 和 `.focus-floating-window` bounding box，不能只在调用 `focusFloatingUpdateDisplaySettings()` 后验证；启动打包版 QA 脚本时必须明确删除 `ELECTRON_RUN_AS_NODE`。
+- 关联模块：Electron packaging / FocusTimer / focus floating window / Playwright QA / desktop shortcut
+
+- 日期：2026-06-07
 - 错误现象：真实用户入口 QA 一度显示悬浮窗八个边缘 OS cursor 全是 `arrow`，但 `elementFromPoint()` 已命中 resize handle，Playwright 在 WebContents 内拖拽也能改变尺寸。
 - 错误方向：把 Electron/Chromium 返回的 `contentBounds`、`window.screenX`、`screenY` 逻辑坐标直接传给 Win32 `SetCursorPos`，没有考虑 Windows 高 DPI 下 Win32 鼠标坐标是物理像素；采样点实际落到了别的窗口，于是误判为悬浮窗边缘没有 resize 光标。
 - 正确做法：Windows OS cursor QA 必须先用 Win32 `GetWindowRect` 找到 LifeManager 悬浮窗真实物理窗口矩形，或做等价 DPI 换算，并用 `WindowFromPoint` 记录命中的 HWND/PID/title，确认采样点确实在悬浮窗上。Electron `contentBounds`、renderer `innerWidth/innerHeight` 仍用于验证内容区尺寸一致性，不能直接作为 Win32 `SetCursorPos` 的坐标来源。高 DPI / 圆角无边框窗口下可能存在单个物理像素点返回 `arrow` 或贴边按钮 `hand` 的噪声，自动化应采样边缘带并结合实际拖拽结果判断，不用单点异常直接否定生产逻辑。
