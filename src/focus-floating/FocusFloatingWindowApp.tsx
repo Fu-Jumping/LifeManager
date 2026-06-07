@@ -29,10 +29,10 @@ const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 const RESIZE_EDGES: FocusFloatingResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-const RESIZE_EDGE_HIT_SIZE = 28;
-const RESIZE_CORNER_INLINE_HIT_SIZE = 42;
-const RESIZE_CORNER_BLOCK_MAX_HIT_SIZE = 42;
-const RESIZE_CORNER_BLOCK_HEIGHT_RATIO = 0.4;
+const RESIZE_EDGE_HIT_SIZE = 36;
+const RESIZE_CORNER_INLINE_HIT_SIZE = 56;
+const RESIZE_CORNER_BLOCK_MAX_HIT_SIZE = 56;
+const RESIZE_CORNER_BLOCK_HEIGHT_RATIO = 0.48;
 const RESIZE_CURSOR_BY_EDGE: Record<FocusFloatingResizeEdge, string> = {
   n: 'ns-resize',
   s: 'ns-resize',

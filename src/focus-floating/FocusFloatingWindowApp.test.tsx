@@ -1178,7 +1178,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(target.style.getPropertyValue('--focus-floating-target-width')).toBe('96px');
   });
 
-  it('uses rounded native-resizable chrome with renderer resize fallback and no hard white border', async () => {
+  it('uses native rounded chrome as the only outer corner mask with a visible resize fallback belt', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const focusFloatingWindowCss = readFileSync(
@@ -1186,7 +1186,8 @@ describe('FocusFloatingWindowApp', () => {
       'utf8',
     ) as string;
 
-    expect(focusFloatingWindowCss).toContain('border-radius: 10px');
+    expect(focusFloatingWindowCss).toContain('--floating-native-corner-radius: 0px');
+    expect(focusFloatingWindowCss).not.toContain('border-radius: 10px');
     expect(focusFloatingWindowCss).toContain('html.focus-floating-window-html');
     expect(focusFloatingWindowCss).toContain('background: transparent !important');
     expect(focusFloatingWindowCss).toContain('width: 100vw;');
@@ -1215,11 +1216,17 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-layer\s*\{[^}]*pointer-events:\s*none;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*pointer-events:\s*auto;/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*touch-action:\s*none;/s);
-    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.02\);/s);
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*transparent;/s);
     expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__resize-handle\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.00[0-9]\);/s);
-    expect(focusFloatingWindowCss).toContain('--floating-resize-edge-size: 28px');
-    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-inline-size: 42px');
-    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-block-size: min(42px, 40vh)');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\s*\{[^}]*box-shadow:\s*none;/s);
+    expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window\s*\{[^}]*inset\s+0\s+0\s+0\s+1px/s);
+    expect(focusFloatingWindowCss).toContain('--floating-resize-edge-size: 36px');
+    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-inline-size: 56px');
+    expect(focusFloatingWindowCss).toContain('--floating-resize-corner-block-size: min(56px, 48vh)');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle::after');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle:hover::after');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window[data-resize-edge] .focus-floating-window__resize-handle::after');
+    expect(focusFloatingWindowCss).toContain('.focus-floating-window[data-hover-resize-edge] .focus-floating-window__resize-handle::after');
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--n,\s*\n\.focus-floating-window__resize-handle--s\s*\{[^}]*height:\s*var\(--floating-resize-edge-size\);/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*width:\s*var\(--floating-resize-edge-size\);/s);
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__resize-handle--e,\s*\n\.focus-floating-window__resize-handle--w\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/s);
@@ -1240,7 +1247,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(rootWindowRule?.groups?.body).toContain('-webkit-app-region: no-drag');
     expect(rootWindowRule?.groups?.body).not.toContain('-webkit-app-region: drag');
     expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window__close\s*\{[^}]*z-index:\s*9;/s);
-    expect(focusFloatingWindowCss).not.toContain('border-radius: 0');
+    expect(focusFloatingWindowCss).toContain('border-radius: var(--floating-native-corner-radius)');
     expect(focusFloatingWindowCss).not.toContain('border: 1px solid rgba(230, 255, 238, 0.76)');
     expect(focusFloatingWindowCss).not.toContain('width: var(--floating-width)');
     expect(focusFloatingWindowCss).not.toContain('height: var(--floating-height)');

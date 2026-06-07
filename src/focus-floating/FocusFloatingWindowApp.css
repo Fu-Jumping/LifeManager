@@ -1,12 +1,14 @@
 html.focus-floating-window-html,
 html.focus-floating-window-html body,
 .focus-floating-window-body {
+  --floating-native-corner-radius: 0px;
+
   width: 100vw;
   height: 100vh;
   margin: 0;
   padding: 0;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--floating-native-corner-radius);
   background: transparent !important;
 }
 
@@ -14,11 +16,12 @@ html.focus-floating-window-html body,
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--floating-native-corner-radius);
   background: transparent !important;
 }
 
 .focus-floating-window {
+  --floating-native-corner-radius: 0px;
   --floating-ring-size: var(--focus-floating-ring-size, 76px);
   --floating-action-size: var(--focus-floating-action-size, 28px);
   --floating-gap: var(--focus-floating-gap, 8px);
@@ -26,9 +29,9 @@ html.focus-floating-window-html body,
   --floating-padding-block: var(--focus-floating-padding-block, 10px);
   --floating-target-height: var(--focus-floating-target-height, 22px);
   --floating-target-size: var(--focus-floating-target-size, 13px);
-  --floating-resize-edge-size: 28px;
-  --floating-resize-corner-inline-size: 42px;
-  --floating-resize-corner-block-size: min(42px, 40vh);
+  --floating-resize-edge-size: 36px;
+  --floating-resize-corner-inline-size: 56px;
+  --floating-resize-corner-block-size: min(56px, 48vh);
 
   position: relative;
   box-sizing: border-box;
@@ -42,15 +45,11 @@ html.focus-floating-window-html body,
   gap: var(--floating-gap);
   padding: var(--floating-padding-block) var(--floating-padding-inline);
   color: #fff;
-  border-radius: 10px;
+  border-radius: var(--floating-native-corner-radius);
   background:
     radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 31%),
     linear-gradient(138deg, rgba(181, 231, 195, 0.88), rgba(107, 176, 132, 0.72) 54%, rgba(71, 133, 100, 0.76));
-  box-shadow:
-    0 14px 32px rgba(28, 69, 48, 0.28),
-    inset 0 0 0 1px rgba(235, 255, 241, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.48),
-    inset 0 -1px 0 rgba(31, 95, 65, 0.14);
+  box-shadow: none;
   cursor: grab;
   -webkit-app-region: no-drag;
   user-select: none;
@@ -77,9 +76,23 @@ html.focus-floating-window-html body,
   position: absolute;
   pointer-events: auto;
   touch-action: none;
-  background: rgba(255, 255, 255, 0.02);
+  background: transparent;
   -webkit-app-region: no-drag;
   outline: 1px solid transparent;
+}
+
+.focus-floating-window__resize-handle::after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  background: rgba(255, 255, 255, 0.28);
+  transition: opacity 120ms ease;
+}
+
+.focus-floating-window__resize-handle:hover::after,
+.focus-floating-window[data-resize-edge] .focus-floating-window__resize-handle::after,
+.focus-floating-window[data-hover-resize-edge] .focus-floating-window__resize-handle::after {
+  opacity: 1;
 }
 
 .focus-floating-window__resize-handle--n,
@@ -94,8 +107,23 @@ html.focus-floating-window-html body,
   top: 0;
 }
 
+.focus-floating-window__resize-handle--n::after,
+.focus-floating-window__resize-handle--s::after {
+  left: 12px;
+  right: 12px;
+  height: 2px;
+}
+
+.focus-floating-window__resize-handle--n::after {
+  top: 5px;
+}
+
 .focus-floating-window__resize-handle--s {
   bottom: 0;
+}
+
+.focus-floating-window__resize-handle--s::after {
+  bottom: 5px;
 }
 
 .focus-floating-window__resize-handle--e,
@@ -110,8 +138,23 @@ html.focus-floating-window-html body,
   right: 0;
 }
 
+.focus-floating-window__resize-handle--e::after,
+.focus-floating-window__resize-handle--w::after {
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+}
+
+.focus-floating-window__resize-handle--e::after {
+  right: 5px;
+}
+
 .focus-floating-window__resize-handle--w {
   left: 0;
+}
+
+.focus-floating-window__resize-handle--w::after {
+  left: 5px;
 }
 
 .focus-floating-window__resize-handle--ne,
@@ -144,6 +187,44 @@ html.focus-floating-window-html body,
   right: 0;
   bottom: 0;
   cursor: nwse-resize;
+}
+
+.focus-floating-window__resize-handle--ne::after,
+.focus-floating-window__resize-handle--nw::after,
+.focus-floating-window__resize-handle--se::after,
+.focus-floating-window__resize-handle--sw::after {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  background: transparent;
+}
+
+.focus-floating-window__resize-handle--ne::after {
+  top: 6px;
+  right: 6px;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.focus-floating-window__resize-handle--nw::after {
+  top: 6px;
+  left: 6px;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.focus-floating-window__resize-handle--se::after {
+  right: 6px;
+  bottom: 6px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.focus-floating-window__resize-handle--sw::after {
+  bottom: 6px;
+  left: 6px;
+  border-top: 0;
+  border-right: 0;
 }
 
 .focus-floating-window[data-resize-edge="n"],
@@ -483,18 +564,10 @@ html.focus-floating-window-html body,
 @keyframes focusFloatingBreathe {
   0%,
   100% {
-    box-shadow:
-      0 14px 32px rgba(28, 69, 48, 0.28),
-      inset 0 0 0 1px rgba(235, 255, 241, 0.24),
-      inset 0 1px 0 rgba(255, 255, 255, 0.48),
-      inset 0 -1px 0 rgba(31, 95, 65, 0.14);
+    filter: brightness(1) saturate(1);
   }
   50% {
-    box-shadow:
-      0 16px 36px rgba(28, 91, 55, 0.36),
-      inset 0 0 0 1px rgba(245, 255, 247, 0.24),
-      inset 0 1px 0 rgba(255, 255, 255, 0.56),
-      inset 0 -1px 0 rgba(31, 95, 65, 0.1);
+    filter: brightness(1.04) saturate(1.06);
   }
 }
 

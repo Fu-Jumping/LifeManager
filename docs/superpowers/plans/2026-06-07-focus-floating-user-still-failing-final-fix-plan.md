@@ -23,6 +23,7 @@
 
 - 修复显示设置面板宽高缩小后真实窗口不缩小。
 - 修复悬浮窗边缘和四角 resize 光标、拖拽 resize 行为。
+- 修复内容层自绘圆角与 Windows 真实窗口外层圆角不一致的问题：真实窗口外层作为唯一圆角裁切来源，renderer 内容层填满窗口，不再叠加第二套不一致圆角；同时避免 `thickFrame:true` 暴露非客户区背景造成外层圆角和内容边界分离。
 - 修复尺寸变化后响应式布局不明显、按钮可能裁切、时间文字可能裁切。
 - 更新 FocusTimer 相关防复犯文档和测试说明。
 - 打包后同步到真实安装目录并用安装入口验证。
@@ -37,7 +38,7 @@
 ## Files And Responsibilities
 
 - `electron/focusFloatingWindow.ts`
-  - 负责 `BrowserWindow` resize 参数、min/max、bounds 应用、resize 事件持久化、debug snapshot。
+  - 负责 `BrowserWindow` resize 参数、min/max、bounds 应用、resize 事件持久化、debug snapshot；窗口外轮廓使用 Windows 原生圆角裁切，但不启用会露出非客户区边框的 `thickFrame:true`。
 - `electron/main.ts`
   - 负责 `focus-floating:resize-by-delta`、`focus-floating:update-display-settings` 等 IPC 绑定。
 - `electron/preload.ts`
@@ -49,7 +50,7 @@
 - `src/focus-floating/FocusFloatingWindowApp.tsx`
   - 负责悬浮窗 renderer 热区、鼠标光标、拖动/缩放 delta 上报、响应式 metrics 消费。
 - `src/focus-floating/FocusFloatingWindowApp.css`
-  - 负责热区可命中层、bar/standard/stack 布局、按钮位置、文字不裁切、无白底和圆角。
+  - 负责热区可命中层、bar/standard/stack 布局、按钮位置、文字不裁切、无白底；内容层不得自绘与系统外层冲突的第二套圆角。
 - `src/focus-floating/focusFloatingDisplaySettings.ts`
   - 负责宽高归一化、layout metrics、时间字号安全上限。
 - `electron/focusFloatingWindow.test.ts`
@@ -325,7 +326,10 @@ In `FocusFloatingWindowApp.css`:
 - side handles span full height or full width;
 - corner handles sit above side handles;
 - cursor styles are declared on handles and on root hover/active states;
-- hot zones must not introduce visible white background or destroy rounded corners.
+- hot zones must not introduce visible white background;
+- renderer `html/body/#root/main` fill the complete content rect and do not paint a second rounded mask that differs from the native Windows outer corner;
+- native `BrowserWindow` rounded corners remain enabled and become the only visible outer-corner clipping source;
+- `BrowserWindow` must not use `thickFrame:true` unless real-window QA proves the non-client border is visually indistinguishable from the renderer content.
 
 - [ ] **Step 2: Make root-edge fallback reliable**
 
@@ -553,4 +557,5 @@ fix: 修复专注悬浮窗真实缩放失败
 - [ ] 定向测试、lint、test、build 通过。
 - [ ] 最新 build 已同步到 `G:\software\LifeManager`，并完成 app.asar 哈希比对。
 - [ ] 真实安装入口 QA 通过。
+- [ ] 内容绘制圆角与真实窗口外层圆角不再错位：renderer 内容填满窗口，圆角只由原生窗口外层裁切。
 - [ ] 最后一次验证命令是 `npm run dev`。
