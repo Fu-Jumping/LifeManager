@@ -27,13 +27,13 @@ html.focus-floating-window-html body,
 body.focus-floating-window-body,
 body.focus-floating-window-body #root {
   --floating-window-chrome-background: #6BAB84;
-  --floating-native-corner-radius: 0px;
+  --floating-native-corner-radius: 8px;
 
   width: 100vw;
   height: 100vh;
   margin: 0;
   overflow: hidden;
-  border-radius: var(--floating-native-corner-radius, 0px);
+  border-radius: var(--floating-native-corner-radius, 8px);
   background: var(--floating-window-chrome-background, #6BAB84) !important;
 }
 

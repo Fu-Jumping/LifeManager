@@ -282,10 +282,10 @@
 
 - 日期：2026-06-07
 - 错误现象：用户指出专注悬浮窗 renderer 绘制出的圆角，和真实 Windows 悬浮窗口最外层圆角数值不一致；即使外层窗口已有圆角，内容层仍像在窗口内部叠了一套不同半径的卡片边界。
-- 错误方向：把“给 renderer 根卡片加 `border-radius`、box-shadow 或常驻 inset 描边”当成圆角修复；这会让系统窗口圆角和内容卡片圆角同时存在，并在缩放或透明/非透明背景下暴露错位边缘。
-- 正确做法：专注悬浮窗外轮廓以 Electron/Windows 原生窗口为准。若产品合同要求真实窗口边缘可缩放，`BrowserWindow` 必须保持 `roundedCorners:true`、`thickFrame:true`；renderer 的 `html / body / #root / main` 必须填满真实 content rect，使用 `--floating-window-chrome-background` 的非白色底色防白边，并保持 `--floating-native-corner-radius: 0px`，不得再自绘不同半径的第二套外框、贴边白底、常驻 resize 热区底色或 `inset 0 0 0 1px` 描边；resize 可发现性可以通过原生边缘 cursor 和 hover/drag 状态提示呈现，静止状态不画贴边外框。
+- 错误方向：把 renderer 根链路圆角清零，或给 renderer 根卡片随手加另一套 `border-radius`、box-shadow、常驻 inset 描边当成圆角修复；这都会让系统窗口圆角和内容绘制圆角使用不同半径，并在缩放或透明/非透明背景下暴露错位边缘。
+- 正确做法：专注悬浮窗外轮廓以 Electron/Windows 原生窗口为准。若产品合同要求真实窗口边缘可缩放，`BrowserWindow` 必须保持 `roundedCorners:true`、`thickFrame:true`；renderer 的 `html / body / #root / main` 必须填满真实 content rect，使用 `--floating-window-chrome-background` 的非白色底色防白边，并通过共享 `FOCUS_FLOATING_WINDOW_CORNER_RADIUS` 统一窗口 chrome 半径，当前 `--floating-native-corner-radius` 和 CSS fallback 均为 `8px`。不得自绘不同半径的第二套外框、贴边白底、常驻 resize 热区底色或 `inset 0 0 0 1px` 描边；resize 可发现性可以通过原生边缘 cursor 和 hover/drag 状态提示呈现，静止状态不画贴边外框。
 - 触发条件：调整专注悬浮窗圆角、背景、根节点 box-shadow、resize 热区可见性、窗口透明/非透明参数、Windows 11 外壳观感或 hover 缩放提示时。
-- 防复犯检查项：测试必须断言悬浮窗 renderer 包含 `--floating-native-corner-radius: 0px` 和 `--floating-window-chrome-background`，且不包含固定 `border-radius: 8px / 10px` 这类第二套外层圆角；根节点 `box-shadow` 不得包含贴边 `inset 0 0 0 1px` 外框，`BrowserWindow` 必须使用 `thickFrame:true` 以支持 Windows 真实边缘 resize，resize handle 静止背景为透明但 hover/drag 有可见提示；真实 QA 必须同时看外层窗口圆角、内容背景是否填满、是否存在白边/内层错位圆角、Windows 物理边缘和四角 resize cursor 是否可用。
+- 防复犯检查项：测试必须断言悬浮窗 renderer 包含 `--floating-native-corner-radius: 8px`、共享 `FOCUS_FLOATING_WINDOW_CORNER_RADIUS` 和 `--floating-window-chrome-background`，且不包含 `0px / 10px` 这类与当前 chrome 半径不一致的第二套外层圆角；根节点 `box-shadow` 不得包含贴边 `inset 0 0 0 1px` 外框，`BrowserWindow` 必须使用 `thickFrame:true` 以支持 Windows 真实边缘 resize，resize handle 静止背景为透明但 hover/drag 有可见提示；真实 QA 必须同时看外层窗口圆角、内容背景是否填满、是否存在白边/内层错位圆角、Windows 物理边缘和四角 resize cursor 是否可用。
 - 关联模块：FocusTimer / FocusFloatingWindowApp / FocusFloatingWindowApp.css / electron focusFloatingWindow / Windows shell
 
 - 日期：2026-06-06
