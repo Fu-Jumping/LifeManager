@@ -259,11 +259,12 @@ const useFocusFloatingWindowChrome = () => {
           clearActiveChrome();
         }
         const root = document.querySelector<HTMLElement>('.focus-floating-window');
-        if (!root || blocksResizeHoverTarget(event.target)) {
+        if (!root) {
           setHoverResizeEdge(null);
           return;
         }
-        setHoverResizeEdge(getResizeEdgeFromPoint(root, event.clientX, event.clientY));
+        const edge = getResizeEdgeFromPoint(root, event.clientX, event.clientY);
+        setHoverResizeEdge(edge ?? null);
         return;
       }
 
@@ -390,16 +391,17 @@ const useFocusFloatingWindowChrome = () => {
       return;
     }
 
-    if (blocksResizeHoverTarget(event.target)) {
+    const edge = getResizeEdgeFromPoint(
+      event.currentTarget,
+      event.clientX,
+      event.clientY,
+    );
+    if (!edge && blocksResizeHoverTarget(event.target)) {
       setHoverResizeEdge(null);
       return;
     }
 
-    setHoverResizeEdge(getResizeEdgeFromPoint(
-      event.currentTarget,
-      event.clientX,
-      event.clientY,
-    ));
+    setHoverResizeEdge(edge);
   }, []);
 
   const handleWindowHoverPointerLeave = React.useCallback(() => {
@@ -478,6 +480,9 @@ const FocusFloatingWindowApp: React.FC = () => {
       '--focus-floating-target-height': `${responsiveMetrics.targetHeight}px`,
       '--focus-floating-target-size': `${responsiveMetrics.targetFontSize}px`,
       '--focus-floating-primary-max-width': `${responsiveMetrics.primaryMaxWidth}px`,
+      '--focus-floating-resize-cursor': visibleResizeEdge
+        ? RESIZE_CURSOR_BY_EDGE[visibleResizeEdge]
+        : undefined,
       cursor: visibleResizeEdge
         ? RESIZE_CURSOR_BY_EDGE[visibleResizeEdge]
         : isDraggingWindow

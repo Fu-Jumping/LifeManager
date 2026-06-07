@@ -812,6 +812,54 @@ describe('FocusFloatingWindowApp', () => {
     expect(document.body.style.cursor).toBe('nwse-resize');
   });
 
+  it('keeps resize hover when an edge-aligned control is the pointer target', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '按钮边缘缩放测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '04:20',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+    await flushEffects();
+
+    const root = screen.getByTestId('focus-floating-window');
+    Object.defineProperty(root, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 260,
+        bottom: 128,
+        width: 260,
+        height: 128,
+        toJSON: () => ({}),
+      }),
+    });
+
+    const revealButton = screen.getByTitle('返回专注时钟');
+
+    await act(async () => {
+      fireEvent.pointerMove(revealButton, {
+        buttons: 0,
+        clientX: 258,
+        clientY: 64,
+        screenX: 640,
+        screenY: 480,
+        pointerId: 17,
+      });
+      await Promise.resolve();
+    });
+
+    expect(root).toHaveAttribute('data-hover-resize-edge', 'e');
+    expect(root.style.getPropertyValue('--focus-floating-resize-cursor')).toBe('ew-resize');
+    expect(document.documentElement.style.cursor).toBe('ew-resize');
+    expect(document.body.style.cursor).toBe('ew-resize');
+  });
+
   it('detects resize hover from window-level pointer movement when the event does not bubble through React root', async () => {
     mountFloatingApp(createFocusSessionSnapshot({
       status: 'running',
@@ -1159,6 +1207,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('.focus-floating-window__resize-handle');
     expect(focusFloatingWindowCss).toContain('data-resize-edge');
     expect(focusFloatingWindowCss).toContain('data-hover-resize-edge');
+    expect(focusFloatingWindowCss).toContain('--focus-floating-resize-cursor');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="n"]');
     expect(focusFloatingWindowCss).toContain('[data-resize-edge="se"]');
     expect(focusFloatingWindowCss).toContain('[data-hover-resize-edge="n"]');
@@ -1185,6 +1234,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).toContain('cursor: nesw-resize');
     expect(focusFloatingWindowCss).toContain('cursor: grab');
     expect(focusFloatingWindowCss).toContain('cursor: grabbing');
+    expect(focusFloatingWindowCss).toMatch(/\.focus-floating-window\[data-resize-edge\]\s+\.focus-floating-window__icon-button,\s*\n\.focus-floating-window\[data-hover-resize-edge\]\s+\.focus-floating-window__icon-button\s*\{[^}]*cursor:\s*var\(--focus-floating-resize-cursor\);/s);
     expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window\[data-resize-edge\]\s*\{\s*cursor:\s*default;/);
     const rootWindowRule = focusFloatingWindowCss.match(/\.focus-floating-window\s*\{(?<body>[\s\S]*?)\n\}/);
     expect(rootWindowRule?.groups?.body).toContain('-webkit-app-region: no-drag');
