@@ -26,11 +26,15 @@ html.focus-floating-window-html,
 html.focus-floating-window-html body,
 body.focus-floating-window-body,
 body.focus-floating-window-body #root {
+  --floating-window-chrome-background: #6BAB84;
+  --floating-native-corner-radius: 0px;
+
   width: 100vw;
   height: 100vh;
   margin: 0;
   overflow: hidden;
-  background: transparent !important;
+  border-radius: var(--floating-native-corner-radius, 0px);
+  background: var(--floating-window-chrome-background, #6BAB84) !important;
 }
 
 :root {

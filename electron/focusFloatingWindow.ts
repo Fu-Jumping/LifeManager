@@ -17,6 +17,7 @@ import {
   mergeFocusFloatingDisplaySettings,
   normalizeFocusFloatingDisplaySettings,
 } from '../src/focus-floating/focusFloatingDisplaySettings';
+import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
 
 const STANDARD_FLOATING_SIZE = getFocusFloatingLayoutSize('standard');
 export const FOCUS_FLOATING_WINDOW_WIDTH = STANDARD_FLOATING_SIZE.width;
@@ -610,10 +611,10 @@ export const createFocusFloatingWindowManager = ({
       useContentSize: true,
       frame: false,
       transparent: false,
-      backgroundColor: '#6BAB84',
+      backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
       resizable: true,
       roundedCorners: true,
-      thickFrame: false,
+      thickFrame: true,
       maximizable: false,
       minimizable: false,
       fullscreenable: false,

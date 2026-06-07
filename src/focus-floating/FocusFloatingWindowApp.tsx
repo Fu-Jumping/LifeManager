@@ -11,6 +11,10 @@ import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
+import {
+  FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+  FOCUS_FLOATING_WINDOW_CORNER_RADIUS,
+} from './focusFloatingWindowChrome';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import type {
@@ -467,6 +471,8 @@ const FocusFloatingWindowApp: React.FC = () => {
     const visibleResizeEdge = activeResizeEdge ?? hoverResizeEdge;
 
     return {
+      '--floating-window-chrome-background': FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+      '--floating-native-corner-radius': `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
       '--focus-floating-setting-width': `${floatingDisplaySettings.width}px`,
       '--focus-floating-setting-height': `${floatingDisplaySettings.height}px`,
       '--focus-floating-ring-size': `${responsiveMetrics.ringSize}px`,
@@ -515,16 +521,64 @@ const FocusFloatingWindowApp: React.FC = () => {
   React.useEffect(() => {
     const hadHtmlClass = document.documentElement.classList.contains('focus-floating-window-html');
     const hadBodyClass = document.body.classList.contains('focus-floating-window-body');
+    const htmlElement = document.documentElement;
+    const bodyElement = document.body;
+    const previousHtmlChromeBackground =
+      htmlElement.style.getPropertyValue('--floating-window-chrome-background');
+    const previousBodyChromeBackground =
+      bodyElement.style.getPropertyValue('--floating-window-chrome-background');
+    const previousHtmlCornerRadius =
+      htmlElement.style.getPropertyValue('--floating-native-corner-radius');
+    const previousBodyCornerRadius =
+      bodyElement.style.getPropertyValue('--floating-native-corner-radius');
 
-    document.documentElement.classList.add('focus-floating-window-html');
-    document.body.classList.add('focus-floating-window-body');
+    htmlElement.classList.add('focus-floating-window-html');
+    bodyElement.classList.add('focus-floating-window-body');
+    htmlElement.style.setProperty(
+      '--floating-window-chrome-background',
+      FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+    );
+    bodyElement.style.setProperty(
+      '--floating-window-chrome-background',
+      FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+    );
+    htmlElement.style.setProperty(
+      '--floating-native-corner-radius',
+      `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
+    );
+    bodyElement.style.setProperty(
+      '--floating-native-corner-radius',
+      `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
+    );
+
+    const restoreProperty = (element: HTMLElement, propertyName: string, value: string) => {
+      if (value) {
+        element.style.setProperty(propertyName, value);
+        return;
+      }
+
+      element.style.removeProperty(propertyName);
+    };
+
     return () => {
       if (!hadHtmlClass) {
-        document.documentElement.classList.remove('focus-floating-window-html');
+        htmlElement.classList.remove('focus-floating-window-html');
       }
       if (!hadBodyClass) {
-        document.body.classList.remove('focus-floating-window-body');
+        bodyElement.classList.remove('focus-floating-window-body');
       }
+      restoreProperty(
+        htmlElement,
+        '--floating-window-chrome-background',
+        previousHtmlChromeBackground,
+      );
+      restoreProperty(
+        bodyElement,
+        '--floating-window-chrome-background',
+        previousBodyChromeBackground,
+      );
+      restoreProperty(htmlElement, '--floating-native-corner-radius', previousHtmlCornerRadius);
+      restoreProperty(bodyElement, '--floating-native-corner-radius', previousBodyCornerRadius);
     };
   }, []);
 

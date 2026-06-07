@@ -7,6 +7,7 @@ import {
   FOCUS_FLOATING_WINDOW_HEIGHT,
   FOCUS_FLOATING_WINDOW_WIDTH,
 } from './focusFloatingWindow';
+import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
 
 type Bounds = { x: number; y: number; width: number; height: number };
 
@@ -120,7 +121,7 @@ describe('focus floating window manager', () => {
     screenMock.getPrimaryDisplay.mockClear();
   });
 
-  it('creates a rounded frameless always-on-top tool window without a visible thick-frame border', async () => {
+  it('creates a rounded frameless always-on-top tool window with native Windows edge resize enabled', async () => {
     const manager = createManager();
 
     await manager.show();
@@ -136,10 +137,10 @@ describe('focus floating window manager', () => {
       useContentSize: true,
       frame: false,
       transparent: false,
-      backgroundColor: '#6BAB84',
+      backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
       resizable: true,
       roundedCorners: true,
-      thickFrame: false,
+      thickFrame: true,
       skipTaskbar: true,
       show: false,
     }));

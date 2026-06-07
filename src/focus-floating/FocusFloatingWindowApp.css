@@ -1,6 +1,7 @@
 html.focus-floating-window-html,
 html.focus-floating-window-html body,
 .focus-floating-window-body {
+  --floating-window-chrome-background: #6BAB84;
   --floating-native-corner-radius: 0px;
 
   width: 100vw;
@@ -9,7 +10,7 @@ html.focus-floating-window-html body,
   padding: 0;
   overflow: hidden;
   border-radius: var(--floating-native-corner-radius);
-  background: transparent !important;
+  background: var(--floating-window-chrome-background) !important;
 }
 
 .focus-floating-window-body #root {
@@ -17,10 +18,11 @@ html.focus-floating-window-html body,
   height: 100vh;
   overflow: hidden;
   border-radius: var(--floating-native-corner-radius);
-  background: transparent !important;
+  background: var(--floating-window-chrome-background) !important;
 }
 
 .focus-floating-window {
+  --floating-window-chrome-background: #6BAB84;
   --floating-native-corner-radius: 0px;
   --floating-ring-size: var(--focus-floating-ring-size, 76px);
   --floating-action-size: var(--focus-floating-action-size, 28px);
