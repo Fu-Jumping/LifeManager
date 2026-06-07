@@ -195,4 +195,49 @@ describe('FocusTimerDisplayPanel', () => {
     expect(props.onFloatingWidthChange).toHaveBeenCalledWith(220);
     expect(props.onFloatingHeightChange).toHaveBeenCalledWith(72);
   });
+
+  it('snaps near-minimum slider releases to the exact minimum size', async () => {
+    const props = {
+      ...defaultProps,
+      onFloatingWidthChange: vi.fn(),
+      onFloatingHeightChange: vi.fn(),
+    };
+    const { default: FocusTimerDisplayPanel } = await import('./FocusTimerDisplayPanel');
+
+    render(<FocusTimerDisplayPanel {...props} />);
+
+    const [widthSlider, heightSlider] = screen.getAllByLabelText('mock-slider');
+    const [widthCommit, heightCommit] = screen.getAllByLabelText('mock-slider-commit');
+
+    await act(async () => {
+      fireEvent.change(widthSlider, { target: { value: '230' } });
+      fireEvent.click(widthCommit);
+      fireEvent.change(heightSlider, { target: { value: '76' } });
+      fireEvent.click(heightCommit);
+      await Promise.resolve();
+    });
+
+    expect(props.onFloatingWidthChange).toHaveBeenCalledWith(220);
+    expect(props.onFloatingHeightChange).toHaveBeenCalledWith(72);
+  });
+
+  it('keeps precise intermediate values when they are entered through the number inputs', async () => {
+    const props = {
+      ...defaultProps,
+      onFloatingWidthChange: vi.fn(),
+      onFloatingHeightChange: vi.fn(),
+    };
+    const { default: FocusTimerDisplayPanel } = await import('./FocusTimerDisplayPanel');
+
+    render(<FocusTimerDisplayPanel {...props} />);
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('悬浮窗宽度'), { target: { value: '230' } });
+      fireEvent.change(screen.getByLabelText('悬浮窗高度'), { target: { value: '76' } });
+      await Promise.resolve();
+    });
+
+    expect(props.onFloatingWidthChange).toHaveBeenCalledWith(230);
+    expect(props.onFloatingHeightChange).toHaveBeenCalledWith(76);
+  });
 });

@@ -331,9 +331,9 @@
 - 日期：2026-06-07
 - 错误现象：专注悬浮窗显示设置里的宽高 Slider 在真实交互中拖到更小值后，松手、失焦或键盘结束路径没有稳定提交最终 draft，表现为设置面板数值看似变化但窗口不缩小或随后回弹。
 - 错误方向：只依赖 AntD `Slider.onChangeComplete` 作为唯一提交时机，且测试只覆盖理想提交路径，遗漏 `onAfterChange` 兼容事件以及 `pointerup / blur / keyup` 这类真实结束交互；同时如果拖动中高频提交 IPC，仍可能把用户反向拖动的小值覆盖掉。
-- 正确做法：`FocusTimerDisplayPanel` 的宽高控件必须使用本地 draft 受控值，拖动中只更新 draft，不高频 IPC；最终提交必须覆盖 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur` 和 `keyup`，并通过 committed ref 避免重复提交同一值。提交后仍由 `useFocusFloatingDisplaySettings` 的序号 / stale guard 保证只接受最新 IPC 返回。
+- 正确做法：`FocusTimerDisplayPanel` 的宽高控件必须使用本地 draft 受控值，拖动中只更新 draft，不高频 IPC；最终提交必须覆盖 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur` 和 `keyup`，并通过 committed ref 避免重复提交同一值。Slider 是粗调控件，释放在最小/最大端点一档内时应吸附到精确最小/最大值，避免真实轨道拖动停在 `230x76` 这类“近端点但不到端点”的尺寸；InputNumber 是精确输入入口，必须继续保留合法中间值。提交后仍由 `useFocusFloatingDisplaySettings` 的序号 / stale guard 保证只接受最新 IPC 返回。
 - 触发条件：修改悬浮窗宽高 Slider/InputNumber、AntD Slider mock、显示设置面板 Popover 交互、悬浮窗本地设置 hook 或 IPC 回流逻辑时。
-- 防复犯检查项：`FocusTimerDisplayPanel.test.tsx` 必须覆盖从大值拖回小值后通过 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur`、`keyup` 提交；测试还要确认拖动中不调用最终提交，避免中间值高频 IPC 覆盖用户反向拖动。
+- 防复犯检查项：`FocusTimerDisplayPanel.test.tsx` 必须覆盖从大值拖回小值后通过 `onChangeComplete`、`onAfterChange`、`pointerup`、`blur`、`keyup` 提交；测试还要确认拖动中不调用最终提交，避免中间值高频 IPC 覆盖用户反向拖动；必须单独覆盖 Slider 近最小/最大端点吸附到精确边界，同时覆盖 InputNumber 输入同样合法中间值不会被吸附。
 - 关联模块：FocusTimer / FocusTimerDisplayPanel / useFocusFloatingDisplaySettings / AntD Slider / focus floating window
 
 - 日期：2026-05

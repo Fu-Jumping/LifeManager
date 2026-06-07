@@ -51,6 +51,16 @@ const SizeControl: React.FC<SizeControlProps> = ({
     const clamped = Math.max(min, Math.min(nextValue, max));
     return Math.round((clamped - min) / step) * step + min;
   }, [max, min, step]);
+  const normalizeSliderReleaseValue = React.useCallback((nextValue: number) => {
+    const normalizedValue = normalizeSizeValue(nextValue);
+    if (normalizedValue <= min + step) {
+      return min;
+    }
+    if (normalizedValue >= max - step) {
+      return max;
+    }
+    return normalizedValue;
+  }, [max, min, normalizeSizeValue, step]);
   const [draftValue, setDraftValue] = React.useState(() => normalizeSizeValue(value));
   const [isSliding, setIsSliding] = React.useState(false);
   const draftValueRef = React.useRef(draftValue);
@@ -66,8 +76,13 @@ const SizeControl: React.FC<SizeControlProps> = ({
     }
   }, [isSliding, normalizeSizeValue, value]);
 
-  const commitValue = React.useCallback((nextValue: number) => {
-    const normalizedValue = normalizeSizeValue(nextValue);
+  const commitValue = React.useCallback((
+    nextValue: number,
+    options: { snapSliderEndpoint?: boolean } = {},
+  ) => {
+    const normalizedValue = options.snapSliderEndpoint
+      ? normalizeSliderReleaseValue(nextValue)
+      : normalizeSizeValue(nextValue);
     setIsSliding(false);
     isSlidingRef.current = false;
     setDraftValue(normalizedValue);
@@ -78,11 +93,11 @@ const SizeControl: React.FC<SizeControlProps> = ({
 
     committedValueRef.current = normalizedValue;
     onChange(normalizedValue);
-  }, [normalizeSizeValue, onChange]);
+  }, [normalizeSizeValue, normalizeSliderReleaseValue, onChange]);
 
   const commitDraftValue = React.useCallback(() => {
     if (!isSlidingRef.current) return;
-    commitValue(draftValueRef.current);
+    commitValue(draftValueRef.current, { snapSliderEndpoint: true });
   }, [commitValue]);
 
   const getSingleValue = (nextValue: number | number[] | null): number | null => {
@@ -105,7 +120,7 @@ const SizeControl: React.FC<SizeControlProps> = ({
   const handleSliderChangeComplete = (nextValue: number | number[]) => {
     const singleValue = getSingleValue(nextValue);
     if (singleValue !== null) {
-      commitValue(singleValue);
+      commitValue(singleValue, { snapSliderEndpoint: true });
       return;
     }
 
