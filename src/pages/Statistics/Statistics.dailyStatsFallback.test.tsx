@@ -110,7 +110,8 @@ describe("Statistics dailyStats fallback", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByText("专注与习惯").length).toBeGreaterThan(0);
+      expect(screen.getByTestId("statistics-figma-scene")).toBeInTheDocument();
+      expect(screen.getByText("专注总时长")).toBeInTheDocument();
     });
 
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalledWith(

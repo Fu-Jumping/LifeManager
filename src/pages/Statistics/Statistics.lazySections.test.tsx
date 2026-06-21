@@ -1,7 +1,8 @@
 import { App } from 'antd';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
@@ -25,14 +26,53 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-describe('Statistics lazy section loading', () => {
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  PieChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
+  Pie: ({ children }: { children: ReactNode }) => <g>{children}</g>,
+  Cell: () => <g />,
+  Tooltip: () => null,
+  Legend: () => null,
+  LineChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
+  Line: () => <g />,
+  XAxis: () => <g />,
+  YAxis: () => <g />,
+  CartesianGrid: () => <g />,
+  BarChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
+  Bar: () => <g />,
+}));
+
+describe('Statistics Figma scene sections', () => {
   beforeEach(() => {
     const db = {
-      tasks: [],
+      tasks: [
+        {
+          id: 'project-1',
+          title: '项目统计',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          scene: 'project',
+          progressConfig: { type: 'count', target: 10, unit: '次' },
+          createdAt: '2026-05-01T08:00:00.000Z',
+          updatedAt: '2026-05-01T08:00:00.000Z',
+        },
+      ],
       habits: [],
       habitRecords: [],
       focusLogs: [],
-      progressRecords: [],
+      progressRecords: [
+        {
+          id: 'progress-1',
+          taskId: 'project-1',
+          date: '2026-06-18',
+          delta: 1,
+          unitType: 'count',
+          note: '推进项目',
+          createdAt: '2026-06-18T08:00:00.000Z',
+          updatedAt: '2026-06-18T08:00:00.000Z',
+        },
+      ],
       countdowns: [],
       journals: {},
       dailyStats: [],
@@ -70,18 +110,18 @@ describe('Statistics lazy section loading', () => {
     vi.useRealTimers();
   });
 
-  it('renders initial statistics shell without importing deferred sections immediately', async () => {
-    vi.doMock('./components/Focus/FocusStatistics', () => ({
-      default: () => <div data-testid="focus-statistics">focus statistics</div>,
-    }));
+  it('renders the Figma greenhouse shell without importing the old section components', async () => {
+    vi.doMock('./components/Focus/FocusStatistics', () => {
+      throw new Error('旧 FocusStatistics 不应参与新统计场景首屏');
+    });
     vi.doMock('./components/Progress/ProgressStatistics', () => {
-      throw new Error('ProgressStatistics should not be imported during initial render');
+      throw new Error('旧 ProgressStatistics 不应参与新统计场景首屏');
     });
     vi.doMock('./components/Sleep/SleepStatistics', () => {
-      throw new Error('SleepStatistics should not be imported during initial render');
+      throw new Error('旧 SleepStatistics 不应参与新统计场景首屏');
     });
     vi.doMock('./components/Diet/DietStatistics', () => {
-      throw new Error('DietStatistics should not be imported during initial render');
+      throw new Error('旧 DietStatistics 不应参与新统计场景首屏');
     });
 
     const { default: Statistics } = await import('./index');
@@ -92,24 +132,16 @@ describe('Statistics lazy section loading', () => {
       </App>,
     );
 
-    expect(await screen.findByTestId('focus-statistics')).toBeInTheDocument();
-    expect(screen.queryByTestId('progress-statistics')).not.toBeInTheDocument();
+    const scene = await screen.findByTestId('statistics-figma-scene');
+    expect(scene).toHaveAttribute('data-background-asset', 'mq4ojjn5-s4j7p12.png');
+    expect(screen.getByTestId('statistics-horizontal-stage')).toBeInTheDocument();
+    expect(screen.getByTestId('statistics-topbar')).toBeInTheDocument();
+    expect(screen.getByTestId('statistics-category-nav')).toBeInTheDocument();
+    expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出统计图');
+    expect(document.body.innerHTML).not.toContain('.figma');
   });
 
-  it('imports the progress section when switching to progress mode', async () => {
-    vi.doMock('./components/Focus/FocusStatistics', () => ({
-      default: () => <div data-testid="focus-statistics">focus statistics</div>,
-    }));
-    vi.doMock('./components/Progress/ProgressStatistics', () => ({
-      default: () => <div data-testid="progress-statistics">progress statistics</div>,
-    }));
-    vi.doMock('./components/Sleep/SleepStatistics', () => ({
-      default: () => <div data-testid="sleep-statistics">sleep statistics</div>,
-    }));
-    vi.doMock('./components/Diet/DietStatistics', () => ({
-      default: () => <div data-testid="diet-statistics">diet statistics</div>,
-    }));
-
+  it('switches categories through the Figma category pills and keeps page dots category-local', async () => {
     const { default: Statistics } = await import('./index');
 
     render(
@@ -118,28 +150,20 @@ describe('Statistics lazy section loading', () => {
       </App>,
     );
 
-    expect(await screen.findByTestId('focus-statistics')).toBeInTheDocument();
+    await screen.findByTestId('statistics-figma-scene');
+
+    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('进度追踪');
+      expect(screen.getByTestId('statistics-horizontal-stage')).toHaveAttribute('data-active-category', 'progress');
+    });
+
+    expect(screen.getAllByRole('button', { name: /进度追踪第 \d 屏/ })).toHaveLength(3);
     expect(screen.queryByTestId('progress-statistics')).not.toBeInTheDocument();
-
-    fireEvent.click(await screen.findByRole('radio', { name: /进度追踪/ }));
-
-    expect(await screen.findByTestId('progress-statistics')).toBeInTheDocument();
   });
 
-  it('toggles transient scrollbar state on the main statistics scroll container', async () => {
-    vi.doMock('./components/Focus/FocusStatistics', () => ({
-      default: () => <div data-testid="focus-statistics">focus statistics</div>,
-    }));
-    vi.doMock('./components/Progress/ProgressStatistics', () => ({
-      default: () => <div data-testid="progress-statistics">progress statistics</div>,
-    }));
-    vi.doMock('./components/Sleep/SleepStatistics', () => ({
-      default: () => <div data-testid="sleep-statistics">sleep statistics</div>,
-    }));
-    vi.doMock('./components/Diet/DietStatistics', () => ({
-      default: () => <div data-testid="diet-statistics">diet statistics</div>,
-    }));
-
+  it('toggles transient scrollbar state only on whitelisted card scroll containers', async () => {
     const { default: Statistics } = await import('./index');
 
     render(
@@ -148,9 +172,14 @@ describe('Statistics lazy section loading', () => {
       </App>,
     );
 
-    const scrollContainer = await screen.findByTestId('statistics-scroll-container');
+    await screen.findByTestId('statistics-figma-scene');
+    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('button', { name: '进度追踪第 2 屏' }));
+
+    const scrollContainer = await screen.findByTestId('statistics-project-list-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
     expect(scrollContainer).not.toHaveClass('is-scrolling');
+    expect(screen.queryByTestId('statistics-scroll-container')).not.toBeInTheDocument();
 
     vi.useFakeTimers();
     try {

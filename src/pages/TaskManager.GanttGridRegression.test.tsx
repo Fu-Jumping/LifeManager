@@ -76,7 +76,7 @@ describe('TaskManager gantt grid regression', () => {
     const content = await screen.findByTestId('task-gantt-content');
 
     expect(content).toHaveStyle({
-      width: '1440px',
+      width: '2640px',
       height: '1960px',
     });
 
@@ -140,7 +140,7 @@ describe('TaskManager gantt grid regression', () => {
   it('shows transient scrollbar state on the default task list container', async () => {
     render(<TaskManager />);
 
-    const scrollContainer = await screen.findByTestId('task-manager-scroll-container');
+    const scrollContainer = await screen.findByTestId('task-manager-table-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
     expect(scrollContainer).not.toHaveClass('is-scrolling');
 
@@ -234,7 +234,7 @@ describe('TaskManager gantt grid regression', () => {
     await screen.findByText('Grid Task 1');
     fireEvent.click(screen.getByRole('tab', { name: /日历/ }));
 
-    const scrollContainer = await screen.findByTestId('task-calendar-scroll-container');
+    const scrollContainer = await screen.findByTestId('task-manager-calendar-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
   });
 
@@ -246,7 +246,7 @@ describe('TaskManager gantt grid regression', () => {
 
     const todoColumn = await screen.findByTestId('task-kanban-column-todo');
     const style = todoColumn.getAttribute('style') || '';
-    expect(style).toContain('width: 100%');
+    expect(todoColumn).toHaveClass('task-manager-kanban__column');
     expect(style).not.toContain('width: 320px');
   });
 

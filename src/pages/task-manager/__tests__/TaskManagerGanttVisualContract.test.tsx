@@ -1,0 +1,53 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { describe, expect, it, vi } from 'vitest';
+import dayjs from 'dayjs';
+import TaskManagerGanttView from '../components/TaskManagerGanttView';
+import type { Task } from '../../../types';
+
+const tasks: Task[] = [
+  {
+    id: 'task-1',
+    title: '甘特任务',
+    status: 'todo',
+    isDailyPlan: false,
+    timeSpent: 0,
+    startDate: dayjs().format('YYYY-MM-DD'),
+    endDate: dayjs().add(2, 'day').format('YYYY-MM-DD'),
+    createdAt: '2026-06-20T08:00:00.000Z',
+    updatedAt: '2026-06-20T08:00:00.000Z',
+  },
+];
+
+describe('TaskManagerGanttView visual contract', () => {
+  it('uses matching material classes for the left task column and timeline header', async () => {
+    render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
+
+    const headerLabel = await screen.findByTestId('task-gantt-header-label');
+    expect(headerLabel).toHaveClass('task-manager-gantt__material');
+    expect(document.querySelector('.task-manager-gantt__header-day')).toHaveClass('task-manager-gantt__material');
+    expect(document.querySelector('.task-manager-gantt__row-label')).toHaveClass('task-manager-gantt__material');
+  });
+
+  it('marks weekend and today columns lightly and exposes a resize handle without persisting width', async () => {
+    const setItemSpy = vi.spyOn(window.localStorage.__proto__, 'setItem');
+    render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
+
+    await screen.findByTestId('task-gantt-content');
+    expect(document.querySelector('.task-manager-gantt__header-day--weekend')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-gantt__grid-day--weekend')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-gantt__header-day--today')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-gantt__grid-day--today')).toBeInTheDocument();
+
+    const handle = screen.getByTestId('task-gantt-label-resize-handle');
+    expect(handle).toHaveAttribute('aria-label', '调整任务列宽');
+    fireEvent.mouseDown(handle, { clientX: 200 });
+    fireEvent.mouseMove(window, { clientX: 260 });
+    fireEvent.mouseUp(window);
+
+    expect(screen.getByTestId('task-gantt-header-label')).toHaveStyle({ width: '260px' });
+    expect(setItemSpy).not.toHaveBeenCalled();
+    setItemSpy.mockRestore();
+  });
+});

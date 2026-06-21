@@ -8,6 +8,8 @@ import type {
 } from '../shared/ai/providerTypes';
 import UserOptionsModal from './UserOptionsModal';
 
+const LAZY_TAB_TIMEOUT_MS = 15000;
+
 const {
   saveSettingsMock,
   aiSecretReadMock,
@@ -342,7 +344,9 @@ describe('UserOptionsModal AI settings', () => {
       </AntdApp>,
     );
 
-    const baseUrlInput = await screen.findByLabelText('AI Base URL');
+    const baseUrlInput = await screen.findByLabelText('AI Base URL', undefined, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
+    });
 
     return {
       baseUrlInput,

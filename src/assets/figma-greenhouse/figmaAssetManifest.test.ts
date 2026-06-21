@@ -12,6 +12,8 @@ const expectedCounts: Record<AssetModule, number> = {
   calendar: 42,
   notes: 40,
   dailySummaryExport: 24,
+  taskManager: 38,
+  statistics: 60,
   focus: 24,
 };
 
@@ -19,6 +21,8 @@ const expectedReferenceCounts: Record<AssetModule, number> = {
   calendar: 42,
   notes: 40,
   dailySummaryExport: 24,
+  taskManager: 38,
+  statistics: 60,
   focus: 45,
 };
 
@@ -135,6 +139,108 @@ const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
     'mpjtpwy3-ssqjzg9.png',
     'mpjtpwy3-zy41aen.png',
   ],
+  taskManager: [
+    'mq4ok10i-14x3btw.svg',
+    'mq4ok10i-18mi02p.svg',
+    'mq4ok10i-2e67v4q.svg',
+    'mq4ok10i-3000o1o.svg',
+    'mq4ok10i-4fgpd0e.svg',
+    'mq4ok10i-4lhbq1s.svg',
+    'mq4ok10i-73jg4f1.svg',
+    'mq4ok10i-9nm5ytu.svg',
+    'mq4ok10i-e01by2t.svg',
+    'mq4ok10i-gknnljr.svg',
+    'mq4ok10i-haiw6zz.svg',
+    'mq4ok10i-io1hx92.png',
+    'mq4ok10i-jnhauke.svg',
+    'mq4ok10i-k0w1d7j.svg',
+    'mq4ok10i-k6xvlsy.svg',
+    'mq4ok10i-lw3kgkm.svg',
+    'mq4ok10i-n566ytg.svg',
+    'mq4ok10i-rsj2ahh.svg',
+    'mq4ok10i-wou4m5n.svg',
+    'mq4ok10i-z2wbpqr.svg',
+    'mq4ok10i-z94853y.svg',
+    'mq4ok10i-zgo1zb4.svg',
+    'mq4ok10i-zwc8hui.svg',
+    'mq4ok10q-4p7fht7.png',
+    'mq4ok10q-5463bg8.png',
+    'mq4ok10q-5ebztwh.png',
+    'mq4ok10q-6ynxmn0.png',
+    'mq4ok10q-778imjt.png',
+    'mq4ok10q-8ue51ig.png',
+    'mq4ok10q-djbgmmt.png',
+    'mq4ok10q-dzye6g5.png',
+    'mq4ok10q-fkm9qc4.png',
+    'mq4ok10q-kzth0d3.png',
+    'mq4ok10q-lxa2a5n.png',
+    'mq4ok10q-mudwp3s.png',
+    'mq4ok10q-vzmdva7.png',
+    'mq4ok10q-y5q25bd.png',
+    'mq4ok10q-zg034dt.png',
+  ],
+  statistics: [
+    'mq4ojjmp-0v3gl15.svg',
+    'mq4ojjmp-1njztdi.svg',
+    'mq4ojjmp-2g45ria.svg',
+    'mq4ojjmp-5jqdyd5.svg',
+    'mq4ojjmp-60n8kgi.svg',
+    'mq4ojjmp-79zr3a9.svg',
+    'mq4ojjmp-7rbg6a0.svg',
+    'mq4ojjmp-7sv4t6e.svg',
+    'mq4ojjmp-88h1hkm.svg',
+    'mq4ojjmp-8j918en.svg',
+    'mq4ojjmp-ag57488.svg',
+    'mq4ojjmp-c2lsbt5.svg',
+    'mq4ojjmp-gg3afbx.svg',
+    'mq4ojjmp-h3u2yq2.svg',
+    'mq4ojjmp-j79oo8f.svg',
+    'mq4ojjmp-kfe1ld0.svg',
+    'mq4ojjmp-n4u9gnk.svg',
+    'mq4ojjmp-ph0vly7.svg',
+    'mq4ojjmp-qyt73g0.svg',
+    'mq4ojjmp-t4ttdt8.svg',
+    'mq4ojjmp-vozphqc.svg',
+    'mq4ojjmp-wenb886.svg',
+    'mq4ojjmp-x36vm30.svg',
+    'mq4ojjmp-xf75ea7.png',
+    'mq4ojjmp-xlr4jh3.svg',
+    'mq4ojjmp-yivdz8r.svg',
+    'mq4ojjmp-ywnfvd3.svg',
+    'mq4ojjmq-241tott.svg',
+    'mq4ojjmq-4bvoj4t.svg',
+    'mq4ojjmq-94013fm.svg',
+    'mq4ojjmq-ba2jkwa.svg',
+    'mq4ojjmq-pevjoek.png',
+    'mq4ojjmq-v7nl4rc.svg',
+    'mq4ojjn5-39lh4qt.png',
+    'mq4ojjn5-5xdaafy.png',
+    'mq4ojjn5-6bkadtq.png',
+    'mq4ojjn5-8j3gb2l.png',
+    'mq4ojjn5-927nvgo.png',
+    'mq4ojjn5-e9860xf.png',
+    'mq4ojjn5-gdck4an.png',
+    'mq4ojjn5-hu3yp2x.png',
+    'mq4ojjn5-i4hmkwa.png',
+    'mq4ojjn5-kjxlr3m.png',
+    'mq4ojjn5-mbvsovk.png',
+    'mq4ojjn5-md5c9vi.png',
+    'mq4ojjn5-ptsovub.png',
+    'mq4ojjn5-qh47sr5.png',
+    'mq4ojjn5-s1930z1.png',
+    'mq4ojjn5-s4j7p12.png',
+    'mq4ojjn5-ttlgutu.png',
+    'mq4ojjn5-w7ri10i.png',
+    'mq4ojjn5-x48yv3c.png',
+    'mq4ojjn5-zcizx27.png',
+    'mq4ojjn5-zqx2td3.png',
+    'mq4ojjn6-gbz1yjf.png',
+    'mq4ojjn6-guid5l4.png',
+    'mq4ojjn6-gwt27cl.png',
+    'mq4ojjn6-le30vuq.png',
+    'mq4ojjn6-ulb3ioo.png',
+    'mq4ojjn6-y597ibd.png',
+  ],
   focus: [
     'mpnkv0zk-2av1z2e.svg',
     'mpnkv0zk-4ipm082.svg',
@@ -192,6 +298,8 @@ const runtimeAssetGlobs = {
     query: '?url',
     import: 'default',
   }),
+  taskManager: import.meta.glob('./task-manager/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+  statistics: import.meta.glob('./statistics/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
   focus: import.meta.glob('./focus/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
 } satisfies Record<AssetModule, Record<string, unknown>>;
 
@@ -292,6 +400,53 @@ describe('figma greenhouse asset manifest', () => {
     expect(focusManifestSource).not.toContain('bottomVine');
     expect(focusManifestSource).not.toContain('glassDome');
     expect(focusManifestSource).not.toContain('taskSprout');
+  });
+
+  it('keeps TaskManager Figma assets in runtime manifest without .figma references', () => {
+    const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
+    const taskManagerAssets = figmaGreenhouseAssetNames.taskManager;
+    const taskManagerManifestSource = JSON.stringify(taskManagerGroups);
+
+    expect(taskManagerGroups.background).toBe('mq4ok10q-778imjt.png');
+    expect(taskManagerGroups.sceneBackground).toBe('mq4ok10q-778imjt.png');
+    expect(taskManagerGroups.viewSwitchBackground).toBe('mq4ok10i-z94853y.svg');
+    expect(taskManagerGroups.kanbanHeader).toBe('mq4ok10i-z94853y.svg');
+    expect(Object.values(taskManagerGroups.viewIcons)).toEqual([
+      'mq4ok10q-fkm9qc4.png',
+      'mq4ok10q-fkm9qc4.png',
+      'mq4ok10q-fkm9qc4.png',
+      'mq4ok10q-fkm9qc4.png',
+      'mq4ok10q-fkm9qc4.png',
+      'mq4ok10q-fkm9qc4.png',
+    ]);
+
+    expect(taskManagerAssets).toContain('mq4ok10q-778imjt.png');
+    expect(taskManagerAssets).toContain('mq4ok10i-z94853y.svg');
+    expect(figmaGreenhouseExcludedAssetNames.taskManager).toEqual([]);
+    expect(taskManagerManifestSource).not.toContain('.figma');
+  });
+
+  it('keeps Statistics Figma assets in runtime manifest without .figma references', () => {
+    const statisticsGroups = figmaGreenhouseAssetGroups.statistics;
+    const statisticsAssets = figmaGreenhouseAssetNames.statistics;
+    const statisticsManifestSource = JSON.stringify(statisticsGroups);
+
+    expect(statisticsGroups.background.scene).toBe('mq4ojjn5-s4j7p12.png');
+    expect(statisticsGroups.background.lowerScene).toBe('mq4ojjn5-mbvsovk.png');
+    expect(statisticsGroups.topBar.exportIcon).toBe('mq4ojjmp-h3u2yq2.svg');
+    expect(statisticsGroups.categoryNav).toEqual({
+      all: 'mq4ojjmp-ag57488.svg',
+      focus: 'mq4ojjmp-n4u9gnk.svg',
+      progress: 'mq4ojjmp-7sv4t6e.svg',
+      sleep: 'mq4ojjmp-qyt73g0.svg',
+      diet: 'mq4ojjmp-gg3afbx.svg',
+    });
+    expect(statisticsGroups.chartDecorations.habitLine).toBe('mq4ojjmq-ba2jkwa.svg');
+    expect(statisticsGroups.progressDecorations.heatmapFloor).toBe('mq4ojjn6-gwt27cl.png');
+    expect(statisticsAssets).toContain('mq4ojjn5-s4j7p12.png');
+    expect(statisticsAssets).toContain('mq4ojjmq-ba2jkwa.svg');
+    expect(figmaGreenhouseExcludedAssetNames.statistics).toEqual([]);
+    expect(statisticsManifestSource).not.toContain('.figma');
   });
 
   it('does not leave placeholder markers in the manifest', () => {

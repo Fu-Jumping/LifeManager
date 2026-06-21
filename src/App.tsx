@@ -236,7 +236,7 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeView: 'table',
   activeDate: '',
 };
-const SCENIC_PAGE_KEYS = new Set(['1', '3', '7', '9', '10']);
+const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
 
 const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
 
@@ -301,6 +301,14 @@ const resolveInitialPageKey = (visualPage: string | null): string => {
 
   if (visualPage === 'focus') {
     return '3';
+  }
+
+  if (visualPage === 'task-manager') {
+    return '2';
+  }
+
+  if (visualPage === 'statistics') {
+    return '4';
   }
 
   if (visualPage === 'notes' || visualPage === 'journals') {

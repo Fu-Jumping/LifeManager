@@ -157,7 +157,7 @@ describe('TaskManager legacy AI entry cleanup', () => {
     expect(screen.queryByTestId('task-manager-ai-study-entry')).not.toBeInTheDocument();
   });
 
-  it('opens chat assistant with the active view and task context', async () => {
+  it('keeps the chat assistant entry hidden while preserving task context launch capability', async () => {
     const onOpenAIAssistant = vi.fn();
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
       buildDB({
@@ -202,7 +202,10 @@ describe('TaskManager legacy AI entry cleanup', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTestId('task-manager-ai-chat-entry'));
+    await screen.findByRole('button', { name: /新建任务/ });
+    expect(screen.queryByTestId('task-manager-ai-chat-entry')).not.toBeInTheDocument();
+
+    fireEvent(window, new Event('task-manager-open-ai-assistant'));
 
     await waitFor(() => {
       expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({

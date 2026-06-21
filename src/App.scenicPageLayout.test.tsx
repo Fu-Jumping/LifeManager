@@ -28,7 +28,7 @@ vi.mock('./pages/FocusTimer', () => ({
 }));
 
 vi.mock('./pages/Statistics', () => ({
-  default: () => <div>Statistics</div>,
+  default: () => <div data-testid="statistics-page">Statistics</div>,
 }));
 
 vi.mock('./pages/HabitTracker', () => ({
@@ -202,14 +202,22 @@ describe('App scenic page layout', () => {
     setupElectronApi();
   });
 
-  it('removes ordinary app spacing for DailySummary, FocusTimer, Calendar, Notes, and JournalLibrary scenes', async () => {
+  it('removes ordinary app spacing for DailySummary, TaskManager, FocusTimer, Statistics, Calendar, Notes, and JournalLibrary scenes', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
     await expectScenicShell();
 
+    fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
+    await screen.findByTestId('task-manager-page');
+    await expectScenicShell();
+
     fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
     await screen.findByTestId('focus-page');
+    await expectScenicShell();
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
+    await screen.findByTestId('statistics-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
@@ -252,8 +260,8 @@ describe('App scenic page layout', () => {
   it('keeps ordinary spacing for non-scenic pages', async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
-    await screen.findByTestId('task-manager-page');
+    fireEvent.click(await screen.findByTestId('sidebar-nav-5'));
+    await screen.findByText('HabitTracker');
 
     const content = screen.getByTestId('lm-app-content');
     const viewport = screen.getByTestId('lm-page-viewport');
@@ -272,6 +280,22 @@ describe('App scenic page layout', () => {
     window.history.pushState({}, '', '/?lmVisualPage=calendar');
     render(<App />);
     expect(await screen.findByTestId('calendar-page')).toHaveAttribute('data-viewed-date', '2026-05-10');
+    await expectScenicShell();
+  });
+
+  it('initializes dev visual TaskManager preview from query params', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=task-manager');
+    render(<App />);
+
+    expect(await screen.findByTestId('task-manager-page')).toBeInTheDocument();
+    await expectScenicShell();
+  });
+
+  it('initializes dev visual Statistics preview from query params', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=statistics');
+    render(<App />);
+
+    expect(await screen.findByTestId('statistics-page')).toBeInTheDocument();
     await expectScenicShell();
   });
 

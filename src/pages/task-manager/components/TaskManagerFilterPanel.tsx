@@ -1,0 +1,191 @@
+import React from 'react';
+import { Radio, Select, Tooltip } from 'antd';
+import { PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
+import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
+import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
+import type { TaskManagerViewKey } from '../taskManagerViewMeta';
+
+type TaskManagerFilterPanelProps = {
+  activeView: TaskManagerViewKey;
+  enabledFilterCount: number;
+  hasProjectTasks: boolean;
+  showCompleted: boolean;
+  onShowCompletedChange: (value: boolean) => void;
+  kanbanGroupBy: 'status' | 'scene';
+  onKanbanGroupByChange: (value: 'status' | 'scene') => void;
+  sceneFilter: TaskScene | null;
+  onSceneFilterChange: (value: TaskScene | null) => void;
+  quadrantFilter: TaskQuadrant | null;
+  onQuadrantFilterChange: (value: TaskQuadrant | null) => void;
+  regularStatusFilter: TaskStatus | null;
+  onRegularStatusFilterChange: (value: TaskStatus | null) => void;
+  objectTypeFilter: TaskManagerObjectFilter;
+  onObjectTypeFilterChange: (value: TaskManagerObjectFilter) => void;
+  projectKindFilter: ProjectKind | null;
+  onProjectKindFilterChange: (value: ProjectKind | null) => void;
+  projectStatusFilter: ProjectStatus | null;
+  onProjectStatusFilterChange: (value: ProjectStatus | null) => void;
+};
+
+const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
+  activeView,
+  enabledFilterCount,
+  hasProjectTasks,
+  showCompleted,
+  onShowCompletedChange,
+  kanbanGroupBy,
+  onKanbanGroupByChange,
+  sceneFilter,
+  onSceneFilterChange,
+  quadrantFilter,
+  onQuadrantFilterChange,
+  regularStatusFilter,
+  onRegularStatusFilterChange,
+  objectTypeFilter,
+  onObjectTypeFilterChange,
+  projectKindFilter,
+  onProjectKindFilterChange,
+  projectStatusFilter,
+  onProjectStatusFilterChange,
+}) => {
+  const scrollbar = useTransientScrollbar();
+  const projectDisabled = !hasProjectTasks;
+  const showCompletedApplies = activeView === 'table' || activeView === 'gantt' || (
+    activeView === 'kanban' && kanbanGroupBy === 'scene'
+  );
+
+  return (
+    <div className="task-manager-filter-panel">
+      <header className="task-manager-filter-panel__header">
+        <strong>筛选</strong>
+        <span>{enabledFilterCount}</span>
+      </header>
+      <div
+        data-testid="task-manager-filter-panel-scroll"
+        className={`task-manager-filter-panel__body ${scrollbar.scrollbarClassName}`}
+        onScroll={scrollbar.handleScroll}
+      >
+        <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
+          <span>完成任务</span>
+          <Radio.Group
+            className="task-manager-filter-panel__radio"
+            optionType="button"
+            buttonStyle="solid"
+            value={showCompleted}
+            disabled={!showCompletedApplies}
+            onChange={(event) => onShowCompletedChange(event.target.value)}
+            options={[
+              { label: '隐藏已完成', value: false },
+              { label: '显示全部', value: true },
+            ]}
+          />
+        </label>
+        {activeView === 'kanban' ? (
+          <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
+            <span>看板分组</span>
+            <Radio.Group
+              className="task-manager-filter-panel__radio"
+              optionType="button"
+              buttonStyle="solid"
+              value={kanbanGroupBy}
+              onChange={(event) => onKanbanGroupByChange(event.target.value)}
+              options={[
+                { label: '按状态', value: 'status' },
+                { label: '按场景', value: 'scene' },
+              ]}
+            />
+          </label>
+        ) : null}
+        <label className="task-manager-filter-panel__field">
+          <span>场景分类</span>
+          <Select
+            allowClear
+            placeholder="全部"
+            value={sceneFilter}
+            onChange={(value) => onSceneFilterChange(value ?? null)}
+            options={Object.entries(TASK_SCENES).map(([key, info]) => ({
+              value: key,
+              label: `${info.emoji} ${info.label}`,
+            }))}
+          />
+        </label>
+        <label className="task-manager-filter-panel__field">
+          <span>优先级</span>
+          <Select
+            allowClear
+            placeholder="全部"
+            value={quadrantFilter}
+            onChange={(value) => onQuadrantFilterChange(value ?? null)}
+            options={Object.entries(TASK_QUADRANTS).map(([key, info]) => ({
+              value: key,
+              label: `${info.emoji} ${info.label}`,
+            }))}
+          />
+        </label>
+        <label className="task-manager-filter-panel__field">
+          <span>状态</span>
+          <Select
+            allowClear
+            placeholder="全部"
+            value={regularStatusFilter}
+            onChange={(value) => onRegularStatusFilterChange(value ?? null)}
+            options={Object.entries(TASK_STATUSES)
+              .filter(([key]) => (showCompleted ? true : ['todo', 'blocked', 'in_review'].includes(key)))
+              .map(([key, info]) => ({
+                value: key,
+                label: `${info.emoji} ${info.label}`,
+              }))}
+          />
+        </label>
+        <label className="task-manager-filter-panel__field">
+          <span>对象类型</span>
+          <Select
+            value={objectTypeFilter}
+            onChange={onObjectTypeFilterChange}
+            options={[
+              { value: 'all', label: '全部对象' },
+              { value: 'task', label: '普通任务' },
+              { value: 'project', label: '项目' },
+            ]}
+          />
+        </label>
+        <Tooltip title={projectDisabled ? '暂无项目任务' : undefined}>
+          <label className="task-manager-filter-panel__field">
+            <span>项目类型</span>
+            <Select
+              allowClear
+              disabled={projectDisabled}
+              placeholder="全部"
+              value={projectKindFilter}
+              onChange={(value) => onProjectKindFilterChange(value ?? null)}
+              options={[
+                { value: 'stage', label: PROJECT_KIND_META.stage.label },
+                { value: 'continuous', label: PROJECT_KIND_META.continuous.label },
+              ]}
+            />
+          </label>
+        </Tooltip>
+        <Tooltip title={projectDisabled ? '暂无项目任务' : undefined}>
+          <label className="task-manager-filter-panel__field">
+            <span>项目状态</span>
+            <Select
+              allowClear
+              disabled={projectDisabled}
+              placeholder="全部"
+              value={projectStatusFilter}
+              onChange={(value) => onProjectStatusFilterChange(value ?? null)}
+              options={Object.entries(PROJECT_STATUS_META).map(([key, info]) => ({
+                value: key,
+                label: info.label,
+              }))}
+            />
+          </label>
+        </Tooltip>
+      </div>
+    </div>
+  );
+};
+
+export default TaskManagerFilterPanel;

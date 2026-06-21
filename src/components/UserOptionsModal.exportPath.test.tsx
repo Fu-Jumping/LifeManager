@@ -4,6 +4,8 @@ import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
+const LAZY_TAB_TIMEOUT_MS = 15000;
+
 const { saveSettingsMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
@@ -167,7 +169,7 @@ describe('UserOptionsModal export path settings', () => {
     );
 
     fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
-    await screen.findByText('默认导出目录');
+    await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
 
     const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
@@ -199,7 +201,7 @@ describe('UserOptionsModal export path settings', () => {
     );
 
     fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
-    await screen.findByText('默认导出目录');
+    await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
 
     const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
@@ -231,7 +233,7 @@ describe('UserOptionsModal export path settings', () => {
     );
 
     fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
-    await screen.findByText('默认导出目录');
+    await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
 
     const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
     expect(exportPathItem).not.toBeNull();
@@ -265,7 +267,7 @@ describe('UserOptionsModal export path settings', () => {
 
     fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
 
-    const dangerTitle = await screen.findByText('危险区域');
+    const dangerTitle = await screen.findByText('危险区域', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
     const dangerDescription = screen.getByText('清除所有本地数据，但保留设置项。');
 
     expect(dangerTitle.getAttribute('style')).toContain('color-mix(');

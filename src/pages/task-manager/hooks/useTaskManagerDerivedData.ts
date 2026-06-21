@@ -1,0 +1,122 @@
+import { useCallback, useMemo } from 'react';
+import dayjs from 'dayjs';
+import type { DBData, Task } from '../../../types';
+import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
+import { filterTaskManagerTasks } from '../../taskManagerFilters';
+import { TASK_MANAGER_VIEW_LABELS, type TaskManagerViewKey } from '../taskManagerViewMeta';
+import type { useTaskManagerViewState } from './useTaskManagerViewState';
+
+type TaskManagerViewState = ReturnType<typeof useTaskManagerViewState>;
+
+type UseTaskManagerDerivedDataOptions = {
+  tasks: Task[];
+  taskOccurrences: NonNullable<DBData['taskOccurrences']>;
+  viewState: TaskManagerViewState;
+};
+
+export function useTaskManagerDerivedData({
+  tasks,
+  taskOccurrences,
+  viewState,
+}: UseTaskManagerDerivedDataOptions) {
+  const filteredTasks = useMemo(() => (
+    filterTaskManagerTasks(tasks, {
+      activeTab: viewState.activeTab,
+      kanbanGroupBy: viewState.kanbanGroupBy,
+      showCompleted: viewState.showCompleted,
+      currentDate: viewState.logicalDate,
+      objectTypeFilter: viewState.objectTypeFilter,
+      projectKindFilter: viewState.projectKindFilter,
+      projectStatusFilter: viewState.projectStatusFilter,
+      regularStatusFilter: viewState.regularStatusFilter,
+      sceneFilter: viewState.sceneFilter,
+      quadrantFilter: viewState.quadrantFilter,
+    })
+  ), [
+    tasks,
+    viewState.activeTab,
+    viewState.kanbanGroupBy,
+    viewState.showCompleted,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.regularStatusFilter,
+    viewState.sceneFilter,
+    viewState.quadrantFilter,
+  ]);
+
+  const activeTasks = useMemo(() => tasks.filter((task) => !task.deletedAt), [tasks]);
+  const hasProjectTasks = useMemo(() => activeTasks.some(isProjectTask), [activeTasks]);
+
+  const isTaskOpenForAI = useCallback((task: Task) => {
+    if (isProjectTask(task)) {
+      return getProjectStatus(task) !== 'completed';
+    }
+    return task.status !== 'completed';
+  }, []);
+
+  const taskManagerAIContextSummary = useMemo(() => {
+    const visibleOpenTasks = filteredTasks.filter(isTaskOpenForAI);
+    const openTaskCount = activeTasks.filter(isTaskOpenForAI).length;
+    const overdueTaskCount = activeTasks.filter((task) => {
+      const taskDate = task.planDate ?? task.startDate;
+      return Boolean(taskDate && taskDate < viewState.logicalDate && isTaskOpenForAI(task));
+    }).length;
+    const studyTasks = activeTasks.filter((task) => task.scene === 'study' && isTaskOpenForAI(task));
+    const upcomingAcademicDeadlines = studyTasks
+      .filter((task) => {
+        const taskDate = task.planDate ?? task.startDate;
+        return Boolean(taskDate && taskDate >= viewState.logicalDate);
+      })
+      .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''))
+      .slice(0, 3)
+      .map((task) => `${task.title}（${task.planDate ?? task.startDate}）`);
+
+    return buildTaskManagerAIContextSummary({
+      activeViewLabel: TASK_MANAGER_VIEW_LABELS[viewState.activeTab as TaskManagerViewKey],
+      visibleTaskCount: filteredTasks.length,
+      openTaskCount,
+      overdueTaskCount,
+      studyTaskCount: studyTasks.length,
+      upcomingAcademicDeadlines,
+      highlightedTaskTitles: visibleOpenTasks.slice(0, 5).map((task) => task.title),
+    });
+  }, [activeTasks, filteredTasks, isTaskOpenForAI, viewState.activeTab, viewState.logicalDate]);
+
+  const calendarViewTasks = useMemo(() => {
+    const singleAndRangeTasks = filteredTasks.filter((task) => {
+      if (task.dateMode === 'recurring') {
+        return false;
+      }
+      if (task.dateMode === 'single') return Boolean(task.startDate);
+      if (task.dateMode === 'range') return Boolean(task.startDate && task.endDate);
+      return false;
+    });
+
+    const rangeStart = dayjs().startOf('month').subtract(1, 'month').startOf('month').format('YYYY-MM-DD');
+    const rangeEnd = dayjs().endOf('month').add(1, 'month').endOf('month').format('YYYY-MM-DD');
+    const recurringOccurrences = resolveTasksForDateRange(
+      {
+        tasks: filteredTasks,
+        taskOccurrences,
+      },
+      {
+        startDate: rangeStart,
+        endDate: rangeEnd,
+      },
+    );
+
+    return [...singleAndRangeTasks, ...recurringOccurrences];
+  }, [filteredTasks, taskOccurrences]);
+
+  return {
+    filteredTasks,
+    activeTasks,
+    hasProjectTasks,
+    calendarViewTasks,
+    taskManagerAIContextSummary,
+  };
+}

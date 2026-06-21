@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-06-06
+最后更新时间：2026-06-20
 
 建议先读：`LOCATIONS.md`
 
@@ -56,6 +56,24 @@
 
 - 页面入口：
   - `src/pages/TaskManager.tsx`
+- 温室工作台与拆分组件：
+  - `src/pages/task-manager/TaskManagerScene.tsx`
+  - `src/pages/task-manager/TaskManagerScene.css`
+  - `src/pages/task-manager/components/TaskManagerToolbar.tsx`
+  - `src/pages/task-manager/components/TaskManagerViewSwitch.tsx`
+  - `src/pages/task-manager/components/TaskManagerFilterPanel.tsx`
+  - `src/pages/task-manager/components/TaskManagerTaskTableView.tsx`
+  - `src/pages/task-manager/components/TaskManagerKanbanView.tsx`
+  - `src/pages/task-manager/components/TaskManagerQuadrantView.tsx`
+  - `src/pages/task-manager/components/TaskManagerCalendarView.tsx`
+  - `src/pages/task-manager/components/TaskManagerDateTaskPopup.tsx`
+  - `src/pages/task-manager/components/TaskManagerGanttView.tsx`
+  - `src/pages/task-manager/components/TaskManagerProgressView.tsx`
+  - `src/pages/task-manager/hooks/useTaskManager*.ts`
+  - `src/pages/task-manager/taskManagerScrollContracts.ts`
+- Figma 运行时资产：
+  - `src/assets/figma-greenhouse/task-manager/*`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
 - 相关命令与服务：
   - `src/commands/taskProgress.ts`
   - `src/repositories/progressRepository.ts`
@@ -63,16 +81,38 @@
   - `src/services/projectRules.ts`
   - `src/services/projectCollections.ts`
 - 近期收口点：
-  - 日历月份下拉按 `value.clone().month(i)` 生成
-  - 甘特图左列宽度会话内可拖拽
-  - 表格/日历/甘特滚动容器接入 transient scrollbar
+  - 2026-06-20 后任务管理已进入沉浸式温室工作台，使用 `.figma/45_240` 迁移后的运行时资产，背景和主工作区底边按 scenic 页面处理
+  - 六视图仍是列表、看板、四象限、日历、甘特图、进度；正式任务详情、编辑、回收站和进度详情弹窗内部视觉不重绘
+  - 页面不显示任务管理 AI 助手入口，但保留 `task-manager-open-ai-assistant` 事件和上下文构建能力
+  - 日历“更多”改为日期旁边的小任务框，任务项显示标题、状态、时间，点击任务打开现有详情弹窗
+  - 甘特图保留前 30 天 / 今天 / 后 30 天、左列会话内拖拽、横向时间轴滚动、周末轻区分和今天轻标记
+  - 列表固定表头与列宽必须实时对齐；视觉 QA metadata 会记录列宽差值
+  - 业务滚动白名单由 `taskManagerScrollContracts.ts` 管理，视觉 QA 会阻断页面根、场景壳、主舞台、主工作区外壳和工具栏异常滚动
 - 典型测试：
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+  - `src/App.scenicPageLayout.test.tsx`
   - `src/pages/TaskManager.ColorAndRecycle.test.tsx`
   - `src/pages/TaskManager.GanttGridRegression.test.tsx`
   - `src/pages/TaskManager.progressDisplay.test.tsx`
+  - `src/pages/TaskManager.lazyModals.test.tsx`
+  - `src/pages/TaskManager.aiReminder.test.tsx`
+  - `src/pages/task-manager/__tests__/TaskManagerScene.test.tsx`
+  - `src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx`
+  - `src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx`
+  - `src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx`
+- 视觉 QA：
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target task-manager --skip-exports`
+  - 截图输出：`artifacts/visual-qa/figma-greenhouse/task-manager-1180x860.png`、`task-manager-1920x1080.png`、`task-manager-2048x1216.png`
+  - `artifacts/visual-qa/figma-greenhouse/metadata.json` 记录背景资产、主工作区底边、滚动白名单、列表表头对齐和甘特材质
 - 适合搜索的关键词：
-  - `task-calendar-scroll-container`
-  - `TaskGanttResolved`
+  - `task-manager-figma-scene`
+  - `TaskManagerScene`
+  - `TaskManagerDateTaskPopup`
+  - `TASK_MANAGER_SCROLL_TEST_IDS`
+  - `lmVisualPage=task-manager`
+  - `task-manager-table-scroll`
+  - `task-manager-date-task-popup-scroll`
+  - `task-manager-gantt-scroll-container`
   - `task-gantt-label-resize-handle`
   - `DEFAULT_GANTT_LABEL_COLUMN_WIDTH`
   - `filterTaskManagerTasks`
@@ -213,14 +253,38 @@
 
 - 页面入口：
   - `src/pages/Statistics/index.tsx`
-- 子模块：
+- 温室场景与派生：
+  - `src/pages/Statistics/StatisticsScene.tsx`
+  - `src/pages/Statistics/StatisticsScene.css`
+  - `src/pages/Statistics/statisticsMetrics.ts`
+  - `src/pages/Statistics/statisticsPageModel.ts`
+  - `src/pages/Statistics/statisticsRange.ts`
+  - `src/pages/Statistics/statisticsScrollContracts.ts`
+- 旧统计子模块仍保留给局部业务测试和导出数据口径参考：
   - `src/pages/Statistics/components/Focus/*`
   - `src/pages/Statistics/components/Progress/*`
   - `src/pages/Statistics/components/Sleep/*`
   - `src/pages/Statistics/components/Diet/*`
+- Figma 运行时资产：
+  - `src/assets/figma-greenhouse/statistics/*`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- 近期收口点：
+  - 2026-06-20 后数据统计已按 `.figma/45_569` 重构为沉浸式温室工作台，使用固定顶部控制栏、五类短文案切换和横向分页舞台
+  - 分类短文案为 `全部 / 专注 / 项目 / 睡眠 / 饮食`，完整名通过按钮可访问名称和底部分页说明保留
+  - 页面根、工作区、顶部控制栏、横向舞台和单屏容器不允许成为主滚动区；项目明细、进度记录、热力图、图例和影响因素等卡内区域使用 `statisticsScrollContracts.ts` 白名单
+  - `lmVisualPage=statistics` 可直接进入统计视觉预览；视觉 QA 会检查背景资产、顶部栏是否溢出、横向舞台是否隐藏纵向滚动、白名单滚动容器是否使用 transient scrollbar
+  - 周/月/自定义导出继续复用既有导出模板和数据映射；今日导出继续复用每日总结导出合同
 - 典型测试：
+  - `src/pages/Statistics/StatisticsScene.test.tsx`
+  - `src/pages/Statistics/Statistics.lazySections.test.tsx`
+  - `src/pages/Statistics/Statistics.defaultExportFlow.test.tsx`
+  - `src/pages/Statistics/Statistics.customExport.test.tsx`
+  - `src/pages/Statistics/Statistics.exportPath.test.tsx`
   - `src/pages/Statistics/progressChart.test.ts`
   - `src/pages/Statistics/components/Progress/ProgressStatistics.matrixLayout.test.tsx`
+- 视觉 QA：
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target statistics --skip-exports`
+  - 截图输出：`artifacts/visual-qa/figma-greenhouse/statistics-1180x860.png`、`statistics-1920x1080.png`、`statistics-2048x1216.png`
 
 ## 9. 饮食 / 饮水 / 睡眠
 

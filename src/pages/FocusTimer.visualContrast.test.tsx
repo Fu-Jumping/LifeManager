@@ -385,7 +385,8 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(subtitleShadowBlock).toContain('0 1px 2px rgba(0, 0, 0, 0.72)');
     expect(subtitleShadowBlock).toContain('0 10px 20px rgba(0, 0, 0, 0.3)');
     expect(focusControlsCss).toContain('.focus-control-buttons__button');
-    expect(focusControlsCss).toContain("[aria-disabled='true']");
+    expect(focusControlsCss).toContain("[data-unavailable='true']");
+    expect(focusControlsCss).not.toContain(".focus-control-buttons__button[aria-disabled='true']");
     expect(focusControlsCss).toContain('drop-shadow(0 12px 22px rgba(43, 76, 35, 0.24))');
     expect(focusControlsCss).toContain('#edf5d5');
     expect(backgroundPanelSource).toContain('focus-background-panel__thumb-scroll');

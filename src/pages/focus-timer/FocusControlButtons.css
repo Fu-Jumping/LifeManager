@@ -96,13 +96,13 @@
   transform: none;
 }
 
-.focus-control-buttons__button[aria-disabled='true'] {
+.focus-control-buttons__button[data-unavailable='true'] {
   cursor: pointer;
   opacity: 0.62;
   filter: saturate(0.88);
 }
 
-.focus-control-buttons__button[aria-disabled='true']:hover {
+.focus-control-buttons__button[data-unavailable='true']:hover {
   border-color: rgba(119, 145, 80, 0.42);
   box-shadow:
     0 16px 30px rgba(51, 87, 42, 0.2),

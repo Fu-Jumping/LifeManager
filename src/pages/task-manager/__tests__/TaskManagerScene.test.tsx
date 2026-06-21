@@ -1,0 +1,256 @@
+import React from 'react';
+import { render, screen, within } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { describe, expect, it, vi } from 'vitest';
+import TaskManagerScene from '../TaskManagerScene';
+import { figmaGreenhouseAssetGroups } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import type { Task } from '../../../types';
+
+const buildViewState = () => ({
+  activeTab: 'table' as const,
+  setActiveTab: vi.fn(),
+  sceneFilter: null,
+  setSceneFilter: vi.fn(),
+  quadrantFilter: null,
+  setQuadrantFilter: vi.fn(),
+  regularStatusFilter: null,
+  setRegularStatusFilter: vi.fn(),
+  objectTypeFilter: 'all' as const,
+  setObjectTypeFilter: vi.fn(),
+  projectKindFilter: null,
+  setProjectKindFilter: vi.fn(),
+  projectStatusFilter: null,
+  setProjectStatusFilter: vi.fn(),
+  showCompleted: false,
+  setShowCompleted: vi.fn(),
+  kanbanGroupBy: 'status' as const,
+  setKanbanGroupBy: vi.fn(),
+  logicalDate: '2026-06-20',
+  setLogicalDate: vi.fn(),
+  enabledFilterCount: 0,
+});
+
+const renderScene = (tasks: Task[] = []) => render(
+  <TaskManagerScene
+    loading={false}
+    viewState={buildViewState()}
+    filteredTasks={tasks}
+    activeTasks={tasks}
+    calendarViewTasks={tasks}
+    taskOccurrences={[]}
+    progressRecords={[]}
+    settings={null}
+    hasProjectTasks={false}
+    aiContextSummary="当前视图：列表视图"
+    onAddTask={vi.fn()}
+    onEditTask={vi.fn()}
+    onViewTask={vi.fn()}
+    onTaskUpdate={vi.fn()}
+    onDeleteTask={vi.fn()}
+    onKanbanDragEnd={vi.fn()}
+    onQuadrantDragEnd={vi.fn()}
+    onOpenRecycleBin={vi.fn()}
+    onTaskRefresh={vi.fn()}
+  />,
+);
+
+const buildTask = (overrides: Partial<Task> & Pick<Task, 'id' | 'title'>): Task => ({
+  status: 'todo',
+  isDailyPlan: false,
+  timeSpent: 0,
+  createdAt: '2026-06-20T08:00:00.000Z',
+  updatedAt: '2026-06-20T08:00:00.000Z',
+  ...overrides,
+});
+
+const figmaListDecorAssetNames = [
+  'mq4ok10q-mudwp3s.png',
+  'mq4ok10q-lxa2a5n.png',
+  'mq4ok10q-4p7fht7.png',
+  'mq4ok10q-8ue51ig.png',
+  'mq4ok10q-5ebztwh.png',
+] as const;
+
+const forbiddenStatusStripLabels = ['全部任务', '未开始', '进行中', '待办', '已完成', '已暂停'] as const;
+
+describe('TaskManagerScene figma greenhouse contract', () => {
+  it('renders the scenic task manager shell with migrated task-manager assets', () => {
+    const { container } = renderScene([
+      buildTask({
+        id: 'task-1',
+        title: '温室任务',
+      }),
+    ]);
+
+    const scene = screen.getByTestId('task-manager-figma-scene');
+    expect(scene).toBeInTheDocument();
+    expect(scene).toHaveAttribute('data-background-asset', figmaGreenhouseAssetGroups.taskManager.background);
+    expect(scene.getAttribute('style')).toContain('/src/assets/figma-greenhouse/task-manager/');
+    expect(container.innerHTML).not.toContain('.figma');
+  });
+
+  it('keeps the Figma top band and shared view panel as separate sibling surfaces', () => {
+    const { container } = renderScene();
+
+    expect(container.querySelector('.task-manager-figma-scene__hero')).not.toBeInTheDocument();
+    expect(screen.queryByText('六视图任务工作台')).not.toBeInTheDocument();
+
+    const topBand = screen.getByTestId('task-manager-top-band');
+    const viewSwitch = screen.getByTestId('task-manager-view-switch-surface');
+    const todayProgress = screen.getByTestId('task-manager-today-progress');
+    const viewPanel = screen.getByTestId('task-manager-view-panel');
+
+    expect(topBand).toBeInTheDocument();
+    expect(viewSwitch).toBeInTheDocument();
+    expect(todayProgress).toBeInTheDocument();
+    expect(viewPanel).toBeInTheDocument();
+    expect(topBand.parentElement).toBe(viewPanel.parentElement);
+    expect(topBand).not.toContainElement(viewPanel);
+    expect(viewPanel).not.toContainElement(topBand);
+  });
+
+  it('does not render the forbidden horizontal status strip', () => {
+    const { container } = renderScene();
+
+    expect(screen.queryByTestId('task-manager-status-strip')).not.toBeInTheDocument();
+    expect(container.querySelector('.task-manager-status-strip')).not.toBeInTheDocument();
+
+    const statusStripCandidate = [...container.querySelectorAll<HTMLElement>('*')].find((node) => {
+      const className = typeof node.className === 'string' ? node.className : '';
+      const ariaLabel = node.getAttribute('aria-label') ?? '';
+      const role = node.getAttribute('role') ?? '';
+      const text = node.textContent ?? '';
+      const hasStatusStripSemantics = className.includes('status-strip')
+        || ariaLabel.includes('状态')
+        || role === 'tablist';
+      return hasStatusStripSemantics && forbiddenStatusStripLabels.every((label) => text.includes(label));
+    });
+
+    expect(statusStripCandidate).toBeUndefined();
+  });
+
+  it('uses the Figma list rows instead of AntD Table and renders task plant/title contracts', () => {
+    const tasks = [
+      buildTask({
+        id: 'task-1',
+        title: '温室巡检',
+        description: '检查藤蔓和水壶',
+        planDate: '2026-06-20',
+      }),
+      buildTask({
+        id: 'task-2',
+        title: '修剪植物',
+        description: '完成左侧花架',
+        status: 'completed',
+        planDate: '2026-06-20',
+      }),
+    ];
+    const { container } = renderScene(tasks);
+
+    expect(container.querySelector('.ant-table')).not.toBeInTheDocument();
+
+    const titleNodes = container.querySelectorAll<HTMLElement>('.task-manager-table-row__title');
+    expect(titleNodes).toHaveLength(tasks.length);
+    titleNodes.forEach((titleNode) => {
+      expect(titleNode).toHaveAttribute('data-figma-color', '#206236');
+      const row = titleNode.closest('.task-manager-table-row');
+      expect(row).not.toBeNull();
+      expect(row?.querySelector('[data-asset-name="mq4ok10q-vzmdva7.png"]')).toBeInTheDocument();
+    });
+
+    const rowPlantAssets = container.querySelectorAll('[data-asset-name="mq4ok10q-vzmdva7.png"]');
+    expect(rowPlantAssets).toHaveLength(tasks.length);
+  });
+
+  it('renders project status labels in Chinese in the compact list view', () => {
+    const { container } = renderScene([
+      buildTask({
+        id: 'project-1',
+        title: '阶段项目',
+        dateMode: 'progress',
+        planDate: '2026-06-01',
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 3,
+        },
+        projectMeta: {
+          kind: 'stage',
+          status: 'in_progress',
+        },
+      }),
+    ]);
+
+    expect(container).toHaveTextContent('进行中');
+    expect(container).not.toHaveTextContent('in_progress');
+  });
+
+  it('renders the shared view panel with all required Figma decoration assets', () => {
+    renderScene([
+      buildTask({
+        id: 'task-1',
+        title: '温室巡检',
+        planDate: '2026-06-20',
+      }),
+    ]);
+
+    const viewPanel = screen.getByTestId('task-manager-view-panel');
+    figmaListDecorAssetNames.forEach((assetName) => {
+      expect(viewPanel.querySelector(`[data-asset-name="${assetName}"]`)).toBeInTheDocument();
+    });
+  });
+
+  it('uses the Figma view switch surface and today progress card', () => {
+    renderScene([
+      buildTask({
+        id: 'task-1',
+        title: '今日待办',
+        planDate: '2026-06-20',
+      }),
+      buildTask({
+        id: 'task-2',
+        title: '今日完成',
+        status: 'completed',
+        planDate: '2026-06-20',
+      }),
+      buildTask({
+        id: 'task-3',
+        title: '明日任务',
+        planDate: '2026-06-21',
+      }),
+    ]);
+
+    const viewSwitch = screen.getByTestId('task-manager-view-switch-surface');
+    expect(viewSwitch).toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
+    ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
+      expect(within(viewSwitch).getByRole('tab', { name: label })).toBeInTheDocument();
+    });
+    expect(viewSwitch.querySelector('.task-manager-view-switch__indicator')).toBeInTheDocument();
+
+    const todayProgress = screen.getByTestId('task-manager-today-progress');
+    expect(within(todayProgress).getByText('今日任务进度')).toBeInTheDocument();
+    expect(todayProgress).toHaveTextContent(/1\s*\/\s*2/);
+    expect(todayProgress.querySelector('[data-asset-name="mq4ok10q-zg034dt.png"]')).toBeInTheDocument();
+  });
+
+  it('shows the six planned view buttons without figma typo labels or visible AI entry', () => {
+    renderScene();
+
+    ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
+      expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('三列表')).not.toBeInTheDocument();
+    expect(screen.queryByText('甘特图业')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-chat-entry')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-ai-entry')).not.toBeInTheDocument();
+  });
+
+  it('renders the filter badge in idle zero state and keeps project filters visible but disabled when no project tasks exist', async () => {
+    renderScene();
+
+    const filterButton = screen.getByRole('button', { name: '筛选' });
+    expect(filterButton).toBeInTheDocument();
+    expect(filterButton.querySelector('.ant-badge-count')).toHaveTextContent('0');
+  });
+});

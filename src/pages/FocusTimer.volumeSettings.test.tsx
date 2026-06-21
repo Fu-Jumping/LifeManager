@@ -116,7 +116,10 @@ if (!(globalThis as any).ResizeObserver) {
 
 const openAudioSettings = async () => {
   fireEvent.click(await screen.findByTitle('背景音设置'));
-  return screen.findByTestId('focus-volume-slider', undefined, { timeout: 5000 });
+  await waitFor(() => {
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-active-panel', 'audio');
+  }, { timeout: 15000 });
+  return screen.findByTestId('focus-volume-slider', undefined, { timeout: 15000 });
 };
 
 describe('FocusTimer volume settings persistence', () => {

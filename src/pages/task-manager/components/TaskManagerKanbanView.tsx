@@ -1,0 +1,163 @@
+import React, { useMemo } from 'react';
+import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
+import type { Task, TaskStatus } from '../../../types';
+import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import TaskManagerTaskCard from './TaskManagerTaskCard';
+
+type TaskManagerKanbanViewProps = {
+  tasks: Task[];
+  groupBy: 'status' | 'scene';
+  onEdit: (task: Task) => void;
+  onView: (task: Task) => void;
+  onDragEnd: (result: DropResult) => void;
+  onTaskUpdate?: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+};
+
+type TaskManagerKanbanColumnProps = {
+  column: { id: string; title: string; color: string };
+  tasks: Task[];
+  onEdit: (task: Task) => void;
+  onView: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+};
+
+const taskManagerAssets = figmaGreenhouseAssets.taskManager;
+const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
+
+const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
+  column,
+  tasks,
+  onEdit,
+  onView,
+  onTaskUpdate,
+  onDelete,
+}) => {
+  const columnScrollbar = useTransientScrollbar();
+
+  return (
+    <Droppable droppableId={column.id}>
+      {(provided, snapshot) => (
+        <section
+          data-testid={`task-kanban-column-${column.id}`}
+          ref={provided.innerRef}
+          {...provided.droppableProps}
+          className={`task-manager-kanban__column${snapshot.isDraggingOver ? ' task-manager-kanban__column--drag-over' : ''}`}
+        >
+          <header
+            className="task-manager-kanban__column-header task-manager-material-header"
+            data-asset-name={taskManagerGroups.kanbanHeader}
+            style={{ backgroundImage: `url(${taskManagerAssets[taskManagerGroups.kanbanHeader]})` }}
+          >
+            <span>{column.title}</span>
+            <span className="task-manager-kanban__badge" data-testid={`task-manager-kanban-count-${column.id}`}>
+              {tasks.length}
+            </span>
+          </header>
+          <div
+            data-testid={`task-manager-kanban-column-scroll-${column.id}`}
+            className={`task-manager-kanban__column-scroll ${columnScrollbar.scrollbarClassName}`}
+            onScroll={columnScrollbar.handleScroll}
+          >
+            {tasks.map((task, index) => (
+              <Draggable key={task.id} draggableId={task.id} index={index}>
+                {(dragProvided) => (
+                  <div
+                    ref={dragProvided.innerRef}
+                    {...dragProvided.draggableProps}
+                    {...dragProvided.dragHandleProps}
+                    style={dragProvided.draggableProps.style}
+                    className="task-manager-kanban__draggable"
+                  >
+                    <TaskManagerTaskCard
+                      task={task}
+                      draggable
+                      onEdit={onEdit}
+                      onView={onView}
+                      onTaskUpdate={onTaskUpdate}
+                      onDelete={onDelete}
+                    />
+                  </div>
+                )}
+              </Draggable>
+            ))}
+            {tasks.length === 0 ? (
+              <div className="task-manager-kanban__empty">暂无任务</div>
+            ) : null}
+            {provided.placeholder}
+          </div>
+        </section>
+      )}
+    </Droppable>
+  );
+};
+
+const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
+  tasks,
+  groupBy,
+  onEdit,
+  onView,
+  onDragEnd,
+  onTaskUpdate,
+  onDelete,
+}) => {
+  const boardScrollbar = useTransientScrollbar();
+  const columns = useMemo(() => {
+    if (groupBy === 'status') {
+      const orderedStatusKeys: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
+      return orderedStatusKeys.map((key) => ({
+        id: key,
+        title: `${TASK_STATUSES[key].emoji} ${TASK_STATUSES[key].label}`,
+        color: TASK_STATUSES[key].color,
+      }));
+    }
+
+    return Object.entries(TASK_SCENES).map(([key, { label, color, emoji }]) => ({
+      id: key,
+      title: `${emoji} ${label}`,
+      color,
+    }));
+  }, [groupBy]);
+
+  const tasksByGroup = useMemo(() => {
+    const map: Record<string, Task[]> = {};
+    columns.forEach((col) => {
+      map[col.id] = [];
+    });
+
+    tasks.forEach((task) => {
+      const key = groupBy === 'status' ? task.status : (task.scene || 'other');
+      if (map[key]) {
+        map[key].push(task);
+      }
+    });
+    return map;
+  }, [columns, groupBy, tasks]);
+
+  return (
+    <DragDropContext onDragEnd={onDragEnd}>
+      <div
+        data-testid="task-manager-kanban-board-scroll"
+        className={`task-manager-kanban ${boardScrollbar.scrollbarClassName}`}
+        onScroll={boardScrollbar.handleScroll}
+      >
+        {columns.map((col) => (
+          <TaskManagerKanbanColumn
+            key={col.id}
+            column={col}
+            tasks={tasksByGroup[col.id] ?? []}
+            onEdit={onEdit}
+            onView={onView}
+            onTaskUpdate={onTaskUpdate}
+            onDelete={onDelete}
+          />
+        ))}
+      </div>
+    </DragDropContext>
+  );
+};
+
+export default TaskManagerKanbanView;

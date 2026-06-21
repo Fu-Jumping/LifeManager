@@ -108,9 +108,9 @@ describe('TaskManager recurring rule cards', () => {
 
     const todoColumn = screen.getByTestId('task-kanban-column-todo');
     const recurringText = await within(todoColumn).findByText('Daily recurring');
-    const card = recurringText.closest('.ant-card');
+    const card = recurringText.closest('.task-manager-task-card');
     expect(card).not.toBeNull();
-    expect(card).toHaveTextContent('重复');
+    expect(card).toHaveTextContent('重复规则');
     expect((card as HTMLElement).querySelector('.anticon-check-circle')).toBeNull();
     expect(saveTaskMock).not.toHaveBeenCalled();
   });

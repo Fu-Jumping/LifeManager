@@ -79,12 +79,19 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
   const visualPage = params.get('lmVisualPage');
   const visualPreview = params.get('lmVisualPreview');
 
-  if (visualPage !== 'calendar' && visualPage !== 'journals' && visualPreview !== 'daily-summary-export') {
+  if (
+    visualPage !== 'calendar'
+    && visualPage !== 'journals'
+    && visualPage !== 'task-manager'
+    && visualPreview !== 'daily-summary-export'
+  ) {
     return null;
   }
 
   const fixtures = await import('../test/figmaGreenhouseFixtures');
-  const data = fixtures.buildFigmaGreenhouseCalendarDb();
+  const data = visualPage === 'task-manager'
+    ? fixtures.buildFigmaGreenhouseTaskManagerDb()
+    : fixtures.buildFigmaGreenhouseCalendarDb();
 
   if (visualPage === 'journals') {
     data.journals = {

@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import type { AppSettings, DBData, ProgressRecord, Task } from '../../../types';
+
+type UseTaskManagerDataOptions = {
+  isTaskEditModalVisible: boolean;
+  onLoadError: () => void;
+};
+
+export function useTaskManagerData({
+  isTaskEditModalVisible,
+  onLoadError,
+}: UseTaskManagerDataOptions) {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
+  const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const isSaving = useRef(false);
+  const isModalVisibleRef = useRef(isTaskEditModalVisible);
+
+  useEffect(() => {
+    isModalVisibleRef.current = isTaskEditModalVisible;
+  }, [isTaskEditModalVisible]);
+
+  const fetchTasks = useCallback(async () => {
+    try {
+      const dbData = await getDB();
+      if (dbData?.tasks) {
+        setTasks(dbData.tasks);
+      }
+      setTaskOccurrences(dbData.taskOccurrences || []);
+      setProgressRecords(dbData.progressRecords || []);
+      if (dbData?.settings) {
+        setSettings(dbData.settings);
+      }
+    } catch (error) {
+      console.error('Failed to fetch tasks:', error);
+      onLoadError();
+    } finally {
+      setLoading(false);
+    }
+  }, [onLoadError]);
+
+  useEffect(() => {
+    void fetchTasks();
+
+    const handleFocus = () => {
+      if (isSaving.current || isModalVisibleRef.current) return;
+      void fetchTasks();
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [fetchTasks]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
+      if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
+      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
+      }
+      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) {
+        setProgressRecords(detail.value as ProgressRecord[]);
+      }
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
+  }, []);
+
+  return {
+    tasks,
+    setTasks,
+    taskOccurrences,
+    progressRecords,
+    settings,
+    loading,
+    fetchTasks,
+  };
+}

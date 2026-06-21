@@ -1,0 +1,361 @@
+import React, { useMemo, useState } from 'react';
+import { Button, Empty, Popconfirm, Tag, Typography } from 'antd';
+import { CheckCircleOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import type { AppSettings, DBData, Task } from '../../../types';
+import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { formatDateRange } from '../../../utils/dateFormatting';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+
+const { Text } = Typography;
+
+type TaskManagerGanttViewProps = {
+  tasks: Task[];
+  taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
+  settings?: AppSettings | null;
+  onView: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => void | Promise<void>;
+  onDelete?: (task: Task) => void | Promise<void>;
+};
+
+const DEFAULT_GANTT_LABEL_COLUMN_WIDTH = 200;
+const MIN_GANTT_LABEL_COLUMN_WIDTH = 160;
+const MAX_GANTT_LABEL_COLUMN_WIDTH = 480;
+
+const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
+  tasks,
+  taskOccurrences = [],
+  settings,
+  onView,
+  onTaskUpdate,
+  onDelete,
+}) => {
+  const ganttScrollbar = useTransientScrollbar();
+  const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
+  const [isResizing, setIsResizing] = useState(false);
+  const [startDate, setStartDate] = useState(dayjs().subtract(30, 'day').startOf('day'));
+  const daysBeforeToday = 30;
+  const daysAfterToday = 30;
+  const visibleDayOffsets = daysBeforeToday + daysAfterToday;
+  const cellWidth = 40;
+  const headerHeight = 40;
+  const baseRowHeight = 48;
+  const segmentHeight = 18;
+  const segmentGap = 4;
+  const rowPaddingY = 12;
+  const weekDayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  const allDates = useMemo(() => {
+    const dates: dayjs.Dayjs[] = [];
+    let cursor = startDate.clone();
+    const endDate = startDate.add(visibleDayOffsets, 'day');
+
+    while (cursor.isBefore(endDate, 'day') || cursor.isSame(endDate, 'day')) {
+      dates.push(cursor);
+      cursor = cursor.add(1, 'day');
+    }
+
+    return dates;
+  }, [startDate, visibleDayOffsets]);
+
+  const viewEnd = useMemo(() => startDate.add(visibleDayOffsets, 'day'), [startDate, visibleDayOffsets]);
+
+  const rows = useMemo(() => {
+    const recurringOccurrences = resolveTasksForDateRange(
+      {
+        tasks,
+        taskOccurrences,
+      },
+      {
+        startDate: startDate.format('YYYY-MM-DD'),
+        endDate: viewEnd.format('YYYY-MM-DD'),
+      },
+    );
+
+    const recurringByTaskId = recurringOccurrences.reduce<Map<string, Task[]>>((map, occurrenceTask) => {
+      const taskId = occurrenceTask.occurrenceMeta?.taskId;
+      if (!taskId) return map;
+
+      const current = map.get(taskId) ?? [];
+      current.push(occurrenceTask);
+      map.set(taskId, current);
+      return map;
+    }, new Map());
+
+    const buildSegment = (task: Task) => {
+      const startValue = task.startDate || task.planDate || task.endDate;
+      const endValue = task.endDate || task.startDate || task.planDate;
+      if (!startValue || !endValue) return null;
+
+      const taskStart = dayjs(startValue);
+      const taskEnd = dayjs(endValue);
+      if (taskEnd.isBefore(startDate, 'day') || taskStart.isAfter(viewEnd, 'day')) return null;
+
+      const visibleStart = taskStart.isBefore(startDate, 'day') ? startDate : taskStart;
+      const visibleEnd = taskEnd.isAfter(viewEnd, 'day') ? viewEnd : taskEnd;
+      const startOffset = visibleStart.diff(startDate, 'day');
+      const durationDays = visibleEnd.diff(visibleStart, 'day') + 1;
+
+      return {
+        id: task.id,
+        task,
+        startValue,
+        startOffset,
+        endOffset: startOffset + durationDays - 1,
+        left: labelColumnWidth + startOffset * cellWidth + 4,
+        width: Math.max(durationDays * cellWidth - 8, 12),
+      };
+    };
+
+    const buildRowLayout = (segmentTasks: Task[]) => {
+      const segments = segmentTasks
+        .map(buildSegment)
+        .filter((segment): segment is NonNullable<ReturnType<typeof buildSegment>> => Boolean(segment))
+        .sort((left, right) => (
+          left.startValue.localeCompare(right.startValue)
+          || (left.task.startTime ?? '').localeCompare(right.task.startTime ?? '')
+          || left.task.id.localeCompare(right.task.id)
+        ));
+
+      const laneEndOffsets: number[] = [];
+      const layeredSegments = segments.map((segment) => {
+        let lane = laneEndOffsets.findIndex((endOffset) => segment.startOffset > endOffset);
+        if (lane < 0) {
+          lane = laneEndOffsets.length;
+          laneEndOffsets.push(segment.endOffset);
+        } else {
+          laneEndOffsets[lane] = segment.endOffset;
+        }
+
+        return { ...segment, lane };
+      });
+
+      const laneCount = Math.max(laneEndOffsets.length, 1);
+      const blockHeight = laneCount * segmentHeight + Math.max(laneCount - 1, 0) * segmentGap;
+
+      return {
+        segments: layeredSegments,
+        blockHeight,
+        rowHeight: Math.max(baseRowHeight, rowPaddingY * 2 + blockHeight),
+      };
+    };
+
+    return tasks
+      .filter((task) => !task.deletedAt)
+      .map((task) => {
+        const segmentTasks = task.dateMode === 'recurring'
+          ? (recurringByTaskId.get(task.id) ?? [])
+          : [task];
+        const layout = buildRowLayout(segmentTasks);
+
+        if (layout.segments.length === 0) return null;
+
+        return {
+          id: task.id,
+          task,
+          isRecurring: task.dateMode === 'recurring',
+          sortValue: layout.segments[0]?.startValue ?? task.startDate ?? '',
+          ...layout,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => Boolean(row))
+      .sort((left, right) => (
+        left.sortValue.localeCompare(right.sortValue)
+        || left.task.title.localeCompare(right.task.title)
+        || left.task.id.localeCompare(right.task.id)
+      ));
+  }, [baseRowHeight, cellWidth, labelColumnWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
+
+  const gridWidth = labelColumnWidth + allDates.length * cellWidth;
+  const contentHeight = headerHeight + rows.reduce((sum, row) => sum + row.rowHeight, 0);
+
+  const handleLabelResizeStart = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const startWidth = labelColumnWidth;
+    setIsResizing(true);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.max(
+        MIN_GANTT_LABEL_COLUMN_WIDTH,
+        Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+      );
+      setLabelColumnWidth(nextWidth);
+    };
+
+    const onMouseUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  if (rows.length === 0) {
+    return <Empty description="暂无带日期的任务" image={Empty.PRESENTED_IMAGE_SIMPLE} className="task-manager-gantt__empty" />;
+  }
+
+  return (
+    <section className="task-manager-gantt">
+      <div className="task-manager-gantt__controls">
+        <Button onClick={() => setStartDate((prev) => prev.subtract(30, 'day').startOf('day'))} icon={<LeftOutlined />}>前30天</Button>
+        <Button onClick={() => setStartDate(dayjs().subtract(daysBeforeToday, 'day').startOf('day'))}>今天</Button>
+        <Button onClick={() => setStartDate((prev) => prev.add(30, 'day').startOf('day'))} icon={<RightOutlined />}>后30天</Button>
+        <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
+      </div>
+      <div
+        data-testid="task-manager-gantt-scroll-container"
+        className={`task-manager-gantt__scroll ${ganttScrollbar.scrollbarClassName}`}
+        onScroll={ganttScrollbar.handleScroll}
+      >
+        <div
+          data-testid="task-gantt-content"
+          className="task-manager-gantt__content"
+          style={{
+            width: gridWidth,
+            height: contentHeight,
+          }}
+        >
+          <div
+            data-testid="task-gantt-grid-background"
+            className="task-manager-gantt__grid-bg"
+            style={{ top: headerHeight }}
+          >
+            <div
+              className="task-manager-gantt__label-bg task-manager-gantt__material"
+              style={{ width: labelColumnWidth }}
+            />
+            {allDates.map((date) => (
+              <div
+                key={date.format('YYYY-MM-DD')}
+                className={[
+                  'task-manager-gantt__grid-day',
+                  date.day() === 0 || date.day() === 6 ? 'task-manager-gantt__grid-day--weekend' : '',
+                  date.isSame(dayjs(), 'day') ? 'task-manager-gantt__grid-day--today' : '',
+                ].filter(Boolean).join(' ')}
+                style={{ width: cellWidth }}
+              />
+            ))}
+          </div>
+          <div className="task-manager-gantt__header" style={{ height: headerHeight }}>
+            <div
+              data-testid="task-gantt-header-label"
+              className={`task-manager-gantt__header-label task-manager-gantt__material${isResizing ? ' task-manager-gantt__header-label--resizing' : ''}`}
+              style={{ width: labelColumnWidth }}
+            >
+              任务
+              <div
+                data-testid="task-gantt-label-resize-handle"
+                role="separator"
+                aria-label="调整任务列宽"
+                aria-orientation="vertical"
+                className="task-manager-gantt__resize-handle"
+                onMouseDown={handleLabelResizeStart}
+              />
+            </div>
+            {allDates.map((date) => {
+              const isWeekend = date.day() === 0 || date.day() === 6;
+              const isFirstDay = date.date() === 1;
+              const isToday = date.isSame(dayjs(), 'day');
+              return (
+                <div
+                  key={date.format('YYYY-MM-DD')}
+                  className={[
+                    'task-manager-gantt__header-day',
+                    'task-manager-gantt__material',
+                    isWeekend ? 'task-manager-gantt__header-day--weekend' : '',
+                    isToday ? 'task-manager-gantt__header-day--today' : '',
+                    isFirstDay ? 'task-manager-gantt__header-day--month-start' : '',
+                  ].filter(Boolean).join(' ')}
+                  style={{ width: cellWidth }}
+                >
+                  <strong>{date.format('DD')}</strong>
+                  <span>{weekDayLabels[date.day()]}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="task-manager-gantt__rows">
+            {rows.map((row) => {
+              const segmentTopBase = (row.rowHeight - row.blockHeight) / 2;
+              return (
+                <div key={row.id} className="task-manager-gantt__row" style={{ height: row.rowHeight }}>
+                  <div
+                    data-testid={`task-gantt-row-label-${row.task.id}`}
+                    className="task-manager-gantt__row-label task-manager-gantt__material"
+                    style={{ width: labelColumnWidth }}
+                  >
+                    <div className="task-manager-gantt__row-copy">
+                      <span style={{ backgroundColor: row.task.color || '#6f973f' }} />
+                      {row.isRecurring ? <Tag color="processing">重复</Tag> : null}
+                      <button type="button" onClick={() => onView(row.task)} title={row.task.title}>
+                        {row.task.title}
+                      </button>
+                    </div>
+                    <div className="task-manager-gantt__row-actions">
+                      {!row.isRecurring ? (
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<CheckCircleOutlined />}
+                          aria-label={row.task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            const nextStatus = row.task.status === 'completed' ? 'todo' : 'completed';
+                            onTaskUpdate?.({ ...row.task, status: nextStatus });
+                          }}
+                        />
+                      ) : null}
+                      {onDelete ? (
+                        <Popconfirm
+                          title="确定删除此任务吗？"
+                          onConfirm={(event) => {
+                            event?.stopPropagation();
+                            onDelete(row.task);
+                          }}
+                          onCancel={(event) => event?.stopPropagation()}
+                          okText="删除"
+                          cancelText="取消"
+                          okButtonProps={{ danger: true }}
+                        >
+                          <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="删除" danger />
+                        </Popconfirm>
+                      ) : null}
+                    </div>
+                  </div>
+                  {row.segments.map((segment) => (
+                    <button
+                      key={`${segment.id}-${segment.startValue}`}
+                      type="button"
+                      data-testid={`task-gantt-segment-${row.task.id}`}
+                      className="task-manager-gantt__segment"
+                      style={{
+                        left: segment.left,
+                        top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
+                        width: segment.width,
+                        height: segmentHeight,
+                        backgroundColor: segment.task.status === 'completed'
+                          ? '#52c41a'
+                          : (segment.task.color || row.task.color || '#6f973f'),
+                      }}
+                      onClick={() => onView(segment.task)}
+                      title={segment.task.title}
+                    >
+                      {segment.task.title}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export default TaskManagerGanttView;

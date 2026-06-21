@@ -75,14 +75,16 @@ describe('TaskManager Color and Recycle Bin', () => {
 
     await screen.findByText('Task 1');
 
-    const deleteButtons = screen.getAllByRole('button').filter((button) =>
-      button.className.includes('ant-btn-dangerous'),
-    );
+    const deleteButtons = screen.getAllByRole('button', { name: '删除' });
     fireEvent.click(deleteButtons[0]);
 
-    const confirmBtn = await screen.findByRole('button', {
-      name: /\u786e\u8ba4|ok/i,
+    const popconfirm = await waitFor(() => {
+      const popup = document.querySelector('.ant-popconfirm');
+      expect(popup).toBeInTheDocument();
+      return popup as HTMLElement;
     });
+    const confirmBtn = popconfirm.querySelector('.ant-btn-dangerous') as HTMLButtonElement | null;
+    expect(confirmBtn).toBeTruthy();
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
@@ -111,46 +113,42 @@ describe('TaskManager Color and Recycle Bin', () => {
     });
   });
 
-  it('renders a full-width top divider while keeping the tabs navigation area', async () => {
+  it('renders the scenic toolbar while keeping view switch and action areas stable', async () => {
     render(<TaskManager />);
 
     await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
 
     const toolbar = document.querySelector('.task-manager-toolbar');
-    const tabs = document.querySelector('.task-manager-tabs');
-    const filters = document.querySelector('.task-manager-filters');
+    const tabs = screen.getByRole('tablist', { name: '任务视图切换' });
+    const actions = document.querySelector('.task-manager-toolbar__actions');
 
     expect(toolbar).toBeInTheDocument();
-    expect(toolbar).toHaveStyle({
-      flexWrap: 'nowrap',
-      gap: '8px',
-      borderBottomStyle: 'solid',
-      borderBottomWidth: '1px',
-      borderBottomColor: 'var(--color-border-light)',
-    });
     expect(tabs).toBeInTheDocument();
-    expect(tabs).toHaveStyle({
-      minWidth: '0',
-      flex: '1 1 auto',
-    });
-    expect(filters).toBeInTheDocument();
-    expect(filters).toHaveStyle({
-      flexShrink: '0',
-      flexWrap: 'nowrap',
-      columnGap: '6px',
-    });
+    expect(actions).toBeInTheDocument();
+    expect(toolbar).toHaveClass('task-manager-toolbar');
+    expect(actions).toContainElement(screen.getByRole('button', { name: /\u7b5b\u9009/ }));
+    expect(actions).toContainElement(screen.getByRole('button', { name: /\u56de\u6536\u7ad9/ }));
   });
 
-  it('uses radio buttons for the show-completed toggle', async () => {
+  it('keeps the show-completed toggle inside the filter popover', async () => {
     render(<TaskManager />);
 
     await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
 
-    expect(document.querySelector('.task-manager-filters .ant-radio-group')).toBeInTheDocument();
-    expect(document.querySelector('.task-manager-filters .ant-radio-button-wrapper')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-toolbar__actions .ant-radio-group')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /\u7b5b\u9009/ }));
+
+    const filterPanel = await screen.findByText('完成任务');
+    const panel = filterPanel.closest('.task-manager-filter-panel');
+
+    expect(panel).toBeInTheDocument();
+    expect(panel?.querySelector('.task-manager-filter-panel__radio')).toBeInTheDocument();
+    expect(within(panel as HTMLElement).getByText('隐藏已完成')).toBeInTheDocument();
+    expect(within(panel as HTMLElement).getByText('显示全部')).toBeInTheDocument();
   });
 
-  it('keeps the kanban switch segmented while the show-completed toggle stays radio in scene mode', async () => {
+  it('keeps the kanban grouping control inside the filter popover in scene mode', async () => {
     render(<TaskManager />);
 
     await screen.findByRole('button', { name: /\u65b0\u5efa\u4efb\u52a1/ });
@@ -158,24 +156,24 @@ describe('TaskManager Color and Recycle Bin', () => {
     const tabs = screen.getAllByRole('tab');
     fireEvent.click(tabs[1]);
 
+    expect(document.querySelector('.task-manager-toolbar__actions .ant-segmented')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /\u7b5b\u9009/ }));
+
+    const groupLabel = await screen.findByText('看板分组');
+    const panel = groupLabel.closest('.task-manager-filter-panel') as HTMLElement;
+
+    expect(within(panel).getByText('按状态')).toBeInTheDocument();
+    expect(within(panel).getByText('按场景')).toBeInTheDocument();
+    expect(panel.querySelectorAll('.task-manager-filter-panel__radio')).toHaveLength(2);
+
+    fireEvent.click(within(panel).getByText('按场景'));
     await waitFor(() => {
-      expect(document.querySelectorAll('.task-manager-filters .ant-segmented')).toHaveLength(1);
+      expect(screen.getByTestId('task-kanban-column-life')).toBeInTheDocument();
     });
-
-    const kanbanSwitchItems = document.querySelectorAll(
-      '.task-manager-filters .ant-segmented .ant-segmented-item',
-    );
-    expect(kanbanSwitchItems.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(kanbanSwitchItems[1] as Element);
-
-    await waitFor(() => {
-      expect(document.querySelectorAll('.task-manager-filters .ant-segmented')).toHaveLength(1);
-    });
-
-    expect(document.querySelector('.task-manager-filters .ant-radio-group')).toBeInTheDocument();
   });
 
-  it('stacks blocked and in-review columns vertically in status kanban mode', async () => {
+  it('renders all status kanban columns with the scenic full-width board model', async () => {
     (getDB as any).mockResolvedValueOnce({
       tasks: [
         { id: 'todo-1', title: 'Todo Task', status: 'todo', deletedAt: undefined },
@@ -193,11 +191,10 @@ describe('TaskManager Color and Recycle Bin', () => {
     const kanbanTab = await screen.findByRole('tab', { name: /看板/ });
     fireEvent.click(kanbanTab);
 
-    const secondaryStack = await screen.findByTestId('task-kanban-secondary-stack');
-    expect(secondaryStack).toHaveStyle({ flexDirection: 'column' });
-
-    expect(within(secondaryStack).getByTestId('task-kanban-column-blocked')).toBeInTheDocument();
-    expect(within(secondaryStack).getByTestId('task-kanban-column-in_review')).toBeInTheDocument();
+    const board = await screen.findByTestId('task-manager-kanban-board-scroll');
+    expect(board).toHaveClass('task-manager-kanban');
+    expect(screen.getByTestId('task-kanban-column-blocked')).toBeInTheDocument();
+    expect(screen.getByTestId('task-kanban-column-in_review')).toBeInTheDocument();
     expect(screen.getByTestId('task-kanban-column-todo')).toBeInTheDocument();
   });
 
@@ -212,11 +209,7 @@ describe('TaskManager Color and Recycle Bin', () => {
       '.task-manager-toolbar .ant-btn-primary',
     ) as HTMLButtonElement | null;
     expect(button).toBeTruthy();
-    const inlineStyle = button.getAttribute('style') || '';
-
-    expect(inlineStyle).toContain('border-radius: 999px');
-    expect(inlineStyle).toContain('height: 38px');
-    expect(inlineStyle).toContain('padding: 0px 16px');
+    expect(button).toHaveClass('task-manager-toolbar__create');
   });
 
   it('uses compact top-level tab labels and removes the toolbar AI entries', async () => {

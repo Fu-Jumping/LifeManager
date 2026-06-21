@@ -349,6 +349,22 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(screen.queryByText(/小贴士/)).not.toBeInTheDocument();
   });
 
+  it('keeps the greenhouse scene grid inside the 1180px visual QA viewport', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const sceneContentBlock = focusGardenCss.match(
+      /\.focus-greenhouse-scene__content\s*\{[\s\S]*?\n\}/,
+    )?.[0] ?? '';
+
+    expect(sceneContentBlock).toContain('grid-template-columns: clamp(360px, 31vw, 440px) minmax(0, 1fr)');
+    expect(sceneContentBlock).not.toContain('minmax(700px, 1fr)');
+    expect(focusGardenCss).toContain('grid-template-columns: minmax(270px, 1fr) minmax(240px, 280px)');
+  });
+
   it('renders the right-card background override and Figma assets with their correct semantic names', () => {
     renderRightCard();
     const mainCard = screen.getByTestId('focus-main-card');
@@ -618,7 +634,8 @@ describe('FocusTimer greenhouse scene right card', () => {
     renderRightCard(null, controller, { onStartUnavailable });
 
     expect(screen.getByTitle('开始专注')).not.toBeDisabled();
-    expect(screen.getByTitle('开始专注')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTitle('开始专注')).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByTitle('开始专注')).toHaveAttribute('data-unavailable', 'true');
     fireEvent.click(screen.getByTitle('开始专注'));
 
     expect(onStartUnavailable).toHaveBeenCalledTimes(1);

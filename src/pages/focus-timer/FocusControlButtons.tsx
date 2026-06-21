@@ -49,7 +49,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         className="focus-control-buttons__button focus-control-buttons__button--primary"
         title={primaryTitle}
         aria-label={primaryTitle}
-        aria-disabled={isPrimaryUnavailable ? 'true' : undefined}
+        data-unavailable={isPrimaryUnavailable ? 'true' : undefined}
         data-focus-control="primary"
         onClick={() => {
           if (isPrimaryUnavailable) {

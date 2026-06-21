@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-06-05
+最后更新时间：2026-06-20
 
 ## 1. 我想改导航或页面入口
 
@@ -48,21 +48,85 @@
 - `onOpenAIAssistant`
 - `buildAIAssistantLaunchRequest`
 
-## 4. 我想改任务管理看板/日历/甘特
+## 4. 我想改任务管理温室工作台、看板、日历、甘特或进度
 
 看：
 
 - `src/pages/TaskManager.tsx`
 - `src/pages/taskManagerFilters.ts`
+- `src/pages/task-manager/TaskManagerScene.tsx`
+- `src/pages/task-manager/TaskManagerScene.css`
+- `src/pages/task-manager/hooks/useTaskManagerData.ts`
+- `src/pages/task-manager/hooks/useTaskManagerViewState.ts`
+- `src/pages/task-manager/hooks/useTaskManagerDerivedData.ts`
+- `src/pages/task-manager/hooks/useTaskManagerActions.ts`
+- `src/pages/task-manager/components/TaskManagerToolbar.tsx`
+- `src/pages/task-manager/components/TaskManagerViewSwitch.tsx`
+- `src/pages/task-manager/components/TaskManagerFilterPanel.tsx`
+- `src/pages/task-manager/components/TaskManagerTaskTableView.tsx`
+- `src/pages/task-manager/components/TaskManagerKanbanView.tsx`
+- `src/pages/task-manager/components/TaskManagerQuadrantView.tsx`
+- `src/pages/task-manager/components/TaskManagerCalendarView.tsx`
+- `src/pages/task-manager/components/TaskManagerDateTaskPopup.tsx`
+- `src/pages/task-manager/components/TaskManagerGanttView.tsx`
+- `src/pages/task-manager/components/TaskManagerProgressView.tsx`
+- `src/pages/task-manager/taskManagerScrollContracts.ts`
+- `src/assets/figma-greenhouse/task-manager/*`
+- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- `scripts/visual-qa/figma-greenhouse-parity.mjs`
 - `docs/ai/MODULES/task-and-progress.md`
 
 搜索：
 
-- `task-calendar-scroll-container`
-- `value.clone().month(i)`
-- `TaskGanttResolved`
+- `task-manager-figma-scene`
+- `task-manager-stage`
+- `task-manager-workspace-shell`
+- `TaskManagerViewSwitch`
+- `TaskManagerDateTaskPopup`
+- `TASK_MANAGER_SCROLL_TEST_IDS`
+- `lmVisualPage=task-manager`
+- `task-manager-table-scroll`
+- `task-manager-date-task-popup-scroll`
+- `task-manager-gantt-scroll-container`
 - `task-gantt-label-resize-handle`
 - `DEFAULT_GANTT_LABEL_COLUMN_WIDTH`
+
+注意：
+
+- 2026-06-20 后任务管理已纳入沉浸式温室工作台；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、六视图和滚动合同拆到 `src/pages/task-manager/*`。
+- 运行时 Figma 素材在 `src/assets/figma-greenhouse/task-manager/*`，不得从运行时代码引用 `.figma/*`。
+- 业务滚动白名单以 `taskManagerScrollContracts.ts` 为准；页面根、场景壳、主舞台、主工作区外壳和工具栏不得作为业务滚动容器。
+
+## 4.1 我想改数据统计温室工作台、横向分页或统计导出
+
+看：
+
+- `src/pages/Statistics/index.tsx`
+- `src/pages/Statistics/StatisticsScene.tsx`
+- `src/pages/Statistics/StatisticsScene.css`
+- `src/pages/Statistics/statisticsMetrics.ts`
+- `src/pages/Statistics/statisticsPageModel.ts`
+- `src/pages/Statistics/statisticsRange.ts`
+- `src/pages/Statistics/statisticsScrollContracts.ts`
+- `src/pages/Statistics/exportLogic.ts`
+- `src/assets/figma-greenhouse/statistics/*`
+- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+
+搜索：
+
+- `statistics-figma-scene`
+- `statistics-horizontal-stage`
+- `statistics-category-nav`
+- `statistics-section-pager`
+- `STATISTICS_SCROLL_TEST_IDS`
+- `lmVisualPage=statistics`
+
+注意：
+
+- 2026-06-20 后数据统计已纳入沉浸式温室工作台；页面入口仍是 `src/pages/Statistics/index.tsx`，场景、横向分页、指标派生和滚动合同也放在同一 `src/pages/Statistics/*` 目录，避免 Windows 下大小写目录冲突。
+- 运行时 Figma 素材在 `src/assets/figma-greenhouse/statistics/*`，不得从运行时代码引用 `.figma/*`。
+- 页面根、工作区、顶部控制栏、横向舞台和单屏容器不得作为业务滚动容器；只允许 `statisticsScrollContracts.ts` 中的卡内明细容器滚动。
 
 ## 5. 我想改周历竖线对齐、全天栏和网格滚动行为
 

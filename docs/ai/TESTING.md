@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-06-07
+最后更新时间：2026-06-20
 
 ## 1. 常用命令
 
@@ -71,11 +71,76 @@ npm run dev
 - `src/pages/TaskManager.*.test.tsx`
 - `src/pages/TaskManager.GanttGridRegression.test.tsx`
 - `src/pages/TaskManager.ColorAndRecycle.test.tsx`
+- `src/pages/task-manager/__tests__/TaskManagerScene.test.tsx`
+- `src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx`
+- `src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx`
+- `src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx`
+- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+- `src/App.scenicPageLayout.test.tsx`
 - `src/services/projectRules.test.ts`
 - `src/services/progressRecords.test.ts`
 - `src/components/ProgressTask*.test.tsx`
 
-### 3.4 FocusTimer / 专注悬浮窗
+任务管理 Figma 温室工作台推荐定向命令：
+
+```powershell
+npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/pages/TaskManager.ColorAndRecycle.test.tsx src/pages/TaskManager.GanttGridRegression.test.tsx src/pages/TaskManager.progressDisplay.test.tsx src/pages/TaskManager.lazyModals.test.tsx src/pages/TaskManager.aiReminder.test.tsx src/pages/task-manager/__tests__/TaskManagerScene.test.tsx src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx --reporter=verbose
+npx vitest run src/pages/taskManagerFilters.test.ts src/services/taskProgressMetrics.test.ts src/services/recurringTasks.test.ts src/services/projectRules.test.ts --reporter=verbose
+```
+
+任务管理视觉 QA：
+
+```powershell
+$env:LM_RENDERER_ONLY='1'
+npx vite --host 127.0.0.1 --port 5180 --strictPort
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target task-manager --skip-exports
+```
+
+视觉 QA 必须至少覆盖 `1180x860`、`1920x1080`、`2048x1216`。脚本会输出：
+
+- `artifacts/visual-qa/figma-greenhouse/task-manager-1180x860.png`
+- `artifacts/visual-qa/figma-greenhouse/task-manager-1920x1080.png`
+- `artifacts/visual-qa/figma-greenhouse/task-manager-2048x1216.png`
+- `artifacts/visual-qa/figma-greenhouse/metadata.json`
+
+metadata 需要记录任务管理场景根、背景资产、主工作区 top / bottom / height、工具栏是否超宽、业务滚动白名单、异常外层滚动、列表固定表头与列宽对齐、甘特左列和时间轴表头材质。只做任务管理 Figma UI 时，不新增数据统计页验证。
+
+### 3.4 Statistics / 数据统计
+
+优先看：
+
+- `src/pages/Statistics/StatisticsScene.test.tsx`
+- `src/pages/Statistics/Statistics.lazySections.test.tsx`
+- `src/pages/Statistics/Statistics.defaultExportFlow.test.tsx`
+- `src/pages/Statistics/Statistics.customExport.test.tsx`
+- `src/pages/Statistics/Statistics.exportPath.test.tsx`
+- `src/pages/Statistics/Statistics.dailySummarySectionVisibility.test.tsx`
+- `src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx`
+- `src/pages/Statistics/Statistics.recurringTasks.test.ts`
+- `src/pages/Statistics/Statistics.mediaAuthorization.test.tsx`
+- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+- `src/App.scenicPageLayout.test.tsx`
+
+数据统计 Figma 温室工作台推荐定向命令：
+
+```powershell
+npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/pages/Statistics/StatisticsScene.test.tsx src/pages/Statistics/Statistics.lazySections.test.tsx src/pages/Statistics/Statistics.defaultExportFlow.test.tsx src/pages/Statistics/Statistics.customExport.test.tsx src/pages/Statistics/Statistics.exportPath.test.tsx src/pages/Statistics/Statistics.dailySummarySectionVisibility.test.tsx src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx src/pages/Statistics/Statistics.recurringTasks.test.ts src/pages/Statistics/Statistics.mediaAuthorization.test.tsx --reporter=verbose
+npx vitest run src/pages/Statistics/components/Progress/ProgressStatistics.matrixLayout.test.tsx src/pages/Statistics/components/Sleep/SleepStatistics.test.tsx src/pages/Statistics/components/Diet/DietStatistics.test.tsx --reporter=verbose
+```
+
+数据统计视觉 QA：
+
+```powershell
+$env:LM_RENDERER_ONLY='1'
+npx vite --host 127.0.0.1 --port 5180 --strictPort
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target statistics --skip-exports
+```
+
+metadata 需要记录统计场景根、背景资产、顶部控制栏是否溢出、横向舞台是否隐藏纵向滚动、分类按钮短文案与完整名、分页点是否只显示当前分类内子页、导出按钮文字、卡内滚动白名单和旧主滚动容器是否消失。
+
+### 3.5 FocusTimer / 专注悬浮窗
 
 优先看：
 
@@ -122,7 +187,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
 - 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。
 
-### 3.5 WeekView / 课程
+### 3.6 WeekView / 课程
 
 优先看：
 
@@ -130,7 +195,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`
 - `src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx`
 
-### 3.6 Theme / Settings
+### 3.7 Theme / Settings
 
 优先看：
 
@@ -138,7 +203,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - Notes 主题绑定测试
 - 主题相关 snapshot / regression 测试
 
-### 3.7 Sync / Release
+### 3.8 Sync / Release
 
 优先看：
 
@@ -212,7 +277,7 @@ Get-CimInstance Win32_Process | Where-Object {
 
 ### 4.6 做 Figma 场景页截图 QA 时
 
-- 对 `DailySummary / Calendar / Notes / JournalLibrary / FocusTimer` 这类 `lmVisualPage=*` 场景，优先使用 renderer-only Vite 进程，避免 Electron dev plugin 在自动化环境下自行退出。
+- 对 `DailySummary / Calendar / Notes / JournalLibrary / FocusTimer / TaskManager` 这类 `lmVisualPage=*` 场景，优先使用 renderer-only Vite 进程，避免 Electron dev plugin 在自动化环境下自行退出。
 - 当前仓库可用：
 
 ```powershell

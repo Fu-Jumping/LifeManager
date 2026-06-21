@@ -220,7 +220,7 @@
   display: grid;
   width: min(calc(100% - 28px), 1620px);
   height: auto;
-  grid-template-columns: clamp(360px, 31vw, 440px) minmax(700px, 1fr);
+  grid-template-columns: clamp(360px, 31vw, 440px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: clamp(16px, 2.4vw, 44px);
   align-items: end;
@@ -247,6 +247,7 @@
 .focus-greenhouse-scene__content .focus-goal-card,
 .focus-greenhouse-scene__content .focus-main-card {
   height: min(var(--focus-scene-card-height), 100%);
+  min-width: 0;
   min-height: 0;
 }
 
@@ -993,7 +994,7 @@
 
 @media (max-width: 1300px) {
   .focus-main-card {
-    grid-template-columns: minmax(310px, 1fr) minmax(280px, 300px);
+    grid-template-columns: minmax(270px, 1fr) minmax(240px, 280px);
     gap: 12px;
     padding: 24px 18px;
   }
