@@ -592,6 +592,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const workspace = document.querySelector('[data-testid="task-manager-workspace-shell"]');
   const toolbar = document.querySelector('[data-testid="task-manager-toolbar"]');
   const tableScroll = document.querySelector('[data-testid="task-manager-table-scroll"]');
+  const tableHeaderViewport = document.querySelector('[data-testid="task-manager-table-header-viewport"]');
   const topBand = document.querySelector('[data-testid="task-manager-top-band"]');
   const topLine = document.querySelector('.task-manager-figma-scene__top-line');
   const viewSwitchSurface = document.querySelector('[data-testid="task-manager-view-switch-surface"]');
@@ -674,6 +675,14 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const unexpectedScrollNodes = scrollNodes.filter((item) => {
     if (isAllowedBusinessScroll(item.testId)) return false;
     if (
+      item.testId === 'task-manager-table-header-viewport'
+      && item.horizontalOverflow
+      && item.overflowX === 'hidden'
+      && !item.verticalOverflow
+    ) {
+      return false;
+    }
+    if (
       item.testId === 'task-manager-view-switch-surface'
       && item.horizontalOverflow
       && item.overflowX === 'visible'
@@ -690,14 +699,16 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       return node ? getOverflowDetails(node) : { testId, missing: true };
     });
 
-  const tableHeaderCells = tableScroll
-    ? [...tableScroll.querySelectorAll('.task-manager-table-header__cell, .ant-table-thead th')]
+  const tableHeaderCells = tableHeaderViewport
+    ? [...tableHeaderViewport.querySelectorAll('.task-manager-table-header__cell, .ant-table-thead th')]
     : [];
   const tableBodyFirstRowCells = tableScroll
     ? [...tableScroll.querySelectorAll('.task-manager-table-row:first-of-type > [data-column-key], .ant-table-tbody tr:not(.ant-table-measure-row) td')].slice(0, tableHeaderCells.length)
     : [];
   const customTableHeader = document.querySelector('[data-testid="task-manager-table-header"]');
   const customTableHeaderStyle = customTableHeader ? window.getComputedStyle(customTableHeader) : null;
+  const tableHeaderRect = rectFor(customTableHeader);
+  const tableScrollRect = rectFor(tableScroll);
   const tableColumnWidthDeltas = tableHeaderCells.map((cell, index) => {
     const bodyCell = tableBodyFirstRowCells[index];
     if (!bodyCell) return null;
@@ -769,6 +780,9 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     viewSwitchLastButtonRightGap: viewSwitchRect && lastViewSwitchButtonRect
       ? Math.round(viewSwitchRect.right - lastViewSwitchButtonRect.right)
       : null,
+    viewSwitchBottomSignedDeltaToTopLine: viewSwitchRect && topLineRect
+      ? Math.round(viewSwitchRect.bottom - topLineRect.top)
+      : null,
     viewSwitchBottomDeltaToTopLine: viewSwitchRect && topLineRect
       ? Math.round(Math.abs(viewSwitchRect.bottom - topLineRect.top))
       : null,
@@ -839,8 +853,14 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       hasScroll: Boolean(tableScroll),
       scrollHasTransientClass: tableScroll?.classList.contains('transient-scrollbars') ?? false,
       hasStickyHolder: Boolean(tableScroll?.querySelector('.ant-table-sticky-holder')),
+      hasHeaderViewport: Boolean(tableHeaderViewport),
+      headerInsideBodyScroll: Boolean(customTableHeader && tableScroll?.contains(customTableHeader)),
+      headerViewportContainsHeader: Boolean(customTableHeader && tableHeaderViewport?.contains(customTableHeader)),
       headerPosition: customTableHeaderStyle?.position ?? null,
       headerTop: customTableHeaderStyle?.top ?? null,
+      headerBottomToBodyTopDelta: tableHeaderRect && tableScrollRect
+        ? Math.round(tableHeaderRect.bottom - tableScrollRect.top)
+        : null,
       headerFontSize: customTableHeaderStyle ? parsePx(customTableHeaderStyle.fontSize) : null,
       headerCellCount: tableHeaderCells.length,
       bodyCellCount: tableBodyFirstRowCells.length,
@@ -857,6 +877,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const firstTaskCard = document.querySelector('.task-manager-task-card');
   const firstTaskCardStyle = firstTaskCard ? window.getComputedStyle(firstTaskCard) : null;
   const kanbanTaskCardCount = document.querySelectorAll('.task-manager-task-card').length;
+  const kanbanHeaders = [...document.querySelectorAll('.task-manager-kanban__column-header')];
   const kanbanSnapshot = {
     badgeBackgrounds: [
       ...document.querySelectorAll(
@@ -864,6 +885,13 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       ),
     ].map((node) => window.getComputedStyle(node).backgroundColor),
     taskCardCount: kanbanTaskCardCount,
+    headerCount: kanbanHeaders.length,
+    headersUsingTopSwitchAsset: kanbanHeaders.filter((header) => (
+      header.classList.contains('task-manager-material-header')
+      || header.getAttribute('data-asset-name') === 'mq4ok10i-z94853y.svg'
+      || String(header.getAttribute('style') ?? '').includes('mq4ok10i-z94853y')
+      || String(window.getComputedStyle(header).backgroundImage ?? '').includes('mq4ok10i-z94853y')
+    )).length,
     firstTaskCardBackground: firstTaskCardStyle?.backgroundImage || firstTaskCardStyle?.backgroundColor || null,
     firstTaskCardBorderRadius: firstTaskCardStyle ? parsePx(firstTaskCardStyle.borderTopLeftRadius) : null,
     firstTaskCardBorderColor: firstTaskCardStyle?.borderTopColor ?? null,
@@ -916,6 +944,9 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   }
 
   const ganttScroll = document.querySelector('[data-testid="task-manager-gantt-scroll-container"]');
+  const ganttControls = document.querySelector('.task-manager-gantt__controls');
+  const ganttContent = document.querySelector('[data-testid="task-gantt-content"]');
+  const ganttView = document.querySelector('.task-manager-gantt');
   const ganttHeaderLabel = document.querySelector('[data-testid="task-gantt-header-label"]');
   const ganttResizeHandle = document.querySelector('[data-testid="task-gantt-label-resize-handle"]');
   const ganttMaterialNodes = [...document.querySelectorAll('.task-manager-gantt__material')];
@@ -923,8 +954,11 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const ganttTodayNodes = [...document.querySelectorAll('.task-manager-gantt__header-day--today, .task-manager-gantt__grid-day--today')];
   const ganttHeaderDay = document.querySelector('.task-manager-gantt__header-day');
   const ganttRows = [...document.querySelectorAll('.task-manager-gantt__row')];
+  const ganttHeaderDays = [...document.querySelectorAll('.task-manager-gantt__header-day')];
   const headerLabelClasses = [...(ganttHeaderLabel?.classList ?? [])];
   const headerDayClasses = [...(ganttHeaderDay?.classList ?? [])];
+  const ganttControlsRect = rectFor(ganttControls);
+  const ganttViewRect = rectFor(ganttView);
 
   return {
     ...initial,
@@ -955,6 +989,13 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       weekendNodeCount: ganttWeekendNodes.length,
       todayNodeCount: ganttTodayNodes.length,
       rowCount: ganttRows.length,
+      headerDayCount: ganttHeaderDays.length,
+      visibleDayCount: Number.parseInt(ganttContent?.getAttribute('data-visible-day-count') ?? '', 10) || null,
+      rangeStart: ganttContent?.getAttribute('data-range-start') ?? null,
+      rangeEnd: ganttContent?.getAttribute('data-range-end') ?? null,
+      hasForwardTenButton: Boolean([...document.querySelectorAll('.task-manager-gantt__controls button')]
+        .some((button) => button.textContent?.includes('后10天'))),
+      controlsTopGap: ganttControlsRect && ganttViewRect ? Math.round(ganttControlsRect.top - ganttViewRect.top) : null,
       scrollDetails: ganttScroll ? getOverflowDetails(ganttScroll) : null,
     },
   };
@@ -1047,8 +1088,14 @@ const assertTaskManagerChecks = (checks, viewport) => {
   if (checks.viewSwitchLastButtonRightGap === null || checks.viewSwitchLastButtonRightGap < 38) {
     failures.push(`view switch last button overlaps the curved reserve area: gap=${checks.viewSwitchLastButtonRightGap}`);
   }
-  if (checks.viewSwitchBottomDeltaToTopLine === null || checks.viewSwitchBottomDeltaToTopLine > 3) {
-    failures.push(`view switch bottom and top-line are misaligned: delta=${checks.viewSwitchBottomDeltaToTopLine}`);
+  if (
+    checks.viewSwitchBottomSignedDeltaToTopLine === null
+    || Math.abs(checks.viewSwitchBottomSignedDeltaToTopLine) > 1
+    || checks.viewSwitchBottomSignedDeltaToTopLine < 0
+  ) {
+    failures.push(
+      `view switch bottom and top-line are misaligned or too high: signedDelta=${checks.viewSwitchBottomSignedDeltaToTopLine}, absDelta=${checks.viewSwitchBottomDeltaToTopLine}`,
+    );
   }
   if (checks.viewPanelOverflow !== 'visible' || checks.viewPanelInnerOverflow !== 'hidden') {
     failures.push(
@@ -1097,6 +1144,9 @@ const assertTaskManagerChecks = (checks, viewport) => {
   const redKanbanBadge = checks.kanban?.badgeBackgrounds?.find((background) => forbiddenKanbanBadgeBackgrounds.has(background));
   if (redKanbanBadge) {
     failures.push(`kanban badge still uses AntD red background: ${redKanbanBadge}`);
+  }
+  if (checks.kanban?.headerCount > 0 && checks.kanban.headersUsingTopSwitchAsset > 0) {
+    failures.push(`kanban headers still reuse top view switch outline: count=${checks.kanban.headersUsingTopSwitchAsset}`);
   }
   if (
     checks.kanban?.taskCardCount > 0
@@ -1209,11 +1259,20 @@ const assertTaskManagerChecks = (checks, viewport) => {
   if (!checks.table.hasScroll || !checks.table.scrollHasTransientClass) {
     failures.push('table scroll container is missing or does not use transient scrollbars');
   }
+  if (
+    !checks.table.hasHeaderViewport
+    || !checks.table.headerViewportContainsHeader
+    || checks.table.headerInsideBodyScroll
+  ) {
+    failures.push(
+      `table header must be outside body scroll fade: hasViewport=${checks.table.hasHeaderViewport}, contains=${checks.table.headerViewportContainsHeader}, insideBody=${checks.table.headerInsideBodyScroll}`,
+    );
+  }
   if (!checks.usesAntTable && checks.table.hasStickyHolder) {
     failures.push('legacy AntD sticky header holder is still rendered');
   }
-  if (!checks.usesAntTable && (checks.table.headerPosition !== 'sticky' || checks.table.headerTop !== '0px')) {
-    failures.push(`custom table header must be sticky at top: position=${checks.table.headerPosition}, top=${checks.table.headerTop}`);
+  if (!checks.usesAntTable && checks.table.headerBottomToBodyTopDelta !== 0) {
+    failures.push(`custom table header bottom must align with body scroll top: delta=${checks.table.headerBottomToBodyTopDelta}`);
   }
   if (
     checks.table.headerCellCount > 0
@@ -1239,6 +1298,15 @@ const assertTaskManagerChecks = (checks, viewport) => {
   if (checks.gantt.weekendNodeCount < 2) failures.push('gantt weekend columns are missing');
   if (checks.gantt.todayNodeCount < 2) failures.push('gantt today marker is missing');
   if (checks.gantt.rowCount < 1) failures.push('gantt fixture did not render task rows');
+  if (checks.gantt.headerDayCount !== 32 || checks.gantt.visibleDayCount !== 32) {
+    failures.push(`gantt default range must render 32 day columns: header=${checks.gantt.headerDayCount}, data=${checks.gantt.visibleDayCount}`);
+  }
+  if (!checks.gantt.hasForwardTenButton) {
+    failures.push('gantt forward control must be labelled 后10天');
+  }
+  if (checks.gantt.controlsTopGap === null || checks.gantt.controlsTopGap < 10) {
+    failures.push(`gantt controls are too close to the card top: gap=${checks.gantt.controlsTopGap}`);
+  }
 
   if (failures.length > 0) {
     throw new Error(`Task manager visual QA failed at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);

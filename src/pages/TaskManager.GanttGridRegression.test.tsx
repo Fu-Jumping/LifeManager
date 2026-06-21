@@ -76,9 +76,10 @@ describe('TaskManager gantt grid regression', () => {
     const content = await screen.findByTestId('task-gantt-content');
 
     expect(content).toHaveStyle({
-      width: '2640px',
+      width: '1480px',
       height: '1960px',
     });
+    expect(content).toHaveAttribute('data-visible-day-count', '32');
 
     expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
   });
@@ -129,11 +130,12 @@ describe('TaskManager gantt grid regression', () => {
     await screen.findByTestId('task-gantt-content');
 
     expect(await screen.findByText('前30天')).toBeInTheDocument();
-    expect(screen.getByText('后30天')).toBeInTheDocument();
+    expect(screen.getByText('后10天')).toBeInTheDocument();
     expect(screen.getByText('任务')).toBeInTheDocument();
     expect(screen.queryByText('Prev 30d')).not.toBeInTheDocument();
     expect(screen.queryByText('Today')).not.toBeInTheDocument();
     expect(screen.queryByText('Next 30d')).not.toBeInTheDocument();
+    expect(screen.queryByText('后30天')).not.toBeInTheDocument();
     expect(screen.queryByText('Task')).not.toBeInTheDocument();
   });
 

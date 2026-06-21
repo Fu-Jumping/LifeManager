@@ -67,6 +67,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 }) => {
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
+  const headerViewportRef = useRef<HTMLDivElement | null>(null);
   const resizeStateRef = useRef<ColumnResizeState | null>(null);
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
   const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
@@ -148,6 +149,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     };
     setResizingKey(column.key);
     tableScrollbar.showScrollbar();
+  };
+
+  const handleTableScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
+    tableScrollbar.handleScroll(event);
+    if (headerViewportRef.current) {
+      headerViewportRef.current.scrollLeft = event.currentTarget.scrollLeft;
+    }
   };
 
   const renderHeaderCell = (column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number]) => {
@@ -265,39 +273,45 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     >
       <div className="task-manager-table-view__frame" data-testid="task-manager-list-card">
         <div
+          ref={headerViewportRef}
+          className="task-manager-table-header-viewport"
+          data-testid="task-manager-table-header-viewport"
+        >
+          <div
+            className="task-manager-table-header"
+            data-testid="task-manager-table-header"
+            data-column-template={tableColumnTemplate}
+          >
+            {TASK_MANAGER_TABLE_COLUMNS.map((column) => (
+              <div
+                key={column.key}
+                className={`task-manager-table-header__cell${resizingKey === column.key ? ' task-manager-table-header__cell--resizing' : ''}`}
+                data-column-key={column.key}
+              >
+                {renderHeaderCell(column)}
+                {column.resizable !== false ? (
+                  <span
+                    className="task-manager-table-header__resize-handle"
+                    role="separator"
+                    aria-label={`调整${column.label}列宽`}
+                    aria-orientation="vertical"
+                    aria-valuenow={columnWidths[column.key]}
+                    aria-valuemin={column.minWidth}
+                    aria-valuemax={column.maxWidth}
+                    tabIndex={-1}
+                    onPointerDown={(event) => handleResizeStart(column, event)}
+                  />
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div
           data-testid="task-manager-table-scroll"
           className={`task-manager-table-view__scroll task-manager-scroll-fade-y ${tableScrollbar.scrollbarClassName}`}
-          onScroll={tableScrollbar.handleScroll}
+          onScroll={handleTableScroll}
         >
           <div className="task-manager-table-view__surface">
-            <div
-              className="task-manager-table-header"
-              data-testid="task-manager-table-header"
-              data-column-template={tableColumnTemplate}
-            >
-              {TASK_MANAGER_TABLE_COLUMNS.map((column) => (
-                <div
-                  key={column.key}
-                  className={`task-manager-table-header__cell${resizingKey === column.key ? ' task-manager-table-header__cell--resizing' : ''}`}
-                  data-column-key={column.key}
-                >
-                  {renderHeaderCell(column)}
-                  {column.resizable !== false ? (
-                    <span
-                      className="task-manager-table-header__resize-handle"
-                      role="separator"
-                      aria-label={`调整${column.label}列宽`}
-                      aria-orientation="vertical"
-                      aria-valuenow={columnWidths[column.key]}
-                      aria-valuemin={column.minWidth}
-                      aria-valuemax={column.maxWidth}
-                      tabIndex={-1}
-                      onPointerDown={(event) => handleResizeStart(column, event)}
-                    />
-                  ) : null}
-                </div>
-              ))}
-            </div>
           {sortedTasks.length > 0 ? (
             <div className="task-manager-table-body">
               {sortedTasks.map((task) => {

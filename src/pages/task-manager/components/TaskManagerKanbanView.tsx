@@ -3,7 +3,6 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskStatus } from '../../../types';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import TaskManagerTaskCard from './TaskManagerTaskCard';
 
 type TaskManagerKanbanViewProps = {
@@ -25,9 +24,6 @@ type TaskManagerKanbanColumnProps = {
   onDelete?: (task: Task) => void;
 };
 
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
-const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
-
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
   tasks,
@@ -47,11 +43,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
           {...provided.droppableProps}
           className={`task-manager-kanban__column${snapshot.isDraggingOver ? ' task-manager-kanban__column--drag-over' : ''}`}
         >
-          <header
-            className="task-manager-kanban__column-header task-manager-material-header"
-            data-asset-name={taskManagerGroups.kanbanHeader}
-            style={{ backgroundImage: `url("${taskManagerAssets[taskManagerGroups.kanbanHeader]}")` }}
-          >
+          <header className="task-manager-kanban__column-header">
             <span>{column.title}</span>
             <span className="task-manager-kanban__badge" data-testid={`task-manager-kanban-count-${column.id}`}>
               {tasks.length}

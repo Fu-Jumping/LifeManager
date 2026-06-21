@@ -271,6 +271,14 @@
 - 防复犯检查项：视觉 QA 检查统计 topbar / range 父层不裁阴影且 `scrollWidth <= clientWidth`；检查左藤蔓 rect 在 workspace 裁切边界内但跨出主卡边界；检查视图切换按钮宽度差、最后按钮右侧安全间距、文字图标中心线和 top-line 底线误差；组件测试检查列宽拖拽后表头和行模板同步；筛选按钮测试检查 `aria-expanded` 与 open class。
 - 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / TaskManagerTaskTableView / TaskManagerToolbar / StatisticsScene / visual QA
 
+- 日期：2026-06-21
+- 错误现象：任务管理顶部视图切换外边框下边缘仍比右侧标题栏底线偏上；筛选弹窗打开后箭头旋转 180 度变成朝左而不是朝下；甘特图默认显示近 60 天，不符合“昨日到后 30 天”；列表纵向滚动羽化从包含固定表头的容器顶部开始，造成标题栏覆盖内容；看板列头误用了顶部视图切换的外弧轮廓；甘特图控制按钮贴到卡片内层顶边。
+- 错误方向：用独立 `bottom` 值估算 view switch 和 top-line 的 y 坐标；只实现“有旋转”而没有核对图标原始朝向；把甘特前后 30 天当作默认范围；将固定表头和 body 放进同一个纵向滚动容器；复用 `mq4ok10i-z94853y.svg` 作为普通列头背景；只给甘特滚动区加边框而没有给控制区留内边距。
+- 正确做法：顶部底线必须使用同源 CSS 变量，视觉 QA 使用 signed delta 检查 view switch bottom 与 top-line top 误差且不允许底边偏上；筛选箭头资产默认朝右时，open 态应 `rotate(90deg)` 朝下；甘特默认范围固定为今日前 1 天到今日后 30 天，包含端点共 32 列，后退 30 天、前进 10 天；列表固定表头作为 body 滚动容器的 sibling，表头只同步横向 scrollLeft，纵向羽化只作用于 body；看板列头不得使用顶部切换 SVG 或 `task-manager-material-header`；甘特控制区距内层顶边至少 10px。
+- 触发条件：任务管理顶部工具带、筛选按钮、甘特日期范围、列表表格结构、看板列头或视觉 QA 调整时。
+- 防复犯检查项：组件测试检查筛选 open class 表示“朝下”、甘特 `data-visible-day-count=32`、列表表头不在 `task-manager-table-scroll` 内、看板列头没有 `task-manager-material-header` 和 `mq4ok10i-z94853y.svg`；视觉 QA 检查 top-line signed delta、列表 header bottom 不大于 body scroll top、甘特 controls top gap 和日期列数量。
+- 关联模块：TaskManager / TaskManagerToolbar / TaskManagerGanttView / TaskManagerTaskTableView / TaskManagerKanbanView / visual QA
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。

@@ -284,12 +284,79 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 78px 112px 120px 96px 88px');
   });
 
-  it('rotates the filter arrow from the controlled dropdown open state', async () => {
+  it('keeps the list header outside the body scroll fade while preserving column templates', () => {
+    renderScene([
+      buildTask({
+        id: 'task-1',
+        title: '固定表头任务',
+        planDate: '2026-06-20',
+      }),
+    ]);
+
+    const headerViewport = screen.getByTestId('task-manager-table-header-viewport');
+    const bodyScroll = screen.getByTestId('task-manager-table-scroll');
+    const header = screen.getByTestId('task-manager-table-header');
+    const row = screen.getByTestId('task-manager-table-row');
+
+    expect(headerViewport).toContainElement(header);
+    expect(bodyScroll).not.toContainElement(header);
+    expect(bodyScroll).toHaveClass('task-manager-scroll-fade-y');
+    expect(headerViewport).not.toHaveClass('task-manager-scroll-fade-y');
+    expect(header).toHaveAttribute('data-column-template', row.getAttribute('data-column-template'));
+  });
+
+  it('uses regular greenhouse column headers in kanban instead of the top view switch outline', () => {
+    const viewState = {
+      ...buildViewState(),
+      activeTab: 'kanban' as const,
+    };
+
+    const { container } = render(
+      <TaskManagerScene
+        loading={false}
+        viewState={viewState}
+        filteredTasks={[
+          buildTask({
+            id: 'task-1',
+            title: '看板任务',
+            planDate: '2026-06-20',
+          }),
+        ]}
+        activeTasks={[]}
+        calendarViewTasks={[]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：看板视图"
+        onAddTask={vi.fn()}
+        onEditTask={vi.fn()}
+        onViewTask={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const kanbanHeaders = container.querySelectorAll('.task-manager-kanban__column-header');
+    expect(kanbanHeaders.length).toBeGreaterThan(0);
+    kanbanHeaders.forEach((header) => {
+      expect(header).not.toHaveClass('task-manager-material-header');
+      expect(header).not.toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
+      expect((header as HTMLElement).getAttribute('style') ?? '').not.toContain('mq4ok10i-z94853y.svg');
+    });
+  });
+
+  it('opens the filter arrow downward from the controlled dropdown open state', async () => {
     renderScene();
 
     const filterButton = screen.getByRole('button', { name: '筛选' });
     expect(filterButton).toHaveAttribute('aria-expanded', 'false');
     expect(filterButton).not.toHaveClass('task-manager-toolbar__filter-button--open');
+    expect(filterButton.querySelector('.task-manager-toolbar__filter-arrow')).toHaveAttribute('data-direction', 'right');
 
     fireEvent.click(filterButton);
 
@@ -297,6 +364,6 @@ describe('TaskManagerScene figma greenhouse contract', () => {
       expect(filterButton).toHaveAttribute('aria-expanded', 'true');
       expect(filterButton).toHaveClass('task-manager-toolbar__filter-button--open');
     });
-    expect(filterButton.querySelector('.task-manager-toolbar__filter-arrow')).toBeInTheDocument();
+    expect(filterButton.querySelector('.task-manager-toolbar__filter-arrow')).toHaveAttribute('data-direction', 'down');
   });
 });

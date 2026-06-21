@@ -21,6 +21,12 @@ type TaskManagerGanttViewProps = {
 const DEFAULT_GANTT_LABEL_COLUMN_WIDTH = 200;
 const MIN_GANTT_LABEL_COLUMN_WIDTH = 160;
 const MAX_GANTT_LABEL_COLUMN_WIDTH = 480;
+const GANTT_DAYS_BEFORE_TODAY = 1;
+const GANTT_DAYS_AFTER_TODAY = 30;
+const GANTT_BACK_STEP_DAYS = 30;
+const GANTT_FORWARD_STEP_DAYS = 10;
+
+const getDefaultGanttStartDate = () => dayjs().subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
 
 const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   tasks,
@@ -33,10 +39,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const ganttScrollbar = useTransientScrollbar();
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
-  const [startDate, setStartDate] = useState(dayjs().subtract(30, 'day').startOf('day'));
-  const daysBeforeToday = 30;
-  const daysAfterToday = 30;
-  const visibleDayOffsets = daysBeforeToday + daysAfterToday;
+  const [startDate, setStartDate] = useState(getDefaultGanttStartDate);
+  const visibleDayOffsets = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TODAY;
   const cellWidth = 40;
   const headerHeight = 40;
   const baseRowHeight = 48;
@@ -199,9 +203,21 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   return (
     <section className="task-manager-gantt">
       <div className="task-manager-gantt__controls">
-        <Button onClick={() => setStartDate((prev) => prev.subtract(30, 'day').startOf('day'))} icon={<LeftOutlined />}>前30天</Button>
-        <Button onClick={() => setStartDate(dayjs().subtract(daysBeforeToday, 'day').startOf('day'))}>今天</Button>
-        <Button onClick={() => setStartDate((prev) => prev.add(30, 'day').startOf('day'))} icon={<RightOutlined />}>后30天</Button>
+        <Button
+          aria-label="前30天"
+          onClick={() => setStartDate((prev) => prev.subtract(GANTT_BACK_STEP_DAYS, 'day').startOf('day'))}
+          icon={<LeftOutlined />}
+        >
+          前30天
+        </Button>
+        <Button aria-label="今天" onClick={() => setStartDate(getDefaultGanttStartDate())}>今天</Button>
+        <Button
+          aria-label="后10天"
+          onClick={() => setStartDate((prev) => prev.add(GANTT_FORWARD_STEP_DAYS, 'day').startOf('day'))}
+          icon={<RightOutlined />}
+        >
+          后10天
+        </Button>
         <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
       </div>
       <div
@@ -212,6 +228,9 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         <div
           data-testid="task-gantt-content"
           className="task-manager-gantt__content"
+          data-range-start={startDate.format('YYYY-MM-DD')}
+          data-range-end={viewEnd.format('YYYY-MM-DD')}
+          data-visible-day-count={allDates.length}
           style={{
             width: gridWidth,
             height: contentHeight,

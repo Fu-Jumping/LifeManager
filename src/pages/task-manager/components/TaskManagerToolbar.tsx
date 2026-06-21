@@ -111,7 +111,11 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
               {enabledFilterCount > 0 ? '筛选' : '全部'}
             </span>
             <span className="task-manager-toolbar__filter-divider" aria-hidden="true" />
-            <span className="task-manager-toolbar__filter-arrow" aria-hidden="true">
+            <span
+              className="task-manager-toolbar__filter-arrow"
+              data-direction={filterOpen ? 'down' : 'right'}
+              aria-hidden="true"
+            >
               <img
                 src={taskManagerAssets[taskManagerGroups.toolbar.filterIcon]}
                 data-asset-name={taskManagerGroups.toolbar.filterIcon}

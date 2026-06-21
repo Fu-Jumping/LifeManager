@@ -21,6 +21,24 @@ const tasks: Task[] = [
 ];
 
 describe('TaskManagerGanttView visual contract', () => {
+  it('defaults to yesterday through the next 30 days and uses a 10-day forward step', async () => {
+    render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
+
+    const content = await screen.findByTestId('task-gantt-content');
+    expect(content).toHaveAttribute('data-range-start', dayjs().subtract(1, 'day').format('YYYY-MM-DD'));
+    expect(content).toHaveAttribute('data-range-end', dayjs().add(30, 'day').format('YYYY-MM-DD'));
+    expect(content).toHaveAttribute('data-visible-day-count', '32');
+    expect(document.querySelectorAll('.task-manager-gantt__header-day')).toHaveLength(32);
+    expect(screen.getByRole('button', { name: /后10天/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /前30天/ }));
+    expect(content).toHaveAttribute('data-range-start', dayjs().subtract(31, 'day').format('YYYY-MM-DD'));
+
+    fireEvent.click(screen.getByRole('button', { name: '今天' }));
+    expect(content).toHaveAttribute('data-range-start', dayjs().subtract(1, 'day').format('YYYY-MM-DD'));
+    expect(content).toHaveAttribute('data-range-end', dayjs().add(30, 'day').format('YYYY-MM-DD'));
+  });
+
   it('uses matching material classes for the left task column and timeline header', async () => {
     render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
 

@@ -14,12 +14,15 @@
   --task-manager-scrollbar-thumb: rgba(32, 98, 54, 0.52);
   --task-manager-scroll-feather: 18px;
   --task-manager-view-switch-width: min(100%, 740px);
+  --task-manager-view-switch-height: 74px;
   --task-manager-view-switch-line-width: 740px;
   --task-manager-view-switch-left-pad: 16px;
   --task-manager-view-switch-right-pad: 20px;
   --task-manager-view-switch-right-reserve: 58px;
   --task-manager-panel-left-decor-space: 34px;
   --task-manager-top-band-left-inset: 24px;
+  --task-manager-top-band-padding-top: 8px;
+  --task-manager-top-boundary-y: calc(var(--task-manager-top-band-padding-top) + var(--task-manager-view-switch-height));
   position: relative;
   width: 100%;
   height: 100%;
@@ -95,7 +98,7 @@
   align-items: start;
   gap: 18px;
   min-height: 104px;
-  padding: 8px clamp(18px, 1.6vw, 24px) 24px 24px;
+  padding: var(--task-manager-top-band-padding-top) clamp(18px, 1.6vw, 24px) 24px 24px;
   border-radius: 0;
   background:
     linear-gradient(180deg, rgba(253, 252, 247, 0.34) 0%, rgba(253, 252, 247, 0) 100%);
@@ -108,7 +111,7 @@
   position: absolute;
   left: calc(var(--task-manager-top-band-left-inset) + var(--task-manager-view-switch-line-width));
   right: clamp(18px, 1.6vw, 24px);
-  bottom: 24px;
+  top: var(--task-manager-top-boundary-y);
   width: auto;
   height: 1px;
   background: #dde1d2;
@@ -201,7 +204,7 @@
 }
 
 .task-manager-toolbar__filter-button--open .task-manager-toolbar__filter-arrow {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 .task-manager-toolbar__create.ant-btn {
@@ -228,7 +231,7 @@
   gap: 0;
   min-width: 0;
   width: var(--task-manager-view-switch-width);
-  height: 74px;
+  height: var(--task-manager-view-switch-height);
   margin-top: 0;
   border: 0;
   padding: 14px var(--task-manager-view-switch-right-pad) 10px var(--task-manager-view-switch-left-pad);
@@ -582,9 +585,12 @@
 }
 
 .task-manager-table-view__frame {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .task-manager-table-header,
@@ -594,9 +600,15 @@
   align-items: start;
 }
 
+.task-manager-table-header-viewport {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .task-manager-table-header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 2;
   min-width: var(--task-table-min-width, 960px);
   border-bottom: 1px solid #d9dfc8;
@@ -673,10 +685,11 @@
 }
 
 .task-manager-table-view__scroll {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   width: 100%;
-  height: 100%;
+  height: auto;
 }
 
 .task-manager-table-view__scroll::-webkit-scrollbar {
@@ -955,12 +968,17 @@
   gap: 8px;
   min-height: 52px;
   border: 0;
-  border-radius: 0 0 12px 12px;
-  padding: 14px 14px 8px;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
+  border-bottom: 1px solid rgba(177, 196, 146, 0.56);
+  border-radius: 0 0 10px 10px;
+  padding: 12px 14px 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 250, 224, 0.94), rgba(231, 241, 207, 0.9)),
+    rgba(245, 250, 232, 0.9);
+  color: #235f35;
   font-weight: 800;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    0 6px 12px rgba(73, 90, 48, 0.08);
 }
 
 .task-manager-kanban__badge,
@@ -1226,6 +1244,8 @@
 .task-manager-gantt {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  padding: 12px 12px 0;
 }
 
 .task-manager-gantt__controls {
@@ -1233,7 +1253,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin: 0 0 10px;
 }
 
 .task-manager-gantt__scroll {
@@ -1651,10 +1671,6 @@
 
   .task-manager-view-switch__indicator {
     left: var(--task-manager-view-switch-left-pad);
-  }
-
-  .task-manager-figma-scene__top-line {
-    bottom: 18px;
   }
 
   .task-manager-today-progress {
