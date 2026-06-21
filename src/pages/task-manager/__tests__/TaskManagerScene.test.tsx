@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import TaskManagerScene from '../TaskManagerScene';
@@ -199,6 +199,11 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     figmaListDecorAssetNames.forEach((assetName) => {
       expect(viewPanel.querySelector(`[data-asset-name="${assetName}"]`)).toBeInTheDocument();
     });
+    const decorLayer = viewPanel.querySelector('.task-manager-view-panel__decor-layer');
+    const innerLayer = viewPanel.querySelector('.task-manager-view-panel__inner');
+    expect(decorLayer).toBeInTheDocument();
+    expect(decorLayer?.querySelector('[data-asset-name="mq4ok10q-5ebztwh.png"]')).toBeInTheDocument();
+    expect(innerLayer?.querySelector('[data-asset-name="mq4ok10q-5ebztwh.png"]')).not.toBeInTheDocument();
   });
 
   it('uses the Figma view switch surface and today progress card', () => {
@@ -253,5 +258,45 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     const filterButton = screen.getByRole('button', { name: '筛选' });
     expect(filterButton).toBeInTheDocument();
     expect(filterButton.querySelector('.ant-badge-count')).toHaveTextContent('0');
+  });
+
+  it('exposes session-only resizable table columns with a narrower default progress column', () => {
+    renderScene([
+      buildTask({
+        id: 'task-1',
+        title: '可调列宽任务',
+        planDate: '2026-06-20',
+      }),
+    ]);
+
+    const tableView = screen.getByTestId('task-manager-table-view');
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px 96px 78px');
+
+    const taskResizeHandle = screen.getByRole('separator', { name: '调整任务列宽' });
+    act(() => {
+      fireEvent.pointerDown(taskResizeHandle, { clientX: 100, pointerId: 1 });
+      fireEvent.pointerMove(window, { clientX: 142, pointerId: 1 });
+      fireEvent.pointerUp(window, { pointerId: 1 });
+    });
+
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 78px');
+    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 78px 112px 120px 96px 88px');
+    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 78px 112px 120px 96px 88px');
+  });
+
+  it('rotates the filter arrow from the controlled dropdown open state', async () => {
+    renderScene();
+
+    const filterButton = screen.getByRole('button', { name: '筛选' });
+    expect(filterButton).toHaveAttribute('aria-expanded', 'false');
+    expect(filterButton).not.toHaveClass('task-manager-toolbar__filter-button--open');
+
+    fireEvent.click(filterButton);
+
+    await waitFor(() => {
+      expect(filterButton).toHaveAttribute('aria-expanded', 'true');
+      expect(filterButton).toHaveClass('task-manager-toolbar__filter-button--open');
+    });
+    expect(filterButton.querySelector('.task-manager-toolbar__filter-arrow')).toBeInTheDocument();
   });
 });

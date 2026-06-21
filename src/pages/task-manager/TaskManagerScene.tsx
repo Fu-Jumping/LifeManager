@@ -220,17 +220,19 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
             <div className="task-manager-figma-scene__top-line" aria-hidden="true" />
           </header>
           <main className="task-manager-view-panel" data-testid="task-manager-view-panel">
-            {CONTENT_PANEL_DECORATIONS.map((decor) => (
-              <img
-                key={decor.name}
-                className={decor.className}
-                src={taskManagerAssets[decor.name]}
-                data-asset-name={decor.name}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-              />
-            ))}
+            <div className="task-manager-view-panel__decor-layer" aria-hidden="true">
+              {CONTENT_PANEL_DECORATIONS.map((decor) => (
+                <img
+                  key={decor.name}
+                  className={decor.className}
+                  src={taskManagerAssets[decor.name]}
+                  data-asset-name={decor.name}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                />
+              ))}
+            </div>
             <div className="task-manager-view-panel__inner">
               {renderActiveView()}
             </div>

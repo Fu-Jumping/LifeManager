@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Popconfirm, Progress, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
@@ -31,8 +31,25 @@ type SortState = {
   direction: 'ascend' | 'descend';
 };
 
+type TaskManagerTableColumnKey = (typeof TASK_MANAGER_TABLE_COLUMNS)[number]['key'];
+type ColumnWidthState = Record<TaskManagerTableColumnKey, number>;
+type ColumnResizeState = {
+  key: TaskManagerTableColumnKey;
+  startX: number;
+  startWidth: number;
+};
+
 const taskManagerAssets = figmaGreenhouseAssets.taskManager;
 const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
+
+const clampColumnWidth = (
+  width: number,
+  column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number],
+) => Math.min(column.maxWidth, Math.max(column.minWidth, Math.round(width)));
+
+const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
+  TASK_MANAGER_TABLE_COLUMNS.map((column) => [column.key, column.defaultWidth]),
+) as ColumnWidthState;
 
 const actionIconForDelete = (task: Task) => (
   task.dateMode === 'recurring'
@@ -50,10 +67,62 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 }) => {
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
+  const resizeStateRef = useRef<ColumnResizeState | null>(null);
+  const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
+  const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
   const sortedTasks = useMemo(
     () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction),
     [sort.direction, sort.key, tasks],
   );
+  const tableColumnTemplate = useMemo(
+    () => TASK_MANAGER_TABLE_COLUMNS.map((column) => `${columnWidths[column.key]}px`).join(' '),
+    [columnWidths],
+  );
+  const tableMinWidth = useMemo(
+    () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 64),
+    [columnWidths],
+  );
+
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const resizeState = resizeStateRef.current;
+      if (!resizeState) return;
+
+      const column = TASK_MANAGER_TABLE_COLUMNS.find((item) => item.key === resizeState.key);
+      if (!column) return;
+
+      const nextWidth = clampColumnWidth(
+        resizeState.startWidth + event.clientX - resizeState.startX,
+        column,
+      );
+      setColumnWidths((current) => (
+        current[resizeState.key] === nextWidth
+          ? current
+          : { ...current, [resizeState.key]: nextWidth }
+      ));
+    };
+
+    const stopResize = () => {
+      resizeStateRef.current = null;
+      setResizingKey(null);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopResize();
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('blur', stopResize);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('blur', stopResize);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   const handleSort = (key: TaskManagerTableSortKey) => {
     setSort((current) => (
@@ -61,6 +130,24 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
         ? { key, direction: current.direction === 'ascend' ? 'descend' : 'ascend' }
         : { key, direction: 'ascend' }
     ));
+  };
+
+  const handleResizeStart = (
+    column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number],
+    event: React.PointerEvent<HTMLSpanElement>,
+  ) => {
+    if (column.resizable === false) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    resizeStateRef.current = {
+      key: column.key,
+      startX: event.clientX,
+      startWidth: columnWidths[column.key],
+    };
+    setResizingKey(column.key);
+    tableScrollbar.showScrollbar();
   };
 
   const renderHeaderCell = (column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number]) => {
@@ -168,7 +255,14 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   };
 
   return (
-    <section className="task-manager-table-view">
+    <section
+      className="task-manager-table-view"
+      data-testid="task-manager-table-view"
+      style={{
+        '--task-table-columns': tableColumnTemplate,
+        '--task-table-min-width': `${tableMinWidth}px`,
+      } as React.CSSProperties}
+    >
       <div className="task-manager-table-view__frame" data-testid="task-manager-list-card">
         <div
           data-testid="task-manager-table-scroll"
@@ -176,14 +270,31 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           onScroll={tableScrollbar.handleScroll}
         >
           <div className="task-manager-table-view__surface">
-            <div className="task-manager-table-header" data-testid="task-manager-table-header">
+            <div
+              className="task-manager-table-header"
+              data-testid="task-manager-table-header"
+              data-column-template={tableColumnTemplate}
+            >
               {TASK_MANAGER_TABLE_COLUMNS.map((column) => (
                 <div
                   key={column.key}
-                  className="task-manager-table-header__cell"
+                  className={`task-manager-table-header__cell${resizingKey === column.key ? ' task-manager-table-header__cell--resizing' : ''}`}
                   data-column-key={column.key}
                 >
                   {renderHeaderCell(column)}
+                  {column.resizable !== false ? (
+                    <span
+                      className="task-manager-table-header__resize-handle"
+                      role="separator"
+                      aria-label={`调整${column.label}列宽`}
+                      aria-orientation="vertical"
+                      aria-valuenow={columnWidths[column.key]}
+                      aria-valuemin={column.minWidth}
+                      aria-valuemax={column.maxWidth}
+                      tabIndex={-1}
+                      onPointerDown={(event) => handleResizeStart(column, event)}
+                    />
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -203,6 +314,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     key={task.id}
                     className="task-manager-table-row"
                     data-testid="task-manager-table-row"
+                    data-column-template={tableColumnTemplate}
                     onClick={() => onView(task)}
                     title={task.title}
                   >

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Badge, Button, Dropdown } from 'antd';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
@@ -61,6 +61,8 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   onAddTask,
   todayProgress,
 }) => {
+  const [filterOpen, setFilterOpen] = useState(false);
+
   return (
     <div className="task-manager-toolbar" data-testid="task-manager-toolbar">
       <div className="task-manager-toolbar__views">
@@ -71,6 +73,8 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
       </div>
       <div className="task-manager-toolbar__actions">
         <Dropdown
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
           popupRender={() => (
             <TaskManagerFilterPanel
               activeView={activeView}
@@ -98,21 +102,23 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
           placement="bottomRight"
         >
           <Button
-            className="task-manager-toolbar__icon-button task-manager-toolbar__filter-button"
+            className={`task-manager-toolbar__icon-button task-manager-toolbar__filter-button${filterOpen ? ' task-manager-toolbar__filter-button--open' : ''}`}
             aria-label="筛选"
+            aria-expanded={filterOpen}
             title="筛选"
           >
             <span className="task-manager-toolbar__filter-label">
               {enabledFilterCount > 0 ? '筛选' : '全部'}
             </span>
             <span className="task-manager-toolbar__filter-divider" aria-hidden="true" />
-            <img
-              src={taskManagerAssets[taskManagerGroups.toolbar.filterIcon]}
-              data-asset-name={taskManagerGroups.toolbar.filterIcon}
-              alt=""
-              aria-hidden="true"
-              draggable={false}
-            />
+            <span className="task-manager-toolbar__filter-arrow" aria-hidden="true">
+              <img
+                src={taskManagerAssets[taskManagerGroups.toolbar.filterIcon]}
+                data-asset-name={taskManagerGroups.toolbar.filterIcon}
+                alt=""
+                draggable={false}
+              />
+            </span>
             <Badge
               count={enabledFilterCount}
               showZero

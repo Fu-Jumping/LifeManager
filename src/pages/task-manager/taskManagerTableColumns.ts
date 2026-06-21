@@ -11,16 +11,20 @@ export type TaskManagerTableColumn = {
   key: TaskManagerTableSortKey | 'actions';
   label: string;
   sortable?: boolean;
+  defaultWidth: number;
+  minWidth: number;
+  maxWidth: number;
+  resizable?: boolean;
 };
 
 export const TASK_MANAGER_TABLE_COLUMNS: TaskManagerTableColumn[] = [
-  { key: 'task', label: '任务', sortable: true },
-  { key: 'time', label: '时间', sortable: true },
-  { key: 'progress', label: '进度', sortable: true },
-  { key: 'scene', label: '场景', sortable: true },
-  { key: 'quadrant', label: '优先级', sortable: true },
-  { key: 'status', label: '状态', sortable: true },
-  { key: 'actions', label: '操作' },
+  { key: 'task', label: '任务', sortable: true, defaultWidth: 308, minWidth: 220, maxWidth: 520 },
+  { key: 'time', label: '时间', sortable: true, defaultWidth: 96, minWidth: 76, maxWidth: 150 },
+  { key: 'progress', label: '进度', sortable: true, defaultWidth: 78, minWidth: 64, maxWidth: 140 },
+  { key: 'scene', label: '场景', sortable: true, defaultWidth: 112, minWidth: 88, maxWidth: 170 },
+  { key: 'quadrant', label: '优先级', sortable: true, defaultWidth: 120, minWidth: 96, maxWidth: 180 },
+  { key: 'status', label: '状态', sortable: true, defaultWidth: 96, minWidth: 82, maxWidth: 150 },
+  { key: 'actions', label: '操作', defaultWidth: 88, minWidth: 72, maxWidth: 112, resizable: false },
 ];
 
 export const getTaskTimeValue = (task: Task) => {

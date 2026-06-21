@@ -593,6 +593,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const toolbar = document.querySelector('[data-testid="task-manager-toolbar"]');
   const tableScroll = document.querySelector('[data-testid="task-manager-table-scroll"]');
   const topBand = document.querySelector('[data-testid="task-manager-top-band"]');
+  const topLine = document.querySelector('.task-manager-figma-scene__top-line');
   const viewSwitchSurface = document.querySelector('[data-testid="task-manager-view-switch-surface"]');
   const todayProgress = document.querySelector('[data-testid="task-manager-today-progress"]');
   const viewPanel = document.querySelector('[data-testid="task-manager-view-panel"]');
@@ -610,6 +611,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const filterButtonStyle = filterButton ? window.getComputedStyle(filterButton) : null;
   const createButtonStyle = createButton ? window.getComputedStyle(createButton) : null;
   const outerLeftDecor = document.querySelector('.task-manager-view-panel__decor--outer-left');
+  const decorLayer = document.querySelector('.task-manager-view-panel__decor-layer');
   const viewPanelInner = document.querySelector('.task-manager-view-panel__inner');
   const viewPanelStyle = viewPanel ? window.getComputedStyle(viewPanel) : null;
   const viewPanelInnerStyle = viewPanelInner ? window.getComputedStyle(viewPanelInner) : null;
@@ -701,6 +703,31 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     if (!bodyCell) return null;
     return Math.round(Math.abs(cell.getBoundingClientRect().width - bodyCell.getBoundingClientRect().width));
   });
+  const viewSwitchButtons = viewSwitchSurface
+    ? [...viewSwitchSurface.querySelectorAll('[role="tab"]')]
+    : [];
+  const viewSwitchButtonRects = viewSwitchButtons.map((button) => rectFor(button));
+  const viewSwitchButtonWidths = viewSwitchButtonRects
+    .map((rect) => rect?.width ?? null)
+    .filter((value) => Number.isFinite(value));
+  const viewSwitchButtonCenterDeltas = viewSwitchButtons.map((button) => {
+    const buttonRect = button.getBoundingClientRect();
+    const contentRects = [...button.querySelectorAll('img, span')]
+      .map((node) => node.getBoundingClientRect());
+    if (contentRects.length === 0) return null;
+    const top = Math.min(...contentRects.map((rect) => rect.top));
+    const bottom = Math.max(...contentRects.map((rect) => rect.bottom));
+    return Math.round(Math.abs(((top + bottom) / 2) - ((buttonRect.top + buttonRect.bottom) / 2)));
+  });
+  const viewSwitchButtonWidthDelta = viewSwitchButtonWidths.length > 0
+    ? Math.max(...viewSwitchButtonWidths) - Math.min(...viewSwitchButtonWidths)
+    : null;
+  const viewSwitchRect = rectFor(viewSwitchSurface);
+  const lastViewSwitchButtonRect = viewSwitchButtonRects[viewSwitchButtonRects.length - 1] ?? null;
+  const topLineRect = rectFor(topLine);
+  const outerLeftDecorRect = rectFor(outerLeftDecor);
+  const viewPanelRect = rectFor(viewPanel);
+  const workspaceRectForDecor = rectFor(workspace);
 
   const initial = {
     hasScene: Boolean(scene),
@@ -737,14 +764,30 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       : null,
     viewSwitchIndexVar: viewSwitchStyle?.getPropertyValue('--task-manager-view-index').trim() ?? null,
     viewSwitchCountVar: viewSwitchStyle?.getPropertyValue('--task-manager-view-count').trim() ?? null,
+    viewSwitchButtonWidthDelta,
+    viewSwitchButtonCenterDeltas,
+    viewSwitchLastButtonRightGap: viewSwitchRect && lastViewSwitchButtonRect
+      ? Math.round(viewSwitchRect.right - lastViewSwitchButtonRect.right)
+      : null,
+    viewSwitchBottomDeltaToTopLine: viewSwitchRect && topLineRect
+      ? Math.round(Math.abs(viewSwitchRect.bottom - topLineRect.top))
+      : null,
     viewPanelOverflow: viewPanelStyle?.overflow ?? null,
     viewPanelInnerOverflow: viewPanelInnerStyle?.overflow ?? null,
     outerLeftDecorAssetName: outerLeftDecor?.getAttribute('data-asset-name') ?? null,
     outerLeftDecorParentIsPanel: Boolean(outerLeftDecor && viewPanel && outerLeftDecor.parentElement === viewPanel),
+    outerLeftDecorParentIsDecorLayer: Boolean(outerLeftDecor && decorLayer && outerLeftDecor.parentElement === decorLayer),
     outerLeftDecorExtendsOutsidePanel: Boolean(
       outerLeftDecor
       && viewPanel
       && outerLeftDecor.getBoundingClientRect().left < viewPanel.getBoundingClientRect().left
+    ),
+    outerLeftDecorInsideWorkspaceClip: Boolean(
+      outerLeftDecorRect
+      && workspaceRectForDecor
+      && outerLeftDecorRect.left >= workspaceRectForDecor.left - 1
+      && outerLeftDecorRect.right <= workspaceRectForDecor.right + 1
+      && outerLeftDecorRect.top >= workspaceRectForDecor.top - 24
     ),
     firstPillColor: firstPillStyle?.color ?? null,
     firstPillBackground: firstPillStyle?.backgroundColor ?? null,
@@ -994,6 +1037,19 @@ const assertTaskManagerChecks = (checks, viewport) => {
   if (checks.viewSwitchCountVar !== '6') {
     failures.push(`view switch count CSS var changed: ${checks.viewSwitchCountVar}`);
   }
+  if (checks.viewSwitchButtonWidthDelta === null || checks.viewSwitchButtonWidthDelta > 2) {
+    failures.push(`view switch buttons are not evenly distributed: delta=${checks.viewSwitchButtonWidthDelta}`);
+  }
+  const offCenterButton = (checks.viewSwitchButtonCenterDeltas ?? []).find((delta) => delta !== null && delta > 3);
+  if (offCenterButton !== undefined) {
+    failures.push(`view switch button content is not vertically centered: deltas=${JSON.stringify(checks.viewSwitchButtonCenterDeltas)}`);
+  }
+  if (checks.viewSwitchLastButtonRightGap === null || checks.viewSwitchLastButtonRightGap < 38) {
+    failures.push(`view switch last button overlaps the curved reserve area: gap=${checks.viewSwitchLastButtonRightGap}`);
+  }
+  if (checks.viewSwitchBottomDeltaToTopLine === null || checks.viewSwitchBottomDeltaToTopLine > 3) {
+    failures.push(`view switch bottom and top-line are misaligned: delta=${checks.viewSwitchBottomDeltaToTopLine}`);
+  }
   if (checks.viewPanelOverflow !== 'visible' || checks.viewPanelInnerOverflow !== 'hidden') {
     failures.push(
       `view panel overflow layering changed: outer=${checks.viewPanelOverflow}, inner=${checks.viewPanelInnerOverflow}`,
@@ -1001,11 +1057,12 @@ const assertTaskManagerChecks = (checks, viewport) => {
   }
   if (
     checks.outerLeftDecorAssetName !== 'mq4ok10q-5ebztwh.png'
-    || !checks.outerLeftDecorParentIsPanel
+    || !checks.outerLeftDecorParentIsDecorLayer
     || !checks.outerLeftDecorExtendsOutsidePanel
+    || !checks.outerLeftDecorInsideWorkspaceClip
   ) {
     failures.push(
-      `left vine decor is clipped or placed in the wrong layer: asset=${checks.outerLeftDecorAssetName}, parentIsPanel=${checks.outerLeftDecorParentIsPanel}, extends=${checks.outerLeftDecorExtendsOutsidePanel}`,
+      `left vine decor is clipped or placed in the wrong layer: asset=${checks.outerLeftDecorAssetName}, parentIsDecorLayer=${checks.outerLeftDecorParentIsDecorLayer}, extends=${checks.outerLeftDecorExtendsOutsidePanel}, insideWorkspace=${checks.outerLeftDecorInsideWorkspaceClip}`,
     );
   }
   if (checks.firstPillContrastRatio !== null && checks.firstPillContrastRatio < 3.6) {
@@ -1225,6 +1282,9 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const exportButton = document.querySelector('[data-testid="statistics-export-button"]');
   const rangeTabs = document.querySelector('.statistics-range-tabs');
   const rangePicker = document.querySelector('.statistics-range-picker');
+  const topbarStyle = topbar ? window.getComputedStyle(topbar) : null;
+  const topbarRange = document.querySelector('.statistics-topbar__range');
+  const topbarRangeStyle = topbarRange ? window.getComputedStyle(topbarRange) : null;
   const summaryFloorBand = document.querySelector('[data-summary-floor-asset="mq4ojjn5-zqx2td3.png"]');
   const summaryFloor = summaryFloorBand?.querySelector('.statistics-summary-band__floor') ?? null;
   const oldMainScroll = document.querySelector('[data-testid="statistics-scroll-container"]');
@@ -1345,6 +1405,10 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     initialRangePickerWidth,
     rangeWidthSamples,
     topbarScrollDelta: topbar ? Math.round(topbar.scrollWidth - topbar.clientWidth) : null,
+    topbarOverflowX: topbarStyle?.overflowX ?? null,
+    topbarOverflowY: topbarStyle?.overflowY ?? null,
+    topbarRangeOverflowX: topbarRangeStyle?.overflowX ?? null,
+    topbarRangeOverflowY: topbarRangeStyle?.overflowY ?? null,
     categoryThumbExists: Boolean(categoryNav?.querySelector('.statistics-category-nav__thumb')),
     categoryThumbTransition: categoryNav
       ? window.getComputedStyle(categoryNav.querySelector('.statistics-category-nav__thumb') ?? categoryNav).transitionProperty
@@ -1437,6 +1501,16 @@ const assertStatisticsChecks = (checks, viewport) => {
     .find((sample) => Number.isFinite(sample.topbarScrollDelta) && sample.topbarScrollDelta > 1);
   if ((checks.topbarScrollDelta ?? 0) > 1 || topbarOverflowSample) {
     failures.push(`statistics topbar scrolls after range changes: initial=${checks.topbarScrollDelta}, sample=${JSON.stringify(topbarOverflowSample)}`);
+  }
+  if (
+    checks.topbarOverflowY !== 'visible'
+    || checks.topbarRangeOverflowY !== 'visible'
+    || checks.topbarOverflowX !== 'visible'
+    || checks.topbarRangeOverflowX !== 'visible'
+  ) {
+    failures.push(
+      `statistics topbar capsule shadows may be clipped: topbar=${checks.topbarOverflowX}/${checks.topbarOverflowY}, range=${checks.topbarRangeOverflowX}/${checks.topbarRangeOverflowY}`,
+    );
   }
   if (!checks.categoryThumbExists || !String(checks.categoryThumbTransition ?? '').includes('transform')) {
     failures.push(`statistics category thumb is missing or not animated: exists=${checks.categoryThumbExists}, transition=${checks.categoryThumbTransition}`);

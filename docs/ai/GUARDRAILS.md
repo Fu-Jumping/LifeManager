@@ -263,6 +263,14 @@
 - 防复犯检查项：检查所有 `TASK_MANAGER_SCROLL_TEST_IDS` 与允许前缀容器 `offsetWidth-clientWidth`、`offsetHeight-clientHeight` 为 0；检查 `::-webkit-scrollbar-track` / `corner` 透明；检查竖向滚动有羽化；检查 view switch 没有错误 `::after` 手写弧；检查统计分类图标 asset 不在下载图标集合且 active / inactive 都可见；检查日期 pill 切换前后宽度稳定。
 - 关联模块：TaskManager / Statistics / transient scrollbar / figma asset manifest / figma-greenhouse visual QA
 
+- 日期：2026-06-21
+- 错误现象：数据统计顶部胶囊按钮阴影被顶栏内层裁切；任务管理主卡左侧藤蔓虽然挪到主卡外层但仍被左侧可视边界裁掉；任务管理视图切换底边与右侧底线未对齐，按钮宽度不均，最后一个按钮压到 Figma 外弧区域，按钮内容偏上；列表列宽不可拖拽；筛选按钮箭头不随弹层开合旋转。
+- 错误方向：只把装饰从 `inner` 挪出来，没有继续核对 workspace / stage 是否仍在裁切；只保留 Figma 背景 SVG，没有为按钮网格排除右端弧形让位区；只检查顶栏不横向滚动，却用 `overflow: hidden` 裁掉了胶囊阴影；列表继续用单个静态 CSS grid 模板，没有把列宽作为表头和行共享状态。
+- 正确做法：装饰层必须同时满足“不在业务裁切层内”和“可视 bounding box 不越出会裁切的父级边界”；视图切换要用安全网格给右侧外弧留空，按钮等宽且内容垂直居中，底线与右侧线同源对齐；统计顶栏外层允许阴影溢出，宽度稳定由 grid / flex 尺寸控制；列表列宽拖拽只保存会话内状态，表头和行共用同一个 `grid-template-columns`；筛选按钮 open state 驱动箭头旋转和 `aria-expanded`。
+- 触发条件：任务管理顶部视图切换、主卡装饰、列表表头、筛选按钮，或数据统计顶部控制带调整时。
+- 防复犯检查项：视觉 QA 检查统计 topbar / range 父层不裁阴影且 `scrollWidth <= clientWidth`；检查左藤蔓 rect 在 workspace 裁切边界内但跨出主卡边界；检查视图切换按钮宽度差、最后按钮右侧安全间距、文字图标中心线和 top-line 底线误差；组件测试检查列宽拖拽后表头和行模板同步；筛选按钮测试检查 `aria-expanded` 与 open class。
+- 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / TaskManagerTaskTableView / TaskManagerToolbar / StatisticsScene / visual QA
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。
@@ -946,6 +954,13 @@
 - 关联模块：Git workflow / 全局协作规则
 
 ## 7.4 关键对话记录（初始）
+
+- 日期：2026-06-21
+- 对话类型：关键错误 / 关键纠偏 / 关键约束
+- 对话摘要：用户通过截图指出任务管理和数据统计二次偏差：统计顶部胶囊阴影被裁切；任务管理主卡左藤蔓仍被边界裁掉；顶部视图切换底边与右侧线不齐、按钮分布不均、进度按钮压到外弧、文字图标偏上；列表字段需要拖拽改列宽且进度列默认更窄；筛选按钮箭头应随开合旋转。
+- 落地动作：将这些反馈追加到 `2026-06-21-task-statistics-ui-detail-fix-plan.md` 的二次强制 Gate，并在任务管理 / 数据统计组件、CSS、测试和视觉 QA 中补合同。
+- 后续约束：后续修高拟真 UI 时，不能只看 DOM 是否有装饰或 SVG 是否存在，必须检查真实可视边界、父级 overflow、按钮几何、动效状态和可交互行为；列表列宽这类新交互默认先做会话内状态，除非用户明确要求持久化。
+- 关联模块：TaskManager / Statistics / Figma greenhouse visual QA
 
 - 日期：2026-06-20
 - 对话类型：关键错误 / 关键纠偏 / 关键约束
