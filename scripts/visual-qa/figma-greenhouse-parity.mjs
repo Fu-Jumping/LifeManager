@@ -554,6 +554,38 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     const parsed = Number.parseFloat(value ?? '');
     return Number.isFinite(parsed) ? parsed : null;
   };
+  const parseCssColor = (value) => {
+    if (!value) return null;
+    const rgbMatch = value.match(/rgba?\(([^)]+)\)/i);
+    if (rgbMatch) {
+      const channels = rgbMatch[1]
+        .split(/[\s,\/]+/)
+        .map((part) => Number.parseFloat(part))
+        .filter((channel) => Number.isFinite(channel));
+      if (channels.length >= 3) return channels.slice(0, 3);
+    }
+    const srgbMatch = value.match(/color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i);
+    if (srgbMatch) {
+      return srgbMatch.slice(1, 4).map((channel) => Math.round(Number.parseFloat(channel) * 255));
+    }
+    return null;
+  };
+  const relativeLuminance = ([r, g, b]) => {
+    const normalize = (channel) => {
+      const value = channel / 255;
+      return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    const [rr, gg, bb] = [normalize(r), normalize(g), normalize(b)];
+    return 0.2126 * rr + 0.7152 * gg + 0.0722 * bb;
+  };
+  const contrastRatio = (foreground, background) => {
+    const fg = parseCssColor(foreground);
+    const bg = parseCssColor(background);
+    if (!fg || !bg) return null;
+    const lighter = Math.max(relativeLuminance(fg), relativeLuminance(bg));
+    const darker = Math.min(relativeLuminance(fg), relativeLuminance(bg));
+    return Number(((lighter + 0.05) / (darker + 0.05)).toFixed(2));
+  };
 
   const scene = document.querySelector('[data-testid="task-manager-figma-scene"]');
   const stage = document.querySelector('[data-testid="task-manager-stage"]');
@@ -571,12 +603,19 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const viewSwitchButton = viewSwitchSurface?.querySelector('[role="tab"]');
   const viewSwitchButtonStyle = viewSwitchButton ? window.getComputedStyle(viewSwitchButton) : null;
   const viewSwitchStyle = viewSwitchSurface ? window.getComputedStyle(viewSwitchSurface) : null;
+  const viewSwitchAfterStyle = viewSwitchSurface ? window.getComputedStyle(viewSwitchSurface, '::after') : null;
   const todayProgressStyle = todayProgress ? window.getComputedStyle(todayProgress) : null;
   const filterButton = document.querySelector('.task-manager-toolbar__filter-button');
   const recycleButton = document.querySelector('.task-manager-toolbar__icon-button:not(.task-manager-toolbar__filter-button)');
   const createButton = document.querySelector('.task-manager-toolbar__create');
   const filterButtonStyle = filterButton ? window.getComputedStyle(filterButton) : null;
   const createButtonStyle = createButton ? window.getComputedStyle(createButton) : null;
+  const outerLeftDecor = document.querySelector('.task-manager-view-panel__decor--outer-left');
+  const viewPanelInner = document.querySelector('.task-manager-view-panel__inner');
+  const viewPanelStyle = viewPanel ? window.getComputedStyle(viewPanel) : null;
+  const viewPanelInnerStyle = viewPanelInner ? window.getComputedStyle(viewPanelInner) : null;
+  const firstPill = document.querySelector('.task-manager-table-row__pill');
+  const firstPillStyle = firstPill ? window.getComputedStyle(firstPill) : null;
   const customListRows = [...document.querySelectorAll('.task-manager-table-row')];
   const firstListRow = customListRows[0] ?? null;
   const firstListRowRect = firstListRow?.getBoundingClientRect();
@@ -609,7 +648,19 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const scrollNodes = [...document.querySelectorAll('[data-testid]')]
     .filter((node) => hasVerticalOverflow(node) || hasHorizontalOverflow(node))
     .map(getOverflowDetails);
-  const unexpectedScrollNodes = scrollNodes.filter((item) => !isAllowedBusinessScroll(item.testId));
+  const unexpectedScrollNodes = scrollNodes.filter((item) => {
+    if (isAllowedBusinessScroll(item.testId)) return false;
+    if (
+      item.testId === 'task-manager-view-switch-surface'
+      && item.horizontalOverflow
+      && item.overflowX === 'visible'
+      && !item.verticalOverflow
+      && item.scrollWidth - item.clientWidth <= 36
+    ) {
+      return false;
+    }
+    return true;
+  });
   const shellScrollDetails = contracts.nonScrollShellTestIds
     .map((testId) => {
       const node = document.querySelector(`[data-testid="${testId}"]`);
@@ -661,6 +712,22 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     viewSwitchBorderTopWidth: viewSwitchStyle ? parsePx(viewSwitchStyle.borderTopWidth) : null,
     viewSwitchBorderLeftWidth: viewSwitchStyle ? parsePx(viewSwitchStyle.borderLeftWidth) : null,
     viewSwitchBorderBottomWidth: viewSwitchStyle ? parsePx(viewSwitchStyle.borderBottomWidth) : null,
+    viewSwitchAfterBorderBottomWidth: viewSwitchAfterStyle ? parsePx(viewSwitchAfterStyle.borderBottomWidth) : null,
+    viewSwitchAfterBorderBottomRightRadius: viewSwitchAfterStyle ? parsePx(viewSwitchAfterStyle.borderBottomRightRadius) : null,
+    viewPanelOverflow: viewPanelStyle?.overflow ?? null,
+    viewPanelInnerOverflow: viewPanelInnerStyle?.overflow ?? null,
+    outerLeftDecorAssetName: outerLeftDecor?.getAttribute('data-asset-name') ?? null,
+    outerLeftDecorParentIsPanel: Boolean(outerLeftDecor && viewPanel && outerLeftDecor.parentElement === viewPanel),
+    outerLeftDecorExtendsOutsidePanel: Boolean(
+      outerLeftDecor
+      && viewPanel
+      && outerLeftDecor.getBoundingClientRect().left < viewPanel.getBoundingClientRect().left
+    ),
+    firstPillColor: firstPillStyle?.color ?? null,
+    firstPillBackground: firstPillStyle?.backgroundColor ?? null,
+    firstPillContrastRatio: firstPillStyle
+      ? contrastRatio(firstPillStyle.color, firstPillStyle.backgroundColor)
+      : null,
     todayProgressHeight: todayProgress ? Math.round(todayProgress.getBoundingClientRect().height) : null,
     filterButtonHeight: filterButton ? Math.round(filterButton.getBoundingClientRect().height) : null,
     recycleButtonHeight: recycleButton ? Math.round(recycleButton.getBoundingClientRect().height) : null,
@@ -720,11 +787,60 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     kanbanButton.click();
     await new Promise((resolve) => window.setTimeout(resolve, 420));
   }
-  const kanbanBadgeBackgrounds = [
-    ...document.querySelectorAll(
-      '.task-manager-kanban__count .ant-badge-count, .task-manager-kanban__badge, [data-testid^="task-manager-kanban-count"]',
-    ),
-  ].map((node) => window.getComputedStyle(node).backgroundColor);
+  const firstTaskCard = document.querySelector('.task-manager-task-card');
+  const firstTaskCardStyle = firstTaskCard ? window.getComputedStyle(firstTaskCard) : null;
+  const kanbanTaskCardCount = document.querySelectorAll('.task-manager-task-card').length;
+  const kanbanSnapshot = {
+    badgeBackgrounds: [
+      ...document.querySelectorAll(
+        '.task-manager-kanban__count .ant-badge-count, .task-manager-kanban__badge, [data-testid^="task-manager-kanban-count"]',
+      ),
+    ].map((node) => window.getComputedStyle(node).backgroundColor),
+    taskCardCount: kanbanTaskCardCount,
+    firstTaskCardBackground: firstTaskCardStyle?.backgroundImage || firstTaskCardStyle?.backgroundColor || null,
+    firstTaskCardBorderRadius: firstTaskCardStyle ? parsePx(firstTaskCardStyle.borderTopLeftRadius) : null,
+    firstTaskCardBorderColor: firstTaskCardStyle?.borderTopColor ?? null,
+    firstTaskCardBoxShadow: firstTaskCardStyle?.boxShadow ?? null,
+  };
+  const quadrantButton = document.querySelector('[data-testid="task-manager-view-quadrant"]');
+  if (quadrantButton instanceof HTMLElement) {
+    quadrantButton.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 420));
+  }
+  const firstQuadrantTask = document.querySelector('.task-manager-quadrant__task');
+  const firstQuadrantTaskStyle = firstQuadrantTask ? window.getComputedStyle(firstQuadrantTask) : null;
+  const quadrantTaskCount = document.querySelectorAll('.task-manager-quadrant__task').length;
+  const quadrantSnapshot = {
+    taskCount: quadrantTaskCount,
+    firstTaskBackground: firstQuadrantTaskStyle?.backgroundImage || firstQuadrantTaskStyle?.backgroundColor || null,
+    firstTaskBorderRadius: firstQuadrantTaskStyle ? parsePx(firstQuadrantTaskStyle.borderTopLeftRadius) : null,
+    firstTaskBorderColor: firstQuadrantTaskStyle?.borderTopColor ?? null,
+    firstTaskBoxShadow: firstQuadrantTaskStyle?.boxShadow ?? null,
+  };
+
+  const progressButton = document.querySelector('[data-testid="task-manager-view-progress"]');
+  if (progressButton instanceof HTMLElement) {
+    progressButton.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 420));
+  }
+  const progressView = document.querySelector('.task-manager-progress');
+  const progressProjects = document.querySelector('[data-testid="task-manager-progress-scroll"]');
+  const progressRecords = document.querySelector('[data-testid="task-manager-progress-record-scroll"]');
+  const progressStyle = progressView ? window.getComputedStyle(progressView) : null;
+  const progressColumns = progressStyle?.gridTemplateColumns
+    ?.split(' ')
+    .map((column) => Number.parseFloat(column))
+    .filter((column) => Number.isFinite(column)) ?? [];
+  const progressProjectsBox = progressProjects?.getBoundingClientRect();
+  const progressRecordsBox = progressRecords?.getBoundingClientRect();
+  const progressProjectsRect = rectFor(progressProjects);
+  const progressRecordsRect = rectFor(progressRecords);
+  const progressRecordsRightOfProjects = Boolean(
+    progressProjectsBox
+    && progressRecordsBox
+    && progressRecordsBox.left > progressProjectsBox.left
+    && progressRecordsBox.left >= progressProjectsBox.right - 2
+  );
 
   const ganttButton = document.querySelector('[data-testid="task-manager-view-gantt"]');
   if (ganttButton instanceof HTMLElement) {
@@ -745,7 +861,20 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
 
   return {
     ...initial,
-    kanbanBadgeBackgrounds,
+    kanban: kanbanSnapshot,
+    quadrant: quadrantSnapshot,
+    progress: {
+      hasView: Boolean(progressView),
+      gridTemplateColumns: progressStyle?.gridTemplateColumns ?? null,
+      numericColumnCount: progressColumns.length,
+      firstColumnWidth: progressColumns[0] ?? null,
+      secondColumnWidth: progressColumns[1] ?? null,
+      projectsHasTransientClass: progressProjects?.classList.contains('transient-scrollbars') ?? false,
+      recordsHasTransientClass: progressRecords?.classList.contains('transient-scrollbars') ?? false,
+      projectsRect: progressProjectsRect,
+      recordsRect: progressRecordsRect,
+      recordsRightOfProjects: progressRecordsRightOfProjects,
+    },
     gantt: {
       hasScroll: Boolean(ganttScroll),
       scrollHasTransientClass: ganttScroll?.classList.contains('transient-scrollbars') ?? false,
@@ -829,10 +958,39 @@ const assertTaskManagerChecks = (checks, viewport) => {
     || checks.viewSwitchBorderLeftWidth === null
     || checks.viewSwitchBorderLeftWidth < 1
     || checks.viewSwitchBorderBottomWidth === null
-    || checks.viewSwitchBorderBottomWidth > 0
+    || checks.viewSwitchBorderBottomWidth < 1
   ) {
     failures.push(
       `view switch semi-open boundary is invalid: top=${checks.viewSwitchBorderTopWidth}, left=${checks.viewSwitchBorderLeftWidth}, bottom=${checks.viewSwitchBorderBottomWidth}`,
+    );
+  }
+  if (
+    checks.viewSwitchAfterBorderBottomWidth === null
+    || checks.viewSwitchAfterBorderBottomWidth < 1
+    || checks.viewSwitchAfterBorderBottomRightRadius === null
+    || checks.viewSwitchAfterBorderBottomRightRadius < 16
+  ) {
+    failures.push(
+      `view switch right curved bottom edge is invalid: bottom=${checks.viewSwitchAfterBorderBottomWidth}, radius=${checks.viewSwitchAfterBorderBottomRightRadius}`,
+    );
+  }
+  if (checks.viewPanelOverflow !== 'visible' || checks.viewPanelInnerOverflow !== 'hidden') {
+    failures.push(
+      `view panel overflow layering changed: outer=${checks.viewPanelOverflow}, inner=${checks.viewPanelInnerOverflow}`,
+    );
+  }
+  if (
+    checks.outerLeftDecorAssetName !== 'mq4ok10q-5ebztwh.png'
+    || !checks.outerLeftDecorParentIsPanel
+    || !checks.outerLeftDecorExtendsOutsidePanel
+  ) {
+    failures.push(
+      `left vine decor is clipped or placed in the wrong layer: asset=${checks.outerLeftDecorAssetName}, parentIsPanel=${checks.outerLeftDecorParentIsPanel}, extends=${checks.outerLeftDecorExtendsOutsidePanel}`,
+    );
+  }
+  if (checks.firstPillContrastRatio !== null && checks.firstPillContrastRatio < 3.6) {
+    failures.push(
+      `list pill contrast is too low: ratio=${checks.firstPillContrastRatio}, color=${checks.firstPillColor}, background=${checks.firstPillBackground}`,
     );
   }
   if (checks.toolbarActionTopDelta !== null && checks.toolbarActionTopDelta > 8) {
@@ -862,9 +1020,56 @@ const assertTaskManagerChecks = (checks, viewport) => {
     'rgba(255, 77, 79, 1)',
     'rgba(245, 34, 45, 1)',
   ]);
-  const redKanbanBadge = checks.kanbanBadgeBackgrounds?.find((background) => forbiddenKanbanBadgeBackgrounds.has(background));
+  const redKanbanBadge = checks.kanban?.badgeBackgrounds?.find((background) => forbiddenKanbanBadgeBackgrounds.has(background));
   if (redKanbanBadge) {
     failures.push(`kanban badge still uses AntD red background: ${redKanbanBadge}`);
+  }
+  if (
+    checks.kanban?.taskCardCount > 0
+    && (
+      checks.kanban.firstTaskCardBorderRadius === null
+      || checks.kanban.firstTaskCardBorderRadius > 9
+      || !String(checks.kanban.firstTaskCardBackground ?? '').includes('linear-gradient')
+      || !String(checks.kanban.firstTaskCardBoxShadow ?? '').includes('inset')
+    )
+  ) {
+    failures.push(
+      `kanban task card lost terracotta material: count=${checks.kanban.taskCardCount}, radius=${checks.kanban.firstTaskCardBorderRadius}, background=${checks.kanban.firstTaskCardBackground}, shadow=${checks.kanban.firstTaskCardBoxShadow}`,
+    );
+  }
+  if (
+    checks.quadrant?.taskCount > 0
+    && (
+      checks.quadrant.firstTaskBorderRadius === null
+      || checks.quadrant.firstTaskBorderRadius > 9
+      || !String(checks.quadrant.firstTaskBackground ?? '').includes('linear-gradient')
+      || !String(checks.quadrant.firstTaskBoxShadow ?? '').includes('inset')
+    )
+  ) {
+    failures.push(
+      `quadrant task card lost terracotta material: count=${checks.quadrant.taskCount}, radius=${checks.quadrant.firstTaskBorderRadius}, background=${checks.quadrant.firstTaskBackground}, shadow=${checks.quadrant.firstTaskBoxShadow}`,
+    );
+  }
+  if (!checks.progress?.hasView) {
+    failures.push('progress view did not render during QA');
+  } else {
+    if (
+      viewport.width >= 1180
+      && (
+        checks.progress.numericColumnCount < 2
+        || !checks.progress.recordsRightOfProjects
+        || checks.progress.firstColumnWidth === null
+        || checks.progress.secondColumnWidth === null
+        || checks.progress.firstColumnWidth <= checks.progress.secondColumnWidth
+      )
+    ) {
+      failures.push(
+        `progress view must stay left-wide/right-narrow on desktop: columns=${checks.progress.gridTemplateColumns}, recordsRight=${checks.progress.recordsRightOfProjects}`,
+      );
+    }
+    if (!checks.progress.projectsHasTransientClass || !checks.progress.recordsHasTransientClass) {
+      failures.push('progress view project and record scroll containers must both use transient scrollbars');
+    }
   }
   if (checks.sceneBackgroundAsset !== 'mq4ok10q-778imjt.png') {
     failures.push(`task manager background asset is ${checks.sceneBackgroundAsset}`);
@@ -983,10 +1188,68 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const exportButton = document.querySelector('[data-testid="statistics-export-button"]');
   const summaryFloor = document.querySelector('[data-summary-floor-asset="mq4ojjn5-zqx2td3.png"]');
   const oldMainScroll = document.querySelector('[data-testid="statistics-scroll-container"]');
+  const parsePx = (value) => {
+    const parsed = Number.parseFloat(value ?? '');
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const stylePx = (node, property) => {
+    if (!node) return null;
+    return parsePx(window.getComputedStyle(node)[property]);
+  };
+  const firstMetricCard = document.querySelector('.statistics-metric-card');
+  const firstMetricInner = document.querySelector('.statistics-metric-card__inner');
+  const firstMetricTitle = document.querySelector('.statistics-metric-card p');
+  const firstMetricIcon = document.querySelector('.statistics-metric-card__value img');
+  const firstMetricValue = document.querySelector('.statistics-metric-card__value strong');
+  const firstMetricUnit = document.querySelector('.statistics-metric-card__value span');
+  const firstChartCard = document.querySelector('.statistics-chart-card');
+  const firstChartInner = document.querySelector('.statistics-chart-card__inner');
+  const firstChartDecor = document.querySelector('.statistics-chart-card__decor');
+  const firstArrow = document.querySelector('.statistics-stage__arrow');
+  const firstArrowStyle = firstArrow ? window.getComputedStyle(firstArrow) : null;
+  const initialVisualChecks = {
+    firstMetricCardOverflow: firstMetricCard ? window.getComputedStyle(firstMetricCard).overflow : null,
+    firstMetricInnerOverflow: firstMetricInner ? window.getComputedStyle(firstMetricInner).overflow : null,
+    metricTitleFontSize: stylePx(firstMetricTitle, 'fontSize'),
+    metricIconWidth: firstMetricIcon ? Math.round(firstMetricIcon.getBoundingClientRect().width) : null,
+    metricValueFontSize: stylePx(firstMetricValue, 'fontSize'),
+    metricUnitFontSize: stylePx(firstMetricUnit, 'fontSize'),
+    firstChartCardOverflow: firstChartCard ? window.getComputedStyle(firstChartCard).overflow : null,
+    firstChartInnerOverflow: firstChartInner ? window.getComputedStyle(firstChartInner).overflow : null,
+    firstChartDecorZIndex: firstChartDecor ? parsePx(window.getComputedStyle(firstChartDecor).zIndex) : null,
+    firstChartDecorExtendsOutsideInner: Boolean(
+      firstChartDecor
+      && firstChartInner
+      && (
+        firstChartDecor.getBoundingClientRect().right > firstChartInner.getBoundingClientRect().right
+        || firstChartDecor.getBoundingClientRect().top < firstChartInner.getBoundingClientRect().top
+        || firstChartDecor.getBoundingClientRect().bottom > firstChartInner.getBoundingClientRect().bottom
+      )
+    ),
+    summaryPlantAboveBand: Boolean(
+      document.querySelector('.statistics-summary-band__plant')
+      && document.querySelector('.statistics-summary-band')
+      && document.querySelector('.statistics-summary-band__plant').getBoundingClientRect().top
+        < document.querySelector('.statistics-summary-band').getBoundingClientRect().top
+    ),
+    summaryPlantAboveWorkspace: Boolean(
+      document.querySelector('.statistics-summary-band__plant')
+      && workspace
+      && document.querySelector('.statistics-summary-band__plant').getBoundingClientRect().top
+        >= workspace.getBoundingClientRect().top - 1
+    ),
+    arrowTransition: firstArrowStyle?.transitionProperty ?? null,
+    arrowBoxShadow: firstArrowStyle?.boxShadow ?? null,
+  };
   const categoryButtons = [...document.querySelectorAll('.statistics-category-nav button')].map((button) => ({
     text: button.textContent?.trim() ?? '',
     label: button.getAttribute('aria-label') ?? '',
     imageCount: button.querySelectorAll('img').length,
+    assetName: button.querySelector('img')?.getAttribute('data-asset-name') ?? null,
+    isActive: button.classList.contains('is-active'),
+    activeIconFilter: button.classList.contains('is-active') && button.querySelector('img')
+      ? window.getComputedStyle(button.querySelector('img')).filter
+      : null,
   }));
   const projectButton = [...document.querySelectorAll('.statistics-category-nav button')]
     .find((button) => button.getAttribute('aria-label') === '进度追踪');
@@ -1013,11 +1276,19 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     hasPager: Boolean(pager),
     hasSummaryFloor: Boolean(summaryFloor),
     hasOldMainScroll: Boolean(oldMainScroll),
+    categoryNavParentIsTopbar: Boolean(categoryNav && topbar && categoryNav.parentElement === topbar),
+    categoryThumbExists: Boolean(categoryNav?.querySelector('.statistics-category-nav__thumb')),
+    categoryThumbTransition: categoryNav
+      ? window.getComputedStyle(categoryNav.querySelector('.statistics-category-nav__thumb') ?? categoryNav).transitionProperty
+      : null,
+    categoryIndexVar: categoryNav ? window.getComputedStyle(categoryNav).getPropertyValue('--statistics-category-index').trim() : null,
+    categoryCountVar: categoryNav ? window.getComputedStyle(categoryNav).getPropertyValue('--statistics-category-count').trim() : null,
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
     sceneBackgroundImage: scene ? window.getComputedStyle(scene).backgroundImage : '',
     sceneOverflow: overflowFor(scene),
     workspaceOverflow: overflowFor(workspace),
     stageOverflow: overflowFor(stage),
+    ...initialVisualChecks,
     topbarRect: rectFor(topbar),
     workspaceRect: rectFor(workspace),
     topbarOverflows: Boolean(
@@ -1027,6 +1298,7 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     ),
     exportButtonText: exportButton?.textContent?.trim() ?? '',
     exportButtonImageCount: exportButton?.querySelectorAll('img').length ?? 0,
+    exportButtonAssetName: exportButton?.querySelector('img')?.getAttribute('data-asset-name') ?? null,
     categoryButtons,
     activeCategory: stage?.getAttribute('data-active-category') ?? null,
     pagerText: pager?.textContent?.replace(/\s+/g, '') ?? '',
@@ -1066,24 +1338,83 @@ const assertStatisticsChecks = (checks, viewport) => {
     failures.push(`statistics horizontal stage must hide vertical overflow: ${checks.stageOverflow?.overflowY}`);
   }
   if (checks.topbarOverflows) failures.push('statistics topbar overflows workspace width');
-  if (checks.exportButtonText !== '导出统计图' || checks.exportButtonImageCount !== 1) {
-    failures.push(`statistics export button contract changed: text=${checks.exportButtonText}, imageCount=${checks.exportButtonImageCount}`);
+  if (
+    checks.exportButtonText !== '导出统计图'
+    || checks.exportButtonImageCount !== 1
+    || checks.exportButtonAssetName !== 'mq4ojjmp-h3u2yq2.svg'
+  ) {
+    failures.push(
+      `statistics export button contract changed: text=${checks.exportButtonText}, imageCount=${checks.exportButtonImageCount}, asset=${checks.exportButtonAssetName}`,
+    );
+  }
+  if (!checks.categoryNavParentIsTopbar) {
+    failures.push('statistics category nav must live in the same top control band');
+  }
+  if (!checks.categoryThumbExists || !String(checks.categoryThumbTransition ?? '').includes('transform')) {
+    failures.push(`statistics category thumb is missing or not animated: exists=${checks.categoryThumbExists}, transition=${checks.categoryThumbTransition}`);
+  }
+  if (checks.categoryCountVar !== '5') {
+    failures.push(`statistics category count CSS var changed: ${checks.categoryCountVar}`);
   }
   const expectedButtons = [
-    ['全部', '全部总览'],
-    ['专注', '专注与习惯'],
-    ['项目', '进度追踪'],
-    ['睡眠', '睡眠分析'],
-    ['饮食', '饮食健康'],
+    ['全部', '全部总览', 'mq4ojjmp-ag57488.svg'],
+    ['专注', '专注与习惯', 'mq4ojjmp-n4u9gnk.svg'],
+    ['项目', '进度追踪', 'mq4ojjmp-7sv4t6e.svg'],
+    ['睡眠', '睡眠分析', 'mq4ojjmp-qyt73g0.svg'],
+    ['饮食', '饮食健康', 'mq4ojjmp-gg3afbx.svg'],
   ];
-  expectedButtons.forEach(([text, label]) => {
+  expectedButtons.forEach(([text, label, assetName]) => {
     const button = checks.categoryButtons.find((item) => item.text === text && item.label === label);
-    if (!button || button.imageCount !== 1) {
-      failures.push(`statistics category button missing or lacks Figma icon: text=${text}, label=${label}`);
+    if (!button || button.imageCount !== 1 || button.assetName !== assetName) {
+      failures.push(`statistics category button missing or uses wrong Figma icon: text=${text}, label=${label}, asset=${button?.assetName}`);
     }
   });
+  const activeButton = checks.categoryButtons.find((item) => item.isActive);
+  if (activeButton && !String(activeButton.activeIconFilter ?? '').includes('invert')) {
+    failures.push(`statistics active category icon is not made visible on the green thumb: filter=${activeButton.activeIconFilter}`);
+  }
+  if (checks.firstMetricCardOverflow !== 'visible' || checks.firstMetricInnerOverflow !== 'hidden') {
+    failures.push(
+      `statistics metric card overflow layering changed: outer=${checks.firstMetricCardOverflow}, inner=${checks.firstMetricInnerOverflow}`,
+    );
+  }
+  if (
+    checks.metricTitleFontSize === null
+    || checks.metricTitleFontSize > 16
+    || checks.metricIconWidth === null
+    || checks.metricIconWidth > 28
+    || checks.metricValueFontSize === null
+    || checks.metricValueFontSize > 30
+    || (checks.metricUnitFontSize !== null && checks.metricUnitFontSize > 18)
+  ) {
+    failures.push(
+      `statistics metric card scale is too large: title=${checks.metricTitleFontSize}, icon=${checks.metricIconWidth}, value=${checks.metricValueFontSize}, unit=${checks.metricUnitFontSize}`,
+    );
+  }
+  if (
+    checks.firstChartCardOverflow !== 'visible'
+    || checks.firstChartInnerOverflow !== 'hidden'
+    || checks.firstChartDecorZIndex === null
+    || checks.firstChartDecorZIndex < 3
+    || !checks.firstChartDecorExtendsOutsideInner
+  ) {
+    failures.push(
+      `statistics chart decor layering changed: outer=${checks.firstChartCardOverflow}, inner=${checks.firstChartInnerOverflow}, z=${checks.firstChartDecorZIndex}, extends=${checks.firstChartDecorExtendsOutsideInner}`,
+    );
+  }
+  if (!checks.summaryPlantAboveBand || !checks.summaryPlantAboveWorkspace) {
+    failures.push(
+      `statistics summary top decor is clipped or lacks safe top space: aboveBand=${checks.summaryPlantAboveBand}, aboveWorkspace=${checks.summaryPlantAboveWorkspace}`,
+    );
+  }
+  if (!String(checks.arrowTransition ?? '').includes('box-shadow') || checks.arrowBoxShadow === 'none') {
+    failures.push(`statistics page arrows lack visible interaction styling: transition=${checks.arrowTransition}, shadow=${checks.arrowBoxShadow}`);
+  }
   if (checks.activeCategory !== 'progress') {
     failures.push(`statistics project category did not activate during QA: ${checks.activeCategory}`);
+  }
+  if (checks.categoryIndexVar !== '2') {
+    failures.push(`statistics category thumb index did not follow the clicked project category: ${checks.categoryIndexVar}`);
   }
   if (!checks.pagerText.includes('进度追踪') || checks.pagerDotCount !== 3) {
     failures.push(`statistics project pager is invalid: text=${checks.pagerText}, dots=${checks.pagerDotCount}`);

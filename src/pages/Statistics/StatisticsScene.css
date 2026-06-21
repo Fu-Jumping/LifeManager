@@ -909,7 +909,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .statistics-stage__track {
+  .statistics-stage__track,
+  .statistics-category-nav__thumb {
     transition: none;
   }
 }

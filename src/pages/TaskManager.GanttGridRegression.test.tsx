@@ -199,7 +199,7 @@ describe('TaskManager gantt grid regression', () => {
     expect(screen.queryByText('Recurring')).not.toBeInTheDocument();
   });
 
-  it('uses Chinese empty state when gantt has no dated tasks', async () => {
+  it('keeps the gantt table visible with a Chinese empty grid note when there are no dated tasks', async () => {
     (getDB as any).mockResolvedValueOnce({
       tasks: [
         {
@@ -224,7 +224,11 @@ describe('TaskManager gantt grid regression', () => {
     await screen.findByText('Undated task');
     fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
 
-    expect(await screen.findByText('暂无带日期的任务')).toBeInTheDocument();
+    expect(await screen.findByTestId('task-gantt-content')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-empty-grid-note')).toHaveTextContent('当前范围暂无任务');
+    expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();
     expect(screen.queryByText('No dated tasks')).not.toBeInTheDocument();
   });
 
