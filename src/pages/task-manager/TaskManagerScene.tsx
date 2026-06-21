@@ -172,7 +172,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       data-testid="task-manager-figma-scene"
       data-background-asset={taskManagerGroups.background}
       data-ai-context-summary={aiContextSummary}
-      style={{ backgroundImage: `url(${taskManagerAssets[taskManagerGroups.background]})` }}
+      style={{ backgroundImage: `url("${taskManagerAssets[taskManagerGroups.background]}")` }}
     >
       <div className="task-manager-figma-scene__shade" aria-hidden="true" />
       <img

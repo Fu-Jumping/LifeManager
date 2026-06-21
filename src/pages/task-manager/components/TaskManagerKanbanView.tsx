@@ -50,7 +50,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
           <header
             className="task-manager-kanban__column-header task-manager-material-header"
             data-asset-name={taskManagerGroups.kanbanHeader}
-            style={{ backgroundImage: `url(${taskManagerAssets[taskManagerGroups.kanbanHeader]})` }}
+            style={{ backgroundImage: `url("${taskManagerAssets[taskManagerGroups.kanbanHeader]}")` }}
           >
             <span>{column.title}</span>
             <span className="task-manager-kanban__badge" data-testid={`task-manager-kanban-count-${column.id}`}>
@@ -59,7 +59,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
           </header>
           <div
             data-testid={`task-manager-kanban-column-scroll-${column.id}`}
-            className={`task-manager-kanban__column-scroll ${columnScrollbar.scrollbarClassName}`}
+            className={`task-manager-kanban__column-scroll task-manager-scroll-fade-y ${columnScrollbar.scrollbarClassName}`}
             onScroll={columnScrollbar.handleScroll}
           >
             {tasks.map((task, index) => (

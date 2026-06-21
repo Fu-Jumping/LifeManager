@@ -49,7 +49,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
           </header>
           <div
             data-testid={`task-manager-quadrant-scroll-${quadrant}`}
-            className={`task-manager-quadrant__scroll ${scrollbar.scrollbarClassName}`}
+            className={`task-manager-quadrant__scroll task-manager-scroll-fade-y ${scrollbar.scrollbarClassName}`}
             onScroll={scrollbar.handleScroll}
           >
             {tasks.map((task, index) => (

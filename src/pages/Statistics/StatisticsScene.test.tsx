@@ -97,11 +97,12 @@ describe('StatisticsScene Figma contracts', () => {
     expect(screen.getByRole('button', { name: '专注与习惯' })).toHaveTextContent('专注');
     expect(screen.getByRole('button', { name: '进度追踪' })).toHaveTextContent('项目');
     expect(screen.getByTestId('statistics-category-nav').querySelector('.statistics-category-nav__thumb')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '全部总览' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-ag57488.svg');
-    expect(screen.getByRole('button', { name: '专注与习惯' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-n4u9gnk.svg');
-    expect(screen.getByRole('button', { name: '进度追踪' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-7sv4t6e.svg');
-    expect(screen.getByRole('button', { name: '睡眠分析' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-qyt73g0.svg');
-    expect(screen.getByRole('button', { name: '饮食健康' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-gg3afbx.svg');
+    expect(screen.getByTestId('statistics-range-tabs-thumb')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部总览' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-yivdz8r.svg');
+    expect(screen.getByRole('button', { name: '专注与习惯' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-1njztdi.svg');
+    expect(screen.getByRole('button', { name: '进度追踪' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-88h1hkm.svg');
+    expect(screen.getByRole('button', { name: '睡眠分析' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-79zr3a9.svg');
+    expect(screen.getByRole('button', { name: '饮食健康' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-c2lsbt5.svg');
     expect(screen.getByTestId('statistics-export-button').querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-h3u2yq2.svg');
     expect(document.querySelector('[data-summary-floor-asset="mq4ojjn5-zqx2td3.png"]')).toBeInTheDocument();
     expect(document.querySelector('[data-chart-title="专注趋势"]')).toBeInTheDocument();

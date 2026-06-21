@@ -172,7 +172,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       <div className="task-manager-table-view__frame" data-testid="task-manager-list-card">
         <div
           data-testid="task-manager-table-scroll"
-          className={`task-manager-table-view__scroll ${tableScrollbar.scrollbarClassName}`}
+          className={`task-manager-table-view__scroll task-manager-scroll-fade-y ${tableScrollbar.scrollbarClassName}`}
           onScroll={tableScrollbar.handleScroll}
         >
           <div className="task-manager-table-view__surface">

@@ -27,7 +27,7 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
     <div className="task-manager-date-popup" role="dialog" aria-label={`${dateLabel}任务`}>
       <div
         data-testid="task-manager-date-task-popup-scroll"
-        className={`task-manager-date-popup__scroll ${scrollbar.scrollbarClassName}`}
+        className={`task-manager-date-popup__scroll task-manager-scroll-fade-y ${scrollbar.scrollbarClassName}`}
         onScroll={scrollbar.handleScroll}
       >
         {tasks.map((task) => {

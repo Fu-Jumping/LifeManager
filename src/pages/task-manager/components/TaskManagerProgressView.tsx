@@ -46,7 +46,7 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
     <section className="task-manager-progress">
       <div
         data-testid="task-manager-progress-scroll"
-        className={`task-manager-progress__projects ${progressProjectsScrollbar.scrollbarClassName}`}
+        className={`task-manager-progress__projects task-manager-scroll-fade-y ${progressProjectsScrollbar.scrollbarClassName}`}
         onScroll={progressProjectsScrollbar.handleScroll}
       >
         {progressTasks.map((task) => {
@@ -110,7 +110,7 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
       </div>
       <aside
         data-testid="task-manager-progress-record-scroll"
-        className={`task-manager-progress__record-flow ${progressRecordsScrollbar.scrollbarClassName}`}
+        className={`task-manager-progress__record-flow task-manager-scroll-fade-y ${progressRecordsScrollbar.scrollbarClassName}`}
         onScroll={progressRecordsScrollbar.handleScroll}
       >
         <h2>记录流</h2>

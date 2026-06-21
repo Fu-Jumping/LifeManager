@@ -255,6 +255,14 @@
 - 防复犯检查项：检查 `task-manager-view-panel__decor--outer-left` 未被内层裁切；桌面视口下 `.task-manager-progress` 仍为两列；看板和四象限任务卡呈陶土材质；甘特无任务范围仍存在 `task-gantt-content`、header 和 grid；列表标签 computed color 与背景有明显对比；`.task-manager-view-switch` 有底边，右侧有弧度，且与 `task-manager-figma-scene__top-line` 对齐。
 - 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / TaskManagerTaskCard / TaskManagerQuadrantView / TaskManagerGanttView / Figma `.figma/45_240`
 
+- 日期：2026-06-21
+- 错误现象：任务管理滚动条反复出现真实宽高占位和底色轨道，滚动时挤压内容；顶部视图切换被做成“整块圆角 + 额外手写圆弧”，不是设计稿 `mq4ok10i-z94853y.svg` 的外让位弧形接口；数据统计分类图标虽走 `categoryNav` key，但 SVG 本身仍是下载箭头，时间段切换缺少滑块动画，日期按钮宽度变化造成顶栏胶囊滚动。
+- 错误方向：只检查类名或 key 是否正确，没有检查运行时滚动条是否改变 `clientWidth/clientHeight`，也没有检查 SVG 实际 path 语义；用伪元素粗略画弧和 active 背景直接跳变替代设计稿结构与动效。
+- 正确做法：任务管理所有业务滚动容器必须 thumb-only overlay，轨道 / corner 透明，`scrollbar-gutter` 不得占位，`.is-scrolling` 不得改变滚动容器几何宽高；顶部视图切换优先完整显示 Figma 背景 SVG，并用滑动指示器表达切换；数据统计分类图标必须从语义正确资产或 derived 图标获取，并用 QA 检查其不等于下载 icon path；时间段和分类切换都使用独立滑块层，日期按钮宽度固定。
+- 触发条件：任务管理 / 数据统计滚动容器、顶部切换、分类图标、日期胶囊、视觉 QA 或 Figma 资产 manifest 调整时。
+- 防复犯检查项：检查所有 `TASK_MANAGER_SCROLL_TEST_IDS` 与允许前缀容器 `offsetWidth-clientWidth`、`offsetHeight-clientHeight` 为 0；检查 `::-webkit-scrollbar-track` / `corner` 透明；检查竖向滚动有羽化；检查 view switch 没有错误 `::after` 手写弧；检查统计分类图标 asset 不在下载图标集合且 active / inactive 都可见；检查日期 pill 切换前后宽度稳定。
+- 关联模块：TaskManager / Statistics / transient scrollbar / figma asset manifest / figma-greenhouse visual QA
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。

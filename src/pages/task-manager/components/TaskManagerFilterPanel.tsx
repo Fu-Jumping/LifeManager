@@ -64,7 +64,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
       </header>
       <div
         data-testid="task-manager-filter-panel-scroll"
-        className={`task-manager-filter-panel__body ${scrollbar.scrollbarClassName}`}
+        className={`task-manager-filter-panel__body task-manager-scroll-fade-y ${scrollbar.scrollbarClassName}`}
         onScroll={scrollbar.handleScroll}
       >
         <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">

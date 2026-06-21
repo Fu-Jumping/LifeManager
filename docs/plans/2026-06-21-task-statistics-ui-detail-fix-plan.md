@@ -12,6 +12,19 @@
 
 ## 1. 背景与范围
 
+### 本轮追加强制 Gate（2026-06-21 最新反馈）
+
+- [ ] 任务管理主卡片左上 / 左侧藤蔓必须覆盖在主卡上层，不能被主卡或任何内层业务容器裁切。
+- [ ] 任务管理视图切换必须有滑动过渡和 hover / active / focus-visible 反馈。
+- [ ] 任务管理顶部视图切换边界必须使用设计稿外让位弧形接口，禁止“整块圆角 + 额外手写圆弧”的近似；底线必须和右侧今日进度区域连续。
+- [ ] 任务管理主卡内部所有竖向滚动区域必须参考每日总结加上下羽化渐变，避免滚动内容硬裁切。
+- [ ] 任务管理所有横向和竖向滚动条必须覆盖在内容上方，不占宽高、不显示轨道底色和 corner 底色，只允许 thumb 可见；禁止用 `.is-scrolling` 改变滚动容器几何宽高。
+- [ ] 数据统计部分卡片文字、图标、数值和卡片 padding 需要继续压缩，尤其是总览页窄列指标卡。
+- [ ] 数据统计顶部 summary band（4 个卡片、本周概览贴图、桌面贴图、背景底色）高度继续压缩；不得拉伸素材贴图，只调整容器和背景区域高度。
+- [ ] 数据统计分类按钮图标不得再是下载图标；切换到任一视图后，“全部”等非当前按钮图标也不得消失。
+- [ ] 数据统计左上时间段切换必须有滑动胶囊动画。
+- [ ] 数据统计日期按钮宽度必须固定或稳定，切换日 / 周 / 月 / 自定义后不导致顶部胶囊区横向滚动或抖动。
+
 ### 用户使用角度
 
 - [ ] 数据统计页整体视觉密度要接近任务管理、每日总结、专注时钟等已完成页面，不能像放大后的展示稿。
@@ -301,7 +314,34 @@ git commit -m "docs: 更新任务统计 UI 验证记录" -m "- 补充视觉 QA �
 - [ ] `npm run lint`、`npm run test:renderer`、`npm run build` 通过或失败原因明确。
 - [ ] 最后运行 `npm run dev` 并记录结果。
 
-## 10. 自检清单
+## 10. 执行记录（2026-06-21）
+
+### 10.1 已完成修复
+
+- [x] 任务管理顶部视图切换改用真实 Figma 外让位弧形 SVG 背景，移除手写圆弧近似，并补齐滑动 indicator、hover、active、focus-visible 与 reduced motion 合同。
+- [x] 任务管理主卡左侧藤蔓移动到外层装饰 overlay，外层允许 `overflow: visible`，内层继续裁切业务内容。
+- [x] 任务管理业务滚动容器移除显式 `scrollbar-gutter` 占位，页面级改为原生 0 宽高滚动条 + overlay thumb；轨道和 corner 透明。
+- [x] 任务管理竖向业务滚动容器补充上下羽化；看板横向容器和甘特双向容器不使用上下 mask，避免误伤横向内容。
+- [x] 任务管理进度视图保持桌面左右布局，左项目卡更宽，右记录流更窄。
+- [x] 任务管理看板和四象限任务卡改为陶土材质；列表标签对比度提高；甘特图空范围保留表格、表头、网格和轻量提示。
+- [x] 数据统计分类图标替换为语义资产，并将旧下载 / 导出类图标写入禁止清单；active 图标使用浅色可见态。
+- [x] 数据统计分类切换和时间段切换都改为独立滑动 thumb；日期按钮宽度固定，切换区间不再推动顶栏横向滚动。
+- [x] 数据统计顶部控制收束为同一行；指标卡、图表卡和 summary band 尺度继续压缩，summary floor 保持 `object-fit: contain`。
+- [x] 视觉 QA 脚本加严任务管理外弧 SVG、滚动条零占位、轨道透明、竖向羽化、统计图标非下载、日期宽度稳定和 summary band 高度检查。
+
+### 10.2 验证结果
+
+- [x] `git diff --check` 通过，仅有 CRLF 换行提示。
+- [x] `npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/pages/Statistics/StatisticsScene.test.tsx src/pages/task-manager/__tests__/TaskManagerScene.test.tsx src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx --reporter=verbose` 通过。
+- [x] `node --check scripts/visual-qa/figma-greenhouse-parity.mjs` 通过。
+- [x] `node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target task-manager --skip-exports` 通过，覆盖 `1180x860`、`1920x1080`、`2048x1216`。
+- [x] `node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target statistics --skip-exports` 通过，覆盖 `1180x860`、`1920x1080`、`2048x1216`。
+- [x] `npm run lint` 通过。
+- [x] `npm run test` 通过。
+- [x] `npm run build` 通过。
+- [ ] `npm run dev` 需在提交后作为本轮最后命令执行并记录结果。
+
+## 11. 自检清单
 
 - [ ] 本计划没有占位项、模糊命令或不存在路径。
 - [ ] 每个用户编号问题都能对应到至少一个实施 Task。

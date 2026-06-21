@@ -468,8 +468,15 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 }) => {
   const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>('all');
   const [pageIndex, setPageIndex] = useState(0);
+  const rangeTypes: Array<[StatisticsRangeType, string]> = [
+    ['today', '今日'],
+    ['week', '本周'],
+    ['month', '本月'],
+    ['custom', '自定义'],
+  ];
   const activeCategory = getStatisticsCategory(activeCategoryKey);
   const activeCategoryIndex = Math.max(0, STATISTICS_CATEGORIES.findIndex((category) => category.key === activeCategoryKey));
+  const activeRangeIndex = Math.max(0, rangeTypes.findIndex(([value]) => value === rangeType));
   const activeScreens = activeCategory.screens;
   const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
@@ -513,13 +520,21 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       <section className="statistics-workspace" data-testid="statistics-workspace">
         <header className="statistics-topbar" data-testid="statistics-topbar">
           <div className="statistics-topbar__range">
-            <div className="statistics-range-tabs" role="radiogroup" aria-label="统计区间">
-              {[
-                ['today', '今日'],
-                ['week', '本周'],
-                ['month', '本月'],
-                ['custom', '自定义'],
-              ].map(([value, label]) => (
+            <div
+              className="statistics-range-tabs"
+              role="radiogroup"
+              aria-label="统计区间"
+              style={{
+                '--statistics-range-index': activeRangeIndex,
+                '--statistics-range-count': rangeTypes.length,
+              } as React.CSSProperties}
+            >
+              <span
+                className="statistics-range-tabs__thumb"
+                data-testid="statistics-range-tabs-thumb"
+                aria-hidden="true"
+              />
+              {rangeTypes.map(([value, label]) => (
                 <button
                   type="button"
                   role="radio"

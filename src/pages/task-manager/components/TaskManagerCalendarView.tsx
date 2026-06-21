@@ -128,7 +128,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     <section className="task-manager-calendar">
       <div
         data-testid="task-manager-calendar-scroll"
-        className={`task-manager-calendar__scroll ${calendarScrollbar.scrollbarClassName}`}
+        className={`task-manager-calendar__scroll task-manager-scroll-fade-y ${calendarScrollbar.scrollbarClassName}`}
         onScroll={calendarScrollbar.handleScroll}
       >
         <Calendar

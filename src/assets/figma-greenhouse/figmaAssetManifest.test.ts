@@ -435,12 +435,23 @@ describe('figma greenhouse asset manifest', () => {
     expect(statisticsGroups.background.lowerScene).toBe('mq4ojjn5-mbvsovk.png');
     expect(statisticsGroups.topBar.exportIcon).toBe('mq4ojjmp-h3u2yq2.svg');
     expect(statisticsGroups.categoryNav).toEqual({
-      all: 'mq4ojjmp-ag57488.svg',
-      focus: 'mq4ojjmp-n4u9gnk.svg',
-      progress: 'mq4ojjmp-7sv4t6e.svg',
-      sleep: 'mq4ojjmp-qyt73g0.svg',
-      diet: 'mq4ojjmp-gg3afbx.svg',
+      all: 'mq4ojjmp-yivdz8r.svg',
+      focus: 'mq4ojjmp-1njztdi.svg',
+      progress: 'mq4ojjmp-88h1hkm.svg',
+      sleep: 'mq4ojjmp-79zr3a9.svg',
+      diet: 'mq4ojjmp-c2lsbt5.svg',
     });
+    expect(statisticsGroups.forbiddenCategoryDownloadIcons).toEqual([
+      'mq4ojjmp-ag57488.svg',
+      'mq4ojjmp-n4u9gnk.svg',
+      'mq4ojjmp-7sv4t6e.svg',
+      'mq4ojjmp-qyt73g0.svg',
+      'mq4ojjmp-gg3afbx.svg',
+    ]);
+    expect(Object.values(statisticsGroups.categoryNav)).not.toContain(statisticsGroups.topBar.exportIcon);
+    expect(Object.values(statisticsGroups.categoryNav)).not.toEqual(
+      expect.arrayContaining(statisticsGroups.forbiddenCategoryDownloadIcons),
+    );
     expect(statisticsGroups.chartDecorations.habitLine).toBe('mq4ojjmq-ba2jkwa.svg');
     expect(statisticsGroups.progressDecorations.heatmapFloor).toBe('mq4ojjn6-gwt27cl.png');
     expect(statisticsAssets).toContain('mq4ojjn5-s4j7p12.png');
