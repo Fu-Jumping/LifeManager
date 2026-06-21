@@ -17,6 +17,30 @@ import './TaskManagerScene.css';
 
 type TaskManagerViewState = ReturnType<typeof useTaskManagerViewState>;
 
+const TASK_MANAGER_TOP_BOUNDARY_VIEW_BOX = '0 0 740 90';
+const TASK_MANAGER_TOP_BOUNDARY_FILL_PATH = [
+  'M16 0.5H677',
+  'C697.158 0.5 713.5 16.8416 713.5 37',
+  'C713.5 49.6619 719.828 61.4861 730.363 68.5098',
+  'L737.849 73.5',
+  'H16',
+  'C7.43959 73.5 0.5 66.5604 0.5 58',
+  'V16',
+  'C0.5 7.43959 7.43959 0.5 16 0.5',
+  'Z',
+].join(' ');
+const TASK_MANAGER_TOP_BOUNDARY_STROKE_PATH = [
+  'M16 0.5H677',
+  'C697.158 0.5 713.5 16.8416 713.5 37',
+  'C713.5 49.6619 719.828 61.4861 730.363 68.5098',
+  'L737.849 73.5',
+  'H2000',
+  'M737.849 73.5H16',
+  'C7.43959 73.5 0.5 66.5604 0.5 58',
+  'V16',
+  'C0.5 7.43959 7.43959 0.5 16 0.5',
+].join(' ');
+
 type TaskManagerSceneProps = {
   loading: boolean;
   viewState: TaskManagerViewState;
@@ -192,6 +216,21 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       <div className="task-manager-figma-scene__stage" data-testid="task-manager-stage">
         <div className="task-manager-figma-scene__workspace" data-testid="task-manager-workspace-shell">
           <header className="task-manager-figma-scene__top-band" data-testid="task-manager-top-band">
+            <svg
+              className="task-manager-figma-scene__top-boundary"
+              data-testid="task-manager-top-boundary"
+              data-boundary-source="unified-svg"
+              data-left-baseline="73.5"
+              data-right-baseline="73.5"
+              data-arc-baseline="73.5"
+              data-source-asset={taskManagerGroups.viewSwitchBackground}
+              viewBox={TASK_MANAGER_TOP_BOUNDARY_VIEW_BOX}
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path className="task-manager-figma-scene__top-boundary-fill" d={TASK_MANAGER_TOP_BOUNDARY_FILL_PATH} />
+              <path className="task-manager-figma-scene__top-boundary-stroke" d={TASK_MANAGER_TOP_BOUNDARY_STROKE_PATH} />
+            </svg>
             <TaskManagerToolbar
               activeView={viewState.activeTab}
               onViewChange={(view: TaskManagerViewKey) => viewState.setActiveTab(view)}
@@ -217,7 +256,6 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               onAddTask={onAddTask}
               todayProgress={<TaskManagerTodayProgress tasks={activeTasks} logicalDate={viewState.logicalDate} />}
             />
-            <div className="task-manager-figma-scene__top-line" aria-hidden="true" />
           </header>
           <main className="task-manager-view-panel" data-testid="task-manager-view-panel">
             <div className="task-manager-view-panel__decor-layer" aria-hidden="true">

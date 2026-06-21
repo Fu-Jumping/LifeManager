@@ -595,6 +595,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const tableHeaderViewport = document.querySelector('[data-testid="task-manager-table-header-viewport"]');
   const topBand = document.querySelector('[data-testid="task-manager-top-band"]');
   const topLine = document.querySelector('.task-manager-figma-scene__top-line');
+  const topBoundary = document.querySelector('[data-testid="task-manager-top-boundary"]');
   const viewSwitchSurface = document.querySelector('[data-testid="task-manager-view-switch-surface"]');
   const todayProgress = document.querySelector('[data-testid="task-manager-today-progress"]');
   const viewPanel = document.querySelector('[data-testid="task-manager-view-panel"]');
@@ -737,6 +738,14 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const viewSwitchIndicatorRect = rectFor(viewSwitchSurface?.querySelector('.task-manager-view-switch__indicator'));
   const lastViewSwitchButtonRect = viewSwitchButtonRects[viewSwitchButtonRects.length - 1] ?? null;
   const topLineRect = rectFor(topLine);
+  const topBoundaryStyle = topBoundary ? window.getComputedStyle(topBoundary) : null;
+  const topBoundaryBaselineValues = ['left', 'arc', 'right'].map((key) => {
+    const raw = topBoundary?.getAttribute(`data-${key}-baseline`);
+    return raw === null || raw === undefined ? null : Number.parseFloat(raw);
+  });
+  const topBoundaryBaselineDelta = topBoundaryBaselineValues.every((value) => Number.isFinite(value))
+    ? Math.round((Math.max(...topBoundaryBaselineValues) - Math.min(...topBoundaryBaselineValues)) * 100) / 100
+    : null;
   const outerLeftDecorRect = rectFor(outerLeftDecor);
   const viewPanelRect = rectFor(viewPanel);
   const workspaceRectForDecor = rectFor(workspace);
@@ -748,6 +757,16 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     hasToolbar: Boolean(toolbar),
     hasHero: Boolean(hero) || document.body.innerText.includes('六视图任务工作台'),
     hasTopBand: Boolean(topBand),
+    hasTopLine: Boolean(topLine),
+    hasUnifiedTopBoundary: Boolean(topBoundary),
+    topBoundarySource: topBoundary?.getAttribute('data-boundary-source') ?? null,
+    topBoundarySourceAsset: topBoundary?.getAttribute('data-source-asset') ?? null,
+    topBoundaryViewBox: topBoundary?.getAttribute('viewBox') ?? null,
+    topBoundaryOverflow: topBoundaryStyle?.overflow ?? null,
+    topBoundaryLeftBaseline: topBoundary?.getAttribute('data-left-baseline') ?? null,
+    topBoundaryArcBaseline: topBoundary?.getAttribute('data-arc-baseline') ?? null,
+    topBoundaryRightBaseline: topBoundary?.getAttribute('data-right-baseline') ?? null,
+    topBoundaryBaselineDelta,
     hasViewSwitchSurface: Boolean(viewSwitchSurface),
     viewSwitchAssetName: viewSwitchSurface?.getAttribute('data-asset-name') ?? null,
     viewSwitchButtonCount: viewSwitchSurface?.querySelectorAll('[role="tab"]').length ?? 0,
@@ -781,10 +800,10 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     viewSwitchLastButtonRightGap: viewSwitchRect && lastViewSwitchButtonRect
       ? Math.round(viewSwitchRect.right - lastViewSwitchButtonRect.right)
       : null,
-    viewSwitchBottomSignedDeltaToTopLine: viewSwitchRect && topLineRect
+    legacyViewSwitchBottomSignedDeltaToTopLine: viewSwitchRect && topLineRect
       ? Math.round(viewSwitchRect.bottom - topLineRect.top)
       : null,
-    viewSwitchBottomDeltaToTopLine: viewSwitchRect && topLineRect
+    legacyViewSwitchBottomDeltaToTopLine: viewSwitchRect && topLineRect
       ? Math.round(Math.abs(viewSwitchRect.bottom - topLineRect.top))
       : null,
     viewSwitchIndicatorBottomGap: viewSwitchRect && viewSwitchIndicatorRect
@@ -1065,13 +1084,23 @@ const assertTaskManagerChecks = (checks, viewport) => {
     failures.push(`view switch font size is too large: ${checks.viewSwitchFontSize}`);
   }
   if (
-    !String(checks.viewSwitchBackgroundImage ?? '').includes('mq4ok10i-z94853y')
-    && !String(checks.viewSwitchInlineBackgroundImage ?? '').includes('mq4ok10i-z94853y')
-    && !String(checks.viewSwitchBackgroundImage ?? '').includes('730.363%2068.5098L737.849%2073.5')
-    && !String(checks.viewSwitchInlineBackgroundImage ?? '').includes('730.363%2068.5098L737.849%2073.5')
+    !checks.hasUnifiedTopBoundary
+    || checks.topBoundarySource !== 'unified-svg'
+    || checks.topBoundarySourceAsset !== 'mq4ok10i-z94853y.svg'
   ) {
     failures.push(
-      `view switch must use Figma curved boundary SVG as its background: computed=${checks.viewSwitchBackgroundImage}, inline=${checks.viewSwitchInlineBackgroundImage}`,
+      `view switch must use a unified top boundary sourced from the Figma curved SVG: has=${checks.hasUnifiedTopBoundary}, source=${checks.topBoundarySource}, asset=${checks.topBoundarySourceAsset}`,
+    );
+  }
+  if (checks.hasTopLine) {
+    failures.push('legacy independent task-manager top-line is still rendered');
+  }
+  if (checks.topBoundaryOverflow !== 'visible') {
+    failures.push(`unified top boundary must allow the right line to extend from the same SVG path: overflow=${checks.topBoundaryOverflow}`);
+  }
+  if (checks.topBoundaryBaselineDelta === null || checks.topBoundaryBaselineDelta > 1) {
+    failures.push(
+      `unified top boundary baselines are not co-linear: left=${checks.topBoundaryLeftBaseline}, arc=${checks.topBoundaryArcBaseline}, right=${checks.topBoundaryRightBaseline}, delta=${checks.topBoundaryBaselineDelta}`,
     );
   }
   if (checks.viewSwitchIndicatorCount !== 1 || !String(checks.viewSwitchIndicatorTransition ?? '').includes('transform')) {
@@ -1091,15 +1120,6 @@ const assertTaskManagerChecks = (checks, viewport) => {
   }
   if (checks.viewSwitchLastButtonRightGap === null || checks.viewSwitchLastButtonRightGap < 38) {
     failures.push(`view switch last button overlaps the curved reserve area: gap=${checks.viewSwitchLastButtonRightGap}`);
-  }
-  if (
-    checks.viewSwitchBottomSignedDeltaToTopLine === null
-    || Math.abs(checks.viewSwitchBottomSignedDeltaToTopLine) > 1
-    || checks.viewSwitchBottomSignedDeltaToTopLine < 0
-  ) {
-    failures.push(
-      `view switch bottom and top-line are misaligned or too high: signedDelta=${checks.viewSwitchBottomSignedDeltaToTopLine}, absDelta=${checks.viewSwitchBottomDeltaToTopLine}`,
-    );
   }
   if (checks.viewSwitchIndicatorBottomGap === null || checks.viewSwitchIndicatorBottomGap > 4) {
     failures.push(`view switch active underline is visually too high above the bottom border: gap=${checks.viewSwitchIndicatorBottomGap}`);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import { figmaGreenhouseAssetGroups } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import { TASK_MANAGER_VIEW_META, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
 type TaskManagerViewSwitchProps = {
@@ -7,7 +7,6 @@ type TaskManagerViewSwitchProps = {
   onChange: (view: TaskManagerViewKey) => void;
 };
 
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
 const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
 
 const TaskManagerViewSwitch: React.FC<TaskManagerViewSwitchProps> = ({ activeView, onChange }) => {
@@ -21,7 +20,6 @@ const TaskManagerViewSwitch: React.FC<TaskManagerViewSwitchProps> = ({ activeVie
       role="tablist"
       aria-label="任务视图切换"
       style={{
-        backgroundImage: `url("${taskManagerAssets[taskManagerGroups.viewSwitchBackground]}")`,
         '--task-manager-view-index': activeIndex,
         '--task-manager-view-count': TASK_MANAGER_VIEW_META.length,
       } as React.CSSProperties}

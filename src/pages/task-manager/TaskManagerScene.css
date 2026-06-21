@@ -15,14 +15,17 @@
   --task-manager-scroll-feather: 18px;
   --task-manager-view-switch-width: min(100%, 740px);
   --task-manager-view-switch-height: 74px;
-  --task-manager-view-switch-line-width: 740px;
   --task-manager-view-switch-left-pad: 16px;
   --task-manager-view-switch-right-pad: 20px;
   --task-manager-view-switch-right-reserve: 58px;
   --task-manager-panel-left-decor-space: 34px;
-  --task-manager-top-band-left-inset: 24px;
   --task-manager-top-band-padding-top: 8px;
-  --task-manager-top-boundary-y: calc(var(--task-manager-top-band-padding-top) + var(--task-manager-view-switch-height));
+  --task-manager-top-band-left-inset: 24px;
+  --task-manager-top-band-right-inset: clamp(18px, 1.6vw, 24px);
+  --task-manager-top-boundary-left-width: 740px;
+  --task-manager-top-boundary-height: calc(var(--task-manager-view-switch-height) + 16px);
+  --task-manager-top-boundary-y: var(--task-manager-top-band-padding-top);
+  --task-manager-top-boundary-baseline-y: calc(var(--task-manager-top-boundary-y) + var(--task-manager-view-switch-height) - 0.5px);
   position: relative;
   width: 100%;
   height: 100%;
@@ -107,15 +110,28 @@
   overflow: visible;
 }
 
-.task-manager-figma-scene__top-line {
+.task-manager-figma-scene__top-boundary {
   position: absolute;
-  left: calc(var(--task-manager-top-band-left-inset) + var(--task-manager-view-switch-line-width));
-  right: clamp(18px, 1.6vw, 24px);
+  z-index: 0;
+  left: var(--task-manager-top-band-left-inset);
   top: var(--task-manager-top-boundary-y);
-  width: auto;
-  height: 1px;
-  background: #dde1d2;
+  width: var(--task-manager-top-boundary-left-width);
+  height: var(--task-manager-top-boundary-height);
+  overflow: visible;
   pointer-events: none;
+}
+
+.task-manager-figma-scene__top-boundary-fill {
+  fill: rgba(251, 251, 245, 0.96);
+  stroke: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.task-manager-figma-scene__top-boundary-stroke {
+  fill: none;
+  stroke: #dde1d2;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 .task-manager-toolbar {
@@ -124,18 +140,24 @@
 }
 
 .task-manager-toolbar__views {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   min-width: 0;
 }
 
 .task-manager-toolbar__today {
+  position: relative;
+  z-index: 2;
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
 }
 
 .task-manager-toolbar__actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -236,10 +258,11 @@
   border: 0;
   padding: 14px var(--task-manager-view-switch-right-pad) 10px var(--task-manager-view-switch-left-pad);
   box-sizing: border-box;
-  background-color: transparent;
+  background-color: rgba(251, 251, 245, 0.01);
   background-position: left top;
   background-size: 100% 100%;
   background-repeat: no-repeat;
+  background-image: none !important;
   overflow: visible;
 }
 
@@ -1649,7 +1672,8 @@
 
   .task-manager-figma-scene__top-band {
     --task-manager-top-band-left-inset: 18px;
-    --task-manager-view-switch-line-width: 560px;
+    --task-manager-top-band-right-inset: 18px;
+    --task-manager-top-boundary-left-width: 560px;
     --task-manager-view-switch-left-pad: 14px;
     --task-manager-view-switch-right-pad: 16px;
     --task-manager-view-switch-right-reserve: 48px;

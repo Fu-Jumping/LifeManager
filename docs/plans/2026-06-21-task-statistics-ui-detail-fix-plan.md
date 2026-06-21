@@ -382,6 +382,60 @@ git commit -m "docs: 更新任务统计 UI 验证记录" -m "- 补充视觉 QA �
 - [ ] 顶部视图切换底边不再只与自绘 `.task-manager-figma-scene__top-line` 对齐，还必须与顶部控制带右侧视觉底线同一 y 坐标。
 - [ ] 视觉 QA 增加 active 绿色底线到 view switch 外框底边的距离检查，阻断“外框对齐但选中下划线肉眼偏高”的偏差。
 
+### 10.6 本轮五次重画执行项
+
+- [x] 记录根因：旧实现把左侧 Figma SVG 背景描边和右侧 `.task-manager-figma-scene__top-line` 分离绘制，导致 DOM bottom 对齐但视觉描边仍错层。
+- [x] 在任务管理 top-band 新增 `task-manager-top-boundary` 统一 SVG 边界层，由同一层绘制左侧切换槽外框、右侧外让位弧线和右侧标题栏长线。
+- [x] 删除旧 `.task-manager-figma-scene__top-line` 运行结构，禁止再用独立横线和左侧背景 SVG 拼接。
+- [x] 旧 `mq4ok10i-z94853y.svg` 只作为边界几何来源记录在统一边界层，不再作为可见描边 source of truth。
+- [x] 更新组件测试和视觉 QA：检查统一边界层存在、旧 top-line 不存在，并用 SVG baseline 几何检查左侧底边与右侧长线误差不超过 1px。
+
+### 10.7 顶部视图切换反复修复失败复盘
+
+#### 根因结论
+
+- 根因不是 `.task-manager-view-switch` 或 `.task-manager-figma-scene__top-line` 的 `top/bottom` 偏移值不准，而是绘制 source of truth 错误。
+- 旧实现把左侧切换槽外框交给 `mq4ok10i-z94853y.svg` 背景图绘制，把右侧标题栏长线交给独立 `.task-manager-figma-scene__top-line` 绘制。
+- 这会导致 DOM 矩形、CSS 变量、top-line 几何都可以“对齐”，但左侧 SVG 内部真实描边和右侧独立横线仍然不是同一条视觉基准线。
+- 用户截图反复指出的“底边偏高”本质上是视觉描边错层，不是盒模型错位。
+
+#### 前几次没有改对的失败链路
+
+- 第一次方向错误：补视图切换底边、改右侧弧度、调 `top-line` 位置，只是在拼接两个独立绘制层，仍然没有统一边界。
+- 第二次方向错误：给按钮网格增加右侧外弧安全区、修按钮等宽和垂直居中，解决了按钮压弧线问题，但没有解决底边同源问题。
+- 第三次方向错误：引入 `--task-manager-top-boundary-y`，让 view switch DOM bottom 与 top-line top 对齐；这证明的是外层盒子对齐，不证明 SVG 内部 path 对齐。
+- 第四次方向错误：继续调整 active 绿色下划线和进度列宽，把用户看到的外框错层误判成 indicator 偏高；active 下划线不是外框底边。
+- 直到第五次才停止偏移量微调，改为统一 `task-manager-top-boundary` SVG/path 同时绘制左侧槽底边、右侧外让位弧线和右侧长线，问题才真正闭环。
+
+#### 错误假设
+
+- 错误假设 1：只要 `.task-manager-view-switch` 的 DOM bottom 与 `.task-manager-figma-scene__top-line` 的 top 相等，视觉边界就会连续。
+- 错误假设 2：Figma SVG 背景图的外层矩形可以代表其内部真实描边位置。
+- 错误假设 3：截图里的底边偏高可能来自 active indicator、按钮 padding 或局部 magic number。
+- 错误假设 4：视觉 QA 检查元素存在、按钮不压弧线、signed delta 为 0，就足以证明边界还原正确。
+
+#### 验证盲区
+
+- QA 当时检查的是 DOM rect、CSS 变量和独立横线坐标，没有采集可见描边的真实 baseline。
+- QA 没有区分“同 y 坐标的两个元素”与“同一个绘制源绘制出来的一条连续线”。
+- QA 允许旧 `.task-manager-figma-scene__top-line` 作为拼接线继续存在，因此结构问题被几何数值掩盖。
+- QA 没有把“连续边界必须统一绘制”作为硬性结构断言，只把它当成可通过偏移量修复的样式问题。
+
+#### 最终有效修法
+
+- 使用 `task-manager-top-boundary` 统一 SVG 边界层作为唯一可见边界 source of truth。
+- 由同一个 SVG/path 绘制左侧切换槽外框、右侧外让位弧线和右侧标题栏长线。
+- 旧 `mq4ok10i-z94853y.svg` 只保留为几何来源和 asset metadata，不再承担运行时最终可见底边。
+- 删除旧 `.task-manager-figma-scene__top-line` 运行结构，避免以后再次退回独立横线拼接。
+- 视觉 QA 改为检查统一边界层存在、旧 top-line 不存在、统一 SVG 内部 baseline delta 不超过 1px。
+
+#### 后续强制 Gate
+
+- 同一 UI 错层问题如果连续两次 CSS 偏移微调仍被用户截图指出，第三次前必须停止 magic number 路线，改查绘制层级、source of truth、父级裁切和真实像素基准。
+- Figma SVG 内部描边不得用外层 DOM rect 代替验收；涉及描边对齐时，必须检查 path / stroke / screenshot 像素或统一绘制层。
+- 设计稿中的连续边界、连体槽、外让位弧线不得拆成多个独立可见元素后靠 `top/bottom` 拼接。
+- 任务管理顶部后续不得恢复 `.task-manager-figma-scene__top-line` 独立拼接线；如需调整 top-band，只能调整统一 `task-manager-top-boundary` 层和按钮安全网格。
+
 ## 11. 自检清单
 
 - [x] 本计划没有占位项、模糊命令或不存在路径。

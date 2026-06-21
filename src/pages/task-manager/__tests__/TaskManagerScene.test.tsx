@@ -97,11 +97,16 @@ describe('TaskManagerScene figma greenhouse contract', () => {
 
     const topBand = screen.getByTestId('task-manager-top-band');
     const viewSwitch = screen.getByTestId('task-manager-view-switch-surface');
+    const topBoundary = screen.getByTestId('task-manager-top-boundary');
     const todayProgress = screen.getByTestId('task-manager-today-progress');
     const viewPanel = screen.getByTestId('task-manager-view-panel');
 
     expect(topBand).toBeInTheDocument();
     expect(viewSwitch).toBeInTheDocument();
+    expect(topBoundary).toBeInTheDocument();
+    expect(topBoundary).toHaveAttribute('data-boundary-source', 'unified-svg');
+    expect(topBoundary).toHaveAttribute('data-source-asset', 'mq4ok10i-z94853y.svg');
+    expect(container.querySelector('.task-manager-figma-scene__top-line')).not.toBeInTheDocument();
     expect(todayProgress).toBeInTheDocument();
     expect(viewPanel).toBeInTheDocument();
     expect(topBand.parentElement).toBe(viewPanel.parentElement);
@@ -229,6 +234,7 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     const viewSwitch = screen.getByTestId('task-manager-view-switch-surface');
     expect(viewSwitch).toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
     expect(viewSwitch).toHaveClass('task-manager-view-switch');
+    expect(screen.getByTestId('task-manager-top-boundary')).toHaveAttribute('data-boundary-source', 'unified-svg');
     ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
       expect(within(viewSwitch).getByRole('tab', { name: label })).toBeInTheDocument();
     });

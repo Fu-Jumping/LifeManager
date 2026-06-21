@@ -287,6 +287,14 @@
 - 防复犯检查项：截图或视觉 QA 检查视图切换外框底边与右侧长底线没有肉眼错层，并检查 active 下划线到外框底边的距离；组件测试检查默认列模板中的进度列宽度不低于当前可读阈值。
 - 关联模块：TaskManager / TaskManagerScene / TaskManagerTaskTableView / visual QA
 
+- 日期：2026-06-21
+- 错误现象：用户再次截图指出任务管理顶部视图切换外框底边仍比右侧标题栏长线偏高；前几轮 signed delta 和 active 下划线检查都通过，但肉眼仍能看到左侧外框描边和右侧横线不是同一条线。
+- 错误方向：继续用 `.task-manager-view-switch` DOM bottom、active underline bottom 或独立 `.task-manager-figma-scene__top-line` 的 `top/bottom` 做数值微调；这些检查只证明元素盒子对齐，无法证明 Figma SVG 内部真实描边与右侧横线同源。前几轮还把按钮安全区、按钮垂直居中、active 下划线位置当作主因处理，分别解决了局部症状，却没有处理“左侧 SVG 描边 + 右侧独立线”分离绘制这个结构根因。
+- 正确做法：顶部视图切换边界必须统一绘制。左侧切换槽外框、右侧外让位弧线和右侧标题栏长线必须来自同一个 `task-manager-top-boundary` SVG / path；旧 Figma 背景可以作为几何参考或填充来源，但不得再承担最终可见底边；旧 `.task-manager-figma-scene__top-line` 不得作为独立拼接线参与运行布局。
+- 触发条件：任务管理顶部视图切换、top-band、今日任务进度底线、Figma 外弧或视觉 QA 调整时。
+- 防复犯检查项：组件测试检查 `task-manager-top-boundary` 存在且旧独立 top-line 不存在；视觉 QA 检查统一边界层的左侧 baseline、外弧终点 baseline、右侧长线 baseline 的 signed delta 不超过 1px，并且不再用 view switch DOM rect 替代真实视觉边界。同一 UI 错层如果连续两次通过 CSS 偏移微调仍被截图指出，第三次前必须停止 magic number 路线，先排查绘制 source of truth、SVG 内部 path、父级裁切和截图像素基准。
+- 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / visual QA / Figma `.figma/45_240`
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。
@@ -970,6 +978,13 @@
 - 关联模块：Git workflow / 全局协作规则
 
 ## 7.4 关键对话记录（初始）
+
+- 日期：2026-06-21
+- 对话类型：关键错误 / 关键纠偏 / 复盘结论
+- 对话摘要：用户确认任务管理顶部视图切换边界这次才真正改对，并要求清排查前几次反复修改仍未奏效的原因。复盘结论是：前几轮把问题误判为 CSS 偏移、按钮对齐、active 下划线或 top-line 坐标问题，实际根因是左侧 Figma SVG 内部描边和右侧独立横线分离绘制，导致 DOM 几何对齐但视觉边界仍不同源。
+- 落地动作：在 `2026-06-21-task-statistics-ui-detail-fix-plan.md` 追加 `10.7 顶部视图切换反复修复失败复盘`，记录根因、失败链路、错误假设、验证盲区、最终有效修法和后续强制 Gate；在误改踩坑台账中强化 `task-manager-top-boundary` 统一绘制、旧 top-line 禁止复活、连续两次偏移修复失败后必须改查 source of truth 的规则。
+- 后续约束：后续高拟真 UI 出现“测试通过但截图仍错层”时，不能继续堆 magic number；必须优先检查绘制 source of truth、SVG 内部 path / stroke、父级裁切和真实截图像素基准。连续边界、连体槽、外让位弧线默认需要统一绘制，不得拆成多个独立可见元素后靠位置拼接。
+- 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / visual QA / Figma `.figma/45_240`
 
 - 日期：2026-06-21
 - 对话类型：关键错误 / 关键纠偏 / 关键约束
