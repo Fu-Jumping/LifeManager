@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Empty, Popconfirm, Tag, Typography } from 'antd';
+import { Button, Popconfirm, Tag, Typography } from 'antd';
 import { CheckCircleOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
@@ -167,7 +167,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   }, [baseRowHeight, cellWidth, labelColumnWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
 
   const gridWidth = labelColumnWidth + allDates.length * cellWidth;
-  const contentHeight = headerHeight + rows.reduce((sum, row) => sum + row.rowHeight, 0);
+  const rowsHeight = rows.reduce((sum, row) => sum + row.rowHeight, 0);
+  const contentHeight = headerHeight + Math.max(rowsHeight, 220);
 
   const handleLabelResizeStart = (event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -195,10 +196,6 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     window.addEventListener('mouseup', onMouseUp);
   };
 
-  if (rows.length === 0) {
-    return <Empty description="暂无带日期的任务" image={Empty.PRESENTED_IMAGE_SIMPLE} className="task-manager-gantt__empty" />;
-  }
-
   return (
     <section className="task-manager-gantt">
       <div className="task-manager-gantt__controls">
@@ -218,7 +215,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           style={{
             width: gridWidth,
             height: contentHeight,
-          }}
+            '--task-manager-gantt-label-width': `${labelColumnWidth}px`,
+          } as React.CSSProperties}
         >
           <div
             data-testid="task-gantt-grid-background"
@@ -352,6 +350,11 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               );
             })}
           </div>
+          {rows.length === 0 ? (
+            <div className="task-manager-gantt__empty-grid-note" data-testid="task-gantt-empty-grid-note">
+              当前范围暂无任务
+            </div>
+          ) : null}
         </div>
       </div>
     </section>

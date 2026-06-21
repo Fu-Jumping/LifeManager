@@ -38,4 +38,11 @@ describe('TaskManager scroll contracts', () => {
       expect(TASK_MANAGER_SCROLL_TEST_IDS).not.toContain(testId);
     });
   });
+
+  it('keeps progress projects and record flow as separate business scroll containers', () => {
+    expect(TASK_MANAGER_SCROLL_TEST_IDS).toContain('task-manager-progress-scroll');
+    expect(TASK_MANAGER_SCROLL_TEST_IDS).toContain('task-manager-progress-record-scroll');
+    expect(TASK_MANAGER_SCROLL_TEST_IDS.indexOf('task-manager-progress-scroll'))
+      .toBeLessThan(TASK_MANAGER_SCROLL_TEST_IDS.indexOf('task-manager-progress-record-scroll'));
+  });
 });

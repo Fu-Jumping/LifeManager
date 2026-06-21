@@ -96,6 +96,13 @@ describe('StatisticsScene Figma contracts', () => {
     expect(screen.getByRole('button', { name: '全部总览' })).toHaveTextContent('全部');
     expect(screen.getByRole('button', { name: '专注与习惯' })).toHaveTextContent('专注');
     expect(screen.getByRole('button', { name: '进度追踪' })).toHaveTextContent('项目');
+    expect(screen.getByTestId('statistics-category-nav').querySelector('.statistics-category-nav__thumb')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部总览' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-ag57488.svg');
+    expect(screen.getByRole('button', { name: '专注与习惯' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-n4u9gnk.svg');
+    expect(screen.getByRole('button', { name: '进度追踪' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-7sv4t6e.svg');
+    expect(screen.getByRole('button', { name: '睡眠分析' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-qyt73g0.svg');
+    expect(screen.getByRole('button', { name: '饮食健康' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-gg3afbx.svg');
+    expect(screen.getByTestId('statistics-export-button').querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-h3u2yq2.svg');
     expect(document.querySelector('[data-summary-floor-asset="mq4ojjn5-zqx2td3.png"]')).toBeInTheDocument();
     expect(document.querySelector('[data-chart-title="专注趋势"]')).toBeInTheDocument();
     expect(document.querySelector('[data-chart-title="习惯趋势"]')).toBeInTheDocument();
@@ -108,6 +115,7 @@ describe('StatisticsScene Figma contracts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
     expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目摘要');
+    expect(screen.getByTestId('statistics-category-nav')).toHaveStyle('--statistics-category-index: 2');
 
     fireEvent.click(screen.getByRole('button', { name: '下一屏' }));
     expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目明细');

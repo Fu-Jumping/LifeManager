@@ -50,4 +50,14 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(setItemSpy).not.toHaveBeenCalled();
     setItemSpy.mockRestore();
   });
+
+  it('keeps the timeline table visible when the selected range has no task rows', async () => {
+    render(<TaskManagerGanttView tasks={[]} onView={vi.fn()} />);
+
+    expect(await screen.findByTestId('task-gantt-content')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-empty-grid-note')).toHaveTextContent('当前范围暂无任务');
+    expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();
+  });
 });

@@ -223,6 +223,7 @@ describe('TaskManagerScene figma greenhouse contract', () => {
 
     const viewSwitch = screen.getByTestId('task-manager-view-switch-surface');
     expect(viewSwitch).toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
+    expect(viewSwitch).toHaveClass('task-manager-view-switch');
     ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
       expect(within(viewSwitch).getByRole('tab', { name: label })).toBeInTheDocument();
     });

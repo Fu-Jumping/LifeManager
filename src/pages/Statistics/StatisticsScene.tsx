@@ -469,6 +469,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>('all');
   const [pageIndex, setPageIndex] = useState(0);
   const activeCategory = getStatisticsCategory(activeCategoryKey);
+  const activeCategoryIndex = Math.max(0, STATISTICS_CATEGORIES.findIndex((category) => category.key === activeCategoryKey));
   const activeScreens = activeCategory.screens;
   const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
@@ -569,34 +570,45 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               )}
             </div>
           </div>
+          <nav
+            className="statistics-category-nav"
+            data-testid="statistics-category-nav"
+            aria-label="统计分类"
+            style={{
+              '--statistics-category-index': activeCategoryIndex,
+              '--statistics-category-count': STATISTICS_CATEGORIES.length,
+            } as React.CSSProperties}
+          >
+            <span className="statistics-category-nav__thumb" aria-hidden="true" />
+            {STATISTICS_CATEGORIES.map((category) => {
+              const iconAsset = statisticsGroups.categoryNav[category.iconKey];
+              return (
+                <React.Fragment key={category.key}>
+                  <Tooltip title={category.fullLabel}>
+                    <button
+                      type="button"
+                      className={activeCategoryKey === category.key ? 'is-active' : ''}
+                      aria-label={category.fullLabel}
+                      onClick={() => switchCategory(category.key)}
+                    >
+                      <img src={getAssetUrl(iconAsset)} data-asset-name={iconAsset} alt="" />
+                      <span>{category.shortLabel}</span>
+                    </button>
+                  </Tooltip>
+                </React.Fragment>
+              );
+            })}
+          </nav>
           <button
             type="button"
             className="statistics-export-button"
             data-testid="statistics-export-button"
             onClick={onExport}
           >
-            <img src={getAssetUrl(statisticsGroups.topBar.exportIcon)} alt="" aria-hidden="true" />
+            <img src={getAssetUrl(statisticsGroups.topBar.exportIcon)} data-asset-name={statisticsGroups.topBar.exportIcon} alt="" aria-hidden="true" />
             导出统计图
           </button>
         </header>
-
-        <nav className="statistics-category-nav" data-testid="statistics-category-nav" aria-label="统计分类">
-          {STATISTICS_CATEGORIES.map((category) => (
-            <React.Fragment key={category.key}>
-              <Tooltip title={category.fullLabel}>
-                <button
-                  type="button"
-                  className={activeCategoryKey === category.key ? 'is-active' : ''}
-                  aria-label={category.fullLabel}
-                  onClick={() => switchCategory(category.key)}
-                >
-                  <img src={getAssetUrl(statisticsGroups.categoryNav[category.iconKey])} alt="" />
-                  <span>{category.shortLabel}</span>
-                </button>
-              </Tooltip>
-            </React.Fragment>
-          ))}
-        </nav>
 
         <main
           className="statistics-stage"
