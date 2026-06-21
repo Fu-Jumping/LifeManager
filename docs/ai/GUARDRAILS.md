@@ -279,6 +279,14 @@
 - 防复犯检查项：组件测试检查筛选 open class 表示“朝下”、甘特 `data-visible-day-count=32`、列表表头不在 `task-manager-table-scroll` 内、看板列头没有 `task-manager-material-header` 和 `mq4ok10i-z94853y.svg`；视觉 QA 检查 top-line signed delta、列表 header bottom 不大于 body scroll top、甘特 controls top gap 和日期列数量。
 - 关联模块：TaskManager / TaskManagerToolbar / TaskManagerGanttView / TaskManagerTaskTableView / TaskManagerKanbanView / visual QA
 
+- 日期：2026-06-21
+- 错误现象：用户截图继续指出任务管理顶部视图切换的外框底边仍比右侧长底线偏高；列表“当前进度 / 进度”列默认宽度被压得过窄。
+- 错误方向：上一轮 QA 只比较 `.task-manager-view-switch` 的 DOM 外框 bottom 与自绘 `.task-manager-figma-scene__top-line`，没有检查 active 绿色下划线是否贴近外框底边；列宽调整只按“更窄”验收，缺少最小可读宽度回看。
+- 正确做法：顶部视图切换外框底边和右侧连线必须同源，同时 active 绿色下划线要贴近外框底边，不能漂在中间造成“底边偏高”的视觉错觉。进度列默认宽度应保持紧凑但可读，不能小到压缩进度文字和条形内容。
+- 触发条件：任务管理顶部视图切换、top-band、今日任务进度、列表列宽或视觉 QA 调整时。
+- 防复犯检查项：截图或视觉 QA 检查视图切换外框底边与右侧长底线没有肉眼错层，并检查 active 下划线到外框底边的距离；组件测试检查默认列模板中的进度列宽度不低于当前可读阈值。
+- 关联模块：TaskManager / TaskManagerScene / TaskManagerTaskTableView / visual QA
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。

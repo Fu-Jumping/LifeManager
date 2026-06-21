@@ -270,7 +270,7 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     ]);
 
     const tableView = screen.getByTestId('task-manager-table-view');
-    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px 96px 78px');
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 308px 96px 88px');
 
     const taskResizeHandle = screen.getByRole('separator', { name: '调整任务列宽' });
     act(() => {
@@ -279,9 +279,9 @@ describe('TaskManagerScene figma greenhouse contract', () => {
       fireEvent.pointerUp(window, { pointerId: 1 });
     });
 
-    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 78px');
-    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 78px 112px 120px 96px 88px');
-    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 78px 112px 120px 96px 88px');
+    expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 88px');
+    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 120px 96px 88px');
+    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 120px 96px 88px');
   });
 
   it('keeps the list header outside the body scroll fade while preserving column templates', () => {

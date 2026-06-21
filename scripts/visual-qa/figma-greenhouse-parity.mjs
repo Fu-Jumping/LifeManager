@@ -734,6 +734,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     ? Math.max(...viewSwitchButtonWidths) - Math.min(...viewSwitchButtonWidths)
     : null;
   const viewSwitchRect = rectFor(viewSwitchSurface);
+  const viewSwitchIndicatorRect = rectFor(viewSwitchSurface?.querySelector('.task-manager-view-switch__indicator'));
   const lastViewSwitchButtonRect = viewSwitchButtonRects[viewSwitchButtonRects.length - 1] ?? null;
   const topLineRect = rectFor(topLine);
   const outerLeftDecorRect = rectFor(outerLeftDecor);
@@ -785,6 +786,9 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       : null,
     viewSwitchBottomDeltaToTopLine: viewSwitchRect && topLineRect
       ? Math.round(Math.abs(viewSwitchRect.bottom - topLineRect.top))
+      : null,
+    viewSwitchIndicatorBottomGap: viewSwitchRect && viewSwitchIndicatorRect
+      ? Math.round(viewSwitchRect.bottom - viewSwitchIndicatorRect.bottom)
       : null,
     viewPanelOverflow: viewPanelStyle?.overflow ?? null,
     viewPanelInnerOverflow: viewPanelInnerStyle?.overflow ?? null,
@@ -1096,6 +1100,9 @@ const assertTaskManagerChecks = (checks, viewport) => {
     failures.push(
       `view switch bottom and top-line are misaligned or too high: signedDelta=${checks.viewSwitchBottomSignedDeltaToTopLine}, absDelta=${checks.viewSwitchBottomDeltaToTopLine}`,
     );
+  }
+  if (checks.viewSwitchIndicatorBottomGap === null || checks.viewSwitchIndicatorBottomGap > 4) {
+    failures.push(`view switch active underline is visually too high above the bottom border: gap=${checks.viewSwitchIndicatorBottomGap}`);
   }
   if (checks.viewPanelOverflow !== 'visible' || checks.viewPanelInnerOverflow !== 'hidden') {
     failures.push(

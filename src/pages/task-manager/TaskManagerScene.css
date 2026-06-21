@@ -297,7 +297,7 @@
 .task-manager-view-switch__indicator {
   position: absolute;
   left: var(--task-manager-view-switch-left-pad);
-  bottom: 11px;
+  bottom: 3px;
   z-index: 0;
   width: calc(
     (
