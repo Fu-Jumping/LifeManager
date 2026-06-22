@@ -3,7 +3,7 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskStatus } from '../../../types';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import TaskManagerTaskCard from './TaskManagerTaskCard';
+import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
 
 type TaskManagerKanbanViewProps = {
   tasks: Task[];
@@ -24,6 +24,8 @@ type TaskManagerKanbanColumnProps = {
   onDelete?: (task: Task) => void;
 };
 
+const getDragCloneContainer = () => document.body;
+
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
   tasks,
@@ -35,15 +37,41 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   const columnScrollbar = useTransientScrollbar();
 
   return (
-    <Droppable droppableId={column.id}>
+    <Droppable
+      droppableId={column.id}
+      ignoreContainerClipping
+      getContainerForClone={getDragCloneContainer}
+      renderClone={(dragProvided, snapshot, rubric) => {
+        const task = tasks[rubric.source.index];
+        if (!task) return null;
+        return (
+          <TaskManagerDraggableTaskCard
+            ref={dragProvided.innerRef}
+            task={task}
+            variant="kanban"
+            accentColor={column.color}
+            draggableProps={dragProvided.draggableProps}
+            dragHandleProps={dragProvided.dragHandleProps}
+            isDragging={snapshot.isDragging}
+            isClone
+            onEdit={onEdit}
+            onView={onView}
+            onTaskUpdate={onTaskUpdate}
+            onDelete={onDelete}
+          />
+        );
+      }}
+    >
       {(provided, snapshot) => (
         <section
           data-testid={`task-kanban-column-${column.id}`}
+          data-dnd-render-clone="body-portal"
+          data-dnd-ignore-container-clipping="true"
           ref={provided.innerRef}
           {...provided.droppableProps}
           className={`task-manager-kanban__column${snapshot.isDraggingOver ? ' task-manager-kanban__column--drag-over' : ''}`}
         >
-          <header className="task-manager-kanban__column-header">
+          <header className="task-manager-kanban__column-header task-manager-translucent-header">
             <span>{column.title}</span>
             <span className="task-manager-kanban__badge" data-testid={`task-manager-kanban-count-${column.id}`}>
               {tasks.length}
@@ -56,23 +84,20 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
           >
             {tasks.map((task, index) => (
               <Draggable key={task.id} draggableId={task.id} index={index}>
-                {(dragProvided) => (
-                  <div
+                {(dragProvided, dragSnapshot) => (
+                  <TaskManagerDraggableTaskCard
                     ref={dragProvided.innerRef}
-                    {...dragProvided.draggableProps}
-                    {...dragProvided.dragHandleProps}
-                    style={dragProvided.draggableProps.style}
-                    className="task-manager-kanban__draggable"
-                  >
-                    <TaskManagerTaskCard
-                      task={task}
-                      draggable
-                      onEdit={onEdit}
-                      onView={onView}
-                      onTaskUpdate={onTaskUpdate}
-                      onDelete={onDelete}
-                    />
-                  </div>
+                    task={task}
+                    variant="kanban"
+                    accentColor={column.color}
+                    draggableProps={dragProvided.draggableProps}
+                    dragHandleProps={dragProvided.dragHandleProps}
+                    isDragging={dragSnapshot.isDragging}
+                    onEdit={onEdit}
+                    onView={onView}
+                    onTaskUpdate={onTaskUpdate}
+                    onDelete={onDelete}
+                  />
                 )}
               </Draggable>
             ))}

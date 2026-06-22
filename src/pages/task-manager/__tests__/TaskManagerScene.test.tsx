@@ -30,7 +30,43 @@ const buildViewState = () => ({
   enabledFilterCount: 0,
 });
 
-const renderScene = (tasks: Task[] = []) => render(
+const renderSceneWithState = (tasks: Task[] = [], viewStateOverrides: Partial<ReturnType<typeof buildViewState>> = {}) => {
+  const viewState = {
+    ...buildViewState(),
+    ...viewStateOverrides,
+  };
+
+  return render(
+    <TaskManagerScene
+      loading={false}
+      viewState={viewState}
+      filteredTasks={tasks}
+      activeTasks={tasks}
+      calendarViewTasks={tasks}
+      taskOccurrences={[]}
+      progressRecords={[]}
+      settings={null}
+      hasProjectTasks={false}
+      aiContextSummary="当前视图：列表视图"
+      onAddTask={vi.fn()}
+      onEditTask={vi.fn()}
+      onViewTask={vi.fn()}
+      onTaskUpdate={vi.fn()}
+      onDeleteTask={vi.fn()}
+      onKanbanDragEnd={vi.fn()}
+      onQuadrantDragEnd={vi.fn()}
+      onOpenRecycleBin={vi.fn()}
+      onTaskRefresh={vi.fn()}
+    />,
+  );
+};
+
+const renderScene = (tasks: Task[] = []) => renderSceneWithState(tasks);
+
+const renderSceneWithProps = (
+  props: Partial<React.ComponentProps<typeof TaskManagerScene>>,
+  tasks: Task[] = [],
+) => render(
   <TaskManagerScene
     loading={false}
     viewState={buildViewState()}
@@ -51,6 +87,7 @@ const renderScene = (tasks: Task[] = []) => render(
     onQuadrantDragEnd={vi.fn()}
     onOpenRecycleBin={vi.fn()}
     onTaskRefresh={vi.fn()}
+    {...props}
   />,
 );
 
@@ -312,48 +349,161 @@ describe('TaskManagerScene figma greenhouse contract', () => {
   });
 
   it('uses regular greenhouse column headers in kanban instead of the top view switch outline', () => {
-    const viewState = {
-      ...buildViewState(),
-      activeTab: 'kanban' as const,
-    };
-
-    const { container } = render(
-      <TaskManagerScene
-        loading={false}
-        viewState={viewState}
-        filteredTasks={[
-          buildTask({
-            id: 'task-1',
-            title: '看板任务',
-            planDate: '2026-06-20',
-          }),
-        ]}
-        activeTasks={[]}
-        calendarViewTasks={[]}
-        taskOccurrences={[]}
-        progressRecords={[]}
-        settings={null}
-        hasProjectTasks={false}
-        aiContextSummary="当前视图：看板视图"
-        onAddTask={vi.fn()}
-        onEditTask={vi.fn()}
-        onViewTask={vi.fn()}
-        onTaskUpdate={vi.fn()}
-        onDeleteTask={vi.fn()}
-        onKanbanDragEnd={vi.fn()}
-        onQuadrantDragEnd={vi.fn()}
-        onOpenRecycleBin={vi.fn()}
-        onTaskRefresh={vi.fn()}
-      />,
-    );
+    const { container } = renderSceneWithState([
+      buildTask({
+        id: 'task-1',
+        title: '看板任务',
+        planDate: '2026-06-20',
+      }),
+    ], { activeTab: 'kanban' });
 
     const kanbanHeaders = container.querySelectorAll('.task-manager-kanban__column-header');
     expect(kanbanHeaders.length).toBeGreaterThan(0);
     kanbanHeaders.forEach((header) => {
+      expect(header).toHaveClass('task-manager-translucent-header');
       expect(header).not.toHaveClass('task-manager-material-header');
       expect(header).not.toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
       expect((header as HTMLElement).getAttribute('style') ?? '').not.toContain('mq4ok10i-z94853y.svg');
     });
+  });
+
+  it('uses the shared draggable task card contract in kanban', () => {
+    const { container } = renderSceneWithState([
+      buildTask({
+        id: 'task-1',
+        title: '看板拖拽任务',
+        planDate: '2026-06-20',
+      }),
+    ], { activeTab: 'kanban' });
+
+    const card = container.querySelector('.task-manager-draggable-task-card--kanban');
+    const handle = card?.querySelector('.task-manager-draggable-task-card__handle');
+    const actions = card?.querySelector('.task-manager-draggable-task-card__actions');
+    const column = screen.getByTestId('task-kanban-column-todo');
+
+    expect(card).toBeInTheDocument();
+    expect(card).toHaveClass('task-manager-task-card');
+    expect(card).toHaveAttribute('data-dnd-card-kind', 'kanban');
+    expect(column).toHaveAttribute('data-dnd-render-clone', 'body-portal');
+    expect(column).toHaveAttribute('data-dnd-ignore-container-clipping', 'true');
+    expect(handle).toBeInTheDocument();
+    expect(handle?.tagName).not.toBe('BUTTON');
+    expect(handle).toHaveAttribute('role', 'button');
+    expect(handle).toHaveAttribute('tabindex', '0');
+    expect(handle).toHaveAttribute('data-rfd-drag-handle-draggable-id', 'task-1');
+    expect(handle?.querySelector('button')).not.toBeInTheDocument();
+    expect(actions).toBeInTheDocument();
+    expect(card).toContainElement(handle as HTMLElement);
+    expect(card).toContainElement(actions as HTMLElement);
+    expect(handle).not.toContainElement(actions as HTMLElement);
+  });
+
+  it('uses translucent quadrant headers and the shared draggable card without a view sliver', () => {
+    const { container } = renderSceneWithState([
+      buildTask({
+        id: 'task-1',
+        title: '四象限任务',
+        quadrant: 'q1',
+        planDate: '2026-06-20',
+      }),
+    ], { activeTab: 'quadrant' });
+
+    const quadrantHeaders = container.querySelectorAll('.task-manager-quadrant__header');
+    expect(quadrantHeaders.length).toBeGreaterThan(0);
+    quadrantHeaders.forEach((header) => {
+      expect(header).toHaveClass('task-manager-translucent-header');
+      expect(header).not.toHaveClass('task-manager-material-header');
+    });
+
+    const task = container.querySelector('.task-manager-draggable-task-card--quadrant');
+    const mainHandle = container.querySelector('.task-manager-draggable-task-card__handle');
+    const viewButton = container.querySelector('.task-manager-quadrant__task-view');
+    const actions = container.querySelector('.task-manager-draggable-task-card__actions');
+    const q1Cell = screen.getByTestId('task-manager-quadrant-q1');
+    expect(task).toBeInTheDocument();
+    expect(task).toHaveClass('task-manager-task-card');
+    expect(task).toHaveClass('task-manager-quadrant__task');
+    expect(task).toHaveAttribute('data-dnd-card-kind', 'quadrant');
+    expect(q1Cell).toHaveAttribute('data-dnd-render-clone', 'body-portal');
+    expect(q1Cell).toHaveAttribute('data-dnd-ignore-container-clipping', 'true');
+    expect(mainHandle).toBeInTheDocument();
+    expect(mainHandle?.tagName).not.toBe('BUTTON');
+    expect(mainHandle).toHaveAttribute('role', 'button');
+    expect(mainHandle).toHaveAttribute('tabindex', '0');
+    expect(mainHandle).toHaveAttribute('data-rfd-drag-handle-draggable-id', 'task-1');
+    expect(mainHandle?.querySelector('button')).not.toBeInTheDocument();
+    expect(viewButton).not.toBeInTheDocument();
+    expect(actions).toBeInTheDocument();
+    expect(task).toContainElement(mainHandle as HTMLElement);
+    expect(task).toContainElement(actions as HTMLElement);
+    expect(actions).not.toContainElement(mainHandle as HTMLElement);
+  });
+
+  it('keeps the calendar header sticky and outside the scroll fade mask', () => {
+    const { container } = renderSceneWithState([
+      buildTask({
+        id: 'task-1',
+        title: '日历任务',
+        planDate: '2026-06-20',
+      }),
+    ], { activeTab: 'calendar' });
+
+    const calendarScroll = screen.getByTestId('task-manager-calendar-scroll');
+    const calendarHeader = container.querySelector('.task-manager-calendar__header');
+    const calendarBody = container.querySelector('.task-manager-calendar .ant-picker-body');
+
+    expect(calendarScroll).toHaveClass('transient-scrollbars');
+    expect(calendarScroll).not.toHaveClass('task-manager-scroll-fade-y');
+    expect(calendarHeader).toBeInTheDocument();
+    expect(calendarHeader).toHaveClass('task-manager-translucent-header');
+    expect(calendarBody).toBeInTheDocument();
+  });
+
+  it('keeps progress fade inside each column and makes record flow heading sticky', () => {
+    const projectTask = buildTask({
+      id: 'project-1',
+      title: '项目任务',
+      dateMode: 'progress',
+      planDate: '2026-06-20',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 3,
+      },
+      projectMeta: {
+        kind: 'stage',
+        status: 'in_progress',
+      },
+    });
+
+    const { container } = renderSceneWithProps({
+      viewState: {
+        ...buildViewState(),
+        activeTab: 'progress',
+      },
+      hasProjectTasks: true,
+      progressRecords: [{
+        id: 'record-1',
+        taskId: 'project-1',
+        date: '2026-06-20',
+        unitType: 'count',
+        delta: 1,
+        createdAt: '2026-06-20T09:00:00.000Z',
+      }],
+    }, [projectTask]);
+
+    const progressView = container.querySelector('.task-manager-progress');
+    const projectsScroll = screen.getByTestId('task-manager-progress-scroll');
+    const recordsScroll = screen.getByTestId('task-manager-progress-record-scroll');
+    const recordHeading = container.querySelector('.task-manager-progress__record-heading');
+
+    expect(progressView).not.toHaveClass('task-manager-scroll-fade-y');
+    expect(projectsScroll).toHaveClass('task-manager-scroll-fade-y');
+    expect(recordsScroll).toHaveClass('task-manager-scroll-fade-y');
+    expect(recordHeading).toBeInTheDocument();
+    expect(recordHeading).toHaveTextContent('记录流');
+    expect(recordsScroll).not.toContainElement(recordHeading as HTMLElement);
   });
 
   it('opens the filter arrow downward from the controlled dropdown open state', async () => {

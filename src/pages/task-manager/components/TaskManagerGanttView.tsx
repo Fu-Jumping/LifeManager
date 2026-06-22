@@ -369,11 +369,6 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               );
             })}
           </div>
-          {rows.length === 0 ? (
-            <div className="task-manager-gantt__empty-grid-note" data-testid="task-gantt-empty-grid-note">
-              当前范围暂无任务
-            </div>
-          ) : null}
         </div>
       </div>
     </section>

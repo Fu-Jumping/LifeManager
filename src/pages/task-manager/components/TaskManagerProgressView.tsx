@@ -108,37 +108,39 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
           );
         })}
       </div>
-      <aside
-        data-testid="task-manager-progress-record-scroll"
-        className={`task-manager-progress__record-flow task-manager-scroll-fade-y ${progressRecordsScrollbar.scrollbarClassName}`}
-        onScroll={progressRecordsScrollbar.handleScroll}
-      >
-        <h2>记录流</h2>
-        {sortedRecords.slice(0, 80).map((record) => {
-          const task = progressTasks.find((item) => item.id === record.taskId);
-          const unit = record.unitType === 'minute'
-            ? (task?.progressConfig?.unit || '分钟')
-            : record.unitType === 'day'
-              ? '天'
-              : (task?.progressConfig?.unit || '次');
-          const value = record.unitType === 'minute' ? fromMinutes(record.delta, unit) : record.delta;
+      <aside className="task-manager-progress__record-flow">
+        <h2 className="task-manager-progress__record-heading">记录流</h2>
+        <div
+          data-testid="task-manager-progress-record-scroll"
+          className={`task-manager-progress__record-list task-manager-scroll-fade-y ${progressRecordsScrollbar.scrollbarClassName}`}
+          onScroll={progressRecordsScrollbar.handleScroll}
+        >
+          {sortedRecords.slice(0, 80).map((record) => {
+            const task = progressTasks.find((item) => item.id === record.taskId);
+            const unit = record.unitType === 'minute'
+              ? (task?.progressConfig?.unit || '分钟')
+              : record.unitType === 'day'
+                ? '天'
+                : (task?.progressConfig?.unit || '次');
+            const value = record.unitType === 'minute' ? fromMinutes(record.delta, unit) : record.delta;
 
-          return (
-            <button
-              key={record.id}
-              type="button"
-              className="task-manager-progress__record"
-              onClick={() => {
-                if (task) onView(task);
-              }}
-            >
-              <strong>{task?.title ?? '未知项目'}</strong>
-              <span>{record.date}</span>
-              <em>{value > 0 ? '+' : ''}{value} {unit}</em>
-            </button>
-          );
-        })}
-        {sortedRecords.length === 0 ? <div className="task-manager-progress__record-empty">暂无记录</div> : null}
+            return (
+              <button
+                key={record.id}
+                type="button"
+                className="task-manager-progress__record"
+                onClick={() => {
+                  if (task) onView(task);
+                }}
+              >
+                <strong>{task?.title ?? '未知项目'}</strong>
+                <span>{record.date}</span>
+                <em>{value > 0 ? '+' : ''}{value} {unit}</em>
+              </button>
+            );
+          })}
+          {sortedRecords.length === 0 ? <div className="task-manager-progress__record-empty">暂无记录</div> : null}
+        </div>
       </aside>
     </section>
   );

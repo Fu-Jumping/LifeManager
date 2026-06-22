@@ -1,10 +1,9 @@
 import React, { useMemo } from 'react';
-import { Button, Popconfirm, Tooltip } from 'antd';
-import { CheckCircleOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant } from '../../../types';
-import { TASK_QUADRANTS, TASK_SCENES } from '../../../utils/constants';
+import { TASK_QUADRANTS } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
 
 type TaskManagerQuadrantViewProps = {
   tasks: Task[];
@@ -22,6 +21,8 @@ type QuadrantColumnProps = TaskManagerQuadrantViewProps & {
 
 const orderedQuadrants: TaskQuadrant[] = ['q1', 'q2', 'q4', 'q3', 'someday'];
 
+const getDragCloneContainer = () => document.body;
+
 const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   quadrant,
   tasks,
@@ -34,16 +35,43 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   const info = TASK_QUADRANTS[quadrant];
 
   return (
-    <Droppable droppableId={quadrant}>
+    <Droppable
+      droppableId={quadrant}
+      ignoreContainerClipping
+      getContainerForClone={getDragCloneContainer}
+      renderClone={(dragProvided, snapshot, rubric) => {
+        const task = tasks[rubric.source.index];
+        if (!task) return null;
+        return (
+          <TaskManagerDraggableTaskCard
+            ref={dragProvided.innerRef}
+            task={task}
+            variant="quadrant"
+            accentColor={info.color}
+            draggableProps={dragProvided.draggableProps}
+            dragHandleProps={dragProvided.dragHandleProps}
+            isDragging={snapshot.isDragging}
+            isClone
+            compact
+            onEdit={onEdit}
+            onView={onView}
+            onTaskUpdate={onTaskUpdate}
+            onDelete={onDelete}
+          />
+        );
+      }}
+    >
       {(provided, snapshot) => (
         <section
           ref={provided.innerRef}
           {...provided.droppableProps}
           className={`task-manager-quadrant__cell${snapshot.isDraggingOver ? ' task-manager-quadrant__cell--drag-over' : ''}`}
           data-testid={`task-manager-quadrant-${quadrant}`}
+          data-dnd-render-clone="body-portal"
+          data-dnd-ignore-container-clipping="true"
           style={{ '--quadrant-accent': info.color } as React.CSSProperties}
         >
-          <header className="task-manager-quadrant__header task-manager-material-header">
+          <header className="task-manager-quadrant__header task-manager-translucent-header">
             <span>{info.emoji} {info.label}</span>
             <span className="task-manager-quadrant__count">{tasks.length}</span>
           </header>
@@ -55,60 +83,20 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
             {tasks.map((task, index) => (
               <Draggable key={task.id} draggableId={task.id} index={index}>
                 {(dragProvided, snapshot) => (
-                  <article
+                  <TaskManagerDraggableTaskCard
                     ref={dragProvided.innerRef}
-                    {...dragProvided.draggableProps}
-                    {...dragProvided.dragHandleProps}
-                    className={`task-manager-quadrant__task${snapshot.isDragging ? ' task-manager-quadrant__task--dragging' : ''}`}
-                    style={dragProvided.draggableProps.style}
-                    onClick={() => onView(task)}
-                    title={task.title}
-                  >
-                    <span
-                      className="task-manager-quadrant__task-color"
-                      style={{ backgroundColor: task.color || info.color }}
-                      aria-hidden="true"
-                    />
-                    <div className="task-manager-quadrant__task-copy">
-                      <strong>{task.title}</strong>
-                      <span>
-                        {task.scene ? `${TASK_SCENES[task.scene]?.emoji} ${TASK_SCENES[task.scene]?.label}` : '未分类'}
-                        {task.dateMode === 'recurring' ? ' · 重复规则' : ''}
-                      </span>
-                    </div>
-                    <div className="task-manager-quadrant__task-actions" onClick={(event) => event.stopPropagation()}>
-                      {task.dateMode !== 'recurring' ? (
-                        <Tooltip title="标记为完成">
-                          <Button
-                            type="text"
-                            size="small"
-                            icon={<CheckCircleOutlined />}
-                            aria-label="标记为完成"
-                            onClick={() => onTaskUpdate?.({ ...task, status: 'completed' })}
-                          />
-                        </Tooltip>
-                      ) : null}
-                      <Tooltip title="编辑">
-                        <Button type="text" size="small" icon={<EditOutlined />} aria-label="编辑" onClick={() => onEdit(task)} />
-                      </Tooltip>
-                      {onDelete ? (
-                        <Popconfirm
-                          title="确定删除此任务吗？"
-                          onConfirm={(event) => {
-                            event?.stopPropagation();
-                            onDelete(task);
-                          }}
-                          okText="删除"
-                          cancelText="取消"
-                          okButtonProps={{ danger: true }}
-                        >
-                          <Tooltip title="删除">
-                            <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="删除" danger />
-                          </Tooltip>
-                        </Popconfirm>
-                      ) : null}
-                    </div>
-                  </article>
+                    task={task}
+                    variant="quadrant"
+                    accentColor={info.color}
+                    draggableProps={dragProvided.draggableProps}
+                    dragHandleProps={dragProvided.dragHandleProps}
+                    isDragging={snapshot.isDragging}
+                    compact
+                    onEdit={onEdit}
+                    onView={onView}
+                    onTaskUpdate={onTaskUpdate}
+                    onDelete={onDelete}
+                  />
                 )}
               </Draggable>
             ))}

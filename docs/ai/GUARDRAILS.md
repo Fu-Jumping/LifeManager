@@ -295,6 +295,30 @@
 - 防复犯检查项：组件测试检查 `task-manager-top-boundary` 存在且旧独立 top-line 不存在；视觉 QA 检查统一边界层的左侧 baseline、外弧终点 baseline、右侧长线 baseline 的 signed delta 不超过 1px，并且不再用 view switch DOM rect 替代真实视觉边界。同一 UI 错层如果连续两次通过 CSS 偏移微调仍被截图指出，第三次前必须停止 magic number 路线，先排查绘制 source of truth、SVG 内部 path、父级裁切和截图像素基准。
 - 关联模块：TaskManager / TaskManagerScene / TaskManagerViewSwitch / visual QA / Figma `.figma/45_240`
 
+- 日期：2026-06-21
+- 错误现象：用户指出任务管理看板和四象限标题栏不应继续使用黄色材质；日历标题栏需要吸顶且上方不羽化；甘特空范围不应显示“当前范围暂无任务”；进度视图整体主卡上方不应有统一羽化，记录流标题应吸顶；top-band 与主卡间隙的模糊底断开；四象限拖拽卡顿且拖拽态显示异常。
+- 错误方向：把各视图标题栏继续当成独立装饰层处理；把固定标题和业务内容放进同一个 mask 滚动容器；把甘特空表格提示当成必要空状态；让四象限 Draggable 根节点同时承担点击、拖拽 handle 和按钮交互，拖拽时 Tooltip/按钮层仍参与指针事件。
+- 正确做法：看板和四象限标题栏使用列表视图同款半透明材质；固定标题栏必须在羽化层外或 sticky 在独立 header 层；甘特 rows 为空只显示空网格不显示提示文案；进度视图只在左右栏业务滚动内部羽化，右栏“记录流”作为 sticky 标题；workspace gap 需要连续半透明模糊底层；四象限拖拽根节点、点击主区域和操作按钮区必须分层，拖拽 handle 不覆盖按钮区。
+- 触发条件：任务管理看板、四象限、日历、甘特、进度视图、主工作区背景或拖拽交互调整时。
+- 防复犯检查项：组件测试检查看板/四象限 header 使用 `task-manager-translucent-header` 且不含 `task-manager-material-header`；检查日历和进度 sticky header 不在 mask 顶部羽化内；检查 `task-gantt-empty-grid-note` 不存在；视觉 QA 检查 workspace gap 有连续模糊底、进度右栏标题 sticky、四象限拖拽结构中操作区不承担 drag handle。
+- 关联模块：TaskManager / TaskManagerKanbanView / TaskManagerQuadrantView / TaskManagerCalendarView / TaskManagerGanttView / TaskManagerProgressView / visual QA
+
+- 日期：2026-06-21
+- 错误现象：用户继续指出四象限卡片拖动非常卡顿且拖拽完全不可用。
+- 错误方向：上一轮为了隔离点击和操作按钮，把 `dragHandleProps` 放到了 `<button className="task-manager-quadrant__task-main">` 上；`@hello-pangea/dnd` 默认会把 `button/input/textarea/select` 等 interactive element 作为禁止启动拖拽的区域，因此拖拽从根上被拦截。不能用 `disableInteractiveElementBlocking` 粗暴绕过，否则右侧完成、编辑、删除按钮和弹层仍可能被拖拽抢事件。
+- 正确做法：四象限 drag handle 必须是非交互元素，显式加 `role="button"`、`tabIndex=0` 和 DnD drag handle 属性；查看详情用单独的小按钮；完成、编辑、删除和 Popconfirm/Tooltip 区域不接收 drag handle，并在点击时阻止冒泡。
+- 触发条件：调整四象限任务卡 DOM、拖拽 handle、点击查看、完成/编辑/删除按钮或 `@hello-pangea/dnd` 配置时。
+- 防复犯检查项：组件测试和视觉 QA 必须断言 `.task-manager-quadrant__task-main` 的 `tagName` 不是 `BUTTON`，内部不包含 `button`，并且 `.task-manager-quadrant__task-view` 是独立按钮；禁止把 `disableInteractiveElementBlocking` 作为默认修复路线。
+- 关联模块：TaskManager / TaskManagerQuadrantView / TaskManagerScene.css / visual QA / @hello-pangea/dnd
+
+- 日期：2026-06-22
+- 错误现象：用户指出看板和四象限拖拽仍存在整体性问题：开始拖动时卡片突然跳到鼠标右下方并保持偏移，拖出原象限 / 原列后被原容器边缘裁切，四象限任务卡完成按钮左侧出现无意义的 7px 竖条，看板同类任务卡也没有统一修复。
+- 错误方向：继续在四象限单点修补，把拖拽预览留在带 `transform / backdrop-filter / overflow / mask-image / contain` 的原 DOM 层级里；看板和四象限卡片分裂实现，看板 drag handle 仍包住包含按钮的整张卡；上一轮新增的 `.task-manager-quadrant__task-view` 7px 查看按钮把“点击查看”做成了可见伪控件。
+- 正确做法：看板和四象限必须共用 `TaskManagerDraggableTaskCard` 结构；主内容区是非 `BUTTON` 的 `div role="button" tabIndex=0` 并接收 `dragHandleProps`，完成 / 编辑 / 删除 actions 作为 sibling 且不在 handle 内；点击查看由主内容区承担，不渲染 7px 查看竖条。Droppable 必须使用 `renderClone` + `getContainerForClone={() => document.body}` 和 `ignoreContainerClipping`，让拖拽预览脱离场景裁切链路；拖拽卡片不得使用 `contain: layout paint`。
+- 触发条件：调整任务管理看板 / 四象限任务卡、拖拽 handle、Droppable / Draggable 配置、卡片 actions、滚动羽化、裁切层级或 DnD 视觉 QA 时。
+- 防复犯检查项：组件测试和视觉 QA 必须断言看板与四象限均存在 `.task-manager-draggable-task-card`；handle 非按钮、`role="button"`、`tabindex="0"`、带 DnD handle 属性且内部没有 `button`；actions 不在 handle 内；`.task-manager-quadrant__task-view` 不存在；看板和四象限 Droppable 有 body clone 容器合同；拖拽卡片 computed `contain` 不得为 `layout paint`。
+- 关联模块：TaskManager / TaskManagerDraggableTaskCard / TaskManagerKanbanView / TaskManagerQuadrantView / TaskManagerScene.css / visual QA / @hello-pangea/dnd
+
 - 日期：2026-05
 - 错误现象：滚动条出现底色轨道、箭头、占位挤压内容。
 - 错误方向：只改主容器，遗漏子滚动区；把滚动条当常驻可见元素处理。
@@ -978,6 +1002,13 @@
 - 关联模块：Git workflow / 全局协作规则
 
 ## 7.4 关键对话记录（初始）
+
+- 日期：2026-06-21
+- 对话类型：关键修改 / 关键错误 / 关键约束
+- 对话摘要：用户要求继续修复任务管理多个视图细节：看板和四象限标题栏去除黄色材质并改为列表同款半透明材质；日历标题栏吸顶且上方不羽化；甘特图去除“当前范围暂无任务”提示；进度视图去除整体主卡上方羽化并下沉到左右栏内部，右栏“记录流”标题吸顶；主界面 top-band 与主卡间隙的模糊底不能断开；四象限拖拽过程中不能卡顿或丢失拖拽态显示。
+- 落地动作：新增 `2026-06-21-task-manager-view-detail-polish-plan.md`，按组件结构、CSS 层级、拖拽交互隔离、组件测试和视觉 QA 拆分实施。
+- 后续约束：后续改任务管理业务滚动时，固定标题栏默认不进入 mask 羽化层；空数据表格类视图默认保留结构但不额外叠提示文案，除非用户明确要求；Draggable 不应让按钮/Popover/Tooltip 区域也承担 drag handle。
+- 关联模块：TaskManager / Kanban / Quadrant / Calendar / Gantt / Progress / visual QA
 
 - 日期：2026-06-21
 - 对话类型：关键错误 / 关键纠偏 / 复盘结论

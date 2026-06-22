@@ -642,6 +642,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const sceneStyle = scene ? window.getComputedStyle(scene) : null;
   const stageStyle = stage ? window.getComputedStyle(stage) : null;
   const workspaceStyle = workspace ? window.getComputedStyle(workspace) : null;
+  const workspaceBeforeStyle = workspace ? window.getComputedStyle(workspace, '::before') : null;
   const toolbarBox = toolbar?.getBoundingClientRect();
   const workspaceBox = workspace?.getBoundingClientRect();
 
@@ -901,6 +902,11 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const firstTaskCardStyle = firstTaskCard ? window.getComputedStyle(firstTaskCard) : null;
   const kanbanTaskCardCount = document.querySelectorAll('.task-manager-task-card').length;
   const kanbanHeaders = [...document.querySelectorAll('.task-manager-kanban__column-header')];
+  const kanbanSharedCards = [...document.querySelectorAll('.task-manager-draggable-task-card--kanban')];
+  const kanbanSharedHandle = kanbanSharedCards[0]?.querySelector('.task-manager-draggable-task-card__handle');
+  const kanbanSharedActions = kanbanSharedCards[0]?.querySelector('.task-manager-draggable-task-card__actions');
+  const kanbanDroppables = [...document.querySelectorAll('.task-manager-kanban__column')];
+  const firstTaskCardContain = firstTaskCardStyle?.contain ?? null;
   const kanbanSnapshot = {
     badgeBackgrounds: [
       ...document.querySelectorAll(
@@ -909,6 +915,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     ].map((node) => window.getComputedStyle(node).backgroundColor),
     taskCardCount: kanbanTaskCardCount,
     headerCount: kanbanHeaders.length,
+    translucentHeaderCount: kanbanHeaders.filter((header) => header.classList.contains('task-manager-translucent-header')).length,
     headersUsingTopSwitchAsset: kanbanHeaders.filter((header) => (
       header.classList.contains('task-manager-material-header')
       || header.getAttribute('data-asset-name') === 'mq4ok10i-z94853y.svg'
@@ -919,6 +926,17 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     firstTaskCardBorderRadius: firstTaskCardStyle ? parsePx(firstTaskCardStyle.borderTopLeftRadius) : null,
     firstTaskCardBorderColor: firstTaskCardStyle?.borderTopColor ?? null,
     firstTaskCardBoxShadow: firstTaskCardStyle?.boxShadow ?? null,
+    sharedCardCount: kanbanSharedCards.length,
+    sharedCardKind: kanbanSharedCards[0]?.getAttribute('data-dnd-card-kind') ?? null,
+    sharedHandleExists: Boolean(kanbanSharedHandle),
+    sharedHandleTagName: kanbanSharedHandle?.tagName ?? null,
+    sharedHandleRole: kanbanSharedHandle?.getAttribute('role') ?? null,
+    sharedHandleTabIndex: kanbanSharedHandle?.getAttribute('tabindex') ?? null,
+    sharedHandleContainsButton: Boolean(kanbanSharedHandle?.querySelector('button')),
+    sharedActionsInsideHandle: Boolean(kanbanSharedHandle && kanbanSharedActions && kanbanSharedHandle.contains(kanbanSharedActions)),
+    clonePortalDroppableCount: kanbanDroppables.filter((node) => node.getAttribute('data-dnd-render-clone') === 'body-portal').length,
+    ignoreContainerClippingCount: kanbanDroppables.filter((node) => node.getAttribute('data-dnd-ignore-container-clipping') === 'true').length,
+    firstTaskCardContain,
   };
   const quadrantButton = document.querySelector('[data-testid="task-manager-view-quadrant"]');
   if (quadrantButton instanceof HTMLElement) {
@@ -927,13 +945,59 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   }
   const firstQuadrantTask = document.querySelector('.task-manager-quadrant__task');
   const firstQuadrantTaskStyle = firstQuadrantTask ? window.getComputedStyle(firstQuadrantTask) : null;
+  const quadrantHeaders = [...document.querySelectorAll('.task-manager-quadrant__header')];
+  const quadrantTaskMain = document.querySelector('.task-manager-draggable-task-card--quadrant .task-manager-draggable-task-card__handle');
+  const quadrantTaskActions = document.querySelector('.task-manager-draggable-task-card--quadrant .task-manager-draggable-task-card__actions');
+  const quadrantTaskView = document.querySelector('.task-manager-quadrant__task-view');
   const quadrantTaskCount = document.querySelectorAll('.task-manager-quadrant__task').length;
+  const quadrantSharedCards = [...document.querySelectorAll('.task-manager-draggable-task-card--quadrant')];
+  const quadrantDroppables = [...document.querySelectorAll('.task-manager-quadrant__cell')];
+  const firstQuadrantContain = firstQuadrantTaskStyle?.contain ?? null;
   const quadrantSnapshot = {
+    headerCount: quadrantHeaders.length,
+    translucentHeaderCount: quadrantHeaders.filter((header) => header.classList.contains('task-manager-translucent-header')).length,
+    materialHeaderCount: quadrantHeaders.filter((header) => header.classList.contains('task-manager-material-header')).length,
     taskCount: quadrantTaskCount,
     firstTaskBackground: firstQuadrantTaskStyle?.backgroundImage || firstQuadrantTaskStyle?.backgroundColor || null,
     firstTaskBorderRadius: firstQuadrantTaskStyle ? parsePx(firstQuadrantTaskStyle.borderTopLeftRadius) : null,
     firstTaskBorderColor: firstQuadrantTaskStyle?.borderTopColor ?? null,
     firstTaskBoxShadow: firstQuadrantTaskStyle?.boxShadow ?? null,
+    hasTaskMainHandle: Boolean(quadrantTaskMain),
+    taskMainTagName: quadrantTaskMain?.tagName ?? null,
+    taskMainRole: quadrantTaskMain?.getAttribute('role') ?? null,
+    taskMainTabIndex: quadrantTaskMain?.getAttribute('tabindex') ?? null,
+    taskMainContainsButton: Boolean(quadrantTaskMain?.querySelector('button')),
+    taskViewButtonCount: document.querySelectorAll('.task-manager-quadrant__task-view').length,
+    hasTaskViewButton: Boolean(quadrantTaskView),
+    taskViewTagName: quadrantTaskView?.tagName ?? null,
+    actionsInsideMainHandle: Boolean(quadrantTaskMain && quadrantTaskActions && quadrantTaskMain.contains(quadrantTaskActions)),
+    sharedCardCount: quadrantSharedCards.length,
+    sharedCardKind: quadrantSharedCards[0]?.getAttribute('data-dnd-card-kind') ?? null,
+    clonePortalDroppableCount: quadrantDroppables.filter((node) => node.getAttribute('data-dnd-render-clone') === 'body-portal').length,
+    ignoreContainerClippingCount: quadrantDroppables.filter((node) => node.getAttribute('data-dnd-ignore-container-clipping') === 'true').length,
+    firstTaskContain: firstQuadrantContain,
+  };
+
+  const calendarButton = document.querySelector('[data-testid="task-manager-view-calendar"]');
+  if (calendarButton instanceof HTMLElement) {
+    calendarButton.click();
+    await new Promise((resolve) => window.setTimeout(resolve, 420));
+  }
+  const calendarScroll = document.querySelector('[data-testid="task-manager-calendar-scroll"]');
+  const calendarHeader = document.querySelector('.task-manager-calendar__header');
+  const calendarBody = document.querySelector('.task-manager-calendar .ant-picker-body');
+  const calendarScrollStyle = calendarScroll ? window.getComputedStyle(calendarScroll) : null;
+  const calendarHeaderStyle = calendarHeader ? window.getComputedStyle(calendarHeader) : null;
+  const calendarBodyStyle = calendarBody ? window.getComputedStyle(calendarBody) : null;
+  const calendarSnapshot = {
+    hasScroll: Boolean(calendarScroll),
+    scrollHasTransientClass: calendarScroll?.classList.contains('transient-scrollbars') ?? false,
+    scrollHasFadeClass: calendarScroll?.classList.contains('task-manager-scroll-fade-y') ?? false,
+    headerIsTranslucent: calendarHeader?.classList.contains('task-manager-translucent-header') ?? false,
+    headerPosition: calendarHeaderStyle?.position ?? null,
+    headerTop: calendarHeaderStyle?.top ?? null,
+    scrollMaskImage: calendarScrollStyle?.maskImage || calendarScrollStyle?.webkitMaskImage || '',
+    bodyMaskImage: calendarBodyStyle?.maskImage || calendarBodyStyle?.webkitMaskImage || '',
   };
 
   const progressButton = document.querySelector('[data-testid="task-manager-view-progress"]');
@@ -944,7 +1008,10 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const progressView = document.querySelector('.task-manager-progress');
   const progressProjects = document.querySelector('[data-testid="task-manager-progress-scroll"]');
   const progressRecords = document.querySelector('[data-testid="task-manager-progress-record-scroll"]');
+  const progressRecordHeading = document.querySelector('.task-manager-progress__record-heading');
   const progressStyle = progressView ? window.getComputedStyle(progressView) : null;
+  const progressRecordHeadingStyle = progressRecordHeading ? window.getComputedStyle(progressRecordHeading) : null;
+  const progressViewStyle = progressView ? window.getComputedStyle(progressView) : null;
   const progressColumns = progressStyle?.gridTemplateColumns
     ?.split(' ')
     .map((column) => Number.parseFloat(column))
@@ -953,12 +1020,37 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   const progressRecordsBox = progressRecords?.getBoundingClientRect();
   const progressProjectsRect = rectFor(progressProjects);
   const progressRecordsRect = rectFor(progressRecords);
+  const progressProjectsStyle = progressProjects ? window.getComputedStyle(progressProjects) : null;
+  const progressRecordsStyle = progressRecords ? window.getComputedStyle(progressRecords) : null;
   const progressRecordsRightOfProjects = Boolean(
     progressProjectsBox
     && progressRecordsBox
     && progressRecordsBox.left > progressProjectsBox.left
     && progressRecordsBox.left >= progressProjectsBox.right - 2
   );
+  const progressSnapshot = {
+    hasView: Boolean(progressView),
+    gridTemplateColumns: progressStyle?.gridTemplateColumns ?? null,
+    numericColumnCount: progressColumns.length,
+    firstColumnWidth: progressColumns[0] ?? null,
+    secondColumnWidth: progressColumns[1] ?? null,
+    projectsHasTransientClass: progressProjects?.classList.contains('transient-scrollbars') ?? false,
+    recordsHasTransientClass: progressRecords?.classList.contains('transient-scrollbars') ?? false,
+    projectsHasFadeClass: progressProjects?.classList.contains('task-manager-scroll-fade-y') ?? false,
+    recordsHasFadeClass: progressRecords?.classList.contains('task-manager-scroll-fade-y') ?? false,
+    rootHasFadeClass: progressView?.classList.contains('task-manager-scroll-fade-y') ?? false,
+    rootMaskImage: progressViewStyle?.maskImage || progressViewStyle?.webkitMaskImage || '',
+    projectsMaskImage: progressProjectsStyle?.maskImage || progressProjectsStyle?.webkitMaskImage || '',
+    recordsMaskImage: progressRecordsStyle?.maskImage || progressRecordsStyle?.webkitMaskImage || '',
+    recordHeadingExists: Boolean(progressRecordHeading),
+    recordHeadingClassName: typeof progressRecordHeading?.className === 'string' ? progressRecordHeading.className : '',
+    recordHeadingPosition: progressRecordHeadingStyle?.position ?? null,
+    recordHeadingText: progressRecordHeading?.textContent?.trim() ?? null,
+    recordHeadingInsideScroll: Boolean(progressRecords && progressRecordHeading && progressRecords.contains(progressRecordHeading)),
+    projectsRect: progressProjectsRect,
+    recordsRect: progressRecordsRect,
+    recordsRightOfProjects: progressRecordsRightOfProjects,
+  };
 
   const ganttButton = document.querySelector('[data-testid="task-manager-view-gantt"]');
   if (ganttButton instanceof HTMLElement) {
@@ -987,18 +1079,8 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     ...initial,
     kanban: kanbanSnapshot,
     quadrant: quadrantSnapshot,
-    progress: {
-      hasView: Boolean(progressView),
-      gridTemplateColumns: progressStyle?.gridTemplateColumns ?? null,
-      numericColumnCount: progressColumns.length,
-      firstColumnWidth: progressColumns[0] ?? null,
-      secondColumnWidth: progressColumns[1] ?? null,
-      projectsHasTransientClass: progressProjects?.classList.contains('transient-scrollbars') ?? false,
-      recordsHasTransientClass: progressRecords?.classList.contains('transient-scrollbars') ?? false,
-      projectsRect: progressProjectsRect,
-      recordsRect: progressRecordsRect,
-      recordsRightOfProjects: progressRecordsRightOfProjects,
-    },
+    progress: progressSnapshot,
+    calendar: calendarSnapshot,
     gantt: {
       hasScroll: Boolean(ganttScroll),
       scrollHasTransientClass: ganttScroll?.classList.contains('transient-scrollbars') ?? false,
@@ -1018,8 +1100,15 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       rangeEnd: ganttContent?.getAttribute('data-range-end') ?? null,
       hasForwardTenButton: Boolean([...document.querySelectorAll('.task-manager-gantt__controls button')]
         .some((button) => button.textContent?.includes('后10天'))),
+      hasEmptyGridNote: Boolean(document.querySelector('[data-testid="task-gantt-empty-grid-note"]')),
+      hasEmptyGridText: document.body.innerText.includes('当前范围暂无任务'),
       controlsTopGap: ganttControlsRect && ganttViewRect ? Math.round(ganttControlsRect.top - ganttViewRect.top) : null,
       scrollDetails: ganttScroll ? getOverflowDetails(ganttScroll) : null,
+    },
+    workspaceBackdropLayer: {
+      beforeContent: workspaceBeforeStyle?.content ?? null,
+      beforeBackground: workspaceBeforeStyle?.backgroundImage || workspaceBeforeStyle?.backgroundColor || null,
+      beforeBackdropFilter: workspaceBeforeStyle?.backdropFilter || workspaceBeforeStyle?.webkitBackdropFilter || null,
     },
   };
 }, scrollContracts);
@@ -1175,6 +1264,9 @@ const assertTaskManagerChecks = (checks, viewport) => {
   if (checks.kanban?.headerCount > 0 && checks.kanban.headersUsingTopSwitchAsset > 0) {
     failures.push(`kanban headers still reuse top view switch outline: count=${checks.kanban.headersUsingTopSwitchAsset}`);
   }
+  if (checks.kanban?.headerCount > 0 && checks.kanban.translucentHeaderCount !== checks.kanban.headerCount) {
+    failures.push(`kanban headers must use translucent material: ${checks.kanban.translucentHeaderCount}/${checks.kanban.headerCount}`);
+  }
   if (
     checks.kanban?.taskCardCount > 0
     && (
@@ -1189,6 +1281,46 @@ const assertTaskManagerChecks = (checks, viewport) => {
     );
   }
   if (
+    checks.kanban?.taskCardCount > 0
+    && (
+      checks.kanban.sharedCardCount !== checks.kanban.taskCardCount
+      || checks.kanban.sharedCardKind !== 'kanban'
+    )
+  ) {
+    failures.push(
+      `kanban tasks must use the shared draggable card: shared=${checks.kanban.sharedCardCount}, total=${checks.kanban.taskCardCount}, kind=${checks.kanban.sharedCardKind}`,
+    );
+  }
+  if (
+    checks.kanban?.taskCardCount > 0
+    && (
+      !checks.kanban.sharedHandleExists
+      || checks.kanban.sharedHandleTagName === 'BUTTON'
+      || checks.kanban.sharedHandleRole !== 'button'
+      || checks.kanban.sharedHandleTabIndex !== '0'
+      || checks.kanban.sharedHandleContainsButton
+      || checks.kanban.sharedActionsInsideHandle
+    )
+  ) {
+    failures.push(
+      `kanban drag handle must be isolated from action buttons: handle=${checks.kanban.sharedHandleExists}, tag=${checks.kanban.sharedHandleTagName}, role=${checks.kanban.sharedHandleRole}, tabIndex=${checks.kanban.sharedHandleTabIndex}, containsButton=${checks.kanban.sharedHandleContainsButton}, actionsInside=${checks.kanban.sharedActionsInsideHandle}`,
+    );
+  }
+  if (
+    checks.kanban?.headerCount > 0
+    && (
+      checks.kanban.clonePortalDroppableCount !== checks.kanban.headerCount
+      || checks.kanban.ignoreContainerClippingCount !== checks.kanban.headerCount
+    )
+  ) {
+    failures.push(
+      `kanban droppables must expose body portal clone and ignore clipping contracts: clone=${checks.kanban.clonePortalDroppableCount}/${checks.kanban.headerCount}, ignore=${checks.kanban.ignoreContainerClippingCount}/${checks.kanban.headerCount}`,
+    );
+  }
+  if (String(checks.kanban?.firstTaskCardContain ?? '').includes('paint') || String(checks.kanban?.firstTaskCardContain ?? '').includes('layout')) {
+    failures.push(`kanban draggable card must not use paint/layout containment: contain=${checks.kanban?.firstTaskCardContain}`);
+  }
+  if (
     checks.quadrant?.taskCount > 0
     && (
       checks.quadrant.firstTaskBorderRadius === null
@@ -1200,6 +1332,70 @@ const assertTaskManagerChecks = (checks, viewport) => {
     failures.push(
       `quadrant task card lost terracotta material: count=${checks.quadrant.taskCount}, radius=${checks.quadrant.firstTaskBorderRadius}, background=${checks.quadrant.firstTaskBackground}, shadow=${checks.quadrant.firstTaskBoxShadow}`,
     );
+  }
+  if (checks.quadrant?.headerCount > 0 && checks.quadrant.translucentHeaderCount !== checks.quadrant.headerCount) {
+    failures.push(`quadrant headers must use translucent material: ${checks.quadrant.translucentHeaderCount}/${checks.quadrant.headerCount}`);
+  }
+  if ((checks.quadrant?.materialHeaderCount ?? 0) > 0) {
+    failures.push(`quadrant headers still use yellow material header: count=${checks.quadrant.materialHeaderCount}`);
+  }
+  if (
+    checks.quadrant?.taskCount > 0
+    && (
+      checks.quadrant.sharedCardCount !== checks.quadrant.taskCount
+      || checks.quadrant.sharedCardKind !== 'quadrant'
+    )
+  ) {
+    failures.push(
+      `quadrant tasks must use the shared draggable card: shared=${checks.quadrant.sharedCardCount}, total=${checks.quadrant.taskCount}, kind=${checks.quadrant.sharedCardKind}`,
+    );
+  }
+  if (checks.quadrant?.taskCount > 0 && (!checks.quadrant.hasTaskMainHandle || checks.quadrant.actionsInsideMainHandle)) {
+    failures.push(
+      `quadrant drag handle must be isolated from action buttons: handle=${checks.quadrant.hasTaskMainHandle}, actionsInside=${checks.quadrant.actionsInsideMainHandle}`,
+    );
+  }
+  if (
+    checks.quadrant?.taskCount > 0
+    && (
+      checks.quadrant.taskMainTagName === 'BUTTON'
+      || checks.quadrant.taskMainRole !== 'button'
+      || checks.quadrant.taskMainTabIndex !== '0'
+      || checks.quadrant.taskMainContainsButton
+    )
+  ) {
+    failures.push(
+      `quadrant drag handle must be a non-interactive accessible handle: tag=${checks.quadrant.taskMainTagName}, role=${checks.quadrant.taskMainRole}, tabIndex=${checks.quadrant.taskMainTabIndex}, containsButton=${checks.quadrant.taskMainContainsButton}`,
+    );
+  }
+  if ((checks.quadrant?.taskViewButtonCount ?? 0) > 0) {
+    failures.push(`quadrant task view sliver must not be rendered: count=${checks.quadrant.taskViewButtonCount}, tag=${checks.quadrant.taskViewTagName}`);
+  }
+  if (
+    checks.quadrant?.headerCount > 0
+    && (
+      checks.quadrant.clonePortalDroppableCount !== checks.quadrant.headerCount
+      || checks.quadrant.ignoreContainerClippingCount !== checks.quadrant.headerCount
+    )
+  ) {
+    failures.push(
+      `quadrant droppables must expose body portal clone and ignore clipping contracts: clone=${checks.quadrant.clonePortalDroppableCount}/${checks.quadrant.headerCount}, ignore=${checks.quadrant.ignoreContainerClippingCount}/${checks.quadrant.headerCount}`,
+    );
+  }
+  if (String(checks.quadrant?.firstTaskContain ?? '').includes('paint') || String(checks.quadrant?.firstTaskContain ?? '').includes('layout')) {
+    failures.push(`quadrant draggable card must not use paint/layout containment: contain=${checks.quadrant?.firstTaskContain}`);
+  }
+  if (!checks.calendar?.hasScroll || !checks.calendar.scrollHasTransientClass) {
+    failures.push('calendar scroll container must exist and use transient scrollbar');
+  }
+  if (checks.calendar?.scrollHasFadeClass || String(checks.calendar?.scrollMaskImage ?? '').includes('gradient')) {
+    failures.push(`calendar top scroll container must not fade the sticky header: class=${checks.calendar?.scrollHasFadeClass}, mask=${checks.calendar?.scrollMaskImage}`);
+  }
+  if (!checks.calendar?.headerIsTranslucent || checks.calendar.headerPosition !== 'sticky') {
+    failures.push(`calendar header must be translucent and sticky: translucent=${checks.calendar?.headerIsTranslucent}, position=${checks.calendar?.headerPosition}`);
+  }
+  if (!String(checks.calendar?.bodyMaskImage ?? '').includes('gradient')) {
+    failures.push(`calendar body should keep a content fade without fading header: mask=${checks.calendar?.bodyMaskImage}`);
   }
   if (!checks.progress?.hasView) {
     failures.push('progress view did not render during QA');
@@ -1221,6 +1417,35 @@ const assertTaskManagerChecks = (checks, viewport) => {
     if (!checks.progress.projectsHasTransientClass || !checks.progress.recordsHasTransientClass) {
       failures.push('progress view project and record scroll containers must both use transient scrollbars');
     }
+    if (checks.progress.rootHasFadeClass || String(checks.progress.rootMaskImage ?? '').includes('gradient')) {
+      failures.push(`progress root must not carry overall fade: class=${checks.progress.rootHasFadeClass}, mask=${checks.progress.rootMaskImage}`);
+    }
+    if (!checks.progress.projectsHasFadeClass || !checks.progress.recordsHasFadeClass) {
+      failures.push(
+        `progress inner columns must keep fade classes: projects=${checks.progress.projectsHasFadeClass}, records=${checks.progress.recordsHasFadeClass}`,
+      );
+    }
+    if (
+      checks.progress.recordHeadingText !== '记录流'
+      || !checks.progress.recordHeadingExists
+      || checks.progress.recordHeadingInsideScroll
+    ) {
+      failures.push(
+        `progress record heading must stay outside record scroll: exists=${checks.progress.recordHeadingExists}, text=${checks.progress.recordHeadingText}, class=${checks.progress.recordHeadingClassName}, insideScroll=${checks.progress.recordHeadingInsideScroll}`,
+      );
+    }
+    if (checks.progress.recordHeadingPosition && checks.progress.recordHeadingPosition !== 'sticky') {
+      failures.push(`progress record heading should be sticky when computed style is available: position=${checks.progress.recordHeadingPosition}`);
+    }
+  }
+  if (
+    checks.workspaceBackdropLayer?.beforeContent === 'none'
+    || !String(checks.workspaceBackdropLayer?.beforeBackground ?? '').includes('gradient')
+    || !String(checks.workspaceBackdropLayer?.beforeBackdropFilter ?? '').includes('blur')
+  ) {
+    failures.push(
+      `workspace gap must have continuous translucent blurred base: ${JSON.stringify(checks.workspaceBackdropLayer)}`,
+    );
   }
   if (checks.sceneBackgroundAsset !== 'mq4ok10q-778imjt.png') {
     failures.push(`task manager background asset is ${checks.sceneBackgroundAsset}`);
@@ -1273,6 +1498,7 @@ const assertTaskManagerChecks = (checks, viewport) => {
   const verticalScrollsWithoutFeather = checks.allowedScrollNodes.filter((item) => (
     item.verticalOverflow
     && !item.horizontalOverflow
+    && item.testId !== 'task-manager-calendar-scroll'
     && !item.className.includes('task-manager-scroll-fade-y')
     && !String(item.maskImage ?? '').includes('linear-gradient')
   ));
@@ -1333,6 +1559,9 @@ const assertTaskManagerChecks = (checks, viewport) => {
   }
   if (checks.gantt.controlsTopGap === null || checks.gantt.controlsTopGap < 10) {
     failures.push(`gantt controls are too close to the card top: gap=${checks.gantt.controlsTopGap}`);
+  }
+  if (checks.gantt.hasEmptyGridNote || checks.gantt.hasEmptyGridText) {
+    failures.push('gantt empty range must keep the grid without rendering the current-range empty hint');
   }
 
   if (failures.length > 0) {

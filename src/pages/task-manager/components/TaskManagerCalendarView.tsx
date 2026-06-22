@@ -128,7 +128,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     <section className="task-manager-calendar">
       <div
         data-testid="task-manager-calendar-scroll"
-        className={`task-manager-calendar__scroll task-manager-scroll-fade-y ${calendarScrollbar.scrollbarClassName}`}
+        className={`task-manager-calendar__scroll ${calendarScrollbar.scrollbarClassName}`}
         onScroll={calendarScrollbar.handleScroll}
       >
         <Calendar
@@ -142,7 +142,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
             const yearOptions = Array.from({ length: 20 }, (_, index) => year - 10 + index);
 
             return (
-              <div className="task-manager-calendar__header task-manager-material-header">
+              <div className="task-manager-calendar__header task-manager-translucent-header">
                 <div className="task-manager-calendar__pickers">
                   <Select
                     value={year}
