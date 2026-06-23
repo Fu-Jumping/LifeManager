@@ -93,6 +93,10 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
     ? fixtures.buildFigmaGreenhouseTaskManagerDb()
     : fixtures.buildFigmaGreenhouseCalendarDb();
 
+  if (visualPage === 'task-manager' && params.get('lmVisualRecycleEmpty') === '1') {
+    data.tasks = data.tasks.filter((task) => !task.deletedAt);
+  }
+
   if (visualPage === 'journals') {
     data.journals = {
       '2026-05-10': {

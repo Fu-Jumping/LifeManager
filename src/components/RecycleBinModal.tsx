@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Modal, Button, Tag, Typography, message, Empty, Popconfirm, Space } from 'antd';
-import { UndoOutlined, DeleteOutlined, ClearOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Button, Empty, Popconfirm, Tag, Tooltip, Typography, message } from 'antd';
+import { ClearOutlined, DeleteOutlined, EyeOutlined, UndoOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/zh-cn';
@@ -11,6 +11,13 @@ import {
   restoreDeletedTask,
 } from '../commands/tasks';
 import type { Task } from '../types';
+import { isProjectTask } from '../services/projectRules';
+import TaskInfoModal from './TaskInfoModal';
+import ProgressTaskInfoModal from './ProgressTaskInfoModal';
+import {
+  GreenhouseModal,
+  greenhouseModalFloatingPanelClassNames,
+} from './greenhouse-modal';
 
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');
@@ -35,6 +42,11 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
 }) => {
   const [deletedTasks, setDeletedTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
+  const [previewTask, setPreviewTask] = useState<Task | null>(null);
+  const [openConfirmKey, setOpenConfirmKey] = useState<string | null>(null);
+  const [confirmResetKey, setConfirmResetKey] = useState(0);
+
+  const taskCountText = useMemo(() => `共 ${deletedTasks.length} 个任务`, [deletedTasks.length]);
 
   const fetchDeletedTasks = async () => {
     const dbData = await getDB();
@@ -44,14 +56,43 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   useEffect(() => {
     if (visible) {
       void fetchDeletedTasks();
+    } else {
+      setPreviewTask(null);
+      setOpenConfirmKey(null);
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (!previewTask) return;
+    const latestPreviewTask = deletedTasks.find((task) => task.id === previewTask.id);
+    if (!latestPreviewTask) {
+      setPreviewTask(null);
+      return;
+    }
+    if (latestPreviewTask !== previewTask) {
+      setPreviewTask(latestPreviewTask);
+    }
+  }, [deletedTasks, previewTask]);
+
+  const handleClose = () => {
+    setPreviewTask(null);
+    setOpenConfirmKey(null);
+    onCancel();
+  };
+
+  const handlePreview = (task: Task) => {
+    setOpenConfirmKey(null);
+    setConfirmResetKey((key) => key + 1);
+    setPreviewTask(task);
+  };
 
   const handleRestore = async (task: Task) => {
     try {
       setLoading(true);
+      setOpenConfirmKey(null);
       const commandResult = await restoreDeletedTask(task.id);
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+      setPreviewTask(null);
       message.success('任务已恢复');
       onSuccess();
     } catch (error) {
@@ -64,8 +105,10 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const handleDeletePermanently = async (taskId: string) => {
     try {
       setLoading(true);
+      setOpenConfirmKey(null);
       const commandResult = await permanentlyDeleteTask(taskId);
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+      setPreviewTask(null);
       message.success('任务已彻底删除');
       onSuccess();
     } catch (error) {
@@ -78,8 +121,10 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const handleClearAll = async () => {
     try {
       setLoading(true);
+      setOpenConfirmKey(null);
       const commandResult = await clearDeletedTasks();
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
+      setPreviewTask(null);
       message.success('回收站已清空');
       onSuccess();
     } catch (error) {
@@ -90,102 +135,185 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   };
 
   return (
-    <Modal
-      title="回收站（保留最近 7 天删除的任务）"
-      open={visible}
-      onCancel={onCancel}
-      footer={[<Button key="close" onClick={onCancel}>关闭</Button>]}
-      width={700}
-    >
-      <div
-        style={{
-          marginBottom: 16,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}
-      >
-        <Text type="secondary">共 {deletedTasks.length} 个任务</Text>
-        {deletedTasks.length > 0 && (
-          <Popconfirm
-            title="确定清空回收站吗？此操作不可恢复。"
-            onConfirm={handleClearAll}
-          >
-            <Button
-              danger
-              icon={<ClearOutlined />}
-              data-testid="recycle-bin-clear-all"
-              loading={loading}
-            >
-              清空回收站
-            </Button>
-          </Popconfirm>
-        )}
-      </div>
-
-      {deletedTasks.length === 0 ? (
-        <Empty
-          description="回收站为空"
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-        />
-      ) : (
-        <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-          {deletedTasks.map((item, index) => (
-            <div
-              key={item.id}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                gap: 16,
-                padding: '12px 0',
-                borderBottom:
-                  index === deletedTasks.length - 1
-                    ? 'none'
-                    : '1px solid var(--color-border-light)',
-              }}
-            >
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <Space>
-                  <span style={{ textDecoration: 'line-through', color: '#999' }}>
-                    {item.title}
-                  </span>
-                  <Tag>{dayjs(item.deletedAt).fromNow()}</Tag>
-                </Space>
-                <div style={{ marginTop: 4, color: 'var(--color-text-secondary)' }}>
-                  删除时间: {dayjs(item.deletedAt).format('YYYY-MM-DD HH:mm:ss')}
-                </div>
-              </div>
-
-              <Space>
+    <>
+      <GreenhouseModal
+        open={visible}
+        title="回收站"
+        subtitle="保留最近 7 天删除的任务"
+        onClose={handleClose}
+        kind="recycle"
+        size="standard"
+        width={760}
+        fixedFooter
+        closeLabel="关闭回收站"
+        dataTestId="recycle-bin-greenhouse-modal"
+        footer={(
+          <div className="recycle-bin-greenhouse__footer">
+            {deletedTasks.length > 0 ? (
+              <Popconfirm
+                title="确定清空回收站吗？此操作不可恢复。"
+                onConfirm={handleClearAll}
+                okText="确认清空"
+                cancelText="取消"
+                okButtonProps={{ danger: true, loading }}
+                open={openConfirmKey === 'clear-all'}
+                onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? 'clear-all' : null)}
+                classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                destroyOnHidden
+              >
                 <Button
-                  type="link"
-                  icon={<UndoOutlined />}
-                  data-testid={`recycle-bin-restore-${item.id}`}
+                  danger
+                  icon={<ClearOutlined />}
+                  data-testid="recycle-bin-clear-all"
                   loading={loading}
-                  onClick={() => handleRestore(item)}
+                  className="recycle-bin-greenhouse__clear"
                 >
-                  恢复
+                  清空回收站
                 </Button>
-                <Popconfirm
-                  title="确定彻底删除吗？"
-                  onConfirm={() => handleDeletePermanently(item.id)}
-                >
-                  <Button
-                    type="link"
-                    danger
-                    icon={<DeleteOutlined />}
-                    data-testid={`recycle-bin-delete-${item.id}`}
-                    loading={loading}
-                  >
-                    彻底删除
-                  </Button>
-                </Popconfirm>
-              </Space>
+              </Popconfirm>
+            ) : null}
+            <Button data-testid="recycle-bin-close" onClick={handleClose}>关闭</Button>
+          </div>
+        )}
+      >
+        <div className="recycle-bin-greenhouse">
+          <div className="recycle-bin-greenhouse__summary">
+            <Text type="secondary">{taskCountText}</Text>
+          </div>
+
+          {deletedTasks.length === 0 ? (
+            <div className="recycle-bin-greenhouse__empty">
+              <Empty
+                description="回收站为空"
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+              />
             </div>
-          ))}
+          ) : (
+            <div className="recycle-bin-greenhouse__cards">
+              {deletedTasks.map((item) => (
+                <article key={item.id} className="recycle-bin-greenhouse__card">
+                  <div className="recycle-bin-greenhouse__card-main">
+                    <div className="recycle-bin-greenhouse__card-title" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div className="recycle-bin-greenhouse__deleted-time">
+                      删除时间：{dayjs(item.deletedAt).format('YYYY-MM-DD HH:mm:ss')}
+                    </div>
+                    <Tag className="recycle-bin-greenhouse__relative-time">
+                      {dayjs(item.deletedAt).fromNow()}
+                    </Tag>
+                  </div>
+
+                  <div className="recycle-bin-greenhouse__card-actions">
+                    <Tooltip
+                      title="查看任务详情"
+                      classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
+                    >
+                      <Button
+                        type="text"
+                        shape="circle"
+                        icon={<EyeOutlined />}
+                        aria-label="查看任务详情"
+                        data-testid={`recycle-bin-preview-${item.id}`}
+                        onClick={() => handlePreview(item)}
+                      />
+                    </Tooltip>
+                    <Tooltip
+                      title="恢复任务"
+                      classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
+                    >
+                      <Button
+                        type="text"
+                        shape="circle"
+                        icon={<UndoOutlined />}
+                        aria-label="恢复任务"
+                        data-testid={`recycle-bin-restore-${item.id}`}
+                        loading={loading}
+                        onClick={() => void handleRestore(item)}
+                      />
+                    </Tooltip>
+                    {previewTask ? (
+                      <Tooltip
+                        title="彻底删除任务"
+                        classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
+                      >
+                        <Button
+                          type="text"
+                          danger
+                          shape="circle"
+                          icon={<DeleteOutlined />}
+                          aria-label="彻底删除任务"
+                          data-testid={`recycle-bin-delete-${item.id}`}
+                          loading={loading}
+                        />
+                      </Tooltip>
+                    ) : (
+                      <Popconfirm
+                        key={`${item.id}-${confirmResetKey}`}
+                        title="确定彻底删除吗？"
+                        onConfirm={() => handleDeletePermanently(item.id)}
+                        okText="确认彻底删除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true, loading }}
+                        open={openConfirmKey === `delete-${item.id}`}
+                        onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? `delete-${item.id}` : null)}
+                        classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                        destroyOnHidden
+                      >
+                        <Tooltip
+                          title="彻底删除任务"
+                          classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
+                        >
+                          <Button
+                            type="text"
+                            danger
+                            shape="circle"
+                            icon={<DeleteOutlined />}
+                            aria-label="彻底删除任务"
+                            data-testid={`recycle-bin-delete-${item.id}`}
+                            loading={loading}
+                          />
+                        </Tooltip>
+                      </Popconfirm>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
-      )}
-    </Modal>
+      </GreenhouseModal>
+
+      {previewTask ? (
+        isProjectTask(previewTask) ? (
+          <ProgressTaskInfoModal
+            open
+            readonly
+            stackLevel={2}
+            task={previewTask}
+            onClose={() => setPreviewTask(null)}
+            onEdit={() => undefined}
+            onChanged={() => {
+              void fetchDeletedTasks();
+              onSuccess();
+            }}
+          />
+        ) : (
+          <TaskInfoModal
+            open
+            readonly
+            stackLevel={2}
+            task={previewTask}
+            onClose={() => setPreviewTask(null)}
+            onEdit={() => undefined}
+            onChanged={() => {
+              void fetchDeletedTasks();
+              onSuccess();
+            }}
+          />
+        )
+      ) : null}
+    </>
   );
 };
 

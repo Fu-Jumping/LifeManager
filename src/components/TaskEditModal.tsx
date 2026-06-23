@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Modal, Form, Input, Select, DatePicker, message, Button, Popconfirm, Space, Tag, Radio } from 'antd';
+import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag, Radio } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -12,6 +12,7 @@ import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -213,13 +214,16 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   return (
     <>
       <Form form={form} component={false} />
-      <Modal
+      <GreenhouseModal
         title={task ? '编辑任务' : '新建任务'}
         open={visible}
-        onOk={handleOk}
-        onCancel={onCancel}
-        width={700}
-        confirmLoading={isSaving}
+        onClose={onCancel}
+        kind="form"
+        size="wide"
+        width={880}
+        fixedFooter
+        closeLabel="关闭任务编辑"
+        dataTestId="task-edit-greenhouse-modal"
         footer={[
           task && (
             <Popconfirm
@@ -230,8 +234,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
             >
-              <Button danger icon={<DeleteOutlined />} style={{ float: 'left' }}>
+              <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
                 删除
               </Button>
             </Popconfirm>
@@ -244,95 +249,106 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           </Button>,
         ].filter(Boolean)}
       >
-        <Form form={form} layout="vertical">
-          <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-            <Form.Item
-              name="title"
-              label="任务名称"
-              rules={[{ required: true, message: '请输入任务名称' }]}
-              style={{ flex: 1 }}
-            >
-              <Input placeholder="请输入任务名称" />
-            </Form.Item>
-            <Form.Item name="color" label="颜色">
-              <Select style={{ width: 120 }} popupMatchSelectWidth={false}>
-                {PRESET_COLORS.map(({ color, name }) => (
-                  <Option key={color} value={color}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <div style={{ width: 16, height: 16, borderRadius: 4, background: color }} />
-                      <span style={{ color: 'var(--color-text-main)' }}>{name}</span>
-                    </div>
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-          </div>
-
-          <div style={{ display: 'flex', gap: 16 }}>
-            <Form.Item name="status" label="任务状态" style={{ flex: 1 }}>
-              <Select>
-                {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
-                  <Option key={key} value={key}>
-                    <span style={{ color: 'var(--color-text-main)' }}>
-                      {emoji} {label}
-                    </span>
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-            <Form.Item name="quadrant" label="四象限" style={{ flex: 1 }}>
-              <Select>
-                {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color }]) => (
-                  <Option key={key} value={key}>
-                    <Tag color={color}>
-                      {emoji} {label}
-                    </Tag>
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-            <Form.Item name="scene" label="场景" style={{ flex: 1 }}>
-              <Select allowClear>
-                {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
-                  <Option key={key} value={key}>
-                    <Tag color={color}>
-                      {emoji} {label}
-                    </Tag>
-                  </Option>
-                ))}
-              </Select>
-            </Form.Item>
-          </div>
-
-          <Form.Item name="dateConfig" label="日期设置">
-            <TaskDatePicker />
-          </Form.Item>
-
-          <Form.Item label="时间安排" style={{ marginBottom: 0 }}>
-            <Space align="start" style={{ display: 'flex', width: '100%', marginBottom: 16 }}>
-              <Radio.Group value={timeMode} onChange={(event) => setTimeMode(event.target.value)} buttonStyle="solid">
-                <Radio.Button value="all_day">全天任务</Radio.Button>
-                <Radio.Button value="time">指定时间</Radio.Button>
-              </Radio.Group>
-            </Space>
-
-            {timeMode === 'time' && (
-              <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>
-                <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} />
+        <Form form={form} layout="vertical" className="task-edit-greenhouse-form">
+          <div className="task-edit-greenhouse-form__grid">
+            <section className="task-edit-greenhouse-form__section task-edit-greenhouse-form__main" aria-label="任务内容">
+              <Form.Item
+                name="title"
+                label="任务名称"
+                rules={[{ required: true, message: '请输入任务名称' }]}
+              >
+                <Input placeholder="请输入任务名称" />
               </Form.Item>
-            )}
-          </Form.Item>
 
-          <Form.Item label="任务描述">
-            <MarkdownEditor
-              value={description}
-              onChange={(value) => setDescription(value || '')}
-              preview="edit"
-              height="auto"
-            />
-          </Form.Item>
+              <Form.Item label="任务描述" className="task-edit-greenhouse-form__description">
+                <MarkdownEditor
+                  value={description}
+                  onChange={(value) => setDescription(value || '')}
+                  preview="edit"
+                  height="auto"
+                />
+              </Form.Item>
+            </section>
+
+            <section className="task-edit-greenhouse-form__section task-edit-greenhouse-form__side" aria-label="任务属性">
+              <div className="task-edit-greenhouse-form__compact-row">
+                <Form.Item name="status" label="任务状态">
+                  <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                    {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
+                      <Option key={key} value={key}>
+                        <span style={{ color: 'var(--color-text-main)' }}>
+                          {emoji} {label}
+                        </span>
+                      </Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+                <Form.Item name="quadrant" label="四象限">
+                  <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                    {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color }]) => (
+                      <Option key={key} value={key}>
+                        <Tag color={color}>
+                          {emoji} {label}
+                        </Tag>
+                      </Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </div>
+
+              <div className="task-edit-greenhouse-form__compact-row">
+                <Form.Item name="scene" label="场景">
+                  <Select allowClear classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                    {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
+                      <Option key={key} value={key}>
+                        <Tag color={color}>
+                          {emoji} {label}
+                        </Tag>
+                      </Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+                <Form.Item name="color" label="颜色">
+                  <Select
+                    popupMatchSelectWidth={false}
+                    classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+                  >
+                    {PRESET_COLORS.map(({ color, name }) => (
+                      <Option key={color} value={color}>
+                        <div className="task-edit-greenhouse-form__color-option">
+                          <div className="task-edit-greenhouse-form__color-swatch" style={{ background: color }} />
+                          <span>{name}</span>
+                        </div>
+                      </Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </div>
+
+              <Form.Item name="dateConfig" label="日期设置" className="task-edit-greenhouse-form__date">
+                <TaskDatePicker />
+              </Form.Item>
+
+              <Form.Item label="时间安排" className="task-edit-greenhouse-form__time">
+                <Radio.Group value={timeMode} onChange={(event) => setTimeMode(event.target.value)} buttonStyle="solid">
+                  <Radio.Button value="all_day">全天任务</Radio.Button>
+                  <Radio.Button value="time">指定时间</Radio.Button>
+                </Radio.Group>
+
+                {timeMode === 'time' && (
+                  <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>
+                    <RangePicker
+                      picker="time"
+                      format="HH:mm"
+                      classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } }}
+                    />
+                  </Form.Item>
+                )}
+              </Form.Item>
+            </section>
+          </div>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

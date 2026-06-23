@@ -71,6 +71,14 @@
   - `src/pages/task-manager/components/TaskManagerProgressView.tsx`
   - `src/pages/task-manager/hooks/useTaskManager*.ts`
   - `src/pages/task-manager/taskManagerScrollContracts.ts`
+- 任务大弹窗温室外壳：
+  - `src/components/greenhouse-modal/GreenhouseModal.tsx`
+  - `src/components/greenhouse-modal/GreenhouseModal.css`
+  - `src/components/greenhouse-modal/greenhouseModalDecor.ts`
+  - `src/components/TaskEditModal.tsx`
+  - `src/components/TaskInfoModal.tsx`
+  - `src/components/ProgressTaskInfoModal.tsx`
+  - `src/components/RecycleBinModal.tsx`
 - Figma 运行时资产：
   - `src/assets/figma-greenhouse/task-manager/*`
   - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
@@ -88,6 +96,7 @@
   - 甘特图保留前 30 天 / 今天 / 后 30 天、左列会话内拖拽、横向时间轴滚动、周末轻区分和今天轻标记
   - 列表固定表头与列宽必须实时对齐；视觉 QA metadata 会记录列宽差值
   - 业务滚动白名单由 `taskManagerScrollContracts.ts` 管理，视觉 QA 会阻断页面根、场景壳、主舞台、主工作区外壳和工具栏异常滚动
+  - 2026-06-22 后任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗已接入统一温室弹窗外壳；表单和回收站有固定底部操作区，详情操作在温室标题栏，回收站支持上层只读详情
 - 典型测试：
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
   - `src/App.scenicPageLayout.test.tsx`
@@ -100,10 +109,17 @@
   - `src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx`
   - `src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx`
   - `src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx`
+  - `src/components/greenhouse-modal/GreenhouseModal.test.tsx`
+  - `src/components/TaskEditModal.projectMode.test.tsx`
+  - `src/components/TaskInfoModal.test.tsx`
+  - `src/components/ProgressTaskInfoModal.test.tsx`
+  - `src/components/RecycleBinModal.commands.test.tsx`
 - 视觉 QA：
   - `scripts/visual-qa/figma-greenhouse-parity.mjs --target task-manager --skip-exports`
+  - `scripts/visual-qa/greenhouse-modal-qa.mjs`
   - 截图输出：`artifacts/visual-qa/figma-greenhouse/task-manager-1180x860.png`、`task-manager-1920x1080.png`、`task-manager-2048x1216.png`
   - `artifacts/visual-qa/figma-greenhouse/metadata.json` 记录背景资产、主工作区底边、滚动白名单、列表表头对齐和甘特材质
+  - 任务大弹窗截图输出到 `artifacts/visual-qa/greenhouse-modal/`，覆盖 `1180x860`、`1920x1080`、`2048x1216` 下的新建、编辑含确认、详情、进度详情含状态菜单、回收站、回收站空态和上层只读详情
 - 适合搜索的关键词：
   - `task-manager-figma-scene`
   - `TaskManagerScene`
@@ -116,6 +132,9 @@
   - `task-gantt-label-resize-handle`
   - `DEFAULT_GANTT_LABEL_COLUMN_WIDTH`
   - `filterTaskManagerTasks`
+  - `GreenhouseModal`
+  - `greenhouse-modal-floating-panel`
+  - `recycle-bin-greenhouse`
 
 ## 4. 专注计时 FocusTimer
 

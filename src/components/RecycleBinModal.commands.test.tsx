@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from 'antd';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import RecycleBinModal from './RecycleBinModal';
@@ -35,6 +36,10 @@ vi.mock('../commands/tasks', () => ({
   clearDeletedTasks: clearDeletedTasksMock,
 }));
 
+vi.mock('./MarkdownEditor', () => ({
+  default: ({ value }: { value?: string }) => <div>{value || ''}</div>,
+}));
+
 vi.mock('../services/db', () => ({
   getDB: vi.fn(async () => ({
     tasks: [
@@ -48,23 +53,61 @@ vi.mock('../services/db', () => ({
         updatedAt: '2026-03-23T09:00:00.000Z',
         deletedAt: '2026-03-23T10:00:00.000Z',
       },
+      {
+        id: 'deleted-project',
+        title: 'Deleted project',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-03-23',
+        endDate: '2026-03-30',
+        createdAt: '2026-03-23T08:00:00.000Z',
+        updatedAt: '2026-03-23T09:00:00.000Z',
+        deletedAt: '2026-03-23T09:30:00.000Z',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+        projectMeta: { kind: 'stage', status: 'in_progress' },
+      },
     ],
   })),
+  updateDB: vi.fn(async (key: string, value: unknown) => ({
+    [key]: value,
+  })),
 }));
+
+const renderRecycleBinModal = (props?: Partial<React.ComponentProps<typeof RecycleBinModal>>) =>
+  render(
+    <App>
+      <RecycleBinModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+        {...props}
+      />
+    </App>,
+  );
 
 describe('RecycleBinModal command wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('restores a task through task command', async () => {
-    render(
-      <RecycleBinModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-      />,
+  it('接入温室外壳，并用卡片展示任务标题、删除时间和查看详情入口', async () => {
+    renderRecycleBinModal();
+
+    expect(await screen.findByTestId('recycle-bin-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--recycle')).toBeInTheDocument();
+    expect(document.querySelector('.recycle-bin-greenhouse__card')).toBeInTheDocument();
+    expect(screen.getByText('Deleted task')).toBeInTheDocument();
+    expect(screen.getAllByText(/删除时间：2026-03-23/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: '查看任务详情' }).length).toBeGreaterThan(0);
+    expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(
+      await screen.findByTestId('recycle-bin-close'),
     );
+  });
+
+  it('restores a task through task command', async () => {
+    renderRecycleBinModal();
 
     fireEvent.click(await screen.findByTestId('recycle-bin-restore-deleted-task'));
 
@@ -74,16 +117,10 @@ describe('RecycleBinModal command wiring', () => {
   });
 
   it('permanently deletes a task through task command', async () => {
-    render(
-      <RecycleBinModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-      />,
-    );
+    renderRecycleBinModal();
 
     fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
-    fireEvent.click(await screen.findByRole('button', { name: /确\s*定|ok/i }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认彻底删除' }));
 
     await waitFor(() => {
       expect(permanentlyDeleteTaskMock).toHaveBeenCalledWith('deleted-task');
@@ -91,19 +128,39 @@ describe('RecycleBinModal command wiring', () => {
   });
 
   it('clears deleted tasks through task command', async () => {
-    render(
-      <RecycleBinModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-      />,
-    );
+    renderRecycleBinModal();
 
     fireEvent.click(await screen.findByTestId('recycle-bin-clear-all'));
-    fireEvent.click(await screen.findByRole('button', { name: /确\s*定|ok/i }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认清空' }));
 
     await waitFor(() => {
       expect(clearDeletedTasksMock).toHaveBeenCalled();
     });
+  });
+
+  it('点击查看详情会打开上层只读详情，且不展示编辑、删除、恢复入口', async () => {
+    renderRecycleBinModal();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
+
+    const detailModal = await screen.findByTestId('task-info-greenhouse-modal');
+    expect(detailModal).toBeInTheDocument();
+    expect(screen.getByText('只读查看')).toBeInTheDocument();
+    expect(within(detailModal).getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
+    expect(within(detailModal).queryByRole('button', { name: '编辑任务' })).not.toBeInTheDocument();
+    expect(within(detailModal).queryByRole('button', { name: '删除任务' })).not.toBeInTheDocument();
+    expect(within(detailModal).queryByRole('button', { name: '恢复任务' })).not.toBeInTheDocument();
+  });
+
+  it('打开上层详情前会自动收起回收站里已打开的彻底删除确认气泡', async () => {
+    renderRecycleBinModal();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
+    expect(await screen.findByText('确定彻底删除吗？')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
+
+    expect(await screen.findByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--stack-top')).toBeInTheDocument();
   });
 });

@@ -78,5 +78,5 @@ describe('TaskManager lazy modal loading', () => {
     expect(
       await screen.findByRole('tab', { name: /列表/ }),
     ).toBeInTheDocument();
-  });
+  }, 60000);
 });

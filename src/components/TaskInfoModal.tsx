@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   App,
   Button,
@@ -28,6 +28,11 @@ import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
+import {
+  GreenhouseModal,
+  greenhouseModalFloatingPanelClassNames,
+  type GreenhouseModalAction,
+} from './greenhouse-modal';
 
 const { Text, Title } = Typography;
 
@@ -80,9 +85,20 @@ type Props = {
   onEdit: (task: Task) => void;
   todayDate?: string;
   onChanged?: () => void;
+  readonly?: boolean;
+  stackLevel?: 1 | 2;
 };
 
-const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate, onChanged }) => {
+const TaskInfoModal: React.FC<Props> = ({
+  open,
+  task,
+  onClose,
+  onEdit,
+  todayDate,
+  onChanged,
+  readonly = false,
+  stackLevel = 1,
+}) => {
   const { message } = App.useApp();
   const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
@@ -173,7 +189,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
   const progressDisplayValue = progressMetrics?.currentDisplay ?? 0;
   const progressPercent = progressMetrics?.percent ?? 0;
 
-  const handleDelete = async () => {
+  const handleDelete = useCallback(async () => {
     if (!currentTask) return;
 
     try {
@@ -187,9 +203,9 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
     } finally {
       setIsActing(false);
     }
-  };
+  }, [currentTask, message, onChanged, onClose]);
 
-  const handlePostponeToTomorrow = async () => {
+  const handlePostponeToTomorrow = useCallback(async () => {
     if (!currentTask) return;
 
     try {
@@ -210,7 +226,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
     } finally {
       setIsActing(false);
     }
-  };
+  }, [currentTask, effectiveToday, message, onChanged, onClose]);
 
   const handleUpdateProgress = async (newValue: number) => {
     if (!currentTask) return;
@@ -243,6 +259,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
   };
 
   const handleOpenSupplement = () => {
+    if (readonly) return;
     if (!progressConfig) return;
     setSupplementMode('absolute');
     setSupplementValue(progressDisplayValue);
@@ -282,28 +299,72 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
     }
   };
 
+  const headerActions = useMemo<GreenhouseModalAction[]>(() => {
+    if (!currentTask || readonly) return [];
+
+    return [
+      {
+        key: 'edit',
+        label: TEXT.editTask,
+        icon: <EditOutlined />,
+        onClick: () => onEdit(currentTask),
+      },
+      ...(canPostponeToTomorrow
+        ? [
+            {
+              key: 'postpone',
+              label: TEXT.postponeToTomorrow,
+              icon: <RightOutlined />,
+              onClick: handlePostponeToTomorrow,
+              loading: isActing,
+            },
+          ]
+        : []),
+      {
+        key: 'delete',
+        label: TEXT.deleteTask,
+        icon: <DeleteOutlined />,
+        onClick: () => undefined,
+        danger: true,
+        loading: isActing,
+        wrapButton: (button) => (
+          <Popconfirm
+            key="delete-confirm"
+            title={TEXT.deleteConfirmTitle}
+            description={TEXT.deleteConfirmDescription}
+            onConfirm={handleDelete}
+            okText={TEXT.delete}
+            cancelText={TEXT.cancel}
+            okButtonProps={{ danger: true, loading: isActing }}
+            classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+          >
+            {button}
+          </Popconfirm>
+        ),
+      },
+    ];
+  }, [canPostponeToTomorrow, currentTask, handleDelete, handlePostponeToTomorrow, isActing, onEdit, readonly]);
+
   return (
-    <Modal
-      title={null}
+    <GreenhouseModal
       open={open}
-      onCancel={onClose}
-      footer={null}
+      title={currentTask?.title || '任务详情'}
+      subtitle={readonly ? '只读查看' : undefined}
+      onClose={onClose}
+      kind="detail"
+      size="standard"
       width={760}
+      headerActions={headerActions}
+      closeLabel="关闭详情"
+      readonly={readonly}
+      stackLevel={stackLevel}
+      dataTestId="task-info-greenhouse-modal"
       destroyOnHidden
-      styles={{ body: { padding: 16 } }}
     >
       {currentTask && (
-        <div
-          style={{
-            background: 'var(--color-bg-container)',
-            border: '1px solid var(--color-border-light)',
-            borderRadius: 16,
-            overflow: 'hidden',
-            boxShadow: '0 8px 24px var(--color-shadow)',
-          }}
-        >
-          <div style={{ padding: 20, borderBottom: '1px solid var(--color-border-light)' }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+        <div className="task-info-greenhouse">
+          <div className="task-info-greenhouse__summary">
+            <div className="task-info-greenhouse__summary-row">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div
@@ -337,33 +398,10 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
                   {currentTask.parentTaskId && <Tag color="default">{TEXT.repeatedInstance}</Tag>}
                 </div>
               </div>
-
-              <Space size={8} wrap>
-                <Button icon={<EditOutlined />} onClick={() => onEdit(currentTask)}>
-                  {TEXT.editTask}
-                </Button>
-                {canPostponeToTomorrow && (
-                  <Button icon={<RightOutlined />} onClick={handlePostponeToTomorrow} loading={isActing}>
-                    {TEXT.postponeToTomorrow}
-                  </Button>
-                )}
-                <Popconfirm
-                  title={TEXT.deleteConfirmTitle}
-                  description={TEXT.deleteConfirmDescription}
-                  onConfirm={handleDelete}
-                  okText={TEXT.delete}
-                  cancelText={TEXT.cancel}
-                  okButtonProps={{ danger: true, loading: isActing }}
-                >
-                  <Button danger icon={<DeleteOutlined />} loading={isActing}>
-                    {TEXT.deleteTask}
-                  </Button>
-                </Popconfirm>
-              </Space>
             </div>
           </div>
 
-          <div style={{ padding: 20 }}>
+          <div className="task-info-greenhouse__content">
             <Descriptions
               column={2}
               size="small"
@@ -389,14 +427,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
             </Descriptions>
 
             {isProgressTask && progressConfig && (
-              <div
-                style={{
-                  marginTop: 24,
-                  padding: 16,
-                  background: 'var(--color-bg-subtle)',
-                  borderRadius: 12,
-                }}
-              >
+              <div className="task-info-greenhouse__progress">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <Text strong>{TEXT.currentProgress}</Text>
                   <Text type="secondary">
@@ -408,29 +439,31 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
                   strokeColor={currentTask.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
                 />
 
-                <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  {isTimeProgress ? (
-                    <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement}>
-                      {TEXT.supplement}
-                    </Button>
-                  ) : (
-                    <Space>
-                      <Button
-                        icon={<MinusOutlined />}
-                        onClick={() => void handleUpdateProgress(Math.max(0, progressCurrentBase - 1))}
-                        disabled={progressCurrentBase <= 0}
-                      />
-                      <InputNumber
-                        value={progressCurrentBase}
-                        onChange={(value) => {
-                          void handleUpdateProgress(value || 0);
-                        }}
-                        style={{ width: 80 }}
-                      />
-                      <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress(progressCurrentBase + 1)} />
-                    </Space>
-                  )}
-                </div>
+                {!readonly && (
+                  <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    {isTimeProgress ? (
+                      <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement}>
+                        {TEXT.supplement}
+                      </Button>
+                    ) : (
+                      <Space>
+                        <Button
+                          icon={<MinusOutlined />}
+                          onClick={() => void handleUpdateProgress(Math.max(0, progressCurrentBase - 1))}
+                          disabled={progressCurrentBase <= 0}
+                        />
+                        <InputNumber
+                          value={progressCurrentBase}
+                          onChange={(value) => {
+                            void handleUpdateProgress(value || 0);
+                          }}
+                          style={{ width: 80 }}
+                        />
+                        <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress(progressCurrentBase + 1)} />
+                      </Space>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -466,15 +499,8 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
             <Divider style={{ margin: '16px 0' }} />
 
             <div>
-              <Text style={{ color: 'var(--color-text-tertiary)' }}>{TEXT.taskDescription}</Text>
-              <div
-                style={{
-                  marginTop: 10,
-                  border: '1px solid var(--color-border-light)',
-                  borderRadius: 12,
-                  overflow: 'hidden',
-                }}
-              >
+              <Text className="task-info-greenhouse__section-label">{TEXT.taskDescription}</Text>
+              <div className="task-info-greenhouse__description">
                 <MarkdownEditor
                   value={currentTask.description || ''}
                   onChange={() => undefined}
@@ -488,7 +514,7 @@ const TaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate
           </div>
         </div>
       )}
-    </Modal>
+    </GreenhouseModal>
   );
 };
 

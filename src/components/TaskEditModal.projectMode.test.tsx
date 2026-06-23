@@ -75,11 +75,25 @@ describe('TaskEditModal project mode', () => {
   it('编辑弹窗显示正常中文文案', () => {
     render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
 
+    expect(screen.getByTestId('task-edit-greenhouse-modal')).toBeInTheDocument();
     expect(screen.getByText('新建任务')).toBeInTheDocument();
     expect(screen.getByText('任务名称')).toBeInTheDocument();
     expect(screen.getByText('任务状态')).toBeInTheDocument();
     expect(screen.getByText('日期设置')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'task-edit-submit' })).toBeInTheDocument();
+  });
+
+  it('使用温室弹窗两列布局，并固定底部操作区', () => {
+    render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
+
+    expect(document.querySelector('.greenhouse-modal--form')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--fixed-footer')).toBeInTheDocument();
+    expect(document.querySelector('.task-edit-greenhouse-form__grid')).toBeInTheDocument();
+    expect(document.querySelector('.task-edit-greenhouse-form__main')).toHaveAttribute('aria-label', '任务内容');
+    expect(document.querySelector('.task-edit-greenhouse-form__side')).toHaveAttribute('aria-label', '任务属性');
+    expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(
+      screen.getByRole('button', { name: 'task-edit-submit' }),
+    );
   });
 
   it('创建持续型项目时不会写入结束日期，并按自动规则初始化状态', async () => {

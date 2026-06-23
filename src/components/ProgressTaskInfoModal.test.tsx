@@ -49,7 +49,7 @@ describe('ProgressTaskInfoModal', () => {
     };
   });
 
-  it('详情弹窗显示正常中文文案，并把项目状态展示为可点击的描边按钮', () => {
+  it('详情弹窗接入温室外壳，并在标题栏显示操作按钮', () => {
     const task = (window as any).__test_db__.tasks[0];
 
     render(
@@ -65,14 +65,17 @@ describe('ProgressTaskInfoModal', () => {
       </App>,
     );
 
-    expect(screen.getByRole('button', { name: /编辑项目/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /删除/ })).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '切换项目状态' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑项目' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除项目' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__danger-divider')).toBeInTheDocument();
     expect(screen.getByText('项目状态')).toBeInTheDocument();
     expect(screen.getByText('时间范围')).toBeInTheDocument();
     expect(screen.getAllByText('当前进度').length).toBeGreaterThan(0);
-    const statusTrigger = screen.getByRole('button', { name: 'project-detail-status-trigger' });
-    expect(statusTrigger).toHaveTextContent('进行中');
-    expect(statusTrigger.className).toContain('ant-btn-round');
+    expect(document.querySelector('.project-detail-status-pill')).toHaveTextContent('进行中');
     expect(document.querySelector('.project-detail-status-label')).toBeInTheDocument();
     expect(document.querySelector('.project-detail-status-cell')).toBeInTheDocument();
     expect(document.querySelector('.project-detail-status-item-label')).toHaveStyle({ verticalAlign: 'middle' });
@@ -99,13 +102,13 @@ describe('ProgressTaskInfoModal', () => {
       </App>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'project-detail-status-trigger' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换项目状态' }));
 
-    expect(screen.getByRole('button', { name: 'project-detail-status-trigger' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '切换项目状态' })).toBeInTheDocument();
     fireEvent.click(await screen.findByText('搁置'));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'project-detail-status-trigger' })).toHaveTextContent('搁置');
+      expect(document.querySelector('.project-detail-status-pill')).toHaveTextContent('搁置');
     });
 
     expect(onEdit).not.toHaveBeenCalled();
@@ -113,13 +116,14 @@ describe('ProgressTaskInfoModal', () => {
     expect((window as any).__test_db__.tasks[0].projectMeta.manualStatus).toBe('paused');
   });
 
-  it('给弹窗内容区留出安全间距，避免右上角关闭按钮压到内层容器', () => {
+  it('只读详情不展示状态切换、编辑、删除和补录入口', () => {
     const task = (window as any).__test_db__.tasks[0];
 
     render(
       <App>
         <ProgressTaskInfoModal
           open
+          readonly
           task={task}
           todayDate={dayjs().format('YYYY-MM-DD')}
           onClose={vi.fn()}
@@ -129,13 +133,11 @@ describe('ProgressTaskInfoModal', () => {
       </App>,
     );
 
-    const modalBody = document.querySelector('.ant-modal-body');
-    expect(modalBody).toBeInTheDocument();
-    expect(modalBody).toHaveStyle({
-      paddingTop: '36px',
-      paddingRight: '24px',
-      paddingBottom: '24px',
-      paddingLeft: '24px',
-    });
+    expect(screen.getByText('只读查看')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '切换项目状态' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '编辑项目' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除项目' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '补录' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
   });
 });

@@ -97,6 +97,37 @@
 - 运行时 Figma 素材在 `src/assets/figma-greenhouse/task-manager/*`，不得从运行时代码引用 `.figma/*`。
 - 业务滚动白名单以 `taskManagerScrollContracts.ts` 为准；页面根、场景壳、主舞台、主工作区外壳和工具栏不得作为业务滚动容器。
 
+## 4.0.1 我想改任务大弹窗温室皮肤
+
+看：
+
+- `src/components/greenhouse-modal/GreenhouseModal.tsx`
+- `src/components/greenhouse-modal/GreenhouseModal.css`
+- `src/components/greenhouse-modal/greenhouseModalDecor.ts`
+- `src/components/TaskEditModal.tsx`
+- `src/components/TaskInfoModal.tsx`
+- `src/components/ProgressTaskInfoModal.tsx`
+- `src/components/RecycleBinModal.tsx`
+- `scripts/visual-qa/greenhouse-modal-qa.mjs`
+
+搜索：
+
+- `GreenhouseModal`
+- `task-edit-greenhouse-form`
+- `task-info-greenhouse`
+- `progress-task-greenhouse`
+- `recycle-bin-greenhouse`
+- `greenhouse-modal-floating-panel`
+- `lmVisualRecycleEmpty`
+
+注意：
+
+- 第一阶段只迁移任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗。
+- 日期配置、进度条目内的补录 / 编辑小弹窗、用户选项、健康、睡眠、饮食弹窗不在第一阶段。
+- 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。
+- 表单和回收站使用固定底部操作区；详情页操作放在自定义温室标题栏图标按钮。
+- 覆盖式细滑块不得占内容宽高，不得出现底色轨道。
+
 ## 4.1 我想改数据统计温室工作台、横向分页或统计导出
 
 看：

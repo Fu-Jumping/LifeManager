@@ -48,7 +48,7 @@ describe('TaskInfoModal', () => {
     };
   });
 
-  it('仅当任务日期为今天时显示“推迟到明天”按钮', () => {
+  it('详情弹窗接入温室外壳，并在标题栏显示操作按钮', () => {
     const today = dayjs().format('YYYY-MM-DD');
     const task = (window as any).__test_db__.tasks[0];
 
@@ -62,7 +62,13 @@ describe('TaskInfoModal', () => {
       />
     );
 
-    expect(screen.getByText('推迟到明天')).toBeInTheDocument();
+    expect(screen.getByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--detail')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '编辑任务' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '推迟到明天' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__danger-divider')).toBeInTheDocument();
   });
 
   it('点击“推迟到明天”会更新任务日期为明天', async () => {
@@ -80,7 +86,7 @@ describe('TaskInfoModal', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('推迟到明天'));
+    fireEvent.click(screen.getByRole('button', { name: '推迟到明天' }));
 
     await waitFor(() => {
       expect((window as any).electronAPI.dbUpdate).toHaveBeenCalled();
@@ -190,5 +196,38 @@ describe('TaskInfoModal', () => {
 
     expect(await screen.findByText(/1\s*\/\s*10\s*小时/)).toBeInTheDocument();
     expect(screen.queryByText(/60\s*\/\s*10\s*小时/)).not.toBeInTheDocument();
+  });
+
+  it('只读详情不展示编辑、删除和补录入口', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const task: any = {
+      id: 'readonly-task',
+      title: 'Read only task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 60,
+      dateMode: 'progress',
+      startDate: today,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'time', total: 120, unit: '分钟' },
+    };
+
+    render(
+      <TaskInfoModal
+        open
+        readonly
+        task={task}
+        todayDate={today}
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('只读查看')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '编辑任务' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除任务' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '补录' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
   });
 });

@@ -29,6 +29,11 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import MarkdownEditor from './MarkdownEditor';
+import {
+  GreenhouseModal,
+  greenhouseModalFloatingPanelClassNames,
+  type GreenhouseModalAction,
+} from './greenhouse-modal';
 
 const { Text, Title } = Typography;
 const TEXT = {
@@ -39,9 +44,10 @@ const TEXT = {
   reopened: '\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb',
   movedToTrash: '\u9879\u76ee\u5df2\u79fb\u81f3\u56de\u6536\u7ad9',
   editProject: '\u7f16\u8f91\u9879\u76ee',
-  deleteProject: '\u5220\u9664',
+  deleteProject: '\u5220\u9664\u9879\u76ee',
   deleteProjectConfirm: '\u786e\u5b9a\u5220\u9664\u6b64\u9879\u76ee\u5417\uff1f',
   projectStatus: '\u9879\u76ee\u72b6\u6001',
+  changeProjectStatus: '\u5207\u6362\u9879\u76ee\u72b6\u6001',
   dateRange: '\u65f6\u95f4\u8303\u56f4',
   currentProgress: '\u5f53\u524d\u8fdb\u5ea6',
   updatedAt: '\u66f4\u65b0\u65f6\u95f4',
@@ -86,9 +92,20 @@ type Props = {
   onEdit: (task: Task) => void;
   todayDate?: string;
   onChanged?: () => void;
+  readonly?: boolean;
+  stackLevel?: 1 | 2;
 };
 
-const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, todayDate, onChanged }) => {
+const ProgressTaskInfoModal: React.FC<Props> = ({
+  open,
+  task,
+  onClose,
+  onEdit,
+  todayDate,
+  onChanged,
+  readonly = false,
+  stackLevel = 1,
+}) => {
   const { message } = App.useApp();
   const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
@@ -179,6 +196,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
 
   const handleStatusChange = async (nextStatus: ProjectStatus) => {
     if (!currentTask) return;
+    if (readonly) return;
     if (nextStatus === projectStatus) {
       setIsStatusMenuOpen(false);
       return;
@@ -194,6 +212,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
   };
 
   const handleOpenSupplement = () => {
+    if (readonly) return;
     if (!currentTask?.progressConfig) return;
     setSupplementMode('absolute');
     setSupplementValue(currentDisplay);
@@ -234,6 +253,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
 
   const handleCountQuickChange = async (nextCount: number) => {
     if (!currentTask?.progressConfig) return;
+    if (readonly) return;
 
     try {
       setIsActing(true);
@@ -261,33 +281,82 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
 
   if (!currentTask || !config) return null;
 
-  return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      footer={null}
-      width={760}
-      destroyOnHidden
-      styles={{
-        body: {
-          paddingTop: 36,
-          paddingRight: 24,
-          paddingBottom: 24,
-          paddingLeft: 24,
+  const headerActions: GreenhouseModalAction[] = readonly
+    ? []
+    : [
+        {
+          key: 'status',
+          label: TEXT.changeProjectStatus,
+          icon: <DownOutlined />,
+          onClick: () => undefined,
+          disabled: isActing,
+          wrapButton: (button) => (
+            <Dropdown
+              key="project-status-dropdown"
+              menu={statusMenu}
+              trigger={['click']}
+              placement="bottomRight"
+              open={isStatusMenuOpen}
+              onOpenChange={(nextOpen) => {
+                if (!isActing) {
+                  setIsStatusMenuOpen(nextOpen);
+                }
+              }}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+            >
+              {button}
+            </Dropdown>
+          ),
         },
-      }}
+        {
+          key: 'edit',
+          label: TEXT.editProject,
+          icon: <EditOutlined />,
+          onClick: () => onEdit(currentTask),
+        },
+        {
+          key: 'delete',
+          label: TEXT.deleteProject,
+          icon: <DeleteOutlined />,
+          onClick: () => undefined,
+          danger: true,
+          loading: isActing,
+          wrapButton: (button) => (
+            <Popconfirm
+              key="delete-confirm"
+              title={TEXT.deleteProjectConfirm}
+              onConfirm={handleDelete}
+              okText={TEXT.deleteProject}
+              cancelText={TEXT.cancel}
+              okButtonProps={{ danger: true, loading: isActing }}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+            >
+              {button}
+            </Popconfirm>
+          ),
+        },
+      ];
+
+  return (
+    <GreenhouseModal
+      open={open}
+      title={currentTask.title}
+      subtitle={readonly ? '只读查看' : undefined}
+      onClose={onClose}
+      kind="detail"
+      size="standard"
+      width={780}
+      headerActions={headerActions}
+      closeLabel="关闭详情"
+      readonly={readonly}
+      stackLevel={stackLevel}
+      dataTestId="progress-task-greenhouse-modal"
+      destroyOnHidden
     >
-      <div
-        style={{
-          background: 'var(--color-bg-container)',
-          border: '1px solid var(--color-border-light)',
-          borderRadius: 16,
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{ padding: 20, borderBottom: '1px solid var(--color-border-light)' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-            <div style={{ minWidth: 0, flex: 1 }}>
+      <div className="progress-task-greenhouse">
+        <div className="progress-task-greenhouse__summary">
+          <div className="progress-task-greenhouse__summary-row">
+            <div className="progress-task-greenhouse__title-group">
               <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>
                 {currentTask.title}
               </Title>
@@ -297,27 +366,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
                 {projectKind === 'continuous' && <Tag color="blue">{TEXT.continuousActive}</Tag>}
               </Space>
             </div>
-
-            <Space wrap>
-              <Button icon={<EditOutlined />} onClick={() => onEdit(currentTask)}>
-                {TEXT.editProject}
-              </Button>
-              <Popconfirm
-                title={TEXT.deleteProjectConfirm}
-                onConfirm={handleDelete}
-                okText={TEXT.deleteProject}
-                cancelText={TEXT.cancel}
-                okButtonProps={{ danger: true, loading: isActing }}
-              >
-                <Button danger icon={<DeleteOutlined />} loading={isActing}>
-                  {TEXT.deleteProject}
-                </Button>
-              </Popconfirm>
-            </Space>
           </div>
         </div>
 
-        <div style={{ padding: 20 }}>
+        <div className="progress-task-greenhouse__content">
           <Descriptions column={2} size="small">
             <Descriptions.Item
               label={<span className="project-detail-status-label">{TEXT.projectStatus}</span>}
@@ -331,40 +383,20 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
               }}
             >
               <div className="project-detail-status-cell">
-                <Dropdown
-                  menu={statusMenu}
-                  trigger={['click']}
-                  placement="bottomLeft"
-                  open={isStatusMenuOpen}
-                  onOpenChange={(nextOpen) => {
-                    if (!isActing) {
-                      setIsStatusMenuOpen(nextOpen);
-                    }
+                <span
+                  className="project-detail-status-pill"
+                  style={{
+                    color: statusButtonMeta.accent,
+                    borderColor: statusButtonMeta.border,
+                    background: statusButtonMeta.background,
                   }}
                 >
-                  <Button
-                    className={`project-detail-status-btn${isStatusMenuOpen ? ' project-detail-status-btn--open' : ''}`}
-                    size="small"
-                    shape="round"
-                    aria-label="project-detail-status-trigger"
-                    disabled={isActing}
-                    style={{
-                      color: statusButtonMeta.accent,
-                      borderColor: statusButtonMeta.border,
-                      background: statusButtonMeta.background,
-                    }}
-                    title={TEXT.projectStatus}
-                  >
-                    <span className="project-detail-status-btn__content">
-                      <span
-                        className="project-detail-status-btn__dot"
-                        style={{ background: statusButtonMeta.accent }}
-                      />
-                      <span>{PROJECT_STATUS_META[projectStatus].label}</span>
-                      <DownOutlined className="project-detail-status-btn__arrow" />
-                    </span>
-                  </Button>
-                </Dropdown>
+                  <span
+                    className="project-detail-status-btn__dot"
+                    style={{ background: statusButtonMeta.accent }}
+                  />
+                  {PROJECT_STATUS_META[projectStatus].label}
+                </span>
               </div>
             </Descriptions.Item>
             <Descriptions.Item label={TEXT.dateRange}>{subText}</Descriptions.Item>
@@ -376,7 +408,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
             </Descriptions.Item>
           </Descriptions>
 
-          <div style={{ marginTop: 24, padding: 16, background: 'var(--color-bg-subtle)', borderRadius: 12 }}>
+          <div className="progress-task-greenhouse__progress">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <Text strong>{TEXT.currentProgress}</Text>
               <Text type="secondary">
@@ -385,28 +417,30 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
             </div>
             <Progress percent={percent} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
 
-            <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              {isTime ? (
-                <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
-                  {TEXT.supplement}
-                </Button>
-              ) : (
-                <Space>
-                  <Button
-                    icon={<MinusOutlined />}
-                    onClick={() => void handleCountQuickChange(currentBase - 1)}
-                    disabled={currentBase <= 0 || isActing}
-                  />
-                  <InputNumber
-                    value={currentBase}
-                    onChange={(value) => void handleCountQuickChange(value || 0)}
-                    style={{ width: 80 }}
-                    disabled={isActing}
-                  />
-                  <Button icon={<PlusOutlined />} onClick={() => void handleCountQuickChange(currentBase + 1)} disabled={isActing} />
-                </Space>
-              )}
-            </div>
+            {!readonly && (
+              <div className="progress-task-greenhouse__progress-actions">
+                {isTime ? (
+                  <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
+                    {TEXT.supplement}
+                  </Button>
+                ) : (
+                  <Space>
+                    <Button
+                      icon={<MinusOutlined />}
+                      onClick={() => void handleCountQuickChange(currentBase - 1)}
+                      disabled={currentBase <= 0 || isActing}
+                    />
+                    <InputNumber
+                      value={currentBase}
+                      onChange={(value) => void handleCountQuickChange(value || 0)}
+                      style={{ width: 80 }}
+                      disabled={isActing}
+                    />
+                    <Button icon={<PlusOutlined />} onClick={() => void handleCountQuickChange(currentBase + 1)} disabled={isActing} />
+                  </Space>
+                )}
+              </div>
+            )}
           </div>
 
           <Modal
@@ -438,13 +472,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({ open, task, onClose, onEdit, t
 
           <div>
             <Text style={{ color: 'var(--color-text-tertiary)' }}>{TEXT.projectDescription}</Text>
-            <div style={{ marginTop: 10, border: '1px solid var(--color-border-light)', borderRadius: 12, overflow: 'hidden' }}>
+            <div className="progress-task-greenhouse__description">
               <MarkdownEditor value={currentTask.description || ''} onChange={() => undefined} preview="preview" height={260} hideToolbar readOnly />
             </div>
           </div>
         </div>
       </div>
-    </Modal>
+    </GreenhouseModal>
   );
 };
 
