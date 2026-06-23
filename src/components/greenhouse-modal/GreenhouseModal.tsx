@@ -2,9 +2,10 @@ import React, { useEffect, useId, useMemo, useRef } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
-import modalHangingPlantUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-mudwp3s.png';
-import modalTrailingVineUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-5ebztwh.png';
-import modalLeafVineUrl from '../../assets/daily-summary-garden/woodleaf/vine-curl-small.png';
+import modalBottomLeavesUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-4p7fht7.png';
+import modalTopTrailingUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-8ue51ig.png';
+import modalRightVineUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-lxa2a5n.png';
+import modalCornerBloomUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-zg034dt.png';
 import { greenhouseModalFloatingPanelClassNames } from './greenhouseModalDecor';
 import './GreenhouseModal.css';
 
@@ -61,19 +62,28 @@ const GREENHOUSE_MODAL_MOTION_NAME = 'greenhouse-modal-motion';
 
 const GREENHOUSE_MODAL_ASSET_DECORS = [
   {
-    key: 'top-vine',
-    src: modalLeafVineUrl,
-    className: 'greenhouse-modal__asset-decor--top-vine',
+    key: 'top-trailing',
+    src: modalTopTrailingUrl,
+    anchor: 'top-right',
+    className: 'greenhouse-modal__asset-decor--top-trailing',
   },
   {
-    key: 'side-vine',
-    src: modalTrailingVineUrl,
-    className: 'greenhouse-modal__asset-decor--side-vine',
+    key: 'right-vine',
+    src: modalRightVineUrl,
+    anchor: 'right-edge',
+    className: 'greenhouse-modal__asset-decor--right-vine',
   },
   {
-    key: 'corner-plant',
-    src: modalHangingPlantUrl,
-    className: 'greenhouse-modal__asset-decor--corner-plant',
+    key: 'bottom-leaves',
+    src: modalBottomLeavesUrl,
+    anchor: 'bottom-left',
+    className: 'greenhouse-modal__asset-decor--bottom-leaves',
+  },
+  {
+    key: 'corner-bloom',
+    src: modalCornerBloomUrl,
+    anchor: 'bottom-right',
+    className: 'greenhouse-modal__asset-decor--corner-bloom',
   },
 ] as const;
 
@@ -203,6 +213,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
               src={asset.src}
               alt=""
               draggable={false}
+              data-greenhouse-modal-decor-anchor={asset.anchor}
               className={mergeClassNames('greenhouse-modal__asset-decor', asset.className)}
             />
           ))}

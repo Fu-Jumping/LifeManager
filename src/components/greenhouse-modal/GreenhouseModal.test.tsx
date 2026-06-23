@@ -37,14 +37,23 @@ describe('GreenhouseModal', () => {
     expect(document.querySelector('.greenhouse-modal__texture')).toBeInTheDocument();
 
     const assetDecors = Array.from(document.querySelectorAll('.greenhouse-modal__asset-decor'));
-    expect(assetDecors).toHaveLength(3);
+    expect(assetDecors).toHaveLength(4);
     expect(assetDecors.map((item) => item.getAttribute('src'))).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('mq4ok10q-mudwp3s.png'),
-        expect.stringContaining('mq4ok10q-5ebztwh.png'),
-        expect.stringContaining('vine-curl-small.png'),
+        expect.stringContaining('mq4ok10q-8ue51ig.png'),
+        expect.stringContaining('mq4ok10q-lxa2a5n.png'),
+        expect.stringContaining('mq4ok10q-4p7fht7.png'),
+        expect.stringContaining('mq4ok10q-zg034dt.png'),
       ]),
     );
+    expect(assetDecors.map((item) => item.getAttribute('src')).join(' ')).not.toContain('vine-curl-small.png');
+    expect(assetDecors.map((item) => item.getAttribute('src')).join(' ')).not.toContain('mq4ok10q-mudwp3s.png');
+    expect(assetDecors.map((item) => item.getAttribute('data-greenhouse-modal-decor-anchor'))).toEqual([
+      'top-right',
+      'right-edge',
+      'bottom-left',
+      'bottom-right',
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     expect(onClose).toHaveBeenCalledTimes(1);

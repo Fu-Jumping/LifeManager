@@ -797,6 +797,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       complete: image.complete,
       naturalWidth: image.naturalWidth,
       naturalHeight: image.naturalHeight,
+      anchor: image.getAttribute('data-greenhouse-modal-decor-anchor') ?? '',
       opacity: style.opacity,
       display: style.display,
       visibility: style.visibility,
@@ -826,6 +827,153 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   );
   const shellArea = shellChrome?.rect ? shellChrome.rect.width * shellChrome.rect.height : 0;
   const assetVisibleAreaRatio = shellArea > 0 ? assetVisibleArea / shellArea : 0;
+  const rectArea = (rect) => Math.max(0, rect.width) * Math.max(0, rect.height);
+  const intersectRects = (first, second) => {
+    const left = Math.max(first.left, second.left);
+    const top = Math.max(first.top, second.top);
+    const right = Math.min(first.right, second.right);
+    const bottom = Math.min(first.bottom, second.bottom);
+    const width = Math.max(0, right - left);
+    const height = Math.max(0, bottom - top);
+
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width,
+      height,
+      area: width * height,
+    };
+  };
+  const placementByAnchor = Object.fromEntries(
+    visibleAssetDecorDetails.map((image) => [image.anchor, image]),
+  );
+  const requiredAssetDecorAnchors = ['top-right', 'right-edge', 'bottom-left', 'bottom-right'];
+  const missingAssetDecorAnchors = requiredAssetDecorAnchors.filter((anchor) => !placementByAnchor[anchor]);
+  const forbiddenAssetDecorSources = visibleAssetDecorDetails.filter((image) =>
+    image.src.includes('vine-curl-small.png')
+      || image.src.includes('mq4ok10q-mudwp3s.png'),
+  );
+  const assetDecorPlacementIssues = [];
+
+  if (shellChrome?.rect) {
+    const shellRect = shellChrome.rect;
+    const topRight = placementByAnchor['top-right']?.rect;
+    const rightEdge = placementByAnchor['right-edge']?.rect;
+    const bottomLeft = placementByAnchor['bottom-left']?.rect;
+    const bottomRight = placementByAnchor['bottom-right']?.rect;
+
+    if (topRight) {
+      const valid = topRight.top <= shellRect.top + 24
+        && topRight.left >= shellRect.left + shellRect.width * 0.42
+        && topRight.bottom >= shellRect.top + 74
+        && topRight.right <= shellRect.right + 96;
+      if (!valid) {
+        assetDecorPlacementIssues.push({ anchor: 'top-right', rect: topRight, reason: 'right-top decoration must hang from the upper-right glass edge' });
+      }
+    }
+
+    if (rightEdge) {
+      const valid = rightEdge.right >= shellRect.right - 8
+        && rightEdge.left >= shellRect.right - 104
+        && rightEdge.top >= shellRect.top + 70
+        && rightEdge.top <= shellRect.top + shellRect.height * 0.42;
+      if (!valid) {
+        assetDecorPlacementIssues.push({ anchor: 'right-edge', rect: rightEdge, reason: 'right-side vine must stay near the right glass edge' });
+      }
+    }
+
+    if (bottomLeft) {
+      const valid = bottomLeft.left <= shellRect.left + 92
+        && bottomLeft.right <= shellRect.left + Math.min(390, shellRect.width * 0.46)
+        && bottomLeft.bottom >= shellRect.bottom - 22
+        && bottomLeft.top >= shellRect.bottom - 150;
+      if (!valid) {
+        assetDecorPlacementIssues.push({ anchor: 'bottom-left', rect: bottomLeft, reason: 'bottom leaf cluster must grow from the lower-left glass edge' });
+      }
+    }
+
+    if (bottomRight) {
+      const valid = bottomRight.right >= shellRect.right - 22
+        && bottomRight.left >= shellRect.right - 148
+        && bottomRight.top >= shellRect.top + shellRect.height * 0.54
+        && bottomRight.bottom <= shellRect.bottom + 8;
+      if (!valid) {
+        assetDecorPlacementIssues.push({ anchor: 'bottom-right', rect: bottomRight, reason: 'lower-right plant must stay low and close to the right edge' });
+      }
+    }
+  }
+
+  const protectedSelectors = [
+    ['title', '.greenhouse-modal__title'],
+    ['header-action', '.greenhouse-modal__header-action'],
+    ['field', '.task-edit-greenhouse-form .ant-input'],
+    ['field', '.task-edit-greenhouse-form .ant-picker'],
+    ['field', '.task-edit-greenhouse-form .ant-input-number'],
+    ['field', '.task-edit-greenhouse-form .ant-select-selector'],
+    ['field', '.task-edit-greenhouse-form__description .markdown-editor-container'],
+    ['footer-button', '.greenhouse-modal__footer .ant-btn'],
+    ['error-message', '.ant-form-item-explain-error'],
+  ];
+  const getProtectedRect = (element, role) => {
+    if (role === 'title') {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rect = range.getBoundingClientRect();
+      range.detach();
+
+      if (rect.width > 1 && rect.height > 1) {
+        return rect;
+      }
+    }
+
+    return element.getBoundingClientRect();
+  };
+  const protectedElements = topShell
+    ? protectedSelectors.flatMap(([role, selector]) =>
+      [...topShell.querySelectorAll(selector)].map((element) => {
+        const rect = getProtectedRect(element, role);
+
+        return {
+          role,
+          selector,
+          rect: {
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            right: Math.round(rect.right),
+            bottom: Math.round(rect.bottom),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          },
+        };
+      }),
+    )
+    : [];
+  const assetDecorSafetyIssues = visibleAssetDecorDetails.flatMap((image) => {
+    const imageArea = rectArea(image.rect);
+
+    return protectedElements.flatMap((protectedElement) => {
+      const overlap = intersectRects(image.rect, protectedElement.rect);
+      const protectedArea = rectArea(protectedElement.rect);
+      const protectedOverlapRatio = protectedArea > 0 ? overlap.area / protectedArea : 0;
+      const assetOverlapRatio = imageArea > 0 ? overlap.area / imageArea : 0;
+
+      if (overlap.area <= 24 || protectedOverlapRatio <= 0.12 || assetOverlapRatio <= 0.02) {
+        return [];
+      }
+
+      return [{
+        anchor: image.anchor,
+        src: image.src,
+        protectedRole: protectedElement.role,
+        selector: protectedElement.selector,
+        overlap,
+        protectedOverlapRatio: Number(protectedOverlapRatio.toFixed(3)),
+        assetOverlapRatio: Number(assetOverlapRatio.toFixed(3)),
+      }];
+    });
+  });
   const internalSurfaceSelectors = [
     '.task-edit-greenhouse-form__section',
     '.task-info-greenhouse',
@@ -890,6 +1038,11 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     hasTextureLayer: Boolean(topShell?.querySelector('.greenhouse-modal__texture')),
     assetDecorCount: assetDecorDetails.length,
     visibleAssetDecorDetails,
+    requiredAssetDecorAnchors,
+    missingAssetDecorAnchors,
+    forbiddenAssetDecorSources,
+    assetDecorPlacementIssues,
+    assetDecorSafetyIssues,
     assetVisibleArea: Math.round(assetVisibleArea),
     assetVisibleAreaRatio: Number(assetVisibleAreaRatio.toFixed(3)),
     internalSurfaceDetails,
@@ -977,6 +1130,19 @@ const assertChecks = (checks) => {
   }
   if (checks.assetDecorCount < 3 || checks.visibleAssetDecorDetails.length < 3) {
     failures.push(`${checks.state}: greenhouse modal must render loaded image decorations, got ${checks.visibleAssetDecorDetails.length}/${checks.assetDecorCount}`);
+  }
+  if ((checks.missingAssetDecorAnchors ?? []).length > 0) {
+    failures.push(`${checks.state}: greenhouse modal image decorations are missing edge anchors: ${checks.missingAssetDecorAnchors.join(', ')}`);
+  }
+  if ((checks.forbiddenAssetDecorSources ?? []).length > 0) {
+    const sources = checks.forbiddenAssetDecorSources.map((image) => image.src.split('/').pop()).join(', ');
+    failures.push(`${checks.state}: greenhouse modal fell back to mismatched old image decorations: ${sources}`);
+  }
+  if ((checks.assetDecorPlacementIssues ?? []).length > 0) {
+    failures.push(`${checks.state}: greenhouse modal image decorations are not anchored to the glass edge: ${JSON.stringify(checks.assetDecorPlacementIssues)}`);
+  }
+  if ((checks.assetDecorSafetyIssues ?? []).length > 0) {
+    failures.push(`${checks.state}: greenhouse modal image decorations overlap protected content controls: ${JSON.stringify(checks.assetDecorSafetyIssues.slice(0, 4))}`);
   }
   if (checks.assetVisibleAreaRatio < 0.035) {
     failures.push(`${checks.state}: greenhouse modal image decorations are too hidden: visible area ratio ${checks.assetVisibleAreaRatio}`);

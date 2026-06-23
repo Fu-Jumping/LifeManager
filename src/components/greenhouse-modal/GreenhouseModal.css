@@ -245,29 +245,54 @@
   filter: drop-shadow(0 10px 16px rgba(55, 86, 41, 0.26));
 }
 
-.greenhouse-modal__asset-decor--top-vine {
-  top: -48px;
-  left: -5px;
-  height: 178px;
-  opacity: 0.72;
-  transform: rotate(-7deg);
-  transform-origin: top left;
+.greenhouse-modal__asset-decor--top-trailing {
+  top: -18px;
+  right: clamp(238px, 18vw, 280px);
+  height: 154px;
+  opacity: 0.58;
+  transform: rotate(6deg);
+  transform-origin: top center;
 }
 
-.greenhouse-modal__asset-decor--side-vine {
-  right: -72px;
-  top: 64px;
-  height: min(390px, 62%);
-  opacity: 0.74;
-  transform: rotate(3deg);
+.greenhouse-modal__asset-decor--right-vine {
+  right: -48px;
+  top: 112px;
+  height: min(250px, 44%);
+  opacity: 0.54;
+  transform: rotate(-2deg);
 }
 
-.greenhouse-modal__asset-decor--corner-plant {
-  right: -3px;
-  bottom: 74px;
-  height: 142px;
-  opacity: 0.7;
-  transform: rotate(2deg);
+.greenhouse-modal__asset-decor--bottom-leaves {
+  left: 30px;
+  bottom: -86px;
+  height: 112px;
+  opacity: 0.5;
+  transform: rotate(-2deg);
+}
+
+.greenhouse-modal__asset-decor--corner-bloom {
+  right: -38px;
+  bottom: 24px;
+  height: 94px;
+  opacity: 0.58;
+  transform: rotate(1deg);
+}
+
+.greenhouse-modal--form .greenhouse-modal__asset-decor--corner-bloom,
+.greenhouse-modal--recycle .greenhouse-modal__asset-decor--corner-bloom {
+  right: -42px;
+  bottom: 72px;
+  height: 82px;
+  opacity: 0.46;
+}
+
+.greenhouse-modal--compact .greenhouse-modal__asset-decor--top-trailing {
+  right: clamp(220px, 18vw, 250px);
+  height: 132px;
+}
+
+.greenhouse-modal--compact .greenhouse-modal__asset-decor--bottom-leaves {
+  height: 96px;
 }
 
 .greenhouse-modal--decor-soft .greenhouse-modal__vine,
