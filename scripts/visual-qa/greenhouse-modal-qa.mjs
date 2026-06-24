@@ -658,6 +658,9 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const modalBody = topShell?.closest('.ant-modal-body');
   const assetDecors = topShell ? [...topShell.querySelectorAll('.greenhouse-modal__asset-decor')] : [];
   const shellImages = topShell ? [...topShell.querySelectorAll('img')] : [];
+  const mistLayer = topShell?.querySelector('.greenhouse-modal__mist-layer');
+  const specularLayer = topShell?.querySelector('.greenhouse-modal__specular-layer');
+  const rippleSurface = topShell?.querySelector('.greenhouse-modal__ripple-surface');
   const floatingPanels = [...document.querySelectorAll('.greenhouse-modal-floating-panel')];
   const parseAlpha = (colorValue) => {
     if (!colorValue) return null;
@@ -706,8 +709,30 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const headerChrome = readChrome(header);
   const bodySurfaceChrome = readChrome(body);
   const footerChrome = readChrome(footer);
+  const mistLayerChrome = readChrome(mistLayer);
+  const specularLayerChrome = readChrome(specularLayer);
+  const rippleSurfaceChrome = readChrome(rippleSurface);
   const contentChrome = readChrome(modalContent);
   const bodyChrome = readChrome(modalBody);
+  const reducedMotionProbe = topShell
+    ? (() => {
+      const probe = document.createElement('div');
+      probe.className = 'greenhouse-modal__mist-layer';
+      probe.style.position = 'absolute';
+      probe.style.width = '1px';
+      probe.style.height = '1px';
+      probe.style.opacity = '0';
+      probe.style.pointerEvents = 'none';
+      probe.style.setProperty('animation', 'greenhouse-modal-mist-drift 10s linear infinite');
+      topShell.append(probe);
+      const animationName = window.getComputedStyle(probe).animationName;
+      probe.remove();
+      return {
+        animationName,
+        mediaMatches: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      };
+    })()
+    : null;
   const collectFloatingPanelDetail = (panel) => {
     const visibleBox = panel.querySelector(
       '.ant-picker-panel-container, .ant-select-dropdown, .ant-dropdown-menu, .ant-popover-inner, .ant-tooltip-inner',
@@ -936,6 +961,13 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     bodySurfaceChrome,
     footerChrome,
     hasTextureLayer: Boolean(topShell?.querySelector('.greenhouse-modal__texture')),
+    hasMistLayer: Boolean(mistLayer),
+    hasSpecularLayer: Boolean(specularLayer),
+    hasRippleSurface: Boolean(rippleSurface),
+    mistLayerChrome,
+    specularLayerChrome,
+    rippleSurfaceChrome,
+    reducedMotionProbe,
     assetDecorCount: assetDecors.length,
     shellImageCount: shellImageDetails.length,
     shellImageDetails,
@@ -991,6 +1023,26 @@ const assertChecks = (checks) => {
     }
   }
   if (!checks.hasTextureLayer) failures.push(`${checks.state}: missing greenhouse glass texture layer`);
+  if (!checks.hasMistLayer) failures.push(`${checks.state}: missing quiet greenhouse mist layer`);
+  if (!checks.hasSpecularLayer) failures.push(`${checks.state}: missing greenhouse glass highlight layer`);
+  if (!checks.hasRippleSurface) failures.push(`${checks.state}: missing greenhouse ripple surface layer`);
+  const materialLayers = [
+    ['mist', checks.mistLayerChrome],
+    ['specular', checks.specularLayerChrome],
+    ['ripple', checks.rippleSurfaceChrome],
+  ];
+  for (const [name, chrome] of materialLayers) {
+    if (!chrome) continue;
+    if (chrome.pointerEvents !== 'none') {
+      failures.push(`${checks.state}: greenhouse ${name} layer can intercept clicks`);
+    }
+    if (name !== 'ripple' && (!chrome.backgroundImage || chrome.backgroundImage === 'none')) {
+      failures.push(`${checks.state}: greenhouse ${name} layer has no generated material background`);
+    }
+  }
+  if (checks.reducedMotionProbe?.mediaMatches && checks.reducedMotionProbe.animationName !== 'none') {
+    failures.push(`${checks.state}: greenhouse mist animation does not stop when reduced motion is requested`);
+  }
   if (checks.assetDecorCount !== 0) {
     failures.push(`${checks.state}: greenhouse modal must not render image decoration nodes in this refinement pass`);
   }

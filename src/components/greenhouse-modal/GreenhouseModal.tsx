@@ -171,6 +171,9 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     >
       <section ref={shellRef} className="greenhouse-modal__shell" data-testid={dataTestId || 'greenhouse-modal-shell'}>
         <div className="greenhouse-modal__texture" aria-hidden="true" />
+        <div className="greenhouse-modal__mist-layer" aria-hidden="true" />
+        <div className="greenhouse-modal__specular-layer" aria-hidden="true" />
+        <div className="greenhouse-modal__ripple-surface" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--top-left" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--bottom-right" aria-hidden="true" />
 

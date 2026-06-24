@@ -35,6 +35,9 @@ describe('GreenhouseModal', () => {
     expect(document.querySelector('.greenhouse-modal__header')).toBeInTheDocument();
     expect(document.querySelector('.greenhouse-modal__body')).toHaveClass('transient-scrollbars');
     expect(document.querySelector('.greenhouse-modal__texture')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__mist-layer')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__specular-layer')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__ripple-surface')).toBeInTheDocument();
 
     expect(document.querySelector('.greenhouse-modal__asset-layer')).not.toBeInTheDocument();
     expect(document.querySelector('.greenhouse-modal__asset-decor')).not.toBeInTheDocument();
@@ -120,7 +123,7 @@ describe('GreenhouseModal', () => {
     expect(modal).not.toHaveClass('ant-zoom-appear');
   });
 
-  it('样式合同覆盖玻璃输入槽、覆盖式细滑块和选择框按钮安全间距', async () => {
+  it('样式合同覆盖玻璃输入槽、覆盖式细滑块、选择框按钮安全间距和水汽动效', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const css = readFileSync('src/components/greenhouse-modal/GreenhouseModal.css', 'utf8') as string;
@@ -129,11 +132,25 @@ describe('GreenhouseModal', () => {
     expect(css).not.toContain('.greenhouse-modal__asset-decor');
     expect(css).not.toContain('.greenhouse-modal__leaf-shadow');
     expect(css).toContain('--greenhouse-modal-field');
+    expect(css).toContain('--greenhouse-modal-mist-opacity');
+    expect(css).toContain('@keyframes greenhouse-modal-mist-drift');
+    expect(css).toContain('@keyframes greenhouse-modal-ripple-bloom');
+    expect(css).toContain('@keyframes greenhouse-modal-panel-float');
+    expect(css).toMatch(/\.greenhouse-modal__mist-layer[\s\S]*animation:\s*greenhouse-modal-mist-drift/);
+    expect(css).toMatch(/\.greenhouse-modal__specular-layer[\s\S]*animation:\s*greenhouse-modal-specular-sweep/);
+    expect(css).toMatch(/\.greenhouse-modal__ripple-surface[\s\S]*pointer-events:\s*none/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-enter-active\s+\.greenhouse-modal__mist-layer[\s\S]*animation:\s*greenhouse-modal-open-mist/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel[\s\S]*animation:\s*greenhouse-modal-panel-float/);
     expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-input[\s\S]*backdrop-filter:\s*blur/);
     expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-select-selector[\s\S]*background:[\s\S]*var\(--greenhouse-modal-field\)/);
+    expect(css).toMatch(/\.task-edit-greenhouse-form__section:focus-within[\s\S]*greenhouse-modal-section-ripple/);
+    expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-input:focus[\s\S]*greenhouse-modal-ripple-bloom/);
     expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-select-allow-clear\s+\.ant-select-selector[\s\S]*padding-inline-end:\s*54px/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option[\s\S]*background:[\s\S]*rgba/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option-selected[\s\S]*greenhouse-modal-ripple-bloom/);
+    expect(css).toMatch(/\.greenhouse-modal__header-action--danger\.ant-btn:hover[\s\S]*rgba\(244,\s*158,\s*91/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-select-dropdown[\s\S]*scrollbar-gutter:\s*auto/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel[\s\S]*::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.greenhouse-modal__mist-layer[\s\S]*animation:\s*none/);
   });
 });

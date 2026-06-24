@@ -12,6 +12,102 @@
   --greenhouse-modal-danger-bg: rgba(255, 238, 210, 0.88);
   --greenhouse-modal-danger-border: rgba(205, 114, 65, 0.58);
   --greenhouse-modal-shadow: 0 30px 70px rgba(25, 43, 22, 0.28), 0 10px 28px rgba(72, 104, 52, 0.18);
+  --greenhouse-modal-mist-opacity: 0.32;
+  --greenhouse-modal-ripple: rgba(219, 255, 191, 0.34);
+  --greenhouse-modal-ripple-strong: rgba(188, 229, 139, 0.42);
+}
+
+@keyframes greenhouse-modal-mist-drift {
+  0% {
+    opacity: calc(var(--greenhouse-modal-mist-opacity) * 0.82);
+    background-position: 0 0, 0 0, 0 0;
+  }
+
+  50% {
+    opacity: var(--greenhouse-modal-mist-opacity);
+  }
+
+  100% {
+    opacity: calc(var(--greenhouse-modal-mist-opacity) * 0.9);
+    background-position: 16px -10px, -12px 8px, 0 0;
+  }
+}
+
+@keyframes greenhouse-modal-specular-sweep {
+  0% {
+    opacity: 0.34;
+    transform: translate3d(-4%, 0, 0);
+  }
+
+  50% {
+    opacity: 0.48;
+  }
+
+  100% {
+    opacity: 0.38;
+    transform: translate3d(4%, 0, 0);
+  }
+}
+
+@keyframes greenhouse-modal-open-mist {
+  0% {
+    opacity: 0.44;
+    filter: blur(7px);
+    transform: scale(1.018);
+  }
+
+  100% {
+    opacity: var(--greenhouse-modal-mist-opacity);
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+@keyframes greenhouse-modal-ripple-bloom {
+  0% {
+    background-size: 0 0, 100% 100%;
+    background-position: 50% 50%, 0 0;
+  }
+
+  65% {
+    background-size: 170% 170%, 100% 100%;
+  }
+
+  100% {
+    background-size: 220% 220%, 100% 100%;
+    background-position: 50% 50%, 0 0;
+  }
+}
+
+@keyframes greenhouse-modal-section-ripple {
+  0% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.42),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+      0 12px 28px rgba(47, 81, 40, 0.08);
+  }
+
+  100% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.54),
+      inset 0 0 0 1px rgba(213, 255, 187, 0.24),
+      0 0 0 4px rgba(185, 225, 142, 0.1),
+      0 14px 30px rgba(47, 81, 40, 0.1);
+  }
+}
+
+@keyframes greenhouse-modal-panel-float {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.992);
+    filter: blur(2px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
 }
 
 .greenhouse-modal-root .ant-modal-mask {
@@ -63,6 +159,19 @@
   transition:
     transform 140ms cubic-bezier(0.42, 0, 0.74, 0.2),
     opacity 140ms ease-in;
+}
+
+.greenhouse-modal-root .greenhouse-modal-motion-appear-active .greenhouse-modal__mist-layer,
+.greenhouse-modal-root .greenhouse-modal-motion-enter-active .greenhouse-modal__mist-layer {
+  animation: greenhouse-modal-open-mist 180ms ease-out both;
+}
+
+.greenhouse-modal-root .greenhouse-modal-motion-leave-active .greenhouse-modal__mist-layer {
+  opacity: 0.42;
+  transform: scale(1.012);
+  transition:
+    opacity 140ms ease-in,
+    transform 140ms cubic-bezier(0.42, 0, 0.74, 0.2);
 }
 
 .greenhouse-modal--compact.ant-modal {
@@ -157,6 +266,43 @@
   background-size: 14px 14px, 21px 21px, 29px 29px, 220px 100%, 230px 100%;
 }
 
+.greenhouse-modal__mist-layer,
+.greenhouse-modal__specular-layer,
+.greenhouse-modal__ripple-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.greenhouse-modal__mist-layer {
+  opacity: var(--greenhouse-modal-mist-opacity);
+  mix-blend-mode: screen;
+  background-image:
+    radial-gradient(ellipse at 16% 12%, rgba(255, 255, 255, 0.42), transparent 30%),
+    radial-gradient(ellipse at 86% 88%, rgba(221, 255, 190, 0.34), transparent 34%),
+    linear-gradient(118deg, transparent 0 10%, rgba(255, 255, 255, 0.2) 11%, transparent 13% 62%, rgba(249, 255, 221, 0.14) 64%, transparent 66% 100%);
+  background-size: 140% 140%, 150% 150%, 100% 100%;
+  animation: greenhouse-modal-mist-drift 24s ease-in-out infinite alternate;
+}
+
+.greenhouse-modal__specular-layer {
+  opacity: 0.4;
+  mix-blend-mode: screen;
+  background:
+    linear-gradient(104deg, transparent 0 11%, rgba(255, 255, 255, 0.24) 12%, rgba(255, 255, 255, 0.06) 14%, transparent 17% 66%, rgba(255, 248, 202, 0.16) 68%, transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 24% 74%, rgba(246, 255, 218, 0.12));
+  animation: greenhouse-modal-specular-sweep 18s ease-in-out infinite alternate;
+}
+
+.greenhouse-modal__ripple-surface {
+  opacity: 0;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(231, 255, 210, 0.34) 0 2%, rgba(197, 236, 155, 0.2) 12%, transparent 34%),
+    linear-gradient(135deg, transparent, transparent);
+}
+
 .greenhouse-modal__vine {
   position: absolute;
   z-index: 1;
@@ -205,12 +351,17 @@
 }
 
 .greenhouse-modal--decor-soft .greenhouse-modal__vine,
-.greenhouse-modal--decor-soft .greenhouse-modal__texture {
+.greenhouse-modal--decor-soft .greenhouse-modal__texture,
+.greenhouse-modal--decor-soft .greenhouse-modal__mist-layer,
+.greenhouse-modal--decor-soft .greenhouse-modal__specular-layer {
   opacity: 0.18;
 }
 
 .greenhouse-modal--decor-none .greenhouse-modal__vine,
-.greenhouse-modal--decor-none .greenhouse-modal__texture {
+.greenhouse-modal--decor-none .greenhouse-modal__texture,
+.greenhouse-modal--decor-none .greenhouse-modal__mist-layer,
+.greenhouse-modal--decor-none .greenhouse-modal__specular-layer,
+.greenhouse-modal--decor-none .greenhouse-modal__ripple-surface {
   display: none;
 }
 
@@ -273,10 +424,13 @@
 .greenhouse-modal__header-action.ant-btn {
   width: 34px;
   height: 34px;
+  overflow: hidden;
   color: #285334;
   border: 1px solid rgba(91, 139, 83, 0.28);
   background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
     linear-gradient(145deg, rgba(255, 255, 246, 0.36), rgba(235, 255, 218, 0.18));
+  background-repeat: no-repeat;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 4px 12px rgba(55, 91, 42, 0.08);
@@ -287,21 +441,28 @@
   color: #1f6b37;
   border-color: rgba(80, 149, 79, 0.56);
   background:
+    radial-gradient(circle at 50% 50%, rgba(224, 255, 202, 0.46) 0 2%, rgba(179, 224, 140, 0.2) 18%, transparent 36%),
     linear-gradient(145deg, rgba(251, 255, 227, 0.62), rgba(226, 255, 204, 0.38));
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
   box-shadow: 0 0 0 3px rgba(168, 215, 129, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.82);
 }
 
 .greenhouse-modal__header-action--danger.ant-btn {
   color: var(--greenhouse-modal-danger);
   border-color: var(--greenhouse-modal-danger-border);
-  background: var(--greenhouse-modal-danger-bg);
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
+    var(--greenhouse-modal-danger-bg);
 }
 
 .greenhouse-modal__header-action--danger.ant-btn:hover,
 .greenhouse-modal__header-action--danger.ant-btn:focus-visible {
   color: #9d321f;
   border-color: rgba(185, 77, 47, 0.74);
-  background: rgba(255, 224, 190, 0.94);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 218, 164, 0.56) 0 2%, rgba(244, 158, 91, 0.28) 20%, transparent 38%),
+    rgba(255, 224, 190, 0.94);
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
   box-shadow: 0 0 0 3px rgba(244, 158, 91, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.72);
 }
 
@@ -353,16 +514,59 @@
 }
 
 .greenhouse-modal__footer .ant-btn-primary {
+  overflow: hidden;
   border-color: rgba(68, 139, 71, 0.72);
-  background: linear-gradient(135deg, #5da66a, #357f49);
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
+    linear-gradient(135deg, #5da66a, #357f49);
+  background-repeat: no-repeat;
   box-shadow: 0 10px 20px rgba(53, 127, 73, 0.24);
 }
 
+.greenhouse-modal__footer .ant-btn-primary:hover,
+.greenhouse-modal__footer .ant-btn-primary:focus-visible {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(226, 255, 204, 0.46) 0 2%, rgba(160, 218, 128, 0.22) 20%, transparent 40%),
+    linear-gradient(135deg, #6ab575, #3c8d51);
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
+}
+
 .greenhouse-modal__footer .ant-btn-default {
+  overflow: hidden;
   border-color: rgba(91, 139, 83, 0.34);
   color: #285334;
   background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
     linear-gradient(145deg, rgba(255, 255, 246, 0.36), rgba(236, 255, 220, 0.18));
+  background-repeat: no-repeat;
+}
+
+.greenhouse-modal__footer .ant-btn-default:hover,
+.greenhouse-modal__footer .ant-btn-default:focus-visible {
+  border-color: rgba(80, 149, 79, 0.56);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(224, 255, 202, 0.42) 0 2%, rgba(179, 224, 140, 0.18) 18%, transparent 36%),
+    linear-gradient(145deg, rgba(251, 255, 227, 0.62), rgba(226, 255, 204, 0.38));
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
+}
+
+.greenhouse-modal__footer .ant-btn-dangerous,
+.greenhouse-modal__footer .task-edit-greenhouse-form__delete.ant-btn {
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
+    var(--greenhouse-modal-danger-bg);
+  background-repeat: no-repeat;
+}
+
+.greenhouse-modal__footer .ant-btn-dangerous:hover,
+.greenhouse-modal__footer .ant-btn-dangerous:focus-visible,
+.greenhouse-modal__footer .task-edit-greenhouse-form__delete.ant-btn:hover,
+.greenhouse-modal__footer .task-edit-greenhouse-form__delete.ant-btn:focus-visible {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 218, 164, 0.56) 0 2%, rgba(244, 158, 91, 0.28) 20%, transparent 38%),
+    rgba(255, 224, 190, 0.94);
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
 }
 
 .greenhouse-modal-floating-panel.ant-select-dropdown,
@@ -376,9 +580,12 @@
 .greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu,
 .greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-inner,
 .greenhouse-modal-floating-panel.ant-popover .ant-popover-inner {
+  overflow: hidden;
   border: 1px solid rgba(126, 164, 102, 0.36) !important;
   border-radius: 18px !important;
   background:
+    radial-gradient(ellipse at 16% 10%, rgba(255, 255, 255, 0.34), transparent 32%),
+    radial-gradient(ellipse at 92% 86%, rgba(219, 255, 186, 0.2), transparent 34%),
     linear-gradient(122deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px 16%),
     linear-gradient(135deg, rgba(255, 252, 226, 0.78), rgba(238, 255, 218, 0.7)) !important;
   box-shadow:
@@ -387,6 +594,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.2) !important;
   backdrop-filter: blur(16px) saturate(136%);
   -webkit-backdrop-filter: blur(16px) saturate(136%);
+  animation: greenhouse-modal-panel-float 150ms ease-out both;
 }
 
 .greenhouse-modal-floating-panel.ant-select-dropdown {
@@ -432,8 +640,10 @@
 
 .greenhouse-modal-floating-panel .ant-select-item {
   margin: 2px 4px;
+  overflow: hidden;
   border-radius: 10px;
   color: var(--greenhouse-modal-text);
+  background-repeat: no-repeat;
 }
 
 .greenhouse-modal-floating-panel .ant-select-item-option {
@@ -443,7 +653,9 @@
 .greenhouse-modal-floating-panel .ant-select-item-option-active:not(.ant-select-item-option-disabled),
 .greenhouse-modal-floating-panel .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
   background:
+    radial-gradient(circle at 50% 50%, rgba(231, 255, 210, 0.4) 0 2%, rgba(189, 227, 149, 0.2) 18%, transparent 38%),
     linear-gradient(135deg, rgba(246, 255, 221, 0.54), rgba(226, 255, 205, 0.32)) !important;
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
   box-shadow: inset 0 0 0 1px rgba(108, 159, 83, 0.2);
 }
 
@@ -455,7 +667,11 @@
 .greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-selected .ant-picker-cell-inner,
 .greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-range-start .ant-picker-cell-inner,
 .greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-range-end .ant-picker-cell-inner {
-  background: #5a9b60;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(231, 255, 210, 0.36) 0 2%, rgba(189, 227, 149, 0.18) 18%, transparent 38%),
+    #5a9b60;
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
 }
 
 .greenhouse-modal-floating-panel .ant-picker-cell:hover .ant-picker-cell-inner,
@@ -466,7 +682,24 @@
 .greenhouse-modal-floating-panel.ant-popconfirm .ant-popover-inner {
   border-color: rgba(205, 114, 65, 0.58) !important;
   background:
+    radial-gradient(ellipse at 16% 10%, rgba(255, 255, 255, 0.32), transparent 32%),
+    radial-gradient(ellipse at 86% 88%, rgba(255, 190, 120, 0.22), transparent 34%),
     linear-gradient(135deg, rgba(255, 247, 222, 0.82), rgba(255, 230, 201, 0.72)) !important;
+}
+
+.greenhouse-modal-floating-panel.ant-popconfirm .ant-btn-primary {
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
+    linear-gradient(135deg, #c85d38, #a43a24);
+  background-repeat: no-repeat;
+}
+
+.greenhouse-modal-floating-panel.ant-popconfirm .ant-btn-primary:hover,
+.greenhouse-modal-floating-panel.ant-popconfirm .ant-btn-primary:focus-visible {
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 218, 164, 0.56) 0 2%, rgba(244, 158, 91, 0.28) 20%, transparent 38%),
+    linear-gradient(135deg, #d36a42, #ad4229);
+  animation: greenhouse-modal-ripple-bloom 520ms ease-out;
 }
 
 @media (max-width: 980px) {
@@ -514,6 +747,36 @@
     transform: translateZ(0) scale(1) !important;
     opacity: 1 !important;
   }
+
+  .greenhouse-modal__mist-layer,
+  .greenhouse-modal__specular-layer,
+  .greenhouse-modal__ripple-surface,
+  .task-edit-greenhouse-form__section:focus-within,
+  .task-edit-greenhouse-form__section:focus-within::after,
+  .task-edit-greenhouse-form .ant-input:focus,
+  .task-edit-greenhouse-form .ant-picker-focused,
+  .task-edit-greenhouse-form .ant-input-number-focused,
+  .task-edit-greenhouse-form .ant-select-focused .ant-select-selector,
+  .task-edit-greenhouse-form__description .markdown-editor-container:focus-within,
+  .greenhouse-modal-floating-panel,
+  .greenhouse-modal-floating-panel .ant-select-item-option-active,
+  .greenhouse-modal-floating-panel .ant-select-item-option-selected {
+    animation: none !important;
+  }
+
+  .greenhouse-modal__mist-layer {
+    opacity: 0.24;
+  }
+
+  .greenhouse-modal__specular-layer {
+    opacity: 0.32;
+    transform: none !important;
+  }
+
+  .greenhouse-modal__ripple-surface,
+  .task-edit-greenhouse-form__section:focus-within::after {
+    display: none;
+  }
 }
 
 .task-edit-greenhouse-form {
@@ -537,11 +800,14 @@
 .task-edit-greenhouse-form .ant-picker,
 .task-edit-greenhouse-form .ant-input-number,
 .task-edit-greenhouse-form .ant-select-selector {
+  overflow: hidden;
   border-color: rgba(91, 139, 83, 0.36) !important;
   background:
+    radial-gradient(circle at 50% 50%, transparent 0 2%, transparent 34%),
     linear-gradient(136deg, rgba(255, 255, 255, 0.2) 0 1px, transparent 1px 16%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 255, 232, 0.14)),
     var(--greenhouse-modal-field) !important;
+  background-repeat: no-repeat;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
     inset 0 -1px 0 rgba(128, 166, 97, 0.12),
@@ -596,6 +862,12 @@
 .task-edit-greenhouse-form .ant-input-number-focused,
 .task-edit-greenhouse-form .ant-select-focused .ant-select-selector {
   border-color: rgba(74, 146, 76, 0.72) !important;
+  background:
+    radial-gradient(circle at 50% 50%, var(--greenhouse-modal-ripple) 0 2%, rgba(190, 230, 148, 0.18) 18%, transparent 38%),
+    linear-gradient(136deg, rgba(255, 255, 255, 0.28) 0 1px, transparent 1px 16%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(246, 255, 232, 0.2)),
+    var(--greenhouse-modal-field) !important;
+  animation: greenhouse-modal-ripple-bloom 560ms ease-out;
   box-shadow: 0 0 0 3px rgba(161, 211, 130, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.82) !important;
 }
 
@@ -621,6 +893,8 @@
 
 .task-edit-greenhouse-form__section {
   min-width: 0;
+  position: relative;
+  overflow: hidden;
   border: 1px solid rgba(126, 164, 102, 0.34);
   border-radius: 16px;
   background:
@@ -634,6 +908,23 @@
     0 12px 28px rgba(47, 81, 40, 0.08);
   backdrop-filter: blur(10px) saturate(136%);
   -webkit-backdrop-filter: blur(10px) saturate(136%);
+}
+
+.task-edit-greenhouse-form__section:focus-within {
+  border-color: rgba(93, 159, 84, 0.48);
+  animation: greenhouse-modal-section-ripple 520ms ease-out both;
+}
+
+.task-edit-greenhouse-form__section:focus-within::after {
+  content: '';
+  position: absolute;
+  inset: -18%;
+  pointer-events: none;
+  opacity: 0.34;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(223, 255, 198, 0.34), transparent 28%),
+    radial-gradient(circle at 78% 68%, rgba(169, 214, 126, 0.16), transparent 24%);
+  animation: greenhouse-modal-ripple-bloom 640ms ease-out;
 }
 
 .task-edit-greenhouse-form__main,
@@ -676,6 +967,19 @@
     inset 0 -1px 0 rgba(128, 166, 97, 0.12);
   backdrop-filter: blur(7px) saturate(128%);
   -webkit-backdrop-filter: blur(7px) saturate(128%);
+}
+
+.task-edit-greenhouse-form__description .markdown-editor-container:focus-within {
+  border-color: rgba(74, 146, 76, 0.64);
+  background:
+    radial-gradient(circle at 50% 50%, var(--greenhouse-modal-ripple) 0 2%, rgba(190, 230, 148, 0.18) 18%, transparent 38%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(246, 255, 232, 0.16)),
+    var(--greenhouse-modal-field);
+  animation: greenhouse-modal-ripple-bloom 560ms ease-out;
+  box-shadow:
+    0 0 0 3px rgba(161, 211, 130, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(128, 166, 97, 0.14);
 }
 
 .task-edit-greenhouse-form__description .block-editor-container,
