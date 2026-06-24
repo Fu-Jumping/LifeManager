@@ -691,6 +691,13 @@ const summarizeMotionStability = (samples, testId) => {
     ? visibleSamples[Math.max(0, visibleSamples.length - 3)]
     : null;
   const compareSample = lateMotionSample ?? fallbackLateSample;
+  const stableSamples = visibleSamples.filter((sample) =>
+    !sample.hasActiveGreenhouseMotion
+    && !sample.hasDefaultZoom
+    && sample.hasGreenhouseStableClass
+    && Math.abs(sample.scaleX - 1) <= 0.004
+    && Math.abs(sample.scaleY - 1) <= 0.004
+  );
   const settledSample = visibleSamples.find((sample) =>
     compareSample
     && sample.t >= compareSample.t
@@ -700,14 +707,23 @@ const summarizeMotionStability = (samples, testId) => {
     && Math.abs(sample.scaleX - 1) <= 0.004
     && Math.abs(sample.scaleY - 1) <= 0.004,
   ) ?? finalSample;
+  const firstStableSample = stableSamples.at(0) ?? settledSample;
+  const lastStableSample = stableSamples.at(-1) ?? finalSample;
+  const stableTailStart = lastStableSample ? lastStableSample.t - 500 : null;
+  const stableTailSamples = stableTailStart == null
+    ? stableSamples.slice(-5)
+    : stableSamples.filter((sample) => sample.t >= stableTailStart);
+  const stableTailHeights = stableTailSamples
+    .map((sample) => sample.rect.height)
+    .filter((height) => Number.isFinite(height));
   const centerDrift = settledSample && compareSample
     ? Math.hypot(settledSample.center.x - compareSample.center.x, settledSample.center.y - compareSample.center.y)
     : null;
   const widthDrift = settledSample && compareSample
     ? Math.abs(settledSample.rect.width - compareSample.rect.width)
     : null;
-  const heightDrift = settledSample && compareSample
-    ? Math.abs(settledSample.rect.height - compareSample.rect.height)
+  const heightDrift = stableTailHeights.length >= 2
+    ? Math.max(...stableTailHeights) - Math.min(...stableTailHeights)
     : null;
   const opacityDrop = settledSample && compareSample
     ? compareSample.opacity - settledSample.opacity
@@ -743,6 +759,9 @@ const summarizeMotionStability = (samples, testId) => {
     defaultZoomSampleCount: defaultZoomSamples.length,
     lateMotionSample,
     settledSample,
+    firstStableSample,
+    stableSampleCount: stableSamples.length,
+    stableTailSampleCount: stableTailSamples.length,
     finalSample,
     centerDrift: centerDrift == null ? null : Number(centerDrift.toFixed(2)),
     widthDrift: widthDrift == null ? null : Number(widthDrift.toFixed(2)),
@@ -898,6 +917,7 @@ const collectHeightTransitionProbe = async (page) => {
   await page.evaluate(() => {
     window.__greenhouseHeightSamples = [];
     window.__greenhouseHeightSampling = true;
+    window.__greenhouseHeightPhase = 'initial';
     const startedAt = window.performance.now();
 
     const tick = () => {
@@ -911,10 +931,11 @@ const collectHeightTransitionProbe = async (page) => {
           transitionProperty: style.transitionProperty,
           transitionDuration: style.transitionDuration,
           measuredHeight: shell.style.getPropertyValue('--greenhouse-modal-measured-height'),
+          phase: window.__greenhouseHeightPhase,
         });
       }
 
-      if (window.__greenhouseHeightSampling && window.performance.now() - startedAt < 2400) {
+      if (window.__greenhouseHeightSampling && window.performance.now() - startedAt < 5600) {
         window.requestAnimationFrame(tick);
       }
     };
@@ -922,10 +943,19 @@ const collectHeightTransitionProbe = async (page) => {
     window.requestAnimationFrame(tick);
   });
 
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => {
+    window.__greenhouseHeightPhase = 'grow';
+  });
   await clickTaskDateMode(dateConfigModal, '项目');
-  await page.waitForTimeout(1800);
-
   await dateConfigModal.getByText('项目类型').waitFor({ state: 'visible', timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => {
+    window.__greenhouseHeightPhase = 'shrink';
+  });
+  await clickTaskDateMode(dateConfigModal, '单日');
+  await dateConfigModal.locator('label[for="singleDate"]').waitFor({ state: 'visible', timeout: 30_000 });
+  await page.waitForTimeout(1500);
   return page.evaluate(() => {
     window.__greenhouseHeightSampling = false;
     return [...(window.__greenhouseHeightSamples ?? [])];
@@ -933,7 +963,30 @@ const collectHeightTransitionProbe = async (page) => {
 };
 
 const summarizeHeightTransition = (samples) => {
+  const summarizeSteps = (heights) => {
+    if (heights.length < 2) return { maxStep: null, uniqueCount: heights.length };
+
+    const steps = heights.slice(1).map((height, index) => Math.abs(height - heights[index]));
+    const uniqueHeights = [...new Set(heights.map((height) => Math.round(height)))];
+    return {
+      maxStep: Number(Math.max(...steps).toFixed(2)),
+      uniqueCount: uniqueHeights.length,
+    };
+  };
+
   const heights = samples
+    .map((sample) => sample.height)
+    .filter((height) => Number.isFinite(height));
+  const growHeights = samples
+    .filter((sample) => sample.phase === 'grow')
+    .map((sample) => sample.height)
+    .filter((height) => Number.isFinite(height));
+  const shrinkHeights = samples
+    .filter((sample) => sample.phase === 'shrink')
+    .map((sample) => sample.height)
+    .filter((height) => Number.isFinite(height));
+  const initialHeights = samples
+    .filter((sample) => sample.phase === 'initial')
     .map((sample) => sample.height)
     .filter((height) => Number.isFinite(height));
 
@@ -947,16 +1000,36 @@ const summarizeHeightTransition = (samples) => {
     };
   }
 
-  const steps = heights.slice(1).map((height, index) => Math.abs(height - heights[index]));
+  const allSteps = summarizeSteps(heights);
+  const growSteps = summarizeSteps(growHeights);
+  const shrinkSteps = summarizeSteps(shrinkHeights);
   const totalDelta = Math.max(...heights) - Math.min(...heights);
-  const uniqueHeights = [...new Set(heights.map((height) => Math.round(height)))];
+  const initialHeight = initialHeights.at(-1) ?? heights[0];
+  const peakBeforeShrink = growHeights.length > 0 ? Math.max(...growHeights) : Math.max(...heights);
+  const finalHeight = heights.at(-1);
+  const growDelta = peakBeforeShrink - initialHeight;
+  const shrinkDelta = peakBeforeShrink - finalHeight;
+  const finalHeightDelta = Math.abs(finalHeight - initialHeight);
 
   return {
     sampleCount: heights.length,
     changed: totalDelta >= 16,
-    intermediateHeightCount: uniqueHeights.length,
-    maxStep: Number(Math.max(...steps).toFixed(2)),
+    grew: growDelta >= 16,
+    shrunk: shrinkDelta >= 16,
+    finalHeightNearInitial: finalHeightDelta <= 10,
+    intermediateHeightCount: allSteps.uniqueCount,
+    growIntermediateHeightCount: growSteps.uniqueCount,
+    shrinkIntermediateHeightCount: shrinkSteps.uniqueCount,
+    maxStep: allSteps.maxStep,
+    growMaxStep: growSteps.maxStep,
+    shrinkMaxStep: shrinkSteps.maxStep,
     totalDelta: Number(totalDelta.toFixed(2)),
+    growDelta: Number(growDelta.toFixed(2)),
+    shrinkDelta: Number(shrinkDelta.toFixed(2)),
+    finalHeightDelta: Number(finalHeightDelta.toFixed(2)),
+    initialHeight: Number(initialHeight.toFixed(2)),
+    peakBeforeShrink: Number(peakBeforeShrink.toFixed(2)),
+    finalHeight: Number(finalHeight.toFixed(2)),
     hasHeightTransition: samples.some((sample) => String(sample.transitionProperty).includes('height')),
   };
 };
@@ -1523,8 +1596,20 @@ const assertChecks = (checks) => {
     if (!checks.heightTransition?.changed) {
       failures.push(`${checks.state}: modal height did not change during the probe`);
     }
-    if ((checks.heightTransition?.intermediateHeightCount ?? 0) < 4) {
-      failures.push(`${checks.state}: modal height transition did not expose enough intermediate heights`);
+    if (!checks.heightTransition?.grew) {
+      failures.push(`${checks.state}: modal height did not grow when switching to project mode`);
+    }
+    if (!checks.heightTransition?.shrunk) {
+      failures.push(`${checks.state}: modal height did not shrink after switching back to single-day mode`);
+    }
+    if (!checks.heightTransition?.finalHeightNearInitial) {
+      failures.push(`${checks.state}: modal height did not return near the initial size: ${checks.heightTransition?.finalHeightDelta}`);
+    }
+    if ((checks.heightTransition?.growIntermediateHeightCount ?? 0) < 4) {
+      failures.push(`${checks.state}: modal grow transition did not expose enough intermediate heights`);
+    }
+    if ((checks.heightTransition?.shrinkIntermediateHeightCount ?? 0) < 4) {
+      failures.push(`${checks.state}: modal shrink transition did not expose enough intermediate heights`);
     }
     if (checks.heightTransition?.maxStep != null && checks.heightTransition.maxStep > 190) {
       failures.push(`${checks.state}: modal height changes in a visible jump: ${checks.heightTransition.maxStep}`);

@@ -128,7 +128,7 @@ describe('GreenhouseModal', () => {
     expect(document.querySelector('.greenhouse-modal__body')).toContainElement(screen.getByText('表单内容'));
   });
 
-  it('内容高度变化时将测量高度写入外壳变量', async () => {
+  it('内容高度变化时将测量高度写入外壳变量，并在内容收回后缩回', async () => {
     const { rerender } = render(
       <GreenhouseModal
         open
@@ -145,6 +145,22 @@ describe('GreenhouseModal', () => {
     const header = document.querySelector('.greenhouse-modal__header') as HTMLElement;
     const body = document.querySelector('.greenhouse-modal__body') as HTMLElement;
     const footer = document.querySelector('.greenhouse-modal__footer') as HTMLElement;
+    const setElementRect = (element: HTMLElement, rect: Partial<DOMRectReadOnly>) => {
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          width: 680,
+          height: rect.height ?? 0,
+          top: rect.top ?? 0,
+          left: rect.left ?? 0,
+          right: rect.right ?? 680,
+          bottom: rect.bottom ?? rect.height ?? 0,
+          x: rect.left ?? 0,
+          y: rect.top ?? 0,
+          toJSON: () => ({}),
+        }),
+      });
+    };
     Object.defineProperty(header, 'getBoundingClientRect', {
       configurable: true,
       value: () => ({ height: 68, width: 680, top: 0, left: 0, right: 680, bottom: 68 }),
@@ -153,6 +169,8 @@ describe('GreenhouseModal', () => {
       configurable: true,
       value: () => ({ height: 64, width: 680, top: 0, left: 0, right: 680, bottom: 64 }),
     });
+    setElementRect(body, { top: 68, height: 120, bottom: 188 });
+    setElementRect(body.firstElementChild as HTMLElement, { top: 68, height: 120, bottom: 188 });
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 120 });
     resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
 
@@ -169,10 +187,30 @@ describe('GreenhouseModal', () => {
         <div style={{ height: 320 }}>项目</div>
       </GreenhouseModal>,
     );
+    setElementRect(body, { top: 68, height: 320, bottom: 388 });
+    setElementRect(body.firstElementChild as HTMLElement, { top: 68, height: 320, bottom: 388 });
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 320 });
     resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
 
     await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('452px'));
+
+    rerender(
+      <GreenhouseModal
+        open
+        title="日期与项目设置"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存</button>}
+      >
+        <div style={{ height: 120 }}>单日</div>
+      </GreenhouseModal>,
+    );
+    setElementRect(body, { top: 68, height: 320, bottom: 388 });
+    setElementRect(body.firstElementChild as HTMLElement, { top: 68, height: 120, bottom: 188 });
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 320 });
+    resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('252px'));
   });
 
   it('提供浮在弹窗上方的小面板统一样式类名和装饰等级', () => {
@@ -276,7 +314,7 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select-selector[\s\S]*background:\s*transparent/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-radio-button-wrapper[\s\S]*linear-gradient/);
     expect(css).toMatch(/\.greenhouse-modal__shell[\s\S]*height:\s*var\(--greenhouse-modal-measured-height/);
-    expect(css).toMatch(/\.greenhouse-modal__shell[\s\S]*transition:[\s\S]*height\s+1100ms/);
+    expect(css).toMatch(/\.greenhouse-modal__shell--height-transition-ready[\s\S]*transition:[\s\S]*height\s+1100ms/);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.greenhouse-modal__shell[\s\S]*transition-duration:\s*0\.01ms/);
     expect(css).not.toMatch(/\.greenhouse-modal__shell\s+\.ant-select-allow-clear\s+\.ant-select-content[\s\S]*padding-inline-end:\s*58px/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select-allow-clear\s+\.ant-select-content[\s\S]*padding-inline-end:\s*34px/);

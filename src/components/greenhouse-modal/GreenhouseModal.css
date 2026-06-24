@@ -347,6 +347,9 @@
   backdrop-filter: blur(8px) saturate(150%) contrast(104%);
   -webkit-backdrop-filter: blur(8px) saturate(150%) contrast(104%);
   isolation: isolate;
+}
+
+.greenhouse-modal__shell--height-transition-ready {
   transition:
     height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1),
     max-height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1);
