@@ -36,24 +36,10 @@ describe('GreenhouseModal', () => {
     expect(document.querySelector('.greenhouse-modal__body')).toHaveClass('transient-scrollbars');
     expect(document.querySelector('.greenhouse-modal__texture')).toBeInTheDocument();
 
-    const assetDecors = Array.from(document.querySelectorAll('.greenhouse-modal__asset-decor'));
-    expect(assetDecors).toHaveLength(4);
-    expect(assetDecors.map((item) => item.getAttribute('src'))).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('mq4ok10q-8ue51ig.png'),
-        expect.stringContaining('mq4ok10q-lxa2a5n.png'),
-        expect.stringContaining('mq4ok10q-4p7fht7.png'),
-        expect.stringContaining('mq4ok10q-zg034dt.png'),
-      ]),
-    );
-    expect(assetDecors.map((item) => item.getAttribute('src')).join(' ')).not.toContain('vine-curl-small.png');
-    expect(assetDecors.map((item) => item.getAttribute('src')).join(' ')).not.toContain('mq4ok10q-mudwp3s.png');
-    expect(assetDecors.map((item) => item.getAttribute('data-greenhouse-modal-decor-anchor'))).toEqual([
-      'top-right',
-      'right-edge',
-      'bottom-left',
-      'bottom-right',
-    ]);
+    expect(document.querySelector('.greenhouse-modal__asset-layer')).not.toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal__asset-decor')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-greenhouse-modal-decor-anchor]')).not.toBeInTheDocument();
+    expect(screen.getByTestId('greenhouse-modal-shell').querySelector('img')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -132,5 +118,22 @@ describe('GreenhouseModal', () => {
     expect(modal).toHaveClass('greenhouse-modal--motion-stable');
     expect(modal).not.toHaveClass('ant-zoom-enter');
     expect(modal).not.toHaveClass('ant-zoom-appear');
+  });
+
+  it('样式合同覆盖玻璃输入槽、覆盖式细滑块和选择框按钮安全间距', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/components/greenhouse-modal/GreenhouseModal.css', 'utf8') as string;
+
+    expect(css).not.toContain('.greenhouse-modal__asset-layer');
+    expect(css).not.toContain('.greenhouse-modal__asset-decor');
+    expect(css).not.toContain('.greenhouse-modal__leaf-shadow');
+    expect(css).toContain('--greenhouse-modal-field');
+    expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-input[\s\S]*backdrop-filter:\s*blur/);
+    expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-select-selector[\s\S]*background:[\s\S]*var\(--greenhouse-modal-field\)/);
+    expect(css).toMatch(/\.task-edit-greenhouse-form\s+\.ant-select-allow-clear\s+\.ant-select-selector[\s\S]*padding-inline-end:\s*54px/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option[\s\S]*background:[\s\S]*rgba/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-select-dropdown[\s\S]*scrollbar-gutter:\s*auto/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel[\s\S]*::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
   });
 });

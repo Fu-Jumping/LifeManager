@@ -653,11 +653,11 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const header = topShell?.querySelector('.greenhouse-modal__header');
   const body = topShell?.querySelector('.greenhouse-modal__body');
   const footer = topShell?.querySelector('.greenhouse-modal__footer');
-  const assetLayer = topShell?.querySelector('.greenhouse-modal__asset-layer');
   const modalContainer = topShell?.closest('.ant-modal-container');
   const modalContent = topShell?.closest('.ant-modal-content');
   const modalBody = topShell?.closest('.ant-modal-body');
   const assetDecors = topShell ? [...topShell.querySelectorAll('.greenhouse-modal__asset-decor')] : [];
+  const shellImages = topShell ? [...topShell.querySelectorAll('img')] : [];
   const floatingPanels = [...document.querySelectorAll('.greenhouse-modal-floating-panel')];
   const parseAlpha = (colorValue) => {
     if (!colorValue) return null;
@@ -706,15 +706,8 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const headerChrome = readChrome(header);
   const bodySurfaceChrome = readChrome(body);
   const footerChrome = readChrome(footer);
-  const assetLayerChrome = readChrome(assetLayer);
   const contentChrome = readChrome(modalContent);
   const bodyChrome = readChrome(modalBody);
-  const getLayerLevel = (chrome) => chrome?.zIndexValue ?? 0;
-  const contentLayerLevel = Math.max(
-    getLayerLevel(headerChrome),
-    getLayerLevel(bodySurfaceChrome),
-    getLayerLevel(footerChrome),
-  );
   const collectFloatingPanelDetail = (panel) => {
     const visibleBox = panel.querySelector(
       '.ant-picker-panel-container, .ant-select-dropdown, .ant-dropdown-menu, .ant-popover-inner, .ant-tooltip-inner',
@@ -722,6 +715,23 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     const rect = panel.getBoundingClientRect();
     const visibleRect = visibleBox.getBoundingClientRect();
     const style = window.getComputedStyle(visibleBox);
+    const scrollNodes = [...panel.querySelectorAll('.rc-virtual-list-holder, .ant-picker-time-panel-column, .ant-dropdown-menu')];
+    const scrollDetails = scrollNodes.map((node) => {
+      const nodeStyle = window.getComputedStyle(node);
+      const trackStyle = window.getComputedStyle(node, '::-webkit-scrollbar-track');
+      const cornerStyle = window.getComputedStyle(node, '::-webkit-scrollbar-corner');
+
+      return {
+        className: node.className,
+        scrollbarGutter: nodeStyle.scrollbarGutter,
+        scrollbarColor: nodeStyle.scrollbarColor,
+        trackBackgroundColor: trackStyle.backgroundColor,
+        cornerBackgroundColor: cornerStyle.backgroundColor,
+        offsetWidth: node.offsetWidth,
+        clientWidth: node.clientWidth,
+        hasVerticalScroll: node.scrollHeight > node.clientHeight + 1,
+      };
+    });
     const centerX = Math.min(Math.max(visibleRect.left + visibleRect.width / 2, 0), window.innerWidth - 1);
     const centerY = Math.min(Math.max(visibleRect.top + visibleRect.height / 2, 0), window.innerHeight - 1);
     const hit = document.elementFromPoint(centerX, centerY);
@@ -774,6 +784,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
         && visibleRect.right <= window.innerWidth + 1
         && visibleRect.bottom <= window.innerHeight + 1,
       centerNotCovered: hitPanel === panel || panel.contains(hit) || visibleBox.contains(hit),
+      scrollDetails,
     };
   };
   const confirmButtons = [...document.querySelectorAll('.ant-popconfirm .ant-btn-primary, .ant-popover .ant-btn-primary')]
@@ -787,7 +798,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const bodyStyle = body ? window.getComputedStyle(body) : null;
   const floatingPanelDetails = floatingPanels.map(collectFloatingPanelDetail);
   const visibleFloatingPanelDetails = floatingPanelDetails.filter((panel) => panel.visible);
-  const assetDecorDetails = assetDecors.map((image) => {
+  const shellImageDetails = shellImages.map((image) => {
     const rect = image.getBoundingClientRect();
     const style = window.getComputedStyle(image);
 
@@ -797,7 +808,6 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       complete: image.complete,
       naturalWidth: image.naturalWidth,
       naturalHeight: image.naturalHeight,
-      anchor: image.getAttribute('data-greenhouse-modal-decor-anchor') ?? '',
       opacity: style.opacity,
       display: style.display,
       visibility: style.visibility,
@@ -811,23 +821,6 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       },
     };
   });
-  const visibleAssetDecorDetails = assetDecorDetails.filter((image) =>
-    image.complete
-      && image.naturalWidth > 0
-      && image.naturalHeight > 0
-      && image.rect.width > 6
-      && image.rect.height > 6
-      && image.display !== 'none'
-      && image.visibility !== 'hidden'
-      && Number(image.opacity || 1) > 0.01,
-  );
-  const assetVisibleArea = visibleAssetDecorDetails.reduce(
-    (total, image) => total + image.rect.width * image.rect.height * Number(image.opacity || 1),
-    0,
-  );
-  const shellArea = shellChrome?.rect ? shellChrome.rect.width * shellChrome.rect.height : 0;
-  const assetVisibleAreaRatio = shellArea > 0 ? assetVisibleArea / shellArea : 0;
-  const rectArea = (rect) => Math.max(0, rect.width) * Math.max(0, rect.height);
   const intersectRects = (first, second) => {
     const left = Math.max(first.left, second.left);
     const top = Math.max(first.top, second.top);
@@ -846,134 +839,46 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       area: width * height,
     };
   };
-  const placementByAnchor = Object.fromEntries(
-    visibleAssetDecorDetails.map((image) => [image.anchor, image]),
-  );
-  const requiredAssetDecorAnchors = ['top-right', 'right-edge', 'bottom-left', 'bottom-right'];
-  const missingAssetDecorAnchors = requiredAssetDecorAnchors.filter((anchor) => !placementByAnchor[anchor]);
-  const forbiddenAssetDecorSources = visibleAssetDecorDetails.filter((image) =>
-    image.src.includes('vine-curl-small.png')
-      || image.src.includes('mq4ok10q-mudwp3s.png'),
-  );
-  const assetDecorPlacementIssues = [];
+  const selectClearArrowIssues = topShell
+    ? [...topShell.querySelectorAll('.task-edit-greenhouse-form .ant-select-allow-clear')].flatMap((select) => {
+      const clear = select.querySelector('.ant-select-clear');
+      const arrow = select.querySelector('.ant-select-arrow');
+      if (!clear || !arrow) return [];
 
-  if (shellChrome?.rect) {
-    const shellRect = shellChrome.rect;
-    const topRight = placementByAnchor['top-right']?.rect;
-    const rightEdge = placementByAnchor['right-edge']?.rect;
-    const bottomLeft = placementByAnchor['bottom-left']?.rect;
-    const bottomRight = placementByAnchor['bottom-right']?.rect;
-
-    if (topRight) {
-      const valid = topRight.top <= shellRect.top + 24
-        && topRight.left >= shellRect.left + shellRect.width * 0.42
-        && topRight.bottom >= shellRect.top + 74
-        && topRight.right <= shellRect.right + 96;
-      if (!valid) {
-        assetDecorPlacementIssues.push({ anchor: 'top-right', rect: topRight, reason: 'right-top decoration must hang from the upper-right glass edge' });
-      }
-    }
-
-    if (rightEdge) {
-      const valid = rightEdge.right >= shellRect.right - 8
-        && rightEdge.left >= shellRect.right - 104
-        && rightEdge.top >= shellRect.top + 70
-        && rightEdge.top <= shellRect.top + shellRect.height * 0.42;
-      if (!valid) {
-        assetDecorPlacementIssues.push({ anchor: 'right-edge', rect: rightEdge, reason: 'right-side vine must stay near the right glass edge' });
-      }
-    }
-
-    if (bottomLeft) {
-      const valid = bottomLeft.left <= shellRect.left + 92
-        && bottomLeft.right <= shellRect.left + Math.min(390, shellRect.width * 0.46)
-        && bottomLeft.bottom >= shellRect.bottom - 22
-        && bottomLeft.top >= shellRect.bottom - 150;
-      if (!valid) {
-        assetDecorPlacementIssues.push({ anchor: 'bottom-left', rect: bottomLeft, reason: 'bottom leaf cluster must grow from the lower-left glass edge' });
-      }
-    }
-
-    if (bottomRight) {
-      const valid = bottomRight.right >= shellRect.right - 22
-        && bottomRight.left >= shellRect.right - 148
-        && bottomRight.top >= shellRect.top + shellRect.height * 0.54
-        && bottomRight.bottom <= shellRect.bottom + 8;
-      if (!valid) {
-        assetDecorPlacementIssues.push({ anchor: 'bottom-right', rect: bottomRight, reason: 'lower-right plant must stay low and close to the right edge' });
-      }
-    }
-  }
-
-  const protectedSelectors = [
-    ['title', '.greenhouse-modal__title'],
-    ['header-action', '.greenhouse-modal__header-action'],
-    ['field', '.task-edit-greenhouse-form .ant-input'],
-    ['field', '.task-edit-greenhouse-form .ant-picker'],
-    ['field', '.task-edit-greenhouse-form .ant-input-number'],
-    ['field', '.task-edit-greenhouse-form .ant-select-selector'],
-    ['field', '.task-edit-greenhouse-form__description .markdown-editor-container'],
-    ['footer-button', '.greenhouse-modal__footer .ant-btn'],
-    ['error-message', '.ant-form-item-explain-error'],
-  ];
-  const getProtectedRect = (element, role) => {
-    if (role === 'title') {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const rect = range.getBoundingClientRect();
-      range.detach();
-
-      if (rect.width > 1 && rect.height > 1) {
-        return rect;
-      }
-    }
-
-    return element.getBoundingClientRect();
-  };
-  const protectedElements = topShell
-    ? protectedSelectors.flatMap(([role, selector]) =>
-      [...topShell.querySelectorAll(selector)].map((element) => {
-        const rect = getProtectedRect(element, role);
-
-        return {
-          role,
-          selector,
-          rect: {
-            left: Math.round(rect.left),
-            top: Math.round(rect.top),
-            right: Math.round(rect.right),
-            bottom: Math.round(rect.bottom),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
-          },
-        };
-      }),
-    )
-    : [];
-  const assetDecorSafetyIssues = visibleAssetDecorDetails.flatMap((image) => {
-    const imageArea = rectArea(image.rect);
-
-    return protectedElements.flatMap((protectedElement) => {
-      const overlap = intersectRects(image.rect, protectedElement.rect);
-      const protectedArea = rectArea(protectedElement.rect);
-      const protectedOverlapRatio = protectedArea > 0 ? overlap.area / protectedArea : 0;
-      const assetOverlapRatio = imageArea > 0 ? overlap.area / imageArea : 0;
-
-      if (overlap.area <= 24 || protectedOverlapRatio <= 0.12 || assetOverlapRatio <= 0.02) {
+      const clearStyle = window.getComputedStyle(clear);
+      const arrowStyle = window.getComputedStyle(arrow);
+      if (
+        clearStyle.display === 'none'
+        || clearStyle.visibility === 'hidden'
+        || arrowStyle.display === 'none'
+        || arrowStyle.visibility === 'hidden'
+      ) {
         return [];
       }
 
+      const clearRect = clear.getBoundingClientRect();
+      const arrowRect = arrow.getBoundingClientRect();
+      const overlap = intersectRects(clearRect, arrowRect);
+      if (overlap.area <= 0) return [];
+
       return [{
-        anchor: image.anchor,
-        src: image.src,
-        protectedRole: protectedElement.role,
-        selector: protectedElement.selector,
+        selectClassName: select.className,
+        clearRect: {
+          left: Math.round(clearRect.left),
+          top: Math.round(clearRect.top),
+          right: Math.round(clearRect.right),
+          bottom: Math.round(clearRect.bottom),
+        },
+        arrowRect: {
+          left: Math.round(arrowRect.left),
+          top: Math.round(arrowRect.top),
+          right: Math.round(arrowRect.right),
+          bottom: Math.round(arrowRect.bottom),
+        },
         overlap,
-        protectedOverlapRatio: Number(protectedOverlapRatio.toFixed(3)),
-        assetOverlapRatio: Number(assetOverlapRatio.toFixed(3)),
       }];
-    });
-  });
+    })
+    : [];
   const internalSurfaceSelectors = [
     '.task-edit-greenhouse-form__section',
     '.task-info-greenhouse',
@@ -1030,21 +935,11 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     headerChrome,
     bodySurfaceChrome,
     footerChrome,
-    assetLayerChrome,
-    assetLayerAboveContent: Boolean(
-      assetLayerChrome && getLayerLevel(assetLayerChrome) > contentLayerLevel,
-    ),
-    contentLayerLevel,
     hasTextureLayer: Boolean(topShell?.querySelector('.greenhouse-modal__texture')),
-    assetDecorCount: assetDecorDetails.length,
-    visibleAssetDecorDetails,
-    requiredAssetDecorAnchors,
-    missingAssetDecorAnchors,
-    forbiddenAssetDecorSources,
-    assetDecorPlacementIssues,
-    assetDecorSafetyIssues,
-    assetVisibleArea: Math.round(assetVisibleArea),
-    assetVisibleAreaRatio: Number(assetVisibleAreaRatio.toFixed(3)),
+    assetDecorCount: assetDecors.length,
+    shellImageCount: shellImageDetails.length,
+    shellImageDetails,
+    selectClearArrowIssues,
     internalSurfaceDetails,
     opaqueInternalSurfaceDetails,
     fieldSurfaceDetails,
@@ -1096,17 +991,15 @@ const assertChecks = (checks) => {
     }
   }
   if (!checks.hasTextureLayer) failures.push(`${checks.state}: missing greenhouse glass texture layer`);
-  if (!checks.assetLayerChrome) {
-    failures.push(`${checks.state}: missing greenhouse modal image decoration layer`);
-  } else {
-    if (!checks.assetLayerAboveContent) {
-      failures.push(
-        `${checks.state}: greenhouse image decorations are below content layer: asset ${checks.assetLayerChrome.zIndex}, content ${checks.contentLayerLevel}`,
-      );
-    }
-    if (checks.assetLayerChrome.pointerEvents !== 'none') {
-      failures.push(`${checks.state}: greenhouse image decoration layer must not capture pointer events`);
-    }
+  if (checks.assetDecorCount !== 0) {
+    failures.push(`${checks.state}: greenhouse modal must not render image decoration nodes in this refinement pass`);
+  }
+  if (checks.shellImageCount !== 0) {
+    const imageSources = (checks.shellImageDetails ?? [])
+      .map((image) => image.src.split('/').pop())
+      .filter(Boolean)
+      .join(', ');
+    failures.push(`${checks.state}: greenhouse modal shell must not contain image decorations, got ${checks.shellImageCount}: ${imageSources}`);
   }
   if (!checks.shellChrome?.backgroundImage || checks.shellChrome.backgroundImage === 'none') {
     failures.push(`${checks.state}: greenhouse modal shell has no layered glass background image`);
@@ -1127,25 +1020,6 @@ const assertChecks = (checks) => {
         averageMeanDiff: checks.rearVisibility.averageMeanDiff,
       })}`,
     );
-  }
-  if (checks.assetDecorCount < 3 || checks.visibleAssetDecorDetails.length < 3) {
-    failures.push(`${checks.state}: greenhouse modal must render loaded image decorations, got ${checks.visibleAssetDecorDetails.length}/${checks.assetDecorCount}`);
-  }
-  if ((checks.missingAssetDecorAnchors ?? []).length > 0) {
-    failures.push(`${checks.state}: greenhouse modal image decorations are missing edge anchors: ${checks.missingAssetDecorAnchors.join(', ')}`);
-  }
-  if ((checks.forbiddenAssetDecorSources ?? []).length > 0) {
-    const sources = checks.forbiddenAssetDecorSources.map((image) => image.src.split('/').pop()).join(', ');
-    failures.push(`${checks.state}: greenhouse modal fell back to mismatched old image decorations: ${sources}`);
-  }
-  if ((checks.assetDecorPlacementIssues ?? []).length > 0) {
-    failures.push(`${checks.state}: greenhouse modal image decorations are not anchored to the glass edge: ${JSON.stringify(checks.assetDecorPlacementIssues)}`);
-  }
-  if ((checks.assetDecorSafetyIssues ?? []).length > 0) {
-    failures.push(`${checks.state}: greenhouse modal image decorations overlap protected content controls: ${JSON.stringify(checks.assetDecorSafetyIssues.slice(0, 4))}`);
-  }
-  if (checks.assetVisibleAreaRatio < 0.035) {
-    failures.push(`${checks.state}: greenhouse modal image decorations are too hidden: visible area ratio ${checks.assetVisibleAreaRatio}`);
   }
   const chromeBands = [
     ['header', checks.headerChrome],
@@ -1254,6 +1128,29 @@ const assertChecks = (checks) => {
     if (!panel.centerNotCovered) {
       failures.push(`${checks.state}: greenhouse floating panel is covered at its center: ${JSON.stringify(panel.rect)}`);
     }
+    for (const detail of panel.scrollDetails ?? []) {
+      if (!detail.hasVerticalScroll) continue;
+      const trackColor = detail.trackBackgroundColor ?? '';
+      const cornerColor = detail.cornerBackgroundColor ?? '';
+      const hasTrackBackground = trackColor !== 'rgba(0, 0, 0, 0)' && trackColor !== 'transparent';
+      const hasCornerBackground = cornerColor !== 'rgba(0, 0, 0, 0)' && cornerColor !== 'transparent';
+
+      if (detail.scrollbarGutter && detail.scrollbarGutter !== 'auto') {
+        failures.push(`${checks.state}: floating panel scrollbar reserves gutter: ${detail.scrollbarGutter}`);
+      }
+      if (hasTrackBackground || hasCornerBackground) {
+        failures.push(
+          `${checks.state}: floating panel scrollbar track or corner is not transparent: ${JSON.stringify({
+            className: detail.className,
+            trackBackgroundColor: detail.trackBackgroundColor,
+            cornerBackgroundColor: detail.cornerBackgroundColor,
+          })}`,
+        );
+      }
+    }
+  }
+  if ((checks.selectClearArrowIssues ?? []).length > 0) {
+    failures.push(`${checks.state}: select clear button overlaps dropdown arrow: ${JSON.stringify(checks.selectClearArrowIssues.slice(0, 4))}`);
   }
   if (checks.hasVisibleScrollbarTrackRisk) {
     failures.push(`${checks.state}: modal body appears to reserve scrollbar gutter`);

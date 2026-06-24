@@ -1,9 +1,9 @@
 .greenhouse-modal-root {
-  --greenhouse-modal-glass: rgba(238, 255, 219, 0.12);
-  --greenhouse-modal-glass-strong: rgba(255, 252, 226, 0.22);
-  --greenhouse-modal-panel: rgba(255, 255, 245, 0.07);
-  --greenhouse-modal-panel-strong: rgba(255, 255, 245, 0.13);
-  --greenhouse-modal-field: rgba(255, 255, 250, 0.32);
+  --greenhouse-modal-glass: rgba(234, 255, 214, 0.13);
+  --greenhouse-modal-glass-strong: rgba(255, 253, 226, 0.24);
+  --greenhouse-modal-panel: rgba(255, 255, 245, 0.09);
+  --greenhouse-modal-panel-strong: rgba(255, 255, 245, 0.16);
+  --greenhouse-modal-field: rgba(255, 255, 246, 0.36);
   --greenhouse-modal-line: rgba(126, 164, 102, 0.42);
   --greenhouse-modal-line-strong: rgba(91, 139, 83, 0.58);
   --greenhouse-modal-text: #1f412a;
@@ -95,16 +95,18 @@
   border-radius: 24px;
   background-color: var(--greenhouse-modal-glass);
   background-image:
-    radial-gradient(circle at 18% -6%, rgba(255, 255, 255, 0.22) 0 8%, rgba(255, 255, 255, 0) 24%),
-    radial-gradient(circle at 88% 110%, rgba(246, 223, 166, 0.08) 0 12%, rgba(246, 223, 166, 0) 32%),
-    linear-gradient(125deg, rgba(255, 255, 255, 0.06), rgba(224, 255, 209, 0.03) 36%, rgba(249, 239, 204, 0.03) 100%);
+    linear-gradient(118deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px 13%),
+    linear-gradient(126deg, rgba(255, 255, 255, 0.1), rgba(224, 255, 209, 0.035) 36%, rgba(249, 239, 204, 0.06) 100%),
+    linear-gradient(18deg, rgba(102, 143, 76, 0.05), transparent 34% 72%, rgba(255, 244, 193, 0.045));
   box-shadow:
     var(--greenhouse-modal-shadow),
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 0 rgba(124, 159, 91, 0.22),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
-  backdrop-filter: blur(9px) saturate(142%) contrast(102%);
-  -webkit-backdrop-filter: blur(9px) saturate(142%) contrast(102%);
+    inset 0 -1px 0 rgba(124, 159, 91, 0.26),
+    inset 12px 0 22px rgba(255, 255, 255, 0.1),
+    inset -10px 0 20px rgba(97, 137, 73, 0.07),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+  backdrop-filter: blur(8px) saturate(150%) contrast(104%);
+  -webkit-backdrop-filter: blur(8px) saturate(150%) contrast(104%);
   isolation: isolate;
 }
 
@@ -117,11 +119,11 @@
   border-radius: 22px;
   border: 1px solid rgba(255, 255, 255, 0.64);
   background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 14% 86%, rgba(255, 255, 255, 0.12)),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0) 22% 76%, rgba(255, 250, 214, 0.1));
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.03) 15% 84%, rgba(255, 255, 255, 0.16)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 22% 76%, rgba(255, 250, 214, 0.12));
   box-shadow:
-    inset 0 0 28px rgba(255, 255, 255, 0.32),
-    inset 0 0 0 1px rgba(107, 155, 79, 0.12);
+    inset 0 0 34px rgba(255, 255, 255, 0.38),
+    inset 0 0 0 1px rgba(107, 155, 79, 0.14);
 }
 
 .greenhouse-modal__shell::after {
@@ -132,9 +134,10 @@
   pointer-events: none;
   border-radius: 17px;
   background:
-    linear-gradient(120deg, rgba(255, 255, 255, 0.1) 0 1px, transparent 1px 30%),
-    radial-gradient(circle at 83% 16%, rgba(137, 174, 108, 0.08), transparent 22%);
-  opacity: 0.68;
+    repeating-linear-gradient(112deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 34px),
+    linear-gradient(112deg, transparent 0 9%, rgba(255, 255, 255, 0.2) 10%, transparent 12% 62%, rgba(255, 246, 205, 0.13) 64%, transparent 66%),
+    linear-gradient(178deg, rgba(255, 255, 255, 0.1), transparent 17% 82%, rgba(122, 159, 94, 0.07));
+  opacity: 0.82;
   mix-blend-mode: screen;
 }
 
@@ -143,40 +146,15 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  opacity: 0.34;
-  mix-blend-mode: multiply;
+  opacity: 0.54;
+  mix-blend-mode: soft-light;
   background-image:
-    radial-gradient(circle at 20% 15%, rgba(45, 91, 52, 0.16) 0 0.8px, transparent 1.4px),
-    radial-gradient(circle at 68% 42%, rgba(160, 126, 50, 0.15) 0 0.8px, transparent 1.4px),
-    radial-gradient(circle at 40% 78%, rgba(72, 122, 66, 0.1) 0 0.7px, transparent 1.5px),
-    linear-gradient(115deg, transparent 0 44%, rgba(255, 255, 255, 0.18) 45%, transparent 46% 100%);
-  background-size: 16px 16px, 23px 23px, 31px 31px, 260px 100%;
-}
-
-.greenhouse-modal__leaf-shadow {
-  position: absolute;
-  z-index: 0;
-  pointer-events: none;
-  width: 300px;
-  height: 170px;
-  opacity: 0.24;
-  filter: blur(1.5px);
-  background:
-    radial-gradient(ellipse at 22% 40%, rgba(47, 111, 59, 0.42) 0 18%, transparent 19%),
-    radial-gradient(ellipse at 42% 54%, rgba(47, 111, 59, 0.34) 0 15%, transparent 16%),
-    radial-gradient(ellipse at 62% 42%, rgba(47, 111, 59, 0.28) 0 14%, transparent 15%);
-}
-
-.greenhouse-modal__leaf-shadow--top {
-  top: -44px;
-  right: 12%;
-  transform: rotate(-10deg);
-}
-
-.greenhouse-modal__leaf-shadow--bottom {
-  bottom: -54px;
-  left: 8%;
-  transform: rotate(166deg);
+    radial-gradient(circle at 20% 15%, rgba(45, 91, 52, 0.2) 0 0.75px, transparent 1.35px),
+    radial-gradient(circle at 68% 42%, rgba(160, 126, 50, 0.17) 0 0.7px, transparent 1.35px),
+    radial-gradient(circle at 40% 78%, rgba(72, 122, 66, 0.12) 0 0.65px, transparent 1.45px),
+    repeating-linear-gradient(104deg, rgba(255, 255, 255, 0.09) 0 1px, transparent 1px 28px),
+    linear-gradient(115deg, transparent 0 42%, rgba(255, 255, 255, 0.24) 43%, transparent 44% 100%);
+  background-size: 14px 14px, 21px 21px, 29px 29px, 220px 100%, 230px 100%;
 }
 
 .greenhouse-modal__vine {
@@ -226,85 +204,13 @@
   transform: rotate(180deg);
 }
 
-.greenhouse-modal__asset-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: hidden;
-  pointer-events: none;
-  border-radius: inherit;
-}
-
-.greenhouse-modal__asset-decor {
-  position: absolute;
-  display: block;
-  width: auto;
-  max-width: none;
-  user-select: none;
-  pointer-events: none;
-  filter: drop-shadow(0 10px 16px rgba(55, 86, 41, 0.26));
-}
-
-.greenhouse-modal__asset-decor--top-trailing {
-  top: -18px;
-  right: clamp(238px, 18vw, 280px);
-  height: 154px;
-  opacity: 0.58;
-  transform: rotate(6deg);
-  transform-origin: top center;
-}
-
-.greenhouse-modal__asset-decor--right-vine {
-  right: -48px;
-  top: 112px;
-  height: min(250px, 44%);
-  opacity: 0.54;
-  transform: rotate(-2deg);
-}
-
-.greenhouse-modal__asset-decor--bottom-leaves {
-  left: 30px;
-  bottom: -86px;
-  height: 112px;
-  opacity: 0.5;
-  transform: rotate(-2deg);
-}
-
-.greenhouse-modal__asset-decor--corner-bloom {
-  right: -38px;
-  bottom: 24px;
-  height: 94px;
-  opacity: 0.58;
-  transform: rotate(1deg);
-}
-
-.greenhouse-modal--form .greenhouse-modal__asset-decor--corner-bloom,
-.greenhouse-modal--recycle .greenhouse-modal__asset-decor--corner-bloom {
-  right: -42px;
-  bottom: 72px;
-  height: 82px;
-  opacity: 0.46;
-}
-
-.greenhouse-modal--compact .greenhouse-modal__asset-decor--top-trailing {
-  right: clamp(220px, 18vw, 250px);
-  height: 132px;
-}
-
-.greenhouse-modal--compact .greenhouse-modal__asset-decor--bottom-leaves {
-  height: 96px;
-}
-
 .greenhouse-modal--decor-soft .greenhouse-modal__vine,
-.greenhouse-modal--decor-soft .greenhouse-modal__leaf-shadow,
-.greenhouse-modal--decor-soft .greenhouse-modal__asset-decor {
+.greenhouse-modal--decor-soft .greenhouse-modal__texture {
   opacity: 0.18;
 }
 
 .greenhouse-modal--decor-none .greenhouse-modal__vine,
-.greenhouse-modal--decor-none .greenhouse-modal__leaf-shadow,
-.greenhouse-modal--decor-none .greenhouse-modal__texture,
-.greenhouse-modal--decor-none .greenhouse-modal__asset-layer {
+.greenhouse-modal--decor-none .greenhouse-modal__texture {
   display: none;
 }
 
@@ -324,13 +230,14 @@
   padding: 18px 22px 14px;
   border-bottom: 1px solid rgba(126, 164, 102, 0.24);
   background:
-    radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.2), transparent 30%),
-    radial-gradient(circle at 78% 38%, rgba(141, 175, 102, 0.12), transparent 24%),
-    linear-gradient(90deg, rgba(255, 252, 226, 0.16), rgba(235, 255, 216, 0.06)),
-    rgba(255, 255, 255, 0.03);
+    repeating-linear-gradient(104deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 30px),
+    linear-gradient(114deg, rgba(255, 255, 255, 0.2) 0 1px, transparent 1px 16%),
+    linear-gradient(90deg, rgba(255, 252, 226, 0.18), rgba(235, 255, 216, 0.07)),
+    rgba(255, 255, 255, 0.04);
   box-shadow:
-    inset 0 -1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    inset 0 -1px 0 rgba(91, 139, 83, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 10px 28px rgba(70, 104, 54, 0.06);
   backdrop-filter: blur(14px) saturate(138%);
   -webkit-backdrop-filter: blur(14px) saturate(138%);
 }
@@ -368,15 +275,19 @@
   height: 34px;
   color: #285334;
   border: 1px solid rgba(91, 139, 83, 0.28);
-  background: rgba(255, 255, 238, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.68);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 246, 0.36), rgba(235, 255, 218, 0.18));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 4px 12px rgba(55, 91, 42, 0.08);
 }
 
 .greenhouse-modal__header-action.ant-btn:hover,
 .greenhouse-modal__header-action.ant-btn:focus-visible {
   color: #1f6b37;
   border-color: rgba(80, 149, 79, 0.56);
-  background: rgba(245, 255, 218, 0.86);
+  background:
+    linear-gradient(145deg, rgba(251, 255, 227, 0.62), rgba(226, 255, 204, 0.38));
   box-shadow: 0 0 0 3px rgba(168, 215, 129, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.82);
 }
 
@@ -406,13 +317,17 @@
   overflow: auto;
   padding: 20px 22px;
   background:
-    radial-gradient(circle at 8% 0%, rgba(255, 255, 255, 0.1), transparent 30%),
-    radial-gradient(circle at 100% 20%, rgba(156, 196, 112, 0.08), transparent 26%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.015), rgba(239, 255, 220, 0.05));
+    repeating-linear-gradient(106deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 32px),
+    linear-gradient(104deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 18%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(239, 255, 220, 0.07)),
+    rgba(255, 255, 255, 0.015);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
 }
 
 .greenhouse-modal__body::-webkit-scrollbar-track,
-.greenhouse-modal__body::-webkit-scrollbar-track-piece {
+.greenhouse-modal__body::-webkit-scrollbar-track-piece,
+.greenhouse-modal__body::-webkit-scrollbar-corner {
   background: transparent !important;
 }
 
@@ -425,12 +340,14 @@
   padding: 13px 22px 16px;
   border-top: 1px solid rgba(126, 164, 102, 0.26);
   background:
-    radial-gradient(circle at 12% 100%, rgba(127, 163, 92, 0.1), transparent 34%),
-    linear-gradient(180deg, rgba(255, 255, 238, 0.06), rgba(246, 255, 224, 0.14)),
-    rgba(255, 255, 255, 0.035);
+    repeating-linear-gradient(104deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 34px),
+    linear-gradient(112deg, transparent 0 14%, rgba(255, 255, 255, 0.14) 15%, transparent 18%),
+    linear-gradient(180deg, rgba(255, 255, 238, 0.08), rgba(246, 255, 224, 0.16)),
+    rgba(255, 255, 255, 0.04);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(123, 156, 89, 0.12);
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(123, 156, 89, 0.14),
+    0 -10px 26px rgba(64, 98, 48, 0.06);
   backdrop-filter: blur(16px) saturate(146%);
   -webkit-backdrop-filter: blur(16px) saturate(146%);
 }
@@ -444,7 +361,8 @@
 .greenhouse-modal__footer .ant-btn-default {
   border-color: rgba(91, 139, 83, 0.34);
   color: #285334;
-  background: rgba(255, 255, 238, 0.36);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 246, 0.36), rgba(236, 255, 220, 0.18));
 }
 
 .greenhouse-modal-floating-panel.ant-select-dropdown,
@@ -461,16 +379,94 @@
   border: 1px solid rgba(126, 164, 102, 0.36) !important;
   border-radius: 18px !important;
   background:
-    linear-gradient(135deg, rgba(255, 252, 226, 0.94), rgba(238, 255, 218, 0.9)) !important;
-  box-shadow: 0 18px 42px rgba(47, 76, 37, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+    linear-gradient(122deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px 16%),
+    linear-gradient(135deg, rgba(255, 252, 226, 0.78), rgba(238, 255, 218, 0.7)) !important;
+  box-shadow:
+    0 18px 42px rgba(47, 76, 37, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2) !important;
   backdrop-filter: blur(16px) saturate(136%);
   -webkit-backdrop-filter: blur(16px) saturate(136%);
+}
+
+.greenhouse-modal-floating-panel.ant-select-dropdown {
+  scrollbar-gutter: auto;
+}
+
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder,
+.greenhouse-modal-floating-panel.ant-select-dropdown .ant-select-item-option-content,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(55, 104, 48, 0.38) transparent;
+}
+
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder::-webkit-scrollbar,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+  background: transparent !important;
+}
+
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder::-webkit-scrollbar-track,
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder::-webkit-scrollbar-track-piece,
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder::-webkit-scrollbar-corner,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar-track,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar-track-piece,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar-corner,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu::-webkit-scrollbar-track,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu::-webkit-scrollbar-track-piece,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu::-webkit-scrollbar-corner {
+  background: transparent !important;
+}
+
+.greenhouse-modal-floating-panel.ant-select-dropdown .rc-virtual-list-holder::-webkit-scrollbar-thumb,
+.greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-time-panel-column::-webkit-scrollbar-thumb,
+.greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(55, 104, 48, 0.38);
+  background-clip: content-box;
+}
+
+.greenhouse-modal-floating-panel .ant-select-item {
+  margin: 2px 4px;
+  border-radius: 10px;
+  color: var(--greenhouse-modal-text);
+}
+
+.greenhouse-modal-floating-panel .ant-select-item-option {
+  background: rgba(255, 255, 246, 0.08);
+}
+
+.greenhouse-modal-floating-panel .ant-select-item-option-active:not(.ant-select-item-option-disabled),
+.greenhouse-modal-floating-panel .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background:
+    linear-gradient(135deg, rgba(246, 255, 221, 0.54), rgba(226, 255, 205, 0.32)) !important;
+  box-shadow: inset 0 0 0 1px rgba(108, 159, 83, 0.2);
+}
+
+.greenhouse-modal-floating-panel .ant-select-item-option-content {
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-selected .ant-picker-cell-inner,
+.greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-range-start .ant-picker-cell-inner,
+.greenhouse-modal-floating-panel .ant-picker-cell-in-view.ant-picker-cell-range-end .ant-picker-cell-inner {
+  background: #5a9b60;
+}
+
+.greenhouse-modal-floating-panel .ant-picker-cell:hover .ant-picker-cell-inner,
+.greenhouse-modal-floating-panel .ant-dropdown-menu-item:hover {
+  background: rgba(236, 255, 218, 0.46) !important;
 }
 
 .greenhouse-modal-floating-panel.ant-popconfirm .ant-popover-inner {
   border-color: rgba(205, 114, 65, 0.58) !important;
   background:
-    linear-gradient(135deg, rgba(255, 247, 222, 0.96), rgba(255, 230, 201, 0.92)) !important;
+    linear-gradient(135deg, rgba(255, 247, 222, 0.82), rgba(255, 230, 201, 0.72)) !important;
 }
 
 @media (max-width: 980px) {
@@ -543,14 +539,49 @@
 .task-edit-greenhouse-form .ant-select-selector {
   border-color: rgba(91, 139, 83, 0.36) !important;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(246, 255, 232, 0.14)),
+    linear-gradient(136deg, rgba(255, 255, 255, 0.2) 0 1px, transparent 1px 16%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(246, 255, 232, 0.14)),
     var(--greenhouse-modal-field) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.62),
     inset 0 -1px 0 rgba(128, 166, 97, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
     0 5px 14px rgba(45, 80, 38, 0.06);
   backdrop-filter: blur(7px) saturate(128%);
   -webkit-backdrop-filter: blur(7px) saturate(128%);
+}
+
+.task-edit-greenhouse-form .ant-input::placeholder,
+.task-edit-greenhouse-form .ant-picker-input > input::placeholder {
+  color: rgba(49, 83, 55, 0.46);
+}
+
+.task-edit-greenhouse-form .ant-select-selection-item,
+.task-edit-greenhouse-form .ant-input,
+.task-edit-greenhouse-form .ant-picker-input > input,
+.task-edit-greenhouse-form .ant-input-number-input {
+  color: var(--greenhouse-modal-text) !important;
+}
+
+.task-edit-greenhouse-form .ant-select-allow-clear .ant-select-selector {
+  padding-inline-end: 54px !important;
+}
+
+.task-edit-greenhouse-form .ant-select-allow-clear .ant-select-clear {
+  inset-inline-end: 32px;
+  color: rgba(54, 91, 58, 0.58);
+  background:
+    radial-gradient(circle, rgba(255, 255, 242, 0.84), rgba(237, 255, 220, 0.42));
+  border-radius: 999px;
+}
+
+.task-edit-greenhouse-form .ant-select-allow-clear .ant-select-arrow {
+  inset-inline-end: 12px;
+  color: rgba(49, 83, 55, 0.68);
+}
+
+.task-edit-greenhouse-form .ant-select:not(.ant-select-allow-clear) .ant-select-selector {
+  padding-inline-end: 34px !important;
 }
 
 .task-edit-greenhouse-form .ant-input:hover,

@@ -2,10 +2,6 @@ import React, { useEffect, useId, useMemo, useRef } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
-import modalBottomLeavesUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-4p7fht7.png';
-import modalTopTrailingUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-8ue51ig.png';
-import modalRightVineUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-lxa2a5n.png';
-import modalCornerBloomUrl from '../../assets/figma-greenhouse/task-manager/mq4ok10q-zg034dt.png';
 import { greenhouseModalFloatingPanelClassNames } from './greenhouseModalDecor';
 import './GreenhouseModal.css';
 
@@ -59,33 +55,6 @@ const SIZE_WIDTH: Record<GreenhouseModalSize, number> = {
 };
 
 const GREENHOUSE_MODAL_MOTION_NAME = 'greenhouse-modal-motion';
-
-const GREENHOUSE_MODAL_ASSET_DECORS = [
-  {
-    key: 'top-trailing',
-    src: modalTopTrailingUrl,
-    anchor: 'top-right',
-    className: 'greenhouse-modal__asset-decor--top-trailing',
-  },
-  {
-    key: 'right-vine',
-    src: modalRightVineUrl,
-    anchor: 'right-edge',
-    className: 'greenhouse-modal__asset-decor--right-vine',
-  },
-  {
-    key: 'bottom-leaves',
-    src: modalBottomLeavesUrl,
-    anchor: 'bottom-left',
-    className: 'greenhouse-modal__asset-decor--bottom-leaves',
-  },
-  {
-    key: 'corner-bloom',
-    src: modalCornerBloomUrl,
-    anchor: 'bottom-right',
-    className: 'greenhouse-modal__asset-decor--corner-bloom',
-  },
-] as const;
 
 const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
   values.filter(Boolean).join(' ');
@@ -202,22 +171,8 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     >
       <section ref={shellRef} className="greenhouse-modal__shell" data-testid={dataTestId || 'greenhouse-modal-shell'}>
         <div className="greenhouse-modal__texture" aria-hidden="true" />
-        <div className="greenhouse-modal__leaf-shadow greenhouse-modal__leaf-shadow--top" aria-hidden="true" />
-        <div className="greenhouse-modal__leaf-shadow greenhouse-modal__leaf-shadow--bottom" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--top-left" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--bottom-right" aria-hidden="true" />
-        <div className="greenhouse-modal__asset-layer" aria-hidden="true">
-          {GREENHOUSE_MODAL_ASSET_DECORS.map((asset) => (
-            <img
-              key={asset.key}
-              src={asset.src}
-              alt=""
-              draggable={false}
-              data-greenhouse-modal-decor-anchor={asset.anchor}
-              className={mergeClassNames('greenhouse-modal__asset-decor', asset.className)}
-            />
-          ))}
-        </div>
 
         <header className="greenhouse-modal__header">
           <div className="greenhouse-modal__title-group">
