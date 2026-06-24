@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GREENHOUSE_MODAL_FLOATING_PANEL_CLASS,
   GreenhouseModal,
@@ -17,8 +17,12 @@ if (!(globalThis as any).ResizeObserver) {
   };
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('GreenhouseModal', () => {
-  it('渲染统一温室弹窗外壳、标题栏、内容区和关闭按钮', () => {
+  it('渲染统一温室弹窗外壳、标题栏、内容区和关闭按钮', async () => {
     const onClose = vi.fn();
 
     render(
@@ -46,7 +50,9 @@ describe('GreenhouseModal', () => {
     expect(screen.getByTestId('greenhouse-modal-shell').querySelector('img')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getByTestId('greenhouse-modal-shell')).toHaveClass('greenhouse-modal__shell--closing'),
+    );
   });
 
   it('标题栏按钮按顺序渲染，并把危险操作隔开', () => {
@@ -124,6 +130,28 @@ describe('GreenhouseModal', () => {
     expect(modal).not.toHaveClass('ant-zoom-appear');
   });
 
+  it('标题栏关闭按钮先播放温室关闭阶段，再通知父级关闭', async () => {
+    const onClose = vi.fn();
+
+    render(
+      <GreenhouseModal open title="关闭动效检查" onClose={onClose}>
+        <div>内容</div>
+      </GreenhouseModal>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('greenhouse-modal-shell')).toHaveClass('greenhouse-modal__shell--closing'),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('greenhouse-modal-shell')).toHaveClass('greenhouse-modal__shell--close-active'),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), { timeout: 800 });
+  });
+
   it('点击交互控件时生成短命水纹，并在计时后自动清理', async () => {
     render(
       <GreenhouseModal
@@ -189,5 +217,53 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-select-dropdown[\s\S]*scrollbar-gutter:\s*auto/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel[\s\S]*::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.greenhouse-modal__mist-layer[\s\S]*animation:\s*none/);
+  });
+
+  it('温室弹窗开合动效保持更慢可见且水汽层有进入退出细节', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/components/greenhouse-modal/GreenhouseModal.css', 'utf8') as string;
+
+    expect(css).toMatch(/\.greenhouse-modal-root\s+\.greenhouse-modal-motion-appear,[\s\S]*?\.greenhouse-modal-root\s+\.greenhouse-modal-motion-enter\s*\{[\s\S]*?scale\(0\.97[2-9]\)[\s\S]*?opacity:\s*0\.8/);
+    expect(css).toMatch(/\.greenhouse-modal-root\s+\.greenhouse-modal-motion-appear-active,[\s\S]*?\.greenhouse-modal-root\s+\.greenhouse-modal-motion-enter-active\s*\{[\s\S]*?transform\s+300ms[\s\S]*?opacity\s+300ms/);
+    expect(css).toMatch(/\.greenhouse-modal-root\s+\.greenhouse-modal-motion-leave-active\s*\{[\s\S]*?scale\(0\.98[0-5]\)[\s\S]*?transform\s+240ms[\s\S]*?opacity\s+240ms/);
+    expect(css).toMatch(/\.greenhouse-modal-root\s+\.greenhouse-modal--closing\s+\.greenhouse-modal__shell,[\s\S]*?\.greenhouse-modal__shell\.greenhouse-modal__shell--closing\s*\{[\s\S]*?transform\s+420ms[\s\S]*?opacity\s+420ms/);
+
+    expect(css).toMatch(/@keyframes\s+greenhouse-modal-open-condensation/);
+    expect(css).toMatch(/@keyframes\s+greenhouse-modal-open-specular/);
+    expect(css).toMatch(/@keyframes\s+greenhouse-modal-close-mist/);
+    expect(css).toMatch(/@keyframes\s+greenhouse-modal-close-condensation/);
+    expect(css).toMatch(/@keyframes\s+greenhouse-modal-close-specular/);
+
+    expect(css).toMatch(/\.greenhouse-modal-motion-enter-active\s+\.greenhouse-modal__mist-layer[\s\S]*animation:\s*greenhouse-modal-open-mist\s+340ms/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-enter-active\s+\.greenhouse-modal__condensation-layer[\s\S]*animation:\s*greenhouse-modal-open-condensation\s+340ms/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-enter-active\s+\.greenhouse-modal__specular-layer[\s\S]*animation:\s*greenhouse-modal-open-specular\s+320ms/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-leave-active\s+\.greenhouse-modal__mist-layer[\s\S]*animation:\s*greenhouse-modal-close-mist\s+240ms/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-leave-active\s+\.greenhouse-modal__condensation-layer[\s\S]*animation:\s*greenhouse-modal-close-condensation\s+240ms/);
+    expect(css).toMatch(/\.greenhouse-modal-motion-leave-active\s+\.greenhouse-modal__specular-layer[\s\S]*animation:\s*greenhouse-modal-close-specular\s+240ms/);
+  });
+
+  it('真实水汽材质不能退回机械规则点阵', async () => {
+    const fsSpecifier = 'node:fs';
+    const { existsSync, readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/components/greenhouse-modal/GreenhouseModal.css', 'utf8') as string;
+    const assetReadme = 'src/assets/greenhouse-modal/README.md';
+
+    expect(css).toContain('--greenhouse-modal-condensation-mist');
+    expect(css).toContain('--greenhouse-modal-condensation-droplets');
+    expect(css).toContain('--greenhouse-modal-condensation-streaks');
+    expect(css).toContain('condensation-mist.png');
+    expect(css).toContain('condensation-droplets.png');
+    expect(css).toContain('condensation-streaks.png');
+
+    const mechanicalDotPattern = /radial-gradient\(circle at [^)]*,\s*rgba\([^)]*\)\s*0\s+0\.\d+px,\s*transparent\s+1\.\d+px\)/;
+    expect(css).not.toMatch(mechanicalDotPattern);
+    expect(css).not.toMatch(/background-size:\s*18px\s+22px,\s*26px\s+30px,\s*34px\s+38px/);
+    expect(css).not.toMatch(/background-size:\s*18px\s+20px,\s*31px\s+35px/);
+
+    expect(existsSync(assetReadme)).toBe(true);
+    const readme = readFileSync(assetReadme, 'utf8') as string;
+    expect(readme).toContain('项目内生成');
+    expect(readme).toContain('无外部版权依赖');
   });
 });

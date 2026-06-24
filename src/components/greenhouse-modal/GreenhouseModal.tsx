@@ -56,6 +56,8 @@ const SIZE_WIDTH: Record<GreenhouseModalSize, number> = {
 
 const GREENHOUSE_MODAL_MOTION_NAME = 'greenhouse-modal-motion';
 const GREENHOUSE_MODAL_RIPPLE_DURATION_MS = 720;
+const GREENHOUSE_MODAL_CLOSE_ACTIVATE_MS = 40;
+const GREENHOUSE_MODAL_CLOSE_MOTION_MS = 560;
 
 interface GreenhouseModalRipple {
   id: number;
@@ -132,7 +134,13 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   const shellRef = useRef<HTMLElement | null>(null);
   const rippleIdRef = useRef(0);
   const rippleTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeActivateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeMotionFrameRef = useRef<number | null>(null);
   const [ripples, setRipples] = useState<GreenhouseModalRipple[]>([]);
+  const [isPresented, setIsPresented] = useState(open);
+  const [isClosing, setIsClosing] = useState(false);
+  const [isCloseActive, setIsCloseActive] = useState(false);
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
   const stackClass = stackLevel === 2 ? 'greenhouse-modal--stack-top' : 'greenhouse-modal--stack-base';
@@ -142,8 +150,67 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     rippleTimersRef.current = [];
   }, []);
 
+  const clearCloseMotionFrame = useCallback(() => {
+    if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(closeMotionFrameRef.current);
+      closeMotionFrameRef.current = null;
+    }
+  }, []);
+
+  const clearCloseMotionStyle = useCallback(() => {
+    const modal = shellRef.current?.closest('.ant-modal') as HTMLElement | null;
+    if (!modal) return;
+
+    modal.style.removeProperty('opacity');
+    modal.style.removeProperty('transform');
+  }, []);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (closeActivateTimerRef.current) {
+      clearTimeout(closeActivateTimerRef.current);
+      closeActivateTimerRef.current = null;
+    }
+    clearCloseMotionFrame();
+  }, [clearCloseMotionFrame]);
+
+  const prefersReducedMotion = useCallback(() => (
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  ), []);
+
+  const requestClose = useCallback(() => {
+    if (isClosing) return;
+
+    if (prefersReducedMotion()) {
+      clearCloseTimer();
+      setIsClosing(false);
+      setIsCloseActive(false);
+      onClose();
+      return;
+    }
+
+    setIsPresented(true);
+    setIsClosing(true);
+    setIsCloseActive(false);
+    clearCloseTimer();
+    closeActivateTimerRef.current = setTimeout(() => {
+      closeActivateTimerRef.current = null;
+      setIsCloseActive(true);
+    }, GREENHOUSE_MODAL_CLOSE_ACTIVATE_MS);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+      setIsPresented(false);
+      setIsClosing(false);
+      setIsCloseActive(false);
+    }, GREENHOUSE_MODAL_CLOSE_MOTION_MS);
+  }, [clearCloseTimer, isClosing, onClose, prefersReducedMotion]);
+
   const handleRipplePointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (prefersReducedMotion()) {
       return;
     }
 
@@ -192,7 +259,76 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
       rippleTimersRef.current = rippleTimersRef.current.filter((item) => item !== timer);
     }, GREENHOUSE_MODAL_RIPPLE_DURATION_MS);
     rippleTimersRef.current.push(timer);
-  }, []);
+  }, [prefersReducedMotion]);
+
+  useEffect(() => {
+    if (open) {
+      if (isClosing && closeTimerRef.current) return;
+
+      clearCloseTimer();
+      clearCloseMotionStyle();
+      setIsPresented(true);
+      setIsClosing(false);
+      setIsCloseActive(false);
+      return;
+    }
+
+    if (!isPresented || isClosing) return;
+
+    if (prefersReducedMotion()) {
+      setIsClosing(false);
+      setIsCloseActive(false);
+      setIsPresented(false);
+      return;
+    }
+
+    setIsClosing(true);
+    setIsCloseActive(false);
+    clearCloseTimer();
+    closeActivateTimerRef.current = setTimeout(() => {
+      closeActivateTimerRef.current = null;
+      setIsCloseActive(true);
+    }, GREENHOUSE_MODAL_CLOSE_ACTIVATE_MS);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setIsPresented(false);
+      setIsClosing(false);
+      setIsCloseActive(false);
+    }, GREENHOUSE_MODAL_CLOSE_MOTION_MS);
+  }, [clearCloseMotionStyle, clearCloseTimer, isClosing, isPresented, open, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (!isCloseActive || prefersReducedMotion() || typeof window === 'undefined') return undefined;
+
+    const modal = shellRef.current?.closest('.ant-modal') as HTMLElement | null;
+    if (!modal) return undefined;
+
+    const duration = 420;
+    const startedAt = window.performance.now();
+
+    const applyFrame = (now: number) => {
+      const elapsed = Math.max(0, now - startedAt);
+      const linearProgress = Math.min(1, elapsed / duration);
+      const easedProgress = 1 - Math.pow(1 - linearProgress, 1.35);
+      const opacity = Math.max(0, 1 - easedProgress);
+      const scale = 1 - 0.018 * easedProgress;
+
+      modal.style.setProperty('opacity', opacity.toFixed(4), 'important');
+      modal.style.setProperty('transform', `translateZ(0) scale(${scale.toFixed(4)})`, 'important');
+
+      if (linearProgress < 1) {
+        closeMotionFrameRef.current = window.requestAnimationFrame(applyFrame);
+      } else {
+        closeMotionFrameRef.current = null;
+      }
+    };
+
+    closeMotionFrameRef.current = window.requestAnimationFrame(applyFrame);
+
+    return () => {
+      clearCloseMotionFrame();
+    };
+  }, [clearCloseMotionFrame, isCloseActive, prefersReducedMotion]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -220,12 +356,14 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
 
   useEffect(() => () => {
     clearRippleTimers();
-  }, [clearRippleTimers]);
+    clearCloseTimer();
+    clearCloseMotionStyle();
+  }, [clearCloseMotionStyle, clearCloseTimer, clearRippleTimers]);
 
   return (
     <Modal
-      open={open}
-      onCancel={onClose}
+      open={isPresented}
+      onCancel={requestClose}
       footer={null}
       title={null}
       width={resolvedWidth}
@@ -245,6 +383,8 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
         `greenhouse-modal--decor-${decorLevel}`,
         fixedFooter && 'greenhouse-modal--fixed-footer',
         readonly && 'greenhouse-modal--readonly',
+        isClosing && 'greenhouse-modal--closing',
+        isCloseActive && 'greenhouse-modal--close-active',
         stackClass,
         className,
       )}
@@ -252,7 +392,11 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     >
       <section
         ref={shellRef}
-        className="greenhouse-modal__shell"
+        className={mergeClassNames(
+          'greenhouse-modal__shell',
+          isClosing && 'greenhouse-modal__shell--closing',
+          isCloseActive && 'greenhouse-modal__shell--close-active',
+        )}
         data-testid={dataTestId || 'greenhouse-modal-shell'}
         onPointerDownCapture={handleRipplePointerDown}
       >
@@ -294,7 +438,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
                 type="text"
                 shape="circle"
                 icon={<CloseOutlined />}
-                onClick={onClose}
+                onClick={requestClose}
                 aria-label={closeLabel}
                 className="greenhouse-modal__header-action greenhouse-modal__header-action--close"
               />

@@ -83,6 +83,8 @@ const expectsFloatingPanel = (stateKey) => (
   || stateKey.includes('confirm')
 );
 
+const expectsCloseMotionProbe = (stateKey) => !expectsFloatingPanel(stateKey) && !stateKey.includes('readonly-detail');
+
 const waitForVisibleFloatingPanel = async (page, text) => {
   await page.waitForFunction((expectedText) => {
     const panels = [...document.querySelectorAll('.greenhouse-modal-floating-panel')];
@@ -498,14 +500,17 @@ const startMotionSampling = async (page, testId) => {
       if (!topShell) return null;
 
       const rect = topShell.getBoundingClientRect();
+      const shellStyle = window.getComputedStyle(topShell);
       const modal = topShell.closest('.ant-modal');
       const modalStyle = modal ? window.getComputedStyle(modal) : null;
       const className = modal?.className ?? '';
+      const shellClassName = topShell.className ?? '';
       let scaleX = 1;
       let scaleY = 1;
+      const transformSource = modalStyle?.transform;
       try {
-        if (modalStyle?.transform && modalStyle.transform !== 'none') {
-          const matrix = new DOMMatrixReadOnly(modalStyle.transform);
+        if (transformSource && transformSource !== 'none') {
+          const matrix = new DOMMatrixReadOnly(transformSource);
           scaleX = Math.abs(matrix.a || matrix.m11 || 1);
           scaleY = Math.abs(matrix.d || matrix.m22 || 1);
         }
@@ -541,13 +546,16 @@ const startMotionSampling = async (page, testId) => {
           y: Number((rect.top + rect.height / 2).toFixed(2)),
         },
         opacity: Number(modalStyle?.opacity || 1),
-        transform: modalStyle?.transform ?? 'none',
+        transform: transformSource ?? 'none',
         scaleX: Number(scaleX.toFixed(5)),
         scaleY: Number(scaleY.toFixed(5)),
         className,
+        shellClassName,
         hasDefaultZoom: className.includes('ant-zoom'),
         hasGreenhouseStableClass: className.includes('greenhouse-modal--motion-stable'),
-        hasActiveGreenhouseMotion: activeGreenhouseMotionClasses.some((motionClass) => classes.includes(motionClass)),
+        hasActiveGreenhouseMotion: activeGreenhouseMotionClasses.some((motionClass) => classes.includes(motionClass))
+          || className.includes('greenhouse-modal--closing')
+          || shellClassName.includes('greenhouse-modal__shell--closing'),
       };
     };
 
@@ -628,12 +636,32 @@ const summarizeMotionStability = (samples, testId) => {
     : null;
   const defaultZoomSamples = visibleSamples.filter((sample) => sample.hasDefaultZoom);
   const activeSamples = visibleSamples.filter((sample) => sample.hasActiveGreenhouseMotion);
+  const activeStart = activeSamples.at(0) ?? null;
+  const activeEnd = activeSamples.at(-1) ?? null;
+  const activeMotionDuration = activeStart && activeEnd
+    ? activeEnd.t - activeStart.t
+    : null;
+  const activeScaleValues = activeSamples.flatMap((sample) =>
+    [sample.scaleX, sample.scaleY].filter((value) => Number.isFinite(value)),
+  );
+  const activeOpacityValues = activeSamples
+    .map((sample) => sample.opacity)
+    .filter((value) => Number.isFinite(value));
+  const activeScaleRange = activeScaleValues.length > 0
+    ? Math.max(...activeScaleValues) - Math.min(...activeScaleValues)
+    : null;
+  const activeOpacityRange = activeOpacityValues.length > 0
+    ? Math.max(...activeOpacityValues) - Math.min(...activeOpacityValues)
+    : null;
 
   return {
     expectedTestId: testId,
     sampleCount: samples.length,
     visibleSampleCount: visibleSamples.length,
     activeSampleCount: activeSamples.length,
+    activeMotionDuration: activeMotionDuration == null ? null : Number(activeMotionDuration.toFixed(2)),
+    activeScaleRange: activeScaleRange == null ? null : Number(activeScaleRange.toFixed(5)),
+    activeOpacityRange: activeOpacityRange == null ? null : Number(activeOpacityRange.toFixed(3)),
     defaultZoomSampleCount: defaultZoomSamples.length,
     lateMotionSample,
     settledSample,
@@ -645,6 +673,71 @@ const summarizeMotionStability = (samples, testId) => {
     scaleXFinalDelta: finalSample ? Number(Math.abs(finalSample.scaleX - 1).toFixed(5)) : null,
     scaleYFinalDelta: finalSample ? Number(Math.abs(finalSample.scaleY - 1).toFixed(5)) : null,
   };
+};
+
+const summarizeCloseMotionStability = (samples, testId, triggered) => {
+  const visibleSamples = samples.filter((sample) =>
+    (!testId || sample.testId === testId)
+    && sample.rect.width >= 100
+    && sample.rect.height >= 100
+    && Number.isFinite(sample.center.x)
+    && Number.isFinite(sample.center.y),
+  );
+  const activeSamples = visibleSamples.filter((sample) => sample.hasActiveGreenhouseMotion);
+  const activeStart = activeSamples.at(0) ?? null;
+  const activeEnd = activeSamples.at(-1) ?? null;
+  const activeMotionDuration = activeStart && activeEnd
+    ? activeEnd.t - activeStart.t
+    : null;
+  const activeOpacityValues = activeSamples
+    .map((sample) => sample.opacity)
+    .filter((value) => Number.isFinite(value));
+  const activeOpacityRange = activeOpacityValues.length > 0
+    ? Math.max(...activeOpacityValues) - Math.min(...activeOpacityValues)
+    : null;
+  const defaultZoomSamples = visibleSamples.filter((sample) => sample.hasDefaultZoom);
+
+  return {
+    expectedTestId: testId,
+    triggered,
+    sampleCount: samples.length,
+    visibleSampleCount: visibleSamples.length,
+    activeSampleCount: activeSamples.length,
+    activeMotionDuration: activeMotionDuration == null ? null : Number(activeMotionDuration.toFixed(2)),
+    activeOpacityRange: activeOpacityRange == null ? null : Number(activeOpacityRange.toFixed(3)),
+    defaultZoomSampleCount: defaultZoomSamples.length,
+    firstActiveSample: activeStart,
+    lastActiveSample: activeEnd,
+  };
+};
+
+const collectCloseMotionStability = async (page, testId) => {
+  await waitForTopShell(page, testId);
+  await page.waitForTimeout(120);
+  await startMotionSampling(page, testId);
+  const triggered = await page.evaluate(({ expectedTestId }) => {
+    const shells = [...document.querySelectorAll('.greenhouse-modal__shell')];
+    const topShell = shells.at(-1);
+    const closeButton = topShell?.querySelector('.greenhouse-modal__header-action--close');
+    if (expectedTestId && topShell?.getAttribute('data-testid') !== expectedTestId) return false;
+    if (!(closeButton instanceof HTMLElement)) return false;
+    closeButton.click();
+    return true;
+  }, { expectedTestId: testId ?? null });
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 760) {
+    await page.waitForTimeout(40);
+    await page.evaluate(() => {
+      const sample = window.__greenhouseModalMotionReadSample?.();
+      if (sample) {
+        window.__greenhouseModalMotionSamples = window.__greenhouseModalMotionSamples ?? [];
+        window.__greenhouseModalMotionSamples.push({ ...sample, polledCloseFrame: true });
+      }
+    });
+  }
+  const samples = await collectMotionSamples(page);
+  return summarizeCloseMotionStability(samples, testId, triggered);
 };
 
 const collectFloatingPanelStability = async (page) => {
@@ -863,6 +956,27 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const rippleSurfaceChrome = readChrome(rippleSurface);
   const contentChrome = readChrome(modalContent);
   const bodyChrome = readChrome(modalBody);
+  const materialChromeEntries = [
+    shellChrome,
+    headerChrome,
+    bodySurfaceChrome,
+    footerChrome,
+    mistLayerChrome,
+    specularLayerChrome,
+    condensationLayerChrome,
+  ].filter(Boolean);
+  const joinedMaterialBackgrounds = materialChromeEntries
+    .map((chrome) => chrome.backgroundImage ?? '')
+    .join('\n');
+  const realisticCondensationMaterial = {
+    hasMistTexture: joinedMaterialBackgrounds.includes('condensation-mist'),
+    hasDropletTexture: joinedMaterialBackgrounds.includes('condensation-droplets'),
+    hasStreakTexture: joinedMaterialBackgrounds.includes('condensation-streaks'),
+    hasMechanicalDotPattern: /radial-gradient\(circle at [^)]*,\s*rgba\([^)]*\)\s*0px\s+0\.\d+px,\s*transparent\s+1\.\d+px\)/.test(joinedMaterialBackgrounds)
+      || /radial-gradient\(circle at [^)]*,\s*rgba\([^)]*\)\s*0\s+0\.\d+px,\s*transparent\s+1\.\d+px\)/.test(joinedMaterialBackgrounds),
+    textureLayerCount: ['condensation-mist', 'condensation-droplets', 'condensation-streaks']
+      .filter((name) => joinedMaterialBackgrounds.includes(name)).length,
+  };
   const reducedMotionProbe = topShell
     ? (() => {
       const probe = document.createElement('div');
@@ -1181,6 +1295,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     specularLayerChrome,
     condensationLayerChrome,
     rippleSurfaceChrome,
+    realisticCondensationMaterial,
     reducedMotionProbe,
     assetDecorCount: assetDecors.length,
     shellImageCount: shellImageDetails.length,
@@ -1242,6 +1357,21 @@ const assertChecks = (checks) => {
   if (!checks.hasSpecularLayer) failures.push(`${checks.state}: missing greenhouse glass highlight layer`);
   if (!checks.hasCondensationLayer) failures.push(`${checks.state}: missing greenhouse condensation material layer`);
   if (!checks.hasRippleSurface) failures.push(`${checks.state}: missing greenhouse ripple surface layer`);
+  if (!checks.realisticCondensationMaterial?.hasMistTexture) {
+    failures.push(`${checks.state}: missing irregular greenhouse mist texture asset`);
+  }
+  if (!checks.realisticCondensationMaterial?.hasDropletTexture) {
+    failures.push(`${checks.state}: missing irregular condensation droplet texture asset`);
+  }
+  if (!checks.realisticCondensationMaterial?.hasStreakTexture) {
+    failures.push(`${checks.state}: missing condensation streak texture asset`);
+  }
+  if (checks.realisticCondensationMaterial?.hasMechanicalDotPattern) {
+    failures.push(`${checks.state}: greenhouse condensation material still uses a regular dot-grid pattern`);
+  }
+  if ((checks.realisticCondensationMaterial?.textureLayerCount ?? 0) < 3) {
+    failures.push(`${checks.state}: greenhouse condensation material does not combine mist, droplets, and streaks`);
+  }
   const materialLayers = [
     ['mist', checks.mistLayerChrome],
     ['specular', checks.specularLayerChrome],
@@ -1535,6 +1665,15 @@ const assertChecks = (checks) => {
     if (checks.motionStability.activeSampleCount < 1) {
       failures.push(`${checks.state}: greenhouse modal custom motion was not observed during opening`);
     }
+    if (checks.motionStability.activeMotionDuration == null || checks.motionStability.activeMotionDuration < 210) {
+      failures.push(`${checks.state}: greenhouse modal opening motion is too fast to read: ${checks.motionStability.activeMotionDuration}`);
+    }
+    if (checks.motionStability.activeScaleRange == null || checks.motionStability.activeScaleRange < 0.006) {
+      failures.push(`${checks.state}: greenhouse modal opening scale change is not visibly sampled: ${checks.motionStability.activeScaleRange}`);
+    }
+    if (checks.motionStability.activeScaleRange != null && checks.motionStability.activeScaleRange > 0.04) {
+      failures.push(`${checks.state}: greenhouse modal opening scale change is too strong: ${checks.motionStability.activeScaleRange}`);
+    }
     if (checks.motionStability.defaultZoomSampleCount > 0) {
       failures.push(`${checks.state}: greenhouse modal fell back to default zoom motion`);
     }
@@ -1558,6 +1697,25 @@ const assertChecks = (checks) => {
     }
     if (!checks.motionStability.finalSample?.hasGreenhouseStableClass) {
       failures.push(`${checks.state}: greenhouse modal final frame is missing the stable motion class`);
+    }
+  }
+  if (!checks.closeMotionStability && expectsCloseMotionProbe(checks.state)) {
+    failures.push(`${checks.state}: missing greenhouse modal close motion samples`);
+  } else if (checks.closeMotionStability) {
+    if (!checks.closeMotionStability.triggered) {
+      failures.push(`${checks.state}: greenhouse modal close button could not be triggered for motion check`);
+    }
+    if (checks.closeMotionStability.activeSampleCount < 2) {
+      failures.push(`${checks.state}: greenhouse modal close motion was not visibly sampled`);
+    }
+    if (checks.closeMotionStability.activeMotionDuration == null || checks.closeMotionStability.activeMotionDuration < 150) {
+      failures.push(`${checks.state}: greenhouse modal close motion is too abrupt: ${checks.closeMotionStability.activeMotionDuration}`);
+    }
+    if (checks.closeMotionStability.activeOpacityRange == null || checks.closeMotionStability.activeOpacityRange < 0.08) {
+      failures.push(`${checks.state}: greenhouse modal close fade is not visibly sampled: ${checks.closeMotionStability.activeOpacityRange}`);
+    }
+    if (checks.closeMotionStability.defaultZoomSampleCount > 0) {
+      failures.push(`${checks.state}: greenhouse modal fell back to default zoom motion while closing`);
     }
   }
   if (failures.length > 0) {
@@ -1618,6 +1776,9 @@ const captureState = async (page, viewport, key, openState) => {
   checks.motionStability = summarizeMotionStability(motionSamples, expectedTopShellTestId);
   checks.floatingPanelStability = floatingPanelStability;
   checks.rippleDisposal = rippleDisposal;
+  checks.closeMotionStability = expectsCloseMotionProbe(key)
+    ? await collectCloseMotionStability(page, expectedTopShellTestId)
+    : null;
   assertChecks(checks);
 
   return {
