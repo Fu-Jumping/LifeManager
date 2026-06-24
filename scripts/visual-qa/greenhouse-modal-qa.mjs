@@ -787,6 +787,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const shellImages = topShell ? [...topShell.querySelectorAll('img')] : [];
   const mistLayer = topShell?.querySelector('.greenhouse-modal__mist-layer');
   const specularLayer = topShell?.querySelector('.greenhouse-modal__specular-layer');
+  const condensationLayer = topShell?.querySelector('.greenhouse-modal__condensation-layer');
   const rippleSurface = topShell?.querySelector('.greenhouse-modal__ripple-surface');
   const floatingPanels = [...document.querySelectorAll('.greenhouse-modal-floating-panel')];
   const parseAlpha = (colorValue) => {
@@ -858,6 +859,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const footerChrome = readChrome(footer);
   const mistLayerChrome = readChrome(mistLayer);
   const specularLayerChrome = readChrome(specularLayer);
+  const condensationLayerChrome = readChrome(condensationLayer);
   const rippleSurfaceChrome = readChrome(rippleSurface);
   const contentChrome = readChrome(modalContent);
   const bodyChrome = readChrome(modalBody);
@@ -1075,11 +1077,66 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     '.greenhouse-modal__shell .ant-input',
     '.greenhouse-modal__shell .ant-picker',
     '.greenhouse-modal__shell .ant-input-number',
+    '.greenhouse-modal__shell .ant-select',
+    '.greenhouse-modal__shell .ant-select-content',
+    '.greenhouse-modal__shell .ant-select-content-value',
     '.greenhouse-modal__shell .ant-select-selector',
     '.greenhouse-modal__shell .ant-radio-button-wrapper',
     '.greenhouse-modal__shell .markdown-editor-container',
     '.greenhouse-modal__shell .block-editor-container > div:first-child',
   ];
+  const taskFormSelectLabels = ['任务状态', '四象限', '场景', '颜色'];
+  const taskFormSelectDetails = topShell
+    ? taskFormSelectLabels.flatMap((label) => {
+      const labelNode = [...topShell.querySelectorAll('.ant-form-item-label label')]
+        .find((node) => node.textContent?.trim() === label);
+      const item = labelNode?.closest('.ant-form-item');
+      const select = item?.querySelector('.ant-select');
+      if (!item || !select) {
+        return [{
+          label,
+          missing: true,
+          selectChrome: null,
+          contentChrome: null,
+          valueChrome: null,
+          tagDetails: [],
+        }];
+      }
+
+      const tags = [...select.querySelectorAll('.ant-tag')];
+      const valueNode = select.querySelector('.ant-select-content-value');
+      const selectedItem = select.querySelector('.ant-select-selection-item');
+      const valueTextNode = selectedItem?.querySelector('span') ?? selectedItem;
+      const measureClipping = (node) => {
+        if (!node) return null;
+        const rect = node.getBoundingClientRect();
+        return {
+          text: node.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+          clientWidth: Math.round(node.clientWidth),
+          scrollWidth: Math.round(node.scrollWidth),
+          rectWidth: Math.round(rect.width),
+          clipped: node.scrollWidth > node.clientWidth + 1,
+        };
+      };
+
+      return [{
+        label,
+        missing: false,
+        selectChrome: readChrome(select),
+        contentChrome: readChrome(select.querySelector('.ant-select-content')),
+        valueChrome: readChrome(valueNode),
+        valueClipping: measureClipping(valueNode),
+        selectedItemClipping: measureClipping(selectedItem),
+        valueTextClipping: measureClipping(valueTextNode),
+        tagDetails: tags.map((tag) => ({
+          text: tag.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+          chrome: readChrome(tag),
+          clipping: measureClipping(tag),
+          textClipping: measureClipping(tag.querySelector('span') ?? tag),
+        })),
+      }];
+    })
+    : [];
   const internalSurfaceDetails = topShell
     ? internalSurfaceSelectors.flatMap((selector) =>
       [...topShell.querySelectorAll(selector)].map((element) => ({
@@ -1118,9 +1175,11 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     hasTextureLayer: Boolean(topShell?.querySelector('.greenhouse-modal__texture')),
     hasMistLayer: Boolean(mistLayer),
     hasSpecularLayer: Boolean(specularLayer),
+    hasCondensationLayer: Boolean(condensationLayer),
     hasRippleSurface: Boolean(rippleSurface),
     mistLayerChrome,
     specularLayerChrome,
+    condensationLayerChrome,
     rippleSurfaceChrome,
     reducedMotionProbe,
     assetDecorCount: assetDecors.length,
@@ -1131,6 +1190,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     opaqueInternalSurfaceDetails,
     fieldSurfaceDetails,
     opaqueFieldSurfaceDetails,
+    taskFormSelectDetails,
     containerChrome: readChrome(modalContainer),
     contentChrome,
     bodyChrome,
@@ -1180,10 +1240,12 @@ const assertChecks = (checks) => {
   if (!checks.hasTextureLayer) failures.push(`${checks.state}: missing greenhouse glass texture layer`);
   if (!checks.hasMistLayer) failures.push(`${checks.state}: missing quiet greenhouse mist layer`);
   if (!checks.hasSpecularLayer) failures.push(`${checks.state}: missing greenhouse glass highlight layer`);
+  if (!checks.hasCondensationLayer) failures.push(`${checks.state}: missing greenhouse condensation material layer`);
   if (!checks.hasRippleSurface) failures.push(`${checks.state}: missing greenhouse ripple surface layer`);
   const materialLayers = [
     ['mist', checks.mistLayerChrome],
     ['specular', checks.specularLayerChrome],
+    ['condensation', checks.condensationLayerChrome],
     ['ripple', checks.rippleSurfaceChrome],
   ];
   for (const [name, chrome] of materialLayers) {
@@ -1254,6 +1316,73 @@ const assertChecks = (checks) => {
       .map((detail) => `${detail.selector}:${detail.chrome?.backgroundColor}`)
       .join(', ');
     failures.push(`${checks.state}: modal form fields are too opaque in final settled state: ${offenders}`);
+  }
+  if (checks.state === 'task-form-create') {
+    const taskFormSelectDetails = checks.taskFormSelectDetails ?? [];
+    const missingSelects = taskFormSelectDetails.filter((detail) => detail.missing).map((detail) => detail.label);
+    if (missingSelects.length > 0) {
+      failures.push(`${checks.state}: missing greenhouse task form selects: ${missingSelects.join(', ')}`);
+    }
+
+    const whiteSelects = taskFormSelectDetails.filter((detail) =>
+      !detail.missing && (
+        detail.selectChrome?.solidWhiteRisk
+        || detail.contentChrome?.solidWhiteRisk
+        || detail.valueChrome?.solidWhiteRisk
+      ),
+    );
+    if (whiteSelects.length > 0) {
+      failures.push(
+        `${checks.state}: task attribute selects still expose solid white controls: ${whiteSelects.map((detail) => detail.label).join(', ')}`,
+      );
+    }
+
+    const opaqueSelects = taskFormSelectDetails.filter((detail) =>
+      !detail.missing && (
+        (detail.selectChrome?.backgroundAlpha != null && detail.selectChrome.backgroundAlpha > 0.62)
+        || (detail.contentChrome?.backgroundAlpha != null && detail.contentChrome.backgroundAlpha > 0.62)
+        || (detail.valueChrome?.backgroundAlpha != null && detail.valueChrome.backgroundAlpha > 0.62)
+      ),
+    );
+    if (opaqueSelects.length > 0) {
+      failures.push(
+        `${checks.state}: task attribute selects are too opaque for greenhouse glass: ${opaqueSelects.map((detail) => detail.label).join(', ')}`,
+      );
+    }
+
+    const whiteTags = taskFormSelectDetails.flatMap((detail) =>
+      (detail.tagDetails ?? [])
+        .filter((tag) => tag.chrome?.solidWhiteRisk || (tag.chrome?.backgroundAlpha != null && tag.chrome.backgroundAlpha > 0.72))
+        .map((tag) => `${detail.label}:${tag.text}:${tag.chrome?.backgroundColor}`),
+    );
+    if (whiteTags.length > 0) {
+      failures.push(`${checks.state}: task attribute select tags still look like opaque white pills: ${whiteTags.slice(0, 4).join(', ')}`);
+    }
+
+    const clippedSelects = taskFormSelectDetails.flatMap((detail) => {
+      if (detail.missing || !['四象限', '场景'].includes(detail.label)) return [];
+      const clippedParts = [
+        ['value', detail.valueClipping],
+        ['selected', detail.selectedItemClipping],
+        ['text', detail.valueTextClipping],
+        ...(detail.tagDetails ?? []).flatMap((tag) => [
+          [`tag:${tag.text}`, tag.clipping],
+          [`tagText:${tag.text}`, tag.textClipping],
+        ]),
+      ].filter(([, clipping]) => clipping?.clipped);
+
+      return clippedParts.map(([part, clipping]) => ({
+        label: detail.label,
+        part,
+        text: clipping.text,
+        clientWidth: clipping.clientWidth,
+        scrollWidth: clipping.scrollWidth,
+        rectWidth: clipping.rectWidth,
+      }));
+    });
+    if (clippedSelects.length > 0) {
+      failures.push(`${checks.state}: task attribute select text is clipped: ${JSON.stringify(clippedSelects.slice(0, 6))}`);
+    }
   }
   if (checks.containerChrome) {
     const containerPadding = [

@@ -259,6 +259,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
         <div className="greenhouse-modal__texture" aria-hidden="true" />
         <div className="greenhouse-modal__mist-layer" aria-hidden="true" />
         <div className="greenhouse-modal__specular-layer" aria-hidden="true" />
+        <div className="greenhouse-modal__condensation-layer" aria-hidden="true" />
         <div className="greenhouse-modal__ripple-surface" aria-hidden="true">
           {ripples.map((ripple) => (
             <span
