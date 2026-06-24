@@ -118,7 +118,7 @@ node scripts/visual-qa/greenhouse-modal-qa.mjs --base-url http://127.0.0.1:5180
 - `artifacts/visual-qa/greenhouse-modal/metadata.json`
 
 metadata 需要记录任务管理场景根、背景资产、主工作区 top / bottom / height、工具栏是否超宽、业务滚动白名单、异常外层滚动、列表固定表头与列宽对齐、甘特左列和时间轴表头材质。只做任务管理 Figma UI 时，不新增数据统计页验证。
-任务大弹窗 metadata 需要记录温室弹窗根、标题栏、固定底部操作区、覆盖式细滑块、小面板展开态、日期配置状态、进度卡片补录小面板、进度详情补录上层弹窗、只读详情是否隐藏编辑 / 删除 / 恢复入口。
+任务大弹窗 metadata 需要记录温室弹窗根、标题栏、固定底部操作区、覆盖式细滑块、小面板展开态、日期配置状态、日期配置模式切换时的高度变化采样、进度卡片补录小面板、进度详情补录上层弹窗、只读详情是否隐藏编辑 / 删除 / 恢复入口。
 
 ### 3.4 Statistics / 数据统计
 

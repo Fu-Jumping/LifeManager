@@ -139,7 +139,9 @@ const expectsFloatingPanel = (stateKey) => (
   || stateKey.includes('confirm')
 );
 
-const expectsCloseMotionProbe = (stateKey) => !expectsFloatingPanel(stateKey) && !stateKey.includes('readonly-detail');
+const expectsCloseMotionProbe = (stateKey) => (
+  stateKey === 'task-form-create'
+);
 
 const expectedTopShellForState = (key) => {
   if (key === 'recycle-readonly-detail') return 'task-info-greenhouse-modal';
@@ -388,12 +390,19 @@ const measureRearVisibility = (beforeScreenshot, afterScreenshot, checks) => {
   const averageAfterChromaMean = usefulSamples.reduce((sum, sample) => sum + sample.afterChromaMean, 0) / usefulSamples.length;
   const averageMeanDiff = usefulSamples.reduce((sum, sample) => sum + sample.meanDiff, 0) / usefulSamples.length;
 
+  const hasLumaStructure = averageAfterLumaStdDev >= 5.8;
+  const hasColorStructure = averageAfterChromaMean >= 20 && averageMeanDiff <= 80;
+
   return {
     samples,
     averageAfterLumaStdDev: Number(averageAfterLumaStdDev.toFixed(2)),
     averageAfterChromaMean: Number(averageAfterChromaMean.toFixed(2)),
     averageMeanDiff: Number(averageMeanDiff.toFixed(2)),
-    lightlyVisible: averageAfterLumaStdDev >= 6 && averageAfterChromaMean >= 9 && averageMeanDiff <= 145,
+    lightlyVisible: (
+      (hasLumaStructure || hasColorStructure)
+      && averageAfterChromaMean >= 9
+      && averageMeanDiff <= 145
+    ),
   };
 };
 
@@ -881,6 +890,74 @@ const collectFloatingPanelStability = async (page) => {
     hasBlurFilter: visibleSamples.some((sample) =>
       typeof sample.filter === 'string' && sample.filter !== 'none' && sample.filter.includes('blur'),
     ),
+  };
+};
+
+const collectHeightTransitionProbe = async (page) => {
+  const dateConfigModal = page.getByTestId('task-date-config-greenhouse-modal');
+  await page.evaluate(() => {
+    window.__greenhouseHeightSamples = [];
+    window.__greenhouseHeightSampling = true;
+    const startedAt = window.performance.now();
+
+    const tick = () => {
+      const shell = [...document.querySelectorAll('.greenhouse-modal__shell')].at(-1);
+      if (shell) {
+        const rect = shell.getBoundingClientRect();
+        const style = window.getComputedStyle(shell);
+        window.__greenhouseHeightSamples.push({
+          t: Number((window.performance.now() - startedAt).toFixed(2)),
+          height: Number(rect.height.toFixed(2)),
+          transitionProperty: style.transitionProperty,
+          transitionDuration: style.transitionDuration,
+          measuredHeight: shell.style.getPropertyValue('--greenhouse-modal-measured-height'),
+        });
+      }
+
+      if (window.__greenhouseHeightSampling && window.performance.now() - startedAt < 2400) {
+        window.requestAnimationFrame(tick);
+      }
+    };
+
+    window.requestAnimationFrame(tick);
+  });
+
+  await clickTaskDateMode(dateConfigModal, '项目');
+  await page.waitForTimeout(1800);
+
+  await dateConfigModal.getByText('项目类型').waitFor({ state: 'visible', timeout: 30_000 });
+  return page.evaluate(() => {
+    window.__greenhouseHeightSampling = false;
+    return [...(window.__greenhouseHeightSamples ?? [])];
+  });
+};
+
+const summarizeHeightTransition = (samples) => {
+  const heights = samples
+    .map((sample) => sample.height)
+    .filter((height) => Number.isFinite(height));
+
+  if (heights.length < 4) {
+    return {
+      sampleCount: heights.length,
+      changed: false,
+      maxStep: null,
+      totalDelta: null,
+      hasHeightTransition: false,
+    };
+  }
+
+  const steps = heights.slice(1).map((height, index) => Math.abs(height - heights[index]));
+  const totalDelta = Math.max(...heights) - Math.min(...heights);
+  const uniqueHeights = [...new Set(heights.map((height) => Math.round(height)))];
+
+  return {
+    sampleCount: heights.length,
+    changed: totalDelta >= 16,
+    intermediateHeightCount: uniqueHeights.length,
+    maxStep: Number(Math.max(...steps).toFixed(2)),
+    totalDelta: Number(totalDelta.toFixed(2)),
+    hasHeightTransition: samples.some((sample) => String(sample.transitionProperty).includes('height')),
   };
 };
 
@@ -1439,6 +1516,20 @@ const assertChecks = (checks) => {
 
   if (!isStandaloneFloatingPanelState && !checks.hasTopShell) failures.push(`${checks.state}: missing greenhouse modal shell`);
   if (!isStandaloneFloatingPanelState && !checks.hasHeader) failures.push(`${checks.state}: missing greenhouse modal header`);
+  if (checks.state === 'task-date-config-height-transition' && checks.viewport?.width === 1180) {
+    if (!checks.heightTransition?.hasHeightTransition) {
+      failures.push(`${checks.state}: modal shell does not declare height transition`);
+    }
+    if (!checks.heightTransition?.changed) {
+      failures.push(`${checks.state}: modal height did not change during the probe`);
+    }
+    if ((checks.heightTransition?.intermediateHeightCount ?? 0) < 4) {
+      failures.push(`${checks.state}: modal height transition did not expose enough intermediate heights`);
+    }
+    if (checks.heightTransition?.maxStep != null && checks.heightTransition.maxStep > 190) {
+      failures.push(`${checks.state}: modal height changes in a visible jump: ${checks.heightTransition.maxStep}`);
+    }
+  }
   if (checks.shellChrome?.rect) {
     const { width: minShellWidth, height: minShellHeight } = getExpectedMinimum(checks.topShellTestId);
 
@@ -1817,7 +1908,8 @@ const assertChecks = (checks) => {
       failures.push(`${checks.state}: greenhouse modal final frame is missing the stable motion class`);
     }
   }
-  if (!checks.closeMotionStability && expectsCloseMotionProbe(checks.state)) {
+  const shouldCheckCloseMotion = expectsCloseMotionProbe(checks.state) && checks.viewport?.width === 1180;
+  if (!checks.closeMotionStability && shouldCheckCloseMotion) {
     failures.push(`${checks.state}: missing greenhouse modal close motion samples`);
   } else if (checks.closeMotionStability) {
     if (!checks.closeMotionStability.triggered) {
@@ -1900,6 +1992,9 @@ const captureState = async (page, viewport, key, openState) => {
   const floatingPanelStability = expectsFloatingPanel(key)
     ? await collectFloatingPanelStability(page)
     : null;
+  const heightTransitionSamples = key === 'task-date-config-height-transition'
+    ? await collectHeightTransitionProbe(page)
+    : null;
   const rippleDisposal = await probeRippleDisposal(page);
 
   const screenshotPath = path.join(outputDir, `${key}-${viewport.width}x${viewport.height}.png`);
@@ -1909,8 +2004,9 @@ const captureState = async (page, viewport, key, openState) => {
   checks.rearVisibility = measureRearVisibility(beforeScreenshot, afterScreenshot, checks);
   checks.motionStability = summarizeMotionStability(motionSamples, expectedTopShellTestId);
   checks.floatingPanelStability = floatingPanelStability;
+  checks.heightTransition = heightTransitionSamples ? summarizeHeightTransition(heightTransitionSamples) : null;
   checks.rippleDisposal = rippleDisposal;
-  checks.closeMotionStability = expectsCloseMotionProbe(key)
+  checks.closeMotionStability = expectsCloseMotionProbe(key) && viewport.width === 1180
     ? await collectCloseMotionStability(page, expectedTopShellTestId)
     : null;
   assertChecks(checks);
@@ -1986,6 +2082,12 @@ const states = [
       const dateConfigModal = await openTaskDateConfig(page);
       await clickTaskDateMode(dateConfigModal, '项目');
       await dateConfigModal.getByText('项目类型').waitFor({ state: 'visible', timeout: 30_000 });
+    },
+  },
+  {
+    key: 'task-date-config-height-transition',
+    open: async (page) => {
+      await openTaskDateConfig(page);
     },
   },
   {

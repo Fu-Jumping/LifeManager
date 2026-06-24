@@ -66,6 +66,10 @@ interface GreenhouseModalRipple {
   danger: boolean;
 }
 
+type GreenhouseModalShellStyle = React.CSSProperties & {
+  '--greenhouse-modal-measured-height'?: string;
+};
+
 const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
   values.filter(Boolean).join(' ');
 
@@ -132,15 +136,20 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   const dangerActions = useMemo(() => headerActions.filter((action) => action.danger), [headerActions]);
   const titleId = useId();
   const shellRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
   const rippleIdRef = useRef(0);
   const rippleTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeActivateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeMotionFrameRef = useRef<number | null>(null);
+  const measureFrameRef = useRef<number | null>(null);
   const [ripples, setRipples] = useState<GreenhouseModalRipple[]>([]);
   const [isPresented, setIsPresented] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
   const [isCloseActive, setIsCloseActive] = useState(false);
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
   const stackClass = stackLevel === 2 ? 'greenhouse-modal--stack-top' : 'greenhouse-modal--stack-base';
@@ -154,6 +163,13 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
       window.cancelAnimationFrame(closeMotionFrameRef.current);
       closeMotionFrameRef.current = null;
+    }
+  }, []);
+
+  const clearMeasureFrame = useCallback(() => {
+    if (measureFrameRef.current != null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(measureFrameRef.current);
+      measureFrameRef.current = null;
     }
   }, []);
 
@@ -180,6 +196,24 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   const prefersReducedMotion = useCallback(() => (
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   ), []);
+
+  const measureShellHeight = useCallback(() => {
+    if (typeof window === 'undefined') return;
+
+    const shell = shellRef.current;
+    const header = headerRef.current;
+    const body = bodyRef.current;
+    if (!shell || !header || !body) return;
+
+    const footerElement = footerRef.current;
+    const viewportLimit = Math.min(window.innerHeight * 0.86, 820);
+    const headerHeight = header.getBoundingClientRect().height;
+    const footerHeight = footerElement ? footerElement.getBoundingClientRect().height : 0;
+    const bodyScrollHeight = body.scrollHeight;
+    const nextHeight = Math.ceil(Math.min(viewportLimit, headerHeight + bodyScrollHeight + footerHeight));
+
+    setMeasuredHeight((current) => (current === nextHeight ? current : nextHeight));
+  }, []);
 
   const requestClose = useCallback(() => {
     if (isClosing) return;
@@ -346,6 +380,63 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   }, [open, titleId]);
 
   useEffect(() => {
+    if (!isPresented || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
+      clearMeasureFrame();
+      if (!isPresented || typeof ResizeObserver === 'undefined') {
+        setMeasuredHeight(null);
+      }
+      return undefined;
+    }
+
+    if (isClosing) {
+      clearMeasureFrame();
+      return undefined;
+    }
+
+    const scheduleMeasure = () => {
+      clearMeasureFrame();
+      measureFrameRef.current = window.requestAnimationFrame(() => {
+        measureFrameRef.current = null;
+        measureShellHeight();
+      });
+    };
+
+    const observer = new ResizeObserver(scheduleMeasure);
+    const observedElements = new WeakSet<Element>();
+    const observeElement = (element: Element | null | undefined) => {
+      if (!element || observedElements.has(element)) return;
+      observedElements.add(element);
+      observer.observe(element);
+    };
+    const observeBodyContents = () => {
+      observeElement(headerRef.current);
+      observeElement(bodyRef.current);
+      observeElement(footerRef.current);
+      bodyRef.current?.childNodes.forEach((node) => {
+        if (node instanceof Element) {
+          observeElement(node);
+        }
+      });
+    };
+    const mutationObserver = new MutationObserver(() => {
+      observeBodyContents();
+      scheduleMeasure();
+    });
+
+    observeBodyContents();
+    if (bodyRef.current) {
+      mutationObserver.observe(bodyRef.current, { childList: true, subtree: false });
+    }
+    scheduleMeasure();
+
+    return () => {
+      mutationObserver.disconnect();
+      observer.disconnect();
+      clearMeasureFrame();
+    };
+  }, [children, clearMeasureFrame, fixedFooter, footer, isClosing, isPresented, measureShellHeight]);
+
+  useEffect(() => {
     if (open) return undefined;
 
     clearRippleTimers();
@@ -358,7 +449,12 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     clearRippleTimers();
     clearCloseTimer();
     clearCloseMotionStyle();
-  }, [clearCloseMotionStyle, clearCloseTimer, clearRippleTimers]);
+    clearMeasureFrame();
+  }, [clearCloseMotionStyle, clearCloseTimer, clearMeasureFrame, clearRippleTimers]);
+
+  const shellStyle: GreenhouseModalShellStyle | undefined = measuredHeight
+    ? { '--greenhouse-modal-measured-height': `${measuredHeight}px`, height: `${measuredHeight}px` }
+    : undefined;
 
   return (
     <Modal
@@ -399,6 +495,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
         )}
         data-testid={dataTestId || 'greenhouse-modal-shell'}
         onPointerDownCapture={handleRipplePointerDown}
+        style={shellStyle}
       >
         <div className="greenhouse-modal__texture" aria-hidden="true" />
         <div className="greenhouse-modal__mist-layer" aria-hidden="true" />
@@ -419,7 +516,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
         <div className="greenhouse-modal__vine greenhouse-modal__vine--top-left" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--bottom-right" aria-hidden="true" />
 
-        <header className="greenhouse-modal__header">
+        <header ref={headerRef} className="greenhouse-modal__header">
           <div className="greenhouse-modal__title-group">
             <div id={titleId} className="greenhouse-modal__title">{title}</div>
             {subtitle ? <div className="greenhouse-modal__subtitle">{subtitle}</div> : null}
@@ -446,11 +543,11 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
           </div>
         </header>
 
-        <div className={mergeClassNames('greenhouse-modal__body transient-scrollbars', bodyClassName)}>
+        <div ref={bodyRef} className={mergeClassNames('greenhouse-modal__body transient-scrollbars', bodyClassName)}>
           {children}
         </div>
 
-        {fixedFooter && footer ? <footer className="greenhouse-modal__footer">{footer}</footer> : null}
+        {fixedFooter && footer ? <footer ref={footerRef} className="greenhouse-modal__footer">{footer}</footer> : null}
       </section>
     </Modal>
   );

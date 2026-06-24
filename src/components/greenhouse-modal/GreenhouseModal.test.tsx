@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GREENHOUSE_MODAL_FLOATING_PANEL_CLASS,
   GreenhouseModal,
@@ -9,13 +9,36 @@ import {
   greenhouseModalFloatingPanelClassNames,
 } from './index';
 
-if (!(globalThis as any).ResizeObserver) {
-  (globalThis as any).ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
+type TestResizeObserverInstance = {
+  callback: ResizeObserverCallback;
+  observe: ReturnType<typeof vi.fn>;
+  unobserve: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+};
+
+const resizeObserverInstances: TestResizeObserverInstance[] = [];
+
+class TestResizeObserver {
+  callback: ResizeObserverCallback;
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    resizeObserverInstances.push(this);
+  }
 }
+
+Object.defineProperty(globalThis, 'ResizeObserver', {
+  configurable: true,
+  writable: true,
+  value: TestResizeObserver,
+});
+
+beforeEach(() => {
+  resizeObserverInstances.length = 0;
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -103,6 +126,53 @@ describe('GreenhouseModal', () => {
     expect(document.querySelector('.greenhouse-modal--fixed-footer')).toBeInTheDocument();
     expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(screen.getByText('保存任务'));
     expect(document.querySelector('.greenhouse-modal__body')).toContainElement(screen.getByText('表单内容'));
+  });
+
+  it('内容高度变化时将测量高度写入外壳变量', async () => {
+    const { rerender } = render(
+      <GreenhouseModal
+        open
+        title="日期与项目设置"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存</button>}
+      >
+        <div style={{ height: 120 }}>单日</div>
+      </GreenhouseModal>,
+    );
+
+    const shell = screen.getByTestId('greenhouse-modal-shell') as HTMLElement;
+    const header = document.querySelector('.greenhouse-modal__header') as HTMLElement;
+    const body = document.querySelector('.greenhouse-modal__body') as HTMLElement;
+    const footer = document.querySelector('.greenhouse-modal__footer') as HTMLElement;
+    Object.defineProperty(header, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: 68, width: 680, top: 0, left: 0, right: 680, bottom: 68 }),
+    });
+    Object.defineProperty(footer, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: 64, width: 680, top: 0, left: 0, right: 680, bottom: 64 }),
+    });
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 120 });
+    resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('252px'));
+
+    rerender(
+      <GreenhouseModal
+        open
+        title="日期与项目设置"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存</button>}
+      >
+        <div style={{ height: 320 }}>项目</div>
+      </GreenhouseModal>,
+    );
+    Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 320 });
+    resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('452px'));
   });
 
   it('提供浮在弹窗上方的小面板统一样式类名和装饰等级', () => {
@@ -205,6 +275,9 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-tag[\s\S]*background:[\s\S]*rgba/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select-selector[\s\S]*background:\s*transparent/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-radio-button-wrapper[\s\S]*linear-gradient/);
+    expect(css).toMatch(/\.greenhouse-modal__shell[\s\S]*height:\s*var\(--greenhouse-modal-measured-height/);
+    expect(css).toMatch(/\.greenhouse-modal__shell[\s\S]*transition:[\s\S]*height\s+1100ms/);
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.greenhouse-modal__shell[\s\S]*transition-duration:\s*0\.01ms/);
     expect(css).not.toMatch(/\.greenhouse-modal__shell\s+\.ant-select-allow-clear\s+\.ant-select-content[\s\S]*padding-inline-end:\s*58px/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select-allow-clear\s+\.ant-select-content[\s\S]*padding-inline-end:\s*34px/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-select-content-value[\s\S]*width:\s*100%/);

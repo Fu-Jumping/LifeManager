@@ -325,6 +325,7 @@
   position: relative;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
+  height: var(--greenhouse-modal-measured-height, auto);
   max-height: min(86vh, 820px);
   overflow: hidden;
   color: var(--greenhouse-modal-text);
@@ -346,6 +347,9 @@
   backdrop-filter: blur(8px) saturate(150%) contrast(104%);
   -webkit-backdrop-filter: blur(8px) saturate(150%) contrast(104%);
   isolation: isolate;
+  transition:
+    height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1),
+    max-height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1);
 }
 
 .greenhouse-modal__shell::before {
@@ -386,6 +390,7 @@
 .greenhouse-modal__shell.greenhouse-modal__shell--closing {
   transform: translateZ(0) scale(1);
   transition:
+    height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1),
     transform 420ms cubic-bezier(0.34, 0, 0.62, 0.2),
     opacity 420ms ease-in;
 }
@@ -1268,6 +1273,7 @@
 .greenhouse-modal__shell .ant-radio-button-wrapper {
   color: #285334;
   border-color: rgba(91, 139, 83, 0.32);
+  background-color: rgba(246, 255, 232, 0.22) !important;
   background:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 245, 0.3), transparent 54%),
     linear-gradient(145deg, rgba(255, 255, 246, 0.34), rgba(236, 255, 220, 0.18));
@@ -1281,6 +1287,7 @@
 .greenhouse-modal__shell .ant-radio-button-wrapper:hover {
   color: #1f6b37;
   border-color: rgba(80, 149, 79, 0.52);
+  background-color: rgba(237, 255, 218, 0.32) !important;
   background:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 245, 0.42), transparent 54%),
     linear-gradient(145deg, rgba(251, 255, 227, 0.58), rgba(226, 255, 204, 0.34));
@@ -1289,6 +1296,7 @@
 .greenhouse-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
   color: #1f6b37;
   border-color: rgba(80, 149, 79, 0.68);
+  background-color: rgba(215, 247, 188, 0.38) !important;
   background:
     radial-gradient(ellipse at 50% 0%, rgba(255, 255, 245, 0.5), transparent 56%),
     linear-gradient(145deg, rgba(230, 255, 206, 0.62), rgba(187, 226, 150, 0.4));
