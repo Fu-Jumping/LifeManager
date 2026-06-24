@@ -11,6 +11,7 @@ import {
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 const { Text } = Typography;
 const TEXT = {
@@ -139,15 +140,23 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
               {TEXT.start}
             </Button>
             <Popover
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
               content={
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 220 }}>
-                  <Radio.Group value={editMode} onChange={(event) => setEditMode(event.target.value)}>
+                <div className="progress-task-inline-editor-greenhouse progress-task-inline-editor-greenhouse--time">
+                  <Radio.Group
+                    className="progress-task-inline-editor-greenhouse__modes"
+                    value={editMode}
+                    onChange={(event) => setEditMode(event.target.value)}
+                  >
                     <Radio value="absolute">{TEXT.editAbsolute}</Radio>
                     <Radio value="delta">{TEXT.editDelta}</Radio>
                   </Radio.Group>
-                  <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
+                  <div className="progress-task-inline-editor-greenhouse__row">
+                    <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
+                  </div>
                   <Button
                     type="primary"
+                    className="progress-task-inline-editor-greenhouse__actions"
                     onClick={() => {
                       void handleUpdateProgress({ mode: editMode, value: editValue });
                       setIsEditOpen(false);
@@ -174,11 +183,14 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
           <Space.Compact size="small">
             <Button icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
             <Popover
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
               content={
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="progress-task-inline-editor-greenhouse progress-task-inline-editor-greenhouse--count">
+                  <div className="progress-task-inline-editor-greenhouse__row">
                   <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} />
                   <Button
                     type="primary"
+                    className="progress-task-inline-editor-greenhouse__actions"
                     onClick={() => {
                       void handleUpdateProgress({ mode: editMode, value: editValue });
                       setIsEditOpen(false);
@@ -186,6 +198,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
                   >
                     {TEXT.confirm}
                   </Button>
+                  </div>
                 </div>
               }
               title={TEXT.editProgress}

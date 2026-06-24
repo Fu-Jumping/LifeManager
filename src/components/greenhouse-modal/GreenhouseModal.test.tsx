@@ -210,6 +210,12 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-select-content-value[\s\S]*width:\s*100%/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-tag\s+span[\s\S]*overflow:\s*visible/);
     expect(css).toMatch(/\.task-edit-greenhouse-form__side\s+\.ant-select[\s\S]*min-width:\s*0/);
+    expect(css).toContain('.task-date-config-greenhouse');
+    expect(css).toMatch(/\.task-date-config-greenhouse__section\s*\{[\s\S]*var\(--greenhouse-modal-panel\)/);
+    expect(css).toMatch(/\.task-date-config-greenhouse__grid[\s\S]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(css).toMatch(/\.task-date-config-greenhouse__field-row[\s\S]*grid-template-columns/);
+    expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-picker,[\s\S]*\.greenhouse-modal__shell\s+\.ant-input-number,[\s\S]*\.greenhouse-modal__shell\s+\.ant-select:not\(\.ant-select-customize-input\)/);
+    expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-radio-button-wrapper[\s\S]*linear-gradient/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option[\s\S]*background:[\s\S]*rgba/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option-selected[\s\S]*linear-gradient/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-picker-header[\s\S]*background:\s*transparent/);

@@ -98,6 +98,25 @@ describe('TaskDatePicker project input', () => {
     expect(totalInputAfter.value).toContain('12');
   });
 
+  it('日期配置弹窗使用温室外壳并保留四种配置入口', async () => {
+    (window as any).electronAPI = {
+      dbRead: async () => dbStub,
+      dbUpdate: async () => ({}),
+    };
+
+    render(<TaskDatePicker onChange={() => undefined} />);
+
+    const dialog = await openConfigDialog();
+
+    expect(screen.getByTestId('task-date-config-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--form')).toBeInTheDocument();
+    expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '重复' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '项目' })).toBeInTheDocument();
+  });
+
   it('切换为时长型时，保存结果应强制回落到预设单位', async () => {
     (window as any).electronAPI = {
       dbRead: async () => dbStub,
@@ -190,7 +209,7 @@ describe('TaskDatePicker project input', () => {
       projectMeta: { kind: 'continuous' },
     });
   });
-  it('supports weekly recurring byDay multi-select and until date', async () => {
+  it('支持每周重复星期和截止日期', async () => {
     (window as any).electronAPI = {
       dbRead: async () => dbStub,
       dbUpdate: async () => ({}),
@@ -215,6 +234,10 @@ describe('TaskDatePicker project input', () => {
 
     const dialog = await openConfigDialog();
     expect(within(dialog).getByDisplayValue('2')).toBeInTheDocument();
+    expect(within(dialog).getByText('重复星期')).toBeInTheDocument();
+    expect(within(dialog).getByText('截止日期')).toBeInTheDocument();
+    expect(within(dialog).getByText('周一')).toBeInTheDocument();
+    expect(within(dialog).getByText('周三')).toBeInTheDocument();
 
     const comboBoxes = within(dialog).getAllByRole('combobox');
     fireEvent.mouseDown(comboBoxes[1]);
@@ -222,7 +245,7 @@ describe('TaskDatePicker project input', () => {
       expect(document.querySelector('.ant-select-dropdown')).not.toBeNull();
     });
     const visibleFriOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
-      (node) => node.textContent?.includes('Fri'),
+      (node) => node.textContent?.includes('周五'),
     ) as HTMLElement | undefined;
     if (visibleFriOption) {
       fireEvent.click(visibleFriOption);

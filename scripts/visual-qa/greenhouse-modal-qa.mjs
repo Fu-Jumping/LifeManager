@@ -64,6 +64,32 @@ const projectTask = {
   color: '#7aa95a',
 };
 
+const timeProjectTask = {
+  id: 'tm-project-2',
+  title: '长期阅读计划',
+  description: '用于连续型项目和进度补录视觉夹具。',
+  status: 'todo',
+  scene: 'study',
+  quadrant: 'q2',
+  dateMode: 'progress',
+  planDate: '2026-06-05',
+  startDate: '2026-06-05',
+  projectMeta: {
+    kind: 'continuous',
+    status: 'in_progress',
+  },
+  progressConfig: {
+    type: 'time',
+    total: 30,
+    currentCount: 8,
+    unit: '小时',
+  },
+  timeSpent: 480,
+  createdAt: '2026-06-05T08:00:00.000Z',
+  updatedAt: '2026-06-20T08:00:00.000Z',
+  color: '#5e9fb4',
+};
+
 const gotoTaskManagerPreview = async (page) => {
   await page.goto(`${baseUrl}/?lmVisualPage=task-manager`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('task-manager-figma-scene').waitFor({ state: 'visible', timeout: 30_000 });
@@ -75,15 +101,55 @@ const openTaskDetail = async (page, task) => {
   }, task);
 };
 
+const openTaskForm = async (page) => {
+  await page.getByRole('button', { name: /新建任务/ }).click();
+  const editModal = page.getByTestId('task-edit-greenhouse-modal');
+  await editModal.waitFor({ state: 'visible', timeout: 30_000 });
+  await waitForTopShell(page, 'task-edit-greenhouse-modal');
+  return editModal;
+};
+
+const openTaskDateConfig = async (page) => {
+  const editModal = await openTaskForm(page);
+  await editModal.getByRole('button', { name: /无日期|今天|明天|项目|循环|\d{1,2}\/\d{1,2}/ }).click();
+  await page.getByTestId('task-date-config-greenhouse-modal').waitFor({ state: 'visible', timeout: 30_000 });
+  await waitForTopShell(page, 'task-date-config-greenhouse-modal');
+  return page.getByTestId('task-date-config-greenhouse-modal');
+};
+
+const clickTaskDateMode = async (dateConfigModal, label) => {
+  await dateConfigModal
+    .locator('.task-date-config-greenhouse__mode .ant-radio-button-wrapper')
+    .filter({ hasText: label })
+    .click();
+};
+
+const openProgressView = async (page) => {
+  await page.getByTestId('task-manager-view-progress').click();
+  await page.getByTestId('task-manager-progress-scroll').waitFor({ state: 'visible', timeout: 30_000 });
+};
+
 const expectsFloatingPanel = (stateKey) => (
   stateKey.includes('select-menu')
   || stateKey.includes('time-picker')
+  || stateKey.includes('date-panel')
+  || stateKey.includes('supplement-panel')
   || stateKey.includes('tooltip')
   || stateKey.includes('project-detail-menu')
   || stateKey.includes('confirm')
 );
 
 const expectsCloseMotionProbe = (stateKey) => !expectsFloatingPanel(stateKey) && !stateKey.includes('readonly-detail');
+
+const expectedTopShellForState = (key) => {
+  if (key === 'recycle-readonly-detail') return 'task-info-greenhouse-modal';
+  if (key === 'project-detail-menu' || key === 'progress-card-supplement-panel') return 'progress-task-greenhouse-modal';
+  if (key === 'project-detail-supplement-modal') return 'progress-task-supplement-greenhouse-modal';
+  if (key.startsWith('task-date-config')) return 'task-date-config-greenhouse-modal';
+  if (key.startsWith('task-detail')) return 'task-info-greenhouse-modal';
+  if (key.startsWith('recycle')) return 'recycle-bin-greenhouse-modal';
+  return 'task-edit-greenhouse-modal';
+};
 
 const waitForVisibleFloatingPanel = async (page, text) => {
   await page.waitForFunction((expectedText) => {
@@ -331,9 +397,12 @@ const measureRearVisibility = (beforeScreenshot, afterScreenshot, checks) => {
   };
 };
 
-const getExpectedMinimum = (testId) => (testId === 'recycle-bin-greenhouse-modal'
-  ? { width: 620, height: 340 }
-  : { width: 620, height: 420 });
+const getExpectedMinimum = (testId) => {
+  if (testId === 'recycle-bin-greenhouse-modal') return { width: 620, height: 340 };
+  if (testId === 'task-date-config-greenhouse-modal') return { width: 560, height: 300 };
+  if (testId === 'progress-task-supplement-greenhouse-modal') return { width: 420, height: 260 };
+  return { width: 620, height: 420 };
+};
 
 const waitForTopShell = async (page, testId) => {
   const expectedMinimum = getExpectedMinimum(testId);
@@ -1175,6 +1244,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     : [];
   const internalSurfaceSelectors = [
     '.task-edit-greenhouse-form__section',
+    '.task-date-config-greenhouse__section',
     '.task-info-greenhouse',
     '.task-info-greenhouse__summary',
     '.task-info-greenhouse__progress',
@@ -1183,6 +1253,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     '.progress-task-greenhouse__summary',
     '.progress-task-greenhouse__progress',
     '.progress-task-greenhouse__description',
+    '.progress-task-supplement-greenhouse',
     '.recycle-bin-greenhouse__summary',
     '.recycle-bin-greenhouse__card',
     '.recycle-bin-greenhouse__empty',
@@ -1267,6 +1338,27 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       })),
     )
     : [];
+  const inlineEditorDetails = [...document.querySelectorAll('.progress-task-inline-editor-greenhouse')]
+    .map((element) => ({
+      className: element.className,
+      chrome: readChrome(element),
+      fieldDetails: [...element.querySelectorAll('.ant-input-number, .ant-input-number-input, .ant-radio-wrapper')]
+        .map((field) => ({
+          selector: field.className,
+          chrome: readChrome(field),
+        })),
+    }));
+  const opaqueInlineEditorDetails = inlineEditorDetails.flatMap((editor) => {
+    const editorOffenders = editor.chrome?.solidWhiteRisk
+      || (editor.chrome?.backgroundAlpha != null && editor.chrome.backgroundAlpha > 0.62)
+      ? [{ selector: editor.className, chrome: editor.chrome }]
+      : [];
+    const fieldOffenders = editor.fieldDetails.filter((detail) =>
+      detail.chrome?.solidWhiteRisk || (detail.chrome?.backgroundAlpha != null && detail.chrome.backgroundAlpha > 0.72),
+    );
+
+    return [...editorOffenders, ...fieldOffenders];
+  });
   const opaqueInternalSurfaceDetails = internalSurfaceDetails.filter(
     (detail) => detail.chrome?.backgroundAlpha != null && detail.chrome.backgroundAlpha > 0.42,
   );
@@ -1305,6 +1397,8 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     opaqueInternalSurfaceDetails,
     fieldSurfaceDetails,
     opaqueFieldSurfaceDetails,
+    inlineEditorDetails,
+    opaqueInlineEditorDetails,
     taskFormSelectDetails,
     containerChrome: readChrome(modalContainer),
     contentChrome,
@@ -1330,9 +1424,12 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
 
 const assertChecks = (checks) => {
   const failures = [];
+  const isStandaloneFloatingPanelState = checks.state === 'progress-card-supplement-panel';
   const expectedFloatingKinds = [];
   if (checks.state.includes('select-menu')) expectedFloatingKinds.push('select');
   if (checks.state.includes('time-picker')) expectedFloatingKinds.push('picker');
+  if (checks.state.includes('date-panel')) expectedFloatingKinds.push('picker');
+  if (checks.state.includes('supplement-panel')) expectedFloatingKinds.push('other');
   if (checks.state.includes('tooltip')) expectedFloatingKinds.push('tooltip');
   if (checks.state.includes('project-detail-menu')) expectedFloatingKinds.push('dropdown');
   if (checks.state.includes('confirm')) expectedFloatingKinds.push('confirm');
@@ -1340,11 +1437,10 @@ const assertChecks = (checks) => {
     expectedFloatingKinds.includes(panel.kind),
   );
 
-  if (!checks.hasTopShell) failures.push(`${checks.state}: missing greenhouse modal shell`);
-  if (!checks.hasHeader) failures.push(`${checks.state}: missing greenhouse modal header`);
+  if (!isStandaloneFloatingPanelState && !checks.hasTopShell) failures.push(`${checks.state}: missing greenhouse modal shell`);
+  if (!isStandaloneFloatingPanelState && !checks.hasHeader) failures.push(`${checks.state}: missing greenhouse modal header`);
   if (checks.shellChrome?.rect) {
-    const minShellWidth = checks.topShellTestId === 'recycle-bin-greenhouse-modal' ? 620 : 620;
-    const minShellHeight = checks.topShellTestId === 'recycle-bin-greenhouse-modal' ? 340 : 420;
+    const { width: minShellWidth, height: minShellHeight } = getExpectedMinimum(checks.topShellTestId);
 
     if (checks.shellChrome.rect.width < minShellWidth || checks.shellChrome.rect.height < minShellHeight) {
       failures.push(
@@ -1352,24 +1448,24 @@ const assertChecks = (checks) => {
       );
     }
   }
-  if (!checks.hasTextureLayer) failures.push(`${checks.state}: missing greenhouse glass texture layer`);
-  if (!checks.hasMistLayer) failures.push(`${checks.state}: missing quiet greenhouse mist layer`);
-  if (!checks.hasSpecularLayer) failures.push(`${checks.state}: missing greenhouse glass highlight layer`);
-  if (!checks.hasCondensationLayer) failures.push(`${checks.state}: missing greenhouse condensation material layer`);
-  if (!checks.hasRippleSurface) failures.push(`${checks.state}: missing greenhouse ripple surface layer`);
-  if (!checks.realisticCondensationMaterial?.hasMistTexture) {
+  if (!isStandaloneFloatingPanelState && !checks.hasTextureLayer) failures.push(`${checks.state}: missing greenhouse glass texture layer`);
+  if (!isStandaloneFloatingPanelState && !checks.hasMistLayer) failures.push(`${checks.state}: missing quiet greenhouse mist layer`);
+  if (!isStandaloneFloatingPanelState && !checks.hasSpecularLayer) failures.push(`${checks.state}: missing greenhouse glass highlight layer`);
+  if (!isStandaloneFloatingPanelState && !checks.hasCondensationLayer) failures.push(`${checks.state}: missing greenhouse condensation material layer`);
+  if (!isStandaloneFloatingPanelState && !checks.hasRippleSurface) failures.push(`${checks.state}: missing greenhouse ripple surface layer`);
+  if (!isStandaloneFloatingPanelState && !checks.realisticCondensationMaterial?.hasMistTexture) {
     failures.push(`${checks.state}: missing irregular greenhouse mist texture asset`);
   }
-  if (!checks.realisticCondensationMaterial?.hasDropletTexture) {
+  if (!isStandaloneFloatingPanelState && !checks.realisticCondensationMaterial?.hasDropletTexture) {
     failures.push(`${checks.state}: missing irregular condensation droplet texture asset`);
   }
-  if (!checks.realisticCondensationMaterial?.hasStreakTexture) {
+  if (!isStandaloneFloatingPanelState && !checks.realisticCondensationMaterial?.hasStreakTexture) {
     failures.push(`${checks.state}: missing condensation streak texture asset`);
   }
-  if (checks.realisticCondensationMaterial?.hasMechanicalDotPattern) {
+  if (!isStandaloneFloatingPanelState && checks.realisticCondensationMaterial?.hasMechanicalDotPattern) {
     failures.push(`${checks.state}: greenhouse condensation material still uses a regular dot-grid pattern`);
   }
-  if ((checks.realisticCondensationMaterial?.textureLayerCount ?? 0) < 3) {
+  if (!isStandaloneFloatingPanelState && (checks.realisticCondensationMaterial?.textureLayerCount ?? 0) < 3) {
     failures.push(`${checks.state}: greenhouse condensation material does not combine mist, droplets, and streaks`);
   }
   const materialLayers = [
@@ -1387,7 +1483,7 @@ const assertChecks = (checks) => {
       failures.push(`${checks.state}: greenhouse ${name} layer has no generated material background`);
     }
   }
-  if (checks.reducedMotionProbe?.mediaMatches && checks.reducedMotionProbe.animationName !== 'none') {
+  if (!isStandaloneFloatingPanelState && checks.reducedMotionProbe?.mediaMatches && checks.reducedMotionProbe.animationName !== 'none') {
     failures.push(`${checks.state}: greenhouse mist animation does not stop when reduced motion is requested`);
   }
   if (checks.assetDecorCount !== 0) {
@@ -1400,16 +1496,18 @@ const assertChecks = (checks) => {
       .join(', ');
     failures.push(`${checks.state}: greenhouse modal shell must not contain image decorations, got ${checks.shellImageCount}: ${imageSources}`);
   }
-  if (!checks.shellChrome?.backgroundImage || checks.shellChrome.backgroundImage === 'none') {
+  if (!isStandaloneFloatingPanelState && (!checks.shellChrome?.backgroundImage || checks.shellChrome.backgroundImage === 'none')) {
     failures.push(`${checks.state}: greenhouse modal shell has no layered glass background image`);
   }
-  if (checks.shellChrome?.backgroundAlpha == null || checks.shellChrome.backgroundAlpha >= 0.78) {
+  if (!isStandaloneFloatingPanelState && (checks.shellChrome?.backgroundAlpha == null || checks.shellChrome.backgroundAlpha >= 0.78)) {
     failures.push(`${checks.state}: greenhouse modal shell is too opaque for glass: ${checks.shellChrome?.backgroundColor}`);
   }
-  if (!checks.shellChrome?.backdropFilter || checks.shellChrome.backdropFilter === 'none') {
+  if (!isStandaloneFloatingPanelState && (!checks.shellChrome?.backdropFilter || checks.shellChrome.backdropFilter === 'none')) {
     failures.push(`${checks.state}: greenhouse modal shell is missing frosted glass blur`);
   }
-  if (!checks.rearVisibility) {
+  if (isStandaloneFloatingPanelState) {
+    // This state verifies the quick progress panel that floats above the task board, not a full modal shell.
+  } else if (!checks.rearVisibility) {
     failures.push(`${checks.state}: missing settled screenshot rear visibility check`);
   } else if (!checks.rearVisibility.lightlyVisible) {
     failures.push(
@@ -1446,6 +1544,18 @@ const assertChecks = (checks) => {
       .map((detail) => `${detail.selector}:${detail.chrome?.backgroundColor}`)
       .join(', ');
     failures.push(`${checks.state}: modal form fields are too opaque in final settled state: ${offenders}`);
+  }
+  if (checks.state === 'progress-card-supplement-panel') {
+    if ((checks.inlineEditorDetails ?? []).length === 0) {
+      failures.push(`${checks.state}: progress card greenhouse supplement panel is missing`);
+    }
+    if ((checks.opaqueInlineEditorDetails ?? []).length > 0) {
+      const offenders = checks.opaqueInlineEditorDetails
+        .slice(0, 4)
+        .map((detail) => `${detail.selector}:${detail.chrome?.backgroundColor}`)
+        .join(', ');
+      failures.push(`${checks.state}: progress card supplement panel fields are too opaque: ${offenders}`);
+    }
   }
   if (checks.state === 'task-form-create') {
     const taskFormSelectDetails = checks.taskFormSelectDetails ?? [];
@@ -1568,8 +1678,14 @@ const assertChecks = (checks) => {
       failures.push(`${checks.state}: default modal body keeps padding and creates a second shell: ${bodyPadding.join(' ')}`);
     }
   }
-  if (!checks.bodyHasTransientScrollbar) failures.push(`${checks.state}: modal body must use transient scrollbar class`);
-  if (checks.state.includes('form') || checks.state === 'recycle-bin' || checks.state === 'recycle-empty') {
+  if (!isStandaloneFloatingPanelState && !checks.bodyHasTransientScrollbar) failures.push(`${checks.state}: modal body must use transient scrollbar class`);
+  if (
+    checks.state.includes('form')
+    || checks.state.startsWith('task-date-config')
+    || checks.state === 'project-detail-supplement-modal'
+    || checks.state === 'recycle-bin'
+    || checks.state === 'recycle-empty'
+  ) {
     if (!checks.hasFooter) failures.push(`${checks.state}: fixed bottom action area is missing`);
   }
   if (checks.state.includes('readonly')) {
@@ -1656,7 +1772,9 @@ const assertChecks = (checks) => {
   if (checks.hasVisibleScrollbarTrackRisk) {
     failures.push(`${checks.state}: modal body appears to reserve scrollbar gutter`);
   }
-  if (!checks.motionStability) {
+  if (isStandaloneFloatingPanelState) {
+    // The progress card quick panel is checked through floating panel stability instead of full modal motion.
+  } else if (!checks.motionStability) {
     failures.push(`${checks.state}: missing greenhouse modal motion stability samples`);
   } else {
     if (checks.motionStability.visibleSampleCount < 3) {
@@ -1730,15 +1848,31 @@ const captureState = async (page, viewport, key, openState) => {
   } else {
     await gotoTaskManagerPreview(page);
   }
-  const expectedTopShellTestId = key === 'recycle-readonly-detail'
-    ? 'task-info-greenhouse-modal'
-    : key === 'project-detail-menu'
-      ? 'progress-task-greenhouse-modal'
-      : key.startsWith('task-detail')
-        ? 'task-info-greenhouse-modal'
-        : key.startsWith('recycle')
-          ? 'recycle-bin-greenhouse-modal'
-          : 'task-edit-greenhouse-modal';
+  const expectedTopShellTestId = expectedTopShellForState(key);
+
+  if (key === 'progress-card-supplement-panel') {
+    await openState(page);
+    await waitForVisibleFloatingPanel(page, '补录');
+    await page.waitForTimeout(260);
+
+    const floatingPanelStability = await collectFloatingPanelStability(page);
+    const screenshotPath = path.join(outputDir, `${key}-${viewport.width}x${viewport.height}.png`);
+    await page.screenshot({ path: screenshotPath, fullPage: false });
+    const checks = await collectChecks(page, key);
+    checks.rearVisibility = null;
+    checks.motionStability = null;
+    checks.floatingPanelStability = floatingPanelStability;
+    checks.rippleDisposal = null;
+    checks.closeMotionStability = null;
+    assertChecks(checks);
+
+    return {
+      target: key,
+      viewport,
+      screenshotPath,
+      checks,
+    };
+  }
 
   const beforeScreenshot = await page.screenshot({ fullPage: false });
   await startMotionSampling(page, expectedTopShellTestId);
@@ -1841,6 +1975,31 @@ const states = [
     },
   },
   {
+    key: 'task-date-config-single',
+    open: async (page) => {
+      await openTaskDateConfig(page);
+    },
+  },
+  {
+    key: 'task-date-config-project',
+    open: async (page) => {
+      const dateConfigModal = await openTaskDateConfig(page);
+      await clickTaskDateMode(dateConfigModal, '项目');
+      await dateConfigModal.getByText('项目类型').waitFor({ state: 'visible', timeout: 30_000 });
+    },
+  },
+  {
+    key: 'task-date-config-date-panel',
+    open: async (page) => {
+      const dateConfigModal = await openTaskDateConfig(page);
+      await dateConfigModal.locator('.ant-picker').first().click();
+      await page.locator('.greenhouse-modal-floating-panel.ant-picker-dropdown').waitFor({
+        state: 'visible',
+        timeout: 30_000,
+      });
+    },
+  },
+  {
     key: 'task-detail',
     open: async (page) => {
       await openTaskDetail(page, normalTask);
@@ -1865,6 +2024,31 @@ const states = [
       await waitForTopShell(page, 'progress-task-greenhouse-modal');
       await page.getByRole('button', { name: '切换项目状态' }).click();
       await page.getByText('搁置').waitFor({ state: 'visible', timeout: 30_000 });
+    },
+  },
+  {
+    key: 'progress-card-supplement-panel',
+    open: async (page) => {
+      await openProgressView(page);
+      const projectCard = page
+        .locator('.task-manager-progress__project-card')
+        .filter({ hasText: timeProjectTask.title })
+        .first();
+      await projectCard.waitFor({ state: 'visible', timeout: 30_000 });
+      await projectCard.getByRole('button', { name: 'project-supplement-trigger' }).click();
+      await waitForVisibleFloatingPanel(page, '补录');
+    },
+  },
+  {
+    key: 'project-detail-supplement-modal',
+    open: async (page) => {
+      await openTaskDetail(page, timeProjectTask);
+      await page.getByTestId('progress-task-greenhouse-modal').waitFor({ state: 'visible', timeout: 30_000 });
+      await waitForTopShell(page, 'progress-task-greenhouse-modal');
+      await page.getByTestId('progress-task-greenhouse-modal')
+        .getByRole('button', { name: 'project-detail-supplement-trigger' })
+        .click();
+      await page.getByTestId('progress-task-supplement-greenhouse-modal').waitFor({ state: 'visible', timeout: 30_000 });
     },
   },
   {

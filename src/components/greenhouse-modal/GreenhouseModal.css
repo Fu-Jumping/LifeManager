@@ -981,6 +981,60 @@
     linear-gradient(135deg, #d36a42, #ad4229);
 }
 
+.progress-task-inline-editor-greenhouse {
+  display: grid;
+  min-width: 220px;
+  gap: 10px;
+  color: var(--greenhouse-modal-text);
+}
+
+.progress-task-inline-editor-greenhouse--count {
+  min-width: 238px;
+}
+
+.progress-task-inline-editor-greenhouse__modes {
+  display: grid;
+  gap: 6px;
+}
+
+.progress-task-inline-editor-greenhouse__modes .ant-radio-wrapper {
+  color: rgba(36, 70, 44, 0.86);
+}
+
+.progress-task-inline-editor-greenhouse__row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.progress-task-inline-editor-greenhouse .ant-input-number {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border-color: var(--greenhouse-modal-field-border) !important;
+  border-radius: 9px;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.34), transparent 52%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(246, 255, 232, 0.16)),
+    var(--greenhouse-modal-field) !important;
+  box-shadow:
+    inset 0 1px 0 var(--greenhouse-modal-field-highlight),
+    inset 0 -1px 0 rgba(128, 166, 97, 0.12),
+    0 5px 14px rgba(45, 80, 38, 0.06);
+  backdrop-filter: blur(7px) saturate(128%);
+  -webkit-backdrop-filter: blur(7px) saturate(128%);
+}
+
+.progress-task-inline-editor-greenhouse .ant-input-number-input {
+  color: var(--greenhouse-modal-text) !important;
+  background: transparent !important;
+}
+
+.progress-task-inline-editor-greenhouse__actions {
+  min-width: 76px;
+}
+
 @media (max-width: 980px) {
   .greenhouse-modal.ant-modal {
     max-width: calc(100vw - 28px);
@@ -1055,19 +1109,23 @@
   }
 }
 
-.task-edit-greenhouse-form {
+.task-edit-greenhouse-form,
+.task-date-config-greenhouse {
   color: var(--greenhouse-modal-text);
 }
 
-.task-edit-greenhouse-form .ant-form-item {
+.task-edit-greenhouse-form .ant-form-item,
+.task-date-config-greenhouse .ant-form-item {
   margin-bottom: 14px;
 }
 
-.task-edit-greenhouse-form .ant-form-item-label {
+.task-edit-greenhouse-form .ant-form-item-label,
+.task-date-config-greenhouse .ant-form-item-label {
   padding-bottom: 5px;
 }
 
-.task-edit-greenhouse-form .ant-form-item-label > label {
+.task-edit-greenhouse-form .ant-form-item-label > label,
+.task-date-config-greenhouse .ant-form-item-label > label {
   color: rgba(36, 70, 44, 0.86);
   font-weight: 700;
 }
@@ -1279,9 +1337,115 @@
     linear-gradient(180deg, rgba(255, 248, 226, 0.5), rgba(255, 231, 206, 0.46)) !important;
 }
 
-.task-edit-greenhouse-form .ant-form-item-explain-error {
+.task-edit-greenhouse-form .ant-form-item-explain-error,
+.task-date-config-greenhouse .ant-form-item-explain-error {
   color: #a84325;
   font-weight: 650;
+}
+
+.task-date-config-greenhouse {
+  min-width: 0;
+}
+
+.task-date-config-greenhouse__mode {
+  margin-bottom: 12px;
+}
+
+.task-date-config-greenhouse__mode .ant-radio-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+}
+
+.task-date-config-greenhouse__mode .ant-radio-button-wrapper {
+  text-align: center;
+}
+
+.task-date-config-greenhouse__section {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(126, 164, 102, 0.34);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.18), transparent 34%),
+    radial-gradient(circle at 92% 100%, rgba(146, 182, 104, 0.08), transparent 30%),
+    linear-gradient(135deg, rgba(255, 255, 248, 0.08), rgba(234, 255, 218, 0.04)),
+    var(--greenhouse-modal-panel);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 12px 28px rgba(47, 81, 40, 0.08);
+  backdrop-filter: blur(10px) saturate(136%);
+  -webkit-backdrop-filter: blur(10px) saturate(136%);
+}
+
+.task-date-config-greenhouse__section::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    var(--greenhouse-modal-condensation-mist),
+    var(--greenhouse-modal-condensation-droplets),
+    radial-gradient(ellipse at 12% 50%, rgba(255, 255, 255, 0.16), transparent 28%);
+  background-repeat: repeat, repeat, no-repeat;
+  background-size: 620px 620px, 560px 560px, 100% 100%;
+  opacity: 0.5;
+  mix-blend-mode: soft-light;
+}
+
+.task-date-config-greenhouse__section:focus-within {
+  border-color: rgba(93, 159, 84, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.54),
+    inset 0 0 0 1px rgba(213, 255, 187, 0.24),
+    0 0 0 3px rgba(185, 225, 142, 0.08),
+    0 14px 30px rgba(47, 81, 40, 0.1);
+}
+
+.task-date-config-greenhouse__section > * {
+  position: relative;
+  z-index: 1;
+}
+
+.task-date-config-greenhouse__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.task-date-config-greenhouse__grid--project {
+  align-items: start;
+}
+
+.task-date-config-greenhouse__field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 0.6fr);
+  gap: 12px;
+}
+
+.task-date-config-greenhouse__field-row--interval {
+  grid-template-columns: 120px minmax(0, 1fr);
+}
+
+.task-date-config-greenhouse .ant-radio-group:not(.ant-radio-group-solid) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.task-date-config-greenhouse .ant-radio-wrapper {
+  color: rgba(36, 70, 44, 0.86);
+}
+
+.task-date-config-greenhouse__footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
 }
 
 .task-edit-greenhouse-form__grid {
@@ -1456,8 +1620,14 @@
     grid-template-columns: 1fr;
   }
 
-  .task-edit-greenhouse-form__compact-row {
+  .task-edit-greenhouse-form__compact-row,
+  .task-date-config-greenhouse__grid,
+  .task-date-config-greenhouse__field-row {
     grid-template-columns: 1fr;
+  }
+
+  .task-date-config-greenhouse__mode .ant-radio-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1632,6 +1802,56 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+.progress-task-supplement-greenhouse {
+  display: grid;
+  gap: 14px;
+  overflow: hidden;
+  padding: 16px;
+  border: 1px solid rgba(126, 164, 102, 0.34);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.18), transparent 34%),
+    radial-gradient(circle at 92% 100%, rgba(146, 182, 104, 0.08), transparent 30%),
+    linear-gradient(135deg, rgba(255, 255, 248, 0.08), rgba(234, 255, 218, 0.04)),
+    var(--greenhouse-modal-panel);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 12px 28px rgba(47, 81, 40, 0.08);
+  backdrop-filter: blur(10px) saturate(136%);
+  -webkit-backdrop-filter: blur(10px) saturate(136%);
+}
+
+.progress-task-supplement-greenhouse__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.progress-task-supplement-greenhouse__modes .ant-radio-wrapper {
+  color: rgba(36, 70, 44, 0.86);
+}
+
+.progress-task-supplement-greenhouse__row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.progress-task-supplement-greenhouse__label,
+.progress-task-supplement-greenhouse__unit {
+  color: var(--greenhouse-modal-muted);
+  font-weight: 650;
+}
+
+.progress-task-supplement-greenhouse__footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
 }
 
 .progress-task-greenhouse__description {

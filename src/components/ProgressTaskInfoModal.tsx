@@ -6,7 +6,6 @@ import {
   Divider,
   Dropdown,
   InputNumber,
-  Modal,
   Popconfirm,
   Progress,
   Radio,
@@ -443,30 +442,52 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             )}
           </div>
 
-          <Modal
+          <GreenhouseModal
             title={TEXT.supplement}
             open={isSupplementOpen}
-            onCancel={() => setIsSupplementOpen(false)}
-            onOk={() => void handleSubmitSupplement()}
-            okText={TEXT.confirm}
-            cancelText={TEXT.cancel}
-            confirmLoading={isActing}
+            onClose={() => setIsSupplementOpen(false)}
+            kind="form"
+            size="compact"
+            width={520}
+            fixedFooter
+            footer={(
+              <div className="progress-task-supplement-greenhouse__footer-actions">
+                <Button aria-label="progress-task-supplement-cancel" onClick={() => setIsSupplementOpen(false)}>
+                  {TEXT.cancel}
+                </Button>
+                <Button
+                  type="primary"
+                  aria-label="progress-task-supplement-confirm"
+                  loading={isActing}
+                  onClick={() => void handleSubmitSupplement()}
+                >
+                  {TEXT.confirm}
+                </Button>
+              </div>
+            )}
+            dataTestId="progress-task-supplement-greenhouse-modal"
+            closeLabel="关闭补录"
+            stackLevel={2}
             destroyOnHidden
           >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <Radio.Group value={supplementMode} onChange={(event) => setSupplementMode(event.target.value)}>
+            <div className="progress-task-supplement-greenhouse">
+              <Radio.Group
+                className="progress-task-supplement-greenhouse__modes"
+                value={supplementMode}
+                onChange={(event) => setSupplementMode(event.target.value)}
+              >
                 <Radio value="absolute">{TEXT.editAbsolute}</Radio>
                 <Radio value="delta">{TEXT.editDelta}</Radio>
               </Radio.Group>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                <div style={{ width: 96, color: 'var(--color-text-secondary)' }}>
+              <div className="progress-task-supplement-greenhouse__row">
+                <div className="progress-task-supplement-greenhouse__label">
                   {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                 </div>
                 <InputNumber value={supplementValue} onChange={(value) => setSupplementValue(value || 0)} style={{ flex: 1 }} />
-                <div style={{ color: 'var(--color-text-secondary)' }}>{unit}</div>
+                <div className="progress-task-supplement-greenhouse__unit">{unit}</div>
               </div>
             </div>
-          </Modal>
+          </GreenhouseModal>
 
           <Divider style={{ margin: '16px 0' }} />
 

@@ -108,6 +108,8 @@
 - `src/components/TaskInfoModal.tsx`
 - `src/components/ProgressTaskInfoModal.tsx`
 - `src/components/RecycleBinModal.tsx`
+- `src/components/TaskDateConfigModal.tsx`
+- `src/components/ProgressTaskItem.tsx`
 - `scripts/visual-qa/greenhouse-modal-qa.mjs`
 
 搜索：
@@ -116,14 +118,18 @@
 - `task-edit-greenhouse-form`
 - `task-info-greenhouse`
 - `progress-task-greenhouse`
+- `task-date-config-greenhouse`
+- `progress-task-inline-editor-greenhouse`
+- `progress-task-supplement-greenhouse`
 - `recycle-bin-greenhouse`
 - `greenhouse-modal-floating-panel`
 - `lmVisualRecycleEmpty`
 
 注意：
 
-- 第一阶段只迁移任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗。
-- 日期配置、进度条目内的补录 / 编辑小弹窗、用户选项、健康、睡眠、饮食弹窗不在第一阶段。
+- 第一阶段迁移任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗。
+- 任务域补齐阶段已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗。
+- 用户选项、健康、睡眠、饮食弹窗仍不在当前任务域覆盖范围。
 - 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。
 - 表单和回收站使用固定底部操作区；详情页操作放在自定义温室标题栏图标按钮。
 - 覆盖式细滑块不得占内容宽高，不得出现底色轨道。

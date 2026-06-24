@@ -79,6 +79,8 @@
   - `src/components/TaskInfoModal.tsx`
   - `src/components/ProgressTaskInfoModal.tsx`
   - `src/components/RecycleBinModal.tsx`
+  - `src/components/TaskDateConfigModal.tsx`
+  - `src/components/ProgressTaskItem.tsx`
 - Figma 运行时资产：
   - `src/assets/figma-greenhouse/task-manager/*`
   - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
@@ -97,6 +99,7 @@
   - 列表固定表头与列宽必须实时对齐；视觉 QA metadata 会记录列宽差值
   - 业务滚动白名单由 `taskManagerScrollContracts.ts` 管理，视觉 QA 会阻断页面根、场景壳、主舞台、主工作区外壳和工具栏异常滚动
   - 2026-06-22 后任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗已接入统一温室弹窗外壳；表单和回收站有固定底部操作区，详情操作在温室标题栏，回收站支持上层只读详情
+  - 2026-06-24 后任务域补齐阶段覆盖日期与项目设置、进度卡片补录 / 编辑小面板、进度详情内补录上层弹窗；不要再把这些入口当作普通白色弹窗处理
 - 典型测试：
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
   - `src/App.scenicPageLayout.test.tsx`
@@ -111,15 +114,18 @@
   - `src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx`
   - `src/components/greenhouse-modal/GreenhouseModal.test.tsx`
   - `src/components/TaskEditModal.projectMode.test.tsx`
+  - `src/components/TaskDatePicker.progressInput.test.tsx`
+  - `src/components/TaskDatePicker.lazyModal.test.tsx`
   - `src/components/TaskInfoModal.test.tsx`
   - `src/components/ProgressTaskInfoModal.test.tsx`
+  - `src/components/ProgressTaskItem.test.tsx`
   - `src/components/RecycleBinModal.commands.test.tsx`
 - 视觉 QA：
   - `scripts/visual-qa/figma-greenhouse-parity.mjs --target task-manager --skip-exports`
   - `scripts/visual-qa/greenhouse-modal-qa.mjs`
   - 截图输出：`artifacts/visual-qa/figma-greenhouse/task-manager-1180x860.png`、`task-manager-1920x1080.png`、`task-manager-2048x1216.png`
   - `artifacts/visual-qa/figma-greenhouse/metadata.json` 记录背景资产、主工作区底边、滚动白名单、列表表头对齐和甘特材质
-  - 任务大弹窗截图输出到 `artifacts/visual-qa/greenhouse-modal/`，覆盖 `1180x860`、`1920x1080`、`2048x1216` 下的新建、编辑含确认、详情、进度详情含状态菜单、回收站、回收站空态和上层只读详情
+  - 任务大弹窗截图输出到 `artifacts/visual-qa/greenhouse-modal/`，覆盖 `1180x860`、`1920x1080`、`2048x1216` 下的新建、编辑含确认、日期配置、日期面板、详情、进度详情含状态菜单、进度卡片补录小面板、进度详情补录上层弹窗、回收站、回收站空态和上层只读详情
 - 适合搜索的关键词：
   - `task-manager-figma-scene`
   - `TaskManagerScene`

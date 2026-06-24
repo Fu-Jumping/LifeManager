@@ -52,8 +52,35 @@ describe('ProgressTaskItem', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
     });
+    expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+    expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
     expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
     expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'delta')).toBe(true);
+  });
+
+  it('计数型项目编辑小面板使用温室样式', async () => {
+    const task: any = {
+      id: 'pc-inline',
+      title: 'Count Inline Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    fireEvent.click(screen.getByLabelText('edit'));
+
+    await waitFor(() => {
+      expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+    });
+    expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
   });
 
   it('未完成项目卡片仍显示进度百分比', () => {

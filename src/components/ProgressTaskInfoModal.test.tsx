@@ -140,4 +140,41 @@ describe('ProgressTaskInfoModal', () => {
     expect(screen.queryByRole('button', { name: '补录' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
   });
+
+  it('详情内补录使用温室上层弹窗，取消只关闭补录层', async () => {
+    const task = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-time-1',
+      title: 'Time Project',
+      timeSpent: 30,
+      progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={task}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'project-detail-supplement-trigger' }));
+
+    expect(await screen.findByTestId('progress-task-supplement-greenhouse-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--stack-top')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('progress-task-supplement-greenhouse-modal')).toHaveClass('greenhouse-modal__shell--closing');
+    });
+    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
+  });
 });
