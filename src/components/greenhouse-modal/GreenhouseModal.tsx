@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
@@ -55,6 +55,14 @@ const SIZE_WIDTH: Record<GreenhouseModalSize, number> = {
 };
 
 const GREENHOUSE_MODAL_MOTION_NAME = 'greenhouse-modal-motion';
+const GREENHOUSE_MODAL_RIPPLE_DURATION_MS = 720;
+
+interface GreenhouseModalRipple {
+  id: number;
+  x: number;
+  y: number;
+  danger: boolean;
+}
 
 const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
   values.filter(Boolean).join(' ');
@@ -122,9 +130,69 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   const dangerActions = useMemo(() => headerActions.filter((action) => action.danger), [headerActions]);
   const titleId = useId();
   const shellRef = useRef<HTMLElement | null>(null);
+  const rippleIdRef = useRef(0);
+  const rippleTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const [ripples, setRipples] = useState<GreenhouseModalRipple[]>([]);
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
   const stackClass = stackLevel === 2 ? 'greenhouse-modal--stack-top' : 'greenhouse-modal--stack-base';
+
+  const clearRippleTimers = useCallback(() => {
+    rippleTimersRef.current.forEach((timer) => clearTimeout(timer));
+    rippleTimersRef.current = [];
+  }, []);
+
+  const handleRipplePointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    const shell = shellRef.current;
+    const target = event.target as Element | null;
+    if (!shell || !target || !shell.contains(target)) return;
+
+    const interactiveTarget = target.closest(
+      [
+        '.greenhouse-modal__header-action',
+        '.greenhouse-modal__shell button',
+        '.greenhouse-modal__footer .ant-btn',
+        '.greenhouse-modal__shell .ant-btn',
+        '.greenhouse-modal__shell .ant-input',
+        '.greenhouse-modal__shell textarea',
+        '.greenhouse-modal__shell input',
+        '.greenhouse-modal__shell .ant-select-selector',
+        '.greenhouse-modal__shell .ant-picker',
+        '.greenhouse-modal__shell .ant-input-number',
+        '.greenhouse-modal__shell .markdown-editor-container',
+        '.greenhouse-modal__shell .block-editor-container',
+        '.greenhouse-modal__shell [contenteditable="true"]',
+        '.greenhouse-modal__shell [role="button"]',
+      ].join(', '),
+    );
+    if (!interactiveTarget) return;
+
+    const shellRect = shell.getBoundingClientRect();
+    const id = rippleIdRef.current + 1;
+    rippleIdRef.current = id;
+    const danger = Boolean(
+      target.closest(
+        '.greenhouse-modal__header-action--danger, .ant-btn-dangerous, .task-edit-greenhouse-form__delete',
+      ),
+    );
+    const ripple = {
+      id,
+      x: event.clientX - shellRect.left,
+      y: event.clientY - shellRect.top,
+      danger,
+    };
+
+    setRipples((current) => [...current.slice(-5), ripple]);
+    const timer = setTimeout(() => {
+      setRipples((current) => current.filter((item) => item.id !== id));
+      rippleTimersRef.current = rippleTimersRef.current.filter((item) => item !== timer);
+    }, GREENHOUSE_MODAL_RIPPLE_DURATION_MS);
+    rippleTimersRef.current.push(timer);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -140,6 +208,19 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
       }
     };
   }, [open, titleId]);
+
+  useEffect(() => {
+    if (open) return undefined;
+
+    clearRippleTimers();
+    setRipples([]);
+
+    return undefined;
+  }, [clearRippleTimers, open]);
+
+  useEffect(() => () => {
+    clearRippleTimers();
+  }, [clearRippleTimers]);
 
   return (
     <Modal
@@ -169,11 +250,27 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
       )}
       styles={{ body: { padding: 0 } }}
     >
-      <section ref={shellRef} className="greenhouse-modal__shell" data-testid={dataTestId || 'greenhouse-modal-shell'}>
+      <section
+        ref={shellRef}
+        className="greenhouse-modal__shell"
+        data-testid={dataTestId || 'greenhouse-modal-shell'}
+        onPointerDownCapture={handleRipplePointerDown}
+      >
         <div className="greenhouse-modal__texture" aria-hidden="true" />
         <div className="greenhouse-modal__mist-layer" aria-hidden="true" />
         <div className="greenhouse-modal__specular-layer" aria-hidden="true" />
-        <div className="greenhouse-modal__ripple-surface" aria-hidden="true" />
+        <div className="greenhouse-modal__ripple-surface" aria-hidden="true">
+          {ripples.map((ripple) => (
+            <span
+              key={ripple.id}
+              className={mergeClassNames(
+                'greenhouse-modal__ripple',
+                ripple.danger && 'greenhouse-modal__ripple--danger',
+              )}
+              style={{ left: `${ripple.x}px`, top: `${ripple.y}px` }}
+            />
+          ))}
+        </div>
         <div className="greenhouse-modal__vine greenhouse-modal__vine--top-left" aria-hidden="true" />
         <div className="greenhouse-modal__vine greenhouse-modal__vine--bottom-right" aria-hidden="true" />
 

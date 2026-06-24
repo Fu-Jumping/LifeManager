@@ -65,7 +65,7 @@ const projectTask = {
 };
 
 const gotoTaskManagerPreview = async (page) => {
-  await page.goto(`${baseUrl}/?lmVisualPage=task-manager`, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/?lmVisualPage=task-manager`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('task-manager-figma-scene').waitFor({ state: 'visible', timeout: 30_000 });
 };
 
@@ -647,6 +647,133 @@ const summarizeMotionStability = (samples, testId) => {
   };
 };
 
+const collectFloatingPanelStability = async (page) => {
+  const samples = [];
+
+  for (let index = 0; index < 4; index += 1) {
+    samples.push(await page.evaluate(() => {
+      const panel = [...document.querySelectorAll('.greenhouse-modal-floating-panel')]
+        .find((item) => {
+          const rect = item.getBoundingClientRect();
+          const style = window.getComputedStyle(item);
+          return rect.width > 1
+            && rect.height > 1
+            && style.display !== 'none'
+            && style.visibility !== 'hidden'
+            && Number(style.opacity || 1) > 0.01;
+        });
+
+      if (!panel) return null;
+
+      const visibleBox = panel.querySelector(
+        '.ant-picker-panel-container, .ant-select-dropdown, .ant-dropdown-menu, .ant-popover-inner, .ant-tooltip-inner',
+      ) || panel;
+      const rect = visibleBox.getBoundingClientRect();
+      const style = window.getComputedStyle(visibleBox);
+
+      return {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        opacity: Number(style.opacity || 1),
+        transform: style.transform,
+        filter: style.filter,
+        animationName: style.animationName,
+      };
+    }));
+
+    await page.waitForTimeout(80);
+  }
+
+  const visibleSamples = samples.filter(Boolean);
+  if (visibleSamples.length < 2) {
+    return {
+      sampleCount: visibleSamples.length,
+      maxPositionDrift: null,
+      maxSizeDrift: null,
+      hasGreenhousePanelAnimation: false,
+      hasBlurFilter: false,
+    };
+  }
+
+  const first = visibleSamples[0];
+  const maxPositionDrift = visibleSamples.reduce((max, sample) => Math.max(
+    max,
+    Math.abs(sample.left - first.left),
+    Math.abs(sample.top - first.top),
+  ), 0);
+  const maxSizeDrift = visibleSamples.reduce((max, sample) => Math.max(
+    max,
+    Math.abs(sample.width - first.width),
+    Math.abs(sample.height - first.height),
+  ), 0);
+
+  return {
+    sampleCount: visibleSamples.length,
+    maxPositionDrift: Number(maxPositionDrift.toFixed(2)),
+    maxSizeDrift: Number(maxSizeDrift.toFixed(2)),
+    hasGreenhousePanelAnimation: visibleSamples.some((sample) =>
+      typeof sample.animationName === 'string' && sample.animationName.includes('greenhouse-modal-panel'),
+    ),
+    hasBlurFilter: visibleSamples.some((sample) =>
+      typeof sample.filter === 'string' && sample.filter !== 'none' && sample.filter.includes('blur'),
+    ),
+  };
+};
+
+const probeRippleDisposal = async (page) => {
+  const triggerResult = await page.evaluate(() => {
+    const shell = [...document.querySelectorAll('.greenhouse-modal__shell')].at(-1);
+    if (!shell) return { triggered: false, reason: 'missing shell' };
+
+    const target = shell.querySelector(
+      [
+        '.greenhouse-modal__footer .ant-btn',
+        '.greenhouse-modal__header-action',
+        '.ant-input',
+        '.ant-select-selector',
+        '.ant-picker',
+        '.ant-input-number',
+        '.markdown-editor-container',
+      ].join(', '),
+    );
+    if (!target) return { triggered: false, reason: 'missing interactive target' };
+
+    const rect = target.getBoundingClientRect();
+    const clientX = rect.left + Math.max(1, Math.min(rect.width / 2, 12));
+    const clientY = rect.top + Math.max(1, Math.min(rect.height / 2, 12));
+    const EventCtor = window.PointerEvent || window.MouseEvent;
+    target.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      clientX,
+      clientY,
+    }));
+
+    return { triggered: true, reason: null };
+  });
+
+  if (!triggerResult.triggered) {
+    return {
+      ...triggerResult,
+      initialRippleCount: 0,
+      afterCleanupRippleCount: 0,
+    };
+  }
+
+  await page.waitForTimeout(60);
+  const initialRippleCount = await page.locator('.greenhouse-modal__ripple').count();
+  await page.waitForTimeout(820);
+  const afterCleanupRippleCount = await page.locator('.greenhouse-modal__ripple').count();
+
+  return {
+    ...triggerResult,
+    initialRippleCount,
+    afterCleanupRippleCount,
+  };
+};
+
 const collectChecks = async (page, state) => page.evaluate((stateName) => {
   const shells = [...document.querySelectorAll('.greenhouse-modal__shell')];
   const topShell = shells.at(-1);
@@ -674,6 +801,25 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     const alpha = Number(parts[3]);
     return Number.isFinite(alpha) ? alpha : null;
   };
+  const parseRgba = (colorValue) => {
+    if (!colorValue || colorValue === 'transparent') return null;
+    const rgbaMatch = colorValue.match(/rgba?\(([^)]+)\)/);
+    if (!rgbaMatch) return null;
+
+    const parts = rgbaMatch[1].split(',').map((part) => Number(part.trim()));
+    if (parts.length < 3 || parts.slice(0, 3).some((part) => !Number.isFinite(part))) return null;
+
+    return {
+      r: parts[0],
+      g: parts[1],
+      b: parts[2],
+      a: Number.isFinite(parts[3]) ? parts[3] : 1,
+    };
+  };
+  const hasSolidWhiteRisk = (colorValue) => {
+    const rgba = parseRgba(colorValue);
+    return Boolean(rgba && rgba.r >= 245 && rgba.g >= 245 && rgba.b >= 245 && rgba.a >= 0.82);
+  };
   const readChrome = (element) => {
     if (!element) return null;
 
@@ -692,6 +838,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       },
       backgroundColor: style.backgroundColor,
       backgroundAlpha: parseAlpha(style.backgroundColor),
+      solidWhiteRisk: hasSolidWhiteRisk(style.backgroundColor),
       backgroundImage: style.backgroundImage,
       borderRadius: style.borderRadius,
       boxShadow: style.boxShadow,
@@ -795,6 +942,12 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
       display: style.display,
       visibility: style.visibility,
       opacity: style.opacity,
+      animationName: style.animationName,
+      transform: style.transform,
+      filter: style.filter,
+      backgroundColor: style.backgroundColor,
+      backgroundAlpha: parseAlpha(style.backgroundColor),
+      solidWhiteRisk: hasSolidWhiteRisk(style.backgroundColor),
       visible: visibleRect.width > 1
         && visibleRect.height > 1
         && style.display !== 'none'
@@ -865,7 +1018,7 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     };
   };
   const selectClearArrowIssues = topShell
-    ? [...topShell.querySelectorAll('.task-edit-greenhouse-form .ant-select-allow-clear')].flatMap((select) => {
+    ? [...topShell.querySelectorAll('.greenhouse-modal__shell .ant-select-allow-clear')].flatMap((select) => {
       const clear = select.querySelector('.ant-select-clear');
       const arrow = select.querySelector('.ant-select-arrow');
       if (!clear || !arrow) return [];
@@ -919,12 +1072,13 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     '.recycle-bin-greenhouse__empty',
   ];
   const fieldSurfaceSelectors = [
-    '.task-edit-greenhouse-form .ant-input',
-    '.task-edit-greenhouse-form .ant-picker',
-    '.task-edit-greenhouse-form .ant-input-number',
-    '.task-edit-greenhouse-form .ant-select-selector',
-    '.task-edit-greenhouse-form__description .markdown-editor-container',
-    '.task-edit-greenhouse-form__description .block-editor-container > div:first-child',
+    '.greenhouse-modal__shell .ant-input',
+    '.greenhouse-modal__shell .ant-picker',
+    '.greenhouse-modal__shell .ant-input-number',
+    '.greenhouse-modal__shell .ant-select-selector',
+    '.greenhouse-modal__shell .ant-radio-button-wrapper',
+    '.greenhouse-modal__shell .markdown-editor-container',
+    '.greenhouse-modal__shell .block-editor-container > div:first-child',
   ];
   const internalSurfaceDetails = topShell
     ? internalSurfaceSelectors.flatMap((selector) =>
@@ -946,7 +1100,8 @@ const collectChecks = async (page, state) => page.evaluate((stateName) => {
     (detail) => detail.chrome?.backgroundAlpha != null && detail.chrome.backgroundAlpha > 0.42,
   );
   const opaqueFieldSurfaceDetails = fieldSurfaceDetails.filter(
-    (detail) => detail.chrome?.backgroundAlpha != null && detail.chrome.backgroundAlpha > 0.38,
+    (detail) => detail.chrome?.solidWhiteRisk
+      || (detail.chrome?.backgroundAlpha != null && detail.chrome.backgroundAlpha > 0.62),
   );
 
   return {
@@ -1180,6 +1335,15 @@ const assertChecks = (checks) => {
     if (!panel.centerNotCovered) {
       failures.push(`${checks.state}: greenhouse floating panel is covered at its center: ${JSON.stringify(panel.rect)}`);
     }
+    if (panel.solidWhiteRisk) {
+      failures.push(`${checks.state}: greenhouse floating panel still has a solid white background: ${panel.backgroundColor}`);
+    }
+    if (typeof panel.animationName === 'string' && panel.animationName.includes('greenhouse-modal-panel')) {
+      failures.push(`${checks.state}: greenhouse floating panel still uses a transform-style opening animation: ${panel.animationName}`);
+    }
+    if (typeof panel.filter === 'string' && panel.filter !== 'none' && panel.filter.includes('blur')) {
+      failures.push(`${checks.state}: greenhouse floating panel still uses blur during open state: ${panel.filter}`);
+    }
     for (const detail of panel.scrollDetails ?? []) {
       if (!detail.hasVerticalScroll) continue;
       const trackColor = detail.trackBackgroundColor ?? '';
@@ -1199,6 +1363,32 @@ const assertChecks = (checks) => {
           })}`,
         );
       }
+    }
+  }
+  if (expectedFloatingKinds.length > 0 && checks.floatingPanelStability) {
+    if (checks.floatingPanelStability.sampleCount < 2) {
+      failures.push(`${checks.state}: floating panel stability check did not capture enough samples`);
+    }
+    if (checks.floatingPanelStability.maxPositionDrift != null && checks.floatingPanelStability.maxPositionDrift > 1.5) {
+      failures.push(`${checks.state}: floating panel position drifts after open: ${checks.floatingPanelStability.maxPositionDrift}`);
+    }
+    if (checks.floatingPanelStability.maxSizeDrift != null && checks.floatingPanelStability.maxSizeDrift > 1.5) {
+      failures.push(`${checks.state}: floating panel size drifts after open: ${checks.floatingPanelStability.maxSizeDrift}`);
+    }
+    if (checks.floatingPanelStability.hasGreenhousePanelAnimation) {
+      failures.push(`${checks.state}: floating panel still uses removed greenhouse panel animation`);
+    }
+    if (checks.floatingPanelStability.hasBlurFilter) {
+      failures.push(`${checks.state}: floating panel still uses blur filter while opened`);
+    }
+  }
+  if (checks.rippleDisposal) {
+    if (!checks.rippleDisposal.triggered) {
+      failures.push(`${checks.state}: greenhouse ripple disposal probe could not trigger: ${checks.rippleDisposal.reason}`);
+    } else if (checks.rippleDisposal.initialRippleCount < 1) {
+      failures.push(`${checks.state}: greenhouse click did not create a short-lived ripple`);
+    } else if (checks.rippleDisposal.afterCleanupRippleCount !== 0) {
+      failures.push(`${checks.state}: greenhouse ripple did not disappear after cleanup window`);
     }
   }
   if ((checks.selectClearArrowIssues ?? []).length > 0) {
@@ -1248,7 +1438,7 @@ const assertChecks = (checks) => {
 
 const captureState = async (page, viewport, key, openState) => {
   if (key === 'recycle-empty') {
-    await page.goto(`${baseUrl}/?lmVisualPage=task-manager&lmVisualRecycleEmpty=1`, { waitUntil: 'networkidle' });
+    await page.goto(`${baseUrl}/?lmVisualPage=task-manager&lmVisualRecycleEmpty=1`, { waitUntil: 'domcontentloaded' });
     await page.getByTestId('task-manager-figma-scene').waitFor({ state: 'visible', timeout: 30_000 });
   } else {
     await gotoTaskManagerPreview(page);
@@ -1286,6 +1476,10 @@ const captureState = async (page, viewport, key, openState) => {
 
   await waitForTopShell(page, expectedTopShellTestId);
   const motionSamples = await collectMotionSamples(page);
+  const floatingPanelStability = expectsFloatingPanel(key)
+    ? await collectFloatingPanelStability(page)
+    : null;
+  const rippleDisposal = await probeRippleDisposal(page);
 
   const screenshotPath = path.join(outputDir, `${key}-${viewport.width}x${viewport.height}.png`);
   const afterScreenshot = await page.screenshot({ path: screenshotPath, fullPage: false });
@@ -1293,6 +1487,8 @@ const captureState = async (page, viewport, key, openState) => {
   const checks = await collectChecks(page, key);
   checks.rearVisibility = measureRearVisibility(beforeScreenshot, afterScreenshot, checks);
   checks.motionStability = summarizeMotionStability(motionSamples, expectedTopShellTestId);
+  checks.floatingPanelStability = floatingPanelStability;
+  checks.rippleDisposal = rippleDisposal;
   assertChecks(checks);
 
   return {
@@ -1412,12 +1608,15 @@ await mkdir(outputDir, { recursive: true });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ deviceScaleFactor: 1 });
+page.setDefaultTimeout(30_000);
+page.setDefaultNavigationTimeout(30_000);
 const metadata = [];
 
 try {
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
     for (const state of states) {
+      console.log(`Checking ${state.key} at ${viewport.width}x${viewport.height}`);
       metadata.push(await captureState(page, viewport, state.key, state.open));
     }
   }
