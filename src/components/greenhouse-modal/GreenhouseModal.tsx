@@ -106,6 +106,31 @@ const getBodyNaturalHeight = (body: HTMLElement) => {
   return Math.max(paddingTop + paddingBottom, contentBottom + paddingBottom);
 };
 
+const measureWithShellHeightUnlocked = <T,>(shell: HTMLElement, body: HTMLElement, measure: () => T): T => {
+  const previousHeight = shell.style.height;
+  const previousMeasuredHeight = shell.style.getPropertyValue('--greenhouse-modal-measured-height');
+  const previousTransition = shell.style.transition;
+  const previousBodyOverflow = body.style.overflow;
+
+  shell.style.transition = 'none';
+  shell.style.height = 'auto';
+  shell.style.setProperty('--greenhouse-modal-measured-height', 'auto');
+  body.style.overflow = 'visible';
+
+  try {
+    return measure();
+  } finally {
+    shell.style.height = previousHeight;
+    if (previousMeasuredHeight) {
+      shell.style.setProperty('--greenhouse-modal-measured-height', previousMeasuredHeight);
+    } else {
+      shell.style.removeProperty('--greenhouse-modal-measured-height');
+    }
+    shell.style.transition = previousTransition;
+    body.style.overflow = previousBodyOverflow;
+  }
+};
+
 const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
   values.filter(Boolean).join(' ');
 
@@ -252,9 +277,11 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
 
     const footerElement = footerRef.current;
     const viewportLimit = Math.min(window.innerHeight * 0.86, 820);
-    const headerHeight = getLayoutHeight(header);
-    const footerHeight = footerElement ? getLayoutHeight(footerElement) : 0;
-    const bodyNaturalHeight = getBodyNaturalHeight(body);
+    const { headerHeight, footerHeight, bodyNaturalHeight } = measureWithShellHeightUnlocked(shell, body, () => ({
+      headerHeight: getLayoutHeight(header),
+      footerHeight: footerElement ? getLayoutHeight(footerElement) : 0,
+      bodyNaturalHeight: getBodyNaturalHeight(body),
+    }));
     const nextHeight = Math.ceil(Math.min(viewportLimit, headerHeight + bodyNaturalHeight + footerHeight));
 
     setMeasuredHeight((current) => {
@@ -287,6 +314,8 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     }, GREENHOUSE_MODAL_CLOSE_ACTIVATE_MS);
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
+      clearCloseMotionFrame();
+      clearCloseMotionStyle();
       onClose();
       setIsPresented(false);
       setIsClosing(false);
@@ -376,6 +405,8 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
     }, GREENHOUSE_MODAL_CLOSE_ACTIVATE_MS);
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
+      clearCloseMotionFrame();
+      clearCloseMotionStyle();
       setIsPresented(false);
       setIsClosing(false);
       setIsCloseActive(false);
@@ -476,7 +507,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
 
     observeBodyContents();
     if (bodyRef.current) {
-      mutationObserver.observe(bodyRef.current, { childList: true, subtree: false });
+      mutationObserver.observe(bodyRef.current, { childList: true, subtree: true });
     }
     clearHeightTransitionReadyTimer();
     setIsHeightTransitionReady(false);
@@ -515,6 +546,7 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
   const shellStyle: GreenhouseModalShellStyle | undefined = measuredHeight
     ? { '--greenhouse-modal-measured-height': `${measuredHeight}px`, height: `${measuredHeight}px` }
     : undefined;
+  const antModalTransitionName = open ? GREENHOUSE_MODAL_MOTION_NAME : '';
 
   return (
     <Modal
@@ -529,7 +561,8 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
       keyboard={keyboard}
       closable={false}
       zIndex={zIndex}
-      transitionName={GREENHOUSE_MODAL_MOTION_NAME}
+      transitionName={antModalTransitionName}
+      maskTransitionName=""
       rootClassName="greenhouse-modal-root"
       className={mergeClassNames(
         'greenhouse-modal',

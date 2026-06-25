@@ -213,6 +213,69 @@ describe('GreenhouseModal', () => {
     await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('252px'));
   });
 
+  it('内容被旧外壳高度拉伸时，先释放旧高度再测量，避免缩回后留空白', async () => {
+    let naturalContentHeight = 320;
+    const { rerender } = render(
+      <GreenhouseModal
+        open
+        title="用户选项"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存设置</button>}
+      >
+        <div data-testid="stretchy-settings-panel">自定义设置</div>
+      </GreenhouseModal>,
+    );
+
+    const shell = screen.getByTestId('greenhouse-modal-shell') as HTMLElement;
+    const header = document.querySelector('.greenhouse-modal__header') as HTMLElement;
+    const body = document.querySelector('.greenhouse-modal__body') as HTMLElement;
+    const footer = document.querySelector('.greenhouse-modal__footer') as HTMLElement;
+    const content = screen.getByTestId('stretchy-settings-panel') as HTMLElement;
+
+    Object.defineProperty(header, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: 68, width: 680, top: 0, left: 0, right: 680, bottom: 68 }),
+    });
+    Object.defineProperty(footer, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: 64, width: 680, top: 0, left: 0, right: 680, bottom: 64 }),
+    });
+    Object.defineProperty(content, 'offsetTop', {
+      configurable: true,
+      get: () => 0,
+    });
+    Object.defineProperty(content, 'offsetHeight', {
+      configurable: true,
+      get: () => (shell.style.height === 'auto' ? naturalContentHeight : 320),
+    });
+    Object.defineProperty(body, 'scrollHeight', {
+      configurable: true,
+      get: () => naturalContentHeight,
+    });
+
+    resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('452px'));
+
+    naturalContentHeight = 120;
+    rerender(
+      <GreenhouseModal
+        open
+        title="用户选项"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存设置</button>}
+      >
+        <div data-testid="stretchy-settings-panel">自定义设置已关闭</div>
+      </GreenhouseModal>,
+    );
+    resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('252px'));
+    expect(shell.style.height).toBe('252px');
+  });
+
   it('提供浮在弹窗上方的小面板统一样式类名和装饰等级', () => {
     expect(GREENHOUSE_MODAL_FLOATING_PANEL_CLASS).toBe('greenhouse-modal-floating-panel');
     expect(greenhouseModalFloatingPanelClassNames).toEqual({
@@ -258,6 +321,29 @@ describe('GreenhouseModal', () => {
     expect(onClose).not.toHaveBeenCalled();
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), { timeout: 800 });
+  });
+
+  it('父级关闭后移除遮罩和弹窗节点，避免关闭后页面点击被挡住', async () => {
+    const { rerender } = render(
+      <GreenhouseModal open title="关闭清理检查" onClose={vi.fn()}>
+        <div>内容</div>
+      </GreenhouseModal>,
+    );
+
+    expect(screen.getByTestId('greenhouse-modal-shell')).toBeInTheDocument();
+    expect(document.querySelector('.ant-modal-mask')).toBeInTheDocument();
+
+    rerender(
+      <GreenhouseModal open={false} title="关闭清理检查" onClose={vi.fn()}>
+        <div>内容</div>
+      </GreenhouseModal>,
+    );
+
+    await waitFor(() => expect(screen.queryByTestId('greenhouse-modal-shell')).not.toBeInTheDocument(), {
+      timeout: 1000,
+    });
+    expect(document.querySelector('.ant-modal-mask')).not.toBeInTheDocument();
+    expect(document.querySelector('.ant-modal-wrap')).not.toBeInTheDocument();
   });
 
   it('点击交互控件时生成短命水纹，并在计时后自动清理', async () => {

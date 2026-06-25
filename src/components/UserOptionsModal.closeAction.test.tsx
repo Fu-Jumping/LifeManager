@@ -1,8 +1,7 @@
 import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
-import userOptionsModalContentSource from './UserOptionsModalContent.tsx?raw';
 
 const { saveSettingsMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
@@ -114,6 +113,10 @@ vi.mock('../services/db', () => {
 };
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('UserOptionsModal closeAction setting', () => {
   it('loads and saves close action option', async () => {
     render(
@@ -147,9 +150,45 @@ describe('UserOptionsModal closeAction setting', () => {
     });
   });
 
-  it('declares theme-aware avatar badge colors in basic settings', () => {
-    expect(userOptionsModalContentSource).toContain("background: 'var(--color-bg-container)'");
-    expect(userOptionsModalContentSource).toContain("border: '1px solid var(--color-border-light)'");
-    expect(userOptionsModalContentSource).toContain("color: 'var(--color-text-secondary)'");
+  it('removes dynamic custom-name content after switching it off so the greenhouse shell can shrink', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByRole('tab', { name: /基础设置/ })).toBeInTheDocument();
+    const shell = screen.getByTestId('user-options-greenhouse-shell');
+    expect(shell).toHaveClass('greenhouse-modal__shell');
+
+    const customNameSwitch = screen.getByRole('switch', { name: /自定义称呼/ });
+    fireEvent.click(customNameSwitch);
+    expect(await screen.findByLabelText('自定义名称')).toBeInTheDocument();
+
+    fireEvent.click(customNameSwitch);
+    await waitFor(() => {
+      expect(screen.queryByLabelText('自定义名称')).not.toBeInTheDocument();
+    });
+  });
+
+  it('closes dirty user options without leaving a global confirm mask behind', async () => {
+    const onClose = vi.fn();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByRole('tab', { name: /基础设置/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('昵称'), {
+      target: { value: 'Changed User' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(document.querySelector('.ant-modal-confirm')).not.toBeInTheDocument();
+    expect(document.querySelector('.ant-modal-confirm-body-wrapper')).not.toBeInTheDocument();
   });
 });

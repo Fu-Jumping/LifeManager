@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
-    Modal,
     Tabs,
     Form,
     Input,
@@ -13,7 +12,6 @@ import {
     Avatar,
     Space,
     Typography,
-    Divider,
     App,
 } from 'antd';
 import {
@@ -58,6 +56,7 @@ import {
     type RegisteredDeviceDiagnostics,
 } from '../services/deviceDiagnostics';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -74,16 +73,18 @@ interface UserOptionsModalProps {
     initialTab?: string;
 }
 
-const USER_OPTIONS_MODAL_TOP_OFFSET = 24;
-const USER_OPTIONS_MODAL_BODY_MAX_HEIGHT = 640;
-const USER_OPTIONS_MODAL_BODY_HEIGHT = 'calc(100vh - 192px)';
 const AI_API_KEY_AUTOSAVE_DELAY_MS = 500;
 
 const tabContentStyle: React.CSSProperties = {
-    padding: '0 20px 8px',
+    display: 'flex',
     flex: 1,
+    flexDirection: 'column',
+    gap: 16,
+    height: '100%',
     minHeight: 0,
-    overflowY: 'auto',
+    overflow: 'auto',
+    paddingBottom: 8,
+    paddingRight: 8,
 };
 
 const sectionTitleStyle: React.CSSProperties = {
@@ -91,6 +92,9 @@ const sectionTitleStyle: React.CSSProperties = {
     marginTop: 0,
     marginBottom: 16,
 };
+
+const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
 const formatSyncTime = (value?: string | null): string =>
     value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '从未';
@@ -314,6 +318,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const contentScrollbar = useTransientScrollbar();
+    const pageScrollClassName = `${contentScrollbar.scrollbarClassName} user-options-greenhouse__page-scroll`;
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
     const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
@@ -1081,26 +1086,22 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleRequestClose = () => {
-        if (!form.isFieldsTouched(true)) {
+        const closeNow = () => {
             void flushAiApiKeyPersist().finally(() => onClose());
+        };
+
+        if (!form.isFieldsTouched(true)) {
+            closeNow();
             return;
         }
-        modal.confirm({
-            title: '尚未保存修改',
-            content: '要先保存这次修改再关闭吗？',
-            okText: '保存并关闭',
-            cancelText: '直接关闭',
-            closable: true,
-            maskClosable: true,
-            onOk: async () => {
-                const ok = await handleSave();
-                if (!ok) return Promise.reject();
-                return undefined;
-            },
-            onCancel: () => {
-                void flushAiApiKeyPersist().finally(() => onClose());
-            },
-        });
+
+        const shouldClose = typeof window === 'undefined'
+            ? true
+            : window.confirm('尚未保存修改，是否直接关闭？');
+
+        if (shouldClose) {
+            closeNow();
+        }
     };
 
     const handleAiProviderPresetChange = (
@@ -1402,104 +1403,97 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
                     <Form form={form} layout="vertical">
                         <Title level={4} style={sectionTitleStyle}>基础设置</Title>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24, flexWrap: 'wrap' }}>
-                            <Upload
-                                name="avatar"
-                                showUploadList={false}
-                                beforeUpload={handleAvatarUpload}
-                                accept="image/*"
-                            >
-                                <div style={{ position: 'relative', cursor: 'pointer' }}>
-                                    <Avatar
-                                        size={72}
-                                        src={avatarUrl || DEFAULT_AVATAR}
-                                        style={{ backgroundColor: 'var(--color-primary)' }}
-                                    />
-                                    <div style={{
-                                        position: 'absolute',
-                                        bottom: -2,
-                                        right: -2,
-                                        background: 'var(--color-bg-container)',
-                                        border: '1px solid var(--color-border-light)',
-                                        borderRadius: '50%',
-                                        padding: 4,
-                                        boxShadow: '0 6px 16px var(--color-shadow)',
-                                        width: 24,
-                                        height: 24,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                    }}>
-                                        <SettingOutlined style={{ fontSize: 12, color: 'var(--color-text-secondary)' }} />
+                        <div className="user-options-greenhouse__card-stack">
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>昵称与签名</Title>
+                                <div className="user-options-greenhouse__profile-block">
+                                    <Upload
+                                        name="avatar"
+                                        showUploadList={false}
+                                        beforeUpload={handleAvatarUpload}
+                                        accept="image/*"
+                                    >
+                                        <div style={{ position: 'relative', cursor: 'pointer' }}>
+                                            <Avatar
+                                                size={72}
+                                                src={avatarUrl || DEFAULT_AVATAR}
+                                                style={{ backgroundColor: 'var(--color-primary)' }}
+                                            />
+                                            <div className="user-options-greenhouse__avatar-badge">
+                                                <SettingOutlined style={{ fontSize: 12, color: 'var(--color-text-secondary)' }} />
+                                            </div>
+                                        </div>
+                                    </Upload>
+                                    <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                                        <Form.Item name="username" label="昵称" style={{ marginBottom: 12 }}>
+                                            <Input placeholder="你的称呼" maxLength={20} />
+                                        </Form.Item>
+                                        <Form.Item name="signature" label="签名" style={{ marginBottom: 0 }}>
+                                            <Input placeholder="一句短签名" maxLength={40} showCount />
+                                        </Form.Item>
                                     </div>
                                 </div>
-                            </Upload>
-                            <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-                                <Form.Item name="username" label="昵称" style={{ marginBottom: 12 }}>
-                                    <Input placeholder="你的称呼" maxLength={20} />
-                                </Form.Item>
-                                <Form.Item name="signature" label="签名" style={{ marginBottom: 0 }}>
-                                    <Input placeholder="一句短签名" maxLength={40} showCount />
-                                </Form.Item>
-                            </div>
-                        </div>
+                            </section>
 
-                        <Divider style={{ margin: '8px 0 20px' }} />
-                        <Title level={5} style={{ marginTop: 0 }}>称呼</Title>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-                            <Form.Item name="companionTone" label="风格">
-                                <Select>
-                                    <Option value="gentle">温柔</Option>
-                                    <Option value="calm">克制</Option>
-                                    <Option value="light">轻松</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="companionNameUsage" label="称呼频率">
-                                <Select>
-                                    <Option value="balanced">自然</Option>
-                                    <Option value="always">经常</Option>
-                                    <Option value="minimal">尽量少</Option>
-                                </Select>
-                            </Form.Item>
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
-                            <Form.Item name="companionUseCustomName" label="自定义称呼" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
-                            <Form.Item name="companionLateNightCare" label="深夜提醒" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
-                            <Form.Item name="companionFocusCare" label="专注鼓励" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
-                        </div>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.companionUseCustomName !== curr.companionUseCustomName} noStyle>
-                            {({ getFieldValue }) => getFieldValue('companionUseCustomName') ? (
-                                <Form.Item name="companionCustomName" label="自定义名称" style={{ marginTop: 4 }}>
-                                    <Input placeholder="例如：小满" maxLength={20} />
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>称呼</Title>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                                    <Form.Item name="companionTone" label="风格">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="gentle">温柔</Option>
+                                            <Option value="calm">克制</Option>
+                                            <Option value="light">轻松</Option>
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="companionNameUsage" label="称呼频率">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="balanced">自然</Option>
+                                            <Option value="always">经常</Option>
+                                            <Option value="minimal">尽量少</Option>
+                                        </Select>
+                                    </Form.Item>
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
+                                    <Form.Item name="companionUseCustomName" label="自定义称呼" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                    <Form.Item name="companionLateNightCare" label="深夜提醒" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                    <Form.Item name="companionFocusCare" label="专注鼓励" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                </div>
+                                <Form.Item shouldUpdate={(prev, curr) => prev.companionUseCustomName !== curr.companionUseCustomName} noStyle>
+                                    {({ getFieldValue }) => getFieldValue('companionUseCustomName') ? (
+                                        <Form.Item name="companionCustomName" label="自定义名称" style={{ marginTop: 4 }}>
+                                            <Input placeholder="例如：小满" maxLength={20} />
+                                        </Form.Item>
+                                    ) : null}
                                 </Form.Item>
-                            ) : null}
-                        </Form.Item>
+                            </section>
 
-                        <Divider style={{ margin: '8px 0 20px' }} />
-                        <Title level={5} style={{ marginTop: 0 }}>界面</Title>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-                            <Form.Item name="closeAction" label="关闭窗口时">
-                                <Select>
-                                    <Option value="ask">每次询问</Option>
-                                    <Option value="quit">直接退出</Option>
-                                    <Option value="tray">隐藏到系统托盘</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>界面</Title>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+                                    <Form.Item name="closeAction" label="关闭窗口时">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="ask">每次询问</Option>
+                                            <Option value="quit">直接退出</Option>
+                                            <Option value="tray">隐藏到系统托盘</Option>
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                </div>
+                            </section>
                         </div>
                     </Form>
                 </div>
@@ -1515,7 +1509,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: activeTab === 'display' ? (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
@@ -1538,98 +1532,107 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
                     <Form form={form} layout="vertical">
                         <Title level={4} style={sectionTitleStyle}>时间设置</Title>
-                        <Title level={5} style={{ marginTop: 0 }}>周历显示范围</Title>
-
-                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                            <Form.Item name="startHour" label="开始时间" style={{ flex: '1 1 220px' }}>
-                                <Select>
-                                    {Array.from({ length: 12 }, (_, i) => (
-                                        <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
-                                    ))}
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="endHour" label="结束时间" style={{ flex: '1 1 220px' }}>
-                                <Select>
-                                    {Array.from({ length: 13 }, (_, i) => (
-                                        <Option key={i + 12} value={i + 12}>{(i + 12).toString().padStart(2, '0')}:00</Option>
-                                    ))}
-                                </Select>
-                            </Form.Item>
-                        </div>
-
-                        <Divider style={{ margin: '12px 0 16px' }} />
-
-                        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                            <Form.Item name="startOfWeek" label="周起始" style={{ flex: '1 1 180px' }}>
-                                <Select>
-                                    <Option value={1}>周一</Option>
-                                    <Option value={0}>周日</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="dayStartHour" label="新的一天" style={{ flex: '1 1 180px' }}>
-                                <Select>
-                                    {Array.from({ length: 13 }, (_, i) => (
-                                        <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
-                                    ))}
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="timeFormat" label="时间制" style={{ flex: '1 1 220px' }}>
-                                <Select>
-                                    <Option value="24h">24 小时制</Option>
-                                    <Option value="12h">12 小时制</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="dateFormat" label="日期格式" style={{ flex: '1 1 260px' }}>
-                                <Select>
-                                    <Option value="YYYY-MM-DD">YYYY-MM-DD</Option>
-                                    <Option value="YYYY年MM月DD日">YYYY年MM月DD日</Option>
-                                    <Option value="MM/DD/YYYY">MM/DD/YYYY</Option>
-                                    <Option value="DD.MM.YYYY">DD.MM.YYYY</Option>
-                                </Select>
-                            </Form.Item>
-                            <Form.Item name="dateSeparator" label="日期分隔符" style={{ width: 140 }}>
-                                <Select>
-                                    <Option value="-">-</Option>
-                                    <Option value="/">/</Option>
-                                    <Option value=".">.</Option>
-                                </Select>
-                            </Form.Item>
-                        </div>
-
-                        <Divider style={{ margin: '12px 0 16px' }} />
-                        <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-                            <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
-                            <Form.Item shouldUpdate={(prev, curr) => prev.notifyDailySummary !== curr.notifyDailySummary} noStyle>
-                                {({ getFieldValue }) => getFieldValue('notifyDailySummary') ? (
-                                    <Form.Item name="notifyDailySummaryTime" label="提醒时间" style={{ marginBottom: 0 }}>
-                                        <TimePicker format="HH:mm" style={{ width: '100%' }} />
+                        <div className="user-options-greenhouse__card-stack">
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>周历显示范围</Title>
+                                <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+                                    <Form.Item name="startHour" label="开始时间">
+                                        <Select classNames={selectClassNames}>
+                                            {Array.from({ length: 12 }, (_, i) => (
+                                                <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
+                                            ))}
+                                        </Select>
                                     </Form.Item>
-                                ) : null}
-                            </Form.Item>
-                            <Form.Item name="notifyFocusReminder" label="专注休息提醒" valuePropName="checked">
-                                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-                            </Form.Item>
-                            <Form.Item shouldUpdate={(prev, curr) => prev.notifyFocusReminder !== curr.notifyFocusReminder} noStyle>
-                                {({ getFieldValue }) => getFieldValue('notifyFocusReminder') ? (
-                                    <Form.Item label="提醒间隔" style={{ marginBottom: 0 }}>
-                                        <Space size={8} align="center">
-                                            <Form.Item name="notifyFocusReminderInterval" noStyle>
-                                                <InputNumber min={60} step={30} style={{ width: 120, height: 32 }} />
+                                    <Form.Item name="endHour" label="结束时间">
+                                        <Select classNames={selectClassNames}>
+                                            {Array.from({ length: 13 }, (_, i) => (
+                                                <Option key={i + 12} value={i + 12}>{(i + 12).toString().padStart(2, '0')}:00</Option>
+                                            ))}
+                                        </Select>
+                                    </Form.Item>
+                                </div>
+                            </section>
+
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>日期与时间格式</Title>
+                                <div className="user-options-greenhouse__form-grid">
+                                    <Form.Item name="startOfWeek" label="周起始">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value={1}>周一</Option>
+                                            <Option value={0}>周日</Option>
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="dayStartHour" label="新的一天">
+                                        <Select classNames={selectClassNames}>
+                                            {Array.from({ length: 13 }, (_, i) => (
+                                                <Option key={i} value={i}>{i.toString().padStart(2, '0')}:00</Option>
+                                            ))}
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="timeFormat" label="时间制">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="24h">24 小时制</Option>
+                                            <Option value="12h">12 小时制</Option>
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="dateFormat" label="日期格式">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="YYYY-MM-DD">YYYY-MM-DD</Option>
+                                            <Option value="YYYY年MM月DD日">YYYY年MM月DD日</Option>
+                                            <Option value="MM/DD/YYYY">MM/DD/YYYY</Option>
+                                            <Option value="DD.MM.YYYY">DD.MM.YYYY</Option>
+                                        </Select>
+                                    </Form.Item>
+                                    <Form.Item name="dateSeparator" label="日期分隔符">
+                                        <Select classNames={selectClassNames}>
+                                            <Option value="-">-</Option>
+                                            <Option value="/">/</Option>
+                                            <Option value=".">.</Option>
+                                        </Select>
+                                    </Form.Item>
+                                </div>
+                            </section>
+
+                            <section className="user-options-greenhouse__section-card">
+                                <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
+                                <div className="user-options-greenhouse__form-grid">
+                                    <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                    <Form.Item shouldUpdate={(prev, curr) => prev.notifyDailySummary !== curr.notifyDailySummary} noStyle>
+                                        {({ getFieldValue }) => getFieldValue('notifyDailySummary') ? (
+                                            <Form.Item name="notifyDailySummaryTime" label="提醒时间" style={{ marginBottom: 0 }}>
+                                                <TimePicker
+                                                    format="HH:mm"
+                                                    style={{ width: '100%' }}
+                                                    classNames={timePickerClassNames}
+                                                />
                                             </Form.Item>
-                                            <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>分钟</span>
-                                        </Space>
+                                        ) : null}
                                     </Form.Item>
-                                ) : null}
-                            </Form.Item>
+                                    <Form.Item name="notifyFocusReminder" label="专注休息提醒" valuePropName="checked">
+                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                    </Form.Item>
+                                    <Form.Item shouldUpdate={(prev, curr) => prev.notifyFocusReminder !== curr.notifyFocusReminder} noStyle>
+                                        {({ getFieldValue }) => getFieldValue('notifyFocusReminder') ? (
+                                            <Form.Item label="提醒间隔" style={{ marginBottom: 0 }}>
+                                                <Space size={8} align="center">
+                                                    <Form.Item name="notifyFocusReminderInterval" noStyle>
+                                                        <InputNumber min={60} step={30} style={{ width: 120, height: 32 }} />
+                                                    </Form.Item>
+                                                    <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>分钟</span>
+                                                </Space>
+                                            </Form.Item>
+                                        ) : null}
+                                    </Form.Item>
+                                </div>
+                            </section>
                         </div>
                     </Form>
                 </div>
@@ -1645,7 +1648,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: activeTab === 'focus' ? (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
@@ -1668,7 +1671,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: activeTab === 'ai' ? (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
@@ -1703,7 +1706,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: activeTab === 'data' ? (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
@@ -1729,7 +1732,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             ),
             children: activeTab === 'about' ? (
                 <div
-                    className={contentScrollbar.scrollbarClassName}
+                    className={pageScrollClassName}
                     onScroll={contentScrollbar.handleScroll}
                     style={tabContentStyle}
                 >
@@ -1746,12 +1749,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     ];
 
     return (
-        <Modal
-            title="用户选项"
+        <GreenhouseModal
             open={visible}
-            onCancel={handleRequestClose}
-            width="min(920px, calc(100vw - 48px))"
-            style={{ top: USER_OPTIONS_MODAL_TOP_OFFSET }}
+            title="用户选项"
+            subtitle="个人资料、显示、时间、专注、AI 与数据设置"
+            onClose={handleRequestClose}
+            kind="form"
+            size="wide"
+            width="min(960px, calc(100vw - 48px))"
+            fixedFooter
+            bodyClassName="user-options-greenhouse"
+            dataTestId="user-options-greenhouse-shell"
+            maskClosable={false}
             footer={[
                 <Button key="close" onClick={handleRequestClose}>
                     关闭
@@ -1766,16 +1775,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     保存设置
                 </Button>,
             ]}
-            maskClosable={false}
-            styles={{
-                body: {
-                    height: USER_OPTIONS_MODAL_BODY_HEIGHT,
-                    maxHeight: USER_OPTIONS_MODAL_BODY_MAX_HEIGHT,
-                    padding: 0,
-                    overflow: 'hidden',
-                    display: 'flex',
-                },
-            }}
         >
             <Form form={form} component={false} />
             <Tabs
@@ -1785,10 +1784,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 destroyOnHidden
                 tabPlacement="start"
                 className="user-options-tabs"
-                style={{ height: '100%', flex: 1, minWidth: 0 }}
-                tabBarStyle={{ margin: 0, padding: '18px 0', minWidth: 180 }}
+                style={{ flex: 1, height: '100%', minWidth: 0 }}
+                tabBarStyle={{ margin: 0, minWidth: 180 }}
             />
-        </Modal>
+        </GreenhouseModal>
     );
 };
 

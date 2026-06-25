@@ -189,7 +189,7 @@ describe('UserOptionsModal daily summary sections', () => {
   it('loads and saves daily summary section visibility settings through the display settings drag layout', async () => {
     render(
       <AntdApp>
-        <UserOptionsModal visible onClose={() => {}} />
+        <UserOptionsModal visible onClose={() => {}} initialTab="display" />
       </AntdApp>,
     );
 
@@ -197,9 +197,7 @@ describe('UserOptionsModal daily summary sections', () => {
     expect(screen.getByRole('tab', { name: /时间设置/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /数据设置/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /提醒与通知/ })).not.toBeInTheDocument();
-
-    const displayTab = await screen.findByRole('tab', { name: /显示设置/ });
-    fireEvent.click(displayTab);
+    expect(screen.getByRole('tab', { name: /显示设置/ })).toHaveAttribute('aria-selected', 'true');
 
     expect(await screen.findByText('强调色')).toBeInTheDocument();
     expect(screen.queryByText('自动切换')).not.toBeInTheDocument();

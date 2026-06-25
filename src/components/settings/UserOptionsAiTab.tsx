@@ -18,6 +18,7 @@ import {
   getAIProviderPreset,
 } from '../../shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../shared/ai/endpointProfile';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 const { Title, Text } = Typography;
 
@@ -334,149 +335,150 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     <Form form={form} layout="vertical">
       <Title level={4} style={sectionTitleStyle}>AI 助手</Title>
 
-      <Form.Item
-        name="aiProviderPreset"
-        label="提供商"
-        rules={[{ required: true, message: '请选择 AI provider' }]}
-      >
-        <Select
-          placeholder="选择要接入的模型服务"
-          onChange={handleProviderChange}
-          options={[...providerOptions, ...fallbackProviderOptions]}
-          optionLabelProp="label"
-        />
-      </Form.Item>
-
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <Form.Item
-          name="aiBaseUrl"
-          label="Base URL"
-          style={{ flex: '1 1 320px' }}
-        >
-          <Input
-            aria-label="AI Base URL"
-            placeholder={selectedPreset?.defaultBaseUrl ?? 'https://api.example.com/v1'}
-            onBlur={onAiBaseUrlCommit}
-            onPressEnter={onAiBaseUrlCommit}
-          />
-        </Form.Item>
-        <Form.Item
-          name="aiModel"
-          label="模型"
-          style={{ flex: '1 1 260px' }}
-          extra={[modelDiscoveryLine?.text, providerModelHint].filter(Boolean).join(' ')}
-          validateStatus={modelDiscoveryLine?.type === 'danger' ? 'error' : undefined}
-        >
-          <AutoComplete
-            options={modelOptions}
-            filterOption={(inputValue, option) =>
-              String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
-            }
+      <div className="user-options-greenhouse__card-stack">
+        <section className="user-options-greenhouse__section-card">
+          <Title level={5} style={{ marginTop: 0 }}>接入信息</Title>
+          <Form.Item
+            name="aiProviderPreset"
+            label="提供商"
+            rules={[{ required: true, message: '请选择 AI provider' }]}
           >
-            <Input
-              aria-label="AI Model"
-              placeholder={selectedPreset?.modelPlaceholder ?? 'your-model-name'}
+            <Select
+              placeholder="选择要接入的模型服务"
+              onChange={handleProviderChange}
+              options={[...providerOptions, ...fallbackProviderOptions]}
+              optionLabelProp="label"
+              classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
             />
-          </AutoComplete>
-        </Form.Item>
-      </div>
+          </Form.Item>
 
-      <div
-        data-testid="ai-settings-switch-row"
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}
-      >
-        <Form.Item
-          name="aiEnableStreaming"
-          label="启用流式输出"
-          valuePropName="checked"
-        >
-          <Switch
-            aria-label="启用流式输出"
-            checkedChildren="开启"
-            unCheckedChildren="关闭"
-          />
-        </Form.Item>
+          <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+            <Form.Item
+              name="aiBaseUrl"
+              label="Base URL"
+            >
+              <Input
+                aria-label="AI Base URL"
+                placeholder={selectedPreset?.defaultBaseUrl ?? 'https://api.example.com/v1'}
+                onBlur={onAiBaseUrlCommit}
+                onPressEnter={onAiBaseUrlCommit}
+              />
+            </Form.Item>
+            <Form.Item
+              name="aiModel"
+              label="模型"
+              extra={[modelDiscoveryLine?.text, providerModelHint].filter(Boolean).join(' ')}
+              validateStatus={modelDiscoveryLine?.type === 'danger' ? 'error' : undefined}
+            >
+              <AutoComplete
+                options={modelOptions}
+                filterOption={(inputValue, option) =>
+                  String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
+                }
+                classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+              >
+                <Input
+                  aria-label="AI Model"
+                  placeholder={selectedPreset?.modelPlaceholder ?? 'your-model-name'}
+                />
+              </AutoComplete>
+            </Form.Item>
+          </div>
 
-        <Form.Item
-          name="aiAllowWellnessWrites"
-          label="允许 AI 写入健康记录"
-          valuePropName="checked"
-        >
-          <Switch
-            aria-label="允许 AI 写入健康记录"
-            checkedChildren="开启"
-            unCheckedChildren="关闭"
-          />
-        </Form.Item>
-      </div>
-
-      <Form.Item
-        label={<label htmlFor="ai-api-key-input">API Key</label>}
-        style={{ marginBottom: 12 }}
-      >
-        <Input.Password
-          id="ai-api-key-input"
-          placeholder="输入当前设备使用的 API Key"
-          value={aiKeyDraft}
-          onChange={(event) => onAiKeyDraftChange(event.target.value)}
-          onBlur={onAiKeyBlur}
-          onPressEnter={onAiKeyPressEnter}
-        />
-      </Form.Item>
-
-      <Space wrap size={12}>
-        <Button
-          aria-label="测试连接"
-          data-testid="ai-settings-validate-connection"
-          onClick={onValidateAiConnection}
-          loading={aiValidationLoading}
-        >
-          测试连接
-        </Button>
-      </Space>
-
-      <Space
-        orientation="vertical"
-        size={6}
-        style={{ width: '100%', marginTop: 16 }}
-      >
-        <Text type={secretStatusLine.type}>{secretStatusLine.text}</Text>
-        <div
-          data-testid="ai-validation-status"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '10px 12px',
-            borderRadius: 10,
-            background: 'var(--color-bg-subtle)',
-          }}
-        >
-          <span
-            aria-label={validationStatusMeta.label}
-            role="img"
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: '50%',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: validationStatusMeta.color,
-              background: validationStatusMeta.background,
-              flexShrink: 0,
-            }}
+          <Form.Item
+            label={<label htmlFor="ai-api-key-input">API Key</label>}
+            style={{ marginBottom: 0 }}
           >
-            {validationStatusMeta.icon}
-          </span>
-          <Text type={validationStatusLine.type} style={{ marginBottom: 0 }}>
-            {validationStatusLine.text}
-          </Text>
-        </div>
-        {inlineWarnings.map((warning) => (
-          <Text key={warning} type="warning">{warning}</Text>
-        ))}
-      </Space>
+            <Input.Password
+              id="ai-api-key-input"
+              placeholder="输入当前设备使用的 API Key"
+              value={aiKeyDraft}
+              onChange={(event) => onAiKeyDraftChange(event.target.value)}
+              onBlur={onAiKeyBlur}
+              onPressEnter={onAiKeyPressEnter}
+            />
+          </Form.Item>
+        </section>
+
+        <section className="user-options-greenhouse__section-card">
+          <Title level={5} style={{ marginTop: 0 }}>连接与权限</Title>
+          <div
+            data-testid="ai-settings-switch-row"
+            className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two"
+          >
+            <Form.Item
+              name="aiEnableStreaming"
+              label="启用流式输出"
+              valuePropName="checked"
+            >
+              <Switch
+                aria-label="启用流式输出"
+                checkedChildren="开启"
+                unCheckedChildren="关闭"
+              />
+            </Form.Item>
+
+            <Form.Item
+              name="aiAllowWellnessWrites"
+              label="允许 AI 写入健康记录"
+              valuePropName="checked"
+            >
+              <Switch
+                aria-label="允许 AI 写入健康记录"
+                checkedChildren="开启"
+                unCheckedChildren="关闭"
+              />
+            </Form.Item>
+          </div>
+
+          <Space wrap size={12}>
+            <Button
+              aria-label="测试连接"
+              data-testid="ai-settings-validate-connection"
+              onClick={onValidateAiConnection}
+              loading={aiValidationLoading}
+            >
+              测试连接
+            </Button>
+          </Space>
+
+          <Space
+            orientation="vertical"
+            size={6}
+            style={{ width: '100%', marginTop: 16 }}
+          >
+            <Text type={secretStatusLine.type}>{secretStatusLine.text}</Text>
+            <div
+              data-testid="ai-validation-status"
+              className="user-options-greenhouse__inline-status"
+            >
+              <span
+                aria-label={validationStatusMeta.label}
+                role="img"
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: '50%',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: validationStatusMeta.color,
+                  background: validationStatusMeta.background,
+                  flexShrink: 0,
+                }}
+              >
+                {validationStatusMeta.icon}
+              </span>
+              <Text type={validationStatusLine.type} style={{ marginBottom: 0 }}>
+                {validationStatusLine.text}
+              </Text>
+            </div>
+            {inlineWarnings.map((warning) => (
+              <Text key={warning} type="warning">{warning}</Text>
+            ))}
+          </Space>
+        </section>
+      </div>
     </Form>
   );
 };

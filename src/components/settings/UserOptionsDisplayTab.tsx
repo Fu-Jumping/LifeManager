@@ -1,7 +1,8 @@
 import React from 'react';
-import { Divider, Form, Select, Switch, Typography } from 'antd';
+import { Form, Select, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -14,35 +15,25 @@ const dailySummaryBoardStyle: React.CSSProperties = {
 };
 
 const dailySummaryColumnStyle: React.CSSProperties = {
-  background: 'var(--color-bg-subtle)',
-  border: '1px solid var(--color-border-light)',
-  borderRadius: 18,
   padding: 16,
-  minHeight: 360,
   display: 'flex',
   flexDirection: 'column',
   gap: 12,
 };
 
 const dailySummaryCardStyle: React.CSSProperties = {
-  background: 'var(--color-bg-container)',
-  border: '1px solid var(--color-border)',
-  borderRadius: 14,
   padding: '14px 16px',
   display: 'flex',
   alignItems: 'center',
   gap: 12,
   color: 'var(--color-text-main)',
   cursor: 'grab',
-  boxShadow: '0 4px 12px var(--color-shadow)',
 };
 
 const dailySummaryEmptyStateStyle: React.CSSProperties = {
   color: 'var(--color-text-tertiary)',
   textAlign: 'center',
   padding: '24px 12px',
-  borderRadius: 12,
-  border: '1px dashed var(--color-border-light)',
 };
 
 type DailySummarySectionItem = {
@@ -105,10 +96,9 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           data-testid={`daily-summary-dropzone-${droppableId}`}
           ref={provided.innerRef}
           {...provided.droppableProps}
-          style={{
-            ...dailySummaryColumnStyle,
-            background: snapshot.isDraggingOver ? 'var(--color-bg-item-hover)' : dailySummaryColumnStyle.background,
-          }}
+          className="user-options-greenhouse__daily-column"
+          style={dailySummaryColumnStyle}
+          data-dragging-over={snapshot.isDraggingOver ? 'true' : 'false'}
         >
           <div>
             <Title level={5} style={{ marginTop: 0, marginBottom: 6 }}>{title}</Title>
@@ -124,11 +114,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                     {...dragProvided.dragHandleProps}
                     data-testid={`daily-summary-section-card-${item.key}`}
                     aria-label={`每日总结板块 ${item.label}`}
+                    className="user-options-greenhouse__daily-card"
                     style={{
                       ...dailySummaryCardStyle,
-                      boxShadow: dragSnapshot.isDragging
-                        ? '0 10px 24px var(--color-shadow)'
-                        : dailySummaryCardStyle.boxShadow,
+                      ...(dragSnapshot.isDragging ? { transform: 'translateY(-2px)' } : {}),
                       ...dragProvided.draggableProps.style,
                     }}
                   >
@@ -150,7 +139,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
               </Draggable>
             ))}
             {items.length === 0 ? (
-              <div style={dailySummaryEmptyStateStyle}>
+              <div className="user-options-greenhouse__empty-state" style={dailySummaryEmptyStateStyle}>
                 <Text type="secondary">
                   {droppableId === 'visible' ? '暂无显示中的板块' : '暂无隐藏中的板块'}
                 </Text>
@@ -167,54 +156,59 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     <Form form={form} layout="vertical">
       <Title level={4} style={sectionTitleStyle}>显示设置</Title>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-        <Form.Item name="theme" label="强调色">
-          <Select>
-            <Option value="emerald">翠叶</Option>
-            <Option value="sunrise">朝阳</Option>
-            <Option value="sky">晴空</Option>
-            <Option value="sunset">暮光</Option>
-            <Option value="mist">晨雾</Option>
-          </Select>
-        </Form.Item>
-        <Form.Item name="showSplashScreen" label="开屏动画" valuePropName="checked">
-          <Switch checkedChildren="开启" unCheckedChildren="关闭" />
-        </Form.Item>
+      <div className="user-options-greenhouse__card-stack">
+        <section className="user-options-greenhouse__section-card">
+          <Title level={5} style={{ marginTop: 0 }}>界面显示</Title>
+          <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+            <Form.Item name="theme" label="强调色">
+              <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                <Option value="emerald">翠叶</Option>
+                <Option value="sunrise">朝阳</Option>
+                <Option value="sky">晴空</Option>
+                <Option value="sunset">暮光</Option>
+                <Option value="mist">晨雾</Option>
+              </Select>
+            </Form.Item>
+            <Form.Item name="showSplashScreen" label="开屏动画" valuePropName="checked">
+              <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+            </Form.Item>
+          </div>
+        </section>
+
+        <section className="user-options-greenhouse__section-card">
+          <Title level={5} style={{ marginTop: 0 }}>每日总结</Title>
+          <Form.Item shouldUpdate noStyle>
+            {({ getFieldsValue }) => {
+              const values = getFieldsValue(true);
+              const visibleSections = DAILY_SUMMARY_SECTION_ITEMS.filter(
+                (item) => values[item.fieldName] !== false,
+              );
+              const hiddenSections = DAILY_SUMMARY_SECTION_ITEMS.filter(
+                (item) => values[item.fieldName] === false,
+              );
+
+              return (
+                <DragDropContext onDragEnd={handleDailySummaryDragEnd}>
+                  <div style={dailySummaryBoardStyle}>
+                    {renderDailySummaryColumn(
+                      'visible',
+                      '显示中',
+                      '页面和导出图都会显示。',
+                      visibleSections,
+                    )}
+                    {renderDailySummaryColumn(
+                      'hidden',
+                      '已隐藏',
+                      '页面和导出图都会隐藏。',
+                      hiddenSections,
+                    )}
+                  </div>
+                </DragDropContext>
+              );
+            }}
+          </Form.Item>
+        </section>
       </div>
-
-      <Divider style={{ margin: '24px 0 20px' }} />
-
-      <Title level={5} style={{ marginTop: 0 }}>每日总结</Title>
-      <Form.Item shouldUpdate noStyle>
-        {({ getFieldsValue }) => {
-          const values = getFieldsValue(true);
-          const visibleSections = DAILY_SUMMARY_SECTION_ITEMS.filter(
-            (item) => values[item.fieldName] !== false,
-          );
-          const hiddenSections = DAILY_SUMMARY_SECTION_ITEMS.filter(
-            (item) => values[item.fieldName] === false,
-          );
-
-          return (
-            <DragDropContext onDragEnd={handleDailySummaryDragEnd}>
-              <div style={dailySummaryBoardStyle}>
-                {renderDailySummaryColumn(
-                  'visible',
-                  '显示中',
-                  '页面和导出图都会显示。',
-                  visibleSections,
-                )}
-                {renderDailySummaryColumn(
-                  'hidden',
-                  '已隐藏',
-                  '页面和导出图都会隐藏。',
-                  hiddenSections,
-                )}
-              </div>
-            </DragDropContext>
-          );
-        }}
-      </Form.Item>
     </Form>
   );
 };

@@ -459,21 +459,23 @@ describe('UserOptionsModal AI settings', () => {
     });
   });
 
-  it('uses a viewport-constrained modal layout instead of a fixed 640px body height', async () => {
+  it('uses the greenhouse modal shell with measured-height transition instead of the old fixed body height', async () => {
     await renderAiSettingsModal();
 
     const dialog = screen.getByRole('dialog', { name: '用户选项' });
     const modal = dialog.closest('.ant-modal') ?? document.querySelector('.ant-modal');
     const body = modal?.querySelector('.ant-modal-body') ?? document.querySelector('.ant-modal-body');
+    const shell = screen.getByTestId('user-options-greenhouse-shell');
 
     expect(modal).not.toBeNull();
     expect(body).not.toBeNull();
-    expect(modal).toHaveStyle({ top: '24px' });
-    expect(body?.getAttribute('style') ?? '').toContain('height: calc(100vh - 192px)');
-    expect(body?.getAttribute('style') ?? '').toContain('max-height: 640px');
+    expect(modal).toHaveClass('greenhouse-modal');
+    expect(shell).toHaveClass('greenhouse-modal__shell');
+    expect(screen.getByText('个人资料、显示、时间、专注、AI 与数据设置')).toBeInTheDocument();
+    expect(body?.getAttribute('style') ?? '').not.toContain('height: calc(100vh - 192px)');
+    expect(body?.getAttribute('style') ?? '').not.toContain('max-height: 640px');
     expect(body).toHaveStyle({
-      display: 'flex',
-      overflow: 'hidden',
+      padding: '0px',
     });
   });
 
@@ -1362,5 +1364,46 @@ describe('UserOptionsModal AI settings', () => {
     });
 
     await expectAiModelFieldNotToContain('first-ready');
+  });
+
+  it('groups profile settings into greenhouse cards and keeps the tab rail outside the scroll area', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const shell = await screen.findByTestId('user-options-greenhouse-shell');
+    const tabs = shell.querySelector('.user-options-tabs');
+    const tabRail = shell.querySelector('.user-options-tabs > .ant-tabs-nav');
+    const scrollArea = shell.querySelector('.user-options-greenhouse__page-scroll');
+    const cards = Array.from(shell.querySelectorAll('.user-options-greenhouse__section-card'));
+
+    expect(tabs).toBeInTheDocument();
+    expect(tabRail).toBeInTheDocument();
+    expect(scrollArea).toBeInTheDocument();
+    expect(scrollArea).toHaveClass('transient-scrollbars');
+    expect(scrollArea?.contains(tabRail as Node)).toBe(false);
+    expect(cards).toHaveLength(3);
+    expect(screen.getByText('昵称与签名')).toBeInTheDocument();
+    expect(screen.getByText('称呼')).toBeInTheDocument();
+    expect(screen.getByText('界面')).toBeInTheDocument();
+  });
+
+  it('groups AI connection fields and validation controls into two greenhouse cards', async () => {
+    await renderAiSettingsModal();
+
+    const shell = screen.getByTestId('user-options-greenhouse-shell');
+    const cards = Array.from(shell.querySelectorAll('.user-options-greenhouse__section-card'));
+    const connectionCard = screen.getByText('接入信息').closest('.user-options-greenhouse__section-card');
+    const validationCard = screen.getByText('连接与权限').closest('.user-options-greenhouse__section-card');
+
+    expect(cards).toHaveLength(2);
+    expect(connectionCard).toContainElement(screen.getByLabelText('AI Base URL'));
+    expect(connectionCard).toContainElement(screen.getByLabelText('AI Model'));
+    expect(connectionCard).toContainElement(screen.getByLabelText('API Key'));
+    expect(validationCard).toContainElement(screen.getByLabelText('启用流式输出'));
+    expect(validationCard).toContainElement(screen.getByLabelText('允许 AI 写入健康记录'));
+    expect(validationCard).toContainElement(screen.getByTestId('ai-settings-validate-connection'));
   });
 });

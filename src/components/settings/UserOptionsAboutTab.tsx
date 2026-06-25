@@ -4,10 +4,8 @@ import { Space, Typography } from 'antd';
 const { Title, Text, Paragraph } = Typography;
 
 const tabContentStyle: React.CSSProperties = {
-  padding: '0 20px 8px',
   flex: 1,
   minHeight: 0,
-  overflowY: 'auto',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -27,13 +25,15 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   return (
     <div style={tabContentStyle}>
       <div
+        className="user-options-greenhouse__section-card"
         style={{
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          minHeight: '100%',
-          padding: '24px 0',
+          width: '100%',
+          maxWidth: 540,
+          padding: '28px 24px',
         }}
       >
         <img
@@ -55,15 +55,13 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         </Text>
 
         <div
+          className="user-options-greenhouse__about-quote"
           style={{
-            background: 'var(--color-bg-layout)',
             padding: '24px',
-            borderRadius: 16,
             width: '100%',
             maxWidth: 460,
             textAlign: 'center',
             marginBottom: 24,
-            border: '1px solid var(--color-border)',
           }}
         >
           <Paragraph

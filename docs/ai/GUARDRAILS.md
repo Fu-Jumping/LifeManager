@@ -380,6 +380,14 @@
 - 防复犯检查项：组件测试必须模拟内容从高变低且内容区仍被旧高度撑大的场景；视觉 QA 的日期配置高度探针必须执行 `单日 -> 项目 -> 单日`，记录 `grew / shrunk / finalHeightNearInitial`，不能只看单向拉伸。
 - 关联模块：GreenhouseModal / TaskDateConfigModal / greenhouse-modal visual QA
 
+- 日期：2026-06-25
+- 错误现象：用户选项弹窗扩展到温室换肤时，如果继续沿用普通 Ant Design 设置弹窗的固定 body 高度、内层页签固定 100% 高度和普通白底卡片，内容项出现后虽然能容纳，但逆向隐藏该项时外壳不会随内容回收，底部容易留下空白，同时视觉上和任务域温室弹窗系统割裂。
+- 错误方向：把用户选项当成普通设置页单独换色，或在每个设置页内部各自加滚动 / 固定高度；只验证“内容出现”路径，不验证“内容消失后外壳缩回”路径。
+- 正确做法：用户选项这类大设置弹窗也应接入统一 `GreenhouseModal` 外壳，使用同一套玻璃材质、固定底部操作区、浮在弹窗上方的小面板、覆盖式细滑块和高度测量逻辑；内部页签与设置卡片只负责内容组织，不再持有旧的整窗固定高度。动态项关闭后必须移除真实内容节点，让外壳按内容真实边界重新量高并顺滑回收。
+- 触发条件：调整 `UserOptionsModalContent`、`UserOptionsDisplayTab`、`UserOptionsAiTab`、`UserOptionsDataTab`、用户选项页签布局、设置卡片样式、输入 / 选择 / 时间控件，或把温室大弹窗系统推广到其它设置类弹窗时。
+- 防复犯检查项：组件测试必须覆盖用户选项温室外壳、旧固定高度不存在、下拉小面板挂统一温室类名、动态设置项打开后再关闭会移除内容节点；人工验收必须检查弹窗不是普通白底设置框，内容减少后底部不留空白。
+- 关联模块：UserOptionsModalContent / UserOptionsDisplayTab / UserOptionsAiTab / UserOptionsDataTab / UserOptionsAboutTab / GreenhouseModal
+
 - 日期：2026-06-20
 - 错误现象：任务管理 Figma 高拟真实现中，顶部视图切换、今日任务进度、主列表卡、任务行、滚动条和装饰贴图虽有接入，但整体元素偏大，顶部按钮在窄窗口下位移/换行，列表右侧滚动条占据真实横向空间，顶部视图切换区域没有准确体现设计稿的连体上边界。
 - 错误方向：把设计稿当成可自由二次发挥的风格参考；只保留局部绿色和少量贴图，忽略 Figma 结构本身；同时直接套用 1920 设计稿里的大字号和固定宽度，没有按 LifeManager 实际 App 壳尺寸做整体尺度适配。
@@ -1641,3 +1649,10 @@
 - 落地动作：`DailySummaryExport` 页脚新增 `导出时间 YYYY-MM-DD HH:mm`，保留无 `Generated on` 合同；专注记录列表增加两列导出布局并移除 legend chips；manifest 语义图标修正；CSS 更新标题、Markdown 正文、footer、顶部羽化和黄绿色卡片材质；Recharts grid/reference line 不透明度和 `strokeWidth` 加强；组件测试覆盖这些视觉合同。
 - 后续约束：后续不要把 `专注记录` 的短图例 chips 恢复到记录卡，也不要让记录图标再次与睡眠图标重复；页脚可显示中文导出时间，但不得恢复英文 `Generated on`；卡片色应保持浅黄绿色而非高饱和偏黄；背景羽化只能作为原竖图上的叠层，不改变 `ExportedImageBackground.png`、顶端贴图和底端贴图合同。
 - 关联模块：DailySummaryExport / figma asset manifest / DailySummaryExport.test / DailySummary export visual QA
+
+- 日期：2026-06-25
+- 对话类型：关键修改 / 防复犯
+- 对话摘要：用户指出用户选项弹窗内容区与背景区分度不够，基础设置、AI 助手等页面不应继续依赖分割线分段；左侧页签栏不应跟着右侧内容一起滚动；右侧内容区需要显式滚动条且保持温室细滑块风格。
+- 落地动作：用户选项弹窗继续复用 `GreenhouseModal`，内容区改为卡片分组；基础设置拆为“昵称与签名 / 称呼 / 界面”三张卡，AI 助手拆为“接入信息 / 连接与权限”两张卡；右侧页签内容使用独立滚动区并保留覆盖式细滑块，左侧页签栏从滚动区中脱离；补齐签名、模型、API Key、登录态 JSON 等输入槽的温室玻璃样式覆盖。
+- 后续约束：后续调整用户选项或同类设置弹窗时，不要恢复大段分割线式布局；内容分组应优先用统一玻璃卡片；左侧导航必须保持固定可见，不能放进右侧滚动容器；内容滚动条必须是无底色轨道、覆盖式细滑块，不占内容宽高；密码框、组合输入框、多行文本和懒加载页签内输入框都要纳入主题覆盖，不得漏出纯白底。
+- 关联模块：UserOptionsModal / UserOptionsModalContent / UserOptions settings tabs / GreenhouseModal / transient scrollbars
