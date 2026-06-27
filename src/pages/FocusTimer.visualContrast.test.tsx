@@ -371,7 +371,8 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(focusGardenCss).toContain('.focus-main-card__ring-wrap::before');
     expect(focusGardenCss).toContain('text-shadow');
     expect(focusGardenCss).toContain('overflow: visible');
-    expect(focusGardenCss).toContain('box-shadow: none');
+    expect(focusGardenCss).toContain('var(--focus-glass-condensation-mist)');
+    expect(focusGardenCss).toContain('var(--greenhouse-stone-top-offset)');
     const titleShadowBlock = focusGardenCss.match(
       /\.focus-main-card__timer-copy h2\s*\{[^}]*\}/,
     )?.[0] ?? '';
@@ -385,6 +386,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(subtitleShadowBlock).toContain('0 1px 2px rgba(0, 0, 0, 0.72)');
     expect(subtitleShadowBlock).toContain('0 10px 20px rgba(0, 0, 0, 0.3)');
     expect(focusControlsCss).toContain('.focus-control-buttons__button');
+    expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
     expect(focusControlsCss).toContain("[data-unavailable='true']");
     expect(focusControlsCss).not.toContain(".focus-control-buttons__button[aria-disabled='true']");
     expect(focusControlsCss).toContain('drop-shadow(0 12px 22px rgba(43, 76, 35, 0.24))');

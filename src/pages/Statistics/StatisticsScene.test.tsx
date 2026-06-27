@@ -8,6 +8,21 @@ import type { DBData } from '../../types';
 import StatisticsScene from './StatisticsScene';
 import { STATISTICS_SCROLL_TEST_IDS, isAllowedStatisticsScrollTestId } from './statisticsScrollContracts';
 
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+const statisticsCss = nodeFs.readFileSync('src/pages/Statistics/StatisticsScene.css', 'utf8');
+
+const getCssBlock = (cssText: string, selectorPattern: RegExp) => {
+  const match = cssText.match(selectorPattern);
+  expect(match).not.toBeNull();
+  return match?.[1] ?? '';
+};
+
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PieChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
@@ -90,7 +105,10 @@ describe('StatisticsScene Figma contracts', () => {
   it('uses migrated Figma assets for the scene, category nav, summary shelf, and export button', () => {
     renderScene();
 
-    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-background-asset', 'mq4ojjn5-s4j7p12.png');
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(screen.getByTestId('statistics-figma-scene').getAttribute('style') || '').not.toContain('mq4ojjn5-s4j7p12');
+    expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
     expect(screen.getByTestId('statistics-workspace')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出统计图');
     expect(screen.getByRole('button', { name: '全部总览' })).toHaveTextContent('全部');
@@ -109,6 +127,70 @@ describe('StatisticsScene Figma contracts', () => {
     expect(document.querySelector('[data-chart-title="习惯趋势"]')).toBeInTheDocument();
     expect(document.querySelector('[data-chart-title="睡眠趋势"]')).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('.figma');
+  });
+
+  it('uses shared greenhouse glass only on the workspace, controls, and second-level card shells', () => {
+    expect(statisticsCss).toContain('--statistics-stone-top-offset: var(--greenhouse-stone-top-offset);');
+    expect(statisticsCss).toContain('--statistics-page-inset: var(--greenhouse-page-inset);');
+    expect(statisticsCss).toContain('--statistics-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);');
+    expect(statisticsCss).toContain('--statistics-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);');
+    expect(statisticsCss).toContain('--statistics-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);');
+
+    const sceneBlock = getCssBlock(statisticsCss, /\.statistics-figma-scene\s*\{([\s\S]*?)\n\}/);
+    expect(sceneBlock).toContain('background: transparent');
+
+    const workspaceBlock = getCssBlock(statisticsCss, /\.statistics-workspace\s*\{([\s\S]*?)\n\}/);
+    expect(workspaceBlock).toContain('bottom: var(--statistics-stone-top-offset)');
+    expect(workspaceBlock).toContain('var(--statistics-page-inset)');
+    expect(workspaceBlock).toContain('var(--statistics-glass-condensation-mist)');
+    expect(workspaceBlock).toContain('var(--statistics-glass-condensation-droplets)');
+    expect(workspaceBlock).toContain('var(--statistics-glass-condensation-streaks)');
+    expect(workspaceBlock).toContain('backdrop-filter');
+    expect(workspaceBlock).toContain('inset 0 2px 0');
+
+    const topbarBlock = getCssBlock(statisticsCss, /\.statistics-topbar\s*\{([\s\S]*?)\n\}/);
+    expect(topbarBlock).toContain('var(--statistics-glass-condensation-mist)');
+    expect(topbarBlock).toContain('backdrop-filter');
+
+    const controlBlock = getCssBlock(
+      statisticsCss,
+      /\.statistics-range-tabs,\s*\.statistics-range-picker,\s*\.statistics-export-button\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(controlBlock).toContain('var(--statistics-glass-condensation-droplets)');
+    expect(controlBlock).toContain('var(--statistics-glass-condensation-streaks)');
+    expect(controlBlock).toContain('backdrop-filter');
+
+    const categoryBlock = getCssBlock(statisticsCss, /\.statistics-category-nav\s*\{([\s\S]*?)\n\}/);
+    expect(categoryBlock).toContain('var(--statistics-glass-condensation-mist)');
+    expect(categoryBlock).toContain('backdrop-filter');
+
+    const summaryBlock = getCssBlock(statisticsCss, /^\.statistics-summary-band\s*\{([\s\S]*?)\n\}/m);
+    expect(summaryBlock).toContain('var(--statistics-glass-condensation-mist)');
+    expect(summaryBlock).toContain('backdrop-filter');
+
+    const cardShellBlock = getCssBlock(
+      statisticsCss,
+      /\.statistics-metric-card,\s*\.statistics-chart-card,\s*\.statistics-detail-card,\s*\.statistics-progress-kpi\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(cardShellBlock).toContain('var(--statistics-glass-condensation-mist)');
+    expect(cardShellBlock).toContain('var(--statistics-glass-condensation-droplets)');
+    expect(cardShellBlock).toContain('var(--statistics-glass-condensation-streaks)');
+    expect(cardShellBlock).toContain('backdrop-filter');
+
+    const projectRowsBlock = getCssBlock(
+      statisticsCss,
+      /\.statistics-project-row,\s*\.statistics-record-row,\s*\.statistics-factor-row\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(projectRowsBlock).not.toContain('statistics-glass-condensation');
+    expect(projectRowsBlock).not.toContain('backdrop-filter');
+
+    const heatmapCellBlock = getCssBlock(statisticsCss, /\.statistics-heatmap-grid span\s*\{([\s\S]*?)\n\}/);
+    expect(heatmapCellBlock).not.toContain('statistics-glass-condensation');
+    expect(heatmapCellBlock).not.toContain('backdrop-filter');
+
+    const chartPlotBlock = getCssBlock(statisticsCss, /\.statistics-chart-card__plot\s*\{([\s\S]*?)\n\}/);
+    expect(chartPlotBlock).not.toContain('statistics-glass-condensation');
+    expect(chartPlotBlock).not.toContain('backdrop-filter');
   });
 
   it('pages horizontally with arrows and keyboard without cycling', () => {

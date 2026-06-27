@@ -899,10 +899,10 @@
 .mdxeditor-popup-container [class*='tooltip'],
 .notes-mdxeditor-dark-mode .mdxeditor-popup-container [role="tooltip"],
 .notes-mdxeditor-dark-mode .mdxeditor-popup-container [class*='tooltip'] {
-  background: var(--notes-editor-tooltip-bg) !important;
-  color: var(--notes-editor-tooltip-text) !important;
-  border: 1px solid var(--notes-editor-tooltip-border) !important;
-  box-shadow: var(--notes-editor-tooltip-shadow);
+  background: #000 !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  border: none !important;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
   border-radius: 999px !important;
   padding: 6px 10px !important;
   line-height: 1.25;
@@ -911,7 +911,7 @@
 .notes-toolbar-tooltip .ant-tooltip-inner {
   background: var(--notes-editor-tooltip-bg) !important;
   color: var(--notes-editor-tooltip-text) !important;
-  border: 1px solid var(--notes-editor-tooltip-border) !important;
+  border: none !important;
   border-radius: 999px;
   box-shadow: var(--notes-editor-tooltip-shadow);
   padding: 6px 10px;
@@ -919,21 +919,29 @@
 }
 
 .notes-toolbar-tooltip {
-  --notes-editor-tooltip-bg: var(--color-bg-elevated);
-  --notes-editor-tooltip-text: var(--color-text-main);
-  --notes-editor-tooltip-border: var(--color-border);
-  --notes-editor-tooltip-shadow: 0 8px 20px color-mix(in srgb, #000, transparent 88%);
+  --notes-editor-tooltip-bg: #000;
+  --notes-editor-tooltip-text: rgba(255, 255, 255, 0.96);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  --antd-arrow-background-color: var(--notes-editor-tooltip-bg);
 }
 
 body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
-  --notes-editor-tooltip-bg: color-mix(in srgb, var(--color-bg-layout), #000 14%);
-  --notes-editor-tooltip-text: var(--color-text-main, #F3F4F6);
-  --notes-editor-tooltip-border: color-mix(in srgb, var(--color-border), #fff 14%);
-  --notes-editor-tooltip-shadow: 0 10px 24px color-mix(in srgb, #000, transparent 66%);
+  --notes-editor-tooltip-bg: #000;
+  --notes-editor-tooltip-text: rgba(255, 255, 255, 0.96);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
 }
 
-.notes-toolbar-tooltip .ant-tooltip-arrow::before {
+.notes-toolbar-tooltip .ant-tooltip-arrow::before,
+.notes-toolbar-tooltip .ant-tooltip-arrow::after {
   background: var(--notes-editor-tooltip-bg) !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.notes-toolbar-tooltip .ant-tooltip-arrow {
+  filter: none !important;
 }
 
 .notes-toolbar-tooltip-anchor {
@@ -1323,6 +1331,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   font-size: 16px;
   line-height: 1.75;
   max-width: none;
+  position: relative;
 }
 
 .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,
@@ -1755,4 +1764,779 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
     background: white !important;
     color: black !important;
   }
+}
+
+.notes-root.notes-greenhouse {
+  --notes-greenhouse-stone-top-offset: var(--greenhouse-stone-top-offset);
+  --notes-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
+  --notes-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
+  --notes-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
+  --notes-glass-blur: 7px;
+  --notes-glass-saturate: 148%;
+  --notes-glass-shell: rgba(253, 252, 244, 0.68);
+  --notes-glass-tray: rgba(249, 252, 238, 0.58);
+  --notes-glass-border: rgba(213, 226, 195, 0.86);
+  --notes-glass-top-highlight: rgba(255, 255, 255, 0.84);
+  --notes-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --notes-glass-bottom-edge: rgba(127, 166, 113, 0.18);
+  --notes-glass-shadow: rgba(72, 102, 67, 0.10);
+  --notes-glass-mist-topbar: -244px -118px;
+  --notes-glass-droplets-topbar: 268px 126px;
+  --notes-glass-streaks-topbar: 96px -214px;
+  --notes-glass-mist-sidebar: 154px -176px;
+  --notes-glass-droplets-sidebar: -228px 112px;
+  --notes-glass-streaks-sidebar: 302px 178px;
+  --notes-glass-mist-editor: -136px 92px;
+  --notes-glass-droplets-editor: 236px -164px;
+  --notes-glass-streaks-editor: -288px -76px;
+  padding: 10px var(--greenhouse-page-inset) var(--notes-greenhouse-stone-top-offset);
+  box-sizing: border-box;
+  gap: 16px;
+  color: var(--greenhouse-text-strong);
+}
+
+.notes-root.notes-figma-scene {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 10px var(--greenhouse-page-inset) var(--notes-greenhouse-stone-top-offset);
+  background: transparent;
+  isolation: isolate;
+}
+
+.notes-root.notes-figma-scene > * {
+  position: relative;
+  z-index: 1;
+}
+
+.notes-figma-topbar {
+  overflow: visible;
+}
+
+.notes-figma-topbar__search.ant-input-affix-wrapper {
+  width: min(633px, 100%);
+}
+
+.notes-figma-topbar__plant {
+  flex: 0 0 auto;
+  width: clamp(28px, 2.2vw, 38px);
+  height: clamp(44px, 5.2vh, 62px);
+  object-fit: contain;
+  margin-inline: clamp(2px, 0.6vw, 12px);
+  pointer-events: none;
+  align-self: center;
+}
+
+.notes-figma-topbar__actions {
+  flex-wrap: nowrap;
+}
+
+.notes-figma-sidebar {
+  --notes-sidebar-decor-outset: clamp(27px, 8.44%, 32px);
+  --notes-sidebar-decor-right-spill: clamp(14px, 4.49%, 17px);
+  --notes-sidebar-decor-vine-width: clamp(62px, 19.3%, 73px);
+  --notes-sidebar-decor-can-width: clamp(87px, 27.2%, 103px);
+  --notes-sidebar-decor-can-right: clamp(17px, 5.28%, 20px);
+  flex: 0 0 auto;
+  width: clamp(320px, 24vw, 379px) !important;
+  flex-basis: clamp(320px, 24vw, 379px);
+  will-change: width, flex-basis, box-shadow, filter;
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1), flex-basis 520ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 520ms ease, filter 520ms ease;
+}
+
+.notes-figma-sidebar.is-collapsed {
+  flex-basis: 72px;
+  width: 72px !important;
+}
+
+.notes-figma-sidebar .notes-sidebar-rail {
+  animation: notes-sidebar-rail-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.notes-figma-sidebar .notes-sidebar-content,
+.notes-figma-sidebar .notes-sidebar-import,
+.notes-figma-sidebar .notes-sidebar-header,
+.notes-figma-sidebar .notes-sidebar-resize {
+  transition: opacity 360ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.notes-figma-sidebar.is-collapsed .notes-figma-sidebar__bottom-decor {
+  opacity: 0;
+  transform: translateY(10px) scale(0.96);
+}
+
+@keyframes notes-sidebar-rail-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.notes-figma-sidebar__header-plant {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 44px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.notes-figma-sidebar__bottom-decor {
+  position: absolute;
+  left: calc(-1 * var(--notes-sidebar-decor-outset));
+  right: auto;
+  bottom: 0;
+  z-index: 0;
+  width: calc(100% + var(--notes-sidebar-decor-outset) + var(--notes-sidebar-decor-right-spill));
+  height: clamp(228px, 39.8%, 286px);
+  opacity: 0.96;
+  transform: translateY(0) scale(1);
+  transition: opacity 420ms ease, transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.notes-figma-sidebar__bottom-decor img {
+  position: absolute;
+  object-fit: contain;
+}
+
+.notes-figma-sidebar__bottom-decor img:nth-child(1) {
+  left: 0;
+  bottom: 7px;
+  width: var(--notes-sidebar-decor-vine-width);
+  height: auto;
+  transform: rotate(180deg);
+}
+
+.notes-figma-sidebar__bottom-decor img:nth-child(2) {
+  right: 0;
+  top: 0;
+  width: var(--notes-sidebar-decor-vine-width);
+  height: auto;
+}
+
+.notes-figma-sidebar__bottom-decor img:nth-child(3) {
+  right: var(--notes-sidebar-decor-can-right);
+  bottom: 0;
+  width: var(--notes-sidebar-decor-can-width);
+  height: auto;
+}
+
+.notes-figma-sidebar .notes-sidebar-content,
+.notes-figma-sidebar .notes-sidebar-import {
+  position: relative;
+  z-index: 1;
+}
+
+.notes-figma-sidebar .notes-sidebar-content {
+  flex: 1 1 auto;
+  height: calc(100% - 73px);
+}
+
+.notes-figma-sidebar .notes-tree {
+  padding: 22px 12px 10px;
+}
+
+.notes-figma-sidebar .notes-tree .ant-tree-treenode {
+  padding-bottom: 8px;
+}
+
+.notes-figma-sidebar .notes-tree .ant-tree-node-content-wrapper {
+  min-height: 42px;
+  color: var(--greenhouse-text-strong);
+}
+
+.notes-figma-sidebar .notes-tree-node-row {
+  min-height: 42px;
+}
+
+.notes-figma-sidebar .notes-tree-node-label {
+  color: var(--greenhouse-text-strong);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.notes-figma-sidebar .notes-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+  background: rgba(213, 226, 199, 0.92) !important;
+  color: var(--greenhouse-text-strong) !important;
+}
+
+.notes-figma-sidebar .notes-tree .ant-tree-node-content-wrapper.ant-tree-node-selected .notes-tree-node-label,
+.notes-figma-sidebar .notes-tree .ant-tree-node-content-wrapper.ant-tree-node-selected .notes-tree-node-icon {
+  color: var(--greenhouse-text-strong);
+}
+
+.notes-figma-sidebar .notes-sidebar-import {
+  padding-bottom: clamp(68px, 9vh, 96px);
+}
+
+.notes-figma-editor {
+  isolation: isolate;
+}
+
+.notes-figma-editor__title-plant,
+.notes-figma-editor__right-plant,
+.notes-figma-editor__bottom-strip,
+.notes-figma-editor__right-vine,
+.notes-figma-editor__terrarium {
+  position: absolute;
+  z-index: 2;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.notes-figma-editor__title-plant {
+  top: 10px;
+  left: 18px;
+  width: 34px;
+  height: 42px;
+}
+
+.notes-figma-editor__right-plant {
+  right: clamp(10px, 2.1%, 24px);
+  bottom: clamp(12px, 1.7%, 18px);
+  width: clamp(172px, 22.7%, 261px);
+  max-height: 34%;
+}
+
+.notes-figma-editor__bottom-strip {
+  left: clamp(-8px, -0.8%, 0px);
+  bottom: 0;
+  width: clamp(214px, 27.1%, 311px);
+  max-height: clamp(76px, 15.3%, 110px);
+}
+
+.notes-figma-editor__right-vine {
+  top: clamp(88px, 14.4%, 116px);
+  right: clamp(-14px, -1.1%, 0px);
+  width: clamp(58px, 6.4%, 73px);
+  max-height: 34%;
+}
+
+.notes-figma-editor__terrarium {
+  top: clamp(-8px, -0.6%, 0px);
+  right: clamp(0px, 1.2%, 14px);
+  width: clamp(64px, 7.1%, 81px);
+  height: auto;
+}
+
+.notes-figma-editor .notes-titlebar {
+  padding-left: 62px;
+}
+
+.notes-greenhouse .notes-topbar {
+  --notes-glass-mist-position: var(--notes-glass-mist-topbar);
+  --notes-glass-droplets-position: var(--notes-glass-droplets-topbar);
+  --notes-glass-streaks-position: var(--notes-glass-streaks-topbar);
+  position: relative;
+  min-height: 78px;
+  margin: 0;
+  padding: 14px clamp(18px, 1.8vw, 28px);
+  border-color: var(--notes-glass-border);
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, var(--notes-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.12) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), var(--notes-glass-bottom-edge) calc(100% - 2px)),
+    var(--notes-glass-condensation-mist),
+    var(--notes-glass-condensation-droplets),
+    var(--notes-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, rgba(255, 255, 255, 0.24), transparent 18%),
+    radial-gradient(circle at 92% 8%, rgba(255, 255, 255, 0.18), transparent 16%),
+    radial-gradient(ellipse at 88% 86%, rgba(174, 218, 145, 0.14), transparent 34%),
+    linear-gradient(112deg, transparent 0 16%, rgba(255, 255, 255, 0.17) 22%, rgba(255, 255, 255, 0.05) 30%, transparent 38% 74%, rgba(255, 247, 215, 0.1) 82%, transparent 90%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(248, 252, 246, 0.12) 42%, rgba(232, 241, 228, 0.06)),
+    var(--notes-glass-shell);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 640px 640px, 560px 560px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--notes-glass-mist-position), var(--notes-glass-droplets-position), var(--notes-glass-streaks-position), center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 16px 34px var(--notes-glass-shadow),
+    inset 0 2px 0 var(--notes-glass-top-highlight),
+    inset 0 -1px 0 var(--notes-glass-bottom-edge),
+    inset 13px 0 22px var(--notes-glass-side-highlight),
+    inset -13px 0 22px rgba(102, 148, 90, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(var(--notes-glass-blur)) saturate(var(--notes-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--notes-glass-blur)) saturate(var(--notes-glass-saturate)) contrast(103%);
+}
+
+.notes-greenhouse .notes-topbar::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.78);
+  border-radius: 12px;
+  pointer-events: none;
+  background:
+    var(--notes-glass-condensation-mist),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 18% 82%, rgba(255, 255, 255, 0.12)),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.34), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.13), transparent 36%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 680px 680px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: -148px 30px, center, center, center;
+  opacity: 0.22;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.12),
+    inset 0 0 24px rgba(255, 255, 255, 0.13);
+}
+
+.notes-greenhouse .notes-topbar::after {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  z-index: 0;
+  border-radius: 13px;
+  pointer-events: none;
+  background-image:
+    var(--notes-glass-condensation-droplets),
+    var(--notes-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.15) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 24% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--notes-glass-droplets-position), var(--notes-glass-streaks-position), center, center;
+  opacity: 0.3;
+  mix-blend-mode: screen;
+}
+
+.notes-greenhouse .notes-topbar > * {
+  position: relative;
+  z-index: 1;
+}
+
+.notes-greenhouse .notes-topbar-left {
+  order: 1;
+}
+
+.notes-greenhouse .notes-topbar-left {
+  display: none;
+}
+
+.notes-greenhouse .notes-topbar-center {
+  order: 2;
+  justify-content: flex-start;
+  flex: 1 1 520px;
+}
+
+.notes-greenhouse .notes-topbar-right {
+  order: 4;
+  gap: 8px;
+}
+
+.notes-greenhouse .notes-topbar-search.ant-input-affix-wrapper {
+  width: min(640px, 100%);
+  height: 46px;
+  padding-inline: 20px;
+  border-radius: 999px;
+  border-color: rgba(207, 226, 194, 0.9);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.58) 52%, rgba(223, 239, 213, 0.4)),
+    rgba(253, 252, 247, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
+    0 4px 10px rgba(77, 111, 51, 0.08);
+  backdrop-filter: blur(8px) saturate(158%);
+  -webkit-backdrop-filter: blur(8px) saturate(158%);
+}
+
+.notes-greenhouse .notes-topbar-action.ant-btn {
+  position: relative;
+  height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border-color: rgba(207, 226, 194, 0.9);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.6) 52%, rgba(223, 239, 213, 0.42)),
+    rgba(253, 252, 247, 0.6);
+  color: var(--greenhouse-text-strong);
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14),
+    0 4px 10px rgba(77, 111, 51, 0.1);
+  overflow: hidden;
+  backdrop-filter: blur(10px) saturate(168%);
+  -webkit-backdrop-filter: blur(10px) saturate(168%);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 320ms ease, box-shadow 320ms ease, background-color 240ms ease;
+}
+
+.notes-greenhouse .notes-topbar-action--primary.ant-btn {
+  border-color: #6f9b42;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02) 34%, rgba(42, 103, 49, 0.18)),
+    #6e9a3e;
+  color: #fff;
+}
+
+.notes-greenhouse .notes-topbar-btn.ant-btn,
+.notes-greenhouse .notes-sidebar-info-btn.ant-btn,
+.notes-greenhouse .notes-sidebar-toggle.ant-btn,
+.notes-greenhouse .notes-rail-btn.ant-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  color: var(--greenhouse-text-strong);
+  overflow: hidden;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.68), rgba(239, 250, 232, 0.54)),
+    rgba(251, 251, 245, 0.48);
+  border-color: rgba(207, 226, 194, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12);
+  backdrop-filter: blur(8px) saturate(150%);
+  -webkit-backdrop-filter: blur(8px) saturate(150%);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 320ms ease, box-shadow 320ms ease, background-color 240ms ease;
+}
+
+.notes-greenhouse .notes-topbar-action.ant-btn::after,
+.notes-greenhouse .notes-topbar-btn.ant-btn::after,
+.notes-greenhouse .notes-sidebar-info-btn.ant-btn::after,
+.notes-greenhouse .notes-sidebar-toggle.ant-btn::after,
+.notes-greenhouse .notes-rail-btn.ant-btn::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.76) 0 16%, rgba(226, 255, 215, 0.4) 28%, rgba(255, 255, 255, 0.13) 42%, transparent 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.64);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+  pointer-events: none;
+}
+
+.notes-greenhouse .notes-topbar-action.ant-btn:active,
+.notes-greenhouse .notes-topbar-btn.ant-btn:active,
+.notes-greenhouse .notes-sidebar-info-btn.ant-btn:active,
+.notes-greenhouse .notes-sidebar-toggle.ant-btn:active,
+.notes-greenhouse .notes-rail-btn.ant-btn:active {
+  transform: translateY(1px) scale(0.985);
+  filter: brightness(1.04) saturate(1.06);
+}
+
+.notes-greenhouse .notes-topbar-action.ant-btn:active::after,
+.notes-greenhouse .notes-topbar-btn.ant-btn:active::after,
+.notes-greenhouse .notes-sidebar-info-btn.ant-btn:active::after,
+.notes-greenhouse .notes-sidebar-toggle.ant-btn:active::after,
+.notes-greenhouse .notes-rail-btn.ant-btn:active::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition-duration: 0.18s;
+}
+
+.notes-greenhouse .notes-topbar-action.ant-btn > *,
+.notes-greenhouse .notes-topbar-btn.ant-btn > *,
+.notes-greenhouse .notes-sidebar-info-btn.ant-btn > *,
+.notes-greenhouse .notes-sidebar-toggle.ant-btn > *,
+.notes-greenhouse .notes-rail-btn.ant-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.notes-greenhouse .notes-shell {
+  gap: 16px;
+}
+
+.notes-root.notes-figma-scene .notes-shell,
+.notes-greenhouse .notes-sidebar.notes-figma-sidebar {
+  overflow: visible;
+}
+
+.notes-greenhouse .notes-sidebar,
+.notes-greenhouse .notes-editor {
+  --notes-glass-mist-position: var(--notes-glass-mist-editor);
+  --notes-glass-droplets-position: var(--notes-glass-droplets-editor);
+  --notes-glass-streaks-position: var(--notes-glass-streaks-editor);
+  position: relative;
+  border-color: var(--notes-glass-border);
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, var(--notes-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.12) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), var(--notes-glass-bottom-edge) calc(100% - 2px)),
+    var(--notes-glass-condensation-mist),
+    var(--notes-glass-condensation-droplets),
+    var(--notes-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, rgba(255, 255, 255, 0.24), transparent 18%),
+    radial-gradient(circle at 92% 8%, rgba(255, 255, 255, 0.18), transparent 16%),
+    radial-gradient(ellipse at 88% 86%, rgba(174, 218, 145, 0.14), transparent 34%),
+    linear-gradient(112deg, transparent 0 16%, rgba(255, 255, 255, 0.17) 22%, rgba(255, 255, 255, 0.05) 30%, transparent 38% 74%, rgba(255, 247, 215, 0.1) 82%, transparent 90%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(248, 252, 246, 0.12) 42%, rgba(232, 241, 228, 0.06)),
+    var(--notes-glass-shell);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 640px 640px, 560px 560px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--notes-glass-mist-position), var(--notes-glass-droplets-position), var(--notes-glass-streaks-position), center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 16px 34px var(--notes-glass-shadow),
+    inset 0 2px 0 var(--notes-glass-top-highlight),
+    inset 0 -1px 0 var(--notes-glass-bottom-edge),
+    inset 13px 0 22px var(--notes-glass-side-highlight),
+    inset -13px 0 22px rgba(102, 148, 90, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(var(--notes-glass-blur)) saturate(var(--notes-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--notes-glass-blur)) saturate(var(--notes-glass-saturate)) contrast(103%);
+}
+
+.notes-greenhouse .notes-sidebar {
+  --notes-glass-mist-position: var(--notes-glass-mist-sidebar);
+  --notes-glass-droplets-position: var(--notes-glass-droplets-sidebar);
+  --notes-glass-streaks-position: var(--notes-glass-streaks-sidebar);
+}
+
+.notes-greenhouse .notes-sidebar::before,
+.notes-greenhouse .notes-editor::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.78);
+  border-radius: 12px;
+  pointer-events: none;
+  background:
+    var(--notes-glass-condensation-mist),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 18% 82%, rgba(255, 255, 255, 0.12)),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.34), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.13), transparent 36%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 680px 680px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 82px 206px, center, center, center;
+  opacity: 0.22;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.12),
+    inset 0 0 24px rgba(255, 255, 255, 0.13);
+}
+
+.notes-greenhouse .notes-sidebar::after,
+.notes-greenhouse .notes-editor::after {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  z-index: 0;
+  border-radius: 13px;
+  pointer-events: none;
+  background-image:
+    var(--notes-glass-condensation-droplets),
+    var(--notes-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.15) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 24% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--notes-glass-droplets-position), var(--notes-glass-streaks-position), center, center;
+  opacity: 0.3;
+  mix-blend-mode: screen;
+}
+
+.notes-greenhouse .notes-sidebar > *,
+.notes-greenhouse .notes-editor > * {
+  position: relative;
+  z-index: 2;
+}
+
+.notes-greenhouse .notes-sidebar > .notes-figma-sidebar__bottom-decor {
+  position: absolute;
+  z-index: 0;
+}
+
+.notes-greenhouse .notes-sidebar-header,
+.notes-greenhouse .notes-titlebar,
+.notes-greenhouse .notes-statusbar {
+  border-color: rgba(211, 219, 193, 0.84);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 250, 0.44), rgba(239, 248, 228, 0.28)),
+    rgba(255, 254, 248, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+}
+
+.notes-greenhouse .notes-sidebar-title,
+.notes-greenhouse .notes-title-input.ant-input {
+  color: var(--greenhouse-text-strong);
+}
+
+.notes-greenhouse .notes-tree,
+.notes-greenhouse .notes-editor-surface {
+  background: transparent;
+}
+
+.notes-greenhouse .notes-sidebar-import {
+  border-color: rgba(211, 219, 193, 0.84);
+}
+
+.notes-figma-sidebar .notes-sidebar-import {
+  display: none;
+}
+
+.notes-greenhouse .notes-sidebar-import-btn {
+  min-height: 48px;
+  border-color: rgba(111, 154, 62, 0.44);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.58), rgba(232, 245, 218, 0.48)),
+    rgba(240, 246, 226, 0.62);
+  color: var(--greenhouse-text);
+}
+
+.notes-greenhouse .notes-empty-card,
+.notes-greenhouse .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,
+.notes-greenhouse .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child {
+  border-color: rgba(211, 219, 193, 0.9);
+  background: rgba(255, 254, 248, 0.8) !important;
+  box-shadow:
+    0 12px 26px rgba(78, 98, 56, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.66);
+}
+
+.notes-greenhouse .notes-toolbar-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.notes-greenhouse .notes-mdxeditor [class*='toolbar'] {
+  background: rgba(255, 254, 248, 0.32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes-greenhouse .notes-topbar-action.ant-btn,
+  .notes-greenhouse .notes-topbar-btn.ant-btn,
+  .notes-greenhouse .notes-sidebar-info-btn.ant-btn,
+  .notes-greenhouse .notes-sidebar-toggle.ant-btn,
+  .notes-greenhouse .notes-rail-btn.ant-btn,
+  .notes-figma-sidebar,
+  .notes-figma-sidebar .notes-sidebar-content,
+  .notes-figma-sidebar .notes-sidebar-import,
+  .notes-figma-sidebar .notes-sidebar-header,
+  .notes-figma-sidebar .notes-sidebar-resize,
+  .notes-figma-sidebar__bottom-decor,
+  .notes-greenhouse .notes-topbar-action.ant-btn::after,
+  .notes-greenhouse .notes-topbar-btn.ant-btn::after,
+  .notes-greenhouse .notes-sidebar-info-btn.ant-btn::after,
+  .notes-greenhouse .notes-sidebar-toggle.ant-btn::after,
+  .notes-greenhouse .notes-rail-btn.ant-btn::after {
+    transition: none;
+  }
+
+  .notes-figma-sidebar .notes-sidebar-rail {
+    animation: none;
+  }
+
+  .notes-greenhouse .notes-topbar-action.ant-btn::after,
+  .notes-greenhouse .notes-topbar-btn.ant-btn::after,
+  .notes-greenhouse .notes-sidebar-info-btn.ant-btn::after,
+  .notes-greenhouse .notes-sidebar-toggle.ant-btn::after,
+  .notes-greenhouse .notes-rail-btn.ant-btn::after {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (max-width: 1320px) {
+  .notes-root.notes-greenhouse {
+    gap: 12px;
+    padding-inline: 16px;
+  }
+
+  .notes-greenhouse .notes-topbar {
+    min-height: 72px;
+    padding: 12px 16px;
+  }
+
+  .notes-greenhouse .notes-topbar-action.ant-btn {
+    height: 42px;
+    padding-inline: 16px;
+  }
+}
+
+.notes-greenhouse .notes-figma-topbar__plant {
+  order: 3;
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__title-plant,
+.notes-greenhouse .notes-editor > .notes-figma-editor__right-plant,
+.notes-greenhouse .notes-editor > .notes-figma-editor__bottom-strip,
+.notes-greenhouse .notes-editor > .notes-figma-editor__right-vine,
+.notes-greenhouse .notes-editor > .notes-figma-editor__terrarium {
+  position: absolute;
+  flex: 0 0 auto;
+  min-width: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__title-plant {
+  top: 10px;
+  left: 18px;
+  width: 34px;
+  height: 42px;
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__right-plant {
+  right: clamp(10px, 2.1%, 24px);
+  bottom: clamp(12px, 1.7%, 18px);
+  width: clamp(172px, 22.7%, 261px);
+  max-height: 34%;
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__bottom-strip {
+  left: clamp(-8px, -0.8%, 0px);
+  bottom: 0;
+  width: clamp(214px, 27.1%, 311px);
+  max-height: clamp(76px, 15.3%, 110px);
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__right-vine {
+  top: clamp(88px, 14.4%, 116px);
+  right: clamp(-14px, -1.1%, 0px);
+  width: clamp(58px, 6.4%, 73px);
+  max-height: 34%;
+}
+
+.notes-greenhouse .notes-editor > .notes-figma-editor__terrarium {
+  top: clamp(-8px, -0.6%, 0px);
+  right: clamp(0px, 1.2%, 14px);
+  width: clamp(64px, 7.1%, 81px);
+  height: auto;
+}
+
+.notes-figma-editor .notes-empty {
+  position: relative;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(28px, 4vw, 72px) clamp(84px, 11vw, 180px);
+}
+
+.notes-figma-editor .notes-empty-card {
+  width: min(560px, 100%);
+  min-width: min(100%, 360px);
+  writing-mode: horizontal-tb;
+}
+
+.notes-figma-editor .notes-empty-title,
+.notes-figma-editor .notes-empty-copy,
+.notes-figma-editor .notes-empty-actions {
+  writing-mode: horizontal-tb;
+  white-space: normal;
+}
+
+.notes-figma-editor .notes-empty-actions {
+  max-width: 100%;
+}
+
+.notes-figma-editor .notes-empty-actions .ant-btn {
+  max-width: 100%;
+  white-space: nowrap;
 }

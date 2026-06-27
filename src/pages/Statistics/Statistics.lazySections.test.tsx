@@ -110,6 +110,26 @@ describe('Statistics Figma scene sections', () => {
     vi.useRealTimers();
   });
 
+  it('shows a passive shared greenhouse workspace shell while the initial database load is pending', async () => {
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(() => new Promise(() => undefined)),
+      dbUpdate: vi.fn(),
+    };
+
+    const { default: Statistics } = await import('./index');
+
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+  });
+
   it('renders the Figma greenhouse shell without importing the old section components', async () => {
     vi.doMock('./components/Focus/FocusStatistics', () => {
       throw new Error('旧 FocusStatistics 不应参与新统计场景首屏');
@@ -133,7 +153,10 @@ describe('Statistics Figma scene sections', () => {
     );
 
     const scene = await screen.findByTestId('statistics-figma-scene');
-    expect(scene).toHaveAttribute('data-background-asset', 'mq4ojjn5-s4j7p12.png');
+    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(scene.getAttribute('style') || '').not.toContain('mq4ojjn5-s4j7p12');
+    expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
     expect(screen.getByTestId('statistics-horizontal-stage')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-topbar')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-category-nav')).toBeInTheDocument();

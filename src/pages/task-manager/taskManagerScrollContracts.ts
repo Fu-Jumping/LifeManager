@@ -22,7 +22,11 @@ export const TASK_MANAGER_NON_SCROLL_SHELL_TEST_IDS = [
   'task-manager-figma-scene',
   'task-manager-stage',
   'task-manager-workspace-shell',
+  'task-manager-top-band',
   'task-manager-toolbar',
+  'task-manager-view-switch-surface',
+  'task-manager-today-progress',
+  'task-manager-view-panel',
 ] as const;
 
 export type TaskManagerScrollTestId = (typeof TASK_MANAGER_SCROLL_TEST_IDS)[number];

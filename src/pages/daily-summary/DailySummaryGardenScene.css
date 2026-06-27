@@ -55,6 +55,18 @@
   z-index: 0;
 }
 
+.lm-page-viewport--shared-greenhouse .daily-summary-garden {
+  background: transparent;
+}
+
+.lm-page-viewport--shared-greenhouse .daily-summary-garden__scene-bg {
+  display: none;
+}
+
+.lm-page-viewport--shared-greenhouse .daily-summary-garden__backdrop {
+  display: none;
+}
+
 .daily-summary-garden__content {
   position: relative;
   z-index: 1;
@@ -71,8 +83,24 @@
   margin: 4px clamp(16px, 1.5vw, 24px) 0;
   border: 1px solid color-mix(in srgb, var(--daily-summary-garden-border), #fff 16%);
   border-radius: 0 0 34px 34px;
-  background: linear-gradient(180deg, rgba(252, 251, 246, 0.98), rgba(248, 246, 236, 0.98));
-  box-shadow: 0 14px 28px rgba(121, 134, 86, 0.09);
+  background:
+    var(--daily-summary-glass-condensation-mist),
+    var(--daily-summary-glass-condensation-streaks),
+    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.58), transparent 30%),
+    radial-gradient(ellipse at 88% 94%, rgba(169, 212, 142, 0.16), transparent 34%),
+    linear-gradient(108deg, transparent 0 18%, rgba(255, 255, 255, 0.18) 24%, transparent 32% 70%, rgba(255, 246, 208, 0.12) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(253, 252, 247, 0.74), rgba(244, 249, 239, 0.34));
+  background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 620px 620px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  box-shadow:
+    0 16px 34px rgba(92, 111, 72, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(140, 168, 119, 0.18),
+    inset 12px 0 24px rgba(255, 255, 255, 0.13),
+    inset -12px 0 24px rgba(91, 133, 78, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px) saturate(150%) contrast(103%);
+  -webkit-backdrop-filter: blur(8px) saturate(150%) contrast(103%);
   overflow: hidden;
 }
 
@@ -82,8 +110,30 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(251, 249, 239, 0.98) 0%, rgba(251, 249, 239, 0.94) 22%, rgba(251, 249, 239, 0.62) 38%, rgba(251, 249, 239, 0.16) 54%, transparent 66%),
-    radial-gradient(circle at 14% 8%, rgba(255, 242, 185, 0.58), transparent 26%);
+    var(--daily-summary-glass-condensation-mist),
+    linear-gradient(90deg, rgba(251, 249, 239, 0.9) 0%, rgba(251, 249, 239, 0.82) 22%, rgba(251, 249, 239, 0.56) 38%, rgba(251, 249, 239, 0.14) 54%, transparent 66%),
+    radial-gradient(circle at 14% 8%, rgba(255, 242, 185, 0.48), transparent 26%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 38%, rgba(190, 217, 181, 0.08));
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 620px 620px, 100% 100%, 100% 100%, 100% 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.daily-summary-garden__hero::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 0 0 32px 32px;
+  background-image:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(110deg, transparent 0 20%, rgba(255, 255, 255, 0.18) 27%, rgba(255, 255, 255, 0.04) 34%, transparent 42% 74%, rgba(255, 247, 209, 0.12) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 26% 76%, rgba(121, 166, 105, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 620px 620px, 780px 780px, 100% 100%, 100% 100%;
+  opacity: 0.38;
+  mix-blend-mode: screen;
   pointer-events: none;
   z-index: 1;
 }
@@ -1576,6 +1626,32 @@
   --daily-summary-card-border: #d9dfc8;
   --daily-summary-card-border-soft: rgba(217, 223, 200, 0.74);
   --daily-summary-card-shadow: 0 14px 28px rgba(97, 112, 66, 0.08);
+  --daily-summary-glass-condensation-mist: url('../../assets/greenhouse-modal/condensation-mist.png');
+  --daily-summary-glass-condensation-droplets: url('../../assets/greenhouse-modal/condensation-droplets.png');
+  --daily-summary-glass-condensation-streaks: url('../../assets/greenhouse-modal/condensation-streaks.png');
+  --daily-summary-glass-blur: 7px;
+  --daily-summary-glass-saturate: 148%;
+  --daily-summary-glass-mist-opacity: 0.2;
+  --daily-summary-glass-droplet-opacity: 0.34;
+  --daily-summary-glass-green-tint: 0.12;
+  --daily-summary-glass-edge-strength: 0.7;
+  --daily-summary-glass-corner-strength: 0.44;
+  --daily-summary-glass-control-opacity: 0.6;
+  --daily-summary-glass-border-color: rgba(206, 224, 192, 0.9);
+  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
+  --daily-summary-glass-bottom-edge: rgba(130, 166, 123, 0.2);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.2);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.09);
+  --daily-summary-glass-mist-position: 0 0;
+  --daily-summary-glass-streak-position: 0 0;
+  --daily-summary-glass-droplet-position: 0 0;
+  --daily-summary-goals-section-mist-position: -96px -132px;
+  --daily-summary-goals-section-streak-position: -220px 84px;
+  --daily-summary-goals-section-droplet-position: 148px -164px;
 }
 
 .daily-summary-garden__stage-board {
@@ -1596,6 +1672,141 @@
   grid-template-rows: minmax(0, 0.34fr) minmax(0, 1fr);
 }
 
+.daily-summary-garden-panel--sleep,
+.daily-summary-garden-panel--diet {
+  --daily-summary-glass-blur: 5px;
+  --daily-summary-glass-saturate: 138%;
+  --daily-summary-glass-mist-opacity: 0.16;
+  --daily-summary-glass-droplet-opacity: 0.24;
+  --daily-summary-glass-green-tint: 0.08;
+}
+
+.daily-summary-garden-panel--sleep {
+  --daily-summary-glass-edge-strength: 0.62;
+  --daily-summary-glass-corner-strength: 0.38;
+  --daily-summary-glass-control-opacity: 0.56;
+  --daily-summary-glass-border-color: rgba(210, 226, 196, 0.86);
+  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.76);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.84);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.13);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.1);
+  --daily-summary-glass-bottom-edge: rgba(130, 166, 123, 0.16);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.17);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.13);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.075);
+  --daily-summary-glass-mist-position: -36px -84px;
+  --daily-summary-glass-streak-position: 112px -52px;
+  --daily-summary-glass-droplet-position: -144px 96px;
+}
+
+.daily-summary-garden-panel--diet {
+  --daily-summary-glass-edge-strength: 0.74;
+  --daily-summary-glass-corner-strength: 0.46;
+  --daily-summary-glass-control-opacity: 0.62;
+  --daily-summary-glass-border-color: rgba(206, 224, 192, 0.92);
+  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
+  --daily-summary-glass-bottom-edge: rgba(148, 184, 130, 0.12);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.2);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.09);
+  --daily-summary-glass-mist-position: -210px 128px;
+  --daily-summary-glass-streak-position: 246px 64px;
+  --daily-summary-glass-droplet-position: -88px -196px;
+}
+
+.daily-summary-garden-panel--focus,
+.daily-summary-garden-panel--journal,
+.daily-summary-garden-panel--tomorrow {
+  --daily-summary-glass-blur: 7px;
+  --daily-summary-glass-saturate: 148%;
+  --daily-summary-glass-mist-opacity: 0.22;
+  --daily-summary-glass-droplet-opacity: 0.34;
+  --daily-summary-glass-green-tint: 0.12;
+}
+
+.daily-summary-garden-panel--focus {
+  --daily-summary-glass-edge-strength: 0.7;
+  --daily-summary-glass-corner-strength: 0.44;
+  --daily-summary-glass-control-opacity: 0.6;
+  --daily-summary-glass-border-color: rgba(202, 222, 190, 0.9);
+  --daily-summary-glass-shell-surface: rgba(250, 253, 246, 0.72);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.87);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.15);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
+  --daily-summary-glass-bottom-edge: rgba(132, 170, 124, 0.18);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.19);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.15);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.1);
+  --daily-summary-glass-mist-position: 188px -118px;
+  --daily-summary-glass-streak-position: -164px 76px;
+  --daily-summary-glass-droplet-position: 84px 168px;
+}
+
+.daily-summary-garden-panel--journal {
+  --daily-summary-glass-edge-strength: 0.72;
+  --daily-summary-glass-corner-strength: 0.45;
+  --daily-summary-glass-control-opacity: 0.61;
+  --daily-summary-glass-border-color: rgba(203, 223, 190, 0.9);
+  --daily-summary-glass-shell-surface: rgba(252, 252, 246, 0.72);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
+  --daily-summary-glass-bottom-edge: rgba(132, 170, 124, 0.18);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.2);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.15);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.1);
+  --daily-summary-glass-mist-position: 124px 214px;
+  --daily-summary-glass-streak-position: -260px -110px;
+  --daily-summary-glass-droplet-position: 210px -74px;
+}
+
+.daily-summary-garden-panel--tomorrow {
+  --daily-summary-glass-edge-strength: 0.72;
+  --daily-summary-glass-corner-strength: 0.45;
+  --daily-summary-glass-control-opacity: 0.61;
+  --daily-summary-glass-border-color: rgba(201, 222, 189, 0.9);
+  --daily-summary-glass-shell-surface: rgba(250, 253, 246, 0.72);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
+  --daily-summary-glass-bottom-edge: rgba(132, 170, 124, 0.18);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.2);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.15);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.1);
+  --daily-summary-glass-mist-position: 296px 172px;
+  --daily-summary-glass-streak-position: -92px -248px;
+  --daily-summary-glass-droplet-position: -248px 42px;
+}
+
+.daily-summary-garden-panel--goals {
+  --daily-summary-glass-blur: 9px;
+  --daily-summary-glass-saturate: 152%;
+  --daily-summary-glass-mist-opacity: 0.3;
+  --daily-summary-glass-droplet-opacity: 0.46;
+  --daily-summary-glass-green-tint: 0.16;
+  --daily-summary-glass-edge-strength: 0.86;
+  --daily-summary-glass-corner-strength: 0.58;
+  --daily-summary-glass-control-opacity: 0.68;
+  --daily-summary-glass-border-color: rgba(190, 214, 184, 0.92);
+  --daily-summary-glass-shell-surface: rgba(246, 252, 240, 0.7);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.92);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.21);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.17);
+  --daily-summary-glass-bottom-edge: rgba(124, 164, 115, 0.14);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.29);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.23);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.12);
+  --daily-summary-glass-mist-position: -172px -236px;
+  --daily-summary-glass-streak-position: 310px -42px;
+  --daily-summary-glass-droplet-position: 136px 228px;
+  --daily-summary-goals-section-mist-position: 240px -186px;
+  --daily-summary-goals-section-streak-position: -312px 126px;
+  --daily-summary-goals-section-droplet-position: -196px -238px;
+}
+
 .daily-summary-garden-panel__inner,
 .daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner,
 .daily-summary-garden-panel--diet .daily-summary-garden-panel__inner,
@@ -1605,14 +1816,32 @@
 .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner {
   position: relative;
   padding: 7px 5px 7px 7px;
-  border: 1px solid var(--daily-summary-card-border);
+  border: 1px solid var(--daily-summary-glass-border-color);
   border-radius: 16px;
-  background: var(--daily-summary-card-surface);
+  background:
+    linear-gradient(90deg, var(--daily-summary-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), var(--daily-summary-glass-side-highlight-soft) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, calc(var(--daily-summary-glass-edge-strength) * 0.26)) 0 2px, transparent 2px calc(100% - 2px), var(--daily-summary-glass-bottom-edge) calc(100% - 2px)),
+    var(--daily-summary-glass-condensation-mist),
+    var(--daily-summary-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, var(--daily-summary-glass-corner-highlight), transparent 18%),
+    radial-gradient(circle at 92% 7%, var(--daily-summary-glass-corner-highlight-soft), transparent 16%),
+    radial-gradient(ellipse at 88% 90%, rgba(181, 224, 145, var(--daily-summary-glass-green-tint)), transparent 34%),
+    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, calc(var(--daily-summary-glass-edge-strength) * 0.27)) 20%, rgba(255, 255, 255, 0.05) 27%, transparent 36% 74%, rgba(255, 247, 215, 0.11) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(248, 252, 246, 0.14) 38%, rgba(232, 241, 228, 0.06)),
+    var(--daily-summary-glass-shell-surface);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 680px 680px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--daily-summary-glass-mist-position), var(--daily-summary-glass-streak-position), center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, normal, normal, normal, normal, normal, normal;
   box-shadow:
-    var(--daily-summary-card-shadow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.46);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+    0 14px 26px var(--daily-summary-glass-shell-shadow),
+    inset 0 2px 0 var(--daily-summary-glass-top-highlight),
+    inset 0 -1px 0 var(--daily-summary-glass-bottom-edge),
+    inset 10px 0 18px rgba(255, 255, 255, 0.16),
+    inset -10px 0 18px rgba(102, 148, 90, 0.07),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+  backdrop-filter: blur(var(--daily-summary-glass-blur)) saturate(var(--daily-summary-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--daily-summary-glass-blur)) saturate(var(--daily-summary-glass-saturate)) contrast(103%);
   overflow: hidden;
 }
 
@@ -1629,9 +1858,21 @@
   border: 1px solid var(--daily-summary-card-border);
   border-radius: 12px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08)),
-    rgba(253, 252, 247, 0.1);
-  box-shadow: none;
+    var(--daily-summary-glass-condensation-mist),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.42), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.16), transparent 36%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.16)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 32% 74%, rgba(206, 230, 210, 0.1));
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 600px 600px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-glass-mist-position), center, center, center, center;
+  opacity: var(--daily-summary-glass-mist-opacity);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.14),
+    inset 0 0 24px rgba(255, 255, 255, 0.16),
+    inset 6px 0 14px rgba(255, 255, 255, 0.1),
+    inset -6px 0 14px rgba(98, 143, 88, 0.05);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   pointer-events: none;
@@ -1645,7 +1886,22 @@
 .daily-summary-garden-panel--journal .daily-summary-garden-panel__inner::after,
 .daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::after,
 .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner::after {
-  content: none;
+  content: '';
+  position: absolute;
+  inset: 9px 7px 9px 9px;
+  z-index: 1;
+  border-radius: 13px;
+  pointer-events: none;
+  background-image:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.16) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 24% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-glass-droplet-position), var(--daily-summary-glass-streak-position), center, center;
+  opacity: var(--daily-summary-glass-droplet-opacity);
+  mix-blend-mode: screen;
 }
 
 .daily-summary-garden-panel__header,
@@ -2059,6 +2315,96 @@
   font-size: 12px;
 }
 
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner {
+  transition: transform 520ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 520ms ease, box-shadow 520ms ease;
+  will-change: transform, filter;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner:active,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__inner:active,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__inner:active,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__inner:active,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner:active,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner:active {
+  transform: translateY(1px) scale(0.997);
+  filter: brightness(1.025) saturate(1.03);
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm,
+.daily-summary-garden-panel--diet .daily-summary-diet-card__entry,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(210, 229, 198, 0.92);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.68), rgba(239, 250, 232, var(--daily-summary-glass-control-opacity)) 52%, rgba(223, 239, 213, 0.42)),
+    rgba(253, 252, 247, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14),
+    0 4px 10px rgba(77, 111, 51, 0.1);
+  backdrop-filter: blur(10px) saturate(170%);
+  -webkit-backdrop-filter: blur(10px) saturate(170%);
+  transition: transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 360ms ease, box-shadow 360ms ease;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm::after,
+.daily-summary-garden-panel--diet .daily-summary-diet-card__entry::after,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.74) 0 16%, rgba(226, 255, 215, 0.38) 28%, rgba(255, 255, 255, 0.12) 42%, transparent 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+  pointer-events: none;
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm:active,
+.daily-summary-garden-panel--diet .daily-summary-diet-card__entry:active,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn:active {
+  transform: translateY(1px) scale(0.985);
+  filter: brightness(1.04) saturate(1.06);
+}
+
+.daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm:active::after,
+.daily-summary-garden-panel--diet .daily-summary-diet-card__entry:active::after,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn:active::after {
+  opacity: 0.58;
+  transform: translate(-50%, -50%) scale(1);
+}
+
 .daily-summary-garden-panel--focus .daily-summary-garden-panel__body {
   padding: 6px 16px 14px;
 }
@@ -2272,6 +2618,34 @@
 
   .daily-summary-garden-panel--tomorrow::before {
     right: -52px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--focus .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--journal .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__inner,
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm,
+  .daily-summary-garden-panel--diet .daily-summary-diet-card__entry,
+  .daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn,
+  .daily-summary-garden-panel--sleep .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--focus .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--diet .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--journal .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--goals .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--tomorrow .daily-summary-garden-panel__actions .ant-btn-sm::after,
+  .daily-summary-garden-panel--diet .daily-summary-diet-card__entry::after,
+  .daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block > .ant-btn::after {
+    transition: none;
+    transform: none;
   }
 }
 
@@ -2518,4 +2892,178 @@
     left: calc(258 / 379 * 100%);
     width: calc(106 / 379 * 100%);
   }
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner {
+  --daily-summary-glass-edge-strength: 0.86;
+  --daily-summary-glass-corner-strength: 0.58;
+  --daily-summary-glass-control-opacity: 0.68;
+  border-color: rgba(190, 214, 184, 0.92);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.21) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.17) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0 2px, transparent 2px calc(100% - 2px), rgba(124, 164, 115, 0.14) calc(100% - 2px)),
+    var(--daily-summary-glass-condensation-mist),
+    var(--daily-summary-glass-condensation-streaks),
+    radial-gradient(circle at 9% 7%, rgba(255, 255, 255, 0.29), transparent 18%),
+    radial-gradient(circle at 92% 8%, rgba(255, 255, 255, 0.23), transparent 16%),
+    radial-gradient(ellipse at 92% 88%, rgba(174, 218, 145, 0.15), transparent 34%),
+    linear-gradient(106deg, transparent 0 16%, rgba(255, 255, 255, 0.22) 22%, rgba(255, 255, 255, 0.05) 29%, transparent 38% 68%, rgba(255, 246, 208, 0.13) 76%, transparent 84%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(248, 252, 246, 0.12) 34%, rgba(232, 241, 228, 0.06)),
+    rgba(246, 252, 240, 0.7);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 520px 520px, 620px 620px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--daily-summary-glass-mist-position), var(--daily-summary-glass-streak-position), center, center, center, center, center, center;
+  box-shadow:
+    0 18px 30px rgba(72, 102, 67, 0.12),
+    inset 0 2px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(130, 166, 123, 0.24),
+    inset 12px 0 20px rgba(255, 255, 255, 0.16),
+    inset -12px 0 20px rgba(102, 148, 90, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.38);
+  backdrop-filter: blur(9px) saturate(152%) contrast(103%);
+  -webkit-backdrop-filter: blur(9px) saturate(152%) contrast(103%);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::before {
+  background:
+    var(--daily-summary-glass-condensation-mist),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.46), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.2), transparent 36%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.18)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 32% 74%, rgba(206, 230, 210, 0.12));
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-glass-mist-position), center, center, center, center;
+  border-color: rgba(227, 238, 219, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.16),
+    inset 0 0 30px rgba(255, 255, 255, 0.22),
+    inset 8px 0 18px rgba(255, 255, 255, 0.14),
+    inset -8px 0 18px rgba(98, 143, 88, 0.06);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__inner::after {
+  content: '';
+  position: absolute;
+  inset: 9px 7px 9px 9px;
+  z-index: 1;
+  border-radius: 13px;
+  pointer-events: none;
+  background-image:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.18) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.12) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent 24% 74%, rgba(110, 156, 95, 0.1));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 540px 540px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-glass-droplet-position), var(--daily-summary-glass-streak-position), center, center;
+  opacity: 0.46;
+  mix-blend-mode: screen;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__header {
+  padding-top: 12px;
+  padding-bottom: 7px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-garden-panel__body {
+  padding: 2px 10px 10px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card {
+  padding: 12px 12px 86px 2px;
+  gap: 10px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__section {
+  border-color: rgba(183, 211, 180, 0.68);
+  background:
+    var(--daily-summary-glass-condensation-mist),
+    radial-gradient(ellipse at 18% 12%, rgba(255, 255, 255, 0.34), transparent 30%),
+    radial-gradient(ellipse at 86% 88%, rgba(189, 228, 158, 0.14), transparent 34%),
+    linear-gradient(108deg, transparent 0 18%, rgba(255, 255, 255, 0.18) 24%, transparent 31% 70%, rgba(255, 246, 210, 0.1) 76%, transparent 84%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(240, 249, 237, 0.1) 32%, rgba(226, 239, 224, 0.05)),
+    rgba(240, 249, 237, 0.14);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 520px 520px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-goals-section-mist-position), center, center, center, center, center;
+  box-shadow:
+    0 14px 28px rgba(68, 103, 62, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    inset 0 -1px 0 rgba(144, 184, 148, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.26),
+    inset 8px 0 18px rgba(255, 255, 255, 0.1),
+    inset -8px 0 18px rgba(94, 139, 84, 0.05);
+  backdrop-filter: blur(15px) saturate(154%) brightness(1.04);
+  -webkit-backdrop-filter: blur(15px) saturate(154%) brightness(1.04);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__section::before {
+  background:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.14) 24%, rgba(255, 255, 255, 0.04) 74%, rgba(204, 229, 211, 0.13) 100%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.07) 10%, rgba(255, 255, 255, 0) 22%, rgba(255, 255, 255, 0) 78%, rgba(255, 255, 255, 0.07) 90%, rgba(255, 255, 255, 0.2) 100%),
+    radial-gradient(circle at 16% 10%, rgba(255, 255, 255, 0.32), transparent 18%),
+    radial-gradient(circle at 84% 12%, rgba(255, 255, 255, 0.2), transparent 18%);
+  background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 480px 480px, 640px 640px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--daily-summary-goals-section-droplet-position), var(--daily-summary-goals-section-streak-position), center, center, center, center;
+  opacity: 0.56;
+  mix-blend-mode: screen;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__section::after {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.08) 18%, rgba(255, 255, 255, 0.02) 80%, rgba(174, 208, 181, 0.14) 100%),
+    linear-gradient(104deg, transparent 0 15%, rgba(255, 255, 255, 0.2) 21%, rgba(255, 255, 255, 0.05) 27%, transparent 34% 70%, rgba(255, 246, 209, 0.1) 76%, transparent 84%),
+    radial-gradient(circle at 0 0, rgba(255, 255, 255, 0.28), transparent 24%),
+    radial-gradient(circle at 100% 0, rgba(255, 255, 255, 0.2), transparent 24%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(135, 176, 143, 0.1),
+    inset 5px 0 10px rgba(255, 255, 255, 0.08),
+    inset -5px 0 10px rgba(94, 139, 84, 0.04);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__section-title {
+  color: var(--daily-summary-garden-accent-ink);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__section-content {
+  gap: 8px;
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__task-row,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__habit-row {
+  border-color: rgba(185, 156, 115, 0.64);
+  background:
+    linear-gradient(180deg, rgba(255, 252, 246, 0.88), rgba(241, 229, 207, 0.82) 52%, rgba(230, 213, 187, 0.76));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.76),
+    inset 0 -1px 0 rgba(180, 137, 90, 0.12),
+    inset 3px 0 0 rgba(177, 112, 61, 0.52),
+    0 8px 18px rgba(93, 118, 84, 0.08);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__task-title,
+.daily-summary-garden-panel--goals .daily-summary-goals-card__habit-title {
+  color: var(--daily-summary-garden-accent-ink);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__task-title[data-completed='true'],
+.daily-summary-garden-panel--goals .daily-summary-goals-card__habit-title[data-completed='true'] {
+  color: var(--daily-summary-garden-text-muted);
+}
+
+.daily-summary-garden-panel--goals .daily-summary-goals-card__empty-block {
+  border-color: rgba(188, 204, 181, 0.76);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(244, 250, 241, 0.3)),
+    rgba(249, 252, 247, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(181, 206, 183, 0.1),
+    0 8px 16px rgba(93, 118, 84, 0.08);
 }

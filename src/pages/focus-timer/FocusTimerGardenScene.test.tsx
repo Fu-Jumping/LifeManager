@@ -321,7 +321,7 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(screen.getByText('时钟 · 专注中')).toBeInTheDocument();
   });
 
-  it('renders the full greenhouse scene root with the Focus background and no tip strip', () => {
+  it('renders the full greenhouse scene root with App shared background markers and no tip strip', () => {
     render(
       <FocusTimerGardenScene
         controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
@@ -341,9 +341,15 @@ describe('FocusTimer greenhouse scene right card', () => {
     );
 
     expect(screen.getByTestId('focus-greenhouse-scene')).toHaveAttribute(
-      'data-figma-background-asset',
-      'mpnkv0zt-gvfap97.png',
+      'data-background-source',
+      'app-shared-greenhouse',
     );
+    expect(screen.getByTestId('focus-greenhouse-scene')).toHaveAttribute(
+      'data-background-asset',
+      'daily-summary-garden/garden-ground.png',
+    );
+    expect(screen.getByTestId('focus-greenhouse-scene')).not.toHaveAttribute('data-figma-background-asset');
+    expect((screen.getByTestId('focus-greenhouse-scene') as HTMLElement).style.backgroundImage).toBe('');
     expect(screen.getByTestId('focus-goal-card')).toBeInTheDocument();
     expect(screen.getByTestId('focus-main-card')).toBeInTheDocument();
     expect(screen.queryByText(/小贴士/)).not.toBeInTheDocument();
@@ -361,8 +367,66 @@ describe('FocusTimer greenhouse scene right card', () => {
     )?.[0] ?? '';
 
     expect(sceneContentBlock).toContain('grid-template-columns: clamp(360px, 31vw, 440px) minmax(0, 1fr)');
+    expect(sceneContentBlock).toContain('--focus-scene-stone-top-offset: var(--greenhouse-stone-top-offset)');
+    expect(sceneContentBlock).toContain('var(--greenhouse-page-inset)');
     expect(sceneContentBlock).not.toContain('minmax(700px, 1fr)');
     expect(focusGardenCss).toContain('grid-template-columns: minmax(270px, 1fr) minmax(240px, 280px)');
+  });
+
+  it('uses shared condensation glass on ordinary Focus shells but protects content rows', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const sceneBlock = focusGardenCss.match(/\.focus-greenhouse-scene\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const mainCardBlock = focusGardenCss.match(/\.focus-main-card\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const mainBeforeBlock = focusGardenCss.match(/\.focus-main-card::before\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const goalShellBlock = focusGardenCss.match(/\.focus-goal-card__shell\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const sidePanelBlock = focusGardenCss.match(/\.focus-main-card__side-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const targetRowBlock = focusGardenCss.match(/\.focus-target-row\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const recentRecordBlock = focusGardenCss.match(/\.focus-recent-records__item\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+
+    expect(sceneBlock).toContain('--focus-glass-condensation-mist: var(--greenhouse-glass-condensation-mist)');
+    expect(sceneBlock).toContain('--focus-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets)');
+    expect(sceneBlock).toContain('--focus-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks)');
+    expect(sceneBlock).toContain('background: transparent');
+    expect(mainCardBlock).toContain('--focus-main-card-mist-position: 186px -152px');
+    expect(mainCardBlock).toContain('backdrop-filter: blur(4px) saturate(145%)');
+    expect(mainBeforeBlock).toContain('var(--focus-glass-condensation-mist)');
+    expect(mainBeforeBlock).toContain('var(--focus-main-card-streak-position)');
+    expect(goalShellBlock).toContain('--focus-goal-card-mist-position: -132px -84px');
+    expect(goalShellBlock).toContain('var(--focus-glass-condensation-droplets)');
+    expect(goalShellBlock).toContain('backdrop-filter: blur(6px) saturate(154%)');
+    expect(sidePanelBlock).toContain('--focus-side-panel-mist-position: -226px 164px');
+    expect(sidePanelBlock).toContain('var(--focus-glass-condensation-mist)');
+    expect(sidePanelBlock).toContain('backdrop-filter: blur(7px) saturate(154%)');
+
+    expect(targetRowBlock).not.toContain('condensation');
+    expect(targetRowBlock).not.toContain('backdrop-filter');
+    expect(recentRecordBlock).not.toContain('condensation');
+    expect(recentRecordBlock).not.toContain('backdrop-filter');
+  });
+
+  it('adds visible small-control ripple feedback for ordinary Focus controls', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const focusControlsCss = readFileSync(
+      'src/pages/focus-timer/FocusControlButtons.css',
+      'utf8',
+    );
+
+    expect(focusGardenCss).toContain('.focus-main-card__tool-button::after');
+    expect(focusGardenCss).toContain('.focus-main-card__mode-pill::after');
+    expect(focusGardenCss).toContain('.focus-main-card__side-toggle::after');
+    expect(focusGardenCss).toContain('.focus-target-row__action::after');
+    expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
+    expect(focusControlsCss).toContain('.focus-control-buttons__button:not(:disabled):active::after');
   });
 
   it('renders the right-card background override and Figma assets with their correct semantic names', () => {

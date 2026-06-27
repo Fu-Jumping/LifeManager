@@ -64,6 +64,9 @@ describe('JournalLibrary Figma greenhouse scene', () => {
 
     const scene = await screen.findByTestId('notes-figma-scene');
     expect(scene).toHaveClass('journal-greenhouse');
+    expect(scene).not.toHaveClass('greenhouse-workspace');
+    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
     expect(screen.getByTestId('journal-library-workspace')).toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: '打开笔记' })).toBeInTheDocument();

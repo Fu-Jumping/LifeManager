@@ -3,8 +3,55 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import TaskManagerScene from '../TaskManagerScene';
-import { figmaGreenhouseAssetGroups } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import type { Task } from '../../../types';
+
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+const sceneCss = nodeFs
+  .readFileSync('src/pages/task-manager/TaskManagerScene.css', 'utf8')
+  .replace(/\r\n/g, '\n');
+const sceneSource = nodeFs.readFileSync('src/pages/task-manager/TaskManagerScene.tsx', 'utf8');
+
+const getCssBlock = (cssText: string, selectorPattern: RegExp) => {
+  const match = cssText.match(selectorPattern);
+  expect(match).not.toBeNull();
+  return match?.[1] ?? '';
+};
+
+const getCssBlockAfter = (cssText: string, afterText: string, selectorPattern: RegExp) => {
+  const anchorIndex = cssText.indexOf(afterText);
+  expect(anchorIndex).toBeGreaterThanOrEqual(0);
+
+  return getCssBlock(cssText.slice(anchorIndex), selectorPattern);
+};
+
+const getCssSection = (cssText: string, startText: string, endText: string) => {
+  const startIndex = cssText.indexOf(startText);
+  expect(startIndex).toBeGreaterThanOrEqual(0);
+
+  const endIndex = cssText.indexOf(endText, startIndex + startText.length);
+  expect(endIndex).toBeGreaterThan(startIndex);
+
+  return cssText.slice(startIndex, endIndex);
+};
+
+const getCssSectionAfter = (cssText: string, afterText: string, startText: string, endText: string) => {
+  const anchorIndex = cssText.indexOf(afterText);
+  expect(anchorIndex).toBeGreaterThanOrEqual(0);
+
+  const startIndex = cssText.indexOf(startText, anchorIndex + afterText.length);
+  expect(startIndex).toBeGreaterThan(anchorIndex);
+
+  const endIndex = cssText.indexOf(endText, startIndex + startText.length);
+  expect(endIndex).toBeGreaterThan(startIndex);
+
+  return cssText.slice(startIndex, endIndex);
+};
 
 const buildViewState = () => ({
   activeTab: 'table' as const,
@@ -111,7 +158,7 @@ const figmaListDecorAssetNames = [
 const forbiddenStatusStripLabels = ['全部任务', '未开始', '进行中', '待办', '已完成', '已暂停'] as const;
 
 describe('TaskManagerScene figma greenhouse contract', () => {
-  it('renders the scenic task manager shell with migrated task-manager assets', () => {
+  it('renders the scenic task manager shell as a foreground layer over the shared greenhouse background', () => {
     const { container } = renderScene([
       buildTask({
         id: 'task-1',
@@ -121,9 +168,101 @@ describe('TaskManagerScene figma greenhouse contract', () => {
 
     const scene = screen.getByTestId('task-manager-figma-scene');
     expect(scene).toBeInTheDocument();
-    expect(scene).toHaveAttribute('data-background-asset', figmaGreenhouseAssetGroups.taskManager.background);
-    expect(scene.getAttribute('style')).toContain('/src/assets/figma-greenhouse/task-manager/');
+    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(scene.getAttribute('style') ?? '').not.toContain('/src/assets/figma-greenhouse/task-manager/');
+    expect(scene.getAttribute('style') ?? '').not.toContain('mq4ok10q-778imjt');
+    expect(sceneSource).not.toContain('style={{ backgroundImage');
     expect(container.innerHTML).not.toContain('.figma');
+  });
+
+  it('keeps TaskManager aligned to the shared greenhouse stone edge and defines shared condensation variables', () => {
+    const rootBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-figma-scene\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(rootBlock).toContain('--task-manager-glass-condensation-mist: var(--greenhouse-glass-condensation-mist)');
+    expect(rootBlock).toContain('--task-manager-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets)');
+    expect(rootBlock).toContain('--task-manager-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks)');
+    expect(rootBlock).toContain('--task-manager-stone-top-offset: var(--greenhouse-stone-top-offset)');
+    expect(rootBlock).toContain('background: transparent');
+
+    const stageBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-figma-scene__stage\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(stageBlock).toContain('align-items: stretch');
+    expect(stageBlock).toContain('padding: clamp(6px, 1vh, 14px) 0 var(--task-manager-stone-top-offset)');
+
+    const workspaceBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-figma-scene__workspace\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(workspaceBlock).toContain('height: 100%');
+    expect(sceneCss).not.toContain('height: min(100%, clamp(604px, 76vh, 724px))');
+    expect(sceneCss).not.toContain('height: min(100%, clamp(896px, 86vh, 1048px))');
+  });
+
+  it('does not wash the shared greenhouse background with white side gradients', () => {
+    const shadeBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-figma-scene__shade\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(shadeBlock).not.toContain('linear-gradient(90deg');
+    expect(shadeBlock).not.toContain('rgba(255, 254, 239');
+    expect(shadeBlock).toContain('background: transparent;');
+  });
+
+  it('uses greenhouse glass on the shell, main panel, controls, and section trays', () => {
+    [
+      getCssBlock(sceneCss, /\.task-manager-figma-scene__workspace::before\s*\{([\s\S]*?)\n\}/),
+      getCssBlock(sceneCss, /\.task-manager-view-panel\s*\{([\s\S]*?)\n\}/),
+      getCssBlock(sceneCss, /\.task-manager-kanban__column\s*\{([\s\S]*?)\n\}/),
+      getCssBlock(sceneCss, /\.task-manager-quadrant__cell\s*\{([\s\S]*?)\n\}/),
+      getCssBlock(sceneCss, /\.task-manager-calendar__scroll\s*\{([\s\S]*?)\n\}/),
+      getCssBlockAfter(sceneCss, '.task-manager-gantt__controls {', /\.task-manager-gantt__scroll\s*\{([\s\S]*?)\n\}/),
+      getCssBlockAfter(sceneCss, '.task-manager-progress {', /\.task-manager-progress__projects\s*\{([\s\S]*?)\n\}/),
+      getCssBlockAfter(sceneCss, '.task-manager-progress__projects {', /\.task-manager-progress__record-flow\s*\{([\s\S]*?)\n\}/),
+    ].forEach((block) => {
+      expect(block).toContain('var(--task-manager-glass-condensation-mist)');
+      expect(block).toContain('var(--task-manager-glass-condensation-droplets)');
+      expect(block).toContain('backdrop-filter');
+      expect(block).toMatch(/inset 0 (?:1|2)px 0/);
+    });
+
+    const toolbarButtonBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-toolbar__icon-button\.ant-btn,\n\.task-manager-toolbar__create\.ant-btn\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(toolbarButtonBlock).toContain('backdrop-filter: blur(10px) saturate(165%)');
+    expect(toolbarButtonBlock).toContain('overflow: hidden');
+
+    const rippleBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-toolbar__icon-button\.ant-btn::after,\n\.task-manager-toolbar__create\.ant-btn::after,\n\.task-manager-view-switch__button::after\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(rippleBlock).toContain('radial-gradient(circle');
+    expect(rippleBlock).toContain('transition: transform 560ms');
+  });
+
+  it('keeps concrete task content blocks out of the glass condensation material', () => {
+    [
+      getCssSection(sceneCss, '.task-manager-table-row {', '.task-manager-table-row:hover'),
+      getCssSection(sceneCss, '.task-manager-task-card {', '.task-manager-draggable-task-card'),
+      getCssSection(sceneCss, '.task-manager-calendar__task,\n.task-manager-calendar__more {', '.task-manager-calendar__task span'),
+      getCssSection(sceneCss, '.task-manager-gantt__segment {', '.task-manager-progress {'),
+      getCssSection(sceneCss, '.task-manager-progress__project-card.ant-card {', '.task-manager-progress__project-head'),
+      getCssSectionAfter(
+        sceneCss,
+        '.task-manager-progress__record-flow {',
+        '.task-manager-progress__record {\n',
+        '.task-manager-progress__record strong',
+      ),
+    ].forEach((block) => {
+      expect(block).not.toContain('condensation');
+      expect(block).not.toContain('backdrop-filter');
+      expect(block).not.toContain('-webkit-backdrop-filter');
+    });
   });
 
   it('keeps the Figma top band and shared view panel as separate sibling surfaces', () => {

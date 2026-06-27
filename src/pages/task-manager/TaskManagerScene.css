@@ -13,6 +13,28 @@
   --task-manager-green: #6f973f;
   --task-manager-scrollbar-thumb: rgba(32, 98, 54, 0.52);
   --task-manager-scroll-feather: 18px;
+  --task-manager-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
+  --task-manager-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
+  --task-manager-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
+  --task-manager-glass-blur: 7px;
+  --task-manager-glass-saturate: 150%;
+  --task-manager-glass-shell: rgba(253, 252, 244, 0.66);
+  --task-manager-glass-tray: rgba(249, 252, 238, 0.58);
+  --task-manager-glass-border: rgba(213, 226, 195, 0.86);
+  --task-manager-glass-top-highlight: rgba(255, 255, 255, 0.84);
+  --task-manager-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --task-manager-glass-bottom-edge: rgba(127, 166, 113, 0.18);
+  --task-manager-glass-shadow: rgba(72, 102, 67, 0.1);
+  --task-manager-glass-mist-workspace: -186px -118px;
+  --task-manager-glass-droplets-workspace: 274px 146px;
+  --task-manager-glass-streaks-workspace: 98px -214px;
+  --task-manager-glass-mist-panel: 172px -164px;
+  --task-manager-glass-droplets-panel: -238px 118px;
+  --task-manager-glass-streaks-panel: 314px 184px;
+  --task-manager-glass-mist-section: -112px 86px;
+  --task-manager-glass-droplets-section: 224px -152px;
+  --task-manager-glass-streaks-section: -276px -72px;
+  --task-manager-stone-top-offset: var(--greenhouse-stone-top-offset);
   --task-manager-view-switch-width: min(100%, 740px);
   --task-manager-view-switch-height: 74px;
   --task-manager-view-switch-left-pad: 16px;
@@ -32,9 +54,7 @@
   min-height: 0;
   overflow: hidden;
   color: var(--task-manager-text);
-  background-position: center bottom;
-  background-repeat: no-repeat;
-  background-size: cover;
+  background: transparent;
   isolation: isolate;
 }
 
@@ -42,9 +62,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background:
-    linear-gradient(90deg, rgba(255, 254, 239, 0.28), transparent 22%, transparent 78%, rgba(255, 254, 239, 0.2)),
-    radial-gradient(circle at 12% 12%, rgba(255, 241, 172, 0.18), transparent 22%);
+  background: transparent;
   pointer-events: none;
 }
 
@@ -76,9 +94,9 @@
   display: flex;
   width: min(calc(100% - 28px), 1604px);
   min-height: 0;
-  align-items: start;
+  align-items: stretch;
   justify-content: center;
-  padding: clamp(6px, 1vh, 14px) 0 clamp(76px, 9vh, 112px);
+  padding: clamp(6px, 1vh, 14px) 0 var(--task-manager-stone-top-offset);
   box-sizing: border-box;
   transform: translateX(-50%);
   overflow: hidden;
@@ -90,7 +108,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   gap: clamp(8px, 1.1vh, 14px);
   width: 100%;
-  height: min(100%, clamp(690px, 86vh, 896px));
+  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
@@ -100,13 +118,55 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  border: 1px solid rgba(217, 223, 200, 0.24);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 18px;
   background:
-    linear-gradient(180deg, rgba(253, 252, 247, 0.28), rgba(253, 252, 247, 0.16)),
-    rgba(253, 252, 247, 0.12);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+    linear-gradient(90deg, var(--task-manager-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.12) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), var(--task-manager-glass-bottom-edge) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    radial-gradient(circle at 10% 7%, rgba(255, 255, 255, 0.24), transparent 18%),
+    radial-gradient(ellipse at 92% 88%, rgba(174, 218, 145, 0.14), transparent 34%),
+    linear-gradient(112deg, transparent 0 16%, rgba(255, 255, 255, 0.16) 22%, rgba(255, 255, 255, 0.05) 30%, transparent 38% 74%, rgba(255, 247, 215, 0.1) 82%, transparent 90%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(248, 252, 246, 0.12) 42%, rgba(232, 241, 228, 0.06)),
+    var(--task-manager-glass-shell);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 640px 640px, 560px 560px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--task-manager-glass-mist-workspace), var(--task-manager-glass-droplets-workspace), var(--task-manager-glass-streaks-workspace), center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 16px 34px var(--task-manager-glass-shadow),
+    inset 0 2px 0 var(--task-manager-glass-top-highlight),
+    inset 0 -1px 0 var(--task-manager-glass-bottom-edge),
+    inset 13px 0 22px var(--task-manager-glass-side-highlight),
+    inset -13px 0 22px rgba(102, 148, 90, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(var(--task-manager-glass-blur)) saturate(var(--task-manager-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--task-manager-glass-blur)) saturate(var(--task-manager-glass-saturate)) contrast(103%);
+  pointer-events: none;
+}
+
+.task-manager-figma-scene__workspace::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.78);
+  border-radius: 14px;
+  background:
+    var(--task-manager-glass-condensation-mist),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 18% 82%, rgba(255, 255, 255, 0.12)),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.34), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.13), transparent 36%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 680px 680px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 82px 206px, center, center, center;
+  opacity: 0.22;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.12),
+    inset 0 0 24px rgba(255, 255, 255, 0.13);
   pointer-events: none;
 }
 
@@ -121,9 +181,15 @@
   padding: var(--task-manager-top-band-padding-top) clamp(18px, 1.6vw, 24px) 24px 24px;
   border-radius: 0;
   background:
-    linear-gradient(180deg, rgba(253, 252, 247, 0.34) 0%, rgba(253, 252, 247, 0) 100%);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+    var(--task-manager-glass-condensation-mist),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), transparent 24% 78%, rgba(255, 255, 255, 0.11)),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.18) 24%, transparent 34% 72%, rgba(255, 247, 215, 0.1) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(253, 252, 247, 0.44) 0%, rgba(253, 252, 247, 0.08) 100%);
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 640px 640px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: -42px -138px, center, center, center;
+  backdrop-filter: blur(6px) saturate(142%);
+  -webkit-backdrop-filter: blur(6px) saturate(142%);
   overflow: visible;
 }
 
@@ -139,14 +205,14 @@
 }
 
 .task-manager-figma-scene__top-boundary-fill {
-  fill: rgba(251, 251, 245, 0.96);
+  fill: rgba(251, 251, 245, 0.78);
   stroke: none;
   vector-effect: non-scaling-stroke;
 }
 
 .task-manager-figma-scene__top-boundary-stroke {
   fill: none;
-  stroke: #dde1d2;
+  stroke: rgba(221, 225, 210, 0.86);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -191,13 +257,24 @@
 
 .task-manager-toolbar__icon-button.ant-btn,
 .task-manager-toolbar__create.ant-btn {
+  position: relative;
   height: 42px;
-  border-color: rgba(196, 209, 166, 0.86);
+  border-color: rgba(207, 226, 194, 0.88);
   border-radius: 22px;
-  background: rgba(255, 253, 237, 0.86);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 232, 0.58) 52%, rgba(223, 239, 213, 0.38)),
+    rgba(255, 253, 237, 0.66);
   color: #235f35;
-  box-shadow: 0 8px 18px rgba(70, 95, 44, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.13),
+    0 6px 14px rgba(70, 95, 44, 0.1);
+  backdrop-filter: blur(10px) saturate(165%);
+  -webkit-backdrop-filter: blur(10px) saturate(165%);
   white-space: nowrap;
+  overflow: hidden;
+  transform: none !important;
+  transition: filter 260ms ease, box-shadow 260ms ease, border-color 260ms ease, background-color 220ms ease;
 }
 
 .task-manager-toolbar__icon-button.ant-btn {
@@ -229,7 +306,7 @@
   width: 1px;
   height: 20px;
   flex: 0 0 auto;
-  background: #dde1d2;
+  background: rgba(144, 173, 128, 0.28);
 }
 
 .task-manager-toolbar__filter-arrow {
@@ -250,10 +327,68 @@
   gap: 7px;
   min-width: 132px;
   padding: 0 18px;
-  background: var(--task-manager-green);
+  border-color: rgba(84, 132, 56, 0.84);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04) 34%, rgba(42, 103, 49, 0.18)),
+    var(--task-manager-green);
   color: #fff;
   font-size: 16px;
   font-weight: 700;
+}
+
+.task-manager-toolbar__icon-button.ant-btn:hover,
+.task-manager-toolbar__icon-button.ant-btn:focus-visible {
+  border-color: rgba(111, 151, 63, 0.76);
+  color: #174b2c;
+  filter: brightness(1.03) saturate(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.16),
+    0 8px 18px rgba(70, 95, 44, 0.13);
+}
+
+.task-manager-toolbar__create.ant-btn:hover,
+.task-manager-toolbar__create.ant-btn:focus-visible {
+  border-color: rgba(65, 113, 45, 0.86);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05) 34%, rgba(22, 78, 32, 0.2)),
+    #648d38;
+  color: #fff;
+}
+
+.task-manager-toolbar__icon-button.ant-btn::after,
+.task-manager-toolbar__create.ant-btn::after,
+.task-manager-view-switch__button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at center, rgba(255, 255, 255, 0.76) 0 14%, rgba(226, 255, 215, 0.4) 34%, rgba(255, 255, 255, 0.13) 54%, transparent 74%);
+  opacity: 0;
+  transform: scale(0.62);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+  pointer-events: none;
+}
+
+.task-manager-toolbar__icon-button.ant-btn:active,
+.task-manager-toolbar__create.ant-btn:active {
+  filter: brightness(1.05) saturate(1.08);
+}
+
+.task-manager-toolbar__icon-button.ant-btn:active::after,
+.task-manager-toolbar__create.ant-btn:active::after,
+.task-manager-view-switch__button:active::after {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: 0.18s;
+}
+
+.task-manager-toolbar__icon-button.ant-btn > *,
+.task-manager-toolbar__create.ant-btn > *,
+.task-manager-view-switch__button > * {
+  position: relative;
+  z-index: 1;
 }
 
 .task-manager-toolbar__create img {
@@ -307,10 +442,13 @@
     color 180ms ease,
     transform 180ms ease,
     background-color 180ms ease;
+  overflow: hidden;
 }
 
 .task-manager-view-switch__button:hover {
-  background: rgba(226, 238, 207, 0.38);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.44), rgba(233, 245, 218, 0.35)),
+    rgba(226, 238, 207, 0.28);
   transform: translateY(-1px);
 }
 
@@ -326,6 +464,12 @@
 .task-manager-view-switch__button--active {
   color: #07452d;
   font-weight: 700;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.62), rgba(226, 238, 207, 0.44)),
+    rgba(247, 251, 238, 0.54);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12);
 }
 
 .task-manager-view-switch__icon {
@@ -354,17 +498,29 @@
 }
 
 .task-manager-today-progress {
+  position: relative;
   display: flex;
   align-items: flex-start;
   width: 210px;
   height: 58px;
   margin-top: 0;
-  border: 1px solid #d9dfc8;
+  border: 1px solid rgba(207, 226, 194, 0.88);
   border-radius: 14px;
   padding: 6px 9px 3px;
-  background: rgba(253, 252, 247, 0.82);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background:
+    var(--task-manager-glass-condensation-mist),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.66), rgba(239, 250, 232, 0.44) 54%, rgba(223, 239, 213, 0.3)),
+    rgba(253, 252, 247, 0.62);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 520px 520px, 100% 100%, 100% 100%;
+  background-position: 138px -92px, center, center;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14),
+    0 6px 14px rgba(70, 95, 44, 0.1);
+  backdrop-filter: blur(9px) saturate(158%);
+  -webkit-backdrop-filter: blur(9px) saturate(158%);
+  overflow: hidden;
 }
 
 .task-manager-today-progress__copy {
@@ -429,13 +585,74 @@
   position: relative;
   min-height: 0;
   margin-left: var(--task-manager-panel-left-decor-space);
-  border: 1px solid #d9dfc8;
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 16px;
-  background: rgba(253, 252, 247, 0.8);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background:
+    linear-gradient(90deg, var(--task-manager-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.12) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0 2px, transparent 2px calc(100% - 2px), var(--task-manager-glass-bottom-edge) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    radial-gradient(circle at 9% 8%, rgba(255, 255, 255, 0.22), transparent 18%),
+    radial-gradient(ellipse at 92% 88%, rgba(174, 218, 145, 0.12), transparent 34%),
+    linear-gradient(112deg, transparent 0 16%, rgba(255, 255, 255, 0.15) 23%, rgba(255, 255, 255, 0.04) 31%, transparent 40% 74%, rgba(255, 247, 215, 0.1) 82%, transparent 90%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(248, 252, 246, 0.14) 40%, rgba(232, 241, 228, 0.06)),
+    rgba(253, 252, 247, 0.62);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 620px 620px, 540px 540px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--task-manager-glass-mist-panel), var(--task-manager-glass-droplets-panel), var(--task-manager-glass-streaks-panel), center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 14px 26px var(--task-manager-glass-shadow),
+    inset 0 2px 0 var(--task-manager-glass-top-highlight),
+    inset 0 -1px 0 var(--task-manager-glass-bottom-edge),
+    inset 12px 0 20px var(--task-manager-glass-side-highlight),
+    inset -12px 0 20px rgba(102, 148, 90, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(var(--task-manager-glass-blur)) saturate(var(--task-manager-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--task-manager-glass-blur)) saturate(var(--task-manager-glass-saturate)) contrast(103%);
   overflow: visible;
   z-index: 1;
+}
+
+.task-manager-view-panel::before,
+.task-manager-view-panel::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.task-manager-view-panel::before {
+  inset: 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.78);
+  border-radius: 12px;
+  background:
+    var(--task-manager-glass-condensation-mist),
+    radial-gradient(ellipse at 50% -10%, rgba(255, 255, 255, 0.34), transparent 42%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 18% 82%, rgba(255, 255, 255, 0.12));
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 660px 660px, 100% 100%, 100% 100%;
+  background-position: -88px 186px, center, center;
+  opacity: 0.2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.12);
+}
+
+.task-manager-view-panel::after {
+  inset: 9px;
+  z-index: 1;
+  border-radius: 12px;
+  background-image:
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.14) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%);
+  background-repeat: repeat, repeat, no-repeat;
+  background-size: 560px 560px, 760px 760px, 100% 100%;
+  background-position: -216px 124px, 292px -108px, center;
+  opacity: 0.26;
+  mix-blend-mode: screen;
 }
 
 .task-manager-view-panel__decor-layer {
@@ -451,9 +668,14 @@
   inset: 7px;
   z-index: 2;
   min-height: 0;
-  border: 1px solid #d9dfc8;
+  border: 1px solid rgba(218, 230, 202, 0.78);
   border-radius: 12px;
-  background: rgba(253, 252, 247, 0.34);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(247, 251, 238, 0.08)),
+    rgba(253, 252, 247, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(128, 166, 114, 0.1);
   overflow: hidden;
 }
 
@@ -514,13 +736,18 @@
 .task-manager-translucent-header {
   border-bottom: 1px solid rgba(177, 196, 146, 0.56);
   background:
-    linear-gradient(180deg, rgba(253, 252, 247, 0.9), rgba(246, 250, 236, 0.78)),
-    rgba(253, 252, 247, 0.84);
+    var(--task-manager-glass-condensation-mist),
+    linear-gradient(180deg, rgba(253, 252, 247, 0.76), rgba(246, 250, 236, 0.52)),
+    rgba(253, 252, 247, 0.54);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 520px 520px, 100% 100%, 100% 100%;
+  background-position: 184px -128px, center, center;
   color: #206236;
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(7px) saturate(148%);
+  -webkit-backdrop-filter: blur(7px) saturate(148%);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
     0 6px 12px rgba(73, 90, 48, 0.08);
 }
 
@@ -1067,13 +1294,31 @@
 }
 
 .task-manager-kanban__column {
+  position: relative;
   display: flex;
   min-width: 240px;
   min-height: 0;
   flex-direction: column;
-  border: 1px solid rgba(177, 196, 146, 0.68);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(245, 250, 232, 0.68);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.12) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.42), rgba(239, 250, 232, 0.24) 52%, rgba(223, 239, 213, 0.14)),
+    var(--task-manager-glass-tray);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 520px 520px, 500px 500px, 680px 680px, 100% 100%, 100% 100%;
+  background-position: center, center, var(--task-manager-glass-mist-section), var(--task-manager-glass-droplets-section), var(--task-manager-glass-streaks-section), center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: hidden;
 }
 
@@ -1134,12 +1379,30 @@
 }
 
 .task-manager-quadrant__cell {
+  position: relative;
   display: flex;
   min-height: 0;
   flex-direction: column;
   border: 1px solid color-mix(in srgb, var(--quadrant-accent), transparent 68%);
   border-radius: 14px;
-  background: rgba(255, 254, 246, 0.7);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.1) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.44), rgba(248, 252, 238, 0.26) 52%, rgba(223, 239, 213, 0.12)),
+    rgba(255, 254, 246, 0.52);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 520px 520px, 500px 500px, 680px 680px, 100% 100%, 100% 100%;
+  background-position: 0 0, 0 0, 64px -108px, -156px 136px, 214px 46px, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.1),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: hidden;
 }
 
@@ -1168,9 +1431,26 @@
 
 .task-manager-calendar__scroll {
   height: 100%;
-  border: 1px solid var(--task-manager-border);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(255, 254, 246, 0.72);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.1) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.46), rgba(248, 252, 238, 0.28) 52%, rgba(223, 239, 213, 0.12)),
+    rgba(255, 254, 246, 0.54);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 540px 540px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: center, center, -182px 82px, 218px -144px, -276px -72px, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: auto;
   -webkit-mask-image: none;
   mask-image: none;
@@ -1333,9 +1613,26 @@
 .task-manager-gantt__scroll {
   flex: 1;
   min-height: 0;
-  border: 1px solid var(--task-manager-border);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(255, 254, 246, 0.72);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.1) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.44), rgba(248, 252, 238, 0.24) 52%, rgba(223, 239, 213, 0.12)),
+    rgba(255, 254, 246, 0.54);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 540px 540px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: center, center, 184px -156px, -218px 118px, 292px 168px, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: auto;
 }
 
@@ -1517,7 +1814,27 @@
   gap: 14px;
   min-height: 0;
   align-content: start;
-  padding-right: 4px;
+  border: 1px solid var(--task-manager-glass-border);
+  border-radius: 14px;
+  padding: 12px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.1) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.42), rgba(248, 252, 238, 0.24) 52%, rgba(223, 239, 213, 0.12)),
+    rgba(255, 254, 246, 0.5);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 540px 540px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: center, center, -164px 126px, 244px -142px, -282px -74px, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.1),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: auto;
 }
 
@@ -1571,9 +1888,26 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid rgba(195, 210, 166, 0.72);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(255, 254, 246, 0.74);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.1) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    var(--task-manager-glass-condensation-streaks),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.42), rgba(248, 252, 238, 0.24) 52%, rgba(223, 239, 213, 0.12)),
+    rgba(255, 254, 246, 0.5);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 540px 540px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: center, center, 224px -144px, -172px 132px, 284px 174px, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.1),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   overflow: hidden;
 }
 
@@ -1623,10 +1957,25 @@
 
 .task-manager-filter-panel {
   width: min(520px, calc(100vw - 48px));
-  border: 1px solid rgba(187, 200, 160, 0.82);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(255, 254, 244, 0.98);
-  box-shadow: 0 18px 36px rgba(67, 89, 46, 0.18);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), rgba(127, 166, 113, 0.12) calc(100% - 2px)),
+    var(--task-manager-glass-condensation-mist),
+    var(--task-manager-glass-condensation-droplets),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.68), rgba(239, 250, 232, 0.5) 52%, rgba(223, 239, 213, 0.28)),
+    rgba(255, 254, 244, 0.72);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 540px 540px, 500px 500px, 100% 100%, 100% 100%;
+  background-position: center, center, -128px 84px, 216px -126px, center, center;
+  background-blend-mode: normal, normal, screen, screen, normal, normal;
+  box-shadow:
+    0 18px 36px rgba(67, 89, 46, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.13);
+  backdrop-filter: blur(12px) saturate(168%);
+  -webkit-backdrop-filter: blur(12px) saturate(168%);
   overflow: hidden;
 }
 
@@ -1709,9 +2058,20 @@
   height: 100%;
   min-height: 260px;
   place-items: center;
-  border: 1px solid var(--task-manager-border);
+  border: 1px solid var(--task-manager-glass-border);
   border-radius: 14px;
-  background: rgba(255, 254, 246, 0.72);
+  background:
+    var(--task-manager-glass-condensation-mist),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.48), rgba(248, 252, 238, 0.28)),
+    rgba(255, 254, 246, 0.54);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 100% 100%, 100% 100%;
+  background-position: -120px 92px, center, center;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.1);
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
   color: #66795b;
 }
 
@@ -1722,11 +2082,7 @@
 
   .task-manager-figma-scene__stage {
     width: min(calc(100% - 20px), 1680px);
-    padding-bottom: clamp(86px, 10.5vh, 122px);
-  }
-
-  .task-manager-figma-scene__workspace {
-    height: min(100%, clamp(604px, 76vh, 724px));
+    padding-bottom: var(--task-manager-stone-top-offset);
   }
 
   .task-manager-figma-scene__top-band {
@@ -1797,12 +2153,6 @@
   }
 }
 
-@media (min-height: 1100px) {
-  .task-manager-figma-scene__workspace {
-    height: min(100%, clamp(896px, 86vh, 1048px));
-  }
-}
-
 @media (max-width: 1240px) {
   .task-manager-quadrant {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1820,6 +2170,11 @@
   .task-manager-view-switch__indicator,
   .task-manager-toolbar__filter-arrow,
   .task-manager-table-header__resize-handle::after,
+  .task-manager-toolbar__icon-button.ant-btn,
+  .task-manager-toolbar__create.ant-btn,
+  .task-manager-toolbar__icon-button.ant-btn::after,
+  .task-manager-toolbar__create.ant-btn::after,
+  .task-manager-view-switch__button::after,
   .task-manager-figma-scene .transient-scrollbars::after,
   .task-manager-figma-scene .transient-scrollbars::before {
     transition: none;
@@ -1828,5 +2183,11 @@
   .task-manager-view-switch__button:hover,
   .task-manager-view-switch__button:active {
     transform: none;
+  }
+
+  .task-manager-toolbar__icon-button.ant-btn::after,
+  .task-manager-toolbar__create.ant-btn::after,
+  .task-manager-view-switch__button::after {
+    transform: scale(1);
   }
 }

@@ -10,7 +10,6 @@ import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
-import PageLoadingState from '../components/PageLoadingState';
 import ProgressTaskItem from '../components/ProgressTaskItem';
 import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../components/Sleep/constants';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../constants/diet';
@@ -223,11 +222,12 @@ const DailySummaryGardenPanel: React.FC<DailySummaryGardenPanelProps> = ({
   actions,
   bodyClassName,
   children,
-}) => (
-  <section
-    data-testid={panelTestId}
-    className={`daily-summary-garden-panel daily-summary-garden-panel--${slot}`}
-  >
+}) => {
+  return (
+    <section
+      data-testid={panelTestId}
+      className={`daily-summary-garden-panel daily-summary-garden-panel--${slot}`}
+    >
     <div className="daily-summary-garden-panel__inner">
       <div
         data-testid={headerTestId}
@@ -255,8 +255,9 @@ const DailySummaryGardenPanel: React.FC<DailySummaryGardenPanelProps> = ({
         {children}
       </div>
     </div>
-  </section>
-);
+    </section>
+  );
+};
 
 function isHabitDueOnDate(habit: Habit, date: string) {
   if (!isActiveHabit(habit)) {
@@ -1021,7 +1022,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   );
 
   if (loading || !data) {
-      return <PageLoadingState size={48} />;
+      return <div data-testid="daily-summary-initial-surface" className="daily-summary-initial-surface" />;
   }
 
   const sectionVisibility = {

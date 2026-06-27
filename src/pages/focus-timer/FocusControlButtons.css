@@ -6,6 +6,7 @@
 }
 
 .focus-control-buttons__button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -15,6 +16,7 @@
   border: 1px solid rgba(105, 135, 72, 0.42);
   color: #155c37;
   cursor: pointer;
+  overflow: hidden;
   backdrop-filter: blur(9px) saturate(1.08);
   -webkit-backdrop-filter: blur(9px) saturate(1.08);
   box-shadow:
@@ -35,7 +37,25 @@
     transform 0.18s ease;
 }
 
+.focus-control-buttons__button::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.76) 0 16%, rgba(226, 255, 215, 0.4) 28%, rgba(255, 255, 255, 0.13) 42%, transparent 68%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.64);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+}
+
 .focus-control-buttons__button svg {
+  position: relative;
+  z-index: 1;
   stroke-width: 2.7;
   filter:
     drop-shadow(0 1px 1px rgba(255, 255, 235, 0.62))
@@ -90,6 +110,12 @@
   transform: translateY(0) scale(0.98);
 }
 
+.focus-control-buttons__button:not(:disabled):active::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition-duration: 0.18s;
+}
+
 .focus-control-buttons__button:disabled {
   cursor: not-allowed;
   opacity: 0.46;
@@ -114,6 +140,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .focus-control-buttons__button {
+    transition: none;
+  }
+
+  .focus-control-buttons__button::after {
     transition: none;
   }
 }

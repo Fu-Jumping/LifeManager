@@ -46,10 +46,14 @@ const gotoPreview = async (page, query) => {
 const collectFocusChecks = async (page) => {
   const baseChecks = await page.evaluate(() => {
     const scene = document.querySelector('[data-testid="focus-greenhouse-scene"]');
+    const sceneContent = document.querySelector('.focus-greenhouse-scene__content');
+    const sharedBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
     const left = document.querySelector('[data-testid="focus-goal-card"]');
     const right = document.querySelector('[data-testid="focus-main-card"]');
+    const goalShell = document.querySelector('.focus-goal-card__shell');
     const sidePanel = document.querySelector('.focus-main-card__side-panel');
     const controls = document.querySelector('.focus-control-buttons');
+    const controlButton = document.querySelector('.focus-control-buttons__button');
     const legacyDock = document.querySelector('[data-testid="focus-control-dock"]');
     const ring = document.querySelector('[data-testid="focus-timer-ring"]');
     const progress = document.querySelector('[data-testid="focus-progress-ring"]');
@@ -67,6 +71,16 @@ const collectFocusChecks = async (page) => {
     const rightStyle = right ? window.getComputedStyle(right) : null;
     const rightBeforeStyle = right ? window.getComputedStyle(right, '::before') : null;
     const rightAfterStyle = right ? window.getComputedStyle(right, '::after') : null;
+    const goalShellStyle = goalShell ? window.getComputedStyle(goalShell) : null;
+    const sidePanelStyle = sidePanel ? window.getComputedStyle(sidePanel) : null;
+    const controlButtonAfterStyle = controlButton ? window.getComputedStyle(controlButton, '::after') : null;
+    const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+    const sceneContentStyle = sceneContent ? window.getComputedStyle(sceneContent) : null;
+    const sharedBackgroundStyle = sharedBackground ? window.getComputedStyle(sharedBackground) : null;
+    const parsePx = (value) => {
+      const parsed = Number.parseFloat(value ?? '');
+      return Number.isFinite(parsed) ? parsed : null;
+    };
     const topToolButtons = [...document.querySelectorAll('.focus-main-card__tools .focus-main-card__tool-button')];
     const topToolButtonBoxes = topToolButtons.map((button) => {
       const box = button.getBoundingClientRect();
@@ -84,6 +98,16 @@ const collectFocusChecks = async (page) => {
     );
     return {
       hasScene: Boolean(scene),
+      sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
+      sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
+      sceneFigmaBackgroundAsset: scene?.getAttribute('data-figma-background-asset') ?? null,
+      sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
+      hasSharedGreenhouseBackground: Boolean(sharedBackground),
+      sharedGreenhouseBackgroundAsset: sharedBackground?.getAttribute('data-background-asset') ?? null,
+      sharedGreenhouseBackgroundImage: sharedBackgroundStyle?.backgroundImage ?? '',
+      computedStoneOffset: parsePx(sceneContentStyle?.paddingBottom)
+        ?? parsePx(sceneContentStyle?.getPropertyValue('--focus-scene-stone-top-offset'))
+        ?? parsePx(sceneStyle?.getPropertyValue('--greenhouse-stone-top-offset')),
       hasLeftCard: Boolean(left),
       hasRightCard: Boolean(right),
       hasSharedControls: Boolean(controls),
@@ -96,6 +120,9 @@ const collectFocusChecks = async (page) => {
       rightTop: rightBox ? Math.round(rightBox.top) : null,
       leftBottom: leftBox ? Math.round(leftBox.bottom) : null,
       rightBottom: rightBox ? Math.round(rightBox.bottom) : null,
+      leftHeight: leftBox ? Math.round(leftBox.height) : null,
+      rightHeight: rightBox ? Math.round(rightBox.height) : null,
+      sceneTop: sceneBox ? Math.round(sceneBox.top) : null,
       sceneLeft: sceneBox ? Math.round(sceneBox.left) : null,
       sceneRight: sceneBox ? Math.round(sceneBox.right) : null,
       rightLeft: rightBox ? Math.round(rightBox.left) : null,
@@ -109,7 +136,15 @@ const collectFocusChecks = async (page) => {
       idleProgressValue: progress?.getAttribute('data-progress-value') ?? null,
       controlsBelowRing: controlsBox && ringBox ? controlsBox.top > ringBox.top + ringBox.height * 0.62 : false,
       rightCardBeforeBackdropFilter: rightBeforeStyle?.backdropFilter || rightBeforeStyle?.webkitBackdropFilter || '',
+      rightCardBackgroundImage: rightStyle?.backgroundImage ?? '',
+      rightCardBeforeBackgroundImage: rightBeforeStyle?.backgroundImage ?? '',
       rightCardAfterAnimationName: rightAfterStyle?.animationName ?? '',
+      rightCardAfterBackgroundImage: rightAfterStyle?.backgroundImage ?? '',
+      leftShellBackdropFilter: goalShellStyle?.backdropFilter || goalShellStyle?.webkitBackdropFilter || '',
+      leftShellBackgroundImage: goalShellStyle?.backgroundImage ?? '',
+      sidePanelBackdropFilter: sidePanelStyle?.backdropFilter || sidePanelStyle?.webkitBackdropFilter || '',
+      sidePanelBackgroundImage: sidePanelStyle?.backgroundImage ?? '',
+      controlButtonRippleBackground: controlButtonAfterStyle?.backgroundImage ?? '',
       topToolButtonCount: topToolButtons.length,
       topToolButtonBoxes,
       displayToolHasFigmaShell: displayTool?.classList.contains('focus-main-card__tool-button--figma-shell') ?? null,
@@ -198,6 +233,7 @@ const collectFocusChecks = async (page) => {
         : false,
     };
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((resolve) => window.setTimeout(resolve, 220));
     return result;
   });
 
@@ -209,7 +245,7 @@ const collectFocusChecks = async (page) => {
     if (!(sideToggle instanceof HTMLElement)) return { canCollapse: false };
 
     sideToggle.click();
-    await new Promise((resolve) => window.setTimeout(resolve, 340));
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
 
     const rightBox = right?.getBoundingClientRect();
     const timerStageBox = timerStage?.getBoundingClientRect();
@@ -223,16 +259,18 @@ const collectFocusChecks = async (page) => {
       mainRight: rightBox ? Math.round(rightBox.right) : null,
       sceneLeft: sceneBox ? Math.round(sceneBox.left) : null,
       sceneRight: sceneBox ? Math.round(sceneBox.right) : null,
+      timerStageWidth: timerStageBox ? Math.round(timerStageBox.width) : null,
+      timerStageHeight: timerStageBox ? Math.round(timerStageBox.height) : null,
       timerStageStillVisible: Boolean(
         timerStageBox
         && rightBox
-        && timerStageBox.width > rightBox.width * 0.58
+        && timerStageBox.width > 560
         && timerStageBox.height > 320,
       ),
     };
 
     sideToggle.click();
-    await new Promise((resolve) => window.setTimeout(resolve, 340));
+    await new Promise((resolve) => window.setTimeout(resolve, 500));
 
     return {
       ...collapsed,
@@ -253,6 +291,25 @@ const collectFocusChecks = async (page) => {
 const assertFocusChecks = (checks, viewport) => {
   const failures = [];
   if (!checks.hasScene) failures.push('missing focus scene');
+  if (!checks.hasSharedGreenhouseBackground) failures.push('missing App shared greenhouse background for focus');
+  if (checks.sharedGreenhouseBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`focus shared background asset is ${checks.sharedGreenhouseBackgroundAsset}`);
+  }
+  if (!String(checks.sharedGreenhouseBackgroundImage ?? '').includes('garden-ground')) {
+    failures.push(`focus shared background image is not garden-ground: ${checks.sharedGreenhouseBackgroundImage}`);
+  }
+  if (checks.sceneBackgroundSource !== 'app-shared-greenhouse') {
+    failures.push(`focus scene background source is ${checks.sceneBackgroundSource}`);
+  }
+  if (checks.sceneBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`focus scene background asset is ${checks.sceneBackgroundAsset}`);
+  }
+  if (checks.sceneFigmaBackgroundAsset) {
+    failures.push(`focus scene still declares legacy figma background asset: ${checks.sceneFigmaBackgroundAsset}`);
+  }
+  if (String(checks.sceneBackgroundImage ?? '').includes('mpnkv0zt-gvfap97')) {
+    failures.push(`focus scene still paints the legacy page background: ${checks.sceneBackgroundImage}`);
+  }
   if (!checks.hasLeftCard) failures.push('missing left card');
   if (!checks.hasRightCard) failures.push('missing right card');
   if (!checks.hasSharedControls) failures.push('missing shared focus controls');
@@ -263,14 +320,12 @@ const assertFocusChecks = (checks, viewport) => {
   if (!checks.hasTimerRing) failures.push('missing timer ring');
   if (checks.hasTipText) failures.push('tip strip text is present');
   if (checks.hasFakePlantState) failures.push('fake plant state is present');
-  const isFocusZoom90Equivalent = viewport.width === 2133 && viewport.height === 1200;
-  const topRange = isFocusZoom90Equivalent
-    ? { min: 60, max: 72 }
-    : viewport.height >= 1100
-      ? { min: 70, max: 80 }
-      : viewport.height >= 1000
-        ? { min: 66, max: 74 }
-        : { min: 56, max: 68 };
+  const sceneTop = Number.isFinite(checks.sceneTop) ? checks.sceneTop : 0;
+  const topRange = viewport.height >= 1100
+    ? { min: sceneTop + 48, max: sceneTop + 124 }
+    : viewport.height >= 1000
+      ? { min: sceneTop + 48, max: sceneTop + 124 }
+      : { min: 56, max: 68 };
   if (
     checks.leftTop === null
     || checks.rightTop === null
@@ -280,16 +335,36 @@ const assertFocusChecks = (checks, viewport) => {
     || checks.rightTop > topRange.max
   ) {
     failures.push(
-      `main cards top is outside the tightened range: leftTop=${checks.leftTop}, rightTop=${checks.rightTop}, range=${topRange.min}-${topRange.max}`,
+      `main cards top is outside the shared greenhouse stage range: leftTop=${checks.leftTop}, rightTop=${checks.rightTop}, range=${topRange.min}-${topRange.max}`,
     );
   }
-  const bottomRange = isFocusZoom90Equivalent
-    ? { min: 984, max: 996 }
-    : viewport.height >= 1100
-      ? { min: 998, max: 1010 }
-      : viewport.height >= 1000
-        ? { min: 864, max: 876 }
-        : { min: 744, max: 754 };
+  const heightRange = viewport.height >= 1100
+    ? { min: 780, max: 940 }
+    : viewport.height >= 1000
+      ? { min: 760, max: 840 }
+      : { min: 660, max: 730 };
+  if (
+    checks.leftHeight === null
+    || checks.rightHeight === null
+    || checks.leftHeight < heightRange.min
+    || checks.leftHeight > heightRange.max
+    || checks.rightHeight < heightRange.min
+    || checks.rightHeight > heightRange.max
+  ) {
+    failures.push(
+      `main card height is outside the shared greenhouse stage range: leftHeight=${checks.leftHeight}, rightHeight=${checks.rightHeight}, range=${heightRange.min}-${heightRange.max}`,
+    );
+  }
+  const expectedBottom = checks.computedStoneOffset
+    ? viewport.height - checks.computedStoneOffset
+    : null;
+  const bottomRange = expectedBottom === null
+    ? (viewport.height >= 1100
+        ? { min: 998, max: 1010 }
+        : viewport.height >= 1000
+          ? { min: 864, max: 876 }
+          : { min: 744, max: 754 })
+    : { min: Math.round(expectedBottom - 5), max: Math.round(expectedBottom + 5) };
   if (
     checks.leftBottom === null
     || checks.rightBottom === null
@@ -358,6 +433,27 @@ const assertFocusChecks = (checks, viewport) => {
   if (!checks.rightCardBeforeBackdropFilter.includes('blur')) {
     failures.push(`right focus card does not apply the light blur layer: ${checks.rightCardBeforeBackdropFilter}`);
   }
+  if (!String(checks.rightCardBeforeBackgroundImage ?? '').includes('condensation-mist')) {
+    failures.push(`right focus card does not use shared condensation textures: ${checks.rightCardBeforeBackgroundImage}`);
+  }
+  if (!String(checks.rightCardAfterBackgroundImage ?? '').includes('condensation-droplets')) {
+    failures.push(`right focus card detail layer does not use droplet texture: ${checks.rightCardAfterBackgroundImage}`);
+  }
+  if (!String(checks.leftShellBackgroundImage ?? '').includes('condensation-mist')) {
+    failures.push(`left focus goal shell does not use condensation textures: ${checks.leftShellBackgroundImage}`);
+  }
+  if (!checks.leftShellBackdropFilter.includes('blur')) {
+    failures.push(`left focus goal shell does not apply glass blur: ${checks.leftShellBackdropFilter}`);
+  }
+  if (!String(checks.sidePanelBackgroundImage ?? '').includes('condensation-mist')) {
+    failures.push(`right focus side panel does not use condensation textures: ${checks.sidePanelBackgroundImage}`);
+  }
+  if (!checks.sidePanelBackdropFilter.includes('blur')) {
+    failures.push(`right focus side panel does not apply glass blur: ${checks.sidePanelBackdropFilter}`);
+  }
+  if (!String(checks.controlButtonRippleBackground ?? '').includes('radial-gradient')) {
+    failures.push('focus control buttons are missing click ripple feedback');
+  }
   if (!checks.rightCardAfterAnimationName.includes('focusCardGrainShift')) {
     failures.push(`right focus card grain layer animation missing: ${checks.rightCardAfterAnimationName}`);
   }
@@ -401,7 +497,9 @@ const assertFocusChecks = (checks, viewport) => {
       );
     }
     if (!checks.collapseChecks.timerStageStillVisible) {
-      failures.push('timer stage is not visible or wide enough after right side panel collapse');
+      failures.push(
+        `timer stage is not visible or wide enough after right side panel collapse: width=${checks.collapseChecks.timerStageWidth}, height=${checks.collapseChecks.timerStageHeight}`,
+      );
     }
     if (
       checks.collapseChecks.sceneLeft === null
@@ -588,6 +686,7 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
   };
 
   const scene = document.querySelector('[data-testid="task-manager-figma-scene"]');
+  const sharedGreenhouseBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
   const stage = document.querySelector('[data-testid="task-manager-stage"]');
   const workspace = document.querySelector('[data-testid="task-manager-workspace-shell"]');
   const toolbar = document.querySelector('[data-testid="task-manager-toolbar"]');
@@ -640,6 +739,9 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
     .filter((assetName) => listDecorAssetNames.includes(assetName)).length;
 
   const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+  const sharedGreenhouseBackgroundStyle = sharedGreenhouseBackground
+    ? window.getComputedStyle(sharedGreenhouseBackground)
+    : null;
   const stageStyle = stage ? window.getComputedStyle(stage) : null;
   const workspaceStyle = workspace ? window.getComputedStyle(workspace) : null;
   const workspaceBeforeStyle = workspace ? window.getComputedStyle(workspace, '::before') : null;
@@ -847,7 +949,13 @@ const collectTaskManagerChecks = async (page, scrollContracts) => page.evaluate(
       return Math.round(Math.max(...tops) - Math.min(...tops));
     })(),
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
+    sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
     sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
+    sceneBackgroundColor: sceneStyle?.backgroundColor ?? '',
+    hasSharedGreenhouseBackground: Boolean(sharedGreenhouseBackground),
+    sharedViewportBackgroundAsset: sharedGreenhouseBackground?.getAttribute('data-background-asset') ?? null,
+    sharedViewportBackgroundImage: sharedGreenhouseBackgroundStyle?.backgroundImage ?? '',
+    sharedViewportBackgroundPosition: sharedGreenhouseBackgroundStyle?.backgroundPosition ?? null,
     sceneOverflowX: sceneStyle?.overflowX ?? null,
     sceneOverflowY: sceneStyle?.overflowY ?? null,
     stageOverflowX: stageStyle?.overflowX ?? null,
@@ -1447,11 +1555,25 @@ const assertTaskManagerChecks = (checks, viewport) => {
       `workspace gap must have continuous translucent blurred base: ${JSON.stringify(checks.workspaceBackdropLayer)}`,
     );
   }
-  if (checks.sceneBackgroundAsset !== 'mq4ok10q-778imjt.png') {
-    failures.push(`task manager background asset is ${checks.sceneBackgroundAsset}`);
+  if (
+    checks.sceneBackgroundSource !== 'app-shared-greenhouse'
+    || checks.sceneBackgroundAsset !== 'daily-summary-garden/garden-ground.png'
+  ) {
+    failures.push(
+      `task manager scene must use the App shared greenhouse background contract: source=${checks.sceneBackgroundSource}, asset=${checks.sceneBackgroundAsset}`,
+    );
   }
-  if (!checks.sceneBackgroundImage.includes('mq4ok10q-778imjt')) {
-    failures.push(`task manager background image does not use the runtime asset: ${checks.sceneBackgroundImage}`);
+  if (String(checks.sceneBackgroundImage ?? '').includes('mq4ok10q-778imjt')) {
+    failures.push(`task manager scene still paints the legacy page background: ${checks.sceneBackgroundImage}`);
+  }
+  if (
+    !checks.hasSharedGreenhouseBackground
+    || checks.sharedViewportBackgroundAsset !== 'daily-summary-garden/garden-ground.png'
+    || !String(checks.sharedViewportBackgroundImage ?? '').includes('garden-ground')
+  ) {
+    failures.push(
+      `shared greenhouse viewport background is missing or invalid: has=${checks.hasSharedGreenhouseBackground}, asset=${checks.sharedViewportBackgroundAsset}, image=${checks.sharedViewportBackgroundImage}`,
+    );
   }
   if (checks.sceneOverflowX !== 'hidden' || checks.sceneOverflowY !== 'hidden') {
     failures.push(`scene overflow must be hidden, got x=${checks.sceneOverflowX}, y=${checks.sceneOverflowY}`);
@@ -1473,7 +1595,7 @@ const assertTaskManagerChecks = (checks, viewport) => {
   }
 
   const bottomGap = checks.workspaceRect ? viewport.height - checks.workspaceRect.bottom : null;
-  const bottomRange = { min: 80, max: 156 };
+  const bottomRange = { min: 108, max: 172 };
   if (bottomGap === null || bottomGap < bottomRange.min || bottomGap > bottomRange.max) {
     failures.push(
       `workspace bottom gap is outside greenhouse range: gap=${bottomGap}, range=${bottomRange.min}-${bottomRange.max}`,
@@ -1596,6 +1718,7 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     };
   };
 
+  const sharedBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
   const scene = document.querySelector('[data-testid="statistics-figma-scene"]');
   const workspace = document.querySelector('[data-testid="statistics-workspace"]');
   const topbar = document.querySelector('[data-testid="statistics-topbar"]');
@@ -1606,6 +1729,9 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const exportButton = document.querySelector('[data-testid="statistics-export-button"]');
   const rangeTabs = document.querySelector('.statistics-range-tabs');
   const rangePicker = document.querySelector('.statistics-range-picker');
+  const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+  const sharedBackgroundStyle = sharedBackground ? window.getComputedStyle(sharedBackground) : null;
+  const workspaceStyle = workspace ? window.getComputedStyle(workspace) : null;
   const topbarStyle = topbar ? window.getComputedStyle(topbar) : null;
   const topbarRange = document.querySelector('.statistics-topbar__range');
   const topbarRangeStyle = topbarRange ? window.getComputedStyle(topbarRange) : null;
@@ -1620,6 +1746,19 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     if (!node) return null;
     return parsePx(window.getComputedStyle(node)[property]);
   };
+  const materialSnapshotFor = (node) => {
+    if (!node) {
+      return {
+        backgroundImage: '',
+        backdropFilter: '',
+      };
+    }
+    const style = window.getComputedStyle(node);
+    return {
+      backgroundImage: style.backgroundImage ?? '',
+      backdropFilter: style.backdropFilter ?? style.webkitBackdropFilter ?? '',
+    };
+  };
   const firstMetricCard = document.querySelector('.statistics-metric-card');
   const firstMetricInner = document.querySelector('.statistics-metric-card__inner');
   const firstMetricTitle = document.querySelector('.statistics-metric-card p');
@@ -1633,6 +1772,38 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const firstChartDecor = document.querySelector('.statistics-chart-card__decor');
   const firstArrow = document.querySelector('.statistics-stage__arrow');
   const firstArrowStyle = firstArrow ? window.getComputedStyle(firstArrow) : null;
+  const firstMetricCardMaterial = materialSnapshotFor(firstMetricCard);
+  const firstChartCardMaterial = materialSnapshotFor(firstChartCard);
+  const summaryBandMaterial = materialSnapshotFor(summaryBand);
+  const chartPlotStyle = document.querySelector('.statistics-chart-card__plot')
+    ? window.getComputedStyle(document.querySelector('.statistics-chart-card__plot'))
+    : null;
+  const projectRowStyle = document.querySelector('.statistics-project-row')
+    ? window.getComputedStyle(document.querySelector('.statistics-project-row'))
+    : null;
+  const recordRowStyle = document.querySelector('.statistics-record-row')
+    ? window.getComputedStyle(document.querySelector('.statistics-record-row'))
+    : null;
+  const factorRowStyle = document.querySelector('.statistics-factor-row')
+    ? window.getComputedStyle(document.querySelector('.statistics-factor-row'))
+    : null;
+  const heatmapCellStyle = document.querySelector('.statistics-heatmap-grid span')
+    ? window.getComputedStyle(document.querySelector('.statistics-heatmap-grid span'))
+    : null;
+  const contentBackgroundImages = [
+    chartPlotStyle?.backgroundImage ?? '',
+    projectRowStyle?.backgroundImage ?? '',
+    recordRowStyle?.backgroundImage ?? '',
+    factorRowStyle?.backgroundImage ?? '',
+    heatmapCellStyle?.backgroundImage ?? '',
+  ];
+  const contentBackdropFilters = [
+    chartPlotStyle?.backdropFilter ?? chartPlotStyle?.webkitBackdropFilter ?? '',
+    projectRowStyle?.backdropFilter ?? projectRowStyle?.webkitBackdropFilter ?? '',
+    recordRowStyle?.backdropFilter ?? recordRowStyle?.webkitBackdropFilter ?? '',
+    factorRowStyle?.backdropFilter ?? factorRowStyle?.webkitBackdropFilter ?? '',
+    heatmapCellStyle?.backdropFilter ?? heatmapCellStyle?.webkitBackdropFilter ?? '',
+  ];
   const initialVisualChecks = {
     firstMetricCardOverflow: firstMetricCard ? window.getComputedStyle(firstMetricCard).overflow : null,
     firstMetricInnerOverflow: firstMetricInner ? window.getComputedStyle(firstMetricInner).overflow : null,
@@ -1712,6 +1883,9 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const progressRecords = document.querySelector('[data-testid="statistics-progress-records-scroll"]');
 
   return {
+    hasSharedGreenhouseBackground: Boolean(sharedBackground),
+    sharedBackgroundAsset: sharedBackground?.getAttribute('data-background-asset') ?? null,
+    sharedBackgroundImage: sharedBackgroundStyle?.backgroundImage ?? '',
     hasScene: Boolean(scene),
     hasWorkspace: Boolean(workspace),
     hasTopbar: Boolean(topbar),
@@ -1739,8 +1913,22 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
       : null,
     categoryIndexVar: categoryNav ? window.getComputedStyle(categoryNav).getPropertyValue('--statistics-category-index').trim() : null,
     categoryCountVar: categoryNav ? window.getComputedStyle(categoryNav).getPropertyValue('--statistics-category-count').trim() : null,
+    sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
-    sceneBackgroundImage: scene ? window.getComputedStyle(scene).backgroundImage : '',
+    sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
+    workspaceBottomGap: workspace ? Math.round(window.innerHeight - workspace.getBoundingClientRect().bottom) : null,
+    workspaceBackgroundImage: workspaceStyle?.backgroundImage ?? '',
+    workspaceBackdropFilter: workspaceStyle?.backdropFilter ?? workspaceStyle?.webkitBackdropFilter ?? '',
+    topbarBackgroundImage: topbarStyle?.backgroundImage ?? '',
+    topbarBackdropFilter: topbarStyle?.backdropFilter ?? topbarStyle?.webkitBackdropFilter ?? '',
+    firstMetricCardBackgroundImage: firstMetricCardMaterial.backgroundImage,
+    firstMetricCardBackdropFilter: firstMetricCardMaterial.backdropFilter,
+    firstChartCardBackgroundImage: firstChartCardMaterial.backgroundImage,
+    firstChartCardBackdropFilter: firstChartCardMaterial.backdropFilter,
+    summaryBandBackgroundImage: summaryBandMaterial.backgroundImage,
+    summaryBandBackdropFilter: summaryBandMaterial.backdropFilter,
+    contentBackgroundImages,
+    contentBackdropFilters,
     sceneOverflow: overflowFor(scene),
     workspaceOverflow: overflowFor(workspace),
     stageOverflow: overflowFor(stage),
@@ -1770,6 +1958,14 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
 
 const assertStatisticsChecks = (checks, viewport) => {
   const failures = [];
+  const hasCondensationTexture = (value) => String(value ?? '').includes('condensation-');
+  const hasBackdropBlur = (value) => {
+    const normalized = String(value ?? '');
+    return normalized !== '' && normalized !== 'none' && normalized.includes('blur');
+  };
+  const expectedStoneGap = viewport.height <= 900
+    ? Math.min(134, Math.max(112, viewport.height * 0.13))
+    : Math.min(168, Math.max(124, viewport.height * 0.145));
   if (!checks.hasScene) failures.push('missing statistics scene');
   if (!checks.hasWorkspace) failures.push('missing statistics workspace');
   if (!checks.hasTopbar) failures.push('missing statistics topbar');
@@ -1778,11 +1974,43 @@ const assertStatisticsChecks = (checks, viewport) => {
   if (!checks.hasPager) failures.push('missing statistics section pager');
   if (!checks.hasSummaryFloor) failures.push('missing Figma wooden summary shelf asset');
   if (checks.hasOldMainScroll) failures.push('old main statistics scroll container is still rendered');
-  if (checks.sceneBackgroundAsset !== 'mq4ojjn5-s4j7p12.png') {
-    failures.push(`statistics background asset is ${checks.sceneBackgroundAsset}`);
+  if (!checks.hasSharedGreenhouseBackground || checks.sharedBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`statistics shared greenhouse background missing or wrong: exists=${checks.hasSharedGreenhouseBackground}, asset=${checks.sharedBackgroundAsset}`);
   }
-  if (!checks.sceneBackgroundImage.includes('mq4ojjn5-s4j7p12')) {
-    failures.push(`statistics scene background image does not use runtime asset: ${checks.sceneBackgroundImage}`);
+  if (!String(checks.sharedBackgroundImage ?? '').includes('garden-ground')) {
+    failures.push(`statistics shared background image does not use garden-ground: ${checks.sharedBackgroundImage}`);
+  }
+  if (checks.sceneBackgroundSource !== 'app-shared-greenhouse' || checks.sceneBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`statistics scene shared background declaration changed: source=${checks.sceneBackgroundSource}, asset=${checks.sceneBackgroundAsset}`);
+  }
+  if (String(checks.sceneBackgroundImage ?? '').includes('mq4ojjn5-s4j7p12')) {
+    failures.push(`statistics scene still paints old full-page background: ${checks.sceneBackgroundImage}`);
+  }
+  if (checks.workspaceBottomGap === null || Math.abs(checks.workspaceBottomGap - expectedStoneGap) > 6) {
+    failures.push(`statistics workspace bottom gap must align with shared stone edge: gap=${checks.workspaceBottomGap}, expected=${Math.round(expectedStoneGap)}`);
+  }
+  if (!hasCondensationTexture(checks.workspaceBackgroundImage) || !hasBackdropBlur(checks.workspaceBackdropFilter)) {
+    failures.push(`statistics workspace lacks greenhouse glass material: background=${checks.workspaceBackgroundImage}, backdrop=${checks.workspaceBackdropFilter}`);
+  }
+  if (!hasCondensationTexture(checks.topbarBackgroundImage) || !hasBackdropBlur(checks.topbarBackdropFilter)) {
+    failures.push(`statistics topbar lacks greenhouse glass material: background=${checks.topbarBackgroundImage}, backdrop=${checks.topbarBackdropFilter}`);
+  }
+  if (!hasCondensationTexture(checks.firstMetricCardBackgroundImage) || !hasBackdropBlur(checks.firstMetricCardBackdropFilter)) {
+    failures.push(`statistics metric card shell lacks greenhouse glass: background=${checks.firstMetricCardBackgroundImage}, backdrop=${checks.firstMetricCardBackdropFilter}`);
+  }
+  if (!hasCondensationTexture(checks.firstChartCardBackgroundImage) || !hasBackdropBlur(checks.firstChartCardBackdropFilter)) {
+    failures.push(`statistics chart card shell lacks greenhouse glass: background=${checks.firstChartCardBackgroundImage}, backdrop=${checks.firstChartCardBackdropFilter}`);
+  }
+  if (!hasCondensationTexture(checks.summaryBandBackgroundImage) || !hasBackdropBlur(checks.summaryBandBackdropFilter)) {
+    failures.push(`statistics summary band lacks greenhouse glass: background=${checks.summaryBandBackgroundImage}, backdrop=${checks.summaryBandBackdropFilter}`);
+  }
+  const glassedContentBackground = (checks.contentBackgroundImages ?? []).find((value) => hasCondensationTexture(value));
+  if (glassedContentBackground) {
+    failures.push(`statistics content block should not use condensation texture: ${glassedContentBackground}`);
+  }
+  const glassedContentBackdrop = (checks.contentBackdropFilters ?? []).find((value) => hasBackdropBlur(value));
+  if (glassedContentBackdrop) {
+    failures.push(`statistics content block should not use broad backdrop blur: ${glassedContentBackdrop}`);
   }
   if (checks.sceneOverflow?.overflowX !== 'hidden' || checks.sceneOverflow?.overflowY !== 'hidden') {
     failures.push(`statistics scene overflow must be hidden: ${JSON.stringify(checks.sceneOverflow)}`);
@@ -1946,6 +2174,209 @@ const assertStatisticsChecks = (checks, viewport) => {
   }
 };
 
+const collectNotesJournalChecks = async (page) => page.evaluate(async () => {
+  const rectFor = (node) => {
+    const rect = node?.getBoundingClientRect();
+    return rect
+      ? {
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      }
+      : null;
+  };
+  const parsePx = (value) => {
+    const parsed = Number.parseFloat(value ?? '');
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  await new Promise((resolve) => window.setTimeout(resolve, 240));
+
+  const scene = document.querySelector('[data-testid="notes-figma-scene"]');
+  const sharedGreenhouseBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
+  const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
+  const appRoot = document.getElementById('root');
+  const topbar = scene?.querySelector('.notes-topbar') ?? null;
+  const shell = scene?.querySelector('.notes-shell') ?? null;
+  const sidebar = scene?.querySelector('.notes-sidebar') ?? null;
+  const editor = scene?.querySelector('.notes-editor') ?? null;
+  const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+  const sharedStyle = sharedGreenhouseBackground
+    ? window.getComputedStyle(sharedGreenhouseBackground)
+    : null;
+  const rootStyle = scene ? window.getComputedStyle(scene) : null;
+  const topbarStyle = topbar ? window.getComputedStyle(topbar) : null;
+  const sidebarStyle = sidebar ? window.getComputedStyle(sidebar) : null;
+  const editorStyle = editor ? window.getComputedStyle(editor) : null;
+  const shellRect = shell?.getBoundingClientRect() ?? null;
+  const stoneOffset = sceneStyle
+    ? parsePx(sceneStyle.paddingBottom)
+      ?? parsePx(sceneStyle.getPropertyValue('--greenhouse-stone-top-offset'))
+      ?? parsePx(sceneStyle.getPropertyValue('--notes-greenhouse-stone-top-offset'))
+    : null;
+  const bottomGap = shellRect ? Math.round(window.innerHeight - shellRect.bottom) : null;
+  const editorContent = scene?.querySelector(
+    ".notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child",
+  ) ?? scene?.querySelector('.notes-empty-card') ?? null;
+  const treeRow = scene?.querySelector('.notes-tree-node-row') ?? null;
+  const searchResult = scene?.querySelector('.notes-search-result') ?? null;
+  const treeRowStyle = treeRow ? window.getComputedStyle(treeRow) : null;
+  const searchResultStyle = searchResult ? window.getComputedStyle(searchResult) : null;
+  const editorContentStyle = editorContent ? window.getComputedStyle(editorContent) : null;
+  const sceneBeforeStyle = scene ? window.getComputedStyle(scene, '::before') : null;
+  const sceneAfterStyle = scene ? window.getComputedStyle(scene, '::after') : null;
+
+  return {
+    hasSharedGreenhouseBackground: Boolean(sharedBackground),
+    sharedBackgroundAsset: sharedBackground?.getAttribute('data-background-asset') ?? null,
+    sharedBackgroundImage: sharedBackgroundStyle?.backgroundImage ?? '',
+    hasScene: Boolean(scene),
+    sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
+    sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
+    sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
+    sceneBeforeBackgroundImage: sceneBeforeStyle?.backgroundImage ?? '',
+    sceneAfterBackgroundImage: sceneAfterStyle?.backgroundImage ?? '',
+    sceneOverflowX: rootStyle?.overflowX ?? null,
+    sceneOverflowY: rootStyle?.overflowY ?? null,
+    hasSharedGreenhouseBackground: Boolean(sharedGreenhouseBackground),
+    sharedViewportBackgroundAsset: sharedGreenhouseBackground?.getAttribute('data-background-asset') ?? null,
+    sharedViewportBackgroundImage: sharedStyle?.backgroundImage ?? '',
+    viewportHasSharedClass: viewport?.classList.contains('lm-page-viewport--shared-greenhouse') ?? false,
+    rootScrollHeight: appRoot?.scrollHeight ?? null,
+    rootClientHeight: appRoot?.clientHeight ?? null,
+    rootScrollWidth: appRoot?.scrollWidth ?? null,
+    rootClientWidth: appRoot?.clientWidth ?? null,
+    viewportScrollHeight: viewport?.scrollHeight ?? null,
+    viewportClientHeight: viewport?.clientHeight ?? null,
+    viewportScrollWidth: viewport?.scrollWidth ?? null,
+    viewportClientWidth: viewport?.clientWidth ?? null,
+    sceneScrollHeight: scene?.scrollHeight ?? null,
+    sceneClientHeight: scene?.clientHeight ?? null,
+    sceneScrollWidth: scene?.scrollWidth ?? null,
+    sceneClientWidth: scene?.clientWidth ?? null,
+    topbarBox: rectFor(topbar),
+    shellBox: rectFor(shell),
+    sidebarBox: rectFor(sidebar),
+    editorBox: rectFor(editor),
+    bottomGap,
+    computedStoneOffset: stoneOffset,
+    topbarBackdropFilter: topbarStyle?.backdropFilter || topbarStyle?.webkitBackdropFilter || '',
+    sidebarBackdropFilter: sidebarStyle?.backdropFilter || sidebarStyle?.webkitBackdropFilter || '',
+    editorBackdropFilter: editorStyle?.backdropFilter || editorStyle?.webkitBackdropFilter || '',
+    topbarBackgroundImage: topbarStyle?.backgroundImage ?? '',
+    sidebarBackgroundImage: sidebarStyle?.backgroundImage ?? '',
+    editorBackgroundImage: editorStyle?.backgroundImage ?? '',
+    topbarPlantCount: scene?.querySelectorAll('[data-testid="notes-figma-topbar-plant"]').length ?? 0,
+    sidebarDecorCount: scene?.querySelectorAll('[data-testid="notes-figma-sidebar-bottom-decor"]').length ?? 0,
+    editorDecorCount: scene?.querySelectorAll(
+      '[data-testid="notes-figma-editor-title-plant"], [data-testid="notes-figma-editor-right-plant"], [data-testid="notes-figma-editor-bottom-strip"], [data-testid="notes-figma-editor-right-vine"], [data-testid="notes-figma-editor-terrarium"]',
+    ).length ?? 0,
+    treeRowBackdropFilter: treeRowStyle?.backdropFilter || treeRowStyle?.webkitBackdropFilter || '',
+    searchResultBackdropFilter: searchResultStyle?.backdropFilter || searchResultStyle?.webkitBackdropFilter || '',
+    editorContentBackdropFilter: editorContentStyle?.backdropFilter || editorContentStyle?.webkitBackdropFilter || '',
+    editorContentBackgroundImage: editorContentStyle?.backgroundImage ?? '',
+  };
+});
+
+const assertNotesJournalChecks = (checks, viewport, key) => {
+  const failures = [];
+  if (!checks.hasScene) failures.push(`missing ${key} scene`);
+  if (checks.sceneBackgroundSource !== 'app-shared-greenhouse') {
+    failures.push(`${key} scene background source is ${checks.sceneBackgroundSource}`);
+  }
+  if (checks.sceneBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`${key} scene background asset is ${checks.sceneBackgroundAsset}`);
+  }
+  if (String(checks.sceneBackgroundImage ?? '').includes('mpjtg4m6-szdcp2g')) {
+    failures.push(`${key} scene still draws old notes private background`);
+  }
+  if (String(checks.sceneBeforeBackgroundImage ?? '').includes('garden-ground')) {
+    failures.push(`${key} scene root still draws the shared background through a local ::before layer`);
+  }
+  if (String(checks.sceneBeforeBackgroundImage ?? '').includes('mpjtg4m6-szdcp2g')) {
+    failures.push(`${key} scene root ::before still draws old notes private background`);
+  }
+  if (String(checks.sceneAfterBackgroundImage ?? '').includes('linear-gradient')) {
+    failures.push(`${key} scene root still has a local ::after gradient overlay`);
+  }
+  if (!checks.hasSharedGreenhouseBackground || !checks.viewportHasSharedClass) {
+    failures.push(`${key} missing app shared greenhouse viewport background`);
+  }
+  if (checks.sharedViewportBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`${key} shared background asset is ${checks.sharedViewportBackgroundAsset}`);
+  }
+  if (!String(checks.sharedViewportBackgroundImage ?? '').includes('garden-ground')) {
+    failures.push(`${key} shared background image does not include garden-ground`);
+  }
+  if (!checks.topbarBox) failures.push(`${key} missing notes topbar`);
+  if (!checks.shellBox) failures.push(`${key} missing notes shell`);
+  if (!checks.sidebarBox) failures.push(`${key} missing notes sidebar`);
+  if (!checks.editorBox) failures.push(`${key} missing notes editor`);
+  if ((checks.rootScrollHeight ?? 0) > (checks.rootClientHeight ?? 0) + 2) {
+    failures.push(`${key} document has vertical overflow: ${checks.rootScrollHeight}/${checks.rootClientHeight}`);
+  }
+  if ((checks.rootScrollWidth ?? 0) > (checks.rootClientWidth ?? 0) + 2) {
+    failures.push(`${key} document has horizontal overflow: ${checks.rootScrollWidth}/${checks.rootClientWidth}`);
+  }
+  if ((checks.viewportScrollHeight ?? 0) > (checks.viewportClientHeight ?? 0) + 2) {
+    failures.push(`${key} viewport has vertical overflow: ${checks.viewportScrollHeight}/${checks.viewportClientHeight}`);
+  }
+  if ((checks.viewportScrollWidth ?? 0) > (checks.viewportClientWidth ?? 0) + 2) {
+    failures.push(`${key} viewport has horizontal overflow: ${checks.viewportScrollWidth}/${checks.viewportClientWidth}`);
+  }
+  if ((checks.sceneScrollHeight ?? 0) > (checks.sceneClientHeight ?? 0) + 2) {
+    failures.push(`${key} scene has vertical overflow: ${checks.sceneScrollHeight}/${checks.sceneClientHeight}`);
+  }
+  if ((checks.sceneScrollWidth ?? 0) > (checks.sceneClientWidth ?? 0) + 2) {
+    failures.push(`${key} scene has horizontal overflow: ${checks.sceneScrollWidth}/${checks.sceneClientWidth}`);
+  }
+  const expectedBottomGap = checks.computedStoneOffset ?? null;
+  if (
+    expectedBottomGap !== null
+    && checks.bottomGap !== null
+    && Math.abs(checks.bottomGap - expectedBottomGap) > 18
+  ) {
+    failures.push(`${key} shell bottom gap does not follow stone offset: gap=${checks.bottomGap}, offset=${expectedBottomGap}`);
+  }
+  if (!String(checks.topbarBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} topbar is not using glass blur`);
+  }
+  if (!String(checks.sidebarBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} sidebar is not using glass blur`);
+  }
+  if (!String(checks.editorBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} editor shell is not using glass blur`);
+  }
+  ['topbarBackgroundImage', 'sidebarBackgroundImage', 'editorBackgroundImage'].forEach((fieldName) => {
+    const backgroundImage = String(checks[fieldName] ?? '');
+    if (!backgroundImage.includes('condensation-mist') || !backgroundImage.includes('condensation-droplets')) {
+      failures.push(`${key} ${fieldName} does not use greenhouse condensation textures`);
+    }
+  });
+  if (checks.topbarPlantCount < 1 || checks.sidebarDecorCount < 3 || checks.editorDecorCount < 5) {
+    failures.push(`${key} notes runtime decoration assets are incomplete: top=${checks.topbarPlantCount}, side=${checks.sidebarDecorCount}, editor=${checks.editorDecorCount}`);
+  }
+  if (String(checks.treeRowBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} tree rows must not be glassed`);
+  }
+  if (String(checks.searchResultBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} search results must not be glassed`);
+  }
+  if (String(checks.editorContentBackdropFilter ?? '').includes('blur')) {
+    failures.push(`${key} editor content must not be glassed`);
+  }
+  if (String(checks.editorContentBackgroundImage ?? '').includes('condensation')) {
+    failures.push(`${key} editor content must not use condensation textures`);
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`Notes/Journal visual QA failed for ${key} at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
+  }
+};
+
 const captureViewport = async (page, target, viewport) => {
   await page.setViewportSize(viewport);
   await gotoPreview(page, target.query);
@@ -1971,6 +2402,12 @@ const captureViewport = async (page, target, viewport) => {
   if (statisticsChecks) {
     assertStatisticsChecks(statisticsChecks, viewport);
   }
+  const notesJournalChecks = target.key === 'notes' || target.key === 'journals'
+    ? await collectNotesJournalChecks(page)
+    : null;
+  if (notesJournalChecks) {
+    assertNotesJournalChecks(notesJournalChecks, viewport, target.key);
+  }
 
   metadata.push({
     target: target.key,
@@ -1982,6 +2419,7 @@ const captureViewport = async (page, target, viewport) => {
     ...(focusChecks ? { focusChecks } : {}),
     ...(taskManagerChecks ? { taskManagerChecks } : {}),
     ...(statisticsChecks ? { statisticsChecks } : {}),
+    ...(notesJournalChecks ? { notesJournalChecks } : {}),
   });
 };
 

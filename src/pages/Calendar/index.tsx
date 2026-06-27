@@ -283,14 +283,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         <Layout
             data-testid="calendar-figma-scene"
             data-figma-background-asset={calendarFigmaGroups.sceneBackground}
+            data-shared-greenhouse-background="true"
             className="calendar-figma-scene calendar-greenhouse"
             style={{
                 height: '100%',
                 backgroundColor: 'transparent',
-                backgroundImage: `url("${calendarFigmaAssets[calendarFigmaGroups.sceneBackground]}")`,
-                backgroundPosition: 'center bottom',
-                backgroundSize: 'cover',
-                backgroundRepeat: 'no-repeat',
                 overflow: 'hidden',
             }}
         >

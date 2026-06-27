@@ -1,4 +1,7 @@
 .focus-main-card {
+  --focus-main-card-mist-position: 186px -152px;
+  --focus-main-card-droplet-position: -214px 92px;
+  --focus-main-card-streak-position: 284px 148px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(430px, 1fr) clamp(320px, 24vw, 378px);
@@ -6,19 +9,24 @@
   width: 100%;
   min-height: clamp(680px, 71.3vh, 870px);
   padding: clamp(28px, 3.5vh, 44px) clamp(26px, 3vw, 48px);
-  border: 1px solid rgba(249, 255, 235, 0.72);
+  border: 1px solid rgba(226, 238, 214, 0.88);
   border-radius: 16px;
   overflow: hidden;
-  background-color: rgba(236, 246, 218, 0.62);
+  background-color: rgba(245, 249, 226, 0.72);
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
   isolation: isolate;
   color: #07452d;
   box-shadow:
-    0 30px 60px rgba(45, 67, 37, 0.28),
-    0 0 0 1px rgba(68, 111, 55, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    0 18px 36px rgba(53, 78, 42, 0.16),
+    0 0 0 1px rgba(255, 255, 255, 0.28),
+    inset 0 2px 0 rgba(255, 255, 255, 0.76),
+    inset 0 -1px 0 rgba(112, 154, 94, 0.18),
+    inset 12px 0 22px rgba(255, 255, 255, 0.14),
+    inset -12px 0 22px rgba(92, 136, 78, 0.08);
+  backdrop-filter: blur(4px) saturate(145%) contrast(103%);
+  -webkit-backdrop-filter: blur(4px) saturate(145%) contrast(103%);
   transition:
     grid-template-columns 0.28s ease,
     gap 0.28s ease;
@@ -35,21 +43,38 @@
 .focus-main-card::before {
   z-index: 0;
   background:
-    linear-gradient(180deg, rgba(255, 253, 231, 0.24), rgba(238, 247, 219, 0.14)),
-    rgba(255, 255, 244, 0.08);
-  backdrop-filter: blur(1.4px) saturate(0.96);
-  -webkit-backdrop-filter: blur(1.4px) saturate(0.96);
+    linear-gradient(90deg, rgba(255, 255, 255, 0.26) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.18) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0 2px, transparent 2px calc(100% - 2px), rgba(115, 156, 91, 0.12) calc(100% - 2px)),
+    var(--focus-glass-condensation-mist),
+    var(--focus-glass-condensation-streaks),
+    radial-gradient(circle at 12% 7%, rgba(255, 255, 255, 0.3), transparent 18%),
+    radial-gradient(circle at 92% 8%, rgba(230, 255, 201, 0.16), transparent 18%),
+    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, 0.2) 21%, rgba(255, 255, 255, 0.05) 28%, transparent 38% 74%, rgba(255, 247, 206, 0.12) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 254, 238, 0.46), rgba(241, 248, 222, 0.2) 42%, rgba(225, 239, 216, 0.1)),
+    rgba(247, 251, 229, 0.24);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 620px 620px, 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--focus-main-card-mist-position), var(--focus-main-card-streak-position), center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, normal, normal, normal, normal, normal;
+  backdrop-filter: blur(2.2px) saturate(116%);
+  -webkit-backdrop-filter: blur(2.2px) saturate(116%);
 }
 
 .focus-main-card::after {
   z-index: 1;
   background-image:
-    radial-gradient(circle at 24% 18%, rgba(255, 255, 246, 0.3), transparent 24%),
+    var(--focus-glass-condensation-droplets),
+    var(--focus-glass-condensation-streaks),
+    radial-gradient(circle at 24% 18%, rgba(255, 255, 246, 0.24), transparent 24%),
     radial-gradient(circle at 72% 78%, rgba(124, 163, 88, 0.08), transparent 22%),
+    linear-gradient(118deg, transparent 0 18%, rgba(255, 255, 255, 0.2) 24%, rgba(255, 255, 255, 0.05) 31%, transparent 39% 78%, rgba(255, 248, 210, 0.12) 84%, transparent 91%),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 4px),
     repeating-linear-gradient(90deg, rgba(56, 103, 47, 0.035) 0 1px, transparent 1px 5px);
-  mix-blend-mode: soft-light;
-  opacity: 0.62;
+  background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat, repeat, repeat;
+  background-size: 600px 600px, 780px 780px, 100% 100%, 100% 100%, 100% 100%, 4px 4px, 5px 5px;
+  background-position: var(--focus-main-card-droplet-position), var(--focus-main-card-streak-position), center, center, center, 0 0, 0 0;
+  mix-blend-mode: screen;
+  opacity: 0.42;
   animation: focusCardGrainShift 8s steps(2, end) infinite;
 }
 
@@ -69,14 +94,21 @@
 }
 
 .focus-greenhouse-scene {
+  --focus-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
+  --focus-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
+  --focus-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
+  --focus-glass-surface: rgba(255, 254, 239, 0.72);
+  --focus-glass-surface-strong: rgba(248, 253, 232, 0.78);
+  --focus-glass-border: rgba(212, 229, 198, 0.9);
+  --focus-glass-edge: rgba(255, 255, 255, 0.72);
+  --focus-glass-shadow: rgba(67, 96, 50, 0.14);
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: cover;
+  background: transparent;
+  isolation: isolate;
 }
 
 .focus-timer-root {
@@ -94,11 +126,31 @@
   max-width: min(380px, calc(100% - 24px));
   max-height: min(720px, calc(100% - 24px));
   overflow: visible;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  border-radius: 20px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.2) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.14) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0 2px, transparent 2px calc(100% - 2px), rgba(116, 155, 91, 0.14) calc(100% - 2px)),
+    var(--focus-glass-condensation-mist),
+    linear-gradient(145deg, rgba(255, 255, 247, 0.72), rgba(239, 250, 227, 0.56)),
+    rgba(255, 254, 238, 0.62);
+  background-repeat: no-repeat, no-repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 100% 100%, 100% 100%;
+  background-position: center, center, -146px 118px, center, center;
+  box-shadow:
+    0 18px 36px rgba(38, 79, 38, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(10px) saturate(168%);
+  -webkit-backdrop-filter: blur(10px) saturate(168%);
   transform-origin: top left;
   will-change: opacity, transform;
+}
+
+.focus-timer-panel > div {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 247, 0.76), rgba(239, 250, 227, 0.58)) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38);
 }
 
 .focus-timer-panel[data-state='open'] {
@@ -136,7 +188,7 @@
 
 .focus-background-panel {
   box-shadow:
-    0 18px 38px rgba(35, 70, 40, 0.18),
+    0 18px 38px rgba(35, 70, 40, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.86);
 }
 
@@ -211,14 +263,14 @@
 
 .focus-greenhouse-scene__content {
   --focus-scene-top-safe: clamp(10px, 1.4vh, 18px);
-  --focus-scene-stone-top-offset: clamp(196px, 17.5vh, 212px);
+  --focus-scene-stone-top-offset: var(--greenhouse-stone-top-offset);
   --focus-scene-card-height: clamp(690px, 77.5vh, 930px);
   position: absolute;
-  inset: 0;
+  inset: 0 var(--greenhouse-page-inset) 0 var(--greenhouse-page-inset);
   left: 50%;
   z-index: 2;
   display: grid;
-  width: min(calc(100% - 28px), 1620px);
+  width: min(calc(100% - (var(--greenhouse-page-inset) * 2)), 1620px);
   height: auto;
   grid-template-columns: clamp(360px, 31vw, 440px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -261,19 +313,25 @@
 }
 
 .focus-main-card__tool-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid rgba(67, 119, 78, 0.26);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-radius: 50%;
-  background: rgba(255, 252, 228, 0.76);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 227, 0.58)),
+    rgba(255, 252, 229, 0.58);
   box-shadow:
-    0 8px 18px rgba(37, 87, 49, 0.16),
-    0 0 0 2px rgba(255, 248, 210, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+    0 8px 16px rgba(37, 87, 49, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
+  overflow: hidden;
+  backdrop-filter: blur(9px) saturate(168%);
+  -webkit-backdrop-filter: blur(9px) saturate(168%);
   cursor: pointer;
   transition:
     background-color 0.18s ease,
@@ -281,17 +339,62 @@
     transform 0.18s ease;
 }
 
+.focus-main-card__tool-button::after,
+.focus-main-card__mode-pill::after,
+.focus-main-card__duration::after,
+.focus-main-card__side-toggle::after,
+.focus-goal-card__manual::after,
+.focus-target-row__action::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.76) 0 16%, rgba(226, 255, 215, 0.4) 28%, rgba(255, 255, 255, 0.13) 42%, transparent 68%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.64);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+}
+
 .focus-main-card__tool-button:hover,
 .focus-main-card__tool-button[aria-pressed='true'] {
-  background: rgba(255, 255, 241, 0.92);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.82), rgba(233, 246, 218, 0.68)),
+    rgba(255, 255, 241, 0.66);
   box-shadow:
-    0 10px 22px rgba(37, 87, 49, 0.2),
-    0 0 0 3px rgba(255, 248, 210, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+    0 10px 20px rgba(37, 87, 49, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
   transform: translateY(-1px);
 }
 
+.focus-main-card__tool-button:active,
+.focus-main-card__mode-pill:not(:disabled):active,
+.focus-main-card__duration:active,
+.focus-main-card__side-toggle:active,
+.focus-goal-card__manual:active,
+.focus-target-row__action:active {
+  filter: brightness(1.04) saturate(1.06);
+}
+
+.focus-main-card__tool-button:active::after,
+.focus-main-card__mode-pill:not(:disabled):active::after,
+.focus-main-card__duration:active::after,
+.focus-main-card__side-toggle:active::after,
+.focus-goal-card__manual:active::after,
+.focus-target-row__action:active::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition-duration: 0.18s;
+}
+
 .focus-main-card__tool-button img {
+  position: relative;
+  z-index: 1;
   width: 18px;
   height: 18px;
   object-fit: contain;
@@ -299,6 +402,8 @@
 }
 
 .focus-main-card__tool-button svg {
+  position: relative;
+  z-index: 1;
   color: #1b6b43;
   filter: drop-shadow(0 1px 2px rgba(255, 255, 235, 0.82)) drop-shadow(0 4px 9px rgba(25, 78, 39, 0.12));
 }
@@ -376,14 +481,19 @@
   min-width: 158px;
   height: 38px;
   padding: 0 36px 0 16px;
-  border: 1px solid rgba(80, 128, 78, 0.2);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-radius: 999px;
-  background: rgba(255, 252, 229, 0.78);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(239, 250, 226, 0.6)),
+    rgba(255, 252, 229, 0.6);
   color: #115332;
   box-shadow:
-    0 8px 18px rgba(48, 93, 45, 0.1),
-    0 0 0 2px rgba(255, 248, 210, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    0 8px 16px rgba(48, 93, 45, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
+  overflow: hidden;
+  backdrop-filter: blur(9px) saturate(168%);
+  -webkit-backdrop-filter: blur(9px) saturate(168%);
   cursor: pointer;
   transition:
     border-color 0.2s ease,
@@ -395,10 +505,13 @@
 .focus-main-card__mode-pill:not(:disabled):hover,
 .focus-main-card__mode-pill[aria-expanded='true'] {
   border-color: rgba(79, 146, 83, 0.42);
-  background: rgba(255, 255, 255, 0.9);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.84), rgba(232, 246, 218, 0.7)),
+    rgba(255, 255, 255, 0.66);
   box-shadow:
-    0 8px 18px rgba(48, 93, 45, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+    0 8px 16px rgba(48, 93, 45, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
 }
 
 .focus-main-card__mode-pill:disabled {
@@ -423,6 +536,8 @@
 }
 
 .focus-main-card__mode-pill span {
+  position: relative;
+  z-index: 1;
   flex: 0 1 auto;
   min-width: 0;
   color: #115332;
@@ -441,11 +556,22 @@
   display: grid;
   width: 184px;
   gap: 4px;
-  border: 1px solid rgba(88, 130, 76, 0.22);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-radius: 14px;
   padding: 6px;
-  background: rgba(255, 253, 241, 0.96);
-  box-shadow: 0 16px 34px rgba(45, 80, 39, 0.18);
+  background:
+    var(--focus-glass-condensation-mist),
+    linear-gradient(145deg, rgba(255, 255, 248, 0.86), rgba(239, 250, 226, 0.72)),
+    rgba(255, 253, 241, 0.7);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 520px 520px, 100% 100%, 100% 100%;
+  background-position: -184px 74px, center, center;
+  box-shadow:
+    0 16px 34px rgba(45, 80, 39, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
+  backdrop-filter: blur(12px) saturate(168%);
+  -webkit-backdrop-filter: blur(12px) saturate(168%);
   transform: translateX(-50%);
   transform-origin: top center;
   animation: focusModeMenuIn 0.18s ease both;
@@ -513,30 +639,34 @@
 }
 
 .focus-main-card__duration {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 9px;
   height: 38px;
   margin-top: 0;
-  border: 1px solid rgba(80, 128, 78, 0.2);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-radius: 999px;
   padding: 0 7px 0 14px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 239, 0.88), rgba(247, 246, 213, 0.72)),
-    rgba(255, 252, 229, 0.82);
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(239, 250, 226, 0.62)),
+    rgba(255, 252, 229, 0.62);
   color: #2e6f43;
   font-size: 13px;
   font-weight: 700;
   box-shadow:
-    0 10px 22px rgba(42, 86, 43, 0.14),
-    0 0 0 2px rgba(255, 248, 208, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+    0 8px 16px rgba(42, 86, 43, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
   text-shadow: 0 1px 2px rgba(255, 255, 238, 0.82);
-  backdrop-filter: blur(4px) saturate(1.05);
-  -webkit-backdrop-filter: blur(4px) saturate(1.05);
+  overflow: hidden;
+  backdrop-filter: blur(9px) saturate(168%);
+  -webkit-backdrop-filter: blur(9px) saturate(168%);
 }
 
 .focus-main-card__duration-label {
+  position: relative;
+  z-index: 1;
   min-width: 28px;
   color: #2d7042;
   font-size: 13px;
@@ -544,6 +674,8 @@
 }
 
 .focus-main-card__duration-input {
+  position: relative;
+  z-index: 1;
   width: 62px;
   height: 30px;
   border: 1px solid rgba(88, 133, 70, 0.3);
@@ -723,14 +855,20 @@
   justify-content: center;
   width: 34px;
   height: 54px;
-  border: 1px solid rgba(70, 120, 70, 0.26);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-right: 0;
   border-radius: 16px 0 0 16px;
-  background: rgba(255, 253, 238, 0.84);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(239, 250, 226, 0.62)),
+    rgba(255, 253, 238, 0.64);
   color: #1b6b43;
   box-shadow:
-    -8px 10px 22px rgba(52, 90, 45, 0.16),
-    inset 1px 0 0 rgba(255, 255, 255, 0.72);
+    -8px 10px 20px rgba(52, 90, 45, 0.12),
+    inset 1px 0 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12);
+  overflow: hidden;
+  backdrop-filter: blur(10px) saturate(168%);
+  -webkit-backdrop-filter: blur(10px) saturate(168%);
   cursor: pointer;
   transform: translateY(-50%);
   transition:
@@ -740,16 +878,23 @@
 }
 
 .focus-main-card__side-toggle:hover {
-  background: rgba(255, 255, 255, 0.94);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.86), rgba(232, 246, 218, 0.72)),
+    rgba(255, 255, 255, 0.68);
   color: #0f5733;
   transform: translateY(-50%) translateX(-2px);
 }
 
 .focus-main-card__side-toggle svg {
+  position: relative;
+  z-index: 1;
   stroke-width: 2.4;
 }
 
 .focus-main-card__side-panel {
+  --focus-side-panel-mist-position: -226px 164px;
+  --focus-side-panel-droplet-position: 218px -128px;
+  --focus-side-panel-streak-position: -284px -56px;
   position: relative;
   z-index: 3;
   display: flex;
@@ -760,13 +905,26 @@
   max-height: calc(100% - 34px);
   margin-top: clamp(20px, 3vh, 34px);
   padding: 16px;
-  border: 1px solid rgba(118, 151, 92, 0.34);
+  border: 1px solid rgba(205, 226, 190, 0.86);
   border-radius: 22px;
-  background: rgba(255, 252, 233, 0.68);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    var(--focus-glass-condensation-mist),
+    var(--focus-glass-condensation-droplets),
+    linear-gradient(145deg, rgba(255, 255, 248, 0.64), rgba(239, 250, 226, 0.5)),
+    rgba(255, 252, 233, 0.54);
+  background-repeat: no-repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 540px 540px, 520px 520px, 100% 100%, 100% 100%;
+  background-position: center, var(--focus-side-panel-mist-position), var(--focus-side-panel-droplet-position), center, center;
+  background-blend-mode: normal, screen, screen, normal, normal;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.56),
-    0 18px 34px rgba(64, 91, 47, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
+    0 14px 26px rgba(64, 91, 47, 0.12);
   overflow: auto;
+  backdrop-filter: blur(7px) saturate(154%);
+  -webkit-backdrop-filter: blur(7px) saturate(154%);
   transform: translateX(0);
   transition:
     opacity 0.24s ease,
@@ -1043,14 +1201,12 @@
 
 @media (max-height: 999px) {
   .focus-greenhouse-scene__content {
-    --focus-scene-stone-top-offset: clamp(104px, 13vh, 118px);
     --focus-scene-card-height: 690px;
   }
 }
 
 @media (min-width: 1600px) and (min-height: 1000px) and (max-height: 1100px) {
   .focus-greenhouse-scene__content {
-    --focus-scene-stone-top-offset: clamp(196px, 19.5vh, 218px);
     --focus-scene-card-height: clamp(790px, 74vh, 806px);
   }
 }
@@ -1064,20 +1220,76 @@
 }
 
 .focus-goal-card__shell {
+  --focus-goal-card-mist-position: -132px -84px;
+  --focus-goal-card-droplet-position: 238px 116px;
+  --focus-goal-card-streak-position: -274px 188px;
   position: relative;
   z-index: 2;
   display: flex;
   height: 100%;
   min-height: inherit;
   flex-direction: column;
-  border: 1px solid rgba(116, 151, 94, 0.34);
+  border: 1px solid rgba(205, 226, 190, 0.9);
   border-radius: 24px;
   padding: 20px 18px 18px;
-  background: rgba(255, 253, 235, 0.7);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.24) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.16) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0 2px, transparent 2px calc(100% - 2px), rgba(115, 156, 91, 0.14) calc(100% - 2px)),
+    var(--focus-glass-condensation-mist),
+    var(--focus-glass-condensation-droplets),
+    linear-gradient(145deg, rgba(255, 255, 248, 0.76), rgba(239, 250, 226, 0.6)),
+    rgba(255, 253, 235, 0.68);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 520px 520px, 100% 100%, 100% 100%;
+  background-position: center, center, var(--focus-goal-card-mist-position), var(--focus-goal-card-droplet-position), center, center;
+  background-blend-mode: normal, normal, screen, screen, normal, normal;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.62),
-    0 20px 36px rgba(60, 84, 42, 0.18);
+    0 18px 34px rgba(60, 84, 42, 0.14),
+    inset 0 2px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(113, 154, 91, 0.14),
+    inset 12px 0 22px rgba(255, 255, 255, 0.16),
+    inset -12px 0 22px rgba(92, 136, 78, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(6px) saturate(154%) contrast(103%);
+  -webkit-backdrop-filter: blur(6px) saturate(154%) contrast(103%);
   overflow: hidden;
+}
+
+.focus-goal-card__shell::before,
+.focus-goal-card__shell::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+
+.focus-goal-card__shell::before {
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 14% 8%, rgba(255, 255, 255, 0.3), transparent 18%),
+    radial-gradient(circle at 92% 8%, rgba(230, 255, 201, 0.16), transparent 18%),
+    linear-gradient(112deg, transparent 0 16%, rgba(255, 255, 255, 0.18) 22%, rgba(255, 255, 255, 0.05) 30%, transparent 39% 74%, rgba(255, 247, 206, 0.1) 80%, transparent 88%);
+}
+
+.focus-goal-card__shell::after {
+  inset: 8px;
+  z-index: 0;
+  border: 1px solid rgba(231, 241, 221, 0.78);
+  border-radius: 18px;
+  background:
+    var(--focus-glass-condensation-streaks),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 26% 74%, rgba(108, 152, 91, 0.08));
+  background-repeat: repeat, no-repeat;
+  background-size: 720px 720px, 100% 100%;
+  background-position: var(--focus-goal-card-streak-position), center;
+  opacity: 0.26;
+  mix-blend-mode: screen;
+}
+
+.focus-goal-card__shell > * {
+  position: relative;
+  z-index: 1;
 }
 
 .focus-goal-card__header {
@@ -1238,7 +1450,9 @@
   border-radius: 14px;
   padding: 9px 10px 9px 14px;
   background: rgba(226, 239, 196, 0.76);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.64),
+    0 5px 10px rgba(65, 89, 48, 0.06);
 }
 
 .focus-target-row.is-completed {
@@ -1276,6 +1490,7 @@
 }
 
 .focus-target-row__action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1288,15 +1503,23 @@
   font-size: 13px;
   font-weight: 900;
   cursor: pointer;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 4px 8px rgba(59, 96, 51, 0.08);
 }
 
 .focus-target-row__action img {
+  position: relative;
+  z-index: 1;
   width: 17px;
   height: 17px;
   object-fit: contain;
 }
 
 .focus-target-row__action--text {
+  position: relative;
+  z-index: 1;
   line-height: 1;
 }
 
@@ -1311,6 +1534,7 @@
 }
 
 .focus-goal-card__manual {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1319,16 +1543,24 @@
   margin-top: 12px;
   border: 0;
   border-radius: 999px;
-  background: #79ac67;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 34%, rgba(42, 103, 49, 0.18)),
+    #79ac67;
   color: #fff;
   font-size: 14px;
   font-weight: 800;
   letter-spacing: 0;
   cursor: pointer;
-  box-shadow: 0 10px 18px rgba(69, 117, 57, 0.24);
+  box-shadow:
+    0 10px 18px rgba(69, 117, 57, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(31, 83, 36, 0.18);
+  overflow: hidden;
 }
 
 .focus-goal-card__manual img {
+  position: relative;
+  z-index: 1;
   width: 16px;
   height: 16px;
   object-fit: contain;
@@ -1364,10 +1596,13 @@
   border: 1px solid rgba(87, 132, 77, 0.2);
   border-radius: 12px;
   padding: 4px 10px 4px 6px;
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.62);
   color: #335d3d;
   text-align: left;
   cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    0 4px 8px rgba(65, 89, 48, 0.05);
 }
 
 .focus-recent-records__item img {

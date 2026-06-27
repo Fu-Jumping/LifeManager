@@ -4,6 +4,14 @@ import dayjs from 'dayjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WeekView from './index';
 
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+
 const buildData = () =>
   ({
     tasks: [],
@@ -345,5 +353,41 @@ describe('WeekView layout alignment', () => {
       expect(frame.getAttribute('style') || '').toContain('width: 206px');
       expect(frame.getAttribute('style') || '').toContain('height: 94px');
     });
+  });
+
+  it('aligns the calendar board bottom with the DailySummary stone-wall contract', () => {
+    const css = nodeFs.readFileSync('src/styles/greenhouse.css', 'utf8');
+
+    expect(css).toContain('--greenhouse-stone-top-offset: clamp(124px, 14.5vh, 168px)');
+    expect(css).toContain('--calendar-greenhouse-stone-top-offset: var(--greenhouse-stone-top-offset)');
+    expect(css).toContain('padding: 10px var(--greenhouse-page-inset) var(--calendar-greenhouse-stone-top-offset)');
+  });
+
+  it('uses greenhouse condensation glass on the calendar toolbar and week board only', () => {
+    const css = nodeFs.readFileSync('src/styles/greenhouse.css', 'utf8');
+
+    expect(css).toContain('--greenhouse-glass-condensation-mist');
+    expect(css).toContain('condensation-mist.png');
+    expect(css).toContain('condensation-droplets.png');
+    expect(css).toContain('condensation-streaks.png');
+    expect(css).toContain('--calendar-glass-mist-position-toolbar');
+    expect(css).toContain('--calendar-glass-mist-position-board');
+    expect(css).toContain('--calendar-glass-droplet-position-board');
+    expect(css).toContain('--calendar-glass-streak-position-board');
+    expect(css).toMatch(/\.calendar-figma-toolbar\s*{[\s\S]*var\(--calendar-glass-mist-position-toolbar\)[\s\S]*backdrop-filter: blur\(var\(--calendar-glass-blur\)\)/);
+    expect(css).toMatch(/\.calendar-figma-toolbar::after\s*{[\s\S]*mix-blend-mode: screen/);
+    expect(css).toMatch(/\.calendar-figma-week-board\s*{[\s\S]*var\(--calendar-glass-droplet-position-board\)[\s\S]*inset 0 2px 0 var\(--calendar-glass-top-highlight\)/);
+    expect(css).toMatch(/\.calendar-figma-week-board::before\s*{[\s\S]*inset: 7px/);
+    expect(css).toMatch(/\.calendar-figma-week-board::after\s*{[\s\S]*mix-blend-mode: screen/);
+    expect(css).toMatch(/\.calendar-figma-action\.ant-btn::after[\s\S]*radial-gradient\(circle/);
+    expect(css).toMatch(/\.calendar-figma-action\.ant-btn:active::after[\s\S]*opacity: 1/);
+    expect(css).toMatch(/\.week-view-all-day-toggle::after[\s\S]*radial-gradient\(circle/);
+
+    const courseBlockRule = css.match(/\.week-view-course-block\s*{[\s\S]*?}/)?.[0] ?? '';
+    const taskBlockRule = css.match(/\.week-view-task-block,\s*[\s\S]*?\.week-view-all-day-task\s*{[\s\S]*?}/)?.[0] ?? '';
+    expect(courseBlockRule).not.toContain('condensation-');
+    expect(courseBlockRule).not.toContain('backdrop-filter');
+    expect(taskBlockRule).not.toContain('condensation-');
+    expect(taskBlockRule).not.toContain('backdrop-filter');
   });
 });

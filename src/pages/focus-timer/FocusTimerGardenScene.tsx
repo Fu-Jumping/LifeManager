@@ -52,9 +52,9 @@ export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
 }) => (
   <div
     data-testid="focus-greenhouse-scene"
-    data-figma-background-asset={focusFigmaGroups.sceneBackground}
+    data-background-source="app-shared-greenhouse"
+    data-background-asset="daily-summary-garden/garden-ground.png"
     className="focus-greenhouse-scene"
-    style={{ backgroundImage: `url("${focusFigmaAssets[focusFigmaGroups.sceneBackground]}")` }}
     >
       <div className="focus-greenhouse-scene__content">
         <FocusGoalCard

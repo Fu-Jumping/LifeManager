@@ -32,6 +32,7 @@ import appIconUrl from './assets/logo.ico';
 import PageLoadingState from './components/PageLoadingState';
 import TitlebarDate from './components/TitlebarDate';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
+import DailySummary from './pages/DailySummary';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
@@ -48,6 +49,7 @@ import type {
   AIAssistantCalendarSourceState,
 } from './types/ai';
 import { DEFAULT_AVATAR } from './constants/assets';
+import sharedGreenhouseBackgroundUrl from './assets/daily-summary-garden/garden-ground.png';
 import {
   buildAIAssistantLaunchRequest,
   getAIAssistantEntrySourceUi,
@@ -59,15 +61,20 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 
-const DailySummary = React.lazy(() => import('./pages/DailySummary'));
-const TaskManager = React.lazy(() => import('./pages/TaskManager'));
-const FocusTimer = React.lazy(() => import('./pages/FocusTimer'));
-const Statistics = React.lazy(() => import('./pages/Statistics'));
+const loadTaskManagerPage = () => import('./pages/TaskManager');
+const loadFocusTimerPage = () => import('./pages/FocusTimer');
+const loadStatisticsPage = () => import('./pages/Statistics');
+const loadCalendarPage = () => import('./pages/Calendar');
+const loadNotesPage = () => import('./pages/Notes');
+
+const TaskManager = React.lazy(loadTaskManagerPage);
+const FocusTimer = React.lazy(loadFocusTimerPage);
+const Statistics = React.lazy(loadStatisticsPage);
 const HabitTracker = React.lazy(() => import('./pages/HabitTracker'));
 const CountdownTimer = React.lazy(() => import('./pages/CountdownTimer'));
-const CalendarPage = React.lazy(() => import('./pages/Calendar'));
+const CalendarPage = React.lazy(loadCalendarPage);
 const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
-const NotesPage = React.lazy(() => import('./pages/Notes'));
+const NotesPage = React.lazy(loadNotesPage);
 const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
@@ -229,6 +236,8 @@ const sidebarItems: MenuItem[] = initialItems
   .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
 
 const pageLoadingFallback = <PageLoadingState size={48} />;
+const scenicPageLoadingFallback = <PageLoadingState size={48} />;
+const sharedGreenhousePageLoadingFallback = null;
 
 const AI_DRAWER_WIDTH = 560;
 const FIGMA_GREENHOUSE_VISUAL_DATE = '2026-05-10';
@@ -237,6 +246,19 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeDate: '',
 };
 const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
+const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
+const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
+const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
+
+const preloadSharedGreenhousePages = () => {
+  void loadTaskManagerPage();
+  void loadFocusTimerPage();
+  void loadStatisticsPage();
+  void loadCalendarPage();
+  void loadNotesPage();
+};
+
+type SharedGreenhouseTransitionPhase = 'idle' | 'exiting' | 'entering';
 
 const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
 
@@ -353,6 +375,8 @@ const AppInner: React.FC = () => {
   });
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
+  const [renderedKey, setRenderedKey] = useState(() => resolveInitialPageKey(visualPage));
+  const [sharedGreenhouseTransitionPhase, setSharedGreenhouseTransitionPhase] = useState<SharedGreenhouseTransitionPhase>('idle');
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
@@ -401,6 +425,8 @@ const AppInner: React.FC = () => {
 
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
+  const renderedKeyRef = useRef(renderedKey);
+  const sharedGreenhouseTransitionTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     return registerGlobalToastHandler((payload) => {
@@ -414,6 +440,59 @@ const AppInner: React.FC = () => {
   }, [messageApi]);
 
   useEffect(() => subscribeFocusCompletionReminder(), []);
+
+  useEffect(() => {
+    preloadSharedGreenhousePages();
+  }, []);
+
+  useEffect(() => {
+    const clearSharedGreenhouseTransitionTimers = () => {
+      sharedGreenhouseTransitionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+      sharedGreenhouseTransitionTimersRef.current = [];
+    };
+
+    clearSharedGreenhouseTransitionTimers();
+
+    const activeRenderedKey = renderedKeyRef.current;
+    if (currentKey === activeRenderedKey) {
+      setSharedGreenhouseTransitionPhase('idle');
+      return undefined;
+    }
+
+    const nextUsesSharedGreenhouse = SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(currentKey);
+    const currentRenderedUsesSharedGreenhouse = SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(activeRenderedKey);
+
+    if (isFocusFullscreen || !nextUsesSharedGreenhouse || !currentRenderedUsesSharedGreenhouse) {
+      renderedKeyRef.current = currentKey;
+      setRenderedKey(currentKey);
+      setSharedGreenhouseTransitionPhase('idle');
+      return undefined;
+    }
+
+    setSharedGreenhouseTransitionPhase('exiting');
+
+    const exitTimer = window.setTimeout(() => {
+      renderedKeyRef.current = currentKey;
+      setRenderedKey(currentKey);
+      setSharedGreenhouseTransitionPhase('entering');
+
+      const enterTimer = window.setTimeout(() => {
+        setSharedGreenhouseTransitionPhase('idle');
+        sharedGreenhouseTransitionTimersRef.current = [];
+      }, SHARED_GREENHOUSE_PAGE_ENTER_MS);
+
+      sharedGreenhouseTransitionTimersRef.current = [enterTimer];
+    }, SHARED_GREENHOUSE_PAGE_EXIT_MS);
+
+    sharedGreenhouseTransitionTimersRef.current = [exitTimer];
+
+    return undefined;
+  }, [currentKey, isFocusFullscreen]);
+
+  useEffect(() => () => {
+    sharedGreenhouseTransitionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    sharedGreenhouseTransitionTimersRef.current = [];
+  }, []);
 
   useEffect(() => {
     // Initial fetch of settings
@@ -836,8 +915,8 @@ const AppInner: React.FC = () => {
     openUserOptions('ai');
   };
 
-  const renderContent = () => {
-    if (currentKey === '1') {
+  const renderContent = (pageKey: string) => {
+    if (pageKey === '1') {
       return (
         <DailySummary
           onNavigate={handleNavigate}
@@ -847,7 +926,7 @@ const AppInner: React.FC = () => {
         />
       );
     }
-    if (currentKey === '2') {
+    if (pageKey === '2') {
       return (
         <TaskManager
           onOpenAIAssistant={handleOpenAIAssistant}
@@ -856,8 +935,11 @@ const AppInner: React.FC = () => {
         />
       );
     }
-    if (currentKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
-    if (currentKey === '7') {
+    if (pageKey === '3') {
+      return <FocusTimer onFullscreenChange={setIsFocusFullscreen} />;
+    }
+    if (pageKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
+    if (pageKey === '7') {
       return (
         <CalendarPage
           onOpenAIAssistant={handleOpenAIAssistant}
@@ -866,7 +948,7 @@ const AppInner: React.FC = () => {
         />
       );
     }
-    if (currentKey === '8') {
+    if (pageKey === '8') {
       return (
         <DietRecordPage
           onOpenAIAssistant={handleOpenAIAssistant}
@@ -876,7 +958,7 @@ const AppInner: React.FC = () => {
         />
       );
     }
-    if (currentKey === '11') {
+    if (pageKey === '11') {
       return (
         <AIAssistantPage
           surfaceMode={aiSurfaceMode}
@@ -886,17 +968,23 @@ const AppInner: React.FC = () => {
         />
       );
     }
-    if (currentKey === '9') {
+    if (pageKey === '9') {
       return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;
     }
-    const component = menuItems.find(i => i.key === currentKey)?.component;
+    const component = menuItems.find(i => i.key === pageKey)?.component;
     return component || <DailySummary onNavigate={handleNavigate} />;
   };
 
   const currentItem = menuItems.find(i => i.key === currentKey);
   const currentTitle = currentItem?.label || 'LifeManager';
-  const showFocus = currentKey === '3' || isFocusFullscreen;
   const isScenicPage = !isFocusFullscreen && SCENIC_PAGE_KEYS.has(currentKey);
+  const usesSharedGreenhouseBackground = !isFocusFullscreen
+    && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(currentKey);
+  const renderedUsesSharedGreenhouseBackground = !isFocusFullscreen
+    && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(renderedKey);
+  const contentLoadingFallback = usesSharedGreenhouseBackground
+    ? sharedGreenhousePageLoadingFallback
+    : scenicPageLoadingFallback;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
   const sidebarMenuFallback = (
@@ -1157,7 +1245,7 @@ const AppInner: React.FC = () => {
               overflow: 'hidden'
           }}>
             <div
-              className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}`}
+              className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}`}
               data-testid="lm-page-viewport"
               style={{
                 flex: 1,
@@ -1168,18 +1256,26 @@ const AppInner: React.FC = () => {
                 paddingBottom: (isFocusFullscreen || isScenicPage) ? 0 : 12,
                 minHeight: 0
             }}>
-                <div style={{ display: showFocus ? 'block' : 'none', height: '100%' }}>
-                  <Suspense fallback={pageLoadingFallback}>
-                    <FocusTimer onFullscreenChange={setIsFocusFullscreen} />
+                {usesSharedGreenhouseBackground ? (
+                  <div
+                    className="lm-shared-greenhouse-background"
+                    data-testid="lm-shared-greenhouse-background"
+                    data-background-asset="daily-summary-garden/garden-ground.png"
+                    style={{ backgroundImage: `url(${sharedGreenhouseBackgroundUrl})` }}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <div
+                  key={renderedKey}
+                  className={`lm-page-transition-layer${renderedUsesSharedGreenhouseBackground ? ' lm-page-transition-layer--shared-greenhouse' : ''}${renderedUsesSharedGreenhouseBackground && sharedGreenhouseTransitionPhase !== 'idle' ? ` lm-page-transition-layer--shared-greenhouse-${sharedGreenhouseTransitionPhase}` : ''}`}
+                  data-testid="lm-page-transition-layer"
+                  data-page-key={renderedKey}
+                  data-transition-phase={sharedGreenhouseTransitionPhase}
+                >
+                  <Suspense fallback={contentLoadingFallback}>
+                    {renderContent(renderedKey)}
                   </Suspense>
                 </div>
-                {!showFocus && (
-                  <div style={{ height: '100%' }}>
-                    <Suspense fallback={pageLoadingFallback}>
-                      {renderContent()}
-                    </Suspense>
-                  </div>
-                )}
             </div>
           </Content>
         </Layout>

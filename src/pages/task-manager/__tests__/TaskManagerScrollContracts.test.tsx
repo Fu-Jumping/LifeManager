@@ -32,10 +32,31 @@ describe('TaskManager scroll contracts', () => {
       'task-manager-figma-scene',
       'task-manager-stage',
       'task-manager-workspace-shell',
+      'task-manager-top-band',
       'task-manager-toolbar',
+      'task-manager-view-switch-surface',
+      'task-manager-today-progress',
+      'task-manager-view-panel',
     ]);
     TASK_MANAGER_NON_SCROLL_SHELL_TEST_IDS.forEach((testId) => {
       expect(TASK_MANAGER_SCROLL_TEST_IDS).not.toContain(testId);
+    });
+  });
+
+  it('keeps greenhouse glass shell and control surfaces out of business scroll contracts', () => {
+    const glassShellTestIds = [
+      'task-manager-workspace-shell',
+      'task-manager-top-band',
+      'task-manager-toolbar',
+      'task-manager-view-switch-surface',
+      'task-manager-today-progress',
+      'task-manager-view-panel',
+    ];
+
+    glassShellTestIds.forEach((testId) => {
+      expect(TASK_MANAGER_NON_SCROLL_SHELL_TEST_IDS).toContain(testId);
+      expect(TASK_MANAGER_SCROLL_TEST_IDS).not.toContain(testId);
+      expect(TASK_MANAGER_ALLOWED_SCROLL_TEST_ID_PREFIXES.some((prefix) => testId.startsWith(prefix))).toBe(false);
     });
   });
 

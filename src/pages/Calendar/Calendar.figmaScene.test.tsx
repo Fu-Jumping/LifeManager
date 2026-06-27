@@ -37,7 +37,9 @@ describe('CalendarPage Figma greenhouse scene', () => {
 
     const scene = await screen.findByTestId('calendar-figma-scene');
     expect(scene).toHaveClass('calendar-figma-scene');
-    expect(scene.getAttribute('style') || '').toContain('mpj7mav3-z76b2cl.png');
+    expect(scene).toHaveAttribute('data-shared-greenhouse-background', 'true');
+    expect(scene.getAttribute('style') || '').not.toContain('mpj7mav3-z76b2cl.png');
+    expect(scene.getAttribute('style') || '').not.toContain('garden-ground');
     expect(scene.getAttribute('style') || '').not.toContain('.figma');
 
     expect(screen.queryByTestId('calendar-figma-toolbar-month-decor')).not.toBeInTheDocument();
@@ -69,6 +71,7 @@ describe('CalendarPage Figma greenhouse scene', () => {
     const todayButton = screen.getByTestId('calendar-figma-toolbar-today-button');
     expect(todayButton).toBe(screen.getByRole('button', { name: /今\s*天/ }));
     expect(todayButton).toHaveClass('calendar-figma-toolbar__today-button');
+    expect(screen.getByTestId('calendar-ai-chat-entry')).toHaveClass('calendar-figma-action--ghost');
     expect(screen.getByTestId('calendar-figma-toolbar-prev-icon')).toHaveAttribute(
       'src',
       expect.not.stringContaining('.figma'),

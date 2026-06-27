@@ -19,7 +19,6 @@ import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { extractMarkdownImageSources } from '../../utils/markdownUtils';
 import { localMediaSourceToFilePath } from '../../utils/urlUtils';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
-import PageLoadingState from '../../components/PageLoadingState';
 import { useTheme } from '../../context/ThemeContext';
 import type { DBData } from '../../types';
 import StatisticsScene from './StatisticsScene';
@@ -265,7 +264,25 @@ const Statistics: React.FC = () => {
   }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 
   if (loading || !data) {
-    return <PageLoadingState size={48} />;
+    return (
+      <div
+        className="statistics-figma-scene statistics-figma-scene--loading"
+        data-testid="statistics-loading-shell"
+        aria-busy="true"
+        data-background-source="app-shared-greenhouse"
+        data-background-asset="daily-summary-garden/garden-ground.png"
+      >
+        <section className="statistics-workspace statistics-workspace--loading" aria-hidden="true">
+          <header className="statistics-topbar statistics-topbar--loading" />
+          <main className="statistics-stage statistics-stage--loading">
+            <div className="statistics-loading-card" />
+            <div className="statistics-loading-card" />
+            <div className="statistics-loading-card statistics-loading-card--wide" />
+          </main>
+          <footer className="statistics-section-pager statistics-section-pager--loading" />
+        </section>
+      </div>
+    );
   }
 
   return (

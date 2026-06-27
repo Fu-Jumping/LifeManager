@@ -335,8 +335,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   return (
     <div
-      className="notes-root notes-greenhouse notes-figma-scene journal-greenhouse greenhouse-workspace"
+      className="notes-root notes-greenhouse notes-figma-scene journal-greenhouse"
       data-testid="notes-figma-scene"
+      data-background-source="app-shared-greenhouse"
+      data-background-asset="daily-summary-garden/garden-ground.png"
       style={{ height: '100%', overflow: 'hidden' }}
     >
       <div data-testid="journal-library-workspace" className="journal-library-workspace">

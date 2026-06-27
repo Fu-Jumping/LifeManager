@@ -65,6 +65,7 @@ type TaskManagerSceneProps = {
 
 const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
 const taskManagerAssets = figmaGreenhouseAssets.taskManager;
+const SHARED_GREENHOUSE_BACKGROUND_ASSET = 'daily-summary-garden/garden-ground.png';
 
 const CONTENT_PANEL_DECORATIONS = [
   {
@@ -194,9 +195,9 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     <section
       className="task-manager-figma-scene"
       data-testid="task-manager-figma-scene"
-      data-background-asset={taskManagerGroups.background}
+      data-background-source="app-shared-greenhouse"
+      data-background-asset={SHARED_GREENHOUSE_BACKGROUND_ASSET}
       data-ai-context-summary={aiContextSummary}
-      style={{ backgroundImage: `url("${taskManagerAssets[taskManagerGroups.background]}")` }}
     >
       <div className="task-manager-figma-scene__shade" aria-hidden="true" />
       <img

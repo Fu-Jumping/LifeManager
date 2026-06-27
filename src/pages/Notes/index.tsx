@@ -736,8 +736,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   return (
     <div
-      className="notes-root notes-greenhouse notes-figma-scene greenhouse-workspace"
+      className="notes-root notes-greenhouse notes-figma-scene"
       data-testid="notes-figma-scene"
+      data-background-source="app-shared-greenhouse"
+      data-background-asset="daily-summary-garden/garden-ground.png"
       style={{ height: '100%', overflow: 'hidden' }}
     >
       <NotesTopBar

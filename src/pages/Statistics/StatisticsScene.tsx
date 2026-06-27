@@ -513,10 +513,9 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     <div
       className="statistics-figma-scene"
       data-testid="statistics-figma-scene"
-      data-background-asset={statisticsGroups.background.scene}
-      style={{ '--statistics-scene-bg': `url(${getAssetUrl(statisticsGroups.background.scene)})` } as React.CSSProperties}
+      data-background-source="app-shared-greenhouse"
+      data-background-asset="daily-summary-garden/garden-ground.png"
     >
-      <img className="statistics-figma-scene__lower-bg" src={getAssetUrl(statisticsGroups.background.lowerScene)} alt="" aria-hidden="true" />
       <section className="statistics-workspace" data-testid="statistics-workspace">
         <header className="statistics-topbar" data-testid="statistics-topbar">
           <div className="statistics-topbar__range">

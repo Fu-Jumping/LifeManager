@@ -9,9 +9,32 @@
   --greenhouse-border: rgba(214, 221, 196, 0.94);
   --greenhouse-border-strong: rgba(190, 202, 164, 0.96);
   --greenhouse-shadow: 0 18px 42px rgba(88, 105, 65, 0.12);
-  --greenhouse-stone-top-offset: clamp(118px, 13.2vh, 154px);
-  --calendar-greenhouse-stone-top-offset: clamp(118px, 13.2vh, 154px);
+  --greenhouse-stone-top-offset: clamp(124px, 14.5vh, 168px);
+  --calendar-greenhouse-stone-top-offset: var(--greenhouse-stone-top-offset);
   --greenhouse-page-inset: clamp(16px, 1.65vw, 30px);
+  --greenhouse-glass-condensation-mist: url('../assets/greenhouse-modal/condensation-mist.png');
+  --greenhouse-glass-condensation-droplets: url('../assets/greenhouse-modal/condensation-droplets.png');
+  --greenhouse-glass-condensation-streaks: url('../assets/greenhouse-modal/condensation-streaks.png');
+  --calendar-glass-blur: 7px;
+  --calendar-glass-saturate: 142%;
+  --calendar-glass-border-color: rgba(205, 223, 190, 0.9);
+  --calendar-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --calendar-glass-top-highlight: rgba(255, 255, 255, 0.88);
+  --calendar-glass-bottom-edge: rgba(132, 170, 124, 0.18);
+  --calendar-glass-side-highlight: rgba(255, 255, 255, 0.16);
+  --calendar-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
+  --calendar-glass-corner-highlight: rgba(255, 255, 255, 0.2);
+  --calendar-glass-corner-highlight-soft: rgba(255, 255, 255, 0.15);
+  --calendar-glass-shell-shadow: rgba(72, 102, 67, 0.1);
+  --calendar-glass-mist-position-toolbar: -132px -92px;
+  --calendar-glass-streak-position-toolbar: 216px -48px;
+  --calendar-glass-droplet-position-toolbar: 74px 132px;
+  --calendar-glass-mist-position-board: 172px -156px;
+  --calendar-glass-droplet-position-board: -218px 96px;
+  --calendar-glass-streak-position-board: 284px 168px;
+  --calendar-glass-mist-position-board-inner: -84px 214px;
+  --calendar-glass-droplet-position-board-inner: 236px -142px;
+  --calendar-glass-streak-position-board-inner: -262px -72px;
 }
 
 .lm-app-shell {
@@ -316,10 +339,80 @@
   border: 1px solid #d9dfc8;
   border-bottom: 0;
   border-radius: 16px 16px 0 0;
-  background: rgba(253, 252, 247, 0.80);
-  box-shadow: 0 18px 40px rgba(90, 106, 70, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.56);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background:
+    linear-gradient(90deg, var(--calendar-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), var(--calendar-glass-side-highlight-soft) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), var(--calendar-glass-bottom-edge) calc(100% - 2px)),
+    var(--greenhouse-glass-condensation-mist),
+    var(--greenhouse-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, var(--calendar-glass-corner-highlight), transparent 18%),
+    radial-gradient(circle at 92% 7%, var(--calendar-glass-corner-highlight-soft), transparent 16%),
+    radial-gradient(ellipse at 90% 88%, rgba(174, 218, 145, 0.12), transparent 34%),
+    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, 0.18) 20%, rgba(255, 255, 255, 0.05) 27%, transparent 36% 74%, rgba(255, 247, 215, 0.1) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(248, 252, 246, 0.13) 38%, rgba(232, 241, 228, 0.06)),
+    var(--calendar-glass-shell-surface);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 680px 680px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--calendar-glass-mist-position-toolbar), var(--calendar-glass-streak-position-toolbar), center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, normal, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 14px 26px var(--calendar-glass-shell-shadow),
+    inset 0 2px 0 var(--calendar-glass-top-highlight),
+    inset 0 -1px 0 var(--calendar-glass-bottom-edge),
+    inset 10px 0 18px var(--calendar-glass-side-highlight),
+    inset -10px 0 18px rgba(102, 148, 90, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(var(--calendar-glass-blur)) saturate(var(--calendar-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--calendar-glass-blur)) saturate(var(--calendar-glass-saturate)) contrast(103%);
+  overflow: hidden;
+}
+
+.calendar-figma-toolbar::before {
+  content: '';
+  position: absolute;
+  inset: 7px 5px 0 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.86);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  pointer-events: none;
+  background:
+    var(--greenhouse-glass-condensation-mist),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.38), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.14), transparent 36%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.14)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.02) 32% 78%, rgba(206, 230, 210, 0.08));
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 600px 600px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--calendar-glass-mist-position-toolbar), center, center, center, center;
+  opacity: 0.18;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.1),
+    inset 0 0 22px rgba(255, 255, 255, 0.13);
+}
+
+.calendar-figma-toolbar::after {
+  content: '';
+  position: absolute;
+  inset: 9px 7px 0 9px;
+  z-index: 1;
+  border-radius: 13px 13px 0 0;
+  pointer-events: none;
+  background-image:
+    var(--greenhouse-glass-condensation-droplets),
+    var(--greenhouse-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.16) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 24% 74%, rgba(110, 156, 95, 0.07));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--calendar-glass-droplet-position-toolbar), var(--calendar-glass-streak-position-toolbar), center, center;
+  opacity: 0.26;
+  mix-blend-mode: screen;
+}
+
+.calendar-figma-toolbar > * {
+  position: relative;
+  z-index: 2;
 }
 
 .calendar-figma-toolbar__title {
@@ -377,13 +470,22 @@
   align-items: center;
   height: 34px;
   flex: 0 0 auto;
-  border: 1px solid #dde1d2;
+  border: 1px solid rgba(207, 226, 194, 0.88);
   border-radius: 22px;
-  background: #f5f5eb;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.58) 52%, rgba(223, 239, 213, 0.4)),
+    rgba(253, 252, 247, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12),
+    0 4px 10px rgba(77, 111, 51, 0.08);
+  backdrop-filter: blur(8px) saturate(158%);
+  -webkit-backdrop-filter: blur(8px) saturate(158%);
   overflow: hidden;
 }
 
 .calendar-figma-toolbar__nav .ant-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -397,16 +499,22 @@
   color: #206236;
   box-shadow: none;
   line-height: 1;
+  overflow: hidden;
   transform: none !important;
-  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.24s ease, color 0.24s ease, box-shadow 0.24s ease, filter 0.24s ease;
 }
 
 .calendar-figma-toolbar__nav .ant-btn:first-child,
 .calendar-figma-toolbar__nav .ant-btn:last-child {
   width: 34px;
   min-width: 34px;
-  background: #fff;
-  border: 1px solid #dde1d2;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(239, 250, 232, 0.64)),
+    rgba(253, 252, 247, 0.64);
+  border: 1px solid rgba(214, 231, 202, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.12);
 }
 
 .calendar-figma-toolbar__today-button.ant-btn {
@@ -431,6 +539,12 @@
   background: rgba(226, 238, 207, 0.82);
   color: #206236;
   box-shadow: inset 0 0 0 1px rgba(111, 151, 63, 0.18);
+}
+
+.calendar-figma-toolbar__nav .ant-btn:hover,
+.calendar-figma-toolbar__nav .ant-btn:focus-visible {
+  background: rgba(232, 243, 215, 0.72);
+  filter: brightness(1.02) saturate(1.03);
 }
 
 .calendar-figma-toolbar__nav-icon {
@@ -475,22 +589,34 @@
 }
 
 .calendar-figma-action.ant-btn {
+  position: relative;
   height: 44px;
   padding: 0 14px;
-  border: 1px solid #dde1d2;
+  border: 1px solid rgba(207, 226, 194, 0.9);
   border-radius: 28px;
-  background: #fbfbf5;
-  box-shadow: 0 4px 5px rgba(38, 67, 3, 0.08);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.6) 52%, rgba(223, 239, 213, 0.42)),
+    rgba(253, 252, 247, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14),
+    0 4px 10px rgba(77, 111, 51, 0.1);
   color: #206236;
   font-size: 15px;
   font-weight: 600;
+  overflow: hidden;
+  backdrop-filter: blur(10px) saturate(168%);
+  -webkit-backdrop-filter: blur(10px) saturate(168%);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 320ms ease, box-shadow 320ms ease, background-color 240ms ease;
 }
 
 .calendar-figma-action--primary.ant-btn,
 .calendar-figma-action--primary.ant-btn:hover,
 .calendar-figma-action--primary.ant-btn:focus-visible {
   border-color: #6f973f;
-  background: #6f973f;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02) 34%, rgba(42, 103, 49, 0.18)),
+    #6f973f;
   color: #fff;
 }
 
@@ -498,8 +624,10 @@
   width: 38px;
   min-width: 38px;
   padding: 0;
-  border-color: rgba(221, 225, 210, 0.72);
-  background: rgba(251, 251, 245, 0.7);
+  border-color: rgba(207, 226, 194, 0.8);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.7), rgba(239, 250, 232, 0.56)),
+    rgba(251, 251, 245, 0.54);
   font-size: 0;
 }
 
@@ -522,14 +650,24 @@
 }
 
 .calendar-figma-settings-button.ant-btn {
+  position: relative;
   width: 44px;
   min-width: 44px;
   height: 44px;
   padding: 0;
-  border: 1px solid #dde1d2;
+  border: 1px solid rgba(207, 226, 194, 0.9);
   border-radius: 50%;
-  background: #fbfbf5;
-  box-shadow: 0 4px 5px rgba(38, 67, 3, 0.08);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.6) 52%, rgba(223, 239, 213, 0.42)),
+    rgba(253, 252, 247, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14),
+    0 4px 10px rgba(77, 111, 51, 0.1);
+  overflow: hidden;
+  backdrop-filter: blur(10px) saturate(168%);
+  -webkit-backdrop-filter: blur(10px) saturate(168%);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 320ms ease, box-shadow 320ms ease;
 }
 
 .calendar-figma-action__settings-icon {
@@ -539,17 +677,129 @@
   object-fit: contain;
 }
 
+.calendar-figma-action.ant-btn::after,
+.calendar-figma-settings-button.ant-btn::after,
+.calendar-figma-toolbar__nav .ant-btn::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.76) 0 16%, rgba(226, 255, 215, 0.4) 28%, rgba(255, 255, 255, 0.13) 42%, transparent 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.64);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+  pointer-events: none;
+}
+
+.calendar-figma-action.ant-btn:active,
+.calendar-figma-settings-button.ant-btn:active {
+  transform: translateY(1px) scale(0.985);
+  filter: brightness(1.04) saturate(1.06);
+}
+
+.calendar-figma-toolbar__nav .ant-btn:active {
+  filter: brightness(1.05) saturate(1.06);
+}
+
+.calendar-figma-action.ant-btn:active::after,
+.calendar-figma-settings-button.ant-btn:active::after,
+.calendar-figma-toolbar__nav .ant-btn:active::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition-duration: 0.18s;
+}
+
+.calendar-figma-action.ant-btn > *,
+.calendar-figma-settings-button.ant-btn > *,
+.calendar-figma-toolbar__nav .ant-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
 .calendar-figma-week-board {
   position: relative;
   z-index: 1;
   min-height: 0;
-  border: 1px solid #d9dfc8;
+  border: 1px solid var(--calendar-glass-border-color);
   border-top: 0;
   border-radius: 0 0 16px 16px;
-  background: rgba(254, 254, 251, 0.78);
-  box-shadow: 0 18px 40px rgba(90, 106, 70, 0.08);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background:
+    linear-gradient(90deg, var(--calendar-glass-side-highlight) 0 1px, transparent 1px calc(100% - 1px), var(--calendar-glass-side-highlight-soft) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0 2px, transparent 2px calc(100% - 2px), var(--calendar-glass-bottom-edge) calc(100% - 2px)),
+    var(--greenhouse-glass-condensation-mist),
+    var(--greenhouse-glass-condensation-droplets),
+    var(--greenhouse-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, var(--calendar-glass-corner-highlight), transparent 18%),
+    radial-gradient(circle at 92% 7%, var(--calendar-glass-corner-highlight-soft), transparent 16%),
+    radial-gradient(ellipse at 92% 88%, rgba(174, 218, 145, 0.12), transparent 34%),
+    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, 0.17) 20%, rgba(255, 255, 255, 0.05) 27%, transparent 36% 74%, rgba(255, 247, 215, 0.1) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(248, 252, 246, 0.13) 38%, rgba(232, 241, 228, 0.06)),
+    var(--calendar-glass-shell-surface);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 560px 560px, 720px 720px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, var(--calendar-glass-mist-position-board), var(--calendar-glass-droplet-position-board), var(--calendar-glass-streak-position-board), center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal, normal;
+  box-shadow:
+    0 14px 26px var(--calendar-glass-shell-shadow),
+    inset 0 2px 0 var(--calendar-glass-top-highlight),
+    inset 0 -1px 0 var(--calendar-glass-bottom-edge),
+    inset 12px 0 20px var(--calendar-glass-side-highlight),
+    inset -12px 0 20px rgba(102, 148, 90, 0.07),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(var(--calendar-glass-blur)) saturate(var(--calendar-glass-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--calendar-glass-blur)) saturate(var(--calendar-glass-saturate)) contrast(103%);
+  overflow: hidden;
+}
+
+.calendar-figma-week-board::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  z-index: 0;
+  border: 1px solid rgba(227, 238, 219, 0.9);
+  border-radius: 0 0 12px 12px;
+  pointer-events: none;
+  background:
+    var(--greenhouse-glass-condensation-mist),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.36), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.14), transparent 36%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.14));
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 600px 600px, 100% 100%, 100% 100%, 100% 100%;
+  background-position: var(--calendar-glass-mist-position-board-inner), center, center, center;
+  opacity: 0.2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.14),
+    inset 0 0 24px rgba(255, 255, 255, 0.14);
+}
+
+.calendar-figma-week-board::after {
+  content: '';
+  position: absolute;
+  inset: 9px 7px 9px 9px;
+  z-index: 0;
+  border-radius: 0 0 13px 13px;
+  pointer-events: none;
+  background-image:
+    var(--greenhouse-glass-condensation-droplets),
+    var(--greenhouse-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.15) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 24% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 560px 560px, 720px 720px, 100% 100%, 100% 100%;
+  background-position: var(--calendar-glass-droplet-position-board-inner), var(--calendar-glass-streak-position-board-inner), center, center;
+  opacity: 0.34;
+  mix-blend-mode: screen;
+}
+
+.calendar-figma-week-board > * {
+  position: relative;
+  z-index: 1;
 }
 
 .week-view-shell {
@@ -567,11 +817,11 @@
 .week-view-shell .week-view-header-row,
 .week-view-shell .week-view-all-day-row {
   border-bottom: 1px solid var(--week-view-grid-line-strong) !important;
-  background: rgba(254, 254, 251, 0.70) !important;
+  background: rgba(254, 254, 251, 0.56) !important;
 }
 
 .week-view-shell .week-view-header-row {
-  background: rgba(253, 253, 248, 0.76) !important;
+  background: rgba(253, 253, 248, 0.6) !important;
 }
 
 .week-view-shell .week-view-corner,
@@ -596,14 +846,22 @@
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid rgba(126, 151, 92, 0.62);
+  border: 1px solid rgba(207, 226, 194, 0.9);
   border-radius: 999px;
-  background: rgba(255, 254, 248, 0.96);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.72), rgba(239, 250, 232, 0.6) 52%, rgba(223, 239, 213, 0.42)),
+    rgba(253, 252, 247, 0.6);
   color: #206236;
-  box-shadow: 0 5px 12px rgba(70, 93, 50, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.66);
+  box-shadow:
+    0 5px 12px rgba(70, 93, 50, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76),
+    inset 0 -1px 0 rgba(119, 158, 106, 0.14);
   cursor: pointer;
   transform: translateX(-50%);
-  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  overflow: hidden;
+  backdrop-filter: blur(9px) saturate(164%);
+  -webkit-backdrop-filter: blur(9px) saturate(164%);
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease, filter 0.24s ease;
 }
 
 .week-view-all-day-toggle--header {
@@ -614,13 +872,42 @@
 .week-view-all-day-toggle:hover,
 .week-view-all-day-toggle:focus-visible {
   border-color: rgba(86, 127, 52, 0.88);
-  background: rgba(229, 239, 210, 0.96);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(232, 243, 215, 0.72)),
+    rgba(253, 252, 247, 0.62);
   box-shadow: 0 6px 14px rgba(70, 93, 50, 0.16), inset 0 0 0 1px rgba(111, 151, 63, 0.18);
   outline: none;
 }
 
+.week-view-all-day-toggle:active {
+  filter: brightness(1.04) saturate(1.06);
+}
+
+.week-view-all-day-toggle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.76) 0 16%, rgba(226, 255, 215, 0.4) 28%, rgba(255, 255, 255, 0.13) 42%, transparent 68%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.64);
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 620ms ease;
+  pointer-events: none;
+}
+
+.week-view-all-day-toggle:active::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition-duration: 0.18s;
+}
+
 .week-view-all-day-toggle__chevron {
   position: relative;
+  z-index: 1;
   display: block;
   width: 14px;
   height: 14px;
@@ -898,12 +1185,12 @@
 }
 
 .week-view-time-grid-scroll {
-  background: rgba(255, 253, 247, 0.28);
+  background: rgba(255, 253, 247, 0.24);
 }
 
 .week-view-time-grid {
   color: var(--greenhouse-text-strong);
-  background: rgba(255, 255, 250, 0.16);
+  background: rgba(255, 255, 250, 0.12);
 }
 
 .week-view-shell .week-view-all-day-row {
@@ -933,15 +1220,21 @@
 
 .week-view-course-block {
   border-radius: 8px !important;
-  background: rgba(223, 238, 208, 0.78) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  background: rgba(223, 238, 208, 0.82) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(120, 157, 95, 0.12),
+    0 7px 14px rgba(83, 100, 64, 0.08) !important;
 }
 
 .week-view-task-block,
 .week-view-all-day-task {
   border-radius: 8px !important;
-  background: rgba(255, 254, 248, 0.86) !important;
-  box-shadow: 0 8px 18px rgba(83, 100, 64, 0.1) !important;
+  background: rgba(255, 254, 248, 0.92) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    inset 0 -1px 0 rgba(177, 146, 104, 0.1),
+    0 7px 14px rgba(83, 100, 64, 0.09) !important;
 }
 
 .week-view-all-day-cell__scroll {
@@ -960,6 +1253,26 @@
 .week-view-all-day-cell__scroll::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: rgba(25, 83, 49, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-figma-action.ant-btn,
+  .calendar-figma-settings-button.ant-btn,
+  .calendar-figma-toolbar__nav .ant-btn,
+  .week-view-all-day-toggle,
+  .calendar-figma-action.ant-btn::after,
+  .calendar-figma-settings-button.ant-btn::after,
+  .calendar-figma-toolbar__nav .ant-btn::after,
+  .week-view-all-day-toggle::after {
+    transition: none;
+  }
+
+  .calendar-figma-action.ant-btn::after,
+  .calendar-figma-settings-button.ant-btn::after,
+  .calendar-figma-toolbar__nav .ant-btn::after,
+  .week-view-all-day-toggle::after {
+    transform: translate(-50%, -50%) scale(1);
+  }
 }
 
 @media (max-width: 1320px) {
@@ -1062,8 +1375,8 @@
 
 @media (max-height: 900px) {
   :root {
-    --greenhouse-stone-top-offset: clamp(104px, 12vh, 134px);
-    --calendar-greenhouse-stone-top-offset: clamp(112px, 13vh, 134px);
+    --greenhouse-stone-top-offset: clamp(112px, 13vh, 134px);
+    --calendar-greenhouse-stone-top-offset: var(--greenhouse-stone-top-offset);
   }
 
   .calendar-figma-toolbar {
