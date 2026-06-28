@@ -471,6 +471,79 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(sidePanel).toHaveAttribute('aria-hidden', 'false');
   });
 
+  it('keeps the right side card on stable responsive layout and scroll boundaries', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const sidePanelBlock = focusGardenCss.match(/\.focus-main-card__side-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const pickerBlock = focusGardenCss.match(/\.focus-content-picker\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const pickerListBlock = focusGardenCss.match(/\.focus-content-picker__list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const growthPanelBlock = focusGardenCss.match(/\.focus-growth-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const previewBlock = focusGardenCss.match(/\.focus-growth-panel__preview\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const previewCopyBlock = focusGardenCss.match(/\.focus-growth-panel__preview-copy\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const plantBlock = focusGardenCss.match(/\.focus-growth-panel__plant\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const achievementsBlock = focusGardenCss.match(/\.focus-growth-panel__achievements\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const achievementListBlock = focusGardenCss.match(/\.focus-growth-panel__achievement-list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const quoteBlock = focusGardenCss.match(/\.focus-growth-panel__quote\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+
+    expect(sidePanelBlock).toContain('min-height: 0');
+    expect(sidePanelBlock).toContain('height: calc(100% - clamp(20px, 3vh, 34px))');
+    expect(sidePanelBlock).toContain('scrollbar-gutter: stable');
+    expect(sidePanelBlock).not.toContain('max-height: calc(100% - 34px)');
+
+    expect(pickerBlock).toContain('flex: 0 0 auto');
+    expect(pickerBlock).toContain('min-height: clamp(136px, 20vh, 168px)');
+    expect(pickerListBlock).toContain('min-height: 0');
+    expect(pickerListBlock).toContain('max-height: clamp(72px, 13vh, 128px)');
+    expect(pickerListBlock).not.toContain('max-height: 104px');
+
+    expect(growthPanelBlock).toContain('overflow: visible');
+    expect(previewBlock).toContain('grid-template-columns: minmax(0, 1fr) clamp(64px, 24%, 92px)');
+    expect(previewBlock).toContain('overflow: hidden');
+    expect(previewCopyBlock).toContain('min-width: 0');
+    expect(plantBlock).toContain('width: clamp(72px, 24%, 96px)');
+    expect(plantBlock).toContain('max-width: 100%');
+    expect(achievementsBlock).toContain('background-size: clamp(60px, 26%, 88px) auto');
+    expect(achievementListBlock).toContain('gap: clamp(5px, 0.8vh, 8px)');
+    expect(quoteBlock).not.toContain('margin: auto 0 0');
+    expect(quoteBlock).toContain('margin: 0');
+  });
+
+  it('keeps the right side card compact enough for low-height desktop windows', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const mediumCompactBlock = focusGardenCss.match(
+      /@media \(max-height: 940px\) \{[\s\S]*?\n\}/,
+    )?.[0] ?? '';
+    const compactBlock = focusGardenCss.match(
+      /@media \(max-height: 820px\) \{[\s\S]*?\n\}/,
+    )?.[0] ?? '';
+
+    expect(mediumCompactBlock).toContain('.focus-content-picker');
+    expect(mediumCompactBlock).toContain('min-height: 148px');
+    expect(mediumCompactBlock).toContain('.focus-growth-panel__preview');
+    expect(mediumCompactBlock).toContain('min-height: 88px');
+    expect(mediumCompactBlock).toContain('.focus-growth-panel__quote');
+    expect(mediumCompactBlock).toContain('white-space: nowrap');
+    expect(compactBlock).toContain('--focus-side-panel-top-offset: 16px');
+    expect(compactBlock).toContain('.focus-content-picker');
+    expect(compactBlock).toContain('min-height: 124px');
+    expect(compactBlock).toContain('.focus-growth-panel__preview');
+    expect(compactBlock).toContain('min-height: 76px');
+    expect(compactBlock).toContain('.focus-growth-panel__achievement img');
+    expect(compactBlock).toContain('width: 30px');
+    expect(compactBlock).toContain('.focus-growth-panel__quote');
+    expect(compactBlock).toContain('white-space: nowrap');
+    expect(compactBlock).toContain('text-overflow: ellipsis');
+  });
+
   it('exposes top tool buttons and uses shared visible control buttons with real actions', () => {
     const { onOpenAudioPanel, onOpenBackgroundPanel, onOpenDisplayPanel, controller, media } = renderRightCard();
 

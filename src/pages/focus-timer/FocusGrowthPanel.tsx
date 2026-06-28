@@ -21,7 +21,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
   return (
     <section className="focus-growth-panel" aria-label="成长预览">
       <div className="focus-growth-panel__preview">
-        <div>
+        <div className="focus-growth-panel__preview-copy">
           <div className="focus-growth-panel__eyebrow">当前内容</div>
           <div className="focus-growth-panel__selection">{selectionLabel}</div>
         </div>

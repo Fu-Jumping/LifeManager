@@ -895,15 +895,17 @@
   --focus-side-panel-mist-position: -226px 164px;
   --focus-side-panel-droplet-position: 218px -128px;
   --focus-side-panel-streak-position: -284px -56px;
+  --focus-side-panel-top-offset: clamp(20px, 3vh, 34px);
   position: relative;
   z-index: 3;
   display: flex;
   min-width: 0;
+  min-height: 0;
+  height: calc(100% - clamp(20px, 3vh, 34px));
   flex-direction: column;
-  gap: 14px;
+  gap: clamp(10px, 1.4vh, 14px);
   align-self: start;
-  max-height: calc(100% - 34px);
-  margin-top: clamp(20px, 3vh, 34px);
+  margin-top: var(--focus-side-panel-top-offset);
   padding: 16px;
   border: 1px solid rgba(205, 226, 190, 0.86);
   border-radius: 22px;
@@ -923,6 +925,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.3),
     0 14px 26px rgba(64, 91, 47, 0.12);
   overflow: auto;
+  scrollbar-gutter: stable;
   backdrop-filter: blur(7px) saturate(154%);
   -webkit-backdrop-filter: blur(7px) saturate(154%);
   transform: translateX(0);
@@ -949,7 +952,8 @@
 
 .focus-content-picker {
   display: flex;
-  min-height: 168px;
+  min-height: clamp(136px, 20vh, 168px);
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 10px;
 }
@@ -999,7 +1003,8 @@
 
 .focus-content-picker__list {
   display: flex;
-  max-height: 104px;
+  min-height: 0;
+  max-height: clamp(72px, 13vh, 128px);
   flex-direction: column;
   gap: 6px;
   overflow: auto;
@@ -1037,20 +1042,25 @@
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: clamp(9px, 1.2vh, 12px);
+  overflow: visible;
 }
 
 .focus-growth-panel__preview {
   position: relative;
   display: grid;
   min-height: 100px;
-  grid-template-columns: 1fr 92px;
+  grid-template-columns: minmax(0, 1fr) clamp(64px, 24%, 92px);
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   border-radius: 18px;
   padding: 14px 12px;
   background: rgba(238, 247, 214, 0.72);
-  overflow: visible;
+  overflow: hidden;
+}
+
+.focus-growth-panel__preview-copy {
+  min-width: 0;
 }
 
 .focus-growth-panel__eyebrow {
@@ -1072,8 +1082,8 @@
 }
 
 .focus-growth-panel__plant {
-  width: 104px;
-  max-width: none;
+  width: clamp(72px, 24%, 96px);
+  max-width: 100%;
   justify-self: end;
   object-fit: contain;
 }
@@ -1097,12 +1107,12 @@
   background-color: rgba(255, 255, 255, 0.52);
   background-repeat: no-repeat;
   background-position: right top;
-  background-size: 92px auto;
+  background-size: clamp(60px, 26%, 88px) auto;
 }
 
 .focus-growth-panel__achievement-list {
   display: grid;
-  gap: 8px;
+  gap: clamp(5px, 0.8vh, 8px);
   margin-top: 10px;
 }
 
@@ -1142,7 +1152,7 @@
 }
 
 .focus-growth-panel__quote {
-  margin: auto 0 0;
+  margin: 0;
   color: #2f7041;
   font-size: 13px;
   line-height: 1.5;
@@ -1196,6 +1206,120 @@
 
   .focus-content-picker__mode {
     font-size: 11px;
+  }
+}
+
+@media (max-height: 940px) {
+  .focus-main-card__side-panel {
+    gap: 12px;
+  }
+
+  .focus-content-picker {
+    min-height: 148px;
+  }
+
+  .focus-growth-panel {
+    gap: 10px;
+  }
+
+  .focus-growth-panel__preview {
+    min-height: 88px;
+    grid-template-columns: minmax(0, 1fr) clamp(60px, 22%, 82px);
+    padding-block: 12px;
+  }
+
+  .focus-growth-panel__plant {
+    width: clamp(64px, 22%, 82px);
+  }
+
+  .focus-growth-panel__block,
+  .focus-growth-panel__achievements {
+    padding: 11px;
+  }
+
+  .focus-growth-panel__achievement-list {
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .focus-growth-panel__quote {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-height: 820px) {
+  .focus-main-card__side-panel {
+    --focus-side-panel-top-offset: 16px;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .focus-content-picker {
+    min-height: 124px;
+    gap: 8px;
+  }
+
+  .focus-content-picker__modes {
+    gap: 5px;
+  }
+
+  .focus-content-picker__list {
+    max-height: 76px;
+  }
+
+  .focus-growth-panel {
+    gap: 8px;
+  }
+
+  .focus-growth-panel__preview {
+    min-height: 76px;
+    grid-template-columns: minmax(0, 1fr) 58px;
+    gap: 8px;
+    border-radius: 16px;
+    padding: 10px 10px;
+  }
+
+  .focus-growth-panel__selection {
+    margin-top: 3px;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+
+  .focus-growth-panel__plant {
+    width: 58px;
+  }
+
+  .focus-growth-panel__block,
+  .focus-growth-panel__achievements {
+    border-radius: 14px;
+    padding: 10px;
+  }
+
+  .focus-growth-panel__block p {
+    margin-top: 4px;
+  }
+
+  .focus-growth-panel__achievement-list {
+    gap: 5px;
+    margin-top: 8px;
+  }
+
+  .focus-growth-panel__achievement {
+    grid-template-columns: 32px 1fr;
+    gap: 7px;
+  }
+
+  .focus-growth-panel__achievement img {
+    width: 30px;
+    height: 30px;
+  }
+
+  .focus-growth-panel__quote {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 }
 
