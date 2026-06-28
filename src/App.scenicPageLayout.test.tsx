@@ -12,6 +12,7 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const appCss = nodeFs.readFileSync('src/index.css', 'utf8');
+const greenhouseCss = nodeFs.readFileSync('src/styles/greenhouse.css', 'utf8');
 const appSource = nodeFs.readFileSync('src/App.tsx', 'utf8');
 const mainSource = nodeFs.readFileSync('src/main.tsx', 'utf8');
 
@@ -29,6 +30,13 @@ const getCssSection = (cssText: string, startText: string, endText: string) => {
   expect(endIndex).toBeGreaterThan(startIndex);
 
   return cssText.slice(startIndex, endIndex);
+};
+
+const getCssSectionFrom = (cssText: string, startText: string) => {
+  const startIndex = cssText.indexOf(startText);
+  expect(startIndex).toBeGreaterThanOrEqual(0);
+
+  return cssText.slice(startIndex);
 };
 
 vi.mock('./pages/DailySummary', () => ({
@@ -208,8 +216,10 @@ const setupElectronApiWithOverrides = (overrides: Partial<Window['electronAPI']>
 
 const expectScenicShell = async () => {
   const content = await screen.findByTestId('lm-app-content');
+  const surface = screen.getByTestId('lm-content-surface');
   const viewport = screen.getByTestId('lm-page-viewport');
 
+  expect(surface).toHaveClass('lm-content-surface--scenic');
   expect(content).toHaveClass('lm-app-content--scenic');
   expect(viewport).toHaveClass('lm-page-viewport--scenic');
   expect(content).toHaveStyle({ margin: '0px' });
@@ -279,6 +289,271 @@ describe('App scenic page layout', () => {
     await screen.findByTestId('notes-page');
     await expectScenicShell();
 
+  });
+
+  it('groups the sidebar and titlebar into shell chrome while keeping the content viewport separate', async () => {
+    render(<App />);
+
+    await screen.findByTestId('daily-summary-page');
+
+    const shell = screen.getByTestId('lm-app-shell');
+    const chrome = screen.getByTestId('lm-app-chrome');
+    const sidebar = screen.getByTestId('lm-app-sidebar');
+    const titlebar = screen.getByTestId('lm-shell-titlebar');
+    const surface = screen.getByTestId('lm-content-surface');
+    const content = screen.getByTestId('lm-app-content');
+    const viewport = screen.getByTestId('lm-page-viewport');
+
+    expect(shell).toContainElement(chrome);
+    expect(shell).toHaveClass('lm-app-shell--ambient-chrome');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+    expect(chrome).toContainElement(sidebar);
+    expect(chrome).toContainElement(titlebar);
+    expect(chrome).not.toContainElement(surface);
+    expect(surface).toContainElement(content);
+    expect(surface).toContainElement(viewport);
+    expect(surface).toHaveClass('lm-content-surface--scenic');
+    expect(surface).toHaveClass('lm-content-surface--with-chrome');
+    expect(titlebar).toHaveClass('lm-shell-titlebar');
+  });
+
+  it('derives ambient shell chrome colors from averaged greenhouse background edge samples', () => {
+    expect(greenhouseCss).toContain('240px average samples from daily-summary-garden/garden-ground.png');
+    expect(greenhouseCss).toContain('--lm-shell-sample-title-left: #e9e9e1;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-title-mid: #e3e4d9;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-side-top: #eeede8;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-side-upper: #cbcbb6;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-side-mid: #c5c1a6;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-side-low: #a8ad8e;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-side-bottom: #a9b86a;');
+    expect(greenhouseCss).toContain('--lm-shell-sample-content-top-left: #e9e9e1;');
+    expect(greenhouseCss).toContain('--lm-shell-grass-upper: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 46%, var(--lm-shell-sample-title-left));');
+    expect(greenhouseCss).toContain('color-mix(in srgb, var(--lm-shell-sample-side-bottom) 78%, transparent)');
+    expect(greenhouseCss).toContain('var(--lm-shell-grass-top) 0%');
+    expect(greenhouseCss).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
+    expect(greenhouseCss).toContain('color-mix(in srgb, var(--lm-shell-grass-top) 76%, var(--lm-shell-sample-title-left))');
+    expect(greenhouseCss).toContain(') var(--lm-sidebar-width, 260px) 0 / calc(100% - var(--lm-sidebar-width, 260px)) var(--lm-shell-titlebar-height) no-repeat');
+    expect(greenhouseCss).toContain(') 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat');
+    expect(greenhouseCss).toContain('background: color-mix(in srgb, var(--lm-shell-grass-upper) 82%, var(--lm-shell-sample-title-left))');
+
+    const shellBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell::before\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(shellBlock).toContain('background: var(--lm-shell-chrome-material)');
+    expect(shellBlock).toContain('backdrop-filter: none');
+    expect(shellBlock).toContain('-webkit-backdrop-filter: none');
+
+    const shellBaseBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(shellBaseBlock).toContain('--lm-shell-chrome-material:');
+    expect(shellBaseBlock).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
+
+    const sidebarBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-sidebar\.ant-layout-sider\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(sidebarBlock).toContain('background: transparent !important');
+    expect(sidebarBlock).toContain('box-shadow: none !important');
+
+    const headerBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-header\.ant-layout-header\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(headerBlock).toContain('background: transparent !important');
+    expect(headerBlock).toContain('box-shadow: none');
+
+    expect(appCss).not.toContain('.lm-page-viewport--shared-greenhouse::after');
+  });
+
+  it('keeps the collapsed sidebar avatar and collapse control from rendering square card shells', () => {
+    const collapsedUserBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-user-entry--collapsed\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedUserBlock).toContain('border: 0');
+    expect(collapsedUserBlock).toContain('background: transparent !important');
+    expect(collapsedUserBlock).toContain('box-shadow: none');
+    expect(collapsedUserBlock).toContain('border-radius: 999px');
+    expect(collapsedUserBlock).toContain('padding: 0 6px !important');
+    expect(collapsedUserBlock).toContain('justify-content: flex-start');
+
+    const userHitareaBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-user-hitarea\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(userHitareaBlock).toContain('justify-content: center');
+
+    const collapsedUserIndicatorBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-user-entry--collapsed \.lm-sidebar-user-options-indicator\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedUserIndicatorBlock).toContain('position: absolute');
+    expect(collapsedUserIndicatorBlock).toContain('flex-basis: 0');
+    expect(collapsedUserIndicatorBlock).toContain('width: 0');
+
+    const collapsedHitareaBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell--sidebar-collapsed \.lm-sidebar-user-hitarea\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedHitareaBlock).toContain('justify-content: center');
+    expect(collapsedHitareaBlock).toContain('padding: 16px 0 14px !important');
+
+    const collapseButtonBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-collapse-button\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapseButtonBlock).toContain('position: relative');
+    expect(collapseButtonBlock).toContain('height: 52px');
+    expect(collapseButtonBlock).toContain('background: transparent');
+    expect(collapseButtonBlock).toContain('border-top: 1px solid color-mix(in srgb, var(--lm-shell-sample-side-bottom) 18%, transparent)');
+
+    const chevronBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-collapse-button__chevron\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(chevronBlock).toContain('position: absolute');
+    expect(chevronBlock).toContain('left: clamp(26px, calc(var(--lm-sidebar-width, 260px) - 52px), 210px)');
+    expect(chevronBlock).toContain('width: 28px');
+    expect(chevronBlock).toContain('height: 28px');
+    expect(chevronBlock).toContain('background: transparent');
+    expect(chevronBlock).toContain('box-shadow: none');
+    expect(chevronBlock).toContain('left var(--lm-shell-sidebar-transition)');
+    expect(chevronBlock).not.toContain('radial-gradient');
+    expect(chevronBlock).not.toContain('0 9px 20px');
+    expect(appSource).toContain('PanelLeftOpen');
+    expect(appSource).toContain('PanelLeftClose');
+    expect(appSource).not.toContain("{collapsed ? '›' : '‹'}");
+  });
+
+  it('uses one sidebar transition so the content canvas edge moves smoothly', () => {
+    expect(greenhouseCss).toContain('--lm-shell-sidebar-transition: 300ms cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(greenhouseCss).toContain('@property --lm-sidebar-width');
+    expect(greenhouseCss).toContain("syntax: '<length>'");
+    expect(greenhouseCss).toContain('transition: --lm-sidebar-width var(--lm-shell-sidebar-transition)');
+
+    const sidebarBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-sidebar\.ant-layout-sider\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(sidebarBlock).toContain('width: var(--lm-sidebar-width, 260px) !important');
+    expect(sidebarBlock).toContain('min-width: var(--lm-sidebar-width, 260px) !important');
+    expect(sidebarBlock).toContain('max-width: var(--lm-sidebar-width, 260px) !important');
+    expect(sidebarBlock).toContain('flex: 0 0 var(--lm-sidebar-width, 260px) !important');
+    expect(sidebarBlock).toContain('transition: none !important');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-app-sidebar.ant-layout-sider');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-app-sidebar.ant-layout-sider');
+
+    const titlebarBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-shell-titlebar\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(titlebarBlock).toContain('left: var(--lm-sidebar-width, 260px)');
+    expect(titlebarBlock).not.toContain('transition: left var(--lm-shell-sidebar-transition)');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-shell-titlebar');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-shell-titlebar');
+
+    const surfaceBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-content-surface\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(surfaceBlock).toContain('left: var(--lm-sidebar-width, 260px)');
+    expect(surfaceBlock).not.toContain('left var(--lm-shell-sidebar-transition)');
+    expect(surfaceBlock).toContain('border: 0');
+    expect(greenhouseCss).toContain('.lm-content-surface::before');
+    expect(greenhouseCss).toContain('left: var(--lm-shell-content-radius)');
+    expect(greenhouseCss).toContain('.lm-content-surface::after');
+    expect(greenhouseCss).toContain('top: var(--lm-shell-content-radius)');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-content-surface');
+    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-content-surface');
+  });
+
+  it('keeps the sidebar brand and user entry mounted during collapse transitions', () => {
+    expect(appSource).toContain('lm-sidebar-brand-shell');
+    expect(appSource).toContain("collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'");
+    expect(appSource).not.toMatch(/\{!collapsed && \(\s*<span className="lm-sidebar-brand-text">/);
+
+    expect(appSource).toContain("collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'");
+    expect(appSource).not.toMatch(/\{collapsed \? \(\s*<div\s+className="lm-sidebar-user-entry lm-sidebar-user-entry--collapsed"/);
+
+    const logoBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-logo\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(logoBlock).toContain('justify-content: flex-start');
+    expect(logoBlock).toContain('padding var(--lm-shell-sidebar-transition)');
+
+    const brandTextBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(brandTextBlock).toContain('max-width var(--lm-shell-sidebar-transition)');
+    expect(brandTextBlock).toContain('opacity var(--lm-shell-menu-label-transition)');
+
+    const collapsedBrandTextBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell--sidebar-collapsed \.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedBrandTextBlock).toContain('max-width: 0');
+    expect(collapsedBrandTextBlock).toContain('opacity: 0');
+
+    const userEntryBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-user-entry\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(userEntryBlock).toContain('border-radius: 999px');
+    expect(userEntryBlock).toContain('width var(--lm-shell-sidebar-transition)');
+
+    const expandedUserBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-sidebar-user-entry--expanded\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(expandedUserBlock).toContain('border-radius: 999px');
+  });
+
+  it('keeps sidebar labels mounted and animates menu item collapse through CSS', () => {
+    expect(greenhouseCss).toContain('--lm-shell-menu-label-transition: 260ms cubic-bezier(0.4, 0, 0.2, 1);');
+
+    const itemBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell \.sidebar-item\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(itemBlock).toContain('justify-content: flex-start');
+    expect(itemBlock).toContain('overflow: hidden');
+    expect(itemBlock).toContain('padding var(--lm-shell-sidebar-transition)');
+
+    const iconBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell \.sidebar-item__icon\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(iconBlock).toContain('flex: 0 0 24px');
+    expect(iconBlock).toContain('transform var(--lm-shell-sidebar-transition)');
+
+    const labelBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell \.sidebar-item__label\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(labelBlock).toContain('max-width: 168px');
+    expect(labelBlock).toContain('opacity: 1');
+    expect(labelBlock).toContain('max-width var(--lm-shell-sidebar-transition)');
+    expect(labelBlock).toContain('opacity var(--lm-shell-menu-label-transition)');
+
+    const collapsedLabelBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell \.sidebar-item--collapsed \.sidebar-item__label\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedLabelBlock).toContain('max-width: 0');
+    expect(collapsedLabelBlock).toContain('opacity: 0');
+    expect(collapsedLabelBlock).toContain('margin-left: 0');
+    expect(collapsedLabelBlock).toContain('transform: translateX(-8px)');
+
+    const collapsedItemBlock = getCssBlock(
+      greenhouseCss,
+      /\.lm-app-shell \.sidebar-item--collapsed\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(collapsedItemBlock).toContain('padding: 12px 20px');
   });
 
   it('keeps one shared greenhouse background for DailySummary, Calendar, TaskManager, FocusTimer, Statistics, Notes, and JournalLibrary', async () => {
@@ -501,6 +776,29 @@ describe('App scenic page layout', () => {
     expect(sharedEnterKeyframes).toContain('to');
     expect(sharedEnterKeyframes).not.toContain('32%');
     expect(sharedEnterKeyframes).not.toContain('68%');
+
+    const defaultEnterKeyframes = getCssSection(
+      appCss,
+      '@keyframes lm-page-content-fade-in',
+      '@keyframes lm-shared-greenhouse-page-enter',
+    );
+    expect(defaultEnterKeyframes).toContain('translate3d(36px, 0, 0)');
+    expect(defaultEnterKeyframes).toContain('translate3d(0, 0, 0)');
+    expect(defaultEnterKeyframes).not.toContain('translate3d(18px, 14px, 0)');
+    expect(defaultEnterKeyframes).not.toContain('scale(');
+
+    expect(sharedEnterKeyframes).toContain('translate3d(48px, 0, 0)');
+    expect(sharedEnterKeyframes).toContain('translate3d(0, 0, 0)');
+    expect(sharedEnterKeyframes).not.toContain('translate3d(26px, 18px, 0)');
+    expect(sharedEnterKeyframes).not.toContain('scale(');
+
+    const sharedExitKeyframes = getCssSectionFrom(
+      appCss,
+      '@keyframes lm-page-content-fade-out',
+    );
+    expect(sharedExitKeyframes).toContain('translate3d(-36px, 0, 0)');
+    expect(sharedExitKeyframes).not.toContain('translate3d(-16px, -10px, 0)');
+    expect(sharedExitKeyframes).not.toContain('scale(');
   });
 
   it('initializes dev visual Focus preview from query params', async () => {
@@ -525,6 +823,8 @@ describe('App scenic page layout', () => {
       expect(screen.queryByText('TitlebarDate')).not.toBeInTheDocument();
     });
 
+    expect(screen.queryByTestId('lm-app-chrome')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lm-content-surface')).toHaveClass('lm-content-surface--fullscreen');
     expect(screen.getByTestId('lm-app-content')).toHaveStyle({ margin: '0px' });
     expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({
       paddingRight: '0px',
@@ -543,8 +843,9 @@ describe('App scenic page layout', () => {
     const viewport = screen.getByTestId('lm-page-viewport');
 
     expect(content).not.toHaveClass('lm-app-content--scenic');
+    expect(screen.getByTestId('lm-content-surface')).toHaveClass('lm-content-surface--standard');
     expect(viewport).not.toHaveClass('lm-page-viewport--scenic');
-    expect(content).toHaveStyle({ margin: '0px 24px 24px' });
+    expect(content).toHaveStyle({ margin: '0px' });
     expect(viewport).toHaveStyle({
       paddingRight: '8px',
       paddingTop: '16px',

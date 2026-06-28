@@ -20,6 +20,7 @@ const viewports = [
 ];
 
 const pageTargets = [
+  { key: 'daily-summary', query: 'lmVisualPage=daily-summary', testId: 'daily-summary-garden' },
   { key: 'calendar', query: 'lmVisualPage=calendar', testId: 'calendar-figma-scene' },
   { key: 'task-manager', query: 'lmVisualPage=task-manager', testId: 'task-manager-figma-scene' },
   { key: 'statistics', query: 'lmVisualPage=statistics', testId: 'statistics-figma-scene' },
@@ -41,6 +42,224 @@ const metadata = [];
 
 const gotoPreview = async (page, query) => {
   await page.goto(`${baseUrl}/?${query}`, { waitUntil: 'networkidle' });
+};
+
+const collectAppShellChecks = async (page) => page.evaluate(async () => {
+  const rectFor = (node) => {
+    const rect = node?.getBoundingClientRect();
+    return rect
+      ? {
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      }
+      : null;
+  };
+  const parseRgb = (value) => {
+    const match = String(value ?? '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+  };
+  const rgbToHex = (rgb) => rgb
+    ? `#${rgb.map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('')}`
+    : '';
+  const hexToRgb = (value) => {
+    const match = String(value ?? '').trim().match(/^#?([0-9a-f]{6})$/i);
+    if (!match) return null;
+    const hex = match[1];
+    return [
+      Number.parseInt(hex.slice(0, 2), 16),
+      Number.parseInt(hex.slice(2, 4), 16),
+      Number.parseInt(hex.slice(4, 6), 16),
+    ];
+  };
+  const distance = (a, b) => {
+    if (!a || !b) return null;
+    return Math.max(...a.map((channel, index) => Math.abs(channel - b[index])));
+  };
+  const averageImageWindow = async (imageUrl, cx, cy, size) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = imageUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+
+    const half = Math.round(size / 2);
+    const x = Math.max(0, Math.round(cx - half));
+    const y = Math.max(0, Math.round(cy - half));
+    const width = Math.min(size, image.naturalWidth - x);
+    const height = Math.min(size, image.naturalHeight - y);
+    const data = context.getImageData(x, y, width, height).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let count = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      r += data[index];
+      g += data[index + 1];
+      b += data[index + 2];
+      count += 1;
+    }
+
+    return [
+      Math.round(r / count),
+      Math.round(g / count),
+      Math.round(b / count),
+    ];
+  };
+
+  const shell = document.querySelector('[data-testid="lm-app-shell"]');
+  const chrome = document.querySelector('[data-testid="lm-app-chrome"]');
+  const sidebar = document.querySelector('[data-testid="lm-app-sidebar"]');
+  const titlebar = document.querySelector('[data-testid="lm-shell-titlebar"]');
+  const surface = document.querySelector('[data-testid="lm-content-surface"]');
+  const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
+  const sharedBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
+  const shellStyle = shell ? window.getComputedStyle(shell) : null;
+  const sidebarStyle = sidebar ? window.getComputedStyle(sidebar) : null;
+  const titlebarStyle = titlebar ? window.getComputedStyle(titlebar) : null;
+  const surfaceStyle = surface ? window.getComputedStyle(surface) : null;
+  const surfaceTopBoundaryStyle = surface ? window.getComputedStyle(surface, '::before') : null;
+  const surfaceLeftBoundaryStyle = surface ? window.getComputedStyle(surface, '::after') : null;
+  const viewportStyle = viewport ? window.getComputedStyle(viewport) : null;
+  const chromeBefore = shell ? window.getComputedStyle(shell, '::before') : null;
+  const backgroundImage = sharedBackground ? window.getComputedStyle(sharedBackground).backgroundImage : '';
+  const imageUrl = backgroundImage.match(/url\(["']?(.+?)["']?\)/)?.[1] ?? '';
+  const scaleX = 3840 / 1920;
+  const scaleY = 2160 / 1080;
+  const sampleSize = 240;
+  const samplePoints = {
+    titleLeft: { cssVar: '--lm-shell-sample-title-left', x: 260, y: 24 },
+    titleMid: { cssVar: '--lm-shell-sample-title-mid', x: 1090, y: 24 },
+    sideTop: { cssVar: '--lm-shell-sample-side-top', x: 130, y: 24 },
+    sideUpper: { cssVar: '--lm-shell-sample-side-upper', x: 130, y: 324 },
+    sideMid: { cssVar: '--lm-shell-sample-side-mid', x: 130, y: 626 },
+    sideLow: { cssVar: '--lm-shell-sample-side-low', x: 130, y: 886 },
+    sideBottom: { cssVar: '--lm-shell-sample-side-bottom', x: 130, y: 1056 },
+    contentTopLeft: { cssVar: '--lm-shell-sample-content-top-left', x: 260, y: 48 },
+  };
+  const imageSamples = {};
+  const cssSamples = {};
+  if (imageUrl && shellStyle) {
+    await Promise.all(Object.entries(samplePoints).map(async ([key, point]) => {
+      const imageRgb = await averageImageWindow(imageUrl, point.x * scaleX, point.y * scaleY, sampleSize);
+      const cssRgb = hexToRgb(shellStyle.getPropertyValue(point.cssVar));
+      imageSamples[key] = {
+        rgb: imageRgb,
+        hex: rgbToHex(imageRgb),
+        imageX: Math.round(point.x * scaleX),
+        imageY: Math.round(point.y * scaleY),
+      };
+      cssSamples[key] = {
+        rgb: cssRgb,
+        hex: rgbToHex(cssRgb),
+        distance: distance(imageRgb, cssRgb),
+      };
+    }));
+  }
+
+  return {
+    hasShell: Boolean(shell),
+    shellClassName: shell?.className ?? '',
+    hasChrome: Boolean(chrome),
+    hasSidebar: Boolean(sidebar),
+    hasTitlebar: Boolean(titlebar),
+    hasSurface: Boolean(surface),
+    hasSharedGreenhouseBackground: Boolean(sharedBackground),
+    sharedBackgroundAsset: sharedBackground?.getAttribute('data-background-asset') ?? null,
+    sharedBackgroundImage: backgroundImage,
+    shellBox: rectFor(shell),
+    sidebarBox: rectFor(sidebar),
+    titlebarBox: rectFor(titlebar),
+    surfaceBox: rectFor(surface),
+    sidebarBackground: sidebarStyle?.backgroundColor ?? '',
+    titlebarBackground: titlebarStyle?.backgroundColor ?? '',
+    chromeBackgroundImage: chromeBefore?.backgroundImage ?? '',
+    chromeBackdropFilter: chromeBefore?.backdropFilter || chromeBefore?.webkitBackdropFilter || '',
+    contentBorderTop: surfaceStyle?.borderTopWidth ?? '',
+    contentBorderLeft: surfaceStyle?.borderLeftWidth ?? '',
+    contentTopBoundaryHeight: surfaceTopBoundaryStyle?.height ?? '',
+    contentTopBoundaryLeft: surfaceTopBoundaryStyle?.left ?? '',
+    contentLeftBoundaryWidth: surfaceLeftBoundaryStyle?.width ?? '',
+    contentLeftBoundaryTop: surfaceLeftBoundaryStyle?.top ?? '',
+    contentRadius: surfaceStyle?.borderTopLeftRadius ?? '',
+    viewportOverflowY: viewportStyle?.overflowY ?? '',
+    sampleSize,
+    imageSamples,
+    cssSamples,
+  };
+});
+
+const assertAppShellChecks = (checks, viewport) => {
+  const failures = [];
+  if (!checks.hasShell) failures.push('missing app shell');
+  if (!checks.hasChrome) failures.push('missing app chrome');
+  if (!checks.hasSidebar || !checks.hasTitlebar) failures.push('sidebar/titlebar are not both present');
+  if (!checks.hasSurface) failures.push('missing content surface');
+  if (!String(checks.shellClassName ?? '').includes('lm-app-shell--ambient-chrome')) {
+    failures.push(`app shell is not using ambient chrome: ${checks.shellClassName}`);
+  }
+  if (checks.sharedBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`shared greenhouse background asset changed: ${checks.sharedBackgroundAsset}`);
+  }
+  if (!String(checks.sharedBackgroundImage ?? '').includes('garden-ground')) {
+    failures.push(`shared greenhouse background image is not garden-ground: ${checks.sharedBackgroundImage}`);
+  }
+  if (checks.sidebarBackground !== 'rgba(0, 0, 0, 0)' || checks.titlebarBackground !== 'rgba(0, 0, 0, 0)') {
+    failures.push(`sidebar/titlebar must not paint separate backgrounds: sidebar=${checks.sidebarBackground}, titlebar=${checks.titlebarBackground}`);
+  }
+  if (!String(checks.chromeBackgroundImage ?? '').includes('linear-gradient')) {
+    failures.push(`single chrome background is missing gradient material: ${checks.chromeBackgroundImage}`);
+  }
+  if (checks.chromeBackdropFilter && checks.chromeBackdropFilter !== 'none') {
+    failures.push(`ambient chrome must not rely on desktop transparency blur: ${checks.chromeBackdropFilter}`);
+  }
+  const radius = Number.parseFloat(checks.contentRadius);
+  const hasBorderBoundary = checks.contentBorderTop === '1px' && checks.contentBorderLeft === '1px';
+  const hasSegmentedBoundary = checks.contentTopBoundaryHeight === '1px'
+    && checks.contentLeftBoundaryWidth === '1px'
+    && Math.abs((Number.parseFloat(checks.contentTopBoundaryLeft) || 0) - radius) <= 1
+    && Math.abs((Number.parseFloat(checks.contentLeftBoundaryTop) || 0) - radius) <= 1;
+  if (!hasBorderBoundary && !hasSegmentedBoundary) {
+    failures.push(
+      `content surface boundary changed: borderTop=${checks.contentBorderTop}, borderLeft=${checks.contentBorderLeft}, topLine=${checks.contentTopBoundaryHeight}/${checks.contentTopBoundaryLeft}, leftLine=${checks.contentLeftBoundaryWidth}/${checks.contentLeftBoundaryTop}`,
+    );
+  }
+  if (radius < 12) {
+    failures.push(`content surface top-left radius is too small: ${checks.contentRadius}`);
+  }
+  if (checks.sidebarBox && checks.titlebarBox && Math.abs(checks.sidebarBox.top - checks.titlebarBox.top) > 1) {
+    failures.push(`sidebar and titlebar do not start on the same top edge: sidebar=${checks.sidebarBox.top}, titlebar=${checks.titlebarBox.top}`);
+  }
+  if (checks.surfaceBox && checks.titlebarBox && Math.abs(checks.surfaceBox.top - checks.titlebarBox.bottom) > 1) {
+    failures.push(`content surface is not attached under titlebar: surface=${checks.surfaceBox.top}, titlebar=${checks.titlebarBox.bottom}`);
+  }
+  if (checks.surfaceBox && viewport && checks.surfaceBox.right !== viewport.width) {
+    failures.push(`content surface must attach to window right edge: right=${checks.surfaceBox.right}, viewport=${viewport.width}`);
+  }
+  if (checks.surfaceBox && viewport && checks.surfaceBox.bottom !== viewport.height) {
+    failures.push(`content surface must attach to window bottom edge: bottom=${checks.surfaceBox.bottom}, viewport=${viewport.height}`);
+  }
+  const sampleFailures = Object.entries(checks.cssSamples ?? {})
+    .filter(([, sample]) => !Number.isFinite(sample.distance) || sample.distance > 2)
+    .map(([key, sample]) => `${key}: css=${sample.hex}, sampled=${checks.imageSamples?.[key]?.hex}, delta=${sample.distance}`);
+  if (sampleFailures.length > 0) {
+    failures.push(`ambient chrome samples must be computed from garden-ground edge averages: ${sampleFailures.join('; ')}`);
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`App shell visual QA failed at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
+  }
 };
 
 const collectFocusChecks = async (page) => {
@@ -2230,9 +2449,9 @@ const collectNotesJournalChecks = async (page) => page.evaluate(async () => {
   const sceneAfterStyle = scene ? window.getComputedStyle(scene, '::after') : null;
 
   return {
-    hasSharedGreenhouseBackground: Boolean(sharedBackground),
-    sharedBackgroundAsset: sharedBackground?.getAttribute('data-background-asset') ?? null,
-    sharedBackgroundImage: sharedBackgroundStyle?.backgroundImage ?? '',
+    hasSharedGreenhouseBackground: Boolean(sharedGreenhouseBackground),
+    sharedBackgroundAsset: sharedGreenhouseBackground?.getAttribute('data-background-asset') ?? null,
+    sharedBackgroundImage: sharedStyle?.backgroundImage ?? '',
     hasScene: Boolean(scene),
     sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
@@ -2241,7 +2460,6 @@ const collectNotesJournalChecks = async (page) => page.evaluate(async () => {
     sceneAfterBackgroundImage: sceneAfterStyle?.backgroundImage ?? '',
     sceneOverflowX: rootStyle?.overflowX ?? null,
     sceneOverflowY: rootStyle?.overflowY ?? null,
-    hasSharedGreenhouseBackground: Boolean(sharedGreenhouseBackground),
     sharedViewportBackgroundAsset: sharedGreenhouseBackground?.getAttribute('data-background-asset') ?? null,
     sharedViewportBackgroundImage: sharedStyle?.backgroundImage ?? '',
     viewportHasSharedClass: viewport?.classList.contains('lm-page-viewport--shared-greenhouse') ?? false,
@@ -2386,6 +2604,8 @@ const captureViewport = async (page, target, viewport) => {
   const screenshotPath = path.join(outputDir, `${target.key}-${viewport.width}x${viewport.height}.png`);
   await page.screenshot({ path: screenshotPath, fullPage: false });
 
+  const appShellChecks = await collectAppShellChecks(page);
+  assertAppShellChecks(appShellChecks, viewport);
   const focusChecks = target.key.startsWith('focus') ? await collectFocusChecks(page) : null;
   if (focusChecks) {
     assertFocusChecks(focusChecks, viewport);
@@ -2416,6 +2636,7 @@ const captureViewport = async (page, target, viewport) => {
     height: viewport.height,
     scrollHeight: await page.evaluate(() => document.documentElement.scrollHeight),
     screenshotPath,
+    appShellChecks,
     ...(focusChecks ? { focusChecks } : {}),
     ...(taskManagerChecks ? { taskManagerChecks } : {}),
     ...(statisticsChecks ? { statisticsChecks } : {}),

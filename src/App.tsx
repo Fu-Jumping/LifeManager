@@ -60,6 +60,7 @@ import {
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
@@ -1005,11 +1006,11 @@ const AppInner: React.FC = () => {
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
-    transition: 'all 0.2s',
+    transition: 'background-color 180ms ease, color 180ms ease, transform 180ms ease',
     borderRadius: 6,
     border: 'none',
     background: 'transparent',
-    color: 'var(--color-window-btn)',
+    color: 'var(--lm-shell-chrome-text)',
   } as React.CSSProperties;
 
   const handleSplashFinish = () => {
@@ -1033,184 +1034,202 @@ const AppInner: React.FC = () => {
             <UpdateNotification />
           </Suspense>
         ) : null}
-        <Layout className="lm-app-shell" style={{ height: '100vh', overflow: 'hidden' }}>
-          <Sider
-            className={`lm-app-sidebar${isScenicPage ? ' lm-app-sidebar--figma-greenhouse' : ''}`}
-            collapsible
-            collapsed={collapsed}
-            onCollapse={handleCollapse}
-            width={260}
-            collapsedWidth={80}
-            style={{
-              zIndex: 10,
-              overflow: 'hidden',
-              display: isFocusFullscreen ? 'none' : 'block',
-            }}
-            theme="dark"
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            {/* Logo Area - Draggable */}
-            <div className="lm-sidebar-logo" style={{
-              height: 48, // Match header height
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginBottom: 16,
-              flexShrink: 0,
-              WebkitAppRegion: 'drag', // Allow dragging from sidebar top
-              userSelect: 'none',
-            } as React.CSSProperties}>
-              <Space size={12} align="center">
-                 <img
-                   src={appIconUrl}
-                   alt="LifeManager Logo"
-                   width={24}
-                   height={24}
-                   draggable={false}
-                   style={{ borderRadius: 6, display: 'block' }}
-                 />
-                 {!collapsed && (
-                     <span style={{ 
-                         color: 'white', 
-                         fontSize: 16, 
-                         fontWeight: 600,
-                         letterSpacing: '0.5px'
-                     }}>
-                         LifeManager
-                     </span>
-                 )}
-              </Space>
-            </div>
-            
-            {/* Menu Area - Flex Grow to take available space */}
-            <div className="lm-sidebar-menu-scroll" style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
-              {sidebarMenuInteractive ? (
-                <Suspense fallback={sidebarMenuFallback}>
-                  <SidebarMenuDnd
-                    items={menuItems}
-                    currentKey={currentKey}
-                    collapsed={collapsed}
-                    onNavigate={handleNavigate}
-                    onDragEnd={onDragEnd}
-                  />
-                </Suspense>
-              ) : sidebarMenuFallback}
-            </div>
-
-            {/* User Profile Area - Fixed at bottom */}
-            <div 
+        <Layout
+          className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
+          data-testid="lm-app-shell"
+          style={{
+            height: '100vh',
+            overflow: 'hidden',
+          } as React.CSSProperties}
+        >
+          {!isFocusFullscreen ? (
+            <div className="lm-app-chrome" data-testid="lm-app-chrome">
+              <Sider
+                className={`lm-app-sidebar${isScenicPage ? ' lm-app-sidebar--figma-greenhouse' : ''}`}
+                data-testid="lm-app-sidebar"
+                collapsible
+                collapsed={collapsed}
+                onCollapse={handleCollapse}
+                trigger={null}
+                width={260}
+                collapsedWidth={80}
                 style={{
-                    padding: '24px',
-                    flexShrink: 0,
-                    marginBottom: 24,
-                    cursor: 'pointer'
+                  gridArea: 'sidebar',
+                  zIndex: 10,
+                  overflow: 'hidden',
+                  display: 'block',
                 }}
-                onClick={() => openUserOptions()}
-            >
-                {collapsed ? (
-                    <div style={{ 
-                        textAlign: 'center',
-                        padding: '12px', // Add padding to match expanded state height
-                        height: 56, // Enforce height (32px avatar + 24px padding = 56px)
-                        boxSizing: 'border-box',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                    }}>
-                         <Avatar 
-                            src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
-                        />
+                theme="dark"
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+                  {/* Logo Area - Draggable */}
+                  <div className={`lm-sidebar-logo ${collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'}`} style={{
+                    height: 48, // Match header height
+                    display: 'flex',
+                    alignItems: 'center',
+                    marginBottom: 16,
+                    flexShrink: 0,
+                    WebkitAppRegion: 'drag', // Allow dragging from sidebar top
+                    userSelect: 'none',
+                  } as React.CSSProperties}>
+                    <div className="lm-sidebar-brand-shell">
+                      <img
+                        className="lm-sidebar-brand-icon"
+                        src={appIconUrl}
+                        alt="LifeManager Logo"
+                        width={24}
+                        height={24}
+                        draggable={false}
+                        style={{ borderRadius: 6, display: 'block' }}
+                      />
+                      <span className="lm-sidebar-brand-text">
+                        LifeManager
+                      </span>
                     </div>
-                ) : (
-                    <div className="lm-sidebar-user-entry" style={{
-                        padding: 12,
-                        borderRadius: 12,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        height: 56, // Enforce consistent height
-                        boxSizing: 'border-box'
-                    }}>
-                        <Avatar 
-                            src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
-                        />
-                        <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-                            <div style={{ color: 'white', fontSize: 14, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {userSettings?.general.username || '用户'}
-                            </div>
-                            <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
-                            </div>
-                        </div>
-                        <div
-                          data-testid="sidebar-user-options-entry-hint"
-                          aria-hidden="true"
-                          style={{
-                            marginLeft: 'auto',
-                            color: 'rgba(255,255,255,0.72)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 20,
-                            height: 20,
-                            borderRadius: 999,
-                            background: 'rgba(255,255,255,0.12)',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <EllipsisOutlined style={{ fontSize: 12 }} />
-                        </div>
-                    </div>
-                )}
-            </div>
-          </div>
-        </Sider>
-        
-        <Layout className="lm-app-main" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          {/* Unified Emerald Glass Header */}
-          {!isFocusFullscreen && (
-            <Header className={`lm-app-header${isScenicPage ? ' lm-app-header--figma-greenhouse' : ''}`} style={{
-              padding: '0 16px 0 24px', 
-              backdropFilter: 'blur(10px)',
-              WebkitBackdropFilter: 'blur(10px)',
-              height: 48,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexShrink: 0,
-              WebkitAppRegion: 'drag', // Allow dragging
-              zIndex: 20,
-            } as React.CSSProperties}
-            onDoubleClick={() => window.electronAPI?.toggleMaximize()}
-            >
-              {/* Left: Page Title */}
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <Title className="lm-app-title" level={5} style={{ margin: 0, fontWeight: 600 }}>
-                    {currentTitle}
-                </Title>
-              </div>
+                  </div>
 
-              {/* Right: Date & Window Controls */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                 <TitlebarDate userSettings={userSettings || undefined} />
-                 
-                 {/* Window Controls Group */}
-                 <div className="window-controls" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <button 
+                  {/* Menu Area - Flex Grow to take available space */}
+                  <div
+                    className="lm-sidebar-menu-scroll"
+                    data-testid="lm-sidebar-menu-scroll"
+                    style={{
+                      flex: 1,
+                      overflowY: 'auto',
+                      overflowX: 'hidden',
+                      WebkitAppRegion: 'no-drag',
+                    } as React.CSSProperties}
+                  >
+                    {sidebarMenuInteractive ? (
+                      <Suspense fallback={sidebarMenuFallback}>
+                        <SidebarMenuDnd
+                          items={menuItems}
+                          currentKey={currentKey}
+                          collapsed={collapsed}
+                          onNavigate={handleNavigate}
+                          onDragEnd={onDragEnd}
+                        />
+                      </Suspense>
+                    ) : sidebarMenuFallback}
+                  </div>
+
+                  {/* User Profile Area - Fixed at bottom */}
+                  <div
+                    className="lm-sidebar-user-hitarea"
+                    data-testid="lm-sidebar-user-entry"
+                    style={{
+                      flexShrink: 0,
+                      cursor: 'pointer',
+                      WebkitAppRegion: 'no-drag',
+                    } as React.CSSProperties}
+                    onClick={() => openUserOptions()}
+                  >
+                    <div
+                      className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                      style={{
+                        WebkitAppRegion: 'no-drag',
+                      } as React.CSSProperties}
+                    >
+                      <Avatar
+                        src={userSettings?.general.avatar || DEFAULT_AVATAR}
+                        style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
+                      />
+                      <div className="lm-sidebar-user-copy">
+                        <div className="lm-sidebar-user-name">
+                          {userSettings?.general.username || '用户'}
+                        </div>
+                        <div className="lm-sidebar-user-signature">
+                          {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
+                        </div>
+                      </div>
+                      <div
+                        className="lm-sidebar-user-options-indicator"
+                        data-testid="sidebar-user-options-entry-hint"
+                        aria-hidden="true"
+                      >
+                        <EllipsisOutlined style={{ fontSize: 12 }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="lm-sidebar-collapse-button"
+                    aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+                    onClick={() => handleCollapse(!collapsed)}
+                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  >
+                    <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
+                      {collapsed ? (
+                        <PanelLeftOpen size={17} strokeWidth={1.9} />
+                      ) : (
+                        <PanelLeftClose size={17} strokeWidth={1.9} />
+                      )}
+                    </span>
+                  </button>
+                </div>
+              </Sider>
+
+              <Header
+                className={`lm-shell-titlebar lm-app-header${isScenicPage ? ' lm-app-header--figma-greenhouse' : ''}`}
+                data-testid="lm-shell-titlebar"
+                style={{
+                  gridArea: 'titlebar',
+                  padding: '0 16px 0 24px',
+                  backdropFilter: 'blur(10px)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  height: 48,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexShrink: 0,
+                  WebkitAppRegion: 'drag', // Allow dragging
+                  zIndex: 20,
+                } as React.CSSProperties}
+                onDoubleClick={() => window.electronAPI?.toggleMaximize()}
+              >
+                {/* Left: Page Title */}
+                <div className="lm-shell-titlebar__title" style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                  <Title className="lm-app-title" level={5} style={{ margin: 0, fontWeight: 600 }}>
+                    {currentTitle}
+                  </Title>
+                </div>
+
+                {/* Right: Date & Window Controls */}
+                <div
+                  className="lm-shell-titlebar__actions"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 16,
+                    minWidth: 0,
+                  }}
+                >
+                  <TitlebarDate userSettings={userSettings || undefined} />
+
+                  {/* Window Controls Group */}
+                  <div
+                    className="window-controls"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      flexShrink: 0,
+                      WebkitAppRegion: 'no-drag',
+                    } as React.CSSProperties}
+                  >
+                    <button
                       onClick={handleMinimize}
-                      style={controlButtonStyle}
                       className="window-control-btn"
+                      style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title="最小化"
                     >
                       <svg width="10" height="10" viewBox="0 0 10.2 1"><path d="M0 0h10.2v1H0z" fill="currentColor"/></svg>
                     </button>
-                    
-                    <button 
+
+                    <button
                       onClick={handleMaximize}
-                      style={controlButtonStyle}
                       className="window-control-btn"
+                      style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title={isMaximized ? "向下还原" : "最大化"}
                     >
                       {isMaximized ? (
@@ -1219,43 +1238,50 @@ const AppInner: React.FC = () => {
                         <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M0 0v10.1h10.2V0H0zm9.2 9.1H1V1h8.2v8.1z" fill="currentColor"/></svg>
                       )}
                     </button>
-                    
-                    <button 
+
+                    <button
                       onClick={handleClose}
-                      style={controlButtonStyle}
                       className="window-control-close"
+                      style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title="关闭"
                     >
                       <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M10.2.7L9.5 0 5.1 4.4.7 0 0 .7l4.4 4.4L0 9.4l.7.7 4.4-4.4 4.4 4.4.7-.7-4.4-4.4z" fill="currentColor"/></svg>
                     </button>
-                 </div>
-              </div>
-            </Header>
-          )}
-          
-          <Content
-            className={`lm-app-content${isScenicPage ? ' lm-app-content--scenic' : ''}`}
-            data-testid="lm-app-content"
-            style={{
-              margin: isFocusFullscreen ? 0 : (isScenicPage ? 0 : '0 24px 24px'),
-              display: 'flex',
-              flexDirection: 'column',
-              flex: 1,
-              minHeight: 0,
-              overflow: 'hidden'
-          }}>
-            <div
-              className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}`}
-              data-testid="lm-page-viewport"
+                  </div>
+                </div>
+              </Header>
+            </div>
+          ) : null}
+
+          <div
+            className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isScenicPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
+            data-testid="lm-content-surface"
+          >
+            <Content
+              className={`lm-app-content${isScenicPage ? ' lm-app-content--scenic' : ''}`}
+              data-testid="lm-app-content"
               style={{
+                margin: 0,
+                display: 'flex',
+                flexDirection: 'column',
                 flex: 1,
-                overflowY: (isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto',
-                overflowX: 'hidden',
-                paddingRight: (isFocusFullscreen || isScenicPage) ? 0 : 8,
-                paddingTop: (isFocusFullscreen || isScenicPage) ? 0 : 16,
-                paddingBottom: (isFocusFullscreen || isScenicPage) ? 0 : 12,
-                minHeight: 0
-            }}>
+                minHeight: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}`}
+                data-testid="lm-page-viewport"
+                style={{
+                  flex: 1,
+                  overflowY: (isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto',
+                  overflowX: 'hidden',
+                  paddingRight: (isFocusFullscreen || isScenicPage) ? 0 : 8,
+                  paddingTop: (isFocusFullscreen || isScenicPage) ? 0 : 16,
+                  paddingBottom: (isFocusFullscreen || isScenicPage) ? 0 : 12,
+                  minHeight: 0,
+                }}
+              >
                 {usesSharedGreenhouseBackground ? (
                   <div
                     className="lm-shared-greenhouse-background"
@@ -1276,10 +1302,10 @@ const AppInner: React.FC = () => {
                     {renderContent(renderedKey)}
                   </Suspense>
                 </div>
-            </div>
-          </Content>
+              </div>
+            </Content>
+          </div>
         </Layout>
-      </Layout>
       <Suspense fallback={null}>
         <UserOptionsModal
           visible={isUserOptionsVisible}

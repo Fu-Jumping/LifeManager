@@ -15,6 +15,8 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
   collapsed,
   onNavigate,
 }) => {
+  const sidebarStateClass = collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded';
+
   return (
     <div style={{ padding: '0 8px' }}>
       {items.map((item) => (
@@ -27,46 +29,22 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
         >
           <div
             onClick={() => onNavigate(item.key)}
-            className={`sidebar-item ${currentKey === item.key ? 'active' : ''}`}
+            className={`sidebar-item ${sidebarStateClass} ${currentKey === item.key ? 'active' : ''}`}
             style={{
               userSelect: 'none',
-              padding: '12px 16px',
-              margin: '4px 0',
-              borderRadius: 8,
               cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: collapsed ? 'center' : 'flex-start',
-              gap: 12,
-            }}
+              WebkitAppRegion: 'no-drag',
+            } as React.CSSProperties}
           >
             <span
-              style={{
-                fontSize: 18,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 24,
-                height: 24,
-                flexShrink: 0,
-              }}
+              className="sidebar-item__icon"
+              aria-hidden="true"
             >
               {item.icon}
             </span>
-            {!collapsed && (
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  flex: 1,
-                  overflow: 'hidden',
-                  whiteSpace: 'nowrap',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {item.label}
-              </span>
-            )}
+            <span className="sidebar-item__label">
+              {item.label}
+            </span>
           </div>
         </Tooltip>
       ))}

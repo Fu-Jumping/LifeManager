@@ -312,9 +312,14 @@ describe('main window bootstrap', () => {
       height: 800,
       minWidth: 1180,
       minHeight: 860,
+      hasShadow: true,
+      roundedCorners: true,
+      thickFrame: true,
       frame: false,
       titleBarStyle: 'hidden',
     }));
+    expect(browserWindowInstances[0]?.options).not.toHaveProperty('transparent', true);
+    expect(browserWindowInstances[0]?.options).not.toHaveProperty('backgroundMaterial', 'acrylic');
   });
 
   it('attaches the created window to the tray manager and delegates window close handling', async () => {

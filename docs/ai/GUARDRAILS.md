@@ -236,6 +236,46 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-06-27
+- 错误现象：App Shell 改为浅色外壳后，曾把用户说的“透明 / 扩散”理解成透出桌面内容的透明窗口或系统 acrylic 方向，导致侧边栏文字、图标、按钮可读性下降，并且 Windows 原生圆角、阴影、贴靠和边缘缩放能力存在被破坏风险。
+- 错误方向：把桌面透明效果优先于桌面端原生窗口能力；侧栏和标题栏各自处理材质；用手工浅黄绿渐变模拟主界面关系，而不是从新版温室主背景图边缘颜色计算扩散色。
+- 正确做法：App Shell 必须保留原生不透明 Windows 窗口能力；Electron 主窗口不得启用 `transparent: true` 或 acrylic 背景材质；侧栏和标题栏由同一个 shell chrome 底板绘制；chrome 色值必须来自 `daily-summary-garden/garden-ground.png` 在 1920x1080 cover 映射下的边缘采样窗口平均值，顶部偏白/浅黄，底部偏草地绿。
+- 触发条件：调整 `src/App.tsx`、`src/styles/greenhouse.css`、`src/index.css`、`electron/main.ts` 中的 App Shell、标题栏、侧边栏、窗口外观、折叠动画、桌面端透明/材质/圆角/阴影/贴靠相关逻辑时。
+- 防复犯检查项：计划文档必须明确“背景图边缘采样扩散，不透桌面”；测试必须覆盖 `hasShadow / roundedCorners / thickFrame`，且不设置 `transparent: true` / `backgroundMaterial: acrylic`；视觉 QA metadata 必须记录 shell 结构、背景图取样值和 CSS 变量差值；交付前必须提供 renderer-only 截图和真实 Electron 窗口截图。
+- 关联模块：App Shell / Electron main window / greenhouse.css / visual QA
+
+- 日期：2026-06-28
+- 错误现象：App Shell 侧边栏从展开切到折叠时，菜单文字瞬间消失，图标瞬间跳到居中位置，随后才随着侧栏宽度移动，造成明显跳变感。
+- 错误方向：用 React 条件渲染在 `collapsed` 切换瞬间卸载菜单文字，且同步把菜单项 `justify-content` 从 `flex-start` 切为 `center`，把本应连续过渡的视觉变化变成布局断点。
+- 正确做法：侧栏菜单文字和图标都应常驻 DOM；折叠 / 展开只通过 CSS 状态类控制 `opacity / max-width / margin / transform / padding` 过渡。菜单项根节点保持 `justify-content: flex-start`，图标最终居中位置由侧栏宽度和 padding 的同源过渡自然到达。
+- 触发条件：调整 `SidebarMenuStatic`、`SidebarMenuDnd`、`.sidebar-item`、侧栏折叠状态类、侧栏拖拽手柄或 App Shell 折叠动画时。
+- 防复犯检查项：源码测试必须阻断 `!collapsed` 包裹菜单 label 的条件卸载；CSS 测试必须覆盖 `.sidebar-item--collapsed .sidebar-item__label` 隐藏合同、`.sidebar-item__icon` 过渡合同和 `.sidebar-item` 固定 `justify-content: flex-start`；截图 QA 应采集折叠动画中间帧。
+- 关联模块：App Shell / SidebarMenuStatic / SidebarMenuDnd / greenhouse.css / visual QA
+
+- 日期：2026-06-28
+- 错误现象：App Shell 从展开切到折叠时，内容画布左边界平滑移动，但侧栏 chrome 背景的右边界先跳到折叠宽度，中间露出一段深色空白地带。
+- 错误方向：只让真实 `Sider` 宽度和内容画布 `left` 过渡，却让 `.lm-app-shell::before` 的多层背景通过未注册的 `--lm-sidebar-width` 变量直接换值；视觉边界不参与同一条动画。
+- 正确做法：侧栏视觉右边界必须和内容画布左边界共用同一个可动画宽度来源。`--lm-sidebar-width` 应注册为 `<length>` 并由 `.lm-app-shell` 过渡，所有 shell chrome 背景层、标题栏位置和内容画布边界都跟随同一变量。
+- 触发条件：调整 `.lm-app-shell` 背景层、`--lm-sidebar-width`、侧栏折叠状态类、标题栏左偏移、内容画布左边界或 App Shell 动画时。
+- 防复犯检查项：CSS 合同测试必须检查 `@property --lm-sidebar-width`、`transition: --lm-sidebar-width var(--lm-shell-sidebar-transition)`，截图 QA 必须采集折叠中间帧并确认侧栏右边界不先跳到 80px。
+- 关联模块：App Shell / greenhouse.css / visual QA
+
+- 日期：2026-06-28
+- 错误现象：修正为单一 `--lm-sidebar-width` 变量后，内容画布和标题栏跟随变量移动，但侧栏真实盒子仍出现滞后，折叠/展开中间帧再次形成边界不一致的空白。
+- 错误方向：只移除折叠/展开固定宽度覆盖，没有注意 Ant Design `Sider` 自带 `transition: all 0.2s` 会对读取变量后的 width/min-width/max-width 再做一层动画，导致侧栏边界和内容画布边界不同步。
+- 正确做法：App Shell 侧栏几何动画只能由 `.lm-app-shell` 上的 `--lm-sidebar-width` 负责；`.lm-app-sidebar.ant-layout-sider` 必须读取该变量并禁用自身 transition，标题栏和内容画布也只读取同一变量。
+- 触发条件：调整 `Sider`、`.lm-app-sidebar.ant-layout-sider`、`--lm-sidebar-width`、侧栏折叠状态类、内容画布 left 或标题栏 left 时。
+- 防复犯检查项：CSS 合同测试必须断言 `.lm-app-sidebar.ant-layout-sider` 包含 `transition: none !important`，并且不存在 `.lm-app-shell--sidebar-expanded/collapsed .lm-app-sidebar` 的固定宽度覆盖；视觉采样必须确认 `sidebar.right`、`surface.left`、`titlebar.left` 全程一致。
+- 关联模块：App Shell / Ant Design Sider / greenhouse.css / visual QA
+
+- 日期：2026-06-29
+- 错误现象：App Shell 侧边栏底部折叠 / 展开控件曾做成圆形或带高光的胶囊按钮，在折叠态和展开态都像独立悬浮装饰，与背景图边缘扩散出来的侧栏 chrome 不融合。
+- 错误方向：把折叠入口当成需要强视觉强调的独立按钮，使用亮面底、圆形高光、外发光或居中小胶囊，导致侧栏底部多出一个突兀焦点。
+- 正确做法：折叠 / 展开入口应作为侧栏底部内嵌操作行存在；保留完整点击面积和 `no-drag`，但默认可见层只使用克制图标、弱边线和无外发光底板，悬停时再给轻微反馈。图标位置应跟随 `--lm-sidebar-width` 同步过渡，折叠态自然居中，展开态靠近侧栏右下方。
+- 触发条件：调整 `.lm-sidebar-collapse-button`、`.lm-sidebar-collapse-button__chevron`、侧栏折叠入口图标、侧栏底部 hit area、App Shell 折叠视觉或截图 QA 时。
+- 防复犯检查项：合同测试必须阻断 `radial-gradient`、外发光阴影和圆形高光底；截图 QA 必须同时覆盖折叠态和展开态，确认控件读作侧栏底部内嵌操作，而不是单独悬浮按钮。
+- 关联模块：App Shell / greenhouse.css / App.scenicPageLayout.test / visual QA
+
 - 日期：2026-06-22
 - 错误现象：温室花园大弹窗换肤澄清过程中，用户已经在历史任务管理 / 数据统计 UI 问答中明确要求“禁止使用未解释英文术语，必须用中文大白话”，但本轮仍直接使用 `Portal 层`、`z-index`、`variant`、`footer`、`decor`、`scroll` 等未解释术语向用户提问，导致用户看不懂，并指出这是重复犯错。
 - 错误方向：只按当前入口文档和当前问答继续推进，没有先检索历史问题记录和计划里的术语约束；把代码实现中的技术名词当作需求澄清语言；发现问题后最初只想临时记录到当前问题日志，而没有先检查是否已有防复犯文档。

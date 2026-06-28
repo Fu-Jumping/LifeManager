@@ -378,36 +378,36 @@ body.focus-floating-window-body #root {
 @keyframes lm-page-content-fade-in {
   from {
     opacity: 0;
-    transform: translate3d(18px, 14px, 0) scale(0.992);
+    transform: translate3d(36px, 0, 0);
   }
 
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes lm-shared-greenhouse-page-enter {
   from {
     opacity: 0;
-    transform: translate3d(26px, 18px, 0) scale(0.988);
+    transform: translate3d(48px, 0, 0);
   }
 
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes lm-page-content-fade-out {
   from {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 
   to {
     opacity: 0;
-    transform: translate3d(-16px, -10px, 0) scale(0.992);
+    transform: translate3d(-36px, 0, 0);
   }
 }
 
@@ -541,12 +541,12 @@ body.focus-floating-window-body #root {
 
 /* Window Control Buttons */
 .window-control-btn:hover {
-  background-color: var(--color-item-hover) !important;
+  background-color: rgba(235, 243, 205, 0.13) !important;
 }
 
 .window-control-close:hover {
-  background-color: #ef4444 !important; /* red-500 */
-  color: white !important;
+  background-color: rgba(213, 93, 70, 0.9) !important;
+  color: #fff8ec !important;
 }
 
 /* Sidebar Item Styles */
