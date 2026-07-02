@@ -1,12 +1,26 @@
 import '@testing-library/jest-dom';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MdxEditorWrapper from '../components/Editor/MdxEditorWrapper';
 
 let isDarkMode = true;
+const mdxEditorMethods = {
+  insertMarkdown: vi.fn(),
+  focus: vi.fn(),
+};
+
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode }),
+}));
+
+vi.mock('../../../components/markdown/MarkdownReadRenderer', () => ({
+  default: ({ markdown, displayMode }: { markdown: string; displayMode?: string }) =>
+    React.createElement('section', {
+      'data-testid': 'markdown-read-renderer',
+      'data-display-mode': displayMode,
+      'data-markdown': markdown,
+    }),
 }));
 
 vi.mock('../components/Editor/NotesUndoRedo', () => ({
@@ -25,13 +39,15 @@ vi.mock('../components/Editor/NotesHeadingTrigger', () => ({
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
   return {
-    MDXEditor: (props: any) =>
-      ReactMod.createElement('div', {
+    MDXEditor: ReactMod.forwardRef((props: any, ref) => {
+      ReactMod.useImperativeHandle(ref, () => mdxEditorMethods, []);
+      return ReactMod.createElement('div', {
         'data-testid': 'mdx',
         className: props.className,
         'data-content-editable-class': props.contentEditableClassName,
         'data-has-translation': typeof props.translation === 'function' ? 'true' : 'false',
-      }),
+      });
+    }),
     headingsPlugin: () => ({}),
     listsPlugin: () => ({}),
     quotePlugin: () => ({}),
@@ -67,6 +83,11 @@ vi.mock('@mdxeditor/editor', async () => {
 });
 
 describe('MdxEditorWrapper theme and state binding', () => {
+  beforeEach(() => {
+    mdxEditorMethods.insertMarkdown.mockReset();
+    mdxEditorMethods.focus.mockReset();
+  });
+
   it('adds the dark theme class when the app theme is dark', () => {
     isDarkMode = true;
     render(<MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
@@ -174,5 +195,72 @@ describe('MdxEditorWrapper theme and state binding', () => {
 
     expect(screen.getByText('2026-03-18')).toBeInTheDocument();
     expect(screen.queryByDisplayValue('2026-03-18')).not.toBeInTheDocument();
+  });
+
+  it('uses MarkdownReadRenderer in preview mode without passing editor onChange', () => {
+    isDarkMode = true;
+    const onChange = vi.fn();
+    const { container } = render(
+      <MdxEditorWrapper markdown="# 只读" fileName="C:\\notes\\a.md" onChange={onChange} isSaving={false} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+
+    expect(screen.getByTestId('markdown-read-renderer')).toHaveAttribute('data-markdown', '# 只读');
+    expect(screen.queryByTestId('mdx')).not.toBeInTheDocument();
+    expect(container.querySelector('.notes-editor-surface-inner')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('intercepts Markdown-like plain text paste and inserts markdown through the editor methods', () => {
+    isDarkMode = true;
+    const { container } = render(
+      <MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />,
+    );
+
+    const surface = container.querySelector('.notes-editor-surface-inner');
+    expect(surface).toBeTruthy();
+
+    const result = fireEvent.paste(surface as Element, {
+      clipboardData: {
+        getData: (type: string) => {
+          if (type === 'text/plain') {
+            return '# 标题\n\n- [ ] 待办';
+          }
+          return '';
+        },
+      },
+    });
+
+    expect(result).toBe(false);
+    expect(mdxEditorMethods.focus).toHaveBeenCalled();
+    expect(mdxEditorMethods.insertMarkdown).toHaveBeenCalledWith('# 标题\n\n- [ ] 待办');
+  });
+
+  it('lets HTML clipboard content follow the default browser route', () => {
+    isDarkMode = true;
+    const { container } = render(
+      <MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />,
+    );
+
+    const surface = container.querySelector('.notes-editor-surface-inner');
+    expect(surface).toBeTruthy();
+
+    const result = fireEvent.paste(surface as Element, {
+      clipboardData: {
+        getData: (type: string) => {
+          if (type === 'text/plain') {
+            return '# 标题\n\n- 列表项';
+          }
+          if (type === 'text/html') {
+            return '<h1>标题</h1><ul><li>列表项</li></ul>';
+          }
+          return '';
+        },
+      },
+    });
+
+    expect(result).toBe(true);
+    expect(mdxEditorMethods.insertMarkdown).not.toHaveBeenCalled();
   });
 });

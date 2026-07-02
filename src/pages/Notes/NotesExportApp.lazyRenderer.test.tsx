@@ -48,26 +48,17 @@ describe('NotesExportApp lazy renderer', () => {
       content: '# Daily note',
     });
 
-    vi.doMock('@mdxeditor/editor', async () => {
+    vi.doMock('../../components/markdown/MarkdownReadRenderer', async () => {
       const ReactModule = await import('react');
+      const MockMarkdownReadRenderer = ({ markdown, onRendered }: { markdown: string; onRendered?: () => void }) => {
+        ReactModule.useEffect(() => {
+          onRendered?.();
+        }, [onRendered]);
+        return <div data-testid="notes-export-renderer">{markdown}</div>;
+      };
+
       return {
-        AdmonitionDirectiveDescriptor: {},
-        MDXEditor: ({ markdown }: { markdown: string }) => (
-          <div data-testid="notes-export-renderer">{markdown}</div>
-        ),
-        codeBlockPlugin: () => ({}),
-        codeMirrorPlugin: () => ({}),
-        directivesPlugin: () => ({}),
-        frontmatterPlugin: () => ({}),
-        headingsPlugin: () => ({}),
-        imagePlugin: () => ({}),
-        linkDialogPlugin: () => ({}),
-        linkPlugin: () => ({}),
-        listsPlugin: () => ({}),
-        quotePlugin: () => ({}),
-        tablePlugin: () => ({}),
-        thematicBreakPlugin: () => ({}),
-        default: ReactModule,
+        default: MockMarkdownReadRenderer,
       };
     });
 

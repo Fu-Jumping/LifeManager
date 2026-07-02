@@ -1,0 +1,131 @@
+.markdown-read-renderer {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--color-text-main, #1f2933);
+}
+
+.markdown-read-renderer__mdx {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+
+.markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0;
+  background: transparent;
+}
+
+.markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] > div:first-child {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--color-bg-container, #ffffff), transparent 8%);
+  border: 1px solid color-mix(in srgb, var(--color-border-light, #d8e2d0), transparent 24%);
+  border-radius: 18px;
+  box-shadow: 0 16px 42px color-mix(in srgb, #31421f, transparent 88%);
+}
+
+.markdown-read-renderer--export {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+
+.markdown-read-renderer--export .markdown-read-renderer__mdx {
+  height: auto;
+}
+
+.markdown-read-renderer--export .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] {
+  overflow: visible;
+}
+
+.markdown-read-renderer--export .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] > div:first-child {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.markdown-read-prose {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  padding: 36px 42px 44px;
+  line-height: 1.78;
+  font-size: 15px;
+  overflow-x: auto;
+  overflow-y: visible;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.markdown-read-renderer--export .markdown-read-prose {
+  padding: 0;
+  overflow: visible;
+}
+
+.markdown-read-prose--narrow > * {
+  max-width: 780px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.markdown-read-prose--wide > * {
+  max-width: none;
+}
+
+.markdown-read-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+
+.markdown-read-prose table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.markdown-read-prose pre,
+.markdown-read-prose [class*='codeMirrorWrapper'] {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-read-prose :not(pre) > code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.markdown-read-prose blockquote {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.markdown-read-prose ul.contains-task-list,
+.markdown-read-prose .contains-task-list {
+  padding-left: 0;
+}
+
+.markdown-read-prose .task-list-item {
+  list-style: none;
+}
+
+@media (max-width: 900px) {
+  .markdown-read-prose {
+    padding: 28px 24px 34px;
+  }
+}

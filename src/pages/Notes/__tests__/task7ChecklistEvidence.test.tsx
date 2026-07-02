@@ -74,8 +74,9 @@ vi.mock('@mdxeditor/editor', async () => {
       if (key === 'toolbar.blockTypes.quote') return '引用';
       return defaultValue;
     },
-    MDXEditor: (props: any) =>
-      ReactMod.createElement(
+    MDXEditor: ReactMod.forwardRef((props: any, ref) => {
+      ReactMod.useImperativeHandle(ref, () => ({ insertMarkdown: vi.fn(), focus: vi.fn() }), []);
+      return ReactMod.createElement(
         'div',
         { className: props.className, 'data-testid': 'mdx-root' },
         ReactMod.createElement(
@@ -88,7 +89,8 @@ vi.mock('@mdxeditor/editor', async () => {
           { className: 'mdxeditor-content-editable', 'data-testid': 'mdx-content' },
           renderChecklist(props.markdown),
         ),
-      ),
+      );
+    }),
     headingsPlugin: () => ({}),
     listsPlugin: () => ({}),
     quotePlugin: () => ({}),

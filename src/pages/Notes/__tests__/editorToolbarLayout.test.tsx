@@ -19,6 +19,15 @@ vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }));
 
+vi.mock('../../../components/markdown/MarkdownReadRenderer', () => ({
+  default: ({ markdown, displayMode }: { markdown: string; displayMode?: string }) =>
+    React.createElement('section', {
+      'data-testid': 'markdown-read-renderer',
+      'data-display-mode': displayMode,
+      'data-markdown': markdown,
+    }),
+}));
+
 vi.mock('../components/Editor/NotesUndoRedo', () => ({
   NotesUndoRedo: () => React.createElement('div', { 'data-testid': 'notes-undo-redo' }),
 }));
@@ -43,7 +52,8 @@ vi.mock('@mdxeditor/editor', async () => {
       testState.capturedMdxEditorProps?.translation ??
       ((_: string, defaultValue: string, interpolations?: Record<string, unknown>) =>
         interpolate(defaultValue, interpolations)),
-    MDXEditor: (props: any) => {
+    MDXEditor: ReactMod.forwardRef((props: any, ref) => {
+      ReactMod.useImperativeHandle(ref, () => ({ insertMarkdown: vi.fn(), focus: vi.fn() }), []);
       testState.capturedMdxEditorProps = props;
       return ReactMod.createElement(
         'div',
@@ -58,7 +68,7 @@ vi.mock('@mdxeditor/editor', async () => {
           'data-testid': 'mdx-content',
         }),
       );
-    },
+    }),
     headingsPlugin: () => ({}),
     listsPlugin: () => ({}),
     quotePlugin: () => ({}),
@@ -271,5 +281,15 @@ describe('Notes toolbar layout', () => {
       minWidth: '0',
       flex: '1 1 auto',
     });
+  });
+
+  it('hides the edit toolbar when preview mode uses the read renderer', () => {
+    render(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
+    expect(screen.getByTestId('mdx-toolbar')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+
+    expect(screen.getByTestId('markdown-read-renderer')).toBeInTheDocument();
+    expect(screen.queryByTestId('mdx-toolbar')).not.toBeInTheDocument();
   });
 });

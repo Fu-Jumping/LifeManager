@@ -11,6 +11,10 @@ vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),
 }));
 
+vi.mock('../../../components/markdown/MarkdownReadRenderer', () => ({
+  default: () => null,
+}));
+
 vi.mock('../components/Editor/NotesUndoRedo', () => ({
   NotesUndoRedo: () => null,
 }));
@@ -22,8 +26,9 @@ vi.mock('../components/Editor/NotesHeadingTrigger', () => ({
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
   return {
-    MDXEditor: (props: any) =>
-      ReactMod.createElement(
+    MDXEditor: ReactMod.forwardRef((props: any, ref) => {
+      ReactMod.useImperativeHandle(ref, () => ({ insertMarkdown: vi.fn(), focus: vi.fn() }), []);
+      return ReactMod.createElement(
         'div',
         { className: props.className, 'data-testid': 'mdx-root' },
         ReactMod.createElement(
@@ -31,7 +36,8 @@ vi.mock('@mdxeditor/editor', async () => {
           { className: 'mdxeditor-toolbar', 'data-testid': 'mdx-toolbar' },
           props.plugins?.[props.plugins.length - 1]?.toolbarContents?.()
         )
-      ),
+      );
+    }),
     headingsPlugin: () => ({}),
     listsPlugin: () => ({}),
     quotePlugin: () => ({}),

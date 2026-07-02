@@ -45,6 +45,10 @@ JournalLibrary 是 `DBData.journals` 的文件化镜像与浏览器。
 
 - `src/pages/Notes/components/FileSidebar/FileTree.tsx`
 - `src/pages/Notes/components/Editor/MdxEditorWrapper.tsx`
+- `src/pages/Notes/components/Editor/NotesEditableMdxSurface.tsx`
+- `src/pages/Notes/components/Editor/NotesReaderSurface.tsx`
+- `src/pages/Notes/components/Editor/NotesEditorTitlebar.tsx`
+- `src/pages/Notes/components/Editor/NotesEditorStatusbar.tsx`
 - `src/pages/Notes/components/TopBar/NotesTopBar.tsx`
 
 ### 服务层
@@ -108,22 +112,46 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 先看：
 
 - `src/pages/Notes/components/Editor/MdxEditorWrapper.tsx`
+- `src/pages/Notes/components/Editor/NotesEditableMdxSurface.tsx`
+- `src/pages/Notes/components/Editor/NotesReaderSurface.tsx`
+- `src/pages/Notes/components/Editor/NotesEditorTitlebar.tsx`
+- `src/pages/Notes/components/Editor/NotesEditorStatusbar.tsx`
+- `src/pages/Notes/components/Editor/notesEditorDisplayMode.ts`
+- `src/components/markdown/markdownPastePolicy.ts`
+- `src/components/markdown/markdownPasteFixtures.ts`
 - `src/pages/Notes/components/TopBar/NotesTopBar.tsx`
 - `src/pages/Notes/notes.css`
 
 注意：
 
+- `MdxEditorWrapper` 仍是 Notes / JournalLibrary 共用的外部入口，调用方不要绕过它直接写编辑器保存逻辑。
+- 编辑态 surface 只负责 MDXEditor、toolbar、CodeMirror 和 paste 捕获；阅读态 surface 只包装 `MarkdownReadRenderer`，不接收 `onChange` 或 paste handler。
 - 温室工作台相关覆盖在 `notes.css` 的 `.notes-greenhouse` 范围内，不要把编辑器内部主题变量改成全局硬编码
 - 编辑器 toolbar 需要保持单行可达；空间不足时优先横向滚动或折叠菜单，不要撑破右侧编辑器卡
+- Notes / JournalLibrary 的粘贴合同现在由 `markdownPastePolicy` 统一管理；只拦截 `text/markdown` 和可识别的 Markdown-like `text/plain`，HTML 路径默认放行，不要把富 HTML 转 Markdown 静默塞回编辑态
 
-### 4.2 改文件树交互
+### 4.2 改 Markdown 兼容性 fixture / 只读阅读器
+
+先看：
+
+- `src/components/markdown/markdownFixtures.ts`
+- `src/components/markdown/MarkdownReadRenderer.tsx`
+- `src/components/markdown/__tests__/MarkdownReadRenderer.test.tsx`
+
+注意：
+
+- `markdownFixtures` 用来覆盖标题、列表、表格、长文本、Obsidian / Typora / VS Code / ChatGPT / Claude 常见样例。
+- `MarkdownReadRenderer` 继续只读，不负责 paste、normalize 或保存。
+- `markdownUtils` 与旧 `BlockEditor` 只作为历史边界哨兵，不要把它们升级成新的粘贴合同。
+
+### 4.3 改文件树交互
 
 先看：
 
 - `src/pages/Notes/components/FileSidebar/FileTree.tsx`
 - `src/pages/Notes/index.tsx`
 
-### 4.3 改日记库默认打开逻辑 / 搜索 / 保存
+### 4.4 改日记库默认打开逻辑 / 搜索 / 保存
 
 先看：
 
@@ -131,7 +159,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - `src/services/journalLibrary.ts`
 - `electron/journalLibrary.ts`
 
-### 4.4 改 DailySummary 与日记库联动
+### 4.5 改 DailySummary 与日记库联动
 
 先看：
 

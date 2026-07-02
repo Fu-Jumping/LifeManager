@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryPage from './index';
@@ -28,8 +29,8 @@ vi.mock('../../services/journalLibrary', () => ({
   }),
 }));
 
-vi.mock('../Notes/components/Editor/MdxEditorWrapper', () => ({
-  default: ({
+vi.mock('../Notes/components/Editor/MdxEditorWrapper', () => {
+  const MockMdxEditorWrapper = ({
     markdown,
     fileName,
     onChange,
@@ -37,17 +38,31 @@ vi.mock('../Notes/components/Editor/MdxEditorWrapper', () => ({
     markdown: string;
     fileName: string | null;
     onChange: (value: string) => void;
-  }) => (
-    <div>
-      <div data-testid="active-journal-path">{fileName}</div>
-      <textarea
-        aria-label="journal-editor"
-        value={markdown}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </div>
-  ),
-}));
+  }) => {
+    const [isPreviewMode, setIsPreviewMode] = React.useState(false);
+    return (
+      <div>
+        <div data-testid="active-journal-path">{fileName}</div>
+        <button type="button" onClick={() => setIsPreviewMode((value) => !value)}>
+          {isPreviewMode ? '编辑模式' : '实时预览'}
+        </button>
+        {isPreviewMode ? (
+          <section data-testid="markdown-read-renderer" data-markdown={markdown} />
+        ) : (
+          <textarea
+            aria-label="journal-editor"
+            value={markdown}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        )}
+      </div>
+    );
+  };
+
+  return {
+    default: MockMdxEditorWrapper,
+  };
+});
 
 const treeData = [
   {
@@ -241,6 +256,39 @@ describe('JournalLibraryPage', () => {
         'today body updated',
       );
     });
+  });
+
+  it('uses the shared Notes editor wrapper that keeps preview mode read-only', async () => {
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'today body',
+    });
+
+    render(<JournalLibraryPage />);
+
+    await clickOpenToday();
+    await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+
+    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+
+    expect(screen.getByTestId('markdown-read-renderer')).toHaveAttribute('data-markdown', 'today body');
+    expect(writeFileMock).not.toHaveBeenCalled();
+  });
+
+  it('does not write journal content when switching to preview mode', async () => {
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'today body',
+    });
+
+    render(<JournalLibraryPage />);
+
+    await clickOpenToday();
+    await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+
+    expect(screen.getByTestId('markdown-read-renderer')).toHaveAttribute('data-markdown', 'today body');
+    expect(writeFileMock).not.toHaveBeenCalled();
   });
 
   it('shows journal-only actions and hides note-only actions', async () => {

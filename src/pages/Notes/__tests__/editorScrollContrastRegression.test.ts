@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import notesCss from '../notes.css.snapshot.txt?raw';
 import themesCss from '../../../styles/themes.css.snapshot.txt?raw';
+import markdownReadCss from '../../../components/markdown/MarkdownReadRenderer.css.snapshot.txt?raw';
 
 describe('Notes editor theme and overflow regressions', () => {
   it('binds baseTextContrast to the notes editor foreground token', () => {
@@ -107,6 +108,16 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(/\.notes-mdxeditor\s+\.mdxeditor-content-editable\s*\{[\s\S]*overflow-x:\s*auto\s*;/);
     expect(notesCss).toMatch(/\.notes-mdxeditor\s+\.mdxeditor-content-editable\s+pre\s*\{[\s\S]*overflow-x:\s*auto\s*;/);
     expect(notesCss).toMatch(/\.notes-mdxeditor\s+div\[class\*='codeBlock'\]\s*\{[\s\S]*overflow-x:\s*auto\s*;/);
+  });
+
+  it('defines dedicated read renderer prose overflow contracts', () => {
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+img\s*\{[\s\S]*max-width:\s*100%\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+img\s*\{[\s\S]*height:\s*auto\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+table\s*\{[\s\S]*width:\s*max-content\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+table\s*\{[\s\S]*min-width:\s*100%\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s*\{[\s\S]*overflow-wrap:\s*anywhere\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+pre,\s*[\s\S]*\[class\*='codeMirrorWrapper'\]\s*\{[\s\S]*overflow-x:\s*auto\s*;/);
+    expect(markdownReadCss).toMatch(/\.markdown-read-prose\s+:not\(pre\)\s*>\s*code\s*\{[\s\S]*overflow-wrap:\s*anywhere\s*;/);
   });
 
   it('defines a distinct inner content panel with background and edge shadow', () => {

@@ -80,6 +80,17 @@ describe('markdownUtils', () => {
       expect(blocks).toHaveLength(1000);
       expect(end - start).toBeLessThan(100); 
     });
+
+    it('keeps the legacy BlockEditor parser line-based for markdown-like clipboard samples', () => {
+      const input = ['> [!NOTE]', 'wikilink: [[未正式支持]]', '| 名称 | 说明 |', '| --- | --- |', '| A | B |'].join('\n');
+      const blocks = parseMarkdown(input);
+
+      expect(blocks.map((block) => block.type)).toEqual(['p', 'p', 'p', 'p', 'p']);
+      expect(blocks[0].content).toBe('&gt; [!NOTE]');
+      expect(blocks[1].content).toBe('wikilink: [[未正式支持]]');
+      expect(blocks[2].content).toBe('| 名称 | 说明 |');
+      expect(serializeMarkdown(blocks)).toContain('wikilink: [[未正式支持]]');
+    });
   });
 
   describe('serializeMarkdown', () => {
