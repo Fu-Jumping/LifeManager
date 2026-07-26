@@ -1143,7 +1143,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             <div style={{ width: 320 }}>
               <Calendar
                 fullscreen={false}
-                value={dayjs(pastDate)}
+                value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
                 onSelect={(d) => {
                   const selected = d;
                   const today = dayjs();
@@ -1167,9 +1167,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             <button
               type="button"
               aria-pressed={viewMode === 'past'}
+              aria-expanded={isPastPickerOpen}
               data-testid="daily-summary-view-past"
               onClick={() => {
-                setViewMode('past');
                 setIsPastPickerOpen(true);
               }}
               style={dateControlButtonStyle(viewMode === 'past')}
@@ -1186,7 +1186,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-end',
-    gap: 12,
+    gap: 8,
     maxWidth: '100%',
   } satisfies React.CSSProperties;
 
@@ -1194,14 +1194,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 10,
+    gap: 8,
     flexWrap: 'wrap',
     maxWidth: '100%',
   } satisfies React.CSSProperties;
 
   const topBarJournalLibraryEntryButtonStyle = {
-    height: 46,
-    paddingInline: 18,
+    height: 42,
+    paddingInline: 16,
     borderRadius: 999,
     border: '1px solid var(--daily-summary-garden-button-subtle-border)',
     background: 'var(--daily-summary-garden-button-subtle-bg)',
@@ -1211,8 +1211,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   } satisfies React.CSSProperties;
 
   const topBarAIAssistantEntryButtonStyle = {
-    height: 46,
-    paddingInline: 18,
+    height: 42,
+    paddingInline: 16,
     borderRadius: 999,
     border: '1px solid var(--daily-summary-garden-button-subtle-border)',
     background: 'var(--daily-summary-garden-button-subtle-bg)',
@@ -1266,26 +1266,26 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         >
           查看日记库
         </Button>
+        <Button
+          data-testid="daily-summary-export-button"
+          type="primary"
+          icon={<ExportOutlined />}
+          onClick={handleExport}
+          size="middle"
+          shape="round"
+          style={{
+            height: 42,
+            padding: '0 18px',
+            border: '1px solid var(--daily-summary-garden-button-solid)',
+            background: 'var(--daily-summary-garden-button-solid)',
+            color: 'var(--daily-summary-garden-button-solid-text)',
+            fontWeight: 700,
+            boxShadow: '0 10px 24px rgba(74, 91, 58, 0.18)',
+          }}
+        >
+          导出图片
+        </Button>
       </div>
-      <Button
-        data-testid="daily-summary-export-button"
-        type="primary"
-        icon={<ExportOutlined />}
-        onClick={handleExport}
-        size="middle"
-        shape="round"
-        style={{
-          height: 42,
-          padding: '0 20px',
-          border: '1px solid var(--daily-summary-garden-button-solid)',
-          background: 'var(--daily-summary-garden-button-solid)',
-          color: 'var(--daily-summary-garden-button-solid-text)',
-          fontWeight: 700,
-          boxShadow: '0 10px 24px rgba(74, 91, 58, 0.18)',
-        }}
-      >
-        导出图片
-      </Button>
     </div>
   );
 
@@ -1656,8 +1656,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               left: 50%;
               top: 42%;
               transform: translate(-50%, -50%);
-              width: max-content;
-              max-width: calc(100% - 40px);
+              width: min(320px, calc(100% - 32px));
+              max-width: calc(100% - 32px);
               color: var(--daily-summary-garden-text-muted);
               pointer-events: none;
               font-style: normal;
@@ -1666,7 +1666,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               letter-spacing: 0.02em;
               text-align: center;
               opacity: 0;
-              white-space: nowrap;
+              white-space: normal;
+              overflow-wrap: break-word;
+              text-wrap: balance;
               z-index: 10;
               transition: opacity 0.18s ease;
             }

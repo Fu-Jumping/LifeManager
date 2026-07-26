@@ -653,8 +653,8 @@ describe('App scenic page layout', () => {
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
   });
 
-  it('keeps the default DailySummary entry off the lazy startup path', () => {
-    expect(mainSource).toContain("import MainApp from './App.tsx'");
+  it('keeps the default DailySummary entry off the React lazy startup path', () => {
+    expect(mainSource).toContain("const { default: MainApp } = await import('./App.tsx')");
     expect(mainSource).not.toContain("const MainApp = lazy(() => import('./App.tsx'))");
     expect(appSource).toContain("import DailySummary from './pages/DailySummary'");
     expect(appSource).not.toContain("const DailySummary = React.lazy(() => import('./pages/DailySummary'))");

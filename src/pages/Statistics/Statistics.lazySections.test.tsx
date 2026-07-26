@@ -182,7 +182,7 @@ describe('Statistics Figma scene sections', () => {
       expect(screen.getByTestId('statistics-horizontal-stage')).toHaveAttribute('data-active-category', 'progress');
     });
 
-    expect(screen.getAllByRole('button', { name: /进度追踪第 \d 屏/ })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /分页：进度追踪第 \d 屏/ })).toHaveLength(3);
     expect(screen.queryByTestId('progress-statistics')).not.toBeInTheDocument();
   });
 
@@ -197,7 +197,7 @@ describe('Statistics Figma scene sections', () => {
 
     await screen.findByTestId('statistics-figma-scene');
     fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪第 2 屏' }));
+    fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
 
     const scrollContainer = await screen.findByTestId('statistics-project-list-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');

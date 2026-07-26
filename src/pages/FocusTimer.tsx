@@ -307,44 +307,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
   }, [controller.state.hasStarted, controller.state.isActive]);
 
-  const syncFocusReminderState = React.useCallback(() => {
-    window.electronAPI?.syncFocusReminderState?.({
-      enabled: appSettings?.notifications?.focusReminder?.enabled ?? true,
-      intervalMinutes: appSettings?.notifications?.focusReminder?.interval ?? 120,
-      isRunning: controller.state.hasStarted && controller.state.isActive,
-      startedAtMs: controller.state.hasStarted && controller.state.isActive
-        ? controller.state.startedAtMs
-        : null,
-      elapsedMs: controller.state.elapsedMs,
-      pageVisible: !document.hidden,
-    });
-  }, [
-    appSettings?.notifications?.focusReminder?.enabled,
-    appSettings?.notifications?.focusReminder?.interval,
-    controller.state.elapsedMs,
-    controller.state.hasStarted,
-    controller.state.isActive,
-    controller.state.startedAtMs,
-  ]);
-
-  React.useEffect(() => {
-    syncFocusReminderState();
-  }, [syncFocusReminderState]);
-
-  React.useEffect(() => () => {
-    window.electronAPI?.syncFocusReminderState?.({
-      enabled: appSettings?.notifications?.focusReminder?.enabled ?? true,
-      intervalMinutes: appSettings?.notifications?.focusReminder?.interval ?? 120,
-      isRunning: false,
-      startedAtMs: null,
-      elapsedMs: 0,
-      pageVisible: !document.hidden,
-    });
-  }, [
-    appSettings?.notifications?.focusReminder?.enabled,
-    appSettings?.notifications?.focusReminder?.interval,
-  ]);
-
   const handleEnterFullscreen = React.useCallback(() => {
     if (isFullScreen && fullscreenTransition !== 'exiting') return;
 

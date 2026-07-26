@@ -248,6 +248,7 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
 };
 const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
 const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
+const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7']);
 const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
 const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
 
@@ -987,7 +988,9 @@ const AppInner: React.FC = () => {
     ? sharedGreenhousePageLoadingFallback
     : scenicPageLoadingFallback;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
-  const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
+  const showGlobalAIFloat = !isFocusFullscreen
+    && currentKey !== '11'
+    && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
   const sidebarMenuFallback = (
     <SidebarMenuStatic
       items={menuItems}

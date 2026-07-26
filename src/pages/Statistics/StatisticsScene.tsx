@@ -117,14 +117,15 @@ const EmptyChartState: React.FC<{ text: string }> = ({ text }) => (
   <div className="statistics-empty-state">{text}</div>
 );
 
-const TrendBarChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string }> = ({
+const TrendBarChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string; emptyText?: string }> = ({
   data,
   name,
   unit,
   color = '#4e8748',
+  emptyText = '暂无趋势数据',
 }) => {
   const hasData = data.some((item) => item.value > 0);
-  if (!hasData) return <EmptyChartState text="暂无趋势数据" />;
+  if (!hasData) return <EmptyChartState text={emptyText} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -139,14 +140,15 @@ const TrendBarChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string;
   );
 };
 
-const TrendLineChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string }> = ({
+const TrendLineChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string; emptyText?: string }> = ({
   data,
   name,
   unit,
   color = '#4e8748',
+  emptyText = '暂无趋势数据',
 }) => {
   const hasData = data.some((item) => item.value > 0);
-  if (!hasData) return <EmptyChartState text="暂无趋势数据" />;
+  if (!hasData) return <EmptyChartState text={emptyText} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -223,17 +225,17 @@ const OverviewScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => 
       <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="专注趋势" unit="分钟">
-      <TrendBarChart data={model.focusTrend} name="专注" unit="分钟" />
+      <TrendBarChart data={model.focusTrend} name="专注" unit="分钟" emptyText="暂无专注记录" />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯趋势" unit="%">
-      <TrendLineChart data={model.habitTrend} name="习惯完成率" unit="%" color="#6b9c50" />
+      <TrendLineChart data={model.habitTrend} name="习惯完成率" unit="%" color="#6b9c50" emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
     <div className="statistics-overview-side">
       {model.overviewMetrics.slice(4, 6).map((metric) => (
         <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
       ))}
       <StatisticsChartCard title="睡眠趋势" unit="小时" className="statistics-chart-card--compact-trend">
-        <TrendLineChart data={model.sleepTrend} name="睡眠时长" unit="小时" color="#6f9fb4" />
+        <TrendLineChart data={model.sleepTrend} name="睡眠时长" unit="小时" color="#6f9fb4" emptyText="暂无睡眠记录" />
       </StatisticsChartCard>
     </div>
   </div>
@@ -258,10 +260,10 @@ const FocusSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model })
       <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="专注时长趋势" unit="（分钟）">
-      <TrendBarChart data={model.focusTrend} name="专注时长" unit="分钟" />
+      <TrendBarChart data={model.focusTrend} name="专注时长" unit="分钟" emptyText="暂无专注记录" />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯打卡完成率趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color="#4e8748" />
+      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color="#4e8748" emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
   </div>
 );
@@ -275,7 +277,7 @@ const FocusDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) 
       <DistributionPie data={model.taskDistribution} />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯打卡趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" />
+      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
   </div>
 );
@@ -368,7 +370,7 @@ const SleepSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model })
 const SleepDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
   <div className="statistics-screen-grid statistics-screen-grid--two">
     <StatisticsChartCard title="睡眠质量走势">
-      <TrendLineChart data={model.sleepTrend.map((item) => ({ ...item, value: item.quality }))} name="质量" color="#d9a84e" />
+      <TrendLineChart data={model.sleepTrend.map((item) => ({ ...item, value: item.quality }))} name="质量" color="#d9a84e" emptyText="暂无睡眠记录" />
     </StatisticsChartCard>
     <article className="statistics-detail-card">
       <h3>影响因素</h3>
@@ -402,7 +404,7 @@ const DietSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) 
       <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="饮水趋势" unit="ml" className="statistics-chart-card--large">
-      <TrendBarChart data={model.waterTrend} name="饮水量" unit="ml" color="#6f9fb4" />
+      <TrendBarChart data={model.waterTrend} name="饮水量" unit="ml" color="#6f9fb4" emptyText="暂无饮水记录" />
     </StatisticsChartCard>
   </div>
 );
@@ -495,6 +497,55 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     setPageIndex((current) => Math.min(activeScreens.length - 1, current + 1));
   }, [activeScreens.length]);
 
+  const renderRangePicker = () => {
+    if (rangeType === 'today') {
+      return <span data-testid="statistics-range-label">{rangeLabel}</span>;
+    }
+
+    if (rangeType === 'week') {
+      return (
+        <DatePicker
+          picker="week"
+          value={dateRange[0]}
+          format={(value) => (value ? `${value.format('YYYY')} 第 ${value.isoWeek()} 周` : '')}
+          onChange={(value) => {
+            if (!value) return;
+            const start = startOfWeek === 1
+              ? value.startOf('isoWeek')
+              : value.startOf('day').subtract(value.day(), 'day');
+            onDateRangeChange([start, start.add(6, 'day').endOf('day')]);
+          }}
+          allowClear={false}
+        />
+      );
+    }
+
+    if (rangeType === 'month') {
+      return (
+        <DatePicker
+          picker="month"
+          value={dateRange[0]}
+          format="YYYY 年 MM 月"
+          onChange={(value) => {
+            if (value) onDateRangeChange([value.startOf('month'), value.endOf('month')]);
+          }}
+          allowClear={false}
+        />
+      );
+    }
+
+    return (
+      <RangePicker
+        value={dateRange}
+        format="YYYY-MM-DD"
+        onChange={(value) => {
+          if (value?.[0] && value[1]) onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
+        }}
+        allowClear={false}
+      />
+    );
+  };
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isFormFieldTarget(event.target)) return;
@@ -546,42 +597,11 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
                 </button>
               ))}
             </div>
-            <div className="statistics-range-picker">
-              {rangeType === 'week' ? (
-                <DatePicker
-                  picker="week"
-                  value={dateRange[0]}
-                  onChange={(value) => {
-                    if (!value) return;
-                    const start = startOfWeek === 1
-                      ? value.startOf('isoWeek')
-                      : value.startOf('day').subtract(value.day(), 'day');
-                    onDateRangeChange([start, start.add(6, 'day').endOf('day')]);
-                  }}
-                  allowClear={false}
-                />
-              ) : null}
-              {rangeType === 'month' ? (
-                <DatePicker
-                  picker="month"
-                  value={dateRange[0]}
-                  onChange={(value) => {
-                    if (value) onDateRangeChange([value.startOf('month'), value.endOf('month')]);
-                  }}
-                  allowClear={false}
-                />
-              ) : null}
-              {rangeType === 'custom' ? (
-                <RangePicker
-                  value={dateRange}
-                  onChange={(value) => {
-                    if (value?.[0] && value[1]) onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
-                  }}
-                  allowClear={false}
-                />
-              ) : (
-                <span>{rangeLabel}</span>
-              )}
+            <div
+              className={`statistics-range-picker statistics-range-picker--${rangeType}`}
+              data-testid="statistics-range-picker"
+            >
+              {renderRangePicker()}
             </div>
           </div>
           <nav
@@ -655,7 +675,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             {activeScreens.map((screenId, index) => (
               <button
                 type="button"
-                aria-label={`${activeCategory.fullLabel}第 ${index + 1} 屏`}
+                aria-label={`分页：${activeCategory.fullLabel}第 ${index + 1} 屏`}
                 className={index === pageIndex ? 'is-active' : ''}
                 onClick={() => setPageIndex(index)}
                 key={screenId}

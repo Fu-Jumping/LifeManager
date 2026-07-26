@@ -1,25 +1,24 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 import indexCssSnapshot from './index.css.snapshot.txt?raw';
 
-const mockAppDependencies = (options?: { suspendDailySummary?: boolean }) => {
-  if (options?.suspendDailySummary) {
-    vi.doMock('./pages/DailySummary', async () => {
-      await new Promise(() => {});
-      return {
-        default: () => <div data-testid="daily-summary-page">DailySummary</div>,
-      };
-    });
-  } else {
-    vi.doMock('./pages/DailySummary', () => ({
-      default: () => <div data-testid="daily-summary-page">DailySummary</div>,
-    }));
-  }
+const mockAppDependencies = (options?: { suspendHabitTracker?: boolean }) => {
+  vi.doMock('./pages/DailySummary', () => ({
+    default: () => <div data-testid="daily-summary-page">DailySummary</div>,
+  }));
   vi.doMock('./pages/TaskManager', () => ({ default: () => <div>TaskManager</div> }));
   vi.doMock('./pages/FocusTimer', () => ({ default: () => <div>FocusTimer</div> }));
   vi.doMock('./pages/Statistics', () => ({ default: () => <div>Statistics</div> }));
-  vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
+  if (options?.suspendHabitTracker) {
+    vi.doMock('./pages/HabitTracker', async () => {
+      await new Promise(() => {});
+      return { default: () => <div>HabitTracker</div> };
+    });
+  } else {
+    vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
+  }
   vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
   vi.doMock('./pages/Calendar', () => ({ default: () => <div>Calendar</div> }));
   vi.doMock('./pages/DietRecord', () => ({ default: () => <div>DietRecord</div> }));
@@ -29,7 +28,28 @@ const mockAppDependencies = (options?: { suspendDailySummary?: boolean }) => {
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
   vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));
-  vi.doMock('./components/SidebarMenuDnd', () => ({ default: () => null }));
+  vi.doMock('./components/SidebarMenuDnd', () => ({
+    default: ({
+      items,
+      onNavigate,
+    }: {
+      items: Array<{ key: string; label: ReactNode }>;
+      onNavigate: (key: string) => void;
+    }) => (
+      <div>
+        {items.map((item) => (
+          <button
+            key={item.key}
+            data-testid={`sidebar-nav-${item.key}`}
+            type="button"
+            onClick={() => onNavigate(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    ),
+  }));
   vi.doMock('./components/TitlebarDate', () => ({ default: () => <div>TitlebarDate</div> }));
   vi.doMock('./components/CustomLoading', () => ({
     default: () => <div data-testid="custom-loading">custom-loading</div>,
@@ -99,11 +119,14 @@ describe('App page loading fallback', () => {
   });
 
   it('uses the shared custom loading indicator for page-level suspense fallback', async () => {
-    mockAppDependencies({ suspendDailySummary: true });
+    mockAppDependencies({ suspendHabitTracker: true });
 
     const { default: App } = await import('./App');
 
     render(<App />);
+
+    expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('sidebar-nav-5'));
 
     expect(await screen.findByTestId('custom-loading')).toBeInTheDocument();
     expect(screen.getByTestId('page-loading-state')).toHaveStyle({

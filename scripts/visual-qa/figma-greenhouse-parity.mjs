@@ -2075,14 +2075,43 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
   const initialRangePickerWidth = rangePicker ? Math.round(rangePicker.getBoundingClientRect().width) : null;
   const rangeButtons = [...document.querySelectorAll('.statistics-range-tabs button')];
   const rangeWidthSamples = [];
+  const getRangePickerSnapshot = () => {
+    const currentRangePicker = document.querySelector('.statistics-range-picker');
+    const inputValues = [...(currentRangePicker?.querySelectorAll('input') ?? [])]
+      .map((input) => input.value.trim())
+      .filter(Boolean);
+    const labelNodes = [...(currentRangePicker?.querySelectorAll('[data-testid="statistics-range-label"]') ?? [])];
+    const text = currentRangePicker?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    const displayText = [text, ...inputValues].filter(Boolean).join(' ');
+    return {
+      text,
+      displayText,
+      inputValue: inputValues.join(' ~ '),
+      labelCount: labelNodes.length,
+      textClipped: Boolean(
+        currentRangePicker
+        && (
+          currentRangePicker.scrollWidth > currentRangePicker.clientWidth + 1
+          || [...currentRangePicker.querySelectorAll('input, [data-testid="statistics-range-label"]')]
+            .some((node) => node.scrollWidth > node.clientWidth + 1)
+        )
+      ),
+    };
+  };
   for (const button of rangeButtons) {
     if (button instanceof HTMLElement) {
       button.click();
       await new Promise((resolve) => window.setTimeout(resolve, 180));
+      const pickerSnapshot = getRangePickerSnapshot();
       rangeWidthSamples.push({
         text: button.textContent?.trim() ?? '',
         pickerWidth: rangePicker ? Math.round(rangePicker.getBoundingClientRect().width) : null,
         topbarScrollDelta: topbar ? Math.round(topbar.scrollWidth - topbar.clientWidth) : null,
+        rangePickerText: pickerSnapshot.text,
+        rangePickerDisplayText: pickerSnapshot.displayText,
+        rangePickerInputValue: pickerSnapshot.inputValue,
+        rangePickerLabelCount: pickerSnapshot.labelCount,
+        rangePickerTextClipped: pickerSnapshot.textClipped,
       });
     }
   }
@@ -2093,7 +2122,7 @@ const collectStatisticsChecks = async (page) => page.evaluate(async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 260));
   }
   const progressDetailDot = [...document.querySelectorAll('[data-testid="statistics-section-pager"] button')]
-    .find((button) => button.getAttribute('aria-label') === '进度追踪第 2 屏');
+    .find((button) => button.getAttribute('aria-label') === '分页：进度追踪第 2 屏');
   if (progressDetailDot instanceof HTMLElement) {
     progressDetailDot.click();
     await new Promise((resolve) => window.setTimeout(resolve, 260));
@@ -2262,11 +2291,58 @@ const assertStatisticsChecks = (checks, viewport) => {
   const rangePickerWidths = (checks.rangeWidthSamples ?? [])
     .map((sample) => sample.pickerWidth)
     .filter((width) => Number.isFinite(width));
-  const rangePickerWidthDelta = rangePickerWidths.length > 0
-    ? Math.max(...rangePickerWidths) - Math.min(...rangePickerWidths)
-    : null;
-  if (rangePickerWidthDelta === null || rangePickerWidthDelta > 1) {
-    failures.push(`statistics range picker width shifts across range tabs: delta=${rangePickerWidthDelta}, samples=${JSON.stringify(checks.rangeWidthSamples)}`);
+  if (rangePickerWidths.length < 4) {
+    failures.push(`statistics range picker width samples incomplete: ${JSON.stringify(checks.rangeWidthSamples)}`);
+  }
+  const rangeWidthByText = Object.fromEntries(
+    (checks.rangeWidthSamples ?? []).map((sample) => [sample.text, sample.pickerWidth]),
+  );
+  const todayWidth = rangeWidthByText['今日'];
+  const weekWidth = rangeWidthByText['本周'];
+  const monthWidth = rangeWidthByText['本月'];
+  const customWidth = rangeWidthByText['自定义'];
+  if (![todayWidth, weekWidth, monthWidth, customWidth].every((width) => Number.isFinite(width))) {
+    failures.push(`statistics range picker typed widths missing: ${JSON.stringify(rangeWidthByText)}`);
+  } else {
+    if (todayWidth > weekWidth || weekWidth !== monthWidth || customWidth < monthWidth) {
+      failures.push(`statistics range picker typed widths are out of order: ${JSON.stringify(rangeWidthByText)}`);
+    }
+    if (customWidth > 300 || todayWidth < 120 || weekWidth < 160) {
+      failures.push(`statistics range picker typed widths are outside compact topbar bounds: ${JSON.stringify(rangeWidthByText)}`);
+    }
+  }
+  const weekRangeSample = (checks.rangeWidthSamples ?? []).find((sample) => sample.text === '本周');
+  if (!weekRangeSample) {
+    failures.push('statistics week range sample missing');
+  } else {
+    const weekDisplay = `${weekRangeSample.rangePickerDisplayText ?? ''} ${weekRangeSample.rangePickerInputValue ?? ''}`;
+    if (/(?:\d)(?:st|nd|rd|th)\b/i.test(weekDisplay)) {
+      failures.push(`statistics week range uses English ordinal text: ${weekDisplay}`);
+    }
+    if (!/第\s*\d+\s*周/.test(weekDisplay)) {
+      failures.push(`statistics week range does not expose a readable Chinese week label: ${weekDisplay}`);
+    }
+    if ((weekRangeSample.rangePickerLabelCount ?? 0) > 0) {
+      failures.push(`statistics week range renders an extra label node: ${JSON.stringify(weekRangeSample)}`);
+    }
+    if (weekRangeSample.rangePickerTextClipped) {
+      failures.push(`statistics week range text is clipped: ${JSON.stringify(weekRangeSample)}`);
+    }
+  }
+  const monthRangeSample = (checks.rangeWidthSamples ?? []).find((sample) => sample.text === '本月');
+  if (monthRangeSample && (monthRangeSample.rangePickerLabelCount ?? 0) > 0) {
+    failures.push(`statistics month range renders an extra label node: ${JSON.stringify(monthRangeSample)}`);
+  }
+  if (monthRangeSample?.rangePickerTextClipped) {
+    failures.push(`statistics month range text is clipped: ${JSON.stringify(monthRangeSample)}`);
+  }
+  const todayRangeSample = (checks.rangeWidthSamples ?? []).find((sample) => sample.text === '今日');
+  if (todayRangeSample && todayRangeSample.rangePickerLabelCount !== 1) {
+    failures.push(`statistics today range must render exactly one readable label: ${JSON.stringify(todayRangeSample)}`);
+  }
+  const customRangeSample = (checks.rangeWidthSamples ?? []).find((sample) => sample.text === '自定义');
+  if (customRangeSample && (customRangeSample.rangePickerLabelCount ?? 0) > 0) {
+    failures.push(`statistics custom range renders an extra label node: ${JSON.stringify(customRangeSample)}`);
   }
   const topbarOverflowSample = (checks.rangeWidthSamples ?? [])
     .find((sample) => Number.isFinite(sample.topbarScrollDelta) && sample.topbarScrollDelta > 1);

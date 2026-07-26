@@ -49,6 +49,13 @@ describe('WeekView layout alignment', () => {
     const scrollArea = screen.getByTestId('week-view-time-grid-scroll');
     expect(scrollArea).toHaveClass('transient-scrollbars');
 
+    const allDayScrollAreas = document.querySelectorAll('.week-view-all-day-cell__scroll');
+    expect(allDayScrollAreas).toHaveLength(7);
+    allDayScrollAreas.forEach((area) => {
+      expect(area).toHaveClass('transient-scrollbars');
+      expect(area.getAttribute('style') || '').toContain('overflow-x: hidden');
+    });
+
     Object.defineProperty(scrollArea, 'offsetWidth', {
       configurable: true,
       value: 500,
@@ -65,6 +72,41 @@ describe('WeekView layout alignment', () => {
 
     expect(headerDays.getAttribute('style') || '').toContain('padding-right: 16px');
     expect(allDayDays.getAttribute('style') || '').toContain('padding-right: 16px');
+  });
+
+  it('keeps full titles available when all-day task labels are visually truncated', () => {
+    const longTitle = '形式化方法看尽可能推进';
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'long-all-day-task',
+        title: longTitle,
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const taskTitle = screen.getByText(longTitle);
+    const taskChip = taskTitle.closest('.week-view-all-day-task');
+
+    expect(taskTitle).toHaveAttribute('title', longTitle);
+    expect(taskChip).toHaveAttribute('title', longTitle);
+    expect(taskChip).toHaveAttribute('aria-label', longTitle);
   });
 
   it('renders Figma botanical weekday headers and the all-day hanging sign', () => {

@@ -142,6 +142,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 
 - `markdownFixtures` 用来覆盖标题、列表、表格、长文本、Obsidian / Typora / VS Code / ChatGPT / Claude 常见样例。
 - `MarkdownReadRenderer` 继续只读，不负责 paste、normalize 或保存。
+- `MarkdownReadRenderer` 会在渲染后净化链接和图片 DOM 属性：危险协议不会保留可点击 / 可加载属性，外部 http(s) 链接使用 `target="_blank"` 与 `rel="noopener noreferrer"`，远程图片使用 lazy / no-referrer；该处理不修改原始 Markdown，也不扩展本地文件图片解析能力。
 - `markdownUtils` 与旧 `BlockEditor` 只作为历史边界哨兵，不要把它们升级成新的粘贴合同。
 
 ### 4.3 改文件树交互

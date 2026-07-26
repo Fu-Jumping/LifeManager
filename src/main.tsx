@@ -1,7 +1,6 @@
-import { StrictMode, Suspense, lazy } from 'react'
+import { StrictMode, Suspense, lazy, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import MainApp from './App.tsx'
 
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
@@ -15,20 +14,28 @@ if (isFocusFloatingView && !isNotesExportView) {
   document.body.classList.add('focus-floating-window-body');
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    {isNotesExportView ? (
+const root = createRoot(document.getElementById('root')!);
+const renderRoot = (node: ReactNode) => {
+  root.render(
+    <StrictMode>
+      {node}
+    </StrictMode>,
+  );
+};
+
+if (isNotesExportView) {
+  renderRoot(
       <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
-      </Suspense>
-    ) : isFocusFloatingView ? (
+      </Suspense>,
+  );
+} else if (isFocusFloatingView) {
+  renderRoot(
       <Suspense fallback={null}>
         <FocusFloatingWindowApp />
-      </Suspense>
-    ) : (
-      <Suspense fallback={null}>
-        <MainApp />
-      </Suspense>
-    )}
-  </StrictMode>
-)
+      </Suspense>,
+  );
+} else {
+  const { default: MainApp } = await import('./App.tsx');
+  renderRoot(<MainApp />);
+}

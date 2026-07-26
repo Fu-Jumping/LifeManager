@@ -143,6 +143,26 @@ describe('DailySummary 自选按钮', () => {
     });
   }, 30000);
 
+  it('打开自选日历时不立即提交默认过去日期', async () => {
+    render(<DailySummary />);
+
+    const todayButton = await screen.findByTestId('daily-summary-view-today');
+    const pastButton = screen.getByTestId('daily-summary-view-past');
+
+    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(pastButton).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(pastButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-calendar')).toBeInTheDocument();
+    });
+
+    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(pastButton).toHaveAttribute('aria-pressed', 'false');
+    expect(pastButton).toHaveAttribute('aria-expanded', 'true');
+  }, 30000);
+
   it('首屏加载后切换日期不会重新进入全页 loading', async () => {
     let resolveDeferredFetch: ((value: ReturnType<typeof createDbSnapshot>) => void) | null = null;
     (getDB as any)

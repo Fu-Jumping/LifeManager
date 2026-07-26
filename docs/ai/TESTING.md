@@ -162,6 +162,7 @@ metadata 需要记录统计场景根、背景资产、顶部控制栏是否溢�
 - `electron/focusSessionCommandAdapter.test.ts`
 - `electron/focusFloatingWindow.test.ts`
 - `electron/db.handlers.test.ts`
+- `electron/notifications.test.ts`
 - `src/shared/settings.test.ts`
 - `src/pages/focus-timer/focusDisplaySettings.test.ts`
 - `src/pages/focus-timer/useFocusDisplaySettings.test.tsx`
@@ -182,7 +183,7 @@ npx vitest run src/shared/settings.test.ts src/pages/focus-timer/focusDisplaySet
 npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx src/main.lazy.test.tsx --reporter=verbose
 npx vitest run src/pages/focus-timer/useFocusSessionBridge.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx src/pages/focus-timer/FocusTimerGardenScene.test.tsx --reporter=verbose
 npx vitest run src/pages/FocusTimer.pauseResume.test.tsx src/pages/FocusTimer.notificationSync.test.tsx src/pages/FocusTimer.crossMidnight.test.tsx --reporter=verbose
-npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/main.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/notifications.test.ts electron/main.test.ts --reporter=verbose
 ```
 
 测试边界：
@@ -197,7 +198,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - Windows 真实 OS cursor 验证不能把 Electron/Chromium 的 `contentBounds`、`window.screenX` 或 `screenY` 逻辑坐标直接传给 Win32 `SetCursorPos`。必须先用 Win32 `GetWindowRect`/`WindowFromPoint` 找到真实物理窗口矩形，或完成等价 DPI/坐标换算，再在物理矩形的外边缘和内侧兜底热区分别采样上下左右和四角；同时记录命中的 HWND/PID，确认采样点确实落在 LifeManager 悬浮窗上。最小尺寸 `220x72` 必须单独检查 `e-inner/w-inner`，不能只用四角 resize 光标代表侧边可用；OS cursor 自动化应采样一小段边缘带并结合实际拖拽结果判定，不应因单个物理像素点在高 DPI / 圆角无边框窗口下短暂返回 `arrow` 就判定失败。
 - 如果用户通过桌面快捷方式、开始菜单或安装目录复测悬浮窗，真实 QA 不能只验证仓库 `dist` 或 `release/${version}/win-unpacked`。必须额外记录快捷方式 `TargetPath/WorkingDirectory`、运行进程 `ExecutablePath/CommandLine`、`app.isPackaged`、主/悬浮窗 URL、安装目录 `resources/app.asar` 是否包含当前修复关键字；如果安装目录落后于最新 `release`，先更新安装目录或快捷方式后再复测。从开发终端启动打包版 Electron 做 QA 时，子进程环境必须删除 `ELECTRON_RUN_AS_NODE`，否则打包版可能被当成 Node 进程启动，造成远程调试和真实入口验证误判。
 - 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
-- 页面级测试只验证 UI、提醒同步、刷新联动和 IPC 调用；不要重新断言 renderer 自己保存 focus log。
+- 系统专注休息提醒归主进程 `focusSessionRuntime -> notificationManager` 快照链路；renderer 页面级测试只验证 UI、页面不反向同步系统提醒、刷新联动和 IPC 调用，不重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
 - 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。
 

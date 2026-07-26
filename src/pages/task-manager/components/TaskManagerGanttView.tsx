@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Popconfirm, Tag, Typography } from 'antd';
 import { CheckCircleOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -23,10 +23,103 @@ const MIN_GANTT_LABEL_COLUMN_WIDTH = 160;
 const MAX_GANTT_LABEL_COLUMN_WIDTH = 480;
 const GANTT_DAYS_BEFORE_TODAY = 1;
 const GANTT_DAYS_AFTER_TODAY = 30;
+const GANTT_VISIBLE_DAY_OFFSETS = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TODAY;
 const GANTT_BACK_STEP_DAYS = 30;
 const GANTT_FORWARD_STEP_DAYS = 10;
 
 const getDefaultGanttStartDate = () => dayjs().subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
+
+const getTodayAnchoredPastGanttStartDate = () => dayjs().startOf('day').subtract(GANTT_VISIBLE_DAY_OFFSETS, 'day');
+
+const getTaskDateBounds = (task: Task) => {
+  const startValue = task.startDate || task.planDate || task.endDate;
+  const endValue = task.endDate || task.startDate || task.planDate;
+  if (!startValue || !endValue) return null;
+
+  const start = dayjs(startValue).startOf('day');
+  const end = dayjs(endValue).startOf('day');
+  if (!start.isValid() || !end.isValid()) return null;
+
+  return end.isBefore(start, 'day')
+    ? { start: end, end: start }
+    : { start, end };
+};
+
+const overlapsRange = (
+  bounds: NonNullable<ReturnType<typeof getTaskDateBounds>>,
+  rangeStart: dayjs.Dayjs,
+  rangeEnd: dayjs.Dayjs,
+) => !bounds.end.isBefore(rangeStart, 'day') && !bounds.start.isAfter(rangeEnd, 'day');
+
+const getInitialGanttStartDate = (
+  tasks: Task[],
+  taskOccurrences: NonNullable<DBData['taskOccurrences']>,
+) => {
+  const defaultStart = getDefaultGanttStartDate();
+  const defaultEnd = defaultStart.add(GANTT_VISIBLE_DAY_OFFSETS, 'day');
+  const activeTasks = tasks.filter((task) => !task.deletedAt);
+  const datedBounds = activeTasks
+    .map(getTaskDateBounds)
+    .filter((bounds): bounds is NonNullable<ReturnType<typeof getTaskDateBounds>> => Boolean(bounds));
+
+  const hasDirectDefaultRangeTask = datedBounds.some((bounds) => overlapsRange(bounds, defaultStart, defaultEnd));
+  const hasRecurringDefaultRangeTask = resolveTasksForDateRange(
+    {
+      tasks: activeTasks,
+      taskOccurrences,
+    },
+    {
+      startDate: defaultStart.format('YYYY-MM-DD'),
+      endDate: defaultEnd.format('YYYY-MM-DD'),
+    },
+  ).length > 0;
+
+  if (hasDirectDefaultRangeTask || hasRecurringDefaultRangeTask) {
+    return defaultStart;
+  }
+
+  const latestPastEnd = datedBounds
+    .filter((bounds) => bounds.end.isBefore(defaultStart, 'day'))
+    .reduce<dayjs.Dayjs | null>((latest, bounds) => (
+      !latest || bounds.end.isAfter(latest, 'day') ? bounds.end : latest
+    ), null);
+  const earliestFutureStart = datedBounds
+    .filter((bounds) => bounds.start.isAfter(defaultEnd, 'day'))
+    .reduce<dayjs.Dayjs | null>((earliest, bounds) => (
+      !earliest || bounds.start.isBefore(earliest, 'day') ? bounds.start : earliest
+    ), null);
+
+  if (latestPastEnd && earliestFutureStart) {
+    const pastGap = defaultStart.diff(latestPastEnd, 'day');
+    const futureGap = earliestFutureStart.diff(defaultEnd, 'day');
+
+    if (futureGap < pastGap) {
+      return earliestFutureStart.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
+    }
+
+    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate();
+    if (!latestPastEnd.isBefore(todayAnchoredPastStart, 'day')) {
+      return todayAnchoredPastStart;
+    }
+
+    return latestPastEnd.subtract(GANTT_DAYS_AFTER_TODAY, 'day').startOf('day');
+  }
+
+  if (latestPastEnd) {
+    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate();
+    if (!latestPastEnd.isBefore(todayAnchoredPastStart, 'day')) {
+      return todayAnchoredPastStart;
+    }
+
+    return latestPastEnd.subtract(GANTT_DAYS_AFTER_TODAY, 'day').startOf('day');
+  }
+
+  if (earliestFutureStart) {
+    return earliestFutureStart.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
+  }
+
+  return defaultStart;
+};
 
 const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   tasks,
@@ -39,8 +132,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const ganttScrollbar = useTransientScrollbar();
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
-  const [startDate, setStartDate] = useState(getDefaultGanttStartDate);
-  const visibleDayOffsets = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TODAY;
+  const hasUserChangedRangeRef = useRef(false);
+  const initialStartDateKey = useMemo(
+    () => getInitialGanttStartDate(tasks, taskOccurrences).format('YYYY-MM-DD'),
+    [taskOccurrences, tasks],
+  );
+  const [startDate, setStartDate] = useState(() => dayjs(initialStartDateKey));
+  const visibleDayOffsets = GANTT_VISIBLE_DAY_OFFSETS;
   const cellWidth = 40;
   const headerHeight = 40;
   const baseRowHeight = 48;
@@ -48,6 +146,21 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const segmentGap = 4;
   const rowPaddingY = 12;
   const weekDayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  useEffect(() => {
+    if (hasUserChangedRangeRef.current || startDate.format('YYYY-MM-DD') === initialStartDateKey) {
+      return;
+    }
+
+    setStartDate(dayjs(initialStartDateKey));
+  }, [initialStartDateKey, startDate]);
+
+  const setUserStartDate = (nextStartDate: dayjs.Dayjs | ((current: dayjs.Dayjs) => dayjs.Dayjs)) => {
+    hasUserChangedRangeRef.current = true;
+    setStartDate((current) => (
+      typeof nextStartDate === 'function' ? nextStartDate(current) : nextStartDate
+    ));
+  };
 
   const allDates = useMemo(() => {
     const dates: dayjs.Dayjs[] = [];
@@ -205,15 +318,15 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       <div className="task-manager-gantt__controls">
         <Button
           aria-label="前30天"
-          onClick={() => setStartDate((prev) => prev.subtract(GANTT_BACK_STEP_DAYS, 'day').startOf('day'))}
+          onClick={() => setUserStartDate((prev) => prev.subtract(GANTT_BACK_STEP_DAYS, 'day').startOf('day'))}
           icon={<LeftOutlined />}
         >
           前30天
         </Button>
-        <Button aria-label="今天" onClick={() => setStartDate(getDefaultGanttStartDate())}>今天</Button>
+        <Button aria-label="今天" onClick={() => setUserStartDate(getDefaultGanttStartDate())}>今天</Button>
         <Button
           aria-label="后10天"
-          onClick={() => setStartDate((prev) => prev.add(GANTT_FORWARD_STEP_DAYS, 'day').startOf('day'))}
+          onClick={() => setUserStartDate((prev) => prev.add(GANTT_FORWARD_STEP_DAYS, 'day').startOf('day'))}
           icon={<RightOutlined />}
         >
           后10天

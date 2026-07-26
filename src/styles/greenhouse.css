@@ -340,6 +340,7 @@
   color: rgba(35, 87, 48, 0.66);
   background: rgba(255, 255, 244, 0.34);
   box-shadow: inset 0 0 0 1px rgba(68, 118, 64, 0.12);
+  overflow: hidden;
 }
 
 .lm-sidebar-user-options-indicator {
@@ -368,6 +369,10 @@
   opacity: 0;
   transform: translateX(-6px) scale(0.72);
   pointer-events: none;
+}
+
+.lm-sidebar-user-entry--collapsed .lm-sidebar-user-options-indicator > * {
+  display: none;
 }
 
 .lm-sidebar-collapse-button {
@@ -1824,24 +1829,6 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.68),
     inset 0 -1px 0 rgba(177, 146, 104, 0.1),
     0 7px 14px rgba(83, 100, 64, 0.09) !important;
-}
-
-.week-view-all-day-cell__scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(25, 83, 49, 0.22) transparent;
-}
-
-.week-view-all-day-cell__scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.week-view-all-day-cell__scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.week-view-all-day-cell__scroll::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(25, 83, 49, 0.22);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import MarkdownReadRenderer from '../MarkdownReadRenderer';
 import {
@@ -18,12 +18,27 @@ vi.mock('@mdxeditor/editor', async () => {
   return {
     MDXEditor: (props: Record<string, unknown>) => {
       mdxEditorProps.latest = props;
-      return ReactMod.createElement('article', {
-        'data-testid': 'mdx-readonly',
-        className: props.className as string,
-        'data-read-only': String(props.readOnly),
-        'data-content-class': props.contentEditableClassName as string,
-      });
+      const markdown = String(props.markdown ?? '');
+
+      return ReactMod.createElement(
+        'article',
+        {
+          'data-testid': 'mdx-readonly',
+          className: props.className as string,
+          'data-read-only': String(props.readOnly),
+          'data-content-class': props.contentEditableClassName as string,
+        },
+        markdown.includes('unsafe-resource-fixture')
+          ? ReactMod.createElement(
+              ReactMod.Fragment,
+              null,
+              ReactMod.createElement('a', { href: 'javascript:alert(1)' }, 'bad link'),
+              ReactMod.createElement('a', { href: 'https://example.com' }, 'external link'),
+              ReactMod.createElement('img', { src: 'javascript:alert(1)', alt: 'bad image' }),
+              ReactMod.createElement('img', { src: 'https://example.com/image.png', alt: 'safe image' }),
+            )
+          : null,
+      );
     },
     headingsPlugin: () => ({ name: 'headings' }),
     listsPlugin: () => ({ name: 'lists' }),
@@ -85,6 +100,24 @@ describe('MarkdownReadRenderer', () => {
     expect(onRendered).toHaveBeenCalledTimes(1);
     rerender(<MarkdownReadRenderer markdown="B" onRendered={onRendered} />);
     expect(onRendered).toHaveBeenCalledTimes(2);
+  });
+
+  it('sanitizes rendered links and images without mutating markdown', async () => {
+    render(<MarkdownReadRenderer markdown="unsafe-resource-fixture" />);
+
+    const badLink = await screen.findByText('bad link');
+    const externalLink = screen.getByText('external link');
+    const images = screen.getAllByRole('img');
+
+    await waitFor(() => {
+      expect(badLink).not.toHaveAttribute('href');
+      expect(externalLink).toHaveAttribute('href', 'https://example.com');
+      expect(externalLink).toHaveAttribute('target', '_blank');
+      expect(externalLink).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(images[0]).not.toHaveAttribute('src');
+      expect(images[1]).toHaveAttribute('src', 'https://example.com/image.png');
+    });
+    expect(mdxEditorProps.latest?.markdown).toBe('unsafe-resource-fixture');
   });
 
   it('keeps the shared code block language map for read rendering', () => {

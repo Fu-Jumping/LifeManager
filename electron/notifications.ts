@@ -19,6 +19,12 @@ type SettingsShape = {
   notifications?: NotificationSettings;
 };
 
+type FocusSessionReminderPayload = {
+  status: 'idle' | 'running' | 'paused' | 'completed';
+  startedAtMs: number | null;
+  elapsedMs: number;
+};
+
 export type FocusReminderStatePayload = {
   enabled: boolean;
   intervalMinutes: number;
@@ -30,11 +36,8 @@ export type FocusReminderStatePayload = {
 
 type NotificationManagerOptions = {
   getSettings: () => SettingsShape | null | undefined;
-  restoreMainWindow: () => void;
   openPage: (page: ReminderPage) => void;
   now?: () => Date;
-  setTimeoutFn?: typeof setTimeout;
-  clearTimeoutFn?: typeof clearTimeout;
   setIntervalFn?: typeof setInterval;
   clearIntervalFn?: typeof clearInterval;
 };
@@ -46,6 +49,7 @@ type NotificationPayload = {
 };
 
 const DAILY_TICK_MS = 30 * 1000;
+const DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES = 120;
 
 const toDateKey = (date: Date): string => {
   const y = date.getFullYear();
@@ -62,14 +66,12 @@ const toHm = (date: Date): string => {
 
 export const createNotificationManager = (options: NotificationManagerOptions) => {
   const now = options.now ?? (() => new Date());
-  const setTimeoutFn = options.setTimeoutFn ?? setTimeout;
-  const clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
   const setIntervalFn = options.setIntervalFn ?? setInterval;
   const clearIntervalFn = options.clearIntervalFn ?? clearInterval;
 
   let lastDailySummaryDate: string | null = null;
   let dailyTimer: ReturnType<typeof setInterval> | null = null;
-  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFocusReminderKey: string | null = null;
 
   const showNotification = ({ title, body, page }: NotificationPayload) => {
     const notification = new Notification({
@@ -79,7 +81,6 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     });
 
     notification.on('click', () => {
-      options.restoreMainWindow();
       options.openPage(page);
     });
 
@@ -106,36 +107,72 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     });
   };
 
-  const clearFocusTimer = () => {
-    if (!focusTimer) return;
-    clearTimeoutFn(focusTimer);
-    focusTimer = null;
+  const resolveFocusIntervalMs = (intervalMinutes?: number): number => {
+    const configuredMinutes = intervalMinutes
+      ?? options.getSettings()?.notifications?.focusReminder?.interval
+      ?? DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES;
+    const safeMinutes = typeof configuredMinutes === 'number'
+      && Number.isFinite(configuredMinutes)
+      && configuredMinutes > 0
+      ? configuredMinutes
+      : DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES;
+    return safeMinutes * 60 * 1000;
   };
 
-  const scheduleFocusAfter = (delayMs: number) => {
-    clearFocusTimer();
-    focusTimer = setTimeoutFn(() => {
-      showNotification({
-        title: '该休息一下了',
-        body: '你已经专注很久了，起身活动一下吧。',
-        page: 'focus-timer',
-      });
-      scheduleFocusAfter(delayMs);
-    }, delayMs);
+  const isFocusReminderEnabled = (enabled?: boolean): boolean =>
+    enabled ?? options.getSettings()?.notifications?.focusReminder?.enabled ?? true;
+
+  const getFocusSessionKey = (startedAtMs: number | null): string => (
+    typeof startedAtMs === 'number' && Number.isFinite(startedAtMs)
+      ? String(startedAtMs)
+      : 'unknown'
+  );
+
+  const tickFocusReminder = (
+    payload: FocusSessionReminderPayload,
+    overrides: { enabled?: boolean; intervalMinutes?: number } = {},
+  ) => {
+    if (!isFocusReminderEnabled(overrides.enabled)) return;
+
+    if (payload.status !== 'running') {
+      if (payload.status === 'idle' || payload.status === 'completed') {
+        lastFocusReminderKey = null;
+      }
+      return;
+    }
+
+    const elapsedMs = typeof payload.elapsedMs === 'number' && Number.isFinite(payload.elapsedMs)
+      ? Math.max(0, payload.elapsedMs)
+      : 0;
+    const intervalMs = resolveFocusIntervalMs(overrides.intervalMinutes);
+    const reminderIndex = Math.floor(elapsedMs / intervalMs);
+
+    if (reminderIndex < 1) return;
+
+    const reminderKey = `${getFocusSessionKey(payload.startedAtMs)}:${intervalMs}:${reminderIndex}`;
+    if (lastFocusReminderKey === reminderKey) return;
+
+    lastFocusReminderKey = reminderKey;
+    showNotification({
+      title: '该休息一下了',
+      body: '你已经专注很久了，起身活动一下吧。',
+      page: 'focus-timer',
+    });
   };
 
   const syncFocusReminderState = (payload: FocusReminderStatePayload) => {
-    clearFocusTimer();
+    tickFocusReminder({
+      status: payload.isRunning ? 'running' : 'paused',
+      startedAtMs: payload.startedAtMs,
+      elapsedMs: payload.elapsedMs,
+    }, {
+      enabled: payload.enabled,
+      intervalMinutes: payload.intervalMinutes,
+    });
+  };
 
-    if (!payload.enabled || !payload.isRunning) return;
-    if (!payload.intervalMinutes || payload.intervalMinutes <= 0) return;
-
-    const intervalMs = payload.intervalMinutes * 60 * 1000;
-    const activeMs = payload.startedAtMs ? Math.max(0, now().getTime() - payload.startedAtMs) : 0;
-    const elapsedTotalMs = Math.max(0, payload.elapsedMs + activeMs);
-    const mod = elapsedTotalMs % intervalMs;
-    const delayMs = mod === 0 ? intervalMs : intervalMs - mod;
-    scheduleFocusAfter(delayMs);
+  const syncFocusSessionSnapshot = (snapshot: FocusSessionReminderPayload) => {
+    tickFocusReminder(snapshot);
   };
 
   const startDailySummaryScheduler = () => {
@@ -147,7 +184,6 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   };
 
   const dispose = () => {
-    clearFocusTimer();
     if (dailyTimer) {
       clearIntervalFn(dailyTimer);
       dailyTimer = null;
@@ -158,6 +194,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     tickDailySummaryReminder,
     startDailySummaryScheduler,
     syncFocusReminderState,
+    syncFocusSessionSnapshot,
     dispose,
   };
 };

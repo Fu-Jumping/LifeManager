@@ -229,6 +229,27 @@ describe('DailySummary garden stage', () => {
     expect(gardenSceneSource).not.toContain(GARDEN_TONE_ATTRIBUTE);
   });
 
+  it('uses dedicated transparent vine images for the journal and tomorrow corner ornaments', () => {
+    expect(gardenSceneSource).toContain('woodleaf/vine-curl-thin.png');
+    expect(gardenSceneSource).toContain('woodleaf/vine-slim.png');
+
+    const journalCornerVineBlock = getCssBlock(
+      gardenSceneCss,
+      /\.daily-summary-garden__botanical--journal-left-vine\s*\{([\s\S]*?)\n\}/,
+    );
+    const tomorrowCornerVineBlock = getCssBlock(
+      gardenSceneCss,
+      /\.daily-summary-garden__botanical--tomorrow-right-vine\s*\{([\s\S]*?)\n\}/,
+    );
+
+    expect(journalCornerVineBlock).toContain('height: auto');
+    expect(journalCornerVineBlock).not.toContain('background-position');
+    expect(journalCornerVineBlock).not.toContain('background-size');
+    expect(tomorrowCornerVineBlock).toContain('height: auto');
+    expect(tomorrowCornerVineBlock).not.toContain('background-position');
+    expect(tomorrowCornerVineBlock).not.toContain('background-size');
+  });
+
   it('keeps the initial data wait free of the centered page spinner', () => {
     expect(dailySummarySource).toContain('daily-summary-initial-surface');
     expect(dailySummarySource).not.toContain('return <PageLoadingState size={48} />');
@@ -333,6 +354,28 @@ describe('DailySummary garden stage', () => {
     expect(terracottaItemBlock).not.toContain('backdrop-filter');
     expect(terracottaItemBlock).not.toContain('--daily-summary-glass-condensation');
     expect(gardenSceneCss).toMatch(/\.daily-summary-tomorrow-card__item\s*\{[\s\S]*?display:\s*flex/);
+  });
+
+  it('keeps all Hero actions in the wrapping primary control group', async () => {
+    await renderGardenStage();
+
+    const primaryControls = screen.getByTestId('daily-summary-topbar-primary-controls');
+    const exportButton = screen.getByTestId('daily-summary-export-button');
+
+    expect(primaryControls).toContainElement(exportButton);
+  });
+
+  it('allows the journal editor placeholder to wrap in narrow columns', () => {
+    const placeholderBlock = getCssSection(
+      dailySummarySource,
+      '.daily-summary-journal-editor .block-editor-content::before',
+      '.daily-summary-journal-editor .block-editor-content:has',
+    );
+
+    expect(placeholderBlock).toContain('white-space: normal');
+    expect(placeholderBlock).toContain('overflow-wrap: break-word');
+    expect(placeholderBlock).toContain('text-wrap: balance');
+    expect(placeholderBlock).not.toContain('white-space: nowrap');
   });
 
   it('extends the revised greenhouse glass edge material to all main card shells', () => {
