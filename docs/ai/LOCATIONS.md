@@ -249,6 +249,40 @@
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
 - 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
+## 7.1 我想改健康记录睡眠、饮食/饮水温室工作台
+
+看：
+
+- `src/pages/HealthRecord/index.tsx`
+- `src/pages/HealthRecord/components/HealthRecordScene.tsx`
+- `src/pages/HealthRecord/HealthRecordScene.css`
+- `src/pages/HealthRecord/components/SleepHealthSection.tsx`
+- `src/pages/HealthRecord/components/DietHealthSection.tsx`
+- `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
+- `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
+- `src/pages/DietRecord/components/DietTimeline.tsx`
+- `src/pages/DietRecord/components/WaterTracker.tsx`
+- `src/assets/figma-greenhouse/health/*`
+- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+
+搜索：
+
+- `health-record-figma-scene`
+- `health-sleep-layout`
+- `health-diet-layout`
+- `health-sleep-history-scroll`
+- `health-diet-timeline-scroll`
+- `lmVisualPage=health-sleep`
+- `lmVisualPage=health-diet`
+- `figmaGreenhouseAssetGroups.health`
+
+注意：
+
+- 健康记录页是 scenic/full-bleed 页面，但不使用 shared greenhouse background；睡眠和饮食/饮水使用各自 health Figma 背景。
+- 页面根、scene 壳、hero、主舞台外壳不得成为业务滚动容器；历史列表、导入预览、饮食时间线、录入表单、右栏和常吃列表等业务滚动必须使用 `useTransientScrollbar`。
+- 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把 lowdb 写入逻辑散回页面层。
+
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈
 
 看：

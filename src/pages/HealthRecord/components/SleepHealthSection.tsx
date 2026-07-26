@@ -3,19 +3,22 @@ import {
   Alert,
   App,
   Button,
-  Card,
   Empty,
   Select,
   Space,
   Table,
-  Tag,
   Typography,
   Upload,
 } from 'antd';
-import { MoonOutlined, UploadOutlined } from '@ant-design/icons';
-import type { UploadFile } from 'antd/es/upload/interface';
+import { UploadOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import { saveSleepRecord } from '../../../commands/wellness';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import {
   mergeSleepImportBatch,
@@ -35,6 +38,10 @@ import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
 
 const { Text, Paragraph } = Typography;
+const healthAssets = figmaGreenhouseAssets.health;
+const sleepAssets = figmaGreenhouseAssetGroups.health.sleep;
+
+const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
 
 interface SleepHealthSectionProps {
   selectedDate: Dayjs;
@@ -78,6 +85,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   });
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<string>('');
+  const historyScrollbar = useTransientScrollbar();
+  const importMappingScrollbar = useTransientScrollbar();
+  const importPreviewScrollbar = useTransientScrollbar();
 
   const fetchSleepRecords = useCallback(async () => {
     try {
@@ -123,6 +133,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     .slice()
     .sort((left, right) => right.date.localeCompare(left.date))
     .slice(0, 14), [records]);
+
+  const trendRecords = useMemo(() => records
+    .filter((item) => item.date <= selectedDateText)
+    .slice()
+    .sort((left, right) => left.date.localeCompare(right.date))
+    .slice(-7), [records, selectedDateText]);
 
   const clearImportSession = () => {
     setParsedTable(null);
@@ -207,87 +223,209 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   };
 
   return (
-    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Card
-        title={(
-          <Space>
-            <MoonOutlined style={{ color: '#1677ff' }} />
-            <span>睡眠主记录</span>
-          </Space>
-        )}
-        extra={(
-          <Button type="primary" onClick={() => setEditorVisible(true)}>
-            {selectedRecord ? '编辑睡眠' : '记录睡眠'}
-          </Button>
-        )}
+    <>
+      <section className="health-sleep-layout" data-testid="health-sleep-layout">
+      <aside
+        className="health-record-glass-panel health-sleep-history-panel"
+        data-testid="health-sleep-history-panel"
       >
-        {selectedRecord ? (
-          <Space orientation="vertical" size={8}>
-            <Text>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</Text>
-            <Text strong>{`时长 ${formatDuration(selectedRecord.duration)} / 质量 ${selectedRecord.quality}`}</Text>
-            <Text type="secondary">
-              {`起床精力 ${selectedRecord.wakeEnergy ?? '-'}，夜醒 ${selectedRecord.nightAwakenings ?? '-'} 次，入睡耗时 ${selectedRecord.sleepLatencyMinutes ?? '-'} 分钟`}
-            </Text>
-            {(selectedRecord.naps ?? []).length > 0 ? (
-              <Text type="secondary">{`午睡 ${(selectedRecord.naps ?? []).length} 次`}</Text>
-            ) : null}
-          </Space>
-        ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当天还没有睡眠记录" />
-        )}
-      </Card>
+        <div className="health-record-panel-header">
+          <div className="health-record-panel-title">
+            <img src={getHealthAssetUrl(sleepAssets.history.titleIcon)} alt="" draggable={false} />
+            <span>历史记录(最近14天)</span>
+          </div>
+        </div>
+        <div
+          data-testid="health-sleep-history-scroll"
+          className={`health-sleep-history-list ${historyScrollbar.scrollbarClassName}`}
+          onScroll={historyScrollbar.handleScroll}
+        >
+          {historyRecords.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无睡眠历史记录" />
+          ) : (
+            historyRecords.map((record) => {
+              const isSelected = record.date === selectedDateText;
+              return (
+                <article
+                  key={record.id}
+                  className={`health-sleep-history-item${isSelected ? ' is-selected' : ''}`}
+                >
+                  <img
+                    src={getHealthAssetUrl(isSelected ? sleepAssets.history.activeMoon : sleepAssets.history.inactiveMoon)}
+                    alt=""
+                    draggable={false}
+                  />
+                  <span>{record.date}</span>
+                  <span>{dayjs(record.date).locale('zh-cn').format('ddd')}</span>
+                  <span className="health-sleep-history-item__type">
+                    <img
+                      src={getHealthAssetUrl(isSelected ? sleepAssets.history.activeRecordIcon : sleepAssets.history.inactiveRecordIcon)}
+                      alt=""
+                      draggable={false}
+                    />
+                    睡眠记录
+                  </span>
+                </article>
+              );
+            })
+          )}
+        </div>
+        <button type="button" className="health-sleep-history-all">
+          <span>☰</span>
+          查看全部记录
+        </button>
+        <img
+          src={getHealthAssetUrl(sleepAssets.history.wateringCan)}
+          alt=""
+          className="health-sleep-history-panel__decor"
+          draggable={false}
+        />
+      </aside>
 
-      <Card title="睡眠趋势洞察（近 7 天）">
-        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-          <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
-          <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
-          <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
-          <Text>{`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}</Text>
-          <Paragraph type="secondary" style={{ marginBottom: 0 }}>{`建议：${trend.suggestion}`}</Paragraph>
-        </Space>
-      </Card>
-
-      <Card title="手动导入设备 CSV">
-        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-          <Space wrap>
-            <Select<SleepImportVendor>
-              value={importVendor}
-              onChange={(value) => {
-                setImportVendor(value);
-                clearImportSession();
-              }}
-              options={[
-                { label: '华为', value: 'huawei' },
-                { label: '小米', value: 'xiaomi' },
-              ]}
-              style={{ width: 140 }}
-            />
-            <Upload
-              showUploadList={false}
-              accept=".csv,text/csv"
-              beforeUpload={(file) => {
-                void handleFileLoad(file);
-                return false;
-              }}
-            >
-              <Button icon={<UploadOutlined />}>选择 CSV</Button>
-            </Upload>
+      <div className="health-sleep-main-column">
+        <section
+          className="health-record-glass-panel health-sleep-main-panel"
+          data-testid="health-sleep-main-panel"
+        >
+          <div className="health-record-panel-header">
+            <div className="health-record-panel-title">
+              <img src={getHealthAssetUrl(sleepAssets.mainRecord.titleIcon)} alt="" draggable={false} />
+              <span>睡眠主记录</span>
+            </div>
             <Button
               type="primary"
+              className="health-record-card-button health-sleep-edit-button"
+              onClick={() => setEditorVisible(true)}
+            >
+              {selectedRecord ? '编辑睡眠' : '记录睡眠'}
+            </Button>
+          </div>
+          <div className="health-sleep-main-card">
+            <img
+              src={getHealthAssetUrl(sleepAssets.mainRecord.bedBackground)}
+              alt=""
+              className="health-sleep-main-card__bed"
+              draggable={false}
+            />
+            {selectedRecord ? (
+              <div className="health-sleep-main-card__content">
+                <strong>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</strong>
+                <div className="health-sleep-main-card__metrics">
+                  <span>时长</span>
+                  <b>{formatDuration(selectedRecord.duration)}</b>
+                  <span>/ 质量</span>
+                  <b className="health-sleep-quality">{selectedRecord.quality}</b>
+                </div>
+                <p>
+                  {`起床精力 ${selectedRecord.wakeEnergy ?? '-'}，夜醒 ${selectedRecord.nightAwakenings ?? '-'} 次，入睡耗时 ${selectedRecord.sleepLatencyMinutes ?? '-'} 分钟`}
+                </p>
+                {(selectedRecord.naps ?? []).length > 0 ? (
+                  <p>{`午睡 ${(selectedRecord.naps ?? []).length} 次`}</p>
+                ) : null}
+              </div>
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当天还没有睡眠记录" />
+            )}
+          </div>
+        </section>
+
+        <section
+          className="health-record-glass-panel health-sleep-trend-panel"
+          data-testid="health-sleep-trend-panel"
+        >
+          <div className="health-record-panel-header">
+            <div className="health-record-panel-title">
+              <img src={getHealthAssetUrl(sleepAssets.trend.titleIcon)} alt="" draggable={false} />
+              <span>睡眠趋势洞察（近七天）</span>
+            </div>
+          </div>
+          <div className="health-sleep-trend-body">
+            <div className="health-sleep-trend-copy">
+              <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
+              <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
+              <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
+              <Text>{`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}</Text>
+              <Paragraph type="secondary">{`建议：${trend.suggestion}`}</Paragraph>
+            </div>
+            <div className="health-sleep-trend-chart" aria-label="近七天睡眠时长">
+              {[12, 8, 4, 0].map((tick) => (
+                <span key={tick} className={`health-sleep-trend-chart__tick health-sleep-trend-chart__tick--${tick}`}>
+                  {tick}h
+                </span>
+              ))}
+              <div className="health-sleep-trend-chart__bars">
+                {trendRecords.map((record) => (
+                  <div key={record.id} className="health-sleep-trend-chart__bar-cell">
+                    <span
+                      className="health-sleep-trend-chart__bar"
+                      style={{ height: `${Math.min(100, Math.max(10, (record.duration / 720) * 100))}%` }}
+                    />
+                    <small>{record.date.slice(5).replace('-', '/')}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <img src={getHealthAssetUrl(sleepAssets.trend.leftPlant)} alt="" className="health-sleep-trend-panel__left-decor" draggable={false} />
+          <img src={getHealthAssetUrl(sleepAssets.trend.fenceDecor)} alt="" className="health-sleep-trend-panel__fence-decor" draggable={false} />
+          <img src={getHealthAssetUrl(sleepAssets.trend.rightPlant)} alt="" className="health-sleep-trend-panel__right-decor" draggable={false} />
+        </section>
+      </div>
+
+      <aside className="health-sleep-side-column">
+        <section
+          className="health-record-glass-panel health-sleep-import-panel"
+          data-testid="health-sleep-import-panel"
+        >
+          <div className="health-record-panel-header">
+            <div className="health-record-panel-title">
+              <img src={getHealthAssetUrl(sleepAssets.importPanel.titleIcon)} alt="" draggable={false} />
+              <span>手动导入设备CSV</span>
+            </div>
+          </div>
+          <Space orientation="vertical" size={12} className="health-sleep-import-panel__content">
+            <Space.Compact className="health-sleep-import-panel__controls">
+              <Select<SleepImportVendor>
+                value={importVendor}
+                onChange={(value) => {
+                  setImportVendor(value);
+                  clearImportSession();
+                }}
+                options={[
+                  { label: '华为', value: 'huawei' },
+                  { label: '小米', value: 'xiaomi' },
+                ]}
+              />
+              <Upload
+                showUploadList={false}
+                accept=".csv,text/csv"
+                beforeUpload={(file) => {
+                  void handleFileLoad(file);
+                  return false;
+                }}
+              >
+                <Button icon={<UploadOutlined />}>选择 CSV</Button>
+              </Upload>
+            </Space.Compact>
+            <Button
+              type="primary"
+              block
+              className="health-record-card-button"
               disabled={pendingDrafts.length === 0}
               loading={importing}
               onClick={() => void handleConfirmImport()}
             >
               确认导入
             </Button>
-          </Space>
 
-          {importReport ? <Alert type="info" showIcon message={importReport} /> : null}
+            {importReport ? <Alert type="info" showIcon message={importReport} /> : null}
 
-          {mappingMode && parsedTable ? (
-            <Card size="small" title="字段映射兜底">
-              <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+            {mappingMode && parsedTable ? (
+              <div
+                className={`health-sleep-import-mapping ${importMappingScrollbar.scrollbarClassName}`}
+                onScroll={importMappingScrollbar.handleScroll}
+              >
+                <div className="health-sleep-import-mapping__grid">
                   <Select
                     placeholder="日期列"
                     value={columnMapping.date || undefined}
@@ -306,104 +444,93 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     options={getColumnOptions(parsedTable.headers)}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, wakeTime: value }))}
                   />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
                   <Select
                     allowClear
-                    placeholder="质量列（选填）"
+                    placeholder="质量列"
                     value={columnMapping.quality}
                     options={getColumnOptions(parsedTable.headers)}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, quality: value }))}
                   />
                   <Select
                     allowClear
-                    placeholder="精力列（选填）"
+                    placeholder="精力列"
                     value={columnMapping.wakeEnergy}
                     options={getColumnOptions(parsedTable.headers)}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, wakeEnergy: value }))}
                   />
                   <Select
                     allowClear
-                    placeholder="入睡耗时列（选填）"
+                    placeholder="入睡耗时"
                     value={columnMapping.sleepLatencyMinutes}
                     options={getColumnOptions(parsedTable.headers)}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, sleepLatencyMinutes: value }))}
                   />
                   <Select
                     allowClear
-                    placeholder="夜醒次数列（选填）"
+                    placeholder="夜醒次数"
                     value={columnMapping.nightAwakenings}
                     options={getColumnOptions(parsedTable.headers)}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
                   />
                 </div>
                 <Button onClick={buildMappedPreview}>生成预览</Button>
-              </Space>
-            </Card>
-          ) : null}
-
-          {pendingDrafts.length > 0 ? (
-            <Table<SleepImportRowDraft>
-              size="small"
-              rowKey={(item, index) => `${item.date}:${item.bedTime}:${item.wakeTime}:${index}`}
-              pagination={{ pageSize: 6 }}
-              dataSource={pendingDrafts}
-              columns={[
-                { title: '日期', dataIndex: 'date', width: 120 },
-                { title: '入睡', dataIndex: 'bedTime', width: 90 },
-                { title: '起床', dataIndex: 'wakeTime', width: 90 },
-                {
-                  title: '质量',
-                  dataIndex: 'quality',
-                  width: 80,
-                  render: (value: SleepImportRowDraft['quality']) => value ?? '-',
-                },
-                {
-                  title: '精力',
-                  dataIndex: 'wakeEnergy',
-                  width: 80,
-                  render: (value: SleepImportRowDraft['wakeEnergy']) => value ?? '-',
-                },
-                {
-                  title: '备注',
-                  dataIndex: 'memo',
-                  ellipsis: true,
-                  render: (value: string | undefined) => value || '-',
-                },
-              ]}
-            />
-          ) : null}
-        </Space>
-      </Card>
-
-      <Card title="历史记录（最近 14 天）">
-        {historyRecords.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无睡眠历史记录" />
-        ) : (
-          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-            {historyRecords.map((record) => (
-              <div
-                key={record.id}
-                style={{
-                  border: '1px solid var(--color-border-light)',
-                  borderRadius: 12,
-                  padding: '10px 12px',
-                }}
-              >
-                <Space wrap size={8}>
-                  <Tag color="blue">{record.date}</Tag>
-                  <Tag>{`${record.bedTime}-${record.wakeTime}`}</Tag>
-                  <Tag>{`时长 ${formatDuration(record.duration)}`}</Tag>
-                  <Tag>{`质量 ${record.quality}`}</Tag>
-                  <Tag>{`精力 ${record.wakeEnergy ?? '-'}`}</Tag>
-                  <Tag>{`午睡 ${(record.naps ?? []).length}`}</Tag>
-                  <Tag>{`来源 ${record.source ?? 'manual'}`}</Tag>
-                </Space>
               </div>
-            ))}
+            ) : null}
+
+            {pendingDrafts.length > 0 ? (
+              <div
+                data-testid="health-sleep-import-preview-scroll"
+                className={`health-sleep-import-preview ${importPreviewScrollbar.scrollbarClassName}`}
+                onScroll={importPreviewScrollbar.handleScroll}
+              >
+                <Table<SleepImportRowDraft>
+                  size="small"
+                  rowKey={(item, index) => `${item.date}:${item.bedTime}:${item.wakeTime}:${index}`}
+                  pagination={false}
+                  dataSource={pendingDrafts}
+                  columns={[
+                    { title: '日期', dataIndex: 'date', width: 110 },
+                    { title: '入睡', dataIndex: 'bedTime', width: 82 },
+                    { title: '起床', dataIndex: 'wakeTime', width: 82 },
+                    {
+                      title: '质量',
+                      dataIndex: 'quality',
+                      width: 70,
+                      render: (value: SleepImportRowDraft['quality']) => value ?? '-',
+                    },
+                    {
+                      title: '精力',
+                      dataIndex: 'wakeEnergy',
+                      width: 70,
+                      render: (value: SleepImportRowDraft['wakeEnergy']) => value ?? '-',
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
           </Space>
-        )}
-      </Card>
+          <img src={getHealthAssetUrl(sleepAssets.importPanel.topPlant)} alt="" className="health-sleep-import-panel__top-decor" draggable={false} />
+          <img src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)} alt="" className="health-sleep-import-panel__lower-decor" draggable={false} />
+        </section>
+
+        <section
+          className="health-record-glass-panel health-sleep-tip-panel"
+          data-testid="health-sleep-tip-panel"
+        >
+          <div className="health-record-panel-header">
+            <div className="health-record-panel-title">
+              <img src={getHealthAssetUrl(sleepAssets.tipPanel.titleIcon)} alt="" draggable={false} />
+              <span>小贴士</span>
+            </div>
+          </div>
+          <p>
+            每天固定作息，睡前避免刺激性内容，有助于提升睡眠质量。
+            保持规律，身体会记住节奏。
+          </p>
+          <img src={getHealthAssetUrl(sleepAssets.tipPanel.plantDecor)} alt="" className="health-sleep-tip-panel__decor" draggable={false} />
+        </section>
+      </aside>
+    </section>
 
       <SleepRecordModal
         visible={editorVisible}
@@ -414,7 +541,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           void fetchSleepRecords();
         }}
       />
-    </Space>
+    </>
   );
 };
 

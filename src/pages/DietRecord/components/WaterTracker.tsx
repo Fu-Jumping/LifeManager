@@ -17,6 +17,10 @@ import {
 import { DeleteOutlined, SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import {
   addWaterIntake,
   setWaterGoal,
   softDeleteWaterIntake,
@@ -28,6 +32,10 @@ import type { DailyWater } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 
 const { Text } = Typography;
+const healthAssets = figmaGreenhouseAssets.health;
+const dietAssets = figmaGreenhouseAssetGroups.health.diet;
+
+const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
 
 interface WaterTrackerProps {
   date: string;
@@ -198,11 +206,11 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
   const bgStyle = {
     background:
-      'linear-gradient(135deg, rgba(22, 119, 255, 0.2) 0%, rgba(22, 119, 255, 0.1) 100%)',
+      'linear-gradient(180deg, rgba(255,255,255,0.56), rgba(255,255,255,0.18)), rgba(253, 252, 247, 0.72)',
     borderRadius: 16,
-    boxShadow: '0 4px 12px rgba(22, 119, 255, 0.15)',
-    border: '1px solid rgba(22, 119, 255, 0.3)',
-    backdropFilter: 'blur(10px)',
+    boxShadow: '0 16px 30px rgba(65, 95, 52, 0.12), inset 0 1px 0 rgba(255,255,255,0.86)',
+    border: '1px solid rgba(217, 223, 200, 0.92)',
+    backdropFilter: 'blur(4px) saturate(138%)',
   } as const;
 
   return (
@@ -213,13 +221,21 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         style={bgStyle}
         styles={{ body: { padding: '16px 24px' } }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
+        <img
+          src={getHealthAssetUrl(dietAssets.water.progressBackdrop)}
+          alt=""
+          className="water-tracker-card__progress-backdrop"
+          data-asset-name={dietAssets.water.progressBackdrop}
+          draggable={false}
+        />
+        <div className="water-tracker-card__content">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <Progress
               type="circle"
@@ -270,7 +286,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 aria-label="add-water-200"
                 type="primary"
                 shape="circle"
-                icon={<span style={{ fontSize: 12 }}>💧</span>}
+                icon={(
+                  <img
+                    src={getHealthAssetUrl(dietAssets.water.cupIcon)}
+                    alt=""
+                    data-asset-name={dietAssets.water.cupIcon}
+                    style={{ width: 18, height: 18 }}
+                  />
+                )}
                 onClick={() => void addWater(200)}
                 style={{ background: token.colorInfo, borderColor: token.colorInfo }}
               />
@@ -280,7 +303,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 aria-label="add-water-500"
                 type="primary"
                 shape="circle"
-                icon={<span style={{ fontSize: 14 }}>🫗</span>}
+                icon={(
+                  <img
+                    src={getHealthAssetUrl(dietAssets.water.bottleIcon)}
+                    alt=""
+                    data-asset-name={dietAssets.water.bottleIcon}
+                    style={{ width: 18, height: 18 }}
+                  />
+                )}
                 onClick={() => void addWater(500)}
                 style={{
                   background: token.colorInfoActive,
@@ -291,98 +321,99 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           </Space>
         </div>
 
-        <div
-          style={{
-            marginTop: 16,
-            paddingTop: 12,
-            borderTop: `1px solid ${token.colorBorderSecondary}`,
-          }}
-        >
           <div
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: activeIntakes.length > 0 ? 10 : 0,
+              marginTop: 16,
+              paddingTop: 12,
+              borderTop: `1px solid ${token.colorBorderSecondary}`,
             }}
           >
-            <Text
+            <div
               style={{
-                fontSize: 12,
-                color: token.colorTextSecondary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: activeIntakes.length > 0 ? 10 : 0,
               }}
             >
-              今日饮水记录
-            </Text>
-            {activeIntakes.length > 0 ? (
               <Text
                 style={{
                   fontSize: 12,
                   color: token.colorTextSecondary,
                 }}
               >
-                共 {activeIntakes.length} 次
+                今日饮水记录
               </Text>
-            ) : null}
-          </div>
-
-          {activeIntakes.length > 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              {activeIntakes.map((intake) => (
-                <div
-                  key={intake.intakeId}
+              {activeIntakes.length > 0 ? (
+                <Text
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '8px 10px',
-                    borderRadius: 12,
-                    background: 'rgba(255, 255, 255, 0.55)',
+                    fontSize: 12,
+                    color: token.colorTextSecondary,
                   }}
                 >
-                  <Space size={10}>
-                    <Text
-                      style={{
-                        minWidth: 44,
-                        fontSize: 12,
-                        color: token.colorTextSecondary,
-                      }}
-                    >
-                      {intake.time}
-                    </Text>
-                    <Text strong style={{ color: token.colorText }}>
-                      {intake.amount} ml
-                    </Text>
-                  </Space>
-                  <Button
-                    data-testid={`water-intake-delete-${intake.intakeId}`}
-                    type="text"
-                    danger
-                    size="small"
-                    icon={<DeleteOutlined />}
-                    onClick={() => void handleDeleteIntake(intake.intakeId)}
-                  />
-                </div>
-              ))}
+                  共 {activeIntakes.length} 次
+                </Text>
+              ) : null}
             </div>
-          ) : (
-            <Text
-              style={{
-                display: 'block',
-                fontSize: 12,
-                color: token.colorTextSecondary,
-              }}
-            >
-              今天还没有记录饮水，先喝第一口吧。
-            </Text>
-          )}
+
+            {activeIntakes.length > 0 ? (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                {activeIntakes.map((intake) => (
+                  <div
+                    key={intake.intakeId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '8px 10px',
+                      borderRadius: 12,
+                      background: 'rgba(255, 255, 255, 0.55)',
+                    }}
+                  >
+                    <Space size={10}>
+                      <Text
+                        style={{
+                          minWidth: 44,
+                          fontSize: 12,
+                          color: token.colorTextSecondary,
+                        }}
+                      >
+                        {intake.time}
+                      </Text>
+                      <Text strong style={{ color: token.colorText }}>
+                        {intake.amount} ml
+                      </Text>
+                    </Space>
+                    <Button
+                      data-testid={`water-intake-delete-${intake.intakeId}`}
+                      type="text"
+                      danger
+                      size="small"
+                      icon={<DeleteOutlined />}
+                      onClick={() => void handleDeleteIntake(intake.intakeId)}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Text
+                style={{
+                  display: 'block',
+                  fontSize: 12,
+                  color: token.colorTextSecondary,
+                }}
+              >
+                今天还没有记录饮水，先喝第一口吧。
+              </Text>
+            )}
+          </div>
         </div>
       </Card>
 

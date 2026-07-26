@@ -83,7 +83,19 @@ vi.mock('./pages/Calendar', () => ({
 }));
 
 vi.mock('./pages/DietRecord', () => ({
-  default: () => <div>HealthRecord</div>,
+  default: ({
+    restoreState,
+  }: {
+    restoreState?: { selectedDate?: string; activeSection?: 'sleep' | 'diet' } | null;
+  }) => (
+    <div
+      data-testid="health-record-figma-scene"
+      data-active-section={restoreState?.activeSection ?? ''}
+      data-selected-date={restoreState?.selectedDate ?? ''}
+    >
+      HealthRecord
+    </div>
+  ),
 }));
 
 vi.mock('./pages/Notes', () => ({
@@ -258,7 +270,7 @@ describe('App scenic page layout', () => {
     vi.useRealTimers();
   });
 
-  it('removes ordinary app spacing for DailySummary, TaskManager, FocusTimer, Statistics, Calendar, Notes, and JournalLibrary scenes', async () => {
+  it('removes ordinary app spacing for DailySummary, TaskManager, FocusTimer, Statistics, Calendar, HealthRecord, Notes, and JournalLibrary scenes', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
@@ -282,6 +294,11 @@ describe('App scenic page layout', () => {
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
     await advanceSharedGreenhouseTransition();
     await screen.findByTestId('calendar-page');
+    await expectScenicShell();
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
+    await advanceSharedGreenhouseTransition();
+    await screen.findByTestId('health-record-figma-scene');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-9'));
@@ -662,6 +679,7 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("const loadFocusTimerPage = () => import('./pages/FocusTimer')");
     expect(appSource).toContain("const loadStatisticsPage = () => import('./pages/Statistics')");
     expect(appSource).toContain("const loadNotesPage = () => import('./pages/Notes')");
+    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10'])");
     expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10'])");
     expect(appSource).toContain('void loadTaskManagerPage();');
     expect(appSource).toContain('void loadFocusTimerPage();');
@@ -888,6 +906,30 @@ describe('App scenic page layout', () => {
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
     expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
+  });
+
+  it('initializes dev visual HealthRecord sleep preview without the shared greenhouse background', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=health-sleep');
+    render(<App />);
+
+    const scene = await screen.findByTestId('health-record-figma-scene');
+    expect(scene).toHaveAttribute('data-active-section', 'sleep');
+    expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
+    await expectScenicShell();
+    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
+  });
+
+  it('initializes dev visual HealthRecord diet preview without the shared greenhouse background', async () => {
+    window.history.pushState({}, '', '/?lmVisualPage=health-diet');
+    render(<App />);
+
+    const scene = await screen.findByTestId('health-record-figma-scene');
+    expect(scene).toHaveAttribute('data-active-section', 'diet');
+    expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
+    await expectScenicShell();
+    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual journal mode from query params', async () => {

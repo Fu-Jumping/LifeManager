@@ -15,6 +15,7 @@ const expectedCounts: Record<AssetModule, number> = {
   taskManager: 38,
   statistics: 60,
   focus: 24,
+  health: 65,
 };
 
 const expectedReferenceCounts: Record<AssetModule, number> = {
@@ -24,6 +25,7 @@ const expectedReferenceCounts: Record<AssetModule, number> = {
   taskManager: 38,
   statistics: 60,
   focus: 45,
+  health: 95,
 };
 
 const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
@@ -288,6 +290,103 @@ const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
     'mpnkv0zu-z56w2up.png',
     'mpnkv0zu-zl78zq4.png',
   ],
+  health: [
+    'ms1yl0nr-26ivlob.svg',
+    'ms1yl0nr-7r52o5h.svg',
+    'ms1yl0nr-8mjzw80.svg',
+    'ms1yl0nr-bqdyb5a.svg',
+    'ms1yl0nr-bxrgilo.svg',
+    'ms1yl0nr-kvr8r27.svg',
+    'ms1yl0nr-onv5eu3.svg',
+    'ms1yl0nr-ptpmzuj.png',
+    'ms1yl0nr-ui0anu5.svg',
+    'ms1yl0nr-yilp2gn.svg',
+    'ms1yl0ns-0x40qac.svg',
+    'ms1yl0ns-1jmv42r.svg',
+    'ms1yl0ns-1o25smu.svg',
+    'ms1yl0ns-1zomf4c.svg',
+    'ms1yl0ns-3vbf4xa.svg',
+    'ms1yl0ns-4gmh8bz.svg',
+    'ms1yl0ns-4lne169.svg',
+    'ms1yl0ns-872xbz0.svg',
+    'ms1yl0ns-a4wpyu3.svg',
+    'ms1yl0ns-ahlnitr.svg',
+    'ms1yl0ns-aq0xacj.svg',
+    'ms1yl0ns-az7fkrm.svg',
+    'ms1yl0ns-b47fsb4.svg',
+    'ms1yl0ns-d8iwka2.svg',
+    'ms1yl0ns-hg71tkc.svg',
+    'ms1yl0ns-hxot3f7.png',
+    'ms1yl0ns-l8btrna.svg',
+    'ms1yl0ns-mo9lw18.svg',
+    'ms1yl0ns-nwxm15r.svg',
+    'ms1yl0ns-rd8yftl.svg',
+    'ms1yl0ns-u53ig06.png',
+    'ms1yl0ns-wpenug5.svg',
+    'ms1yl0ns-ycdtb50.svg',
+    'ms1yl0ns-yg92nq7.svg',
+    'ms1yl0ns-z0r2c5p.svg',
+    'ms1yl0ns-z2o6crs.png',
+    'ms1yl0ns-zvyn4os.svg',
+    'ms1yl0o3-28yxo45.png',
+    'ms1yl0o3-5175bgt.png',
+    'ms1yl0o3-59bztup.png',
+    'ms1yl0o3-ite4zpf.png',
+    'ms1yl0o3-mw6z7uq.png',
+    'ms1yl0o3-t5d5tcq.png',
+    'ms1yl0o3-tywttd3.png',
+    'ms1yl0o3-wl6fbs2.png',
+    'ms1yl0o3-y1np6x3.png',
+    'ms1ylwks-02mmzmd.svg',
+    'ms1ylwks-04n7da2.svg',
+    'ms1ylwks-4gz1g9b.svg',
+    'ms1ylwks-4s26cov.svg',
+    'ms1ylwks-5r3a1pr.svg',
+    'ms1ylwks-6twvszp.svg',
+    'ms1ylwks-7mhlmb1.png',
+    'ms1ylwks-7obrq38.svg',
+    'ms1ylwks-8e63cas.svg',
+    'ms1ylwks-97ypzq4.svg',
+    'ms1ylwks-avs7pou.svg',
+    'ms1ylwks-ce9jbez.svg',
+    'ms1ylwks-cqg5wo7.svg',
+    'ms1ylwks-dqpmqvn.svg',
+    'ms1ylwks-dzbafxu.svg',
+    'ms1ylwks-feiialp.svg',
+    'ms1ylwks-fsa5ruk.svg',
+    'ms1ylwks-g43fsnl.svg',
+    'ms1ylwks-grjn8oh.svg',
+    'ms1ylwks-htvoiac.svg',
+    'ms1ylwks-j0ncdkw.svg',
+    'ms1ylwks-kbw5glk.svg',
+    'ms1ylwks-kf5dudb.svg',
+    'ms1ylwks-lxhodim.svg',
+    'ms1ylwks-m3hrt4d.svg',
+    'ms1ylwks-mfk49gh.svg',
+    'ms1ylwks-mjh0q0p.png',
+    'ms1ylwks-n5qiwgc.svg',
+    'ms1ylwks-nazmkw5.svg',
+    'ms1ylwks-nftkzqr.svg',
+    'ms1ylwks-nous9od.svg',
+    'ms1ylwks-o62sjcx.svg',
+    'ms1ylwks-qgkwxz8.svg',
+    'ms1ylwks-ra8lxwo.png',
+    'ms1ylwks-slm8lfw.svg',
+    'ms1ylwks-ua1jv6n.svg',
+    'ms1ylwks-ul2fhpu.svg',
+    'ms1ylwks-vcvtgw8.svg',
+    'ms1ylwks-vtx54gf.svg',
+    'ms1ylwks-xshr8v7.svg',
+    'ms1ylwks-y2kxzjg.svg',
+    'ms1ylwks-yxp0ant.svg',
+    'ms1ylwks-z31pxa6.svg',
+    'ms1ylwks-zh9kqe7.svg',
+    'ms1ylwks-zwqm5yu.svg',
+    'ms1ylwks-zy8rz49.svg',
+    'ms1ylwl2-f3o1s2c.png',
+    'ms1ylwl2-l6lb7of.png',
+    'ms1ylwl2-ndvbxcz.png',
+  ],
 };
 
 const runtimeAssetGlobs = {
@@ -301,6 +400,7 @@ const runtimeAssetGlobs = {
   taskManager: import.meta.glob('./task-manager/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
   statistics: import.meta.glob('./statistics/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
   focus: import.meta.glob('./focus/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+  health: import.meta.glob('./health/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
 } satisfies Record<AssetModule, Record<string, unknown>>;
 
 const flattenGroupAssetNames = (value: unknown): string[] => {
@@ -458,6 +558,35 @@ describe('figma greenhouse asset manifest', () => {
     expect(statisticsAssets).toContain('mq4ojjmq-ba2jkwa.svg');
     expect(figmaGreenhouseExcludedAssetNames.statistics).toEqual([]);
     expect(statisticsManifestSource).not.toContain('.figma');
+  });
+
+  it('keeps HealthRecord sleep and diet assets split between runtime content and App shell exclusions', () => {
+    const healthGroups = figmaGreenhouseAssetGroups.health;
+    const healthAssets = figmaGreenhouseAssetNames.health;
+    const excludedAssets = figmaGreenhouseExcludedAssetNames.health;
+    const sleepReferences = figmaReferencedAssetNames.health.filter((assetName) => assetName.startsWith('ms1yl0'));
+    const dietReferences = figmaReferencedAssetNames.health.filter((assetName) => assetName.startsWith('ms1ylw'));
+    const healthManifestSource = JSON.stringify(healthGroups);
+
+    expect(sleepReferences).toHaveLength(46);
+    expect(dietReferences).toHaveLength(49);
+    expect(healthAssets).toHaveLength(65);
+    expect(excludedAssets).toHaveLength(30);
+    expect(healthGroups.sleep.sceneBackground).toBe('ms1yl0nr-ptpmzuj.png');
+    expect(healthGroups.sleep.heroPlant).toBe('ms1yl0o3-tywttd3.png');
+    expect(healthGroups.sleep.mainRecord.bedBackground).toBe('ms1yl0ns-u53ig06.png');
+    expect(healthGroups.diet.sceneBackground).toBe('ms1ylwks-ra8lxwo.png');
+    expect(healthGroups.diet.heroPlant).toBe('ms1ylwl2-f3o1s2c.png');
+    expect(healthGroups.diet.water.progressBackdrop).toBe('ms1ylwks-mjh0q0p.png');
+    expect(excludedAssets).toEqual(
+      expect.arrayContaining([
+        'ms1yl0ns-1zomf4c.svg',
+        'ms1yl0o3-28yxo45.png',
+        'ms1ylwks-zwqm5yu.svg',
+        'ms1ylwl2-ndvbxcz.png',
+      ]),
+    );
+    expect(healthManifestSource).not.toContain('.figma');
   });
 
   it('does not leave placeholder markers in the manifest', () => {

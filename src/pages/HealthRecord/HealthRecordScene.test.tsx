@@ -1,0 +1,102 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import dayjs from 'dayjs';
+import type { ComponentProps } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import HealthRecordScene from './components/HealthRecordScene';
+
+if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as {
+    ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void };
+  }).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi.fn().mockImplementation((query) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })),
+});
+
+const renderScene = (
+  overrides: Partial<ComponentProps<typeof HealthRecordScene>> = {},
+) => {
+  const props: ComponentProps<typeof HealthRecordScene> = {
+    activeSection: 'sleep',
+    selectedDate: dayjs('2026-05-10'),
+    selectedDateText: '2026-05-10',
+    sectionIntro: '围绕昨夜主睡眠与午睡补记，持续观察作息规律和恢复感。',
+    isToday: false,
+    hasAIAssistant: true,
+    onSectionChange: vi.fn(),
+    onOpenAIAssistant: vi.fn(),
+    onTodayClick: vi.fn(),
+    onSelectedDateChange: vi.fn(),
+    children: <div data-testid="health-scene-child">child</div>,
+    ...overrides,
+  };
+
+  const view = render(<HealthRecordScene {...props} />);
+  return { ...view, props };
+};
+
+describe('HealthRecordScene', () => {
+  it('renders the sleep Figma scene background and hero runtime assets', () => {
+    const { container } = renderScene();
+
+    const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveClass('health-record-figma-scene--sleep');
+    expect(scene).toHaveAttribute('data-active-section', 'sleep');
+    expect(scene).toHaveAttribute('data-background-source', 'health-figma-runtime');
+    expect(scene).toHaveAttribute('data-background-asset', 'ms1yl0nr-ptpmzuj.png');
+    expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
+      'data-asset-name',
+      'ms1yl0o3-tywttd3.png',
+    );
+    expect(screen.getByTestId('health-record-stage')).toContainElement(
+      screen.getByTestId('health-scene-child'),
+    );
+    expect(container.innerHTML).not.toContain('.figma');
+  });
+
+  it('renders the diet Figma scene background and routes scene controls', () => {
+    const onSectionChange = vi.fn();
+    const onOpenAIAssistant = vi.fn();
+    const onTodayClick = vi.fn();
+
+    renderScene({
+      activeSection: 'diet',
+      sectionIntro: '延续原有饮食与饮水工作流，保持低阻力连续记录。',
+      onSectionChange,
+      onOpenAIAssistant,
+      onTodayClick,
+    });
+
+    const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveClass('health-record-figma-scene--diet');
+    expect(scene).toHaveAttribute('data-background-asset', 'ms1ylwks-ra8lxwo.png');
+    expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
+      'data-asset-name',
+      'ms1ylwl2-f3o1s2c.png',
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: '睡眠' }));
+    fireEvent.click(screen.getByTestId('health-record-ai-chat-entry'));
+    fireEvent.click(screen.getByRole('button', { name: /今天/ }));
+
+    expect(onSectionChange).toHaveBeenCalledWith('sleep');
+    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
+    expect(onTodayClick).toHaveBeenCalledTimes(1);
+  });
+});

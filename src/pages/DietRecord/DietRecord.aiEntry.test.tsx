@@ -55,6 +55,9 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
 
     expect(screen.queryByTestId('diet-record-ai-parse-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('diet-record-ai-recall-entry')).not.toBeInTheDocument();
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveClass(
+      'health-record-figma-scene--diet',
+    );
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
@@ -80,6 +83,10 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
 
     fireEvent.click(screen.getByTestId('health-record-ai-chat-entry'));
 
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
+      'data-background-asset',
+      'ms1ylwks-ra8lxwo.png',
+    );
     expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
       source: 'health-record',
       currentPage: 'health-record',

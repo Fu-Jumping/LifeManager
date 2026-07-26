@@ -352,6 +352,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   return (
     <Card
+      className="diet-quick-entry-card"
       styles={{ body: { padding: 14 } }}
       style={{
         borderRadius: 20,
@@ -623,6 +624,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           />
 
           <div
+            className="diet-quick-entry-actions"
             style={{
               display: 'flex',
               justifyContent: 'space-between',

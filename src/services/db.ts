@@ -83,15 +83,23 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
     visualPage !== 'calendar'
     && visualPage !== 'journals'
     && visualPage !== 'task-manager'
+    && visualPage !== 'health-sleep'
+    && visualPage !== 'health-diet'
     && visualPreview !== 'daily-summary-export'
   ) {
     return null;
   }
 
   const fixtures = await import('../test/figmaGreenhouseFixtures');
-  const data = visualPage === 'task-manager'
-    ? fixtures.buildFigmaGreenhouseTaskManagerDb()
-    : fixtures.buildFigmaGreenhouseCalendarDb();
+  let data: DBData;
+
+  if (visualPage === 'health-sleep' || visualPage === 'health-diet') {
+    data = fixtures.buildFigmaGreenhouseHealthDb();
+  } else if (visualPage === 'task-manager') {
+    data = fixtures.buildFigmaGreenhouseTaskManagerDb();
+  } else {
+    data = fixtures.buildFigmaGreenhouseCalendarDb();
+  }
 
   if (visualPage === 'task-manager' && params.get('lmVisualRecycleEmpty') === '1') {
     data.tasks = data.tasks.filter((task) => !task.deletedAt);

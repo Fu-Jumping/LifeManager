@@ -316,25 +316,53 @@
 - 页面入口：
   - `src/pages/HealthRecord/index.tsx`
   - `src/pages/DietRecord/index.tsx`
-  - `src/components/Sleep/*`
-- 近期收口点：
-  - 侧边栏入口统一改为 `健康记录`，页面分区为 `睡眠` 与 `饮食/饮水`
-  - 睡眠分区支持主记录编辑、午睡补记、趋势洞察、历史列表和手动 CSV 导入
-  - `DietRecord` 页面入口保留为兼容导出，实际承接到 `HealthRecord`
-  - 饮食页改为左侧常驻快速录入、右侧当天时间线的双栏结构
-  - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃
-  - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
-- 典型测试：
-  - `src/pages/DietRecord/__tests__/*`
-  - `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
-  - `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
-  - `src/components/Sleep/*.test.tsx`
-- 关键组件 / 命令：
+- 温室工作台与拆分组件：
+  - `src/pages/HealthRecord/components/HealthRecordScene.tsx`
+  - `src/pages/HealthRecord/HealthRecordScene.css`
+  - `src/pages/HealthRecord/components/SleepHealthSection.tsx`
+  - `src/pages/HealthRecord/components/DietHealthSection.tsx`
   - `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
   - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
   - `src/pages/DietRecord/components/DietTimeline.tsx`
   - `src/pages/DietRecord/components/WaterTracker.tsx`
+- Figma 运行时资产：
+  - `src/assets/figma-greenhouse/health/*`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- 相关命令：
   - `src/commands/wellness.ts`
+  - `src/commands/settings.ts`
+- 近期收口点：
+  - 2026-07-26 后健康记录已纳入沉浸式温室工作台，页面 key `8` 是 scenic/full-bleed，但不进入 shared greenhouse background。
+  - `lmVisualPage=health-sleep` 与 `lmVisualPage=health-diet` 可直接进入健康视觉预览，并使用健康专属 Figma 背景。
+  - 睡眠分区为左侧历史记录、中间主睡眠记录 + 近七天趋势、右侧 CSV 导入 + 小贴士。
+  - 饮食/饮水分区为左侧饮食时间线、中间记录一餐、右侧饮水追踪 + 常吃列表。
+  - `DietRecord` 页面入口保留为兼容入口，实际承接到 `HealthRecord`。
+  - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃。
+  - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
+  - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
+- 典型测试：
+  - `src/App.scenicPageLayout.test.tsx`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+  - `src/pages/HealthRecord/HealthRecordScene.test.tsx`
+  - `src/pages/HealthRecord/components/SleepHealthSection.test.tsx`
+  - `src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx`
+  - `src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx`
+  - `src/pages/DietRecord/DietRecord.layout.test.tsx`
+  - `src/pages/DietRecord/DietRecord.aiEntry.test.tsx`
+  - `src/pages/DietRecord/__tests__/*`
+  - `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
+  - `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
+  - `src/components/Sleep/*.test.tsx`
+- 视觉 QA：
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target health-sleep --skip-exports`
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target health-diet --skip-exports`
+- 适合搜索的关键词：
+  - `health-record-figma-scene`
+  - `health-sleep-layout`
+  - `health-diet-layout`
+  - `health-sleep-history-scroll`
+  - `health-diet-timeline-scroll`
+  - `figmaGreenhouseAssetGroups.health`
 
 ## 10. 主题与用户选项
 

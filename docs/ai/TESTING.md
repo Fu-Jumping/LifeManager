@@ -154,6 +154,42 @@ node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5
 
 metadata 需要记录统计场景根、背景资产、顶部控制栏是否溢出、横向舞台是否隐藏纵向滚动、分类按钮短文案与完整名、分页点是否只显示当前分类内子页、导出按钮文字、卡内滚动白名单和旧主滚动容器是否消失。
 
+### 3.4.1 HealthRecord / 健康记录
+
+优先看：
+
+- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+- `src/App.scenicPageLayout.test.tsx`
+- `src/pages/HealthRecord/HealthRecordScene.test.tsx`
+- `src/pages/HealthRecord/components/SleepHealthSection.test.tsx`
+- `src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx`
+- `src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx`
+- `src/pages/DietRecord/DietRecord.layout.test.tsx`
+- `src/pages/DietRecord/DietRecord.aiEntry.test.tsx`
+- `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
+- `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
+- `src/pages/DietRecord/__tests__/DietTimeline.test.tsx`
+- `src/pages/DietRecord/__tests__/WaterTracker.test.tsx`
+
+健康记录 Figma 温室工作台推荐定向命令：
+
+```powershell
+npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/pages/HealthRecord/HealthRecordScene.test.tsx src/pages/HealthRecord/components/SleepHealthSection.test.tsx src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx src/pages/DietRecord/DietRecord.layout.test.tsx src/pages/DietRecord/DietRecord.aiEntry.test.tsx --reporter=verbose
+npx vitest run src/pages/DietRecord/components/DietQuickEntryCard.test.tsx src/pages/DietRecord/components/DietFavoritesPanel.test.tsx src/pages/DietRecord/__tests__/DietTimeline.test.tsx src/pages/DietRecord/__tests__/WaterTracker.test.tsx --reporter=verbose
+```
+
+健康记录视觉 QA：
+
+```powershell
+$env:LM_RENDERER_ONLY='1'
+npx vite --host 127.0.0.1 --port 5180 --strictPort
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target health-sleep --skip-exports
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target health-diet --skip-exports
+```
+
+metadata 需要记录健康场景根、active section、健康专属背景资产、hero、主舞台、三栏盒子、关键 health 运行时素材、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，但不使用 shared greenhouse background。
+
 ### 3.5 FocusTimer / 专注悬浮窗
 
 优先看：

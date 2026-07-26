@@ -1,0 +1,158 @@
+import React from 'react';
+import { Button, DatePicker } from 'antd';
+import { CalendarOutlined, RobotOutlined } from '@ant-design/icons';
+import type { Dayjs } from 'dayjs';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import '../HealthRecordScene.css';
+
+export type HealthRecordSection = 'sleep' | 'diet';
+
+interface HealthRecordSceneProps {
+  activeSection: HealthRecordSection;
+  selectedDate: Dayjs;
+  selectedDateText: string;
+  sectionIntro: string;
+  isToday: boolean;
+  onSectionChange: (section: HealthRecordSection) => void;
+  onOpenAIAssistant: () => void;
+  onTodayClick: () => void;
+  onSelectedDateChange: (date: Dayjs) => void;
+  hasAIAssistant: boolean;
+  children: React.ReactNode;
+}
+
+const healthAssets = figmaGreenhouseAssets.health;
+const healthGroups = figmaGreenhouseAssetGroups.health;
+
+const getAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
+
+const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
+  activeSection,
+  selectedDate,
+  selectedDateText,
+  sectionIntro,
+  isToday,
+  onSectionChange,
+  onOpenAIAssistant,
+  onTodayClick,
+  onSelectedDateChange,
+  hasAIAssistant,
+  children,
+}) => {
+  const activeGroups = activeSection === 'sleep' ? healthGroups.sleep : healthGroups.diet;
+  const sceneStyle = {
+    '--health-record-scene-bg': `url(${getAssetUrl(activeGroups.sceneBackground)})`,
+  } as React.CSSProperties;
+
+  return (
+    <section
+      data-testid="health-record-figma-scene"
+      className={`health-record-page-root health-record-figma-scene health-record-figma-scene--${activeSection}`}
+      data-active-section={activeSection}
+      data-background-source="health-figma-runtime"
+      data-background-asset={activeGroups.sceneBackground}
+      style={sceneStyle}
+    >
+      <div className="health-record-figma-scene__workspace">
+        <header className="health-record-figma-scene__hero" data-testid="health-record-hero">
+          <div className="health-record-figma-scene__hero-copy">
+            <img
+              src={getAssetUrl(activeGroups.heroPlant)}
+              alt=""
+              className="health-record-figma-scene__hero-plant"
+              data-testid="health-record-hero-plant"
+              data-asset-name={activeGroups.heroPlant}
+              draggable={false}
+            />
+            <div className="health-record-figma-scene__hero-text">
+              <h1>健康记录</h1>
+              <p>{sectionIntro}</p>
+            </div>
+          </div>
+
+          <div className="health-record-figma-scene__hero-controls">
+            <div className="health-record-section-switch" role="tablist" aria-label="健康记录子界面">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSection === 'sleep'}
+                className={`health-record-section-switch__item${activeSection === 'sleep' ? ' is-active' : ''}`}
+                onClick={() => onSectionChange('sleep')}
+              >
+                <img
+                  src={getAssetUrl(activeGroups.heroControls.sleepIcon)}
+                  alt=""
+                  data-asset-name={activeGroups.heroControls.sleepIcon}
+                  draggable={false}
+                />
+                <span>睡眠</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSection === 'diet'}
+                className={`health-record-section-switch__item${activeSection === 'diet' ? ' is-active' : ''}`}
+                onClick={() => onSectionChange('diet')}
+              >
+                <img
+                  src={getAssetUrl(activeGroups.heroControls.dietIcon)}
+                  alt=""
+                  data-asset-name={activeGroups.heroControls.dietIcon}
+                  draggable={false}
+                />
+                <span>饮食/饮水</span>
+              </button>
+            </div>
+
+            <Button
+              data-testid="health-record-ai-chat-entry"
+              className="health-record-hero-button health-record-hero-button--ai"
+              icon={<RobotOutlined />}
+              disabled={!hasAIAssistant}
+              onClick={onOpenAIAssistant}
+            >
+              AI 助手
+            </Button>
+
+            <Button
+              className="health-record-hero-button"
+              icon={<CalendarOutlined />}
+              disabled={isToday}
+              onClick={onTodayClick}
+            >
+              今天
+            </Button>
+
+            <DatePicker
+              value={selectedDate}
+              onChange={(value) => {
+                if (value) {
+                  onSelectedDateChange(value);
+                }
+              }}
+              allowClear={false}
+              className="health-record-date-picker"
+              suffixIcon={<CalendarOutlined />}
+            />
+          </div>
+        </header>
+
+        <div data-testid="health-record-restore-selected-date" className="health-record-sr-state">
+          {selectedDateText}
+        </div>
+        <div data-testid="health-record-active-section" className="health-record-sr-state">
+          {activeSection}
+        </div>
+
+        <main className="health-record-figma-scene__stage" data-testid="health-record-stage">
+          {children}
+        </main>
+      </div>
+    </section>
+  );
+};
+
+export default HealthRecordScene;
