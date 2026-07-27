@@ -24,8 +24,8 @@ const pageTargets = [
   { key: 'calendar', query: 'lmVisualPage=calendar', testId: 'calendar-figma-scene' },
   { key: 'task-manager', query: 'lmVisualPage=task-manager', testId: 'task-manager-figma-scene' },
   { key: 'statistics', query: 'lmVisualPage=statistics', testId: 'statistics-figma-scene' },
-  { key: 'health-sleep', query: 'lmVisualPage=health-sleep', testId: 'health-record-figma-scene', usesSharedGreenhouse: false },
-  { key: 'health-diet', query: 'lmVisualPage=health-diet', testId: 'health-record-figma-scene', usesSharedGreenhouse: false },
+  { key: 'health-sleep', query: 'lmVisualPage=health-sleep', testId: 'health-record-figma-scene' },
+  { key: 'health-diet', query: 'lmVisualPage=health-diet', testId: 'health-record-figma-scene' },
   { key: 'focus', query: 'lmVisualPage=focus', testId: 'focus-greenhouse-scene' },
   { key: 'notes', query: 'lmVisualPage=notes', testId: 'notes-figma-scene' },
   { key: 'journals', query: 'lmVisualPage=journals', testId: 'notes-figma-scene' },
@@ -2615,6 +2615,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     activeSection: scene?.getAttribute('data-active-section') ?? null,
     sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
+    healthSurfaceAsset: scene?.getAttribute('data-health-surface-asset') ?? null,
     sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
     hasWorkspace: Boolean(workspace),
     hasHero: Boolean(hero),
@@ -2661,26 +2662,29 @@ const assertHealthChecks = (checks, viewport) => {
   if (checks.activeSection !== checks.expectedSection) {
     failures.push(`health active section is ${checks.activeSection}, expected ${checks.expectedSection}`);
   }
-  if (checks.sceneBackgroundSource !== 'health-figma-runtime') {
+  if (checks.sceneBackgroundSource !== 'app-shared-greenhouse') {
     failures.push(`health scene background source is ${checks.sceneBackgroundSource}`);
   }
-  if (checks.sceneBackgroundAsset !== checks.expectedBackgroundAsset) {
-    failures.push(`health scene background asset is ${checks.sceneBackgroundAsset}, expected ${checks.expectedBackgroundAsset}`);
+  if (checks.sceneBackgroundAsset !== 'daily-summary-garden/garden-ground.png') {
+    failures.push(`health scene background asset is ${checks.sceneBackgroundAsset}, expected daily-summary-garden/garden-ground.png`);
   }
-  if (!String(checks.sceneBackgroundImage ?? '').includes(checks.expectedBackgroundAsset)) {
-    failures.push(`health scene background image does not include ${checks.expectedBackgroundAsset}: ${checks.sceneBackgroundImage}`);
+  if (String(checks.sceneBackgroundImage ?? '').includes(checks.expectedBackgroundAsset)) {
+    failures.push(`health scene still paints the old full-page health background: ${checks.sceneBackgroundImage}`);
+  }
+  if (checks.healthSurfaceAsset !== checks.expectedBackgroundAsset) {
+    failures.push(`health local surface asset is ${checks.healthSurfaceAsset}, expected ${checks.expectedBackgroundAsset}`);
   }
   if (checks.heroAssetName !== checks.expectedHeroAsset) {
     failures.push(`health hero asset is ${checks.heroAssetName}, expected ${checks.expectedHeroAsset}`);
   }
-  if (checks.hasSharedGreenhouseBackground || checks.viewportHasSharedClass) {
-    failures.push('health scene must not use the shared greenhouse viewport background');
+  if (!checks.hasSharedGreenhouseBackground || !checks.viewportHasSharedClass) {
+    failures.push('health scene must use the shared greenhouse viewport background');
   }
   if (checks.containsDirectFigmaReference) {
     failures.push('health scene contains direct .figma runtime references');
   }
 
-  const assetText = `${JSON.stringify(checks.renderedAssetSources)} ${checks.sceneBackgroundImage ?? ''}`;
+  const assetText = `${JSON.stringify(checks.renderedAssetSources)} ${checks.sceneBackgroundImage ?? ''} ${checks.healthSurfaceAsset ?? ''}`;
   const missingAssets = checks.requiredAssets.filter((assetName) => !assetText.includes(assetName));
   if (missingAssets.length > 0) {
     failures.push(`health required runtime assets are missing: ${missingAssets.join(', ')}`);

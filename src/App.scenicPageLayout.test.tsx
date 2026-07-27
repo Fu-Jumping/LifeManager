@@ -573,7 +573,7 @@ describe('App scenic page layout', () => {
     expect(collapsedItemBlock).toContain('padding: 12px 20px');
   });
 
-  it('keeps one shared greenhouse background for DailySummary, Calendar, TaskManager, FocusTimer, Statistics, Notes, and JournalLibrary', async () => {
+  it('keeps one shared greenhouse background for DailySummary, Calendar, TaskManager, FocusTimer, Statistics, HealthRecord, Notes, and JournalLibrary', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
@@ -653,9 +653,26 @@ describe('App scenic page layout', () => {
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId('sidebar-nav-9'));
+      fireEvent.click(screen.getByTestId('sidebar-nav-8'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'exiting');
+    expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
+
+    await advanceSharedGreenhouseTransition();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '8');
+    });
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'entering');
+    expect(await screen.findByTestId('health-record-figma-scene')).toBeInTheDocument();
+    expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
+    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sidebar-nav-9'));
+    });
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '8');
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'exiting');
     expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
 
@@ -680,7 +697,7 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("const loadStatisticsPage = () => import('./pages/Statistics')");
     expect(appSource).toContain("const loadNotesPage = () => import('./pages/Notes')");
     expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10'])");
-    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10'])");
+    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10'])");
     expect(appSource).toContain('void loadTaskManagerPage();');
     expect(appSource).toContain('void loadFocusTimerPage();');
     expect(appSource).toContain('void loadStatisticsPage();');
@@ -735,6 +752,16 @@ describe('App scenic page layout', () => {
     await advanceSharedGreenhouseTransition();
 
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
+    expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('sidebar-nav-8'));
+    });
+    expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+
+    await advanceSharedGreenhouseTransition();
+
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '8');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
     await act(async () => {
@@ -908,7 +935,7 @@ describe('App scenic page layout', () => {
     expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
   });
 
-  it('initializes dev visual HealthRecord sleep preview without the shared greenhouse background', async () => {
+  it('initializes dev visual HealthRecord sleep preview with the shared greenhouse background', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=health-sleep');
     render(<App />);
 
@@ -916,11 +943,11 @@ describe('App scenic page layout', () => {
     expect(scene).toHaveAttribute('data-active-section', 'sleep');
     expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
     await expectScenicShell();
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
   });
 
-  it('initializes dev visual HealthRecord diet preview without the shared greenhouse background', async () => {
+  it('initializes dev visual HealthRecord diet preview with the shared greenhouse background', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=health-diet');
     render(<App />);
 
@@ -928,8 +955,8 @@ describe('App scenic page layout', () => {
     expect(scene).toHaveAttribute('data-active-section', 'diet');
     expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
     await expectScenicShell();
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
+    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.getByTestId('lm-shared-greenhouse-background')).toBeInTheDocument();
   });
 
   it('initializes dev visual journal mode from query params', async () => {

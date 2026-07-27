@@ -188,7 +188,7 @@ node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5
 node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target health-diet --skip-exports
 ```
 
-metadata 需要记录健康场景根、active section、健康专属背景资产、hero、主舞台、三栏盒子、关键 health 运行时素材、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，但不使用 shared greenhouse background。
+metadata 需要记录健康场景根、active section、App shared greenhouse 背景资产、健康局部材质资产、hero、主舞台、三栏盒子、关键 health 运行时素材、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，并使用 `daily-summary-garden/garden-ground.png` 作为 App 共享温室整页背景；睡眠/饮食专属 Figma 背景只作为工作台内局部材质保留。
 
 ### 3.5 FocusTimer / 专注悬浮窗
 

@@ -52,14 +52,15 @@ const renderScene = (
 };
 
 describe('HealthRecordScene', () => {
-  it('renders the sleep Figma scene background and hero runtime assets', () => {
+  it('renders the sleep shared greenhouse background contract and health surface assets', () => {
     const { container } = renderScene();
 
     const scene = screen.getByTestId('health-record-figma-scene');
     expect(scene).toHaveClass('health-record-figma-scene--sleep');
     expect(scene).toHaveAttribute('data-active-section', 'sleep');
-    expect(scene).toHaveAttribute('data-background-source', 'health-figma-runtime');
-    expect(scene).toHaveAttribute('data-background-asset', 'ms1yl0nr-ptpmzuj.png');
+    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(scene).toHaveAttribute('data-health-surface-asset', 'ms1yl0nr-ptpmzuj.png');
     expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
       'data-asset-name',
       'ms1yl0o3-tywttd3.png',
@@ -70,7 +71,7 @@ describe('HealthRecordScene', () => {
     expect(container.innerHTML).not.toContain('.figma');
   });
 
-  it('renders the diet Figma scene background and routes scene controls', () => {
+  it('renders the diet local surface asset and routes scene controls', () => {
     const onSectionChange = vi.fn();
     const onOpenAIAssistant = vi.fn();
     const onTodayClick = vi.fn();
@@ -85,7 +86,9 @@ describe('HealthRecordScene', () => {
 
     const scene = screen.getByTestId('health-record-figma-scene');
     expect(scene).toHaveClass('health-record-figma-scene--diet');
-    expect(scene).toHaveAttribute('data-background-asset', 'ms1ylwks-ra8lxwo.png');
+    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
+    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(scene).toHaveAttribute('data-health-surface-asset', 'ms1ylwks-ra8lxwo.png');
     expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
       'data-asset-name',
       'ms1ylwl2-f3o1s2c.png',

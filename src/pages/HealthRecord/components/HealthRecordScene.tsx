@@ -26,6 +26,7 @@ interface HealthRecordSceneProps {
 
 const healthAssets = figmaGreenhouseAssets.health;
 const healthGroups = figmaGreenhouseAssetGroups.health;
+const APP_SHARED_GREENHOUSE_BACKGROUND_ASSET = 'daily-summary-garden/garden-ground.png';
 
 const getAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
 
@@ -44,7 +45,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
 }) => {
   const activeGroups = activeSection === 'sleep' ? healthGroups.sleep : healthGroups.diet;
   const sceneStyle = {
-    '--health-record-scene-bg': `url(${getAssetUrl(activeGroups.sceneBackground)})`,
+    '--health-record-surface-bg': `url(${getAssetUrl(activeGroups.sceneBackground)})`,
   } as React.CSSProperties;
 
   return (
@@ -52,8 +53,9 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
       data-testid="health-record-figma-scene"
       className={`health-record-page-root health-record-figma-scene health-record-figma-scene--${activeSection}`}
       data-active-section={activeSection}
-      data-background-source="health-figma-runtime"
-      data-background-asset={activeGroups.sceneBackground}
+      data-background-source="app-shared-greenhouse"
+      data-background-asset={APP_SHARED_GREENHOUSE_BACKGROUND_ASSET}
+      data-health-surface-asset={activeGroups.sceneBackground}
       style={sceneStyle}
     >
       <div className="health-record-figma-scene__workspace">
@@ -147,7 +149,11 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
           {activeSection}
         </div>
 
-        <main className="health-record-figma-scene__stage" data-testid="health-record-stage">
+        <main
+          key={activeSection}
+          className="health-record-figma-scene__stage"
+          data-testid="health-record-stage"
+        >
           {children}
         </main>
       </div>

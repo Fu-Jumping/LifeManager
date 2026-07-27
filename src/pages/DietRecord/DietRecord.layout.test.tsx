@@ -66,6 +66,10 @@ describe('DietRecordPage layout', () => {
     );
     expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
       'data-background-asset',
+      'daily-summary-garden/garden-ground.png',
+    );
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
+      'data-health-surface-asset',
       'ms1ylwks-ra8lxwo.png',
     );
     expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');

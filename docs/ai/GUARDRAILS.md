@@ -237,6 +237,14 @@
 ## 7.1 误改踩坑台账（初始）
 
 - 日期：2026-07-27
+- 错误现象：健康记录睡眠/饮食温室重构和细节打磨后，两个子界面的文字、图标、卡片、按钮比例相对任务管理、数据统计等已完成温室页面整体偏大；睡眠/饮食仍使用各自 Figma 图作为整页背景，导致从其他温室页切换到健康页时背景世界观断开，睡眠/饮食内部切换也有整页背景跳变感。
+- 错误方向：把健康页作为 shared greenhouse 背景体系之外的长期例外；把 Figma 背景图直接作为整页 scene background，而不是区分 App 统一整页背景与页面局部材质；细节打磨时只修装饰错位和按钮行为，没有重新核对页面比例与已完成温室页的密度基线。
+- 正确做法：健康页 key `8` 必须接入 App shared greenhouse background，整页底图使用 `daily-summary-garden/garden-ground.png`；睡眠/饮食 Figma 背景只允许作为工作台内低透明局部材质或装饰氛围，并用 `data-health-surface-asset` 等独立字段记录；比例应优先对齐 TaskManager / Statistics 的工作台密度，整体收紧 hero、控件、面板头、图标、卡片 padding/gap、历史条目和表单控件。
+- 触发条件：调整 `src/App.tsx` scenic/shared 背景集合、`HealthRecordScene` 场景根、`HealthRecordScene.css`、健康视觉 QA、睡眠/饮食子界面切换或健康页比例密度时。
+- 防复犯检查项：`src/App.scenicPageLayout.test.tsx` 必须把 `8` 包含在 `SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS`；健康 scene 必须声明 `data-background-source="app-shared-greenhouse"` 和 `data-background-asset="daily-summary-garden/garden-ground.png"`；视觉 QA 必须确认存在 App shared greenhouse background、scene 不再 paint 睡眠/饮食旧整页背景、健康局部材质资产仍存在；1180x860、1920x1080、2048x1216 三档截图必须核对比例不偏大、文字不重叠、外层不滚动。
+- 关联模块：HealthRecord / HealthRecordScene / SleepHealthSection / DietHealthSection / App shared greenhouse background / figma-greenhouse visual QA
+
+- 日期：2026-07-27
 - 错误现象：健康记录温室重构后细节审查发现多处装饰错位——睡眠 CSV 导入面板大水壶 `ms1yl0o3-y1np6x3.png` 未按设计稿旋转（设计 `rotate: -180deg`）且尺寸放大到 232px（设计 113px）、位置从设计左下错放右下，三档分辨率均盖住“确认导入”按钮；趋势卡把 29x95 细藤 `59bztup` 放大到 96px 宽放右侧（等比拉高 300+px）遮挡柱图与日期标签，左右装饰与设计稿对调；饮水卡蓝色笔触 `mjh0q0p` 固定像素定位与文档流中的进度环错位，渲染成漂浮污迹；1180 档趋势面板双列 `minmax(210px)` 之和超宽导致柱图被裁、日期标签互相重叠；两个“查看全部记录”按钮无 onClick 成为死按钮；睡眠历史条目不可点击。
 - 错误方向：迁移 Figma 装饰素材时只搬文件、不核对设计稿 SCSS 中的 `rotate / width / height / left / top` 原始定位；把“装饰差不多放上就行”当完成标准；新增设计稿按钮元素时不接交互。
 - 正确做法：Figma 高拟真还原的装饰素材必须逐个核对设计稿 SCSS 的绝对定位、尺寸与旋转（素材本体可能是倒挂/旋转姿态，需要按设计 rotate 回正）；绝对定位装饰不得依赖与文档流元素的偶然对齐，应对齐到同一个相对定位容器盒；`minmax()` 网格列最小宽度之和必须在最窄目标分辨率下实测；设计稿中的按钮元素必须要么接交互、要么明确标注装饰属性，禁止死按钮。
