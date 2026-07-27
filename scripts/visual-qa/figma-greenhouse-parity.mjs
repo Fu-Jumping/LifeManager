@@ -2536,12 +2536,11 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
         'health-sleep-main-panel',
         'health-sleep-trend-panel',
         'health-sleep-import-panel',
-        'health-sleep-tip-panel',
       ],
       requiredColumns: [
         'health-sleep-history-panel',
         'health-sleep-main-panel',
-        'health-sleep-import-panel',
+        'health-sleep-trend-panel',
       ],
       allowedScrollIds: [
         'health-sleep-history-scroll',
@@ -2611,6 +2610,15 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const sleepMainCard = document.querySelector('.health-sleep-main-card');
   const sleepEditButton = document.querySelector('.health-sleep-main-card__edit-button');
   const sleepContent = document.querySelector('.health-sleep-main-card__content');
+  const sleepBedFade = document.querySelector('[data-testid="health-sleep-main-card-bed-fade"]');
+  const sleepTipPanel = document.querySelector('[data-testid="health-sleep-tip-panel"]');
+  const sleepTrendPanel = document.querySelector('[data-testid="health-sleep-trend-panel"]');
+  const sleepImportPanel = document.querySelector('[data-testid="health-sleep-import-panel"]');
+  const sleepHistoryRangeSwitch = document.querySelector('.health-sleep-history-range');
+  const dietTimelineRangeSwitch = document.querySelector('.health-diet-timeline-range');
+  const oldSleepHistoryRangeButton = document.querySelector('.health-sleep-history-all');
+  const oldDietTimelineRangeButton = document.querySelector('.health-diet-timeline-all');
+  const waterTrackerCard = document.querySelector('.water-tracker-card');
   const waterProgressBackdrop = document.querySelector(
     '.water-tracker-card__progress-backdrop, [data-asset-name="ms1ylwks-mjh0q0p.png"]',
   );
@@ -2659,10 +2667,23 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     sleepMainCardBox: rectFor(sleepMainCard),
     sleepMainCardClassName: sleepMainCard?.className ?? '',
     sleepMainCardHasRecord: sleepMainCard?.getAttribute('data-has-record') ?? null,
+    hasSleepBedFade: Boolean(sleepBedFade),
+    sleepBedFadeClassName: sleepBedFade?.className ?? '',
+    hasSleepTipPanel: Boolean(sleepTipPanel),
+    sleepTrendParentClassName: sleepTrendPanel?.parentElement?.className ?? '',
+    sleepImportParentClassName: sleepImportPanel?.parentElement?.className ?? '',
+    hasSleepHistoryRangeSwitch: Boolean(sleepHistoryRangeSwitch),
+    sleepHistoryRangeActiveOption: sleepHistoryRangeSwitch?.getAttribute('data-active-option') ?? null,
+    hasDietTimelineRangeSwitch: Boolean(dietTimelineRangeSwitch),
+    dietTimelineRangeActiveOption: dietTimelineRangeSwitch?.getAttribute('data-active-option') ?? null,
+    hasOldSleepHistoryRangeButton: Boolean(oldSleepHistoryRangeButton),
+    hasOldDietTimelineRangeButton: Boolean(oldDietTimelineRangeButton),
     sleepEditButtonBox: rectFor(sleepEditButton),
     sleepEditButtonClassName: sleepEditButton?.className ?? '',
     sleepContentBox: rectFor(sleepContent),
     sleepContentText: sleepContent?.textContent ?? '',
+    waterHydrated: waterTrackerCard?.getAttribute('data-water-hydrated') ?? null,
+    waterRawPercent: waterTrackerCard?.getAttribute('data-water-percent-raw') ?? null,
     hasWaterProgressBackdrop: Boolean(waterProgressBackdrop),
     hasDietEntryActions: Boolean(dietEntryActions),
     dietEntryActionsText: dietEntryActions?.textContent ?? '',
@@ -2806,6 +2827,26 @@ const assertHealthChecks = (checks, viewport) => {
     failures.push(`health layout escapes viewport horizontally: ${JSON.stringify(checks.layoutBox)}`);
   }
   if (checks.expectedSection === 'sleep') {
+    if (checks.hasSleepTipPanel) {
+      failures.push('health sleep tip panel should be removed from the refreshed layout');
+    }
+    if (!checks.hasSleepBedFade || !String(checks.sleepBedFadeClassName ?? '').includes('health-sleep-main-card__bed-shell')) {
+      failures.push(`health sleep bed image lacks the feather shell: ${checks.sleepBedFadeClassName}`);
+    }
+    if (!String(checks.sleepTrendParentClassName ?? '').includes('health-sleep-side-column')) {
+      failures.push(`health sleep trend panel must live in the right side column: parent=${checks.sleepTrendParentClassName}`);
+    }
+    if (!String(checks.sleepImportParentClassName ?? '').includes('health-sleep-main-column')) {
+      failures.push(`health sleep import panel must live below the main card in the main column: parent=${checks.sleepImportParentClassName}`);
+    }
+    if (!checks.hasSleepHistoryRangeSwitch || checks.hasOldSleepHistoryRangeButton) {
+      failures.push(
+        `health sleep history range must use the two-option slider: hasSlider=${checks.hasSleepHistoryRangeSwitch}, hasOldButton=${checks.hasOldSleepHistoryRangeButton}`,
+      );
+    }
+    if (!['first', 'second'].includes(checks.sleepHistoryRangeActiveOption)) {
+      failures.push(`health sleep history range slider has invalid active option: ${checks.sleepHistoryRangeActiveOption}`);
+    }
     if (checks.sleepMainCardHasRecord !== 'true') {
       failures.push(`health sleep visual QA must cover the record state, got data-has-record=${checks.sleepMainCardHasRecord}`);
     }
@@ -2834,6 +2875,17 @@ const assertHealthChecks = (checks, viewport) => {
     }
   }
   if (checks.expectedSection === 'diet') {
+    if (!checks.hasDietTimelineRangeSwitch || checks.hasOldDietTimelineRangeButton) {
+      failures.push(
+        `health diet timeline range must use the two-option slider: hasSlider=${checks.hasDietTimelineRangeSwitch}, hasOldButton=${checks.hasOldDietTimelineRangeButton}`,
+      );
+    }
+    if (!['first', 'second'].includes(checks.dietTimelineRangeActiveOption)) {
+      failures.push(`health diet timeline range slider has invalid active option: ${checks.dietTimelineRangeActiveOption}`);
+    }
+    if (checks.waterHydrated !== 'true') {
+      failures.push(`health diet water tracker did not finish with a hydrated stable shell: ${checks.waterHydrated}`);
+    }
     if (checks.hasWaterProgressBackdrop) {
       failures.push('health diet water tracker still renders the old fixed blue progress backdrop');
     }

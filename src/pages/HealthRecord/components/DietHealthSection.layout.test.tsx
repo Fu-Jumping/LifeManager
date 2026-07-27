@@ -85,6 +85,11 @@ describe('DietHealthSection layout', () => {
     expect(screen.getByTestId('health-diet-entry-scroll')).not.toContainElement(
       screen.getByTestId('diet-quick-entry-actions'),
     );
+    expect(screen.getByRole('radiogroup', { name: '饮食记录显示范围' })).toHaveAttribute(
+      'data-active-option',
+      'first',
+    );
+    expect(document.querySelector('.health-diet-timeline-all')).toBeNull();
   });
 
   it('toggles the timeline between the selected day and recent record dates', async () => {
@@ -107,7 +112,10 @@ describe('DietHealthSection layout', () => {
     expect(screen.getAllByTestId('diet-timeline')).toHaveLength(1);
     expect(screen.getByText('5月10日 饮食记录')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /查看全部记录/ }));
+    const rangeSwitch = screen.getByRole('radiogroup', { name: '饮食记录显示范围' });
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
+
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
 
     await waitFor(() => {
       expect(screen.getAllByTestId('diet-timeline')).toHaveLength(2);
@@ -115,10 +123,12 @@ describe('DietHealthSection layout', () => {
     expect(screen.getByText('最近饮食记录')).toBeInTheDocument();
     const timelines = screen.getAllByTestId('diet-timeline').map((node) => node.textContent);
     expect(timelines).toEqual(['2026-05-10', '2026-05-08']);
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'second');
 
-    fireEvent.click(screen.getByRole('button', { name: /只看当天/ }));
+    fireEvent.click(screen.getByRole('radio', { name: '当天' }));
 
     expect(screen.getAllByTestId('diet-timeline')).toHaveLength(1);
     expect(screen.getByText('5月10日 饮食记录')).toBeInTheDocument();
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
   });
 });

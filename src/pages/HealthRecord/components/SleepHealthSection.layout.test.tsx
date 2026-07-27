@@ -56,7 +56,7 @@ describe('SleepHealthSection layout', () => {
     vi.clearAllMocks();
   });
 
-  it('renders the sleep greenhouse three-column workspace and transient history scroll', async () => {
+  it('renders the sleep greenhouse workspace with main record, import, and right-side trend panels', async () => {
     getDBMock.mockResolvedValue({
       sleepRecords: threeRecords(),
     });
@@ -72,11 +72,18 @@ describe('SleepHealthSection layout', () => {
     expect(screen.getByTestId('health-sleep-main-panel')).toBeInTheDocument();
     expect(screen.getByTestId('health-sleep-trend-panel')).toBeInTheDocument();
     expect(screen.getByTestId('health-sleep-import-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-tip-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('health-sleep-tip-panel')).not.toBeInTheDocument();
     expect(screen.getByTestId('health-sleep-history-scroll')).toHaveClass('transient-scrollbars');
+    const mainColumn = document.querySelector('.health-sleep-main-column') as HTMLElement;
+    const sideColumn = document.querySelector('.health-sleep-side-column') as HTMLElement;
+    expect(mainColumn).toContainElement(screen.getByTestId('health-sleep-import-panel'));
+    expect(sideColumn).toContainElement(screen.getByTestId('health-sleep-trend-panel'));
     expect(screen.getByText('23:00 - 07:00')).toBeInTheDocument();
     expect(screen.getByText(/平均睡眠时长/)).toBeInTheDocument();
     expect(screen.getByText('手动导入设备CSV')).toBeInTheDocument();
+    expect(screen.getByTestId('health-sleep-main-card-bed-fade')).toHaveClass(
+      'health-sleep-main-card__bed-shell',
+    );
   });
 
   it('keeps the edit button inside the main sleep card with the pencil icon', async () => {
@@ -209,18 +216,23 @@ describe('SleepHealthSection layout', () => {
     ).toHaveLength(14);
     expect(screen.getByText('历史记录(最近14天)')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /查看全部记录/ }));
+    const rangeSwitch = screen.getByRole('radiogroup', { name: '睡眠历史显示范围' });
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
+
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
 
     expect(
       historyScroll.querySelectorAll('.health-sleep-history-item'),
     ).toHaveLength(16);
     expect(screen.getByText('历史记录(全部)')).toBeInTheDocument();
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'second');
 
-    fireEvent.click(screen.getByRole('button', { name: /只看近14天/ }));
+    fireEvent.click(screen.getByRole('radio', { name: '近14天' }));
 
     expect(
       historyScroll.querySelectorAll('.health-sleep-history-item'),
     ).toHaveLength(14);
+    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
   });
 
   it('renders trend chart labels in M/D form', async () => {

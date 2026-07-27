@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Card,
@@ -41,13 +41,27 @@ interface WaterTrackerProps {
   date: string;
 }
 
+const waterRecordCacheByDate = new Map<string, DailyWater>();
+
+const buildEmptyWaterRecord = (date: string, goal: number): DailyWater => normalizeDailyWaterRecord(
+  {
+    date,
+    goal,
+    intakes: [],
+  },
+  goal,
+);
+
 const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
-  const [waterRecord, setWaterRecord] = useState<DailyWater | null>(null);
+  const [waterRecord, setWaterRecord] = useState<DailyWater>(() => (
+    waterRecordCacheByDate.get(date) ?? buildEmptyWaterRecord(date, 2000)
+  ));
+  const [isHydrated, setIsHydrated] = useState(() => waterRecordCacheByDate.has(date));
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
   const [targetGoal, setTargetGoal] = useState(2000);
   const { token } = theme.useToken();
 
-  const fetchWater = async () => {
+  const fetchWater = useCallback(async () => {
     try {
       const db = await getDB();
       const settingGoal = db.settings?.diet?.dailyWaterGoal || 2000;
@@ -55,24 +69,28 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         (record) => record.date === date && isActiveSyncEntity(record),
       );
 
-      setWaterRecord(
-        recordInDb
-          ? normalizeDailyWaterRecord(recordInDb, settingGoal)
-          : normalizeDailyWaterRecord(
-              {
-                date,
-                goal: settingGoal,
-                intakes: [],
-              },
-              settingGoal,
-            ),
-      );
+      const nextRecord = recordInDb
+        ? normalizeDailyWaterRecord(recordInDb, settingGoal)
+        : buildEmptyWaterRecord(date, settingGoal);
+      waterRecordCacheByDate.set(date, nextRecord);
+      setWaterRecord(nextRecord);
+      setIsHydrated(true);
     } catch (error) {
       console.error('Failed to fetch water record:', error);
+      setIsHydrated(true);
     }
-  };
+  }, [date]);
 
   useEffect(() => {
+    const cachedRecord = waterRecordCacheByDate.get(date);
+    if (cachedRecord) {
+      setWaterRecord(cachedRecord);
+      setIsHydrated(true);
+    } else {
+      setWaterRecord(buildEmptyWaterRecord(date, 2000));
+      setIsHydrated(false);
+    }
+
     void fetchWater();
 
     const handleDbUpdate = (event: Event) => {
@@ -84,13 +102,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-  }, [date]);
+  }, [date, fetchWater]);
 
   const addWater = async (amount: number) => {
-    if (!waterRecord) {
-      return;
-    }
-
     try {
       const db = await getDB();
       const defaultGoal = waterRecord.goal || db.settings?.diet?.dailyWaterGoal || 2000;
@@ -105,7 +119,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         },
       );
 
+      waterRecordCacheByDate.set(date, record);
       setWaterRecord(record);
+      setIsHydrated(true);
       message.success(`已记录 +${amount}ml 💧`);
 
       if (waterRecord.amount < waterRecord.goal && record.amount >= record.goal) {
@@ -140,20 +156,21 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             defaultGoal: targetGoal,
           },
         );
+        waterRecordCacheByDate.set(date, record);
         setWaterRecord(record);
       } else {
-        setWaterRecord((previous) =>
-          previous
-            ? normalizeDailyWaterRecord(
-                {
-                  ...previous,
-                  goal: targetGoal,
-                  goalUpdatedAt: new Date().toISOString(),
-                },
-                targetGoal,
-              )
-            : null,
-        );
+        setWaterRecord((previous) => {
+          const nextRecord = normalizeDailyWaterRecord(
+            {
+              ...previous,
+              goal: targetGoal,
+              goalUpdatedAt: new Date().toISOString(),
+            },
+            targetGoal,
+          );
+          waterRecordCacheByDate.set(date, nextRecord);
+          return nextRecord;
+        });
       }
 
       setIsGoalModalVisible(false);
@@ -166,10 +183,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   };
 
   const handleDeleteIntake = async (intakeId: string) => {
-    if (!waterRecord) {
-      return;
-    }
-
     try {
       const { changed, record } = await softDeleteWaterIntake({
         date,
@@ -181,7 +194,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         return;
       }
 
+      waterRecordCacheByDate.set(date, record);
       setWaterRecord(record);
+      setIsHydrated(true);
       message.success('已撤销这次饮水记录');
     } catch (error) {
       console.error(error);
@@ -189,12 +204,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     }
   };
 
-  const rawPercent = waterRecord
-    ? Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100)
-    : 0;
-  const displayPercent = Math.min(100, Math.max(0, rawPercent));
+  const rawPercent = Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100);
+  const visualPercent = Math.min(100, Math.max(0, rawPercent));
+  const displayPercentText = `${Math.max(0, rawPercent)}%`;
+  const isOverGoal = rawPercent > 100;
 
-  const activeIntakes = [...(waterRecord?.intakes || [])]
+  const activeIntakes = [...(waterRecord.intakes || [])]
     .filter((intake) => !intake.deletedAt)
     .sort(
       (left, right) =>
@@ -215,7 +230,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     <>
       <Card
         variant="borderless"
-        className="water-tracker-card"
+        className={`water-tracker-card${isOverGoal ? ' water-tracker-card--over-goal' : ''}`}
+        data-water-hydrated={isHydrated ? 'true' : 'false'}
+        data-water-percent-raw={rawPercent}
         style={bgStyle}
         styles={{ body: { padding: '16px 24px' } }}
       >
@@ -228,10 +245,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <div className="water-tracker-card__ring">
+            <div className="water-tracker-card__ring" data-over-goal={isOverGoal ? 'true' : 'false'}>
               <Progress
                 type="circle"
-                percent={displayPercent}
+                percent={visualPercent}
                 size={72}
                 strokeColor="#4c8fef"
                 railColor="rgba(228, 231, 216, 0.9)"
@@ -243,7 +260,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                       fontWeight: 600,
                     }}
                   >
-                    {displayPercent}%
+                    {displayPercentText}
                   </span>
                 )}
               />
@@ -260,7 +277,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     size="small"
                     icon={<SettingOutlined />}
                     onClick={() => {
-                      setTargetGoal(waterRecord?.goal || 2000);
+                      setTargetGoal(waterRecord.goal || 2000);
                       setIsGoalModalVisible(true);
                     }}
                     style={{ color: token.colorTextSecondary }}
@@ -268,7 +285,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 </Tooltip>
               </div>
               <div style={{ fontSize: 13, color: token.colorTextSecondary }}>
-                {waterRecord?.amount || 0} / {waterRecord?.goal || 2000} ml
+                {waterRecord.amount || 0} / {waterRecord.goal || 2000} ml
               </div>
             </div>
           </div>
@@ -346,7 +363,17 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               ) : null}
             </div>
 
-            {activeIntakes.length > 0 ? (
+            {!isHydrated ? (
+              <Text
+                style={{
+                  display: 'block',
+                  fontSize: 12,
+                  color: token.colorTextSecondary,
+                }}
+              >
+                正在同步饮水记录...
+              </Text>
+            ) : activeIntakes.length > 0 ? (
               <div
                 style={{
                   display: 'flex',
@@ -364,7 +391,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                       gap: 12,
                       padding: '8px 10px',
                       borderRadius: 12,
-                      background: 'rgba(255, 255, 255, 0.55)',
+                      background: 'rgba(241, 249, 224, 0.58)',
                     }}
                   >
                     <Space size={10}>

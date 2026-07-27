@@ -36,6 +36,7 @@ import type {
 } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
+import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
 
 const { Text, Paragraph } = Typography;
 const healthAssets = figmaGreenhouseAssets.health;
@@ -299,14 +300,16 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           )}
         </div>
         <div className="health-sleep-history-footer">
-          <button
-            type="button"
-            className="health-sleep-history-all"
-            onClick={() => setShowAllHistory((previous) => !previous)}
-          >
-            <span>☰</span>
-            {showAllHistory ? '只看近14天' : '查看全部记录'}
-          </button>
+          <HealthRecordRangeSwitch
+            ariaLabel="睡眠历史显示范围"
+            className="health-sleep-history-range"
+            value={showAllHistory ? 'all' : 'recent'}
+            options={[
+              { value: 'recent', label: '近14天' },
+              { value: 'all', label: '全部' },
+            ]}
+            onChange={(value) => setShowAllHistory(value === 'all')}
+          />
           <img
             src={getHealthAssetUrl(sleepAssets.history.wateringCan)}
             alt=""
@@ -335,12 +338,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             }`}
             data-has-record={selectedRecord ? 'true' : 'false'}
           >
-            <img
-              src={getHealthAssetUrl(sleepAssets.mainRecord.bedBackground)}
-              alt=""
-              className="health-sleep-main-card__bed"
-              draggable={false}
-            />
+            <div
+              className="health-sleep-main-card__bed-shell"
+              data-testid="health-sleep-main-card-bed-fade"
+              aria-hidden="true"
+            >
+              <img
+                src={getHealthAssetUrl(sleepAssets.mainRecord.bedBackground)}
+                alt=""
+                className="health-sleep-main-card__bed"
+                draggable={false}
+              />
+            </div>
             {selectedRecord ? (
               <div className="health-sleep-main-card__content">
                 <strong>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</strong>
@@ -379,50 +388,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           </div>
         </section>
 
-        <section
-          className="health-record-glass-panel health-sleep-trend-panel"
-          data-testid="health-sleep-trend-panel"
-        >
-          <div className="health-record-panel-header">
-            <div className="health-record-panel-title">
-              <img src={getHealthAssetUrl(sleepAssets.trend.titleIcon)} alt="" draggable={false} />
-              <span>睡眠趋势洞察（近七天）</span>
-            </div>
-          </div>
-          <div className="health-sleep-trend-body">
-            <div className="health-sleep-trend-copy">
-              <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
-              <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
-              <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
-              <Text>{`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}</Text>
-              <Paragraph type="secondary">{`建议：${trend.suggestion}`}</Paragraph>
-            </div>
-            <div className="health-sleep-trend-chart" aria-label="近七天睡眠时长">
-              {[12, 8, 4, 0].map((tick) => (
-                <span key={tick} className={`health-sleep-trend-chart__tick health-sleep-trend-chart__tick--${tick}`}>
-                  {tick}h
-                </span>
-              ))}
-              <div className="health-sleep-trend-chart__bars">
-                {trendRecords.map((record) => (
-                  <div key={record.id} className="health-sleep-trend-chart__bar-cell">
-                    <span
-                      className="health-sleep-trend-chart__bar"
-                      style={{ height: `${Math.min(100, Math.max(10, (record.duration / 720) * 100))}%` }}
-                    />
-                    <small>{dayjs(record.date).format('M/D')}</small>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-          <img src={getHealthAssetUrl(sleepAssets.trend.leftVine)} alt="" className="health-sleep-trend-panel__left-decor" draggable={false} />
-          <img src={getHealthAssetUrl(sleepAssets.trend.fenceDecor)} alt="" className="health-sleep-trend-panel__fence-decor" draggable={false} />
-          <img src={getHealthAssetUrl(sleepAssets.trend.rightPlant)} alt="" className="health-sleep-trend-panel__right-decor" draggable={false} />
-        </section>
-      </div>
-
-      <aside className="health-sleep-side-column">
         <section
           className="health-record-glass-panel health-sleep-import-panel"
           data-testid="health-sleep-import-panel"
@@ -562,22 +527,49 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <img src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)} alt="" className="health-sleep-import-panel__garden-decor" draggable={false} />
           <img src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)} alt="" className="health-sleep-import-panel__lower-decor" draggable={false} />
         </section>
+      </div>
 
+      <aside className="health-sleep-side-column">
         <section
-          className="health-record-glass-panel health-sleep-tip-panel"
-          data-testid="health-sleep-tip-panel"
+          className="health-record-glass-panel health-sleep-trend-panel"
+          data-testid="health-sleep-trend-panel"
         >
           <div className="health-record-panel-header">
             <div className="health-record-panel-title">
-              <img src={getHealthAssetUrl(sleepAssets.tipPanel.titleIcon)} alt="" draggable={false} />
-              <span>小贴士</span>
+              <img src={getHealthAssetUrl(sleepAssets.trend.titleIcon)} alt="" draggable={false} />
+              <span>睡眠趋势洞察（近七天）</span>
             </div>
           </div>
-          <p>
-            每天固定作息，睡前避免刺激性内容，有助于提升睡眠质量。
-            保持规律，身体会记住节奏。
-          </p>
-          <img src={getHealthAssetUrl(sleepAssets.tipPanel.plantDecor)} alt="" className="health-sleep-tip-panel__decor" draggable={false} />
+          <div className="health-sleep-trend-body">
+            <div className="health-sleep-trend-copy">
+              <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
+              <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
+              <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
+              <Text>{`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}</Text>
+              <Paragraph type="secondary">{`建议：${trend.suggestion}`}</Paragraph>
+            </div>
+            <div className="health-sleep-trend-chart" aria-label="近七天睡眠时长">
+              {[12, 8, 4, 0].map((tick) => (
+                <span key={tick} className={`health-sleep-trend-chart__tick health-sleep-trend-chart__tick--${tick}`}>
+                  {tick}h
+                </span>
+              ))}
+              <div className="health-sleep-trend-chart__bars">
+                {trendRecords.map((record) => (
+                  <div key={record.id} className="health-sleep-trend-chart__bar-cell">
+                    <span
+                      className="health-sleep-trend-chart__bar"
+                      style={{ height: `${Math.min(100, Math.max(10, (record.duration / 720) * 100))}%` }}
+                    />
+                    <small>{dayjs(record.date).format('M/D')}</small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <img src={getHealthAssetUrl(sleepAssets.trend.leftVine)} alt="" className="health-sleep-trend-panel__left-decor" draggable={false} />
+          <img src={getHealthAssetUrl(sleepAssets.trend.fenceDecor)} alt="" className="health-sleep-trend-panel__fence-decor" draggable={false} />
+          <img src={getHealthAssetUrl(sleepAssets.trend.rightPlant)} alt="" className="health-sleep-trend-panel__right-decor" draggable={false} />
         </section>
       </aside>
     </section>

@@ -16,6 +16,7 @@ import WaterTracker from '../../DietRecord/components/WaterTracker';
 import DietFavoritesPanel from '../../DietRecord/components/DietFavoritesPanel';
 import DietQuickEntryCard from '../../DietRecord/components/DietQuickEntryCard';
 import DietTimeline from '../../DietRecord/components/DietTimeline';
+import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
 
 const healthAssets = figmaGreenhouseAssets.health;
 const dietAssets = figmaGreenhouseAssetGroups.health.diet;
@@ -164,14 +165,16 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           )}
         </div>
         <div className="health-diet-timeline-footer">
-          <button
-            type="button"
-            className="health-diet-timeline-all"
-            onClick={() => setShowAllDates((previous) => !previous)}
-          >
-            <span>☰</span>
-            {showAllDates ? '只看当天' : '查看全部记录'}
-          </button>
+          <HealthRecordRangeSwitch
+            ariaLabel="饮食记录显示范围"
+            className="health-diet-timeline-range"
+            value={showAllDates ? 'all' : 'day'}
+            options={[
+              { value: 'day', label: '当天' },
+              { value: 'all', label: '全部' },
+            ]}
+            onChange={(value) => setShowAllDates(value === 'all')}
+          />
           <img
             src={getHealthAssetUrl(dietAssets.timeline.wateringCan)}
             alt=""
