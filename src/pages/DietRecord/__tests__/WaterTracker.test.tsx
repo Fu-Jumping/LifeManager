@@ -460,4 +460,19 @@ describe('WaterTracker', () => {
       expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
     });
   });
+
+  it('aligns the brush backdrop inside the progress ring container', async () => {
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
+    });
+
+    const backdrop = document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]');
+    const ring = document.querySelector('.water-tracker-card__ring');
+
+    expect(backdrop).not.toBeNull();
+    expect(ring).not.toBeNull();
+    expect(ring).toContainElement(backdrop as HTMLElement);
+  });
 });

@@ -137,7 +137,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
       onSelectedDateChange={setSelectedDate}
     >
       {activeSection === 'sleep' ? (
-        <SleepHealthSection selectedDate={selectedDate} />
+        <SleepHealthSection selectedDate={selectedDate} onSelectDate={setSelectedDate} />
       ) : (
         <DietHealthSection selectedDate={selectedDate} />
       )}

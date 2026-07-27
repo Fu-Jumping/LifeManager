@@ -221,13 +221,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         style={bgStyle}
         styles={{ body: { padding: '16px 24px' } }}
       >
-        <img
-          src={getHealthAssetUrl(dietAssets.water.progressBackdrop)}
-          alt=""
-          className="water-tracker-card__progress-backdrop"
-          data-asset-name={dietAssets.water.progressBackdrop}
-          draggable={false}
-        />
         <div className="water-tracker-card__content">
           <div
             style={{
@@ -237,24 +230,33 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             }}
           >
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <Progress
-              type="circle"
-              percent={percent}
-              size={60}
-              strokeColor="#1677ff"
-              railColor="rgba(22, 119, 255, 0.1)"
-              format={() => (
-                <span
-                  style={{
-                    color: token.colorText,
-                    fontSize: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  {percent}%
-                </span>
-              )}
-            />
+            <div className="water-tracker-card__ring">
+              <img
+                src={getHealthAssetUrl(dietAssets.water.progressBackdrop)}
+                alt=""
+                className="water-tracker-card__progress-backdrop"
+                data-asset-name={dietAssets.water.progressBackdrop}
+                draggable={false}
+              />
+              <Progress
+                type="circle"
+                percent={percent}
+                size={72}
+                strokeColor="#4c8fef"
+                railColor="rgba(228, 231, 216, 0.9)"
+                format={() => (
+                  <span
+                    style={{
+                      color: token.colorText,
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {percent}%
+                  </span>
+                )}
+              />
+            </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Text strong style={{ fontSize: 16, color: token.colorText }}>
@@ -295,7 +297,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                   />
                 )}
                 onClick={() => void addWater(200)}
-                style={{ background: token.colorInfo, borderColor: token.colorInfo }}
+                style={{
+                  width: 40,
+                  height: 40,
+                  background: '#4c8fef',
+                  borderColor: '#4c8fef',
+                }}
               />
             </Tooltip>
             <Tooltip title="喝了一瓶水 (500ml)">
@@ -313,8 +320,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 )}
                 onClick={() => void addWater(500)}
                 style={{
-                  background: token.colorInfoActive,
-                  borderColor: token.colorInfoActive,
+                  width: 40,
+                  height: 40,
+                  background: '#4c8fef',
+                  borderColor: '#4c8fef',
                 }}
               />
             </Tooltip>

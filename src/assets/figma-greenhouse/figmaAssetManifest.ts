@@ -806,12 +806,12 @@ export const figmaGreenhouseAssetGroups = {
       trend: {
         titleIcon: 'ms1yl0ns-4lne169.svg',
         lineIcon: 'ms1yl0ns-rd8yftl.svg',
-        leftPlant: 'ms1yl0o3-wl6fbs2.png',
+        leftVine: 'ms1yl0o3-59bztup.png',
         fenceDecor: 'ms1yl0o3-mw6z7uq.png',
-        rightPlant: 'ms1yl0o3-59bztup.png',
+        rightPlant: 'ms1yl0o3-wl6fbs2.png',
       },
       importPanel: {
-        topPlant: 'ms1yl0o3-5175bgt.png',
+        bottomGarden: 'ms1yl0o3-5175bgt.png',
         titleIcon: 'ms1yl0ns-wpenug5.svg',
         dropdownIcon: 'ms1yl0ns-hxot3f7.png',
         uploadIcon: 'ms1yl0ns-a4wpyu3.svg',

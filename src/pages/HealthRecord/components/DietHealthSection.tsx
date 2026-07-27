@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   App,
 } from 'antd';
@@ -10,7 +10,8 @@ import {
 import type { DietFavorite, DietRecord } from '../../../types';
 import { saveDietFavorite } from '../../../commands/wellness';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import { getDB } from '../../../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import WaterTracker from '../../DietRecord/components/WaterTracker';
 import DietFavoritesPanel from '../../DietRecord/components/DietFavoritesPanel';
 import DietQuickEntryCard from '../../DietRecord/components/DietQuickEntryCard';
@@ -31,10 +32,49 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const { message } = App.useApp();
   const [editingRecord, setEditingRecord] = useState<DietRecord | null>(null);
   const [activeFavorite, setActiveFavorite] = useState<DietFavorite | null>(null);
+  const [showAllDates, setShowAllDates] = useState(false);
+  const [recordDates, setRecordDates] = useState<string[]>([]);
   const timelineScrollbar = useTransientScrollbar();
   const entryScrollbar = useTransientScrollbar();
   const sideScrollbar = useTransientScrollbar();
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
+
+  const fetchRecordDates = useCallback(async () => {
+    try {
+      const db = await getDB();
+      const dates = Array.from(new Set(
+        (db.dietRecords ?? [])
+          .filter(isActiveSyncEntity)
+          .map((record) => record.date),
+      ))
+        .sort((left, right) => right.localeCompare(left))
+        .slice(0, 14);
+      setRecordDates(dates);
+    } catch (error) {
+      console.error('Failed to fetch diet record dates:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showAllDates) {
+      return;
+    }
+
+    void fetchRecordDates();
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (detail?.key === 'dietRecords') {
+        void fetchRecordDates();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
+  }, [fetchRecordDates, showAllDates]);
+
+  const handleEditTimelineRecord = (record: DietRecord) => {
+    setEditingRecord(record);
+    setActiveFavorite(null);
+  };
 
   const handleFavoriteRecord = async (record: DietRecord) => {
     try {
@@ -80,7 +120,9 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         <div className="health-record-panel-header">
           <div className="health-record-panel-title">
             <img src={getHealthAssetUrl(dietAssets.timeline.titleIcon)} alt="" draggable={false} />
-            <span>{selectedDate.format('M月D日')} 饮食记录</span>
+            <span>
+              {showAllDates ? '最近饮食记录' : `${selectedDate.format('M月D日')} 饮食记录`}
+            </span>
           </div>
         </div>
         <div
@@ -88,27 +130,55 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           className={`health-diet-timeline-scroll ${timelineScrollbar.scrollbarClassName}`}
           onScroll={timelineScrollbar.handleScroll}
         >
-          <DietTimeline
-            date={selectedDateText}
-            onEditRecord={(record) => {
-              setEditingRecord(record);
-              setActiveFavorite(null);
-            }}
-            onFavoriteRecord={(record) => {
-              void handleFavoriteRecord(record);
-            }}
+          {showAllDates ? (
+            recordDates.length === 0 ? (
+              <DietTimeline
+                date={selectedDateText}
+                onEditRecord={handleEditTimelineRecord}
+                onFavoriteRecord={(record) => {
+                  void handleFavoriteRecord(record);
+                }}
+              />
+            ) : (
+              recordDates.map((dateText) => (
+                <div key={dateText} className="health-diet-timeline-day">
+                  <h4>{dateText}</h4>
+                  <DietTimeline
+                    date={dateText}
+                    onEditRecord={handleEditTimelineRecord}
+                    onFavoriteRecord={(record) => {
+                      void handleFavoriteRecord(record);
+                    }}
+                  />
+                </div>
+              ))
+            )
+          ) : (
+            <DietTimeline
+              date={selectedDateText}
+              onEditRecord={handleEditTimelineRecord}
+              onFavoriteRecord={(record) => {
+                void handleFavoriteRecord(record);
+              }}
+            />
+          )}
+        </div>
+        <div className="health-diet-timeline-footer">
+          <button
+            type="button"
+            className="health-diet-timeline-all"
+            onClick={() => setShowAllDates((previous) => !previous)}
+          >
+            <span>☰</span>
+            {showAllDates ? '只看当天' : '查看全部记录'}
+          </button>
+          <img
+            src={getHealthAssetUrl(dietAssets.timeline.wateringCan)}
+            alt=""
+            className="health-diet-timeline-column__decor"
+            draggable={false}
           />
         </div>
-        <button type="button" className="health-diet-timeline-all">
-          <span>☰</span>
-          查看全部记录
-        </button>
-        <img
-          src={getHealthAssetUrl(dietAssets.timeline.wateringCan)}
-          alt=""
-          className="health-diet-timeline-column__decor"
-          draggable={false}
-        />
       </aside>
 
       <section

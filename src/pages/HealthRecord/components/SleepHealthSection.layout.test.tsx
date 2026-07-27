@@ -1,6 +1,6 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SleepRecord } from '../../../types';
@@ -43,6 +43,12 @@ const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord =>
   wakeEnergy: overrides.wakeEnergy ?? 4,
 });
 
+const threeRecords = () => [
+  createSleepRecord(),
+  createSleepRecord({ id: 'sleep-2', date: '2026-05-09', duration: 450, quality: 3 }),
+  createSleepRecord({ id: 'sleep-3', date: '2026-05-08', duration: 510, quality: 5 }),
+];
+
 describe('SleepHealthSection layout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -50,11 +56,7 @@ describe('SleepHealthSection layout', () => {
 
   it('renders the sleep greenhouse three-column workspace and transient history scroll', async () => {
     getDBMock.mockResolvedValue({
-      sleepRecords: [
-        createSleepRecord(),
-        createSleepRecord({ id: 'sleep-2', date: '2026-05-09', duration: 450, quality: 3 }),
-        createSleepRecord({ id: 'sleep-3', date: '2026-05-08', duration: 510, quality: 5 }),
-      ],
+      sleepRecords: threeRecords(),
     });
 
     render(
@@ -73,5 +75,136 @@ describe('SleepHealthSection layout', () => {
     expect(screen.getByText('23:00 - 07:00')).toBeInTheDocument();
     expect(screen.getByText(/平均睡眠时长/)).toBeInTheDocument();
     expect(screen.getByText('手动导入设备CSV')).toBeInTheDocument();
+  });
+
+  it('keeps the edit button inside the main sleep card with the pencil icon', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: threeRecords(),
+    });
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
+      </App>,
+    );
+
+    const editButton = await screen.findByRole('button', { name: /编辑睡眠/ });
+    const mainCard = screen
+      .getByTestId('health-sleep-main-panel')
+      .querySelector('.health-sleep-main-card');
+
+    expect(mainCard).not.toBeNull();
+    expect(mainCard).toContainElement(editButton);
+    expect(editButton.querySelector('img')).not.toBeNull();
+  });
+
+  it('lets users pick a date from history and marks the selected item with a chevron', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: threeRecords(),
+    });
+    const onSelectDate = vi.fn();
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} onSelectDate={onSelectDate} />
+      </App>,
+    );
+
+    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
+    const items = Array.from(
+      historyScroll.querySelectorAll<HTMLButtonElement>('.health-sleep-history-item'),
+    );
+    expect(items).toHaveLength(3);
+
+    const selectedItem = items.find((item) => item.classList.contains('is-selected'));
+    expect(selectedItem).toBeDefined();
+    expect(selectedItem?.textContent).toContain('2026-05-10');
+    expect(selectedItem?.querySelector('.health-sleep-history-item__chevron')).not.toBeNull();
+
+    const unselected = items.filter((item) => item !== selectedItem);
+    for (const item of unselected) {
+      expect(item.querySelector('.health-sleep-history-item__chevron')).toBeNull();
+    }
+
+    fireEvent.click(unselected[0]);
+    expect(onSelectDate).toHaveBeenCalledTimes(1);
+    expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe('2026-05-09');
+  });
+
+  it('alternates inactive history icons between the first and later unselected items', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: threeRecords(),
+    });
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
+      </App>,
+    );
+
+    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
+    const items = Array.from(
+      historyScroll.querySelectorAll<HTMLButtonElement>('.health-sleep-history-item'),
+    );
+    const iconSrcOf = (item: HTMLButtonElement) => item.querySelector('img')?.getAttribute('src') ?? '';
+    const pathCount = (src: string) => (src.match(/%3cpath/g) ?? []).length;
+
+    // 选中项使用带 Z 字双路径的 active 月亮；首条未选中用 inactive；其余用 alternate。
+    expect(pathCount(iconSrcOf(items[0]))).toBe(2);
+    expect(pathCount(iconSrcOf(items[1]))).toBe(1);
+    expect(pathCount(iconSrcOf(items[2]))).toBe(1);
+    expect(iconSrcOf(items[1])).not.toBe(iconSrcOf(items[2]));
+  });
+
+  it('toggles the history list between recent 14 days and all records', async () => {
+    const manyRecords = Array.from({ length: 16 }, (_, index) => createSleepRecord({
+      id: `sleep-${index}`,
+      date: dayjs('2026-05-10').subtract(index, 'day').format('YYYY-MM-DD'),
+    }));
+    getDBMock.mockResolvedValue({
+      sleepRecords: manyRecords,
+    });
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
+      </App>,
+    );
+
+    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
+    expect(
+      historyScroll.querySelectorAll('.health-sleep-history-item'),
+    ).toHaveLength(14);
+    expect(screen.getByText('历史记录(最近14天)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /查看全部记录/ }));
+
+    expect(
+      historyScroll.querySelectorAll('.health-sleep-history-item'),
+    ).toHaveLength(16);
+    expect(screen.getByText('历史记录(全部)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /只看近14天/ }));
+
+    expect(
+      historyScroll.querySelectorAll('.health-sleep-history-item'),
+    ).toHaveLength(14);
+  });
+
+  it('renders trend chart labels in M/D form', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: threeRecords(),
+    });
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
+      </App>,
+    );
+
+    const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
+    expect(trendPanel.textContent).toContain('5/10');
+    expect(trendPanel.textContent).toContain('5/9');
+    expect(trendPanel.textContent).not.toContain('05/10');
   });
 });

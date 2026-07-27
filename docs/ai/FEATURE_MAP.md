@@ -340,6 +340,7 @@
   - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃。
   - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
   - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
+  - 2026-07-27 细节打磨收口：睡眠历史条目可点击切换日期，选中项带右缘箭头；睡眠与饮食左栏 `查看全部记录` 可在"最近窗口 / 全部或最近 14 天"间切换；`编辑睡眠` 按钮位于床图卡底部；趋势卡藤蔓在左、植物在右；饮水卡蓝色笔触对齐进度环盒。排查与计划见 `docs/plans/2026-07-27-health-record-greenhouse-polish-audit.md` 与 `docs/plans/2026-07-27-health-record-greenhouse-polish-fix-plan.md`。
 - 典型测试：
   - `src/App.scenicPageLayout.test.tsx`
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
@@ -362,6 +363,11 @@
   - `health-diet-layout`
   - `health-sleep-history-scroll`
   - `health-diet-timeline-scroll`
+  - `health-sleep-history-item__chevron`
+  - `health-sleep-main-card__edit-button`
+  - `health-sleep-import-confirm`
+  - `water-tracker-card__ring`
+  - `health-diet-timeline-day`
   - `figmaGreenhouseAssetGroups.health`
 
 ## 10. 主题与用户选项
