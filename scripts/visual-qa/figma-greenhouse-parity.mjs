@@ -2580,7 +2580,6 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
         'ms1ylwks-ra8lxwo.png',
         'ms1ylwl2-f3o1s2c.png',
         'ms1ylwl2-l6lb7of.png',
-        'ms1ylwks-mjh0q0p.png',
         'ms1ylwks-o62sjcx.svg',
         'ms1ylwks-zh9kqe7.svg',
       ],
@@ -2606,6 +2605,17 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
       src: node.getAttribute('src') ?? '',
       assetName: node.getAttribute('data-asset-name') ?? '',
     }));
+  const sectionSwitch = document.querySelector('.health-record-section-switch');
+  const sectionSwitchThumb = document.querySelector('[data-testid="health-record-section-switch-thumb"]');
+  const sectionSwitchThumbStyle = sectionSwitchThumb ? window.getComputedStyle(sectionSwitchThumb) : null;
+  const sleepMainCard = document.querySelector('.health-sleep-main-card');
+  const sleepEditButton = document.querySelector('.health-sleep-main-card__edit-button');
+  const sleepContent = document.querySelector('.health-sleep-main-card__content');
+  const waterProgressBackdrop = document.querySelector(
+    '.water-tracker-card__progress-backdrop, [data-asset-name="ms1ylwks-mjh0q0p.png"]',
+  );
+  const dietEntryScroll = document.querySelector('[data-testid="health-diet-entry-scroll"]');
+  const dietEntryActions = document.querySelector('[data-testid="diet-quick-entry-actions"]');
   const html = document.documentElement.innerHTML;
 
   return {
@@ -2641,6 +2651,24 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     expectedBackgroundAsset: expected.background,
     expectedHeroAsset: expected.hero,
     expectedActiveClass: expected.activeClass,
+    hasTopAIEntry: Boolean(document.querySelector('[data-testid="health-record-ai-chat-entry"]')),
+    sectionSwitchActive: sectionSwitch?.getAttribute('data-active-section') ?? null,
+    hasSectionSwitchThumb: Boolean(sectionSwitchThumb),
+    sectionSwitchThumbTransitionProperty: sectionSwitchThumbStyle?.transitionProperty ?? '',
+    sectionSwitchThumbTransitionDuration: sectionSwitchThumbStyle?.transitionDuration ?? '',
+    sleepMainCardBox: rectFor(sleepMainCard),
+    sleepMainCardClassName: sleepMainCard?.className ?? '',
+    sleepMainCardHasRecord: sleepMainCard?.getAttribute('data-has-record') ?? null,
+    sleepEditButtonBox: rectFor(sleepEditButton),
+    sleepEditButtonClassName: sleepEditButton?.className ?? '',
+    sleepContentBox: rectFor(sleepContent),
+    sleepContentText: sleepContent?.textContent ?? '',
+    hasWaterProgressBackdrop: Boolean(waterProgressBackdrop),
+    hasDietEntryActions: Boolean(dietEntryActions),
+    dietEntryActionsText: dietEntryActions?.textContent ?? '',
+    dietEntryActionsInsideFieldScroll: Boolean(
+      dietEntryScroll && dietEntryActions && dietEntryScroll.contains(dietEntryActions),
+    ),
     containsDirectFigmaReference: html.includes('.figma'),
     documentScrollHeight: document.documentElement.scrollHeight,
     documentClientHeight: document.documentElement.clientHeight,
@@ -2651,6 +2679,12 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
 
 const assertHealthChecks = (checks, viewport) => {
   const failures = [];
+  const boxesOverlap = (left, right) => Boolean(left && right
+    && left.left < right.right
+    && left.right > right.left
+    && left.top < right.bottom
+    && left.bottom > right.top);
+
   if (!checks.hasScene) failures.push('missing health record scene');
   if (!checks.hasWorkspace) failures.push('missing health record workspace');
   if (!checks.hasHero) failures.push('missing health record hero');
@@ -2682,6 +2716,24 @@ const assertHealthChecks = (checks, viewport) => {
   }
   if (checks.containsDirectFigmaReference) {
     failures.push('health scene contains direct .figma runtime references');
+  }
+  if (checks.hasTopAIEntry) {
+    failures.push('health scene must not render the removed top AI assistant entry');
+  }
+  if (!checks.hasSectionSwitchThumb) {
+    failures.push('health section switch is missing the animated thumb layer');
+  }
+  if (checks.sectionSwitchActive !== checks.expectedSection) {
+    failures.push(`health section switch active state is ${checks.sectionSwitchActive}, expected ${checks.expectedSection}`);
+  }
+  if (
+    checks.hasSectionSwitchThumb
+    && !/(transform|width|all)/.test(String(checks.sectionSwitchThumbTransitionProperty ?? ''))
+    && !String(checks.sectionSwitchThumbTransitionDuration ?? '').includes('220ms')
+  ) {
+    failures.push(
+      `health section switch thumb lacks movement transition: property=${checks.sectionSwitchThumbTransitionProperty}, duration=${checks.sectionSwitchThumbTransitionDuration}`,
+    );
   }
 
   const assetText = `${JSON.stringify(checks.renderedAssetSources)} ${checks.sceneBackgroundImage ?? ''} ${checks.healthSurfaceAsset ?? ''}`;
@@ -2752,6 +2804,51 @@ const assertHealthChecks = (checks, viewport) => {
   }
   if (!checks.layoutBox || checks.layoutBox.right > viewport.width + 2 || checks.layoutBox.left < -2) {
     failures.push(`health layout escapes viewport horizontally: ${JSON.stringify(checks.layoutBox)}`);
+  }
+  if (checks.expectedSection === 'sleep') {
+    if (checks.sleepMainCardHasRecord !== 'true') {
+      failures.push(`health sleep visual QA must cover the record state, got data-has-record=${checks.sleepMainCardHasRecord}`);
+    }
+    if (!String(checks.sleepMainCardClassName ?? '').includes('health-sleep-main-card--has-record')) {
+      failures.push(`health sleep main card lacks has-record modifier: ${checks.sleepMainCardClassName}`);
+    }
+    if (!String(checks.sleepEditButtonClassName ?? '').includes('health-sleep-main-card__edit-button--record')) {
+      failures.push(`health sleep edit button lacks record modifier: ${checks.sleepEditButtonClassName}`);
+    }
+    if (checks.sleepMainCardBox && checks.sleepEditButtonBox) {
+      const topGap = checks.sleepEditButtonBox.top - checks.sleepMainCardBox.top;
+      const rightGap = checks.sleepMainCardBox.right - checks.sleepEditButtonBox.right;
+      if (topGap < -1 || topGap > 56 || rightGap < -1 || rightGap > 56) {
+        failures.push(`health sleep edit button is not pinned to the upper-right corner: topGap=${topGap}, rightGap=${rightGap}`);
+      }
+    } else {
+      failures.push(`health sleep main card or edit button missing: card=${JSON.stringify(checks.sleepMainCardBox)}, button=${JSON.stringify(checks.sleepEditButtonBox)}`);
+    }
+    if (boxesOverlap(checks.sleepEditButtonBox, checks.sleepContentBox)) {
+      failures.push(
+        `health sleep edit button overlaps record content: button=${JSON.stringify(checks.sleepEditButtonBox)}, content=${JSON.stringify(checks.sleepContentBox)}`,
+      );
+    }
+    if (!String(checks.sleepContentText ?? '').includes('起床精力') || !String(checks.sleepContentText ?? '').includes('入睡耗时')) {
+      failures.push(`health sleep record detail text is missing: ${checks.sleepContentText}`);
+    }
+  }
+  if (checks.expectedSection === 'diet') {
+    if (checks.hasWaterProgressBackdrop) {
+      failures.push('health diet water tracker still renders the old fixed blue progress backdrop');
+    }
+    if (!checks.hasDietEntryActions) {
+      failures.push('health diet quick-entry actions are missing');
+    }
+    if (checks.dietEntryActionsInsideFieldScroll) {
+      failures.push('health diet quick-entry actions must stay outside the field scroll area');
+    }
+    const actionText = String(checks.dietEntryActionsText ?? '').replace(/\s+/g, '');
+    for (const label of ['保存到常吃', '清空', '保存记录']) {
+      if (!actionText.includes(label)) {
+        failures.push(`health diet quick-entry actions missing "${label}": ${checks.dietEntryActionsText}`);
+      }
+    }
   }
 
   if (failures.length > 0) {

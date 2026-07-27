@@ -191,15 +191,14 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             <span>{editingRecord ? '编辑这顿饭' : '记录一餐'}</span>
           </div>
         </div>
-        <div
-          data-testid="health-diet-entry-scroll"
-          className={`health-diet-entry-scroll ${entryScrollbar.scrollbarClassName}`}
-          onScroll={entryScrollbar.handleScroll}
-        >
+        <div className="health-diet-entry-shell">
           <DietQuickEntryCard
             date={selectedDateText}
             editingRecord={editingRecord}
             activeFavorite={activeFavorite}
+            fieldScrollTestId="health-diet-entry-scroll"
+            fieldScrollClassName={`health-diet-entry-scroll ${entryScrollbar.scrollbarClassName}`}
+            onFieldScroll={entryScrollbar.handleScroll}
             onSaved={() => {
               setEditingRecord(null);
               setActiveFavorite(null);

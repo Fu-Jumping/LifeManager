@@ -327,7 +327,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               <span>睡眠主记录</span>
             </div>
           </div>
-          <div className="health-sleep-main-card">
+          <div
+            className={`health-sleep-main-card ${
+              selectedRecord
+                ? 'health-sleep-main-card--has-record'
+                : 'health-sleep-main-card--empty'
+            }`}
+            data-has-record={selectedRecord ? 'true' : 'false'}
+          >
             <img
               src={getHealthAssetUrl(sleepAssets.mainRecord.bedBackground)}
               alt=""
@@ -355,7 +362,11 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             )}
             <Button
               type="primary"
-              className="health-sleep-main-card__edit-button"
+              className={`health-sleep-main-card__edit-button ${
+                selectedRecord
+                  ? 'health-sleep-main-card__edit-button--record'
+                  : 'health-sleep-main-card__edit-button--empty'
+              }`}
               onClick={() => setEditorVisible(true)}
             >
               <img

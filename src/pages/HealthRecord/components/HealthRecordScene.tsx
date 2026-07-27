@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, DatePicker } from 'antd';
-import { CalendarOutlined, RobotOutlined } from '@ant-design/icons';
+import { CalendarOutlined } from '@ant-design/icons';
 import type { Dayjs } from 'dayjs';
 import {
   figmaGreenhouseAssetGroups,
@@ -17,10 +17,8 @@ interface HealthRecordSceneProps {
   sectionIntro: string;
   isToday: boolean;
   onSectionChange: (section: HealthRecordSection) => void;
-  onOpenAIAssistant: () => void;
   onTodayClick: () => void;
   onSelectedDateChange: (date: Dayjs) => void;
-  hasAIAssistant: boolean;
   children: React.ReactNode;
 }
 
@@ -37,10 +35,8 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   sectionIntro,
   isToday,
   onSectionChange,
-  onOpenAIAssistant,
   onTodayClick,
   onSelectedDateChange,
-  hasAIAssistant,
   children,
 }) => {
   const activeGroups = activeSection === 'sleep' ? healthGroups.sleep : healthGroups.diet;
@@ -76,7 +72,17 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
           </div>
 
           <div className="health-record-figma-scene__hero-controls">
-            <div className="health-record-section-switch" role="tablist" aria-label="健康记录子界面">
+            <div
+              className="health-record-section-switch"
+              role="tablist"
+              aria-label="健康记录子界面"
+              data-active-section={activeSection}
+            >
+              <span
+                className="health-record-section-switch__thumb"
+                data-testid="health-record-section-switch-thumb"
+                aria-hidden="true"
+              />
               <button
                 type="button"
                 role="tab"
@@ -108,16 +114,6 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
                 <span>饮食/饮水</span>
               </button>
             </div>
-
-            <Button
-              data-testid="health-record-ai-chat-entry"
-              className="health-record-hero-button health-record-hero-button--ai"
-              icon={<RobotOutlined />}
-              disabled={!hasAIAssistant}
-              onClick={onOpenAIAssistant}
-            >
-              AI 助手
-            </Button>
 
             <Button
               className="health-record-hero-button"

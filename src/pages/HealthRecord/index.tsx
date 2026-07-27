@@ -9,8 +9,6 @@ import type {
 import DietHealthSection from './components/DietHealthSection';
 import HealthRecordScene, { type HealthRecordSection } from './components/HealthRecordScene';
 import SleepHealthSection from './components/SleepHealthSection';
-import { buildHealthRecordAIContextSummary } from '../../shared/ai/entryContextSummary';
-import { buildAIAssistantLaunchRequest } from '../../shared/ai/entrySourceUi';
 
 dayjs.locale('zh-cn');
 
@@ -50,7 +48,6 @@ const resolveInitialSelectedDate = (
 };
 
 const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
-  onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
   onAIContextStateChange,
@@ -80,33 +77,6 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
 
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const isToday = selectedDate.isSame(dayjs(), 'day');
-  const healthRecordAIContextSummary = useMemo(
-    () => buildHealthRecordAIContextSummary({
-      selectedDate: selectedDateText,
-      activeSection,
-    }),
-    [activeSection, selectedDateText],
-  );
-  const handleOpenHealthRecordAIAssistant = () => {
-    if (!onOpenAIAssistant) {
-      return;
-    }
-
-    const sectionPrompt = activeSection === 'sleep'
-      ? `请结合 ${selectedDateText} 的睡眠记录上下文，帮我补记、回看或分析睡眠和恢复感：\n\n`
-      : `请结合 ${selectedDateText} 的饮食/饮水记录上下文，帮我补记、回看或分析健康线索：\n\n`;
-
-    onOpenAIAssistant(buildAIAssistantLaunchRequest('health-record', {
-      initialIntent: 'parse',
-      activeDate: selectedDateText,
-      suggestedInput: sectionPrompt,
-      contextSummary: healthRecordAIContextSummary,
-      sourceState: {
-        selectedDate: selectedDateText,
-        activeSection,
-      },
-    }));
-  };
   const sectionIntro = useMemo(
     () => (
       activeSection === 'sleep'
@@ -130,9 +100,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
       selectedDateText={selectedDateText}
       sectionIntro={sectionIntro}
       isToday={isToday}
-      hasAIAssistant={Boolean(onOpenAIAssistant)}
       onSectionChange={setActiveSection}
-      onOpenAIAssistant={handleOpenHealthRecordAIAssistant}
       onTodayClick={() => setSelectedDate(dayjs())}
       onSelectedDateChange={setSelectedDate}
     >

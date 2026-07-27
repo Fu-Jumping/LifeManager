@@ -189,12 +189,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     }
   };
 
-  const percent = waterRecord
-    ? Math.min(
-        100,
-        Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100),
-      )
+  const rawPercent = waterRecord
+    ? Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100)
     : 0;
+  const displayPercent = Math.min(100, Math.max(0, rawPercent));
 
   const activeIntakes = [...(waterRecord?.intakes || [])]
     .filter((intake) => !intake.deletedAt)
@@ -229,18 +227,11 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               justifyContent: 'space-between',
             }}
           >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <div className="water-tracker-card__ring">
-              <img
-                src={getHealthAssetUrl(dietAssets.water.progressBackdrop)}
-                alt=""
-                className="water-tracker-card__progress-backdrop"
-                data-asset-name={dietAssets.water.progressBackdrop}
-                draggable={false}
-              />
               <Progress
                 type="circle"
-                percent={percent}
+                percent={displayPercent}
                 size={72}
                 strokeColor="#4c8fef"
                 railColor="rgba(228, 231, 216, 0.9)"
@@ -252,7 +243,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                       fontWeight: 600,
                     }}
                   >
-                    {percent}%
+                    {displayPercent}%
                   </span>
                 )}
               />
@@ -288,6 +279,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 aria-label="add-water-200"
                 type="primary"
                 shape="circle"
+                className="water-tracker-card__quick-button water-tracker-card__quick-button--cup"
                 icon={(
                   <img
                     src={getHealthAssetUrl(dietAssets.water.cupIcon)}
@@ -297,12 +289,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                   />
                 )}
                 onClick={() => void addWater(200)}
-                style={{
-                  width: 40,
-                  height: 40,
-                  background: '#4c8fef',
-                  borderColor: '#4c8fef',
-                }}
               />
             </Tooltip>
             <Tooltip title="喝了一瓶水 (500ml)">
@@ -310,6 +296,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 aria-label="add-water-500"
                 type="primary"
                 shape="circle"
+                className="water-tracker-card__quick-button water-tracker-card__quick-button--bottle"
                 icon={(
                   <img
                     src={getHealthAssetUrl(dietAssets.water.bottleIcon)}
@@ -319,12 +306,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                   />
                 )}
                 onClick={() => void addWater(500)}
-                style={{
-                  width: 40,
-                  height: 40,
-                  background: '#4c8fef',
-                  borderColor: '#4c8fef',
-                }}
               />
             </Tooltip>
           </Space>

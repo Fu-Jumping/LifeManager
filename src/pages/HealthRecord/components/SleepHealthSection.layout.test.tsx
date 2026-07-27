@@ -24,7 +24,9 @@ vi.mock('../../../commands/wellness', () => ({
 }));
 
 vi.mock('../../../components/Sleep/SleepRecordModal', () => ({
-  default: () => null,
+  default: ({ visible }: { visible: boolean }) => (
+    visible ? <div data-testid="sleep-record-modal">sleep modal</div> : null
+  ),
 }));
 
 const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
@@ -94,8 +96,38 @@ describe('SleepHealthSection layout', () => {
       .querySelector('.health-sleep-main-card');
 
     expect(mainCard).not.toBeNull();
+    expect(mainCard).toHaveClass('health-sleep-main-card--has-record');
+    expect(mainCard).toHaveAttribute('data-has-record', 'true');
     expect(mainCard).toContainElement(editButton);
+    expect(editButton).toHaveClass('health-sleep-main-card__edit-button--record');
     expect(editButton.querySelector('img')).not.toBeNull();
+    expect(mainCard?.textContent).toContain('起床精力 4，夜醒 1 次，入睡耗时 18 分钟');
+  });
+
+  it('keeps the empty-state record button in the main card and opens the editor', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [],
+    });
+
+    render(
+      <App>
+        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
+      </App>,
+    );
+
+    const recordButton = await screen.findByRole('button', { name: /记录睡眠/ });
+    const mainCard = screen
+      .getByTestId('health-sleep-main-panel')
+      .querySelector('.health-sleep-main-card');
+
+    expect(mainCard).not.toBeNull();
+    expect(mainCard).toHaveClass('health-sleep-main-card--empty');
+    expect(mainCard).toHaveAttribute('data-has-record', 'false');
+    expect(mainCard).toContainElement(recordButton);
+    expect(recordButton).toHaveClass('health-sleep-main-card__edit-button--empty');
+
+    fireEvent.click(recordButton);
+    expect(screen.getByTestId('sleep-record-modal')).toBeInTheDocument();
   });
 
   it('lets users pick a date from history and marks the selected item with a chevron', async () => {

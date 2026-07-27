@@ -1,5 +1,6 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
+import type { UIEventHandler } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,8 +27,27 @@ vi.mock('../../DietRecord/components/WaterTracker', () => ({
 }));
 
 vi.mock('../../DietRecord/components/DietQuickEntryCard', () => ({
-  default: ({ date }: { date: string }) => (
-    <div data-testid="diet-quick-entry-card">{date}</div>
+  default: ({
+    date,
+    fieldScrollTestId,
+    fieldScrollClassName,
+    onFieldScroll,
+  }: {
+    date: string;
+    fieldScrollTestId?: string;
+    fieldScrollClassName?: string;
+    onFieldScroll?: UIEventHandler<HTMLDivElement>;
+  }) => (
+    <div data-testid="diet-quick-entry-card">
+      <div
+        data-testid={fieldScrollTestId ?? 'diet-quick-entry-fields'}
+        className={fieldScrollClassName}
+        onScroll={onFieldScroll}
+      >
+        {date}
+      </div>
+      <div data-testid="diet-quick-entry-actions">保存到常吃 清空 保存记录</div>
+    </div>
   ),
 }));
 
@@ -61,6 +81,10 @@ describe('DietHealthSection layout', () => {
     expect(screen.getByTestId('health-diet-timeline-scroll')).toHaveClass('transient-scrollbars');
     expect(screen.getByTestId('health-diet-entry-scroll')).toHaveClass('transient-scrollbars');
     expect(sideColumn).toHaveClass('transient-scrollbars');
+    expect(entryColumn).toContainElement(screen.getByTestId('diet-quick-entry-actions'));
+    expect(screen.getByTestId('health-diet-entry-scroll')).not.toContainElement(
+      screen.getByTestId('diet-quick-entry-actions'),
+    );
   });
 
   it('toggles the timeline between the selected day and recent record dates', async () => {

@@ -50,6 +50,9 @@ interface DietQuickEntryCardProps {
   onFavoriteSaved?: (favorite: DietFavorite) => void;
   onCancelEdit?: () => void;
   onClearFavorite?: () => void;
+  fieldScrollClassName?: string;
+  fieldScrollTestId?: string;
+  onFieldScroll?: React.UIEventHandler<HTMLDivElement>;
 }
 
 const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
@@ -111,6 +114,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   onFavoriteSaved,
   onCancelEdit,
   onClearFavorite,
+  fieldScrollClassName,
+  fieldScrollTestId,
+  onFieldScroll,
 }) => {
   const [form] = Form.useForm();
   const { message } = App.useApp();
@@ -380,35 +386,44 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         ) : null
       }
     >
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        {successVisible ? (
-          <Alert
-            type="success"
-            showIcon
-            icon={<CheckCircleOutlined />}
-            title="录入成功"
-            description="表单已清空，可以继续补记下一餐。"
-            action={(
-              <Button
-                size="small"
-                type="link"
-                onClick={() => {
-                  setSuccessVisible(false);
-                  inputRef.current?.focus();
-                }}
-              >
-                再录入一个
-              </Button>
-            )}
-          />
-        ) : null}
-
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={buildBaseDraft()}
-          onFinish={(values) => void handleSubmit(values)}
+      <Form
+        form={form}
+        layout="vertical"
+        className="diet-quick-entry-form"
+        initialValues={buildBaseDraft()}
+        onFinish={(values) => void handleSubmit(values)}
+      >
+        <div
+          data-testid={fieldScrollTestId ?? 'diet-quick-entry-fields'}
+          className={[
+            'diet-quick-entry-fields',
+            fieldScrollClassName,
+          ].filter(Boolean).join(' ')}
+          onScroll={onFieldScroll}
         >
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {successVisible ? (
+              <Alert
+                type="success"
+                showIcon
+                icon={<CheckCircleOutlined />}
+                title="录入成功"
+                description="表单已清空，可以继续补记下一餐。"
+                action={(
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setSuccessVisible(false);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    再录入一个
+                  </Button>
+                )}
+              />
+            ) : null}
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <Form.Item
               name="time"
@@ -622,8 +637,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               },
             ]}
           />
+          </Space>
+        </div>
 
           <div
+            data-testid="diet-quick-entry-actions"
             className="diet-quick-entry-actions"
             style={{
               display: 'flex',
@@ -661,8 +679,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               </Button>
             </Space>
           </div>
-        </Form>
-      </Space>
+      </Form>
     </Card>
   );
 };

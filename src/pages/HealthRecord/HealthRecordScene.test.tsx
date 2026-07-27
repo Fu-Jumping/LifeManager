@@ -38,9 +38,7 @@ const renderScene = (
     selectedDateText: '2026-05-10',
     sectionIntro: '围绕昨夜主睡眠与午睡补记，持续观察作息规律和恢复感。',
     isToday: false,
-    hasAIAssistant: true,
     onSectionChange: vi.fn(),
-    onOpenAIAssistant: vi.fn(),
     onTodayClick: vi.fn(),
     onSelectedDateChange: vi.fn(),
     children: <div data-testid="health-scene-child">child</div>,
@@ -68,19 +66,23 @@ describe('HealthRecordScene', () => {
     expect(screen.getByTestId('health-record-stage')).toContainElement(
       screen.getByTestId('health-scene-child'),
     );
+    expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
+    expect(screen.getByTestId('health-record-section-switch-thumb')).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
+      'data-active-section',
+      'sleep',
+    );
     expect(container.innerHTML).not.toContain('.figma');
   });
 
   it('renders the diet local surface asset and routes scene controls', () => {
     const onSectionChange = vi.fn();
-    const onOpenAIAssistant = vi.fn();
     const onTodayClick = vi.fn();
 
     renderScene({
       activeSection: 'diet',
       sectionIntro: '延续原有饮食与饮水工作流，保持低阻力连续记录。',
       onSectionChange,
-      onOpenAIAssistant,
       onTodayClick,
     });
 
@@ -93,13 +95,17 @@ describe('HealthRecordScene', () => {
       'data-asset-name',
       'ms1ylwl2-f3o1s2c.png',
     );
+    expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
+    expect(screen.getByTestId('health-record-section-switch-thumb')).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
+      'data-active-section',
+      'diet',
+    );
 
     fireEvent.click(screen.getByRole('tab', { name: '睡眠' }));
-    fireEvent.click(screen.getByTestId('health-record-ai-chat-entry'));
     fireEvent.click(screen.getByRole('button', { name: /今天/ }));
 
     expect(onSectionChange).toHaveBeenCalledWith('sleep');
-    expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
     expect(onTodayClick).toHaveBeenCalledTimes(1);
   });
 });

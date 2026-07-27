@@ -461,18 +461,51 @@ describe('WaterTracker', () => {
     });
   });
 
-  it('aligns the brush backdrop inside the progress ring container', async () => {
+  it('caps the displayed water progress at 100 percent while keeping the true amount text', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      waterRecords: [
+        {
+          ...mockWaterRecord,
+          amount: 2600,
+          goal: 2000,
+          intakes: [
+            {
+              intakeId: 'intake-over-goal',
+              time: '12:00',
+              amount: 2600,
+              createdAt: '2026-03-01T12:00:00.000Z',
+              updatedAt: '2026-03-01T12:00:00.000Z',
+              deletedAt: null,
+            },
+          ],
+        },
+      ],
+      settings: {},
+    });
+
     await renderWaterTracker();
 
     await waitFor(() => {
       expect(screen.getByText('饮水追踪')).toBeInTheDocument();
     });
 
-    const backdrop = document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]');
+    expect(screen.getByTestId('mock-water-progress')).toHaveTextContent('100%');
+    expect(screen.getByText('2600 / 2000 ml')).toBeInTheDocument();
+    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
+    expect(document.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
+  });
+
+  it('does not render the old fixed brush backdrop inside the progress ring', async () => {
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
+    });
+
     const ring = document.querySelector('.water-tracker-card__ring');
 
-    expect(backdrop).not.toBeNull();
     expect(ring).not.toBeNull();
-    expect(ring).toContainElement(backdrop as HTMLElement);
+    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
+    expect(ring?.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
   });
 });
