@@ -18,6 +18,7 @@ import {
   figmaGreenhouseAssets,
 } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import { saveSleepRecord } from '../../../commands/wellness';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import {
@@ -92,6 +93,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const historyScrollbar = useTransientScrollbar();
   const importMappingScrollbar = useTransientScrollbar();
   const importPreviewScrollbar = useTransientScrollbar();
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
   const fetchSleepRecords = useCallback(async () => {
     try {
@@ -402,6 +404,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <Space.Compact className="health-sleep-import-panel__controls">
               <Select<SleepImportVendor>
                 value={importVendor}
+                classNames={selectClassNames}
                 onChange={(value) => {
                   setImportVendor(value);
                   clearImportSession();
@@ -422,16 +425,30 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 <Button icon={<UploadOutlined />}>选择 CSV</Button>
               </Upload>
             </Space.Compact>
-            <Button
-              type="primary"
-              block
-              className="health-sleep-import-confirm"
-              disabled={pendingDrafts.length === 0}
-              loading={importing}
-              onClick={() => void handleConfirmImport()}
-            >
-              确认导入
-            </Button>
+            <div className="health-sleep-import-panel__confirm-row">
+              <Button
+                type="primary"
+                block
+                className="health-sleep-import-confirm"
+                disabled={pendingDrafts.length === 0}
+                loading={importing}
+                onClick={() => void handleConfirmImport()}
+              >
+                确认导入
+              </Button>
+              <img
+                src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)}
+                alt=""
+                className="health-sleep-import-panel__garden-decor"
+                draggable={false}
+              />
+              <img
+                src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)}
+                alt=""
+                className="health-sleep-import-panel__lower-decor"
+                draggable={false}
+              />
+            </div>
 
             {importReport ? <Alert type="info" showIcon message={importReport} /> : null}
 
@@ -445,18 +462,21 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     placeholder="日期列"
                     value={columnMapping.date || undefined}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, date: value }))}
                   />
                   <Select
                     placeholder="入睡时间列"
                     value={columnMapping.bedTime || undefined}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, bedTime: value }))}
                   />
                   <Select
                     placeholder="起床时间列"
                     value={columnMapping.wakeTime || undefined}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, wakeTime: value }))}
                   />
                   <Select
@@ -464,6 +484,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     placeholder="质量列"
                     value={columnMapping.quality}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, quality: value }))}
                   />
                   <Select
@@ -471,6 +492,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     placeholder="精力列"
                     value={columnMapping.wakeEnergy}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, wakeEnergy: value }))}
                   />
                   <Select
@@ -478,6 +500,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     placeholder="入睡耗时"
                     value={columnMapping.sleepLatencyMinutes}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, sleepLatencyMinutes: value }))}
                   />
                   <Select
@@ -485,6 +508,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     placeholder="夜醒次数"
                     value={columnMapping.nightAwakenings}
                     options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
                   />
                 </div>
@@ -524,8 +548,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </div>
             ) : null}
           </Space>
-          <img src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)} alt="" className="health-sleep-import-panel__garden-decor" draggable={false} />
-          <img src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)} alt="" className="health-sleep-import-panel__lower-decor" draggable={false} />
         </section>
       </div>
 

@@ -89,6 +89,10 @@ describe('DietHealthSection layout', () => {
       'data-active-option',
       'first',
     );
+    expect(screen.getByRole('radiogroup', { name: '饮食记录显示范围' })).toHaveAttribute(
+      'data-visual-style',
+      'statistics-greenhouse',
+    );
     expect(document.querySelector('.health-diet-timeline-all')).toBeNull();
   });
 

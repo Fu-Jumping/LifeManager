@@ -6,6 +6,7 @@ import {
   figmaGreenhouseAssetGroups,
   figmaGreenhouseAssets,
 } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import '../HealthRecordScene.css';
 
 export type HealthRecordSection = 'sleep' | 'diet';
@@ -40,6 +41,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   children,
 }) => {
   const activeGroups = activeSection === 'sleep' ? healthGroups.sleep : healthGroups.diet;
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
   const sceneStyle = {
     '--health-record-surface-bg': `url(${getAssetUrl(activeGroups.sceneBackground)})`,
   } as React.CSSProperties;
@@ -54,7 +56,10 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
       data-health-surface-asset={activeGroups.sceneBackground}
       style={sceneStyle}
     >
-      <div className="health-record-figma-scene__workspace">
+      <div
+        className="health-record-figma-scene__workspace"
+        data-workspace-surface="transparent-layout"
+      >
         <header className="health-record-figma-scene__hero" data-testid="health-record-hero">
           <div className="health-record-figma-scene__hero-copy">
             <img
@@ -77,6 +82,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
               role="tablist"
               aria-label="健康记录子界面"
               data-active-section={activeSection}
+              data-visual-style="statistics-greenhouse"
             >
               <span
                 className="health-record-section-switch__thumb"
@@ -126,6 +132,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
 
             <DatePicker
               value={selectedDate}
+              classNames={datePickerClassNames}
               onChange={(value) => {
                 if (value) {
                   onSelectedDateChange(value);

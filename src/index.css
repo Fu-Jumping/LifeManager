@@ -735,13 +735,129 @@ body.focus-floating-window-body #root {
   min-width: 0;
 }
 
+.user-options-greenhouse__form {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.user-options-greenhouse__layout {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.user-options-greenhouse__section-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  align-content: start;
+  flex: 0 0 188px;
+  max-height: 100%;
+  gap: 6px;
+  padding: 14px 8px 14px 0;
+  border-right: 1px solid rgba(126, 164, 102, 0.2);
+  overflow: visible;
+}
+
+.user-options-greenhouse__section-nav-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 13px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--user-options-muted);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 245, 0.08), rgba(236, 255, 218, 0.04));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.user-options-greenhouse__section-nav-item > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-options-greenhouse__section-nav-item:hover {
+  border-color: rgba(126, 164, 102, 0.24);
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 245, 0.22), transparent 52%),
+    linear-gradient(135deg, rgba(246, 255, 221, 0.2), rgba(226, 255, 205, 0.12));
+}
+
+.user-options-greenhouse__section-nav-item:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.user-options-greenhouse__section-nav-item:focus-visible {
+  outline: 2px solid rgba(65, 134, 68, 0.5);
+  outline-offset: 2px;
+}
+
+.user-options-greenhouse__section-nav-item.is-active {
+  border-color: rgba(91, 139, 83, 0.34);
+  color: var(--user-options-text);
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 245, 0.42), transparent 54%),
+    radial-gradient(ellipse at 84% 100%, rgba(154, 199, 112, 0.18), transparent 42%),
+    linear-gradient(135deg, rgba(255, 255, 239, 0.32), rgba(228, 255, 208, 0.18));
+  box-shadow:
+    0 10px 22px rgba(48, 83, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.58);
+  font-weight: 800;
+}
+
 .user-options-greenhouse__page-scroll {
+  flex: 1 1 auto;
   width: 100%;
   min-height: 0;
   max-height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: auto;
+  padding: 14px 8px 8px 20px;
+  scroll-behavior: smooth;
+}
+
+.user-options-greenhouse__sections {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 22px;
+  padding-bottom: 8px;
+}
+
+.user-options-greenhouse__section {
+  min-width: 0;
+  scroll-margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-options-greenhouse__page-scroll {
+    scroll-behavior: auto;
+  }
+
+  .user-options-greenhouse__section-nav-item {
+    transition: none;
+  }
 }
 
 .user-options-greenhouse__card-stack {
@@ -942,6 +1058,25 @@ body.focus-floating-window-body #root {
 
   .user-options-greenhouse .user-options-tabs {
     display: block;
+  }
+
+  .user-options-greenhouse__layout {
+    display: block;
+    overflow: hidden;
+  }
+
+  .user-options-greenhouse__section-nav {
+    position: relative;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: none;
+    padding: 0 0 12px;
+    border-right: 0;
+    border-bottom: 1px solid rgba(126, 164, 102, 0.2);
+  }
+
+  .user-options-greenhouse__page-scroll {
+    height: calc(100% - 126px);
+    padding: 14px 0 0;
   }
 
   .user-options-greenhouse .user-options-tabs > .ant-tabs-nav {

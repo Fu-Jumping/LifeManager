@@ -64,11 +64,13 @@ const DAILY_SUMMARY_SECTION_ITEMS: readonly DailySummarySectionItem[] = [
 interface UserOptionsDisplayTabProps {
   form: FormInstance;
   sectionTitleStyle: React.CSSProperties;
+  enableDailySummaryDrag?: boolean;
 }
 
 const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   form,
   sectionTitleStyle,
+  enableDailySummaryDrag = true,
 }) => {
   const handleDailySummaryDragEnd = (result: DropResult) => {
     const { destination, source, draggableId } = result;
@@ -152,8 +154,59 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     </Droppable>
   );
 
+  const renderStaticDailySummaryColumn = (
+    droppableId: 'visible' | 'hidden',
+    title: string,
+    description: string,
+    items: readonly DailySummarySectionItem[],
+  ) => (
+    <div
+      data-testid={`daily-summary-dropzone-${droppableId}`}
+      className="user-options-greenhouse__daily-column"
+      style={dailySummaryColumnStyle}
+      data-dragging-over="false"
+    >
+      <div>
+        <Title level={5} style={{ marginTop: 0, marginBottom: 6 }}>{title}</Title>
+        <Text type="secondary">{description}</Text>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
+        {items.map((item) => (
+          <div
+            key={item.key}
+            data-testid={`daily-summary-section-card-${item.key}`}
+            aria-label={`每日总结板块 ${item.label}`}
+            className="user-options-greenhouse__daily-card"
+            style={dailySummaryCardStyle}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: droppableId === 'visible'
+                  ? 'var(--color-primary)'
+                  : 'var(--color-text-tertiary)',
+                flexShrink: 0,
+              }}
+            />
+            <Text strong style={{ color: 'var(--color-text-main)' }}>{item.label}</Text>
+          </div>
+        ))}
+        {items.length === 0 ? (
+          <div className="user-options-greenhouse__empty-state" style={dailySummaryEmptyStateStyle}>
+            <Text type="secondary">
+              {droppableId === 'visible' ? '暂无显示中的板块' : '暂无隐藏中的板块'}
+            </Text>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+
   return (
-    <Form form={form} layout="vertical">
+    <>
       <Title level={4} style={sectionTitleStyle}>显示设置</Title>
 
       <div className="user-options-greenhouse__card-stack">
@@ -187,6 +240,25 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 (item) => values[item.fieldName] === false,
               );
 
+              if (!enableDailySummaryDrag) {
+                return (
+                  <div style={dailySummaryBoardStyle}>
+                    {renderStaticDailySummaryColumn(
+                      'visible',
+                      '显示中',
+                      '页面和导出图都会显示。',
+                      visibleSections,
+                    )}
+                    {renderStaticDailySummaryColumn(
+                      'hidden',
+                      '已隐藏',
+                      '页面和导出图都会隐藏。',
+                      hiddenSections,
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <DragDropContext onDragEnd={handleDailySummaryDragEnd}>
                   <div style={dailySummaryBoardStyle}>
@@ -209,7 +281,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           </Form.Item>
         </section>
       </div>
-    </Form>
+    </>
   );
 };
 

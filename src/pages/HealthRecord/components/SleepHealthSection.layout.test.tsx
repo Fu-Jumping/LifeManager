@@ -84,6 +84,15 @@ describe('SleepHealthSection layout', () => {
     expect(screen.getByTestId('health-sleep-main-card-bed-fade')).toHaveClass(
       'health-sleep-main-card__bed-shell',
     );
+    expect(
+      screen.getByRole('radiogroup', { name: '睡眠历史显示范围' }),
+    ).toHaveAttribute('data-visual-style', 'statistics-greenhouse');
+    const importPanel = screen.getByTestId('health-sleep-import-panel');
+    const confirmRow = importPanel.querySelector('.health-sleep-import-panel__confirm-row');
+    expect(confirmRow).not.toBeNull();
+    expect(confirmRow).toContainElement(screen.getByRole('button', { name: '确认导入' }));
+    expect(confirmRow?.querySelector('.health-sleep-import-panel__garden-decor')).not.toBeNull();
+    expect(confirmRow?.querySelector('.health-sleep-import-panel__lower-decor')).not.toBeNull();
   });
 
   it('keeps the edit button inside the main sleep card with the pencil icon', async () => {

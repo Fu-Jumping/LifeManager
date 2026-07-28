@@ -2525,6 +2525,9 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
   const sharedGreenhouseBackground = document.querySelector('[data-testid="lm-shared-greenhouse-background"]');
   const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+  const workspaceStyle = workspace ? window.getComputedStyle(workspace) : null;
+  const workspaceBeforeStyle = workspace ? window.getComputedStyle(workspace, '::before') : null;
+  const workspaceAfterStyle = workspace ? window.getComputedStyle(workspace, '::after') : null;
   const expected = section === 'sleep'
     ? {
       activeClass: 'health-record-figma-scene--sleep',
@@ -2606,6 +2609,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     }));
   const sectionSwitch = document.querySelector('.health-record-section-switch');
   const sectionSwitchThumb = document.querySelector('[data-testid="health-record-section-switch-thumb"]');
+  const sectionSwitchStyle = sectionSwitch ? window.getComputedStyle(sectionSwitch) : null;
   const sectionSwitchThumbStyle = sectionSwitchThumb ? window.getComputedStyle(sectionSwitchThumb) : null;
   const sleepMainCard = document.querySelector('.health-sleep-main-card');
   const sleepEditButton = document.querySelector('.health-sleep-main-card__edit-button');
@@ -2614,8 +2618,14 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const sleepTipPanel = document.querySelector('[data-testid="health-sleep-tip-panel"]');
   const sleepTrendPanel = document.querySelector('[data-testid="health-sleep-trend-panel"]');
   const sleepImportPanel = document.querySelector('[data-testid="health-sleep-import-panel"]');
+  const sleepImportConfirmRow = document.querySelector('.health-sleep-import-panel__confirm-row');
+  const sleepImportConfirmButton = document.querySelector('.health-sleep-import-confirm');
+  const sleepImportGardenDecor = document.querySelector('.health-sleep-import-panel__garden-decor');
+  const sleepImportLowerDecor = document.querySelector('.health-sleep-import-panel__lower-decor');
   const sleepHistoryRangeSwitch = document.querySelector('.health-sleep-history-range');
   const dietTimelineRangeSwitch = document.querySelector('.health-diet-timeline-range');
+  const sleepHistoryRangeSwitchThumb = sleepHistoryRangeSwitch?.querySelector('.health-record-range-switch__thumb');
+  const dietTimelineRangeSwitchThumb = dietTimelineRangeSwitch?.querySelector('.health-record-range-switch__thumb');
   const oldSleepHistoryRangeButton = document.querySelector('.health-sleep-history-all');
   const oldDietTimelineRangeButton = document.querySelector('.health-diet-timeline-all');
   const waterTrackerCard = document.querySelector('.water-tracker-card');
@@ -2624,6 +2634,22 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   );
   const dietEntryScroll = document.querySelector('[data-testid="health-diet-entry-scroll"]');
   const dietEntryActions = document.querySelector('[data-testid="diet-quick-entry-actions"]');
+  const dietQuickEntryNameInput = document.querySelector('.diet-quick-entry-name-input');
+  const dietQuickEntryNameInnerInput = dietQuickEntryNameInput?.querySelector('input')
+    ?? document.querySelector('.ant-input-affix-wrapper.diet-quick-entry-name-input .ant-input');
+  const dietFavoritesCard = document.querySelector('.diet-favorites-panel-card');
+  const dietFavoritesHead = dietFavoritesCard?.querySelector('.ant-card-head');
+  const dietFavoritesTitle = document.querySelector('[data-testid="diet-favorites-panel-title"]');
+  const dietFavoritesList = document.querySelector('.diet-favorites-panel-list');
+  const rangeSwitches = [...document.querySelectorAll('.health-record-range-switch')];
+  const rangeSwitchThumbs = [...document.querySelectorAll('.health-record-range-switch__thumb')];
+  const bottomAlignedPanelIds = section === 'sleep'
+    ? ['health-sleep-history-panel', 'health-sleep-trend-panel', 'health-sleep-import-panel']
+    : ['health-diet-timeline-column', 'health-diet-entry-column', 'health-diet-side-column'];
+  const bottomAlignedPanels = Object.fromEntries(
+    bottomAlignedPanelIds.map((id) => [id, rectFor(document.querySelector(`[data-testid="${id}"]`))]),
+  );
+  const workspaceBottom = workspace ? Math.round(workspace.getBoundingClientRect().bottom) : null;
   const html = document.documentElement.innerHTML;
 
   return {
@@ -2636,6 +2662,14 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     healthSurfaceAsset: scene?.getAttribute('data-health-surface-asset') ?? null,
     sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
     hasWorkspace: Boolean(workspace),
+    workspaceSurface: workspace?.getAttribute('data-workspace-surface') ?? null,
+    workspaceBackground: workspaceStyle?.backgroundImage || workspaceStyle?.backgroundColor || null,
+    workspaceBoxShadow: workspaceStyle?.boxShadow ?? null,
+    workspaceBorderTopWidth: workspaceStyle?.borderTopWidth ?? null,
+    workspaceBackdropFilter: workspaceStyle?.backdropFilter || workspaceStyle?.webkitBackdropFilter || null,
+    workspaceBeforeDisplay: workspaceBeforeStyle?.display ?? null,
+    workspaceAfterDisplay: workspaceAfterStyle?.display ?? null,
+    workspaceBottom,
     hasHero: Boolean(hero),
     hasStage: Boolean(stage),
     hasLayout: Boolean(layout),
@@ -2649,6 +2683,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     layoutBox: rectFor(layout),
     panelBoxes,
     columnBoxes,
+    bottomAlignedPanels,
     outerOverflows: outerNodes.map(([id, node]) => ({
       id,
       overflow: overflowFor(node),
@@ -2661,6 +2696,8 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     expectedActiveClass: expected.activeClass,
     hasTopAIEntry: Boolean(document.querySelector('[data-testid="health-record-ai-chat-entry"]')),
     sectionSwitchActive: sectionSwitch?.getAttribute('data-active-section') ?? null,
+    sectionSwitchVisualStyle: sectionSwitch?.getAttribute('data-visual-style') ?? null,
+    sectionSwitchBackgroundImage: sectionSwitchStyle?.backgroundImage ?? '',
     hasSectionSwitchThumb: Boolean(sectionSwitchThumb),
     sectionSwitchThumbTransitionProperty: sectionSwitchThumbStyle?.transitionProperty ?? '',
     sectionSwitchThumbTransitionDuration: sectionSwitchThumbStyle?.transitionDuration ?? '',
@@ -2672,10 +2709,26 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     hasSleepTipPanel: Boolean(sleepTipPanel),
     sleepTrendParentClassName: sleepTrendPanel?.parentElement?.className ?? '',
     sleepImportParentClassName: sleepImportPanel?.parentElement?.className ?? '',
+    sleepImportConfirmRowBox: rectFor(sleepImportConfirmRow),
+    sleepImportConfirmButtonBox: rectFor(sleepImportConfirmButton),
+    sleepImportGardenDecorBox: rectFor(sleepImportGardenDecor),
+    sleepImportLowerDecorBox: rectFor(sleepImportLowerDecor),
+    sleepImportGardenDecorParentClassName: sleepImportGardenDecor?.parentElement?.className ?? '',
+    sleepImportLowerDecorParentClassName: sleepImportLowerDecor?.parentElement?.className ?? '',
     hasSleepHistoryRangeSwitch: Boolean(sleepHistoryRangeSwitch),
+    sleepHistoryRangeVisualStyle: sleepHistoryRangeSwitch?.getAttribute('data-visual-style') ?? null,
     sleepHistoryRangeActiveOption: sleepHistoryRangeSwitch?.getAttribute('data-active-option') ?? null,
+    sleepHistoryRangeThumbTransitionProperty: sleepHistoryRangeSwitchThumb
+      ? window.getComputedStyle(sleepHistoryRangeSwitchThumb).transitionProperty
+      : '',
     hasDietTimelineRangeSwitch: Boolean(dietTimelineRangeSwitch),
+    dietTimelineRangeVisualStyle: dietTimelineRangeSwitch?.getAttribute('data-visual-style') ?? null,
     dietTimelineRangeActiveOption: dietTimelineRangeSwitch?.getAttribute('data-active-option') ?? null,
+    dietTimelineRangeThumbTransitionProperty: dietTimelineRangeSwitchThumb
+      ? window.getComputedStyle(dietTimelineRangeSwitchThumb).transitionProperty
+      : '',
+    rangeSwitchVisualStyles: rangeSwitches.map((node) => node.getAttribute('data-visual-style') ?? null),
+    rangeSwitchThumbTransitionProperties: rangeSwitchThumbs.map((node) => window.getComputedStyle(node).transitionProperty),
     hasOldSleepHistoryRangeButton: Boolean(oldSleepHistoryRangeButton),
     hasOldDietTimelineRangeButton: Boolean(oldDietTimelineRangeButton),
     sleepEditButtonBox: rectFor(sleepEditButton),
@@ -2686,10 +2739,22 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     waterRawPercent: waterTrackerCard?.getAttribute('data-water-percent-raw') ?? null,
     hasWaterProgressBackdrop: Boolean(waterProgressBackdrop),
     hasDietEntryActions: Boolean(dietEntryActions),
+    dietQuickEntryNameInputClassName: dietQuickEntryNameInput?.className ?? '',
+    dietQuickEntryNameInputBackground: dietQuickEntryNameInput
+      ? (window.getComputedStyle(dietQuickEntryNameInput).backgroundImage || window.getComputedStyle(dietQuickEntryNameInput).backgroundColor)
+      : null,
+    dietQuickEntryNameInnerInputBackground: dietQuickEntryNameInnerInput
+      ? (window.getComputedStyle(dietQuickEntryNameInnerInput).backgroundImage || window.getComputedStyle(dietQuickEntryNameInnerInput).backgroundColor)
+      : null,
     dietEntryActionsText: dietEntryActions?.textContent ?? '',
     dietEntryActionsInsideFieldScroll: Boolean(
       dietEntryScroll && dietEntryActions && dietEntryScroll.contains(dietEntryActions),
     ),
+    dietFavoritesHeadHeight: dietFavoritesHead ? Math.round(dietFavoritesHead.getBoundingClientRect().height) : null,
+    dietFavoritesHeadFlexShrink: dietFavoritesHead ? window.getComputedStyle(dietFavoritesHead).flexShrink : null,
+    dietFavoritesTitleClassName: dietFavoritesTitle?.className ?? '',
+    dietFavoritesTitleWhiteSpace: dietFavoritesTitle ? window.getComputedStyle(dietFavoritesTitle).whiteSpace : null,
+    dietFavoritesListOverflowY: dietFavoritesList ? window.getComputedStyle(dietFavoritesList).overflowY : null,
     containsDirectFigmaReference: html.includes('.figma'),
     documentScrollHeight: document.documentElement.scrollHeight,
     documentClientHeight: document.documentElement.clientHeight,
@@ -2711,6 +2776,24 @@ const assertHealthChecks = (checks, viewport) => {
   if (!checks.hasHero) failures.push('missing health record hero');
   if (!checks.hasStage) failures.push('missing health record stage');
   if (!checks.hasLayout) failures.push(`missing ${checks.expectedSection} layout`);
+  if (checks.workspaceSurface !== 'transparent-layout') {
+    failures.push(`health workspace must be a transparent layout container: ${checks.workspaceSurface}`);
+  }
+  if (!['none', 'rgba(0, 0, 0, 0)', 'transparent'].includes(String(checks.workspaceBackground ?? ''))) {
+    failures.push(`health workspace still paints a large card background: ${checks.workspaceBackground}`);
+  }
+  if (!['none', ''].includes(String(checks.workspaceBoxShadow ?? ''))) {
+    failures.push(`health workspace still has a large card shadow: ${checks.workspaceBoxShadow}`);
+  }
+  if (checks.workspaceBorderTopWidth !== '0px') {
+    failures.push(`health workspace still has a visible large-card border: ${checks.workspaceBorderTopWidth}`);
+  }
+  if (!['none', ''].includes(String(checks.workspaceBackdropFilter ?? ''))) {
+    failures.push(`health workspace still applies large-card backdrop blur: ${checks.workspaceBackdropFilter}`);
+  }
+  if (checks.workspaceBeforeDisplay !== 'none' || checks.workspaceAfterDisplay !== 'none') {
+    failures.push(`health workspace pseudo large-card layers are still visible: before=${checks.workspaceBeforeDisplay}, after=${checks.workspaceAfterDisplay}`);
+  }
   if (!String(checks.sceneClassName ?? '').includes(checks.expectedActiveClass)) {
     failures.push(`health scene active class changed: ${checks.sceneClassName}`);
   }
@@ -2743,6 +2826,9 @@ const assertHealthChecks = (checks, viewport) => {
   }
   if (!checks.hasSectionSwitchThumb) {
     failures.push('health section switch is missing the animated thumb layer');
+  }
+  if (checks.sectionSwitchVisualStyle !== 'statistics-greenhouse') {
+    failures.push(`health section switch must use statistics greenhouse style: ${checks.sectionSwitchVisualStyle}`);
   }
   if (checks.sectionSwitchActive !== checks.expectedSection) {
     failures.push(`health section switch active state is ${checks.sectionSwitchActive}, expected ${checks.expectedSection}`);
@@ -2777,6 +2863,15 @@ const assertHealthChecks = (checks, viewport) => {
   }
   if (!checks.stageBox || checks.stageBox.height < 520) {
     failures.push(`health stage is too short: ${checks.stageBox?.height ?? 'missing'}`);
+  }
+  const bottomMisalignedPanels = Object.entries(checks.bottomAlignedPanels ?? {})
+    .filter(([, box]) => {
+      if (!box || !Number.isFinite(checks.workspaceBottom)) return true;
+      return Math.abs(box.bottom - checks.workspaceBottom) > 10;
+    })
+    .map(([id, box]) => `${id}:${box ? `bottom=${box.bottom}, workspace=${checks.workspaceBottom}` : 'missing'}`);
+  if (bottomMisalignedPanels.length > 0) {
+    failures.push(`health floating cards must align their bottom edge with the stone wall: ${bottomMisalignedPanels.join('; ')}`);
   }
   const outerScrollers = (checks.outerOverflows ?? []).filter((item) => {
     const overflow = item.overflow;
@@ -2844,8 +2939,35 @@ const assertHealthChecks = (checks, viewport) => {
         `health sleep history range must use the two-option slider: hasSlider=${checks.hasSleepHistoryRangeSwitch}, hasOldButton=${checks.hasOldSleepHistoryRangeButton}`,
       );
     }
+    if (checks.sleepHistoryRangeVisualStyle !== 'statistics-greenhouse') {
+      failures.push(`health sleep history range must copy statistics slider styling: ${checks.sleepHistoryRangeVisualStyle}`);
+    }
+    if (!String(checks.sleepHistoryRangeThumbTransitionProperty ?? '').includes('transform')) {
+      failures.push(`health sleep history range thumb is not animated by transform: ${checks.sleepHistoryRangeThumbTransitionProperty}`);
+    }
     if (!['first', 'second'].includes(checks.sleepHistoryRangeActiveOption)) {
       failures.push(`health sleep history range slider has invalid active option: ${checks.sleepHistoryRangeActiveOption}`);
+    }
+    for (const [label, box] of [
+      ['garden', checks.sleepImportGardenDecorBox],
+      ['lower', checks.sleepImportLowerDecorBox],
+    ]) {
+      if (!box || !checks.sleepImportConfirmButtonBox || !checks.sleepImportConfirmRowBox) {
+        failures.push(`health sleep import ${label} decor or confirm button is missing`);
+        continue;
+      }
+      const decorBottomDelta = Math.round(box.bottom - checks.sleepImportConfirmButtonBox.top);
+      if (decorBottomDelta < -8 || decorBottomDelta > 18) {
+        failures.push(`health sleep import ${label} decor must press onto the top edge of the import button: delta=${decorBottomDelta}`);
+      }
+    }
+    if (
+      !String(checks.sleepImportGardenDecorParentClassName ?? '').includes('health-sleep-import-panel__confirm-row')
+      || !String(checks.sleepImportLowerDecorParentClassName ?? '').includes('health-sleep-import-panel__confirm-row')
+    ) {
+      failures.push(
+        `health sleep import decor must live inside the confirm row: garden=${checks.sleepImportGardenDecorParentClassName}, lower=${checks.sleepImportLowerDecorParentClassName}`,
+      );
     }
     if (checks.sleepMainCardHasRecord !== 'true') {
       failures.push(`health sleep visual QA must cover the record state, got data-has-record=${checks.sleepMainCardHasRecord}`);
@@ -2880,8 +3002,32 @@ const assertHealthChecks = (checks, viewport) => {
         `health diet timeline range must use the two-option slider: hasSlider=${checks.hasDietTimelineRangeSwitch}, hasOldButton=${checks.hasOldDietTimelineRangeButton}`,
       );
     }
+    if (checks.dietTimelineRangeVisualStyle !== 'statistics-greenhouse') {
+      failures.push(`health diet timeline range must copy statistics slider styling: ${checks.dietTimelineRangeVisualStyle}`);
+    }
+    if (!String(checks.dietTimelineRangeThumbTransitionProperty ?? '').includes('transform')) {
+      failures.push(`health diet timeline range thumb is not animated by transform: ${checks.dietTimelineRangeThumbTransitionProperty}`);
+    }
     if (!['first', 'second'].includes(checks.dietTimelineRangeActiveOption)) {
       failures.push(`health diet timeline range slider has invalid active option: ${checks.dietTimelineRangeActiveOption}`);
+    }
+    if (checks.dietFavoritesHeadHeight === null || checks.dietFavoritesHeadHeight < 34 || checks.dietFavoritesHeadHeight > 44) {
+      failures.push(`health diet favorites title bar height must stay fixed and narrow: ${checks.dietFavoritesHeadHeight}`);
+    }
+    if (!String(checks.dietFavoritesTitleClassName ?? '').includes('diet-favorites-panel-card__title')) {
+      failures.push(`health diet favorites title lacks fixed-header class: ${checks.dietFavoritesTitleClassName}`);
+    }
+    if (checks.dietFavoritesTitleWhiteSpace !== 'nowrap') {
+      failures.push(`health diet favorites title must not expand header height: white-space=${checks.dietFavoritesTitleWhiteSpace}`);
+    }
+    if (checks.dietFavoritesListOverflowY !== 'auto') {
+      failures.push(`health diet favorites list must scroll inside a fixed card body: overflowY=${checks.dietFavoritesListOverflowY}`);
+    }
+    if (!String(checks.dietQuickEntryNameInputClassName ?? '').includes('diet-quick-entry-name-input')) {
+      failures.push(`health diet quick-entry name input lacks the single-material class: ${checks.dietQuickEntryNameInputClassName}`);
+    }
+    if (!['none', 'rgba(0, 0, 0, 0)', 'transparent'].includes(String(checks.dietQuickEntryNameInnerInputBackground ?? ''))) {
+      failures.push(`health diet quick-entry name inner input still paints a nested material: ${checks.dietQuickEntryNameInnerInputBackground}`);
     }
     if (checks.waterHydrated !== 'true') {
       failures.push(`health diet water tracker did not finish with a hydrated stable shell: ${checks.waterHydrated}`);

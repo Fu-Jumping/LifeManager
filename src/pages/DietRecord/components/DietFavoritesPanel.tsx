@@ -142,13 +142,17 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
         background: token.colorBgContainer,
       }}
       title={(
-        <Space size={8}>
+        <Space size={8} className="diet-favorites-panel-card__title" data-testid="diet-favorites-panel-title">
           <StarOutlined />
           <span>常吃列表</span>
         </Space>
       )}
       extra={
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        <Text
+          type="secondary"
+          className="diet-favorites-panel-card__meta"
+          style={{ fontSize: 12 }}
+        >
           长期复用
         </Text>
       }

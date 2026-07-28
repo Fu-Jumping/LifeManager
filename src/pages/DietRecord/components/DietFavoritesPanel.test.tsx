@@ -58,6 +58,9 @@ describe('DietFavoritesPanel', () => {
 
     expect(await screen.findByText('鸡胸肉沙拉')).toBeInTheDocument();
     expect(screen.getByText('最近用过')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-favorites-panel-title')).toHaveClass(
+      'diet-favorites-panel-card__title',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /填\s*入/ }));
 

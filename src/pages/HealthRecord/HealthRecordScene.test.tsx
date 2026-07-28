@@ -66,11 +66,19 @@ describe('HealthRecordScene', () => {
     expect(screen.getByTestId('health-record-stage')).toContainElement(
       screen.getByTestId('health-scene-child'),
     );
+    expect(screen.getByTestId('health-record-stage').closest('.health-record-figma-scene__workspace')).toHaveAttribute(
+      'data-workspace-surface',
+      'transparent-layout',
+    );
     expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
     expect(screen.getByTestId('health-record-section-switch-thumb')).toBeInTheDocument();
     expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
       'data-active-section',
       'sleep',
+    );
+    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
+      'data-visual-style',
+      'statistics-greenhouse',
     );
     expect(container.innerHTML).not.toContain('.figma');
   });
@@ -100,6 +108,10 @@ describe('HealthRecordScene', () => {
     expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
       'data-active-section',
       'diet',
+    );
+    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
+      'data-visual-style',
+      'statistics-greenhouse',
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '睡眠' }));

@@ -33,6 +33,7 @@ import {
 } from '../../../commands/wellness';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
@@ -130,6 +131,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const [successVisible, setSuccessVisible] = useState(false);
   const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
   const iconPickerScrollbar = useTransientScrollbar();
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
   const applyCreateDefaults = () => {
     form.setFieldsValue(buildBaseDraft());
@@ -431,7 +434,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               rules={[{ required: true, message: '请选择时间' }]}
               style={{ marginBottom: 12 }}
             >
-              <TimePicker format="HH:mm" style={{ width: '100%' }} />
+              <TimePicker format="HH:mm" style={{ width: '100%' }} classNames={timePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="type"
@@ -442,6 +445,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               <Select
                 options={MEAL_OPTIONS}
                 onChange={handleMealTypeChange}
+                classNames={selectClassNames}
               />
             </Form.Item>
           </div>
@@ -454,6 +458,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           >
             <Input
               ref={inputRef}
+              className="diet-quick-entry-name-input"
               allowClear
               placeholder="例如：食堂二楼黄焖鸡"
               maxLength={60}
@@ -473,13 +478,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               {iconPickerExpanded ? (
                 <div
                   data-testid="diet-icon-picker-scroll-container"
-                  className={iconPickerScrollbar.scrollbarClassName}
+                  className={`${iconPickerScrollbar.scrollbarClassName} greenhouse-modal-scroll-panel`}
                   onScroll={iconPickerScrollbar.handleScroll}
                   style={{
                     border: `1px solid ${token.colorBorderSecondary}`,
                     borderRadius: 16,
                     padding: 10,
-                    background: token.colorBgLayout,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 10,
@@ -550,6 +554,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 allowClear
                 placeholder="选择这顿饭的标签"
                 options={TAG_OPTIONS}
+                classNames={selectClassNames}
               />
             </Form.Item>
 

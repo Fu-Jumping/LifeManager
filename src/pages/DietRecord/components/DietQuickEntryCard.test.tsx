@@ -197,6 +197,19 @@ describe('DietQuickEntryCard', () => {
     expect(actions).toHaveTextContent(/保存记录/);
   });
 
+  it('marks the meal name input as a single material field when allowClear is enabled', () => {
+    render(
+      <App>
+        <DietQuickEntryCard date="2026-03-01" />
+      </App>,
+    );
+
+    const nameInput = screen.getByPlaceholderText('例如：食堂二楼黄焖鸡');
+    const materialRoot = nameInput.closest('.ant-input-affix-wrapper') ?? nameInput;
+
+    expect(materialRoot).toHaveClass('diet-quick-entry-name-input');
+  });
+
   it('applies default time when breakfast lunch and dinner are selected', async () => {
     const chooseMealType = async (label: '早餐' | '午餐' | '晚餐') => {
       const mealTypeSelect = document.querySelector('.ant-select.ant-select-single');

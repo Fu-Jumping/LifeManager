@@ -1,6 +1,5 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Tabs,
     Form,
     Input,
     Select,
@@ -73,18 +72,27 @@ interface UserOptionsModalProps {
     initialTab?: string;
 }
 
-const AI_API_KEY_AUTOSAVE_DELAY_MS = 500;
+const USER_OPTIONS_SECTION_KEYS = [
+    'profile',
+    'display',
+    'schedule',
+    'focus',
+    'ai',
+    'data',
+    'about',
+] as const;
 
-const tabContentStyle: React.CSSProperties = {
-    display: 'flex',
-    flex: 1,
-    flexDirection: 'column',
-    gap: 16,
-    height: '100%',
-    minHeight: 0,
-    overflow: 'auto',
-    paddingBottom: 8,
-    paddingRight: 8,
+type UserOptionsSectionKey = typeof USER_OPTIONS_SECTION_KEYS[number];
+
+const AI_API_KEY_AUTOSAVE_DELAY_MS = 500;
+const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
+    providerPreset: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    model: undefined,
+    enableStreaming: false,
+    allowWellnessWrites: true,
+    lastValidatedAt: null,
+    lastValidation: null,
 };
 
 const sectionTitleStyle: React.CSSProperties = {
@@ -297,7 +305,10 @@ const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
     return result;
 };
 
-const normalizeUserOptionsTab = (tab?: string): string => {
+const isUserOptionsSectionKey = (tab: string): tab is UserOptionsSectionKey =>
+    USER_OPTIONS_SECTION_KEYS.includes(tab as UserOptionsSectionKey);
+
+const normalizeUserOptionsTab = (tab?: string): UserOptionsSectionKey => {
     if (tab === 'notifications') {
         return 'schedule';
     }
@@ -306,11 +317,15 @@ const normalizeUserOptionsTab = (tab?: string): string => {
         return 'display';
     }
 
-    return tab ?? 'profile';
+    return tab && isUserOptionsSectionKey(tab) ? tab : 'profile';
 };
+
+const prefersReducedMotion = (): boolean =>
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
+    const normalizedInitialTab = normalizeUserOptionsTab(initialTab);
     const [activeTab, setActiveTab] = useState(() => normalizeUserOptionsTab(initialTab));
     const [settings, setSettings] = useState<AppSettings | null>(null);
     const [loading, setLoading] = useState(false);
@@ -319,6 +334,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const contentScrollbar = useTransientScrollbar();
     const pageScrollClassName = `${contentScrollbar.scrollbarClassName} user-options-greenhouse__page-scroll`;
+    const pageScrollRef = useRef<HTMLDivElement | null>(null);
+    const sectionRefs = useRef<Partial<Record<UserOptionsSectionKey, HTMLElement | null>>>({});
+    const programmaticScrollTimeoutRef = useRef<number | null>(null);
+    const scrollAnimationFrameRef = useRef<number | null>(null);
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
     const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
@@ -340,6 +359,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const aiModelDiscoveryRequestIdRef = useRef(0);
     const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
     const aiModelDiscoverySkipNextEffectRef = useRef(false);
+    const aiModelDiscoveryTimerRef = useRef<number | null>(null);
     const aiKeyAutosaveTimerRef = useRef<number | null>(null);
     const aiKeyDraftRef = useRef('');
     const aiCommittedKeyValueRef = useRef<string | null>(null);
@@ -350,7 +370,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     useEffect(() => {
         if (visible) {
-            setActiveTab(normalizeUserOptionsTab(initialTab));
+            setActiveTab(normalizedInitialTab);
             void fetchSettings();
             void fetchSyncShellState();
             void fetchAISecretStatus();
@@ -383,6 +403,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             aiModelDiscoveryRequestIdRef.current += 1;
             aiModelDiscoveryHandledKeyRef.current = null;
             aiModelDiscoverySkipNextEffectRef.current = false;
+            if (aiModelDiscoveryTimerRef.current !== null) {
+                window.clearTimeout(aiModelDiscoveryTimerRef.current);
+                aiModelDiscoveryTimerRef.current = null;
+            }
             setAiModelDiscoveryLoading(false);
             setAiModelDiscoveryResult(null);
             if (aiKeyAutosaveTimerRef.current !== null) {
@@ -390,7 +414,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 aiKeyAutosaveTimerRef.current = null;
             }
         }
-    }, [visible, initialTab, form]);
+    }, [visible, normalizedInitialTab, form]);
 
     useEffect(() => {
         aiKeyDraftRef.current = aiKeyDraft;
@@ -403,6 +427,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     useEffect(() => {
         aiSecretLoadingRef.current = aiSecretLoading;
     }, [aiSecretLoading]);
+
+    useEffect(() => () => {
+        if (programmaticScrollTimeoutRef.current !== null) {
+            window.clearTimeout(programmaticScrollTimeoutRef.current);
+        }
+        if (scrollAnimationFrameRef.current !== null) {
+            window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+        }
+        if (aiModelDiscoveryTimerRef.current !== null) {
+            window.clearTimeout(aiModelDiscoveryTimerRef.current);
+        }
+    }, []);
 
     useEffect(() => {
         if (!visible) {
@@ -492,7 +528,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             if (dbData.settings) {
                 const currentSettings = normalizeSettings(dbData.settings).settings satisfies AppSettings;
                 const currentAiSettings = {
-                    ...DEFAULT_SETTINGS.ai,
+                    ...DEFAULT_AI_SETTINGS,
+                    ...(DEFAULT_SETTINGS.ai ?? {}),
                     ...(currentSettings.ai ?? {}),
                 };
 
@@ -714,9 +751,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             secretStatus?: AISecretStatus | null;
         } = {},
     ) => {
+        if (aiModelDiscoveryTimerRef.current !== null) {
+            window.clearTimeout(aiModelDiscoveryTimerRef.current);
+            aiModelDiscoveryTimerRef.current = null;
+        }
+
         const providerPreset = overrides.providerPreset
             ?? (form.getFieldValue('aiProviderPreset') as AIProviderPreset | undefined)
-            ?? DEFAULT_SETTINGS.ai.providerPreset;
+            ?? DEFAULT_AI_SETTINGS.providerPreset;
         const baseUrl = overrides.baseUrl
             ?? (form.getFieldValue('aiBaseUrl') as string | undefined);
         const normalizedBaseUrl = typeof baseUrl === 'string'
@@ -825,19 +867,33 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
         const handledKey = getAiModelDiscoveryHandledKey(
             (watchedAiProviderPreset as AIProviderPreset | undefined)
-                ?? DEFAULT_SETTINGS.ai.providerPreset,
+                ?? DEFAULT_AI_SETTINGS.providerPreset,
             normalizedBaseUrl,
         );
         if (aiModelDiscoveryHandledKeyRef.current === handledKey) {
             return;
         }
 
-        discoverAiModels({
-            providerPreset: (watchedAiProviderPreset as AIProviderPreset | undefined)
-                ?? DEFAULT_SETTINGS.ai.providerPreset,
-            baseUrl: watchedAiBaseUrl,
-            secretStatus: aiSecretStatus,
-        });
+        if (aiModelDiscoveryTimerRef.current !== null) {
+            window.clearTimeout(aiModelDiscoveryTimerRef.current);
+        }
+
+        aiModelDiscoveryTimerRef.current = window.setTimeout(() => {
+            aiModelDiscoveryTimerRef.current = null;
+            discoverAiModels({
+                providerPreset: (watchedAiProviderPreset as AIProviderPreset | undefined)
+                    ?? DEFAULT_AI_SETTINGS.providerPreset,
+                baseUrl: watchedAiBaseUrl,
+                secretStatus: aiSecretStatus,
+            });
+        }, 120);
+
+        return () => {
+            if (aiModelDiscoveryTimerRef.current !== null) {
+                window.clearTimeout(aiModelDiscoveryTimerRef.current);
+                aiModelDiscoveryTimerRef.current = null;
+            }
+        };
     }, [
         activeTab,
         aiModelDiscoveryLoading,
@@ -847,6 +903,89 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         watchedAiBaseUrl,
         watchedAiProviderPreset,
     ]);
+
+    const updateActiveSectionFromScroll = useCallback(() => {
+        const scrollContainer = pageScrollRef.current;
+        if (!scrollContainer) {
+            return;
+        }
+
+        const containerRect = scrollContainer.getBoundingClientRect();
+        const activationLine = containerRect.top + (scrollContainer.clientHeight * 0.34);
+        let nextActiveSection: UserOptionsSectionKey = USER_OPTIONS_SECTION_KEYS[0];
+
+        for (const sectionKey of USER_OPTIONS_SECTION_KEYS) {
+            const sectionNode = sectionRefs.current[sectionKey];
+            if (!sectionNode) {
+                continue;
+            }
+
+            const sectionRect = sectionNode.getBoundingClientRect();
+            if (sectionRect.top <= activationLine) {
+                nextActiveSection = sectionKey;
+            }
+        }
+
+        setActiveTab((current) => (current === nextActiveSection ? current : nextActiveSection));
+    }, []);
+
+    const scrollToOptionsSection = useCallback((sectionKey: UserOptionsSectionKey) => {
+        const scrollContainer = pageScrollRef.current;
+        const sectionNode = sectionRefs.current[sectionKey];
+        if (!scrollContainer || !sectionNode) {
+            setActiveTab(sectionKey);
+            return;
+        }
+
+        setActiveTab(sectionKey);
+        if (programmaticScrollTimeoutRef.current !== null) {
+            window.clearTimeout(programmaticScrollTimeoutRef.current);
+        }
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+            programmaticScrollTimeoutRef.current = null;
+            updateActiveSectionFromScroll();
+        }, prefersReducedMotion() ? 80 : 360);
+
+        const nextTop = Math.max(0, sectionNode.offsetTop);
+        if (typeof scrollContainer.scrollTo === 'function') {
+            scrollContainer.scrollTo({
+                top: nextTop,
+                behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            });
+        } else {
+            scrollContainer.scrollTop = nextTop;
+        }
+    }, [updateActiveSectionFromScroll]);
+
+    const handleUserOptionsScroll: React.UIEventHandler<HTMLDivElement> = useCallback((event) => {
+        contentScrollbar.handleScroll(event);
+
+        if (programmaticScrollTimeoutRef.current !== null) {
+            return;
+        }
+
+        if (scrollAnimationFrameRef.current !== null) {
+            window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+        }
+
+        scrollAnimationFrameRef.current = window.requestAnimationFrame(() => {
+            scrollAnimationFrameRef.current = null;
+            updateActiveSectionFromScroll();
+        });
+    }, [contentScrollbar, updateActiveSectionFromScroll]);
+
+    useEffect(() => {
+        if (!visible) {
+            return;
+        }
+
+        const targetSection = normalizedInitialTab;
+        const frame = window.requestAnimationFrame(() => {
+            scrollToOptionsSection(targetSection);
+        });
+
+        return () => window.cancelAnimationFrame(frame);
+    }, [normalizedInitialTab, scrollToOptionsSection, visible]);
 
     const handleRefreshDeviceDiagnostics = () => {
         if (deviceDiagnosticsLoading) {
@@ -939,7 +1078,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const buildSettingsFromValues = (values: Record<string, any>): AppSettings => {
         const base = settings ?? DEFAULT_SETTINGS;
         const baseAi = {
-            ...DEFAULT_SETTINGS.ai,
+            ...DEFAULT_AI_SETTINGS,
+            ...(DEFAULT_SETTINGS.ai ?? {}),
             ...(base.ai ?? {}),
         };
         const nextAiProviderPreset = Object.prototype.hasOwnProperty.call(values, 'aiProviderPreset')
@@ -1134,7 +1274,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiValidationLoading(true);
                 const values = form.getFieldsValue(true);
                 const result = await aiConnectionValidationService.validateConnection({
-                    providerPreset: values.aiProviderPreset ?? DEFAULT_SETTINGS.ai.providerPreset,
+                    providerPreset: values.aiProviderPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
                     baseUrl: values.aiBaseUrl,
                     model: values.aiModel,
                 });
@@ -1149,7 +1289,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 console.error('Failed to validate AI connection', error);
                 const fallbackResult: AIConnectionValidationResult = {
                     ok: false,
-                    providerPreset: form.getFieldValue('aiProviderPreset') ?? DEFAULT_SETTINGS.ai.providerPreset,
+                    providerPreset: form.getFieldValue('aiProviderPreset') ?? DEFAULT_AI_SETTINGS.providerPreset,
                     providerKind: 'openai-compatible',
                     normalizedBaseUrl: typeof form.getFieldValue('aiBaseUrl') === 'string'
                         ? form.getFieldValue('aiBaseUrl').trim().replace(/\/+$/, '')
@@ -1392,7 +1532,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         })();
     };
 
-    const items = [
+    const sections: Array<{
+        key: UserOptionsSectionKey;
+        label: React.ReactNode;
+        children: React.ReactNode;
+    }> = [
         {
             key: 'profile',
             label: (
@@ -1402,15 +1546,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>基础设置</Title>
-                        <div className="user-options-greenhouse__card-stack">
-                            <section className="user-options-greenhouse__section-card">
+                <>
+                    <Title level={4} style={sectionTitleStyle}>基础设置</Title>
+                    <div className="user-options-greenhouse__card-stack">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>昵称与签名</Title>
                                 <div className="user-options-greenhouse__profile-block">
                                     <Upload
@@ -1439,9 +1578,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         </Form.Item>
                                     </div>
                                 </div>
-                            </section>
+                        </section>
 
-                            <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>称呼</Title>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                                     <Form.Item name="companionTone" label="风格">
@@ -1477,9 +1616,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         </Form.Item>
                                     ) : null}
                                 </Form.Item>
-                            </section>
+                        </section>
 
-                            <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>界面</Title>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                                     <Form.Item name="closeAction" label="关闭窗口时">
@@ -1493,10 +1632,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         <Switch checkedChildren="开启" unCheckedChildren="关闭" />
                                     </Form.Item>
                                 </div>
-                            </section>
-                        </div>
-                    </Form>
-                </div>
+                        </section>
+                    </div>
+                </>
             ),
         },
         {
@@ -1507,20 +1645,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     显示设置
                 </span>
             ),
-            children: activeTab === 'display' ? (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Suspense fallback={null}>
-                        <UserOptionsDisplayTab
-                            form={form}
-                            sectionTitleStyle={sectionTitleStyle}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
+            children: (
+                <Suspense fallback={null}>
+                    <UserOptionsDisplayTab
+                        form={form}
+                        sectionTitleStyle={sectionTitleStyle}
+                        enableDailySummaryDrag={activeTab === 'display' || normalizedInitialTab === 'display'}
+                    />
+                </Suspense>
+            ),
         },
         {
             key: 'schedule',
@@ -1531,15 +1664,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Form form={form} layout="vertical">
-                        <Title level={4} style={sectionTitleStyle}>时间设置</Title>
-                        <div className="user-options-greenhouse__card-stack">
-                            <section className="user-options-greenhouse__section-card">
+                <>
+                    <Title level={4} style={sectionTitleStyle}>时间设置</Title>
+                    <div className="user-options-greenhouse__card-stack">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>周历显示范围</Title>
                                 <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
                                     <Form.Item name="startHour" label="开始时间">
@@ -1557,9 +1685,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         </Select>
                                     </Form.Item>
                                 </div>
-                            </section>
+                        </section>
 
-                            <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>日期与时间格式</Title>
                                 <div className="user-options-greenhouse__form-grid">
                                     <Form.Item name="startOfWeek" label="周起始">
@@ -1597,9 +1725,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         </Select>
                                     </Form.Item>
                                 </div>
-                            </section>
+                        </section>
 
-                            <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-greenhouse__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
                                 <div className="user-options-greenhouse__form-grid">
                                     <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
@@ -1632,10 +1760,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         ) : null}
                                     </Form.Item>
                                 </div>
-                            </section>
-                        </div>
-                    </Form>
-                </div>
+                        </section>
+                    </div>
+                </>
             ),
         },
         {
@@ -1646,20 +1773,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     专注设置
                 </span>
             ),
-            children: activeTab === 'focus' ? (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Suspense fallback={null}>
-                        <UserOptionsFocusTab
-                            form={form}
-                            sectionTitleStyle={sectionTitleStyle}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
+            children: (
+                <Suspense fallback={null}>
+                    <UserOptionsFocusTab
+                        sectionTitleStyle={sectionTitleStyle}
+                    />
+                </Suspense>
+            ),
         },
         {
             key: 'ai',
@@ -1669,32 +1789,26 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     AI 助手
                 </span>
             ),
-            children: activeTab === 'ai' ? (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Suspense fallback={null}>
-                        <UserOptionsAiTab
-                            form={form}
-                            sectionTitleStyle={sectionTitleStyle}
-                            aiSecretStatus={aiSecretStatus}
-                            aiKeyDraft={aiKeyDraft}
-                            aiValidationLoading={aiValidationLoading}
-                            aiValidationResult={aiValidationResult}
-                            aiModelDiscoveryLoading={aiModelDiscoveryLoading}
-                            aiModelDiscoveryResult={aiModelDiscoveryResult}
-                            onAiKeyDraftChange={handleAiKeyDraftChange}
-                            onValidateAiConnection={handleValidateAiConnection}
-                            onAiProviderPresetChange={handleAiProviderPresetChange}
-                            onAiBaseUrlCommit={handleAiBaseUrlCommit}
-                            onAiKeyBlur={handleAiKeyBlur}
-                            onAiKeyPressEnter={handleAiKeyPressEnter}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
+            children: (
+                <Suspense fallback={null}>
+                    <UserOptionsAiTab
+                        form={form}
+                        sectionTitleStyle={sectionTitleStyle}
+                        aiSecretStatus={aiSecretStatus}
+                        aiKeyDraft={aiKeyDraft}
+                        aiValidationLoading={aiValidationLoading}
+                        aiValidationResult={aiValidationResult}
+                        aiModelDiscoveryLoading={aiModelDiscoveryLoading}
+                        aiModelDiscoveryResult={aiModelDiscoveryResult}
+                        onAiKeyDraftChange={handleAiKeyDraftChange}
+                        onValidateAiConnection={handleValidateAiConnection}
+                        onAiProviderPresetChange={handleAiProviderPresetChange}
+                        onAiBaseUrlCommit={handleAiBaseUrlCommit}
+                        onAiKeyBlur={handleAiKeyBlur}
+                        onAiKeyPressEnter={handleAiKeyPressEnter}
+                    />
+                </Suspense>
+            ),
         },
         {
             key: 'data',
@@ -1704,23 +1818,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     数据设置
                 </span>
             ),
-            children: activeTab === 'data' ? (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Suspense fallback={null}>
-                        <UserOptionsDataTab
-                            form={form}
-                            onSelectExportPath={handleSelectExportPath}
-                            onExport={handleExport}
-                            onImport={handleImport}
-                            onClearData={handleClearData}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
+            children: (
+                <Suspense fallback={null}>
+                    <UserOptionsDataTab
+                        form={form}
+                        onSelectExportPath={handleSelectExportPath}
+                        onExport={handleExport}
+                        onImport={handleImport}
+                        onClearData={handleClearData}
+                    />
+                </Suspense>
+            ),
         },
         {
             key: 'about',
@@ -1730,21 +1838,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     关于与版本
                 </span>
             ),
-            children: activeTab === 'about' ? (
-                <div
-                    className={pageScrollClassName}
-                    onScroll={contentScrollbar.handleScroll}
-                    style={tabContentStyle}
-                >
-                    <Suspense fallback={null}>
-                        <UserOptionsAboutTab
-                            appIconUrl={appIconUrl}
-                            appVersion={appVersion}
-                            coreSpirit={coreSpirit}
-                        />
-                    </Suspense>
-                </div>
-            ) : null,
+            children: (
+                <Suspense fallback={null}>
+                    <UserOptionsAboutTab
+                        appIconUrl={appIconUrl}
+                        appVersion={appVersion}
+                        coreSpirit={coreSpirit}
+                    />
+                </Suspense>
+            ),
         },
     ];
 
@@ -1776,17 +1878,57 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </Button>,
             ]}
         >
-            <Form form={form} component={false} />
-            <Tabs
-                activeKey={activeTab}
-                onChange={setActiveTab}
-                items={items}
-                destroyOnHidden
-                tabPlacement="start"
-                className="user-options-tabs"
-                style={{ flex: 1, height: '100%', minWidth: 0 }}
-                tabBarStyle={{ margin: 0, minWidth: 180 }}
-            />
+            <Form form={form} layout="vertical" className="user-options-greenhouse__form" component={false}>
+                <div className="user-options-tabs user-options-greenhouse__layout">
+                    <nav
+                        className="user-options-greenhouse__section-nav"
+                        role="tablist"
+                        aria-label="用户选项分区"
+                    >
+                        {sections.map((section) => (
+                            <button
+                                key={section.key}
+                                id={`user-options-tab-${section.key}`}
+                                type="button"
+                                role="tab"
+                                aria-selected={activeTab === section.key}
+                                aria-controls={`user-options-section-${section.key}`}
+                                className={`user-options-greenhouse__section-nav-item${
+                                    activeTab === section.key ? ' is-active' : ''
+                                }`}
+                                onClick={() => scrollToOptionsSection(section.key)}
+                            >
+                                {section.label}
+                            </button>
+                        ))}
+                    </nav>
+
+                    <div
+                        ref={pageScrollRef}
+                        className={pageScrollClassName}
+                        onScroll={handleUserOptionsScroll}
+                        data-testid="user-options-continuous-scroll"
+                    >
+                        <div className="user-options-greenhouse__sections">
+                            {sections.map((section) => (
+                                <section
+                                    key={section.key}
+                                    ref={(node) => {
+                                        sectionRefs.current[section.key] = node;
+                                    }}
+                                    id={`user-options-section-${section.key}`}
+                                    role="tabpanel"
+                                    aria-labelledby={`user-options-tab-${section.key}`}
+                                    data-user-options-section={section.key}
+                                    className="user-options-greenhouse__section"
+                                >
+                                    {section.children}
+                                </section>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            </Form>
         </GreenhouseModal>
     );
 };

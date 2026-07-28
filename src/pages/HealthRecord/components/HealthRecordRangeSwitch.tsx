@@ -22,6 +22,18 @@ const HealthRecordRangeSwitch = <TValue extends string>({
 }: HealthRecordRangeSwitchProps<TValue>) => {
   const activeIndex = options.findIndex((option) => option.value === value);
   const activeOption = activeIndex === 1 ? 'second' : 'first';
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'End') {
+      event.preventDefault();
+      onChange(options[1].value);
+      return;
+    }
+
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'Home') {
+      event.preventDefault();
+      onChange(options[0].value);
+    }
+  };
 
   return (
     <div
@@ -29,6 +41,8 @@ const HealthRecordRangeSwitch = <TValue extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       data-active-option={activeOption}
+      data-visual-style="statistics-greenhouse"
+      onKeyDown={handleKeyDown}
     >
       <span
         className="health-record-range-switch__thumb"

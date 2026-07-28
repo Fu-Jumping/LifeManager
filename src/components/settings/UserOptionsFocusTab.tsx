@@ -1,20 +1,17 @@
 import React from 'react';
 import { Form, Radio, Slider, Switch, Typography } from 'antd';
-import type { FormInstance } from 'antd';
 
 const { Title } = Typography;
 
 interface UserOptionsFocusTabProps {
-  form: FormInstance;
   sectionTitleStyle: React.CSSProperties;
 }
 
 const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
-  form,
   sectionTitleStyle,
 }) => {
   return (
-    <Form form={form} layout="vertical">
+    <>
       <Title level={4} style={sectionTitleStyle}>专注设置</Title>
       <div className="user-options-greenhouse__card-stack">
         <section className="user-options-greenhouse__section-card">
@@ -43,7 +40,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           </Form.Item>
         </section>
       </div>
-    </Form>
+    </>
   );
 };
 
