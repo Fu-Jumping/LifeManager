@@ -32,13 +32,6 @@ const getCssSection = (cssText: string, startText: string, endText: string) => {
   return cssText.slice(startIndex, endIndex);
 };
 
-const getCssSectionFrom = (cssText: string, startText: string) => {
-  const startIndex = cssText.indexOf(startText);
-  expect(startIndex).toBeGreaterThanOrEqual(0);
-
-  return cssText.slice(startIndex);
-};
-
 vi.mock('./pages/DailySummary', () => ({
   default: () => <div data-testid="daily-summary-page">DailySummary</div>,
 }));
@@ -837,9 +830,10 @@ describe('App scenic page layout', () => {
     expect(sharedEnterKeyframes).not.toContain('translate3d(26px, 18px, 0)');
     expect(sharedEnterKeyframes).not.toContain('scale(');
 
-    const sharedExitKeyframes = getCssSectionFrom(
+    const sharedExitKeyframes = getCssSection(
       appCss,
       '@keyframes lm-page-content-fade-out',
+      '@media (prefers-reduced-motion: reduce)',
     );
     expect(sharedExitKeyframes).toContain('translate3d(-36px, 0, 0)');
     expect(sharedExitKeyframes).not.toContain('translate3d(-16px, -10px, 0)');

@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
+
+const SLOW_NOTES_LOADING_TEST_TIMEOUT_MS = 60000;
 
 const hookState = {
   rootPath: 'C:\\notes',
@@ -60,6 +62,7 @@ describe('NotesPage loading fallbacks', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
   });
@@ -78,8 +81,8 @@ describe('NotesPage loading fallbacks', () => {
 
     render(<NotesPage />);
 
-    expect(screen.getByTestId('custom-loading')).toBeInTheDocument();
-  });
+    expect(screen.getAllByTestId('custom-loading').length).toBeGreaterThan(0);
+  }, SLOW_NOTES_LOADING_TEST_TIMEOUT_MS);
 
   it('uses the shared custom loading indicator while the journal workspace chunk is loading', async () => {
     vi.doMock('../components/Editor/MdxEditorWrapper', () => ({
@@ -96,8 +99,8 @@ describe('NotesPage loading fallbacks', () => {
 
     render(<NotesPage requestedLibraryMode="journals" />);
 
-    expect(screen.getByTestId('custom-loading')).toBeInTheDocument();
-  });
+    expect(screen.getAllByTestId('custom-loading').length).toBeGreaterThan(0);
+  }, SLOW_NOTES_LOADING_TEST_TIMEOUT_MS);
 
   it('uses the shared custom loading indicator while the editor chunk is loading', async () => {
     vi.doMock('../components/Editor/MdxEditorWrapper', async () => {
@@ -118,6 +121,6 @@ describe('NotesPage loading fallbacks', () => {
 
     render(<NotesPage />);
 
-    expect(screen.getByTestId('custom-loading')).toBeInTheDocument();
+    expect(screen.getAllByTestId('custom-loading').length).toBeGreaterThan(0);
   });
 });

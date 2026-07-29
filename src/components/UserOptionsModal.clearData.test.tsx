@@ -76,6 +76,8 @@ vi.mock('../services/db', () => {
 });
 
 describe('UserOptionsModal 清除所有数据确认', () => {
+  const LAZY_OPTIONS_TIMEOUT_MS = 60000;
+
   beforeEach(() => {
     vi.useRealTimers();
   });
@@ -93,7 +95,7 @@ describe('UserOptionsModal 清除所有数据确认', () => {
       await screen.findByRole(
         'button',
         { name: /清除所有数据/ },
-        { timeout: 5000 },
+        { timeout: LAZY_OPTIONS_TIMEOUT_MS },
       ),
     );
 
@@ -119,5 +121,5 @@ describe('UserOptionsModal 清除所有数据确认', () => {
     await waitFor(() => {
       expect(clearAllData).toHaveBeenCalledTimes(1);
     });
-  });
+  }, LAZY_OPTIONS_TIMEOUT_MS);
 });

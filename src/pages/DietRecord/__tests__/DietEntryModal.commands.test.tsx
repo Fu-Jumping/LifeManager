@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DietEntryModal from '../components/DietEntryModal';
@@ -29,6 +29,7 @@ describe('DietEntryModal command wiring', () => {
   });
 
   afterEach(() => {
+    cleanup();
     document.body.innerHTML = '';
   });
 

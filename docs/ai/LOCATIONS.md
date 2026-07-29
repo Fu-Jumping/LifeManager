@@ -137,6 +137,8 @@
 - `src/components/greenhouse-modal/GreenhouseModal.css`
 - `src/components/greenhouse-modal/greenhouseModalDecor.ts`
 - 专注：`src/components/SupplementaryFocusModal.tsx`、`src/components/FocusRecordDetailModal.tsx`
+- AI 抽屉与候选卡：`src/App.tsx`、`src/components/AIAssistant/CandidateCards.tsx`
+- 编辑器工具提示：`src/components/BlockEditor/Toolbar.tsx`、`src/components/BlockEditor/BlockEditor.tsx`、`src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx`、`src/pages/Notes/components/Editor/NotesUndoRedo.tsx`
 - 健康 / 饮食：`src/pages/DietRecord/components/*`、`src/pages/HealthRecord/components/*`
 - 周历：`src/pages/Calendar/components/*`、`src/pages/Calendar/index.tsx`
 - 每日总结 / 明日计划：`src/pages/DailySummary.tsx`、`src/components/TomorrowPlanningModal.tsx`
@@ -157,6 +159,7 @@
 - 2026-07-27 后温室弹窗外壳已从任务域扩展到主导航可达页面的主弹窗、二级小弹窗、删除确认、Dropdown / Select / DatePicker / TimePicker 等浮层。
 - 新增弹窗优先直接使用 `GreenhouseModal`；不能迁移的 AntD `Modal.confirm` / `Drawer` 至少挂 `greenhouseModalCompatClassNames`。
 - 小下拉、日期时间面板、Tooltip、Popconfirm 默认挂 `greenhouseModalFloatingPanelClassNames`，避免回退到 AntD 白底浮层。
+- AI 抽屉内的候选卡 Select、块编辑器工具栏 Tooltip、Notes 编辑器工具栏 Tooltip 也走同一套浮层类，不再保留黑色旧壳。
 - 任务域补齐阶段已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗。
 - 用户选项、健康、睡眠、饮食弹窗仍不在当前任务域覆盖范围。
 - 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。

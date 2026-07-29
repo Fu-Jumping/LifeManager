@@ -385,7 +385,8 @@
 - 近期收口点：
   - 标签命名重组为 `基础设置 / 时间设置 / 专注设置 / 数据设置`
   - AI 连接测试结果采用图标 + 文案四态
-  - tooltip 与 passive popover 统一黑色圆角气泡
+  - tooltip 与 passive popover 统一淡黄绿色圆角气泡
+  - 后续全局温室浮层收口时，AI 抽屉候选卡下拉、块编辑器工具提示和 Notes 编辑器工具提示都应复用共享温室浮层类，不再回到黑色旧壳
   - 页面级滚动容器统一 transient scrollbar（thumb-only）
 - 典型测试：
   - `src/components/UserOptionsModal.*.test.tsx`
@@ -402,12 +403,14 @@
 - 页面与组件：
   - `src/pages/AIAssistant/index.tsx`
   - `src/components/AIAssistant/*`
+  - `src/App.tsx` 中的全局 AI 抽屉
 - 解析与提示词：
   - `electron/ai/parseInput.ts`
   - `src/shared/ai/prompts.ts`
   - `src/shared/ai/schemas.ts`
   - `src/shared/ai/taskDateResolution.ts`
 - 近期收口点：
+  - 候选卡内部 Select 下拉与相关提示统一走 `greenhouseModalFloatingPanelClassNames`
   - `dailySummaryDraft.appendText` 在 parse 阶段会规范成 markdown（优先 `## 学习情况 / ## 今日生活`，否则 `## 今日记录` + 列表）
 - Provider 与连接：
   - `electron/ai/providerRegistry.ts`

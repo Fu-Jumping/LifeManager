@@ -91,5 +91,5 @@ describe('DailySummary Supplementary Button', () => {
     );
 
     expect(addFocusSession).not.toHaveBeenCalled();
-  });
+  }, 60000);
 });

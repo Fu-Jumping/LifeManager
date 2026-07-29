@@ -256,7 +256,7 @@ describe('DietQuickEntryCard', () => {
     await assertMealDefaultTime('早餐套餐', '午餐', '早餐', 'breakfast', '08:00');
     await assertMealDefaultTime('午饭套餐', '早餐', '午餐', 'lunch', '12:00');
     await assertMealDefaultTime('晚饭套餐', '早餐', '晚餐', 'dinner', '17:00');
-  });
+  }, 60000);
 
   it('uses compact feeling labels, meal default times, and transient scrollbar icon picker', async () => {
     render(

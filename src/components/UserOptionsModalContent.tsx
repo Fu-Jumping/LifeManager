@@ -857,8 +857,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return;
         }
 
-        const normalizedBaseUrl = typeof watchedAiBaseUrl === 'string'
-            ? watchedAiBaseUrl.trim()
+        const currentProviderPreset = (
+            (watchedAiProviderPreset as AIProviderPreset | undefined)
+            ?? (form.getFieldValue('aiProviderPreset') as AIProviderPreset | undefined)
+            ?? DEFAULT_AI_SETTINGS.providerPreset
+        );
+        const currentBaseUrl = typeof watchedAiBaseUrl === 'string'
+            ? watchedAiBaseUrl
+            : (form.getFieldValue('aiBaseUrl') as string | undefined);
+        const normalizedBaseUrl = typeof currentBaseUrl === 'string'
+            ? currentBaseUrl.trim()
             : '';
 
         if (!normalizedBaseUrl) {
@@ -866,8 +874,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
 
         const handledKey = getAiModelDiscoveryHandledKey(
-            (watchedAiProviderPreset as AIProviderPreset | undefined)
-                ?? DEFAULT_AI_SETTINGS.providerPreset,
+            currentProviderPreset,
             normalizedBaseUrl,
         );
         if (aiModelDiscoveryHandledKeyRef.current === handledKey) {
@@ -881,9 +888,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         aiModelDiscoveryTimerRef.current = window.setTimeout(() => {
             aiModelDiscoveryTimerRef.current = null;
             discoverAiModels({
-                providerPreset: (watchedAiProviderPreset as AIProviderPreset | undefined)
-                    ?? DEFAULT_AI_SETTINGS.providerPreset,
-                baseUrl: watchedAiBaseUrl,
+                providerPreset: currentProviderPreset,
+                baseUrl: currentBaseUrl,
                 secretStatus: aiSecretStatus,
             });
         }, 120);
@@ -899,6 +905,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         aiModelDiscoveryLoading,
         aiModelDiscoveryResult,
         aiSecretStatus,
+        form,
+        settings,
         visible,
         watchedAiBaseUrl,
         watchedAiProviderPreset,

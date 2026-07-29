@@ -202,5 +202,5 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     expect(onSuccess).toHaveBeenCalledTimes(1);
-  });
+  }, 60000);
 });

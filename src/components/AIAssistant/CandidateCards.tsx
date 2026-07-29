@@ -47,9 +47,11 @@ import {
   rankHabitRecordTargets,
 } from './candidateTargetSuggestions';
 import { ICON_MAP } from '../../utils/icons';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
+const aiCandidateSelectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
 interface CandidateCardsProps {
   result: AIAssistantParseResult | null;
@@ -1133,6 +1135,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             style={{ width: 140 }}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-scene-${index}`}
                             value={task.scene}
                             onChange={(value) => onTaskChange?.(index, { scene: value })}
@@ -1143,6 +1146,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             options={TASK_SCENE_OPTIONS}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-quadrant-${index}`}
                             value={task.quadrant}
                             onChange={(value) => onTaskChange?.(index, { quadrant: value })}
@@ -1153,6 +1157,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             options={TASK_QUADRANT_OPTIONS}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-status-${index}`}
                             value={task.status}
                             onChange={(value) => onTaskChange?.(index, { status: value })}
@@ -1257,6 +1262,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         />
                         <div data-testid={`ai-task-update-target-select-${index}`}>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             value={candidate.selectedTaskId}
                             onChange={(value) => onTaskUpdateChange?.(index, { selectedTaskId: value })}
                             placeholder="选择要应用更新的已有任务"
@@ -1387,6 +1393,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             style={{ width: 140 }}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-update-scene-${index}`}
                             value={candidate.scene}
                             onChange={(value) => onTaskUpdateChange?.(index, { scene: value })}
@@ -1397,6 +1404,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             options={TASK_SCENE_OPTIONS}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-update-quadrant-${index}`}
                             value={candidate.quadrant}
                             onChange={(value) => onTaskUpdateChange?.(index, { quadrant: value })}
@@ -1407,6 +1415,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             options={TASK_QUADRANT_OPTIONS}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-task-update-status-${index}`}
                             value={candidate.status}
                             onChange={(value) => onTaskUpdateChange?.(index, { status: value })}
@@ -1510,6 +1519,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         />
                         <div data-testid={`ai-project-progress-target-select-${index}`}>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             value={candidate.selectedTaskId}
                             onChange={(value) => onProjectProgressChange?.(index, { selectedTaskId: value })}
                             placeholder="选择要写入的项目任务"
@@ -1552,6 +1562,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         ) : null}
                         <Space wrap>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-project-progress-mode-${index}`}
                             value={candidate.mode}
                             onChange={(value) => onProjectProgressChange?.(
@@ -1742,6 +1753,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           disabled={busy}
                         />
                         <Select
+                          classNames={aiCandidateSelectClassNames}
                           value={candidate.selectedTaskId}
                           onChange={(value) => onFocusChange?.(index, { selectedTaskId: value })}
                           allowClear
@@ -1762,6 +1774,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           disabled={busy}
                         />
                         <Select
+                          classNames={aiCandidateSelectClassNames}
                           value={candidate.selectedHabitId}
                           onChange={(value) => onFocusChange?.(index, { selectedHabitId: value })}
                           allowClear
@@ -1899,6 +1912,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           disabled={busy}
                         />
                         <Select
+                          classNames={aiCandidateSelectClassNames}
                           value={candidate.selectedHabitId}
                           onChange={(value) => onHabitRecordChange?.(index, { selectedHabitId: value })}
                           allowClear
@@ -2032,6 +2046,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         />
                         <Space wrap>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             value={candidate.type}
                             onChange={(value) => onHabitChange?.(index, { type: value })}
                             disabled={busy}
@@ -2060,6 +2075,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         </Space>
                         <Space wrap>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             value={candidate.frequency.type}
                             onChange={(value) => onHabitChange?.(
                               index,
@@ -2080,6 +2096,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             options={HABIT_FREQUENCY_OPTIONS}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             value={candidate.timeOfDay}
                             onChange={(value) => onHabitChange?.(index, { timeOfDay: value })}
                             allowClear
@@ -2506,6 +2523,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     style={{ width: 160 }}
                   />
                   <Select
+                    classNames={aiCandidateSelectClassNames}
                     data-testid="ai-sleep-wake-energy-edit"
                     value={parsed.sleepCandidate.wakeEnergy}
                     onChange={(value) => onSleepChange?.(
@@ -2718,6 +2736,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             style={{ width: 180 }}
                           />
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-diet-meal-type-${index}`}
                             value={item.mealType}
                             onChange={(value) => onDietChange?.(index, { mealType: value })}
@@ -2737,6 +2756,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           rows={2}
                         />
                         <Select
+                          classNames={aiCandidateSelectClassNames}
                           data-testid={`ai-diet-icons-${index}`}
                           mode="multiple"
                           value={item.icons ?? []}
@@ -2758,6 +2778,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           }}
                         />
                         <Select
+                          classNames={aiCandidateSelectClassNames}
                           data-testid={`ai-diet-tags-${index}`}
                           mode="multiple"
                           value={item.tags ?? []}
@@ -2774,6 +2795,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         />
                         <Space wrap>
                           <Select
+                            classNames={aiCandidateSelectClassNames}
                             data-testid={`ai-diet-feeling-${index}`}
                             value={item.feeling}
                             onChange={(value) => onDietChange?.(index, { feeling: value })}

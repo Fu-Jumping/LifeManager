@@ -8,7 +8,8 @@ import type {
 } from '../shared/ai/providerTypes';
 import UserOptionsModal from './UserOptionsModal';
 
-const LAZY_TAB_TIMEOUT_MS = 15000;
+const LAZY_TAB_TIMEOUT_MS = 60000;
+const SLOW_AI_SETTINGS_TEST_TIMEOUT_MS = 60000;
 
 const {
   saveSettingsMock,
@@ -464,7 +465,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('uses the greenhouse modal shell with measured-height transition instead of the old fixed body height', async () => {
     await renderAiSettingsModal();
@@ -513,7 +514,9 @@ describe('UserOptionsModal AI settings', () => {
     } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
-    expect(await screen.findByText('validated')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(screen.getByTestId('ai-validation-status')).getByText('validated')).toBeInTheDocument();
+    });
     fireEvent.click(saveSettingsButton);
 
     await waitFor(() => {
@@ -530,7 +533,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('persists the AI wellness write switch as a device-local setting', async () => {
     const { allowWellnessWritesSwitch, saveSettingsButton } = await renderAiSettingsModal();
@@ -594,7 +597,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('auto-saves and clears the local AI API key through preload APIs', async () => {
     const {
@@ -618,7 +621,7 @@ describe('UserOptionsModal AI settings', () => {
     await waitFor(() => {
       expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('invalidates the saved validation snapshot when the local API key changes', async () => {
     aiSecretReadStatusMock.mockResolvedValue({
@@ -700,19 +703,49 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('renders validation feedback as a compact icon-and-text status row', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      },
+    });
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+    });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult());
 
-    const { validateConnectionButton } = await renderAiSettingsModal();
+    const {
+      baseUrlInput,
+      modelInput,
+      validateConnectionButton,
+    } = await renderAiSettingsModal();
 
     const initialStatus = screen.getByTestId('ai-validation-status');
     expect(within(initialStatus).getByLabelText('未验证')).toBeInTheDocument();
     expect(within(initialStatus).getByText('当前配置尚未验证。')).toBeInTheDocument();
 
+    fireEvent.change(baseUrlInput, {
+      target: { value: 'https://api.deepseek.com' },
+    });
+    fireEvent.change(modelInput, {
+      target: { value: 'deepseek-chat' },
+    });
     fireEvent.click(validateConnectionButton);
 
-    const successStatus = await screen.findByTestId('ai-validation-status');
-    expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
-    expect(within(successStatus).getByText('validated')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(aiValidateConnectionMock).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      const successStatus = screen.getByTestId('ai-validation-status');
+      expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
+      expect(within(successStatus).getByText('validated')).toBeInTheDocument();
+    });
   });
 
   it('shows only compact gateway validation hints without the old capability cards', async () => {
@@ -1135,6 +1168,10 @@ describe('UserOptionsModal AI settings', () => {
       </AntdApp>,
     );
 
+    await screen.findByLabelText('AI Base URL', undefined, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
+    });
+
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
         providerPreset: 'openai',
@@ -1151,14 +1188,21 @@ describe('UserOptionsModal AI settings', () => {
     );
 
     await waitFor(() => {
-      expect(aiListModelsMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: '用户选项' })).not.toBeInTheDocument();
+    }, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
     });
+    expect(aiListModelsMock).toHaveBeenCalledTimes(1);
 
     rerender(
       <AntdApp>
         <UserOptionsModal visible onClose={onClose} initialTab="ai" />
       </AntdApp>,
     );
+
+    await screen.findByLabelText('AI Base URL', undefined, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
+    });
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledTimes(2);

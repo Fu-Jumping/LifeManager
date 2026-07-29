@@ -61,6 +61,7 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { greenhouseModalCompatClassNames } from './components/greenhouse-modal';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
@@ -1358,6 +1359,7 @@ const AppInner: React.FC = () => {
         onClose={handleCloseAIDrawer}
         closable={false}
         destroyOnClose={false}
+        rootClassName={greenhouseModalCompatClassNames.drawer}
         extra={(
           <Space size={8}>
             <Button

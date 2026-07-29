@@ -9,6 +9,7 @@ import './BlockEditor.css';
 
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { Button, Tooltip } from 'antd';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 interface BlockEditorProps {
   value: string;
@@ -19,6 +20,8 @@ interface BlockEditorProps {
   toolbarBackground?: string;
   placeholder?: string;
 }
+
+const toolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
 
 const getSafeCommandState = (command: string) => {
   const doc = document as Document & {
@@ -828,7 +831,10 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
           
           {collapsibleToolbar && (
             <div style={{ padding: '0 8px', borderLeft: isToolbarCollapsed ? 'none' : '1px solid var(--color-border-light)' }}>
-              <Tooltip title={isToolbarCollapsed ? "展开工具栏" : "折叠工具栏"}>
+              <Tooltip
+                title={isToolbarCollapsed ? "展开工具栏" : "折叠工具栏"}
+                classNames={toolbarTooltipClassNames}
+              >
                 <Button 
                   type="text" 
                   size="small" 

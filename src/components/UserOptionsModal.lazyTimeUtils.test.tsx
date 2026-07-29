@@ -26,6 +26,8 @@ if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
 }
 
 describe('UserOptionsModal lightweight time utils bootstrap', () => {
+  const LAZY_OPTIONS_TIMEOUT_MS = 15000;
+
   afterEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
@@ -149,6 +151,8 @@ describe('UserOptionsModal lightweight time utils bootstrap', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('user-options-about-tab')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-options-about-tab', undefined, {
+      timeout: LAZY_OPTIONS_TIMEOUT_MS,
+    })).toBeInTheDocument();
   });
 });

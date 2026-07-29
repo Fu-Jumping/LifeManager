@@ -806,10 +806,10 @@
   --baseTextContrast: var(--notes-editor-fg);
   --basePageBg: var(--notes-editor-bg);
   --baseBg: var(--notes-editor-bg);
-  --notes-editor-tooltip-bg: var(--color-bg-elevated);
-  --notes-editor-tooltip-text: var(--notes-editor-fg);
-  --notes-editor-tooltip-border: var(--color-border);
-  --notes-editor-tooltip-shadow: 0 8px 20px color-mix(in srgb, #000, transparent 88%);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
   --notes-inline-code-bg: color-mix(in srgb, var(--color-bg-layout), var(--color-bg-container) 35%);
   --notes-inline-code-border: var(--color-border);
   --notes-inline-code-text: var(--color-primary);
@@ -838,10 +838,10 @@
 .notes-mdxeditor.dark-theme {
   --notes-editor-fg: var(--color-text-main, #F3F4F6);
   --notes-editor-bg: var(--color-bg-container, #1F2937);
-  --notes-editor-tooltip-bg: color-mix(in srgb, var(--color-bg-layout), #000 14%);
-  --notes-editor-tooltip-text: var(--color-text-main, #F3F4F6);
-  --notes-editor-tooltip-border: color-mix(in srgb, var(--color-border), #fff 14%);
-  --notes-editor-tooltip-shadow: 0 10px 24px color-mix(in srgb, #000, transparent 66%);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
   --notes-inline-code-bg: color-mix(in srgb, var(--color-bg-layout), #000 18%);
   --notes-inline-code-border: color-mix(in srgb, var(--color-border), #fff 10%);
   --notes-inline-code-text: color-mix(in srgb, var(--color-primary), #fff 22%);
@@ -908,10 +908,10 @@
   z-index: 7000 !important;
   --color-bg-popup: var(--color-bg-elevated);
   --color-text-popup: var(--color-text-main);
-  --notes-editor-tooltip-bg: var(--color-bg-elevated);
-  --notes-editor-tooltip-text: var(--color-text-main);
-  --notes-editor-tooltip-border: var(--color-border);
-  --notes-editor-tooltip-shadow: 0 8px 20px color-mix(in srgb, #000, transparent 88%);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
 }
 
 .mdxeditor-popup-container > * {
@@ -921,10 +921,10 @@
 .notes-mdxeditor-dark-mode {
   --color-bg-popup: color-mix(in srgb, var(--color-bg-layout), #000 14%);
   --color-text-popup: var(--color-text-main, #F3F4F6);
-  --notes-editor-tooltip-bg: color-mix(in srgb, var(--color-bg-layout), #000 14%);
-  --notes-editor-tooltip-text: var(--color-text-main, #F3F4F6);
-  --notes-editor-tooltip-border: color-mix(in srgb, var(--color-border), #fff 14%);
-  --notes-editor-tooltip-shadow: 0 10px 24px color-mix(in srgb, #000, transparent 66%);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
+  --notes-editor-tooltip-border: transparent;
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
 }
 
 .mdxeditor-popup-container [role="dialog"],
@@ -940,10 +940,10 @@
 .mdxeditor-popup-container [class*='tooltip'],
 .notes-mdxeditor-dark-mode .mdxeditor-popup-container [role="tooltip"],
 .notes-mdxeditor-dark-mode .mdxeditor-popup-container [class*='tooltip'] {
-  background: #000 !important;
-  color: rgba(255, 255, 255, 0.96) !important;
+  background: var(--notes-editor-tooltip-bg) !important;
+  color: var(--notes-editor-tooltip-text) !important;
   border: none !important;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--notes-editor-tooltip-shadow);
   border-radius: 999px !important;
   padding: 6px 10px !important;
   line-height: 1.25;
@@ -960,18 +960,18 @@
 }
 
 .notes-toolbar-tooltip {
-  --notes-editor-tooltip-bg: #000;
-  --notes-editor-tooltip-text: rgba(255, 255, 255, 0.96);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
   --notes-editor-tooltip-border: transparent;
-  --notes-editor-tooltip-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
   --antd-arrow-background-color: var(--notes-editor-tooltip-bg);
 }
 
 body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
-  --notes-editor-tooltip-bg: #000;
-  --notes-editor-tooltip-text: rgba(255, 255, 255, 0.96);
+  --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg, #fff8d7);
+  --notes-editor-tooltip-text: var(--lm-passive-bubble-text, #225735);
   --notes-editor-tooltip-border: transparent;
-  --notes-editor-tooltip-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
 }
 
 .notes-toolbar-tooltip .ant-tooltip-arrow::before,

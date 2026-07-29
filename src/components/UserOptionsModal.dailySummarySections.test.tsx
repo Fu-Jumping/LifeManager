@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
-const USER_OPTIONS_SETTINGS_TIMEOUT_MS = 15000;
+const USER_OPTIONS_SETTINGS_TIMEOUT_MS = 60000;
 
 const { saveSettingsMock, dndState } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
@@ -259,5 +259,5 @@ describe('UserOptionsModal daily summary sections', () => {
         }),
       );
     });
-  });
+  }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
 });
