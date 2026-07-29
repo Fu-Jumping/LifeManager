@@ -6,6 +6,7 @@ import TaskManagerViewSwitch from './TaskManagerViewSwitch';
 import TaskManagerFilterPanel from './TaskManagerFilterPanel';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 
 type TaskManagerToolbarProps = {
   activeView: TaskManagerViewKey;
@@ -75,6 +76,7 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
         <Dropdown
           open={filterOpen}
           onOpenChange={setFilterOpen}
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
           popupRender={() => (
             <TaskManagerFilterPanel
               activeView={activeView}

@@ -478,7 +478,7 @@
 }
 
 .health-sleep-main-column {
-  grid-template-rows: minmax(260px, 1.34fr) minmax(142px, 0.56fr);
+  grid-template-rows: minmax(240px, 1.12fr) minmax(158px, 0.68fr);
 }
 
 .health-sleep-side-column {
@@ -644,6 +644,7 @@
 .health-sleep-main-card {
   position: relative;
   min-height: 0;
+  --health-sleep-main-density: compact-record;
   border: 1px solid rgba(217, 223, 200, 0.82);
   border-radius: 14px;
   background: rgba(255, 255, 250, 0.42);
@@ -658,13 +659,15 @@
 
 .health-sleep-main-card__bed-shell {
   position: absolute;
-  right: -4%;
-  bottom: -7%;
-  width: min(52%, 480px);
-  max-height: 110%;
-  opacity: 0.84;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.12) 10%, #000 28%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.12) 10%, #000 28%, #000 100%);
+  right: -2%;
+  bottom: -9%;
+  width: min(46%, 420px);
+  max-height: 92%;
+  opacity: 0.74;
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.1) 12%, #000 34%, #000 100%);
+  mask-image:
+    linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.1) 12%, #000 34%, #000 100%);
   pointer-events: none;
 }
 
@@ -680,16 +683,16 @@
   z-index: 1;
   display: flex;
   height: 100%;
-  max-width: 55%;
+  max-width: min(62%, 480px);
   flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-  padding: clamp(18px, 2.4vh, 34px) clamp(16px, 2.1vw, 28px);
+  justify-content: flex-start;
+  gap: 8px;
+  padding: clamp(44px, 6.6vh, 68px) clamp(18px, 2.2vw, 32px) clamp(18px, 2.8vh, 34px);
 }
 
 .health-sleep-main-card--has-record .health-sleep-main-card__content {
-  padding-top: clamp(24px, 3vh, 40px);
-  padding-right: clamp(18px, 2.2vw, 30px);
+  padding-top: clamp(42px, 6.2vh, 62px);
+  padding-right: clamp(18px, 2.4vw, 34px);
 }
 
 .health-sleep-main-card__content > strong {
@@ -720,7 +723,7 @@
   margin: 0;
   color: var(--health-record-muted);
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .health-sleep-main-card__edit-button.ant-btn {
@@ -1407,6 +1410,7 @@
 .health-diet-side-column .water-tracker-card.ant-card,
 .health-diet-side-column .diet-favorites-panel-card.ant-card {
   position: relative;
+  min-height: 0;
   border-color: var(--health-record-border) !important;
   border-radius: 14px !important;
   background:
@@ -1416,6 +1420,17 @@
   background-size: 620px 620px, 100% 100%, 100% 100% !important;
   box-shadow: var(--health-record-panel-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.86) !important;
   overflow: hidden;
+}
+
+.health-diet-side-column .water-tracker-card.ant-card {
+  display: flex;
+  max-height: clamp(190px, 28vh, 282px);
+  flex-direction: column;
+}
+
+.health-diet-side-column .water-tracker-card.ant-card .ant-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .health-diet-side-column .water-tracker-card .ant-card-body {
@@ -1450,6 +1465,35 @@
 .water-tracker-card__content {
   position: relative;
   z-index: 1;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.water-tracker-card__records {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(217, 223, 200, 0.68);
+}
+
+.water-tracker-card__intake-scroll {
+  min-height: 32px;
+  max-height: clamp(52px, 9.5vh, 116px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-gutter: auto;
+}
+
+.water-tracker-card__intake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .water-tracker-card__quick-button.ant-btn {
@@ -1837,7 +1881,7 @@
   }
 
   .health-sleep-main-column {
-    grid-template-rows: minmax(250px, 1.26fr) minmax(130px, 0.52fr);
+    grid-template-rows: minmax(230px, 1.08fr) minmax(146px, 0.62fr);
   }
 
   .health-sleep-side-column .health-sleep-trend-chart {

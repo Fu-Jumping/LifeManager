@@ -15,6 +15,7 @@ import {
   figmaGreenhouseAssetGroups,
   figmaGreenhouseAssets,
 } from '../../../../assets/figma-greenhouse/figmaAssetManifest';
+import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 type Props = {
   canBack: boolean;
@@ -150,7 +151,11 @@ const NotesTopBar: React.FC<Props> = ({
 
         {showShareAction ? (
           shareMenu ? (
-            <Dropdown menu={shareMenu} trigger={['click']}>
+            <Dropdown
+              menu={shareMenu}
+              trigger={['click']}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+            >
               <Tooltip title="分享">
                 <Button
                   className="notes-topbar-btn"
@@ -176,7 +181,11 @@ const NotesTopBar: React.FC<Props> = ({
 
         {showMoreAction ? (
           moreMenu ? (
-            <Dropdown menu={moreMenu} trigger={['click']}>
+            <Dropdown
+              menu={moreMenu}
+              trigger={['click']}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+            >
               <Tooltip title="更多">
                 <Button
                   className="notes-topbar-btn"

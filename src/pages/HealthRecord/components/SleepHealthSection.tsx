@@ -339,6 +339,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 : 'health-sleep-main-card--empty'
             }`}
             data-has-record={selectedRecord ? 'true' : 'false'}
+            data-density="compact-record"
           >
             <div
               className="health-sleep-main-card__bed-shell"

@@ -90,7 +90,7 @@ describe('TomorrowPlanningModal command wiring', () => {
     const [titleInput] = await screen.findAllByRole('textbox');
     fireEvent.change(titleInput, { target: { value: 'New tomorrow task' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /ok/i }));
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
       expect(saveTaskMock).toHaveBeenCalledWith(

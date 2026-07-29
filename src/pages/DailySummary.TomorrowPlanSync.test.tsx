@@ -116,7 +116,7 @@ describe('DailySummary 明日计划同步', () => {
 
       const addTaskDialog = titleInput.closest('[role="dialog"]') as HTMLElement;
       const okButton = within(addTaskDialog).getByRole('button', {
-        name: /\u786e\u5b9a|ok/i,
+        name: /保\s*存/,
       });
       fireEvent.click(okButton);
 

@@ -4,6 +4,7 @@ import { EditOutlined, CheckCircleOutlined, DeleteOutlined } from '@ant-design/i
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES } from '../utils/constants';
+import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 const { Text, Title } = Typography;
 
@@ -139,6 +140,7 @@ const TaskQuadrants: React.FC<TaskQuadrantsProps> = ({ tasks, onEdit, onView, on
                                                                 okText="删除"
                                                                 cancelText="取消"
                                                                 okButtonProps={{ danger: true }}
+                                                                classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
                                                             >
                                                                 <Button 
                                                                     type="text" 

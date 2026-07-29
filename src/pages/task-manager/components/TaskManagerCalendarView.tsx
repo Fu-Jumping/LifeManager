@@ -5,6 +5,7 @@ import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
 
@@ -46,6 +47,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   const calendarScrollbar = useTransientScrollbar();
   const [popup, setPopup] = useState<PopupState | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(() => (window.innerHeight < 900 ? 2 : 3));
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
   useEffect(() => {
     const updateLimit = () => setVisibleLimit(window.innerHeight < 900 ? 2 : 3);
@@ -147,12 +149,14 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                   <Select
                     value={year}
                     popupMatchSelectWidth={false}
+                    classNames={selectClassNames}
                     onChange={(nextYear) => onChange(value.clone().year(nextYear))}
                     options={yearOptions.map((item) => ({ value: item, label: `${item}` }))}
                   />
                   <Select
                     value={month}
                     popupMatchSelectWidth={false}
+                    classNames={selectClassNames}
                     onChange={(nextMonth) => onChange(value.clone().month(nextMonth))}
                   >
                     {months.map((label, index) => (

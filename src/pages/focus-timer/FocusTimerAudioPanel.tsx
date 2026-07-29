@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Popconfirm, Radio, Slider, Space, Switch, Tooltip } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
+import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type NoiseItem = {
@@ -79,21 +80,21 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
         style={{ width: '100%' }}
       >
         <Radio.Button value="sequence" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="顺序播放">
+          <Tooltip title="顺序播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
             <Space>
               <SwapOutlined /> 顺序
             </Space>
           </Tooltip>
         </Radio.Button>
         <Radio.Button value="random" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="随机播放">
+          <Tooltip title="随机播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
             <Space>
               <RetweetOutlined /> 随机
             </Space>
           </Tooltip>
         </Radio.Button>
         <Radio.Button value="single" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="单曲循环">
+          <Tooltip title="单曲循环" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
             <Space>
               <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
                 <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
@@ -174,6 +175,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
                   onRemoveNoise(item.id);
                 }}
                 onCancel={(event) => event?.stopPropagation()}
+                classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
               >
                 <Button type="text" size="small" icon={<DeleteOutlined />} onClick={(event) => event.stopPropagation()} />
               </Popconfirm>

@@ -5,7 +5,6 @@ import {
   Descriptions,
   Divider,
   InputNumber,
-  Modal,
   Popconfirm,
   Progress,
   Radio,
@@ -467,17 +466,25 @@ const TaskInfoModal: React.FC<Props> = ({
               </div>
             )}
 
-            <Modal
+            <GreenhouseModal
               title={TEXT.supplement}
               open={isSupplementOpen}
-              onCancel={() => setIsSupplementOpen(false)}
-              onOk={handleSubmitSupplement}
-              okText={TEXT.confirm}
-              cancelText={TEXT.cancel}
-              confirmLoading={isActing}
+              onClose={() => setIsSupplementOpen(false)}
+              kind="form"
+              size="compact"
+              stackLevel={2}
+              fixedFooter
+              footer={
+                <div className="greenhouse-modal-compact-actions">
+                  <Button onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</Button>
+                  <Button type="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
+                    {TEXT.confirm}
+                  </Button>
+                </div>
+              }
               destroyOnHidden
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="greenhouse-modal-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Radio.Group value={supplementMode} onChange={(event) => setSupplementMode(event.target.value)}>
                   <Radio value="absolute">{TEXT.editAbsolute}</Radio>
                   <Radio value="delta">{TEXT.editDelta}</Radio>
@@ -494,7 +501,7 @@ const TaskInfoModal: React.FC<Props> = ({
                   <div style={{ color: 'var(--color-text-secondary)' }}>{progressConfig?.unit || ''}</div>
                 </div>
               </div>
-            </Modal>
+            </GreenhouseModal>
 
             <Divider style={{ margin: '16px 0' }} />
 

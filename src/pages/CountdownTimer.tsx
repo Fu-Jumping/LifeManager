@@ -1,19 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Typography, Card, Button, Modal, Form, Input, DatePicker, 
+import {
+  Typography, Card, Button, Form, Input, DatePicker,
   Select, Tag, Row, Col, Progress, Space, Empty, Popconfirm,
-  Radio, TimePicker, Checkbox, App
+  TimePicker, Checkbox, App
 } from 'antd';
-import { 
-  PlusOutlined, DeleteOutlined, EditOutlined, 
-  ClockCircleOutlined, CalendarOutlined, PushpinOutlined 
-} from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import duration from 'dayjs/plugin/duration';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
 import type { AppSettings, Countdown, DBData } from '../types';
 import { formatDate, formatTime } from '../utils/dateFormatting';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
 
 dayjs.extend(duration);
 
@@ -39,9 +37,10 @@ const CountdownTimer: React.FC = () => {
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [customCategory, setCustomCategory] = useState<string>('');
   const [isAllDay, setIsAllDay] = useState(true);
   const [form] = Form.useForm();
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
   // Refresh trigger for timer
   const [, setTick] = useState(0);
@@ -83,7 +82,6 @@ const CountdownTimer: React.FC = () => {
     setEditingId(null);
     form.resetFields();
     setIsAllDay(true);
-    setCustomCategory('');
     
     // Default to tomorrow
     form.setFieldsValue({
@@ -107,8 +105,6 @@ const CountdownTimer: React.FC = () => {
     const isStandard = CATEGORIES.some(c => c.value === item.category);
     const categoryValue = isStandard ? item.category : 'Other';
     const customVal = isStandard ? '' : item.category;
-    
-    setCustomCategory(customVal);
     
     form.setFieldsValue({
       title: item.title,
@@ -306,8 +302,13 @@ const CountdownTimer: React.FC = () => {
                   hoverable
                   actions={[
                     <EditOutlined key="edit" onClick={() => handleEdit(item)} />,
-                    <Popconfirm title="确定删除吗?" onConfirm={() => handleDelete(item.id)}>
-                      <DeleteOutlined key="delete" style={{ color: '#ff4d4f' }} />
+                    <Popconfirm
+                      key="delete"
+                      title="确定删除吗?"
+                      onConfirm={() => handleDelete(item.id)}
+                      classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                    >
+                      <DeleteOutlined style={{ color: '#ff4d4f' }} />
                     </Popconfirm>
                   ]}
                   style={{ 
@@ -386,25 +387,33 @@ const CountdownTimer: React.FC = () => {
         </Row>
       )}
 
-      <Modal
+      <GreenhouseModal
         title={editingId ? "编辑倒计时" : "新建倒计时"}
         open={isModalVisible}
-        onOk={handleSave}
-        onCancel={() => setIsModalVisible(false)}
+        onClose={() => setIsModalVisible(false)}
+        kind="form"
+        size="compact"
+        fixedFooter
+        footer={
+          <div className="greenhouse-modal-compact-actions">
+            <Button onClick={() => setIsModalVisible(false)}>取消</Button>
+            <Button type="primary" onClick={() => void handleSave()}>保存</Button>
+          </div>
+        }
         destroyOnHidden
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack">
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>
             <Input placeholder="例如：期末考试、纪念日" maxLength={20} />
           </Form.Item>
           
-          <Form.Item label="目标时间" required>
+          <Form.Item label="目标时间" required className="greenhouse-modal-section-card">
               <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
                   <Form.Item name="date" noStyle rules={[{ required: true, message: '请选择日期' }]}>
-                    <DatePicker style={{ flex: 1 }} />
+                    <DatePicker classNames={datePickerClassNames} style={{ flex: 1 }} />
                   </Form.Item>
                   <Form.Item name="time" noStyle rules={[{ required: !isAllDay, message: '请选择时间' }]}>
-                    <TimePicker style={{ flex: 1 }} disabled={isAllDay} />
+                    <TimePicker classNames={datePickerClassNames} style={{ flex: 1 }} disabled={isAllDay} />
                   </Form.Item>
               </div>
               <Form.Item name="isAllDay" valuePropName="checked" noStyle>
@@ -414,7 +423,7 @@ const CountdownTimer: React.FC = () => {
           
           <Form.Item label="分类" required style={{ marginBottom: 0 }}>
               <Form.Item name="category" rules={[{ required: true }]}>
-                <Select onChange={val => setCustomCategory(val === 'Other' ? '' : val)}>
+                <Select classNames={selectClassNames}>
                   {CATEGORIES.map(c => (
                     <Option key={c.value} value={c.value}>{c.label}</Option>
                   ))}
@@ -428,14 +437,14 @@ const CountdownTimer: React.FC = () => {
                 {({ getFieldValue }) => 
                   getFieldValue('category') === 'Other' ? (
                     <Form.Item name="customCategory" label="自定义分类名称">
-                      <Input placeholder="请输入自定义分类" onChange={e => setCustomCategory(e.target.value)} />
+                      <Input placeholder="请输入自定义分类" />
                     </Form.Item>
                   ) : null
                 }
               </Form.Item>
           </Form.Item>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </div>
   );
 };

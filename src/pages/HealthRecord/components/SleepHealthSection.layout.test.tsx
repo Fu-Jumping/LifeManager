@@ -114,6 +114,7 @@ describe('SleepHealthSection layout', () => {
     expect(mainCard).not.toBeNull();
     expect(mainCard).toHaveClass('health-sleep-main-card--has-record');
     expect(mainCard).toHaveAttribute('data-has-record', 'true');
+    expect(mainCard).toHaveAttribute('data-density', 'compact-record');
     expect(mainCard).toContainElement(editButton);
     expect(editButton).toHaveClass('health-sleep-main-card__edit-button--record');
     expect(editButton.querySelector('img')).not.toBeNull();

@@ -6,6 +6,7 @@ import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../s
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import {
   formatTaskDateTime,
@@ -251,6 +252,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           okText="删除"
           cancelText="取消"
           okButtonProps={{ danger: true }}
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
         >
           <Tooltip title="删除">
             <Button type="text" aria-label="删除" danger>

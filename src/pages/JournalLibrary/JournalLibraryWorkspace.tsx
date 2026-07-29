@@ -1,9 +1,10 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { Button, Modal, Space, message } from 'antd';
+import { Button, Space, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FileSearch, FileText, FolderOpen, LoaderCircle } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
+import { GreenhouseModal } from '../../components/greenhouse-modal';
 import FileTree from '../Notes/components/FileSidebar/FileTree';
 import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
 import {
@@ -491,31 +492,36 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         </div>
       </div>
 
-      <Modal
+      <GreenhouseModal
         title="今天还没有日记"
         open={isMissingTodayModalOpen}
-        onCancel={() => setIsMissingTodayModalOpen(false)}
-        footer={[
-          <Button key="cancel" onClick={() => setIsMissingTodayModalOpen(false)}>
-            取消
-          </Button>,
-          <Button key="daily-summary" onClick={handleNavigateToDailySummary}>
-            跳到每日总结
-          </Button>,
-          <Button
-            key="create"
-            type="primary"
-            loading={isCreatingTodayJournal}
-            onClick={() => void handleCreateTodayJournal()}
-          >
-            直接创建
-          </Button>,
-        ]}
+        onClose={() => setIsMissingTodayModalOpen(false)}
+        size="compact"
+        fixedFooter
+        footer={
+          <div className="greenhouse-modal-compact-actions">
+            <Button key="cancel" onClick={() => setIsMissingTodayModalOpen(false)}>
+              取消
+            </Button>
+            <Button key="daily-summary" onClick={handleNavigateToDailySummary}>
+              跳到每日总结
+            </Button>
+            <Button
+              key="create"
+              type="primary"
+              loading={isCreatingTodayJournal}
+              onClick={() => void handleCreateTodayJournal()}
+            >
+              直接创建
+            </Button>
+          </div>
+        }
         destroyOnHidden
-        centered
       >
-        <p>你可以直接创建今日日记，或者先跳到每日总结补写记录。</p>
-      </Modal>
+        <div className="greenhouse-modal-section-card">
+          你可以直接创建今日日记，或者先跳到每日总结补写记录。
+        </div>
+      </GreenhouseModal>
     </div>
   );
 };

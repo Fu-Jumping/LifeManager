@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, InputNumber, Popconfirm, Radio, Select } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
+import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type BackgroundItem = {
@@ -64,6 +65,7 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
             onRemove(background.id);
           }}
           onCancel={(event) => event?.stopPropagation()}
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
         >
           <Button
             type="text"
@@ -192,6 +194,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
             size="small"
             style={{ width: 120 }}
             value={bgTimerSelectValue}
+            classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
             onChange={(value) => {
               if (value !== 'custom') {
                 onBgTimerIntervalChange(parseFloat(value));

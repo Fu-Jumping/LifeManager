@@ -97,6 +97,16 @@ npx vitest run src/components/greenhouse-modal/GreenhouseModal.test.tsx src/comp
 npx vitest run src/pages/TaskManager.lazyModals.test.tsx --reporter=verbose
 ```
 
+全局弹窗 / 小浮层温室皮肤推荐定向命令：
+
+```powershell
+npx vitest run src/components/greenhouse-modal/GreenhouseModal.test.tsx --reporter=verbose
+npx vitest run src/components/FocusRecordDetailModal.test.tsx src/pages/FocusTimer.lazyModals.test.tsx src/pages/focus-timer/FocusTimerBackgroundPanel.test.tsx src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx --reporter=verbose
+npx vitest run src/pages/DietRecord/__tests__/DietEntryModal.commands.test.tsx src/pages/DietRecord/__tests__/DietEntryModal.lazyPicker.test.tsx src/pages/DietRecord/__tests__/WaterTracker.test.tsx --reporter=verbose
+npx vitest run src/pages/Calendar/components/CourseEditModal.commands.test.tsx src/pages/Calendar/components/CourseDetailModal.commands.test.tsx src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx src/pages/Calendar/Calendar.lazyModals.test.tsx --reporter=verbose
+npx vitest run src/components/TomorrowPlanningModal.commands.test.tsx src/pages/Notes/__tests__/fileTreeReadOnly.test.tsx src/pages/Notes/__tests__/fileTreeMoveValidation.test.tsx src/pages/Notes/__tests__/sidebarContextMenu.test.tsx --reporter=verbose
+```
+
 任务管理视觉 QA：
 
 ```powershell

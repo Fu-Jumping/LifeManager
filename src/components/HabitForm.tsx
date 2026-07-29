@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
-import { Modal, Form, Input, Select, InputNumber, Radio, TimePicker, ColorPicker, Switch, Row, Col } from 'antd';
-import type { Habit, HabitType, HabitFrequency } from '../types';
+import { Button, Form, Input, InputNumber, Radio, Select } from 'antd';
+import type { Habit } from '../types';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 interface HabitFormProps {
     visible: boolean;
@@ -13,6 +14,7 @@ const { Option } = Select;
 
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
     const [form] = Form.useForm();
+    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
     useEffect(() => {
         if (visible) {
@@ -74,23 +76,30 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     ];
 
     return (
-        <Modal
+        <GreenhouseModal
             title={initialValues ? "编辑习惯" : "新建习惯"}
             open={visible}
-            onCancel={onCancel}
-            onOk={handleOk}
+            onClose={onCancel}
             width={600}
+            kind="form"
+            fixedFooter
+            footer={
+                <div className="greenhouse-modal-compact-actions">
+                    <Button onClick={onCancel}>取消</Button>
+                    <Button type="primary" onClick={() => void handleOk()}>保存</Button>
+                </div>
+            }
         >
-            <Form form={form} layout="vertical">
-                <Row gutter={16}>
-                    <Col span={16}>
+            <Form form={form} layout="vertical" className="greenhouse-modal-form-stack">
+                <div className="greenhouse-modal-form-row">
+                    <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, message: '请输入名称' }]}>
                             <Input placeholder="例如：早起、阅读、喝水" />
                         </Form.Item>
-                    </Col>
-                    <Col span={8}>
+                    </div>
+                    <div>
                          <Form.Item name="color" label="颜色标记">
-                            <Select>
+                            <Select classNames={selectClassNames}>
                                 {PRESET_COLORS.map(({ color, name }) => (
                                     <Option key={color} value={color}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -101,13 +110,13 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                 ))}
                             </Select>
                         </Form.Item>
-                    </Col>
-                </Row>
+                    </div>
+                </div>
 
-                <Row gutter={16}>
-                    <Col span={8}>
+                <div className="greenhouse-modal-form-row">
+                    <div>
                         <Form.Item name="type" label="打卡类型">
-                            <Select onChange={(value) => {
+                            <Select classNames={selectClassNames} onChange={(value) => {
                                 if (value === 'time') {
                                     form.setFieldValue('unit', '分钟');
                                 } else if (value === 'count') {
@@ -121,8 +130,8 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                 <Option value="time">计时 (分钟)</Option>
                             </Select>
                         </Form.Item>
-                    </Col>
-                    <Col span={8}>
+                    </div>
+                    <div>
                         <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {() => (
                                 <Form.Item name="goal" label="目标数值">
@@ -130,8 +139,8 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                 </Form.Item>
                             )}
                         </Form.Item>
-                    </Col>
-                    <Col span={8}>
+                    </div>
+                    <div>
                          <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {() => (
                                 <Form.Item name="unit" label="单位">
@@ -139,22 +148,23 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                 </Form.Item>
                             )}
                         </Form.Item>
-                    </Col>
-                </Row>
+                    </div>
+                </div>
 
-                <Form.Item label="频率设置" style={{ marginBottom: 0 }}>
-                    <Row gutter={16}>
-                        <Col span={8}>
+                <div className="greenhouse-modal-section-card">
+                    <Form.Item label="频率设置" style={{ marginBottom: 0 }}>
+                        <div className="greenhouse-modal-form-row">
+                            <div>
                             <Form.Item name="frequencyType">
-                                <Select>
+                                <Select classNames={selectClassNames}>
                                     <Option value="daily">每天</Option>
                                     <Option value="weekly">每周</Option>
                                     <Option value="monthly">每月</Option>
                                     <Option value="custom">自定义间隔</Option>
                                 </Select>
                             </Form.Item>
-                        </Col>
-                        <Col span={16}>
+                            </div>
+                            <div>
                             <Form.Item
                                 noStyle
                                 shouldUpdate={(prev, curr) => prev.frequencyType !== curr.frequencyType}
@@ -164,7 +174,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     if (type === 'weekly') {
                                         return (
                                             <Form.Item name="frequencyDays">
-                                                <Select mode="multiple" placeholder="选择周几">
+                                                <Select mode="multiple" placeholder="选择周几" classNames={selectClassNames}>
                                                     <Option value={1}>周一</Option>
                                                     <Option value={2}>周二</Option>
                                                     <Option value={3}>周三</Option>
@@ -179,7 +189,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     if (type === 'monthly') {
                                         return (
                                             <Form.Item name="frequencyDays">
-                                                <Select mode="multiple" placeholder="选择日期">
+                                                <Select mode="multiple" placeholder="选择日期" classNames={selectClassNames}>
                                                     {Array.from({ length: 31 }, (_, i) => (
                                                         <Option key={i + 1} value={i + 1}>{i + 1}日</Option>
                                                     ))}
@@ -197,9 +207,10 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     return null;
                                 }}
                             </Form.Item>
-                        </Col>
-                    </Row>
-                </Form.Item>
+                            </div>
+                        </div>
+                    </Form.Item>
+                </div>
 
                 <Form.Item name="timeOfDay" label="建议时段">
                     <Radio.Group>
@@ -210,7 +221,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </Radio.Group>
                 </Form.Item>
             </Form>
-        </Modal>
+        </GreenhouseModal>
     );
 };
 

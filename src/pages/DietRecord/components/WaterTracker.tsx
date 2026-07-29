@@ -4,7 +4,6 @@ import {
   Card,
   Col,
   InputNumber,
-  Modal,
   Progress,
   Row,
   Slider,
@@ -30,6 +29,8 @@ import { updateUserSettings } from '../../../commands/settings';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import type { DailyWater } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { GreenhouseModal } from '../../../components/greenhouse-modal';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 
 const { Text } = Typography;
 const healthAssets = figmaGreenhouseAssets.health;
@@ -60,6 +61,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
   const [targetGoal, setTargetGoal] = useState(2000);
   const { token } = theme.useToken();
+  const intakeScrollbar = useTransientScrollbar();
 
   const fetchWater = useCallback(async () => {
     try {
@@ -328,13 +330,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           </Space>
         </div>
 
-          <div
-            style={{
-              marginTop: 16,
-              paddingTop: 12,
-              borderTop: `1px solid ${token.colorBorderSecondary}`,
-            }}
-          >
+          <div className="water-tracker-card__records">
             <div
               style={{
                 display: 'flex',
@@ -363,86 +359,100 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               ) : null}
             </div>
 
-            {!isHydrated ? (
-              <Text
-                style={{
-                  display: 'block',
-                  fontSize: 12,
-                  color: token.colorTextSecondary,
-                }}
-              >
-                正在同步饮水记录...
-              </Text>
-            ) : activeIntakes.length > 0 ? (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                {activeIntakes.map((intake) => (
-                  <div
-                    key={intake.intakeId}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      padding: '8px 10px',
-                      borderRadius: 12,
-                      background: 'rgba(241, 249, 224, 0.58)',
-                    }}
-                  >
-                    <Space size={10}>
-                      <Text
-                        style={{
-                          minWidth: 44,
-                          fontSize: 12,
-                          color: token.colorTextSecondary,
-                        }}
-                      >
-                        {intake.time}
-                      </Text>
-                      <Text strong style={{ color: token.colorText }}>
-                        {intake.amount} ml
-                      </Text>
-                    </Space>
-                    <Button
-                      data-testid={`water-intake-delete-${intake.intakeId}`}
-                      type="text"
-                      danger
-                      size="small"
-                      icon={<DeleteOutlined />}
-                      onClick={() => void handleDeleteIntake(intake.intakeId)}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <Text
-                style={{
-                  display: 'block',
-                  fontSize: 12,
-                  color: token.colorTextSecondary,
-                }}
-              >
-                今天还没有记录饮水，先喝第一口吧。
-              </Text>
-            )}
+            <div
+              data-testid="water-intake-scroll"
+              data-record-count={activeIntakes.length}
+              className={`water-tracker-card__intake-scroll ${intakeScrollbar.scrollbarClassName}`}
+              onScroll={intakeScrollbar.handleScroll}
+            >
+              {!isHydrated ? (
+                <Text
+                  style={{
+                    display: 'block',
+                    fontSize: 12,
+                    color: token.colorTextSecondary,
+                  }}
+                >
+                  正在同步饮水记录...
+                </Text>
+              ) : activeIntakes.length > 0 ? (
+                <div className="water-tracker-card__intake-list">
+                  {activeIntakes.map((intake) => (
+                    <div
+                      key={intake.intakeId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        padding: '8px 10px',
+                        borderRadius: 12,
+                        background: 'rgba(241, 249, 224, 0.58)',
+                      }}
+                    >
+                      <Space size={10}>
+                        <Text
+                          style={{
+                            minWidth: 44,
+                            fontSize: 12,
+                            color: token.colorTextSecondary,
+                          }}
+                        >
+                          {intake.time}
+                        </Text>
+                        <Text strong style={{ color: token.colorText }}>
+                          {intake.amount} ml
+                        </Text>
+                      </Space>
+                      <Button
+                        data-testid={`water-intake-delete-${intake.intakeId}`}
+                        type="text"
+                        danger
+                        size="small"
+                        icon={<DeleteOutlined />}
+                        onClick={() => void handleDeleteIntake(intake.intakeId)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <Text
+                  style={{
+                    display: 'block',
+                    fontSize: 12,
+                    color: token.colorTextSecondary,
+                  }}
+                >
+                  今天还没有记录饮水，先喝第一口吧。
+                </Text>
+              )}
+            </div>
           </div>
         </div>
       </Card>
 
-      <Modal
+      <GreenhouseModal
         title="设置每日饮水目标"
         open={isGoalModalVisible}
-        onOk={() => void saveGoal()}
-        onCancel={() => setIsGoalModalVisible(false)}
-        okText="保存"
-        cancelText="取消"
+        subtitle={`${date} · 当前目标 ${waterRecord.goal || 2000} ml`}
+        onClose={() => setIsGoalModalVisible(false)}
+        kind="form"
+        size="compact"
+        width={560}
+        fixedFooter
+        closeLabel="关闭饮水目标设置"
+        dataTestId="water-goal-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={() => setIsGoalModalVisible(false)}>
+            取消
+          </Button>,
+          <Button key="save" type="primary" onClick={() => void saveGoal()}>
+            保存
+          </Button>,
+        ]}
       >
-        <div style={{ padding: '24px 0' }}>
+        <div className="greenhouse-modal-form-stack">
+          <section className="greenhouse-modal-section-card">
           <Row gutter={16} align="middle">
             <Col span={16}>
               <Slider
@@ -474,11 +484,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
               </Space.Compact>
             </Col>
           </Row>
-          <div style={{ marginTop: 24, color: token.colorTextSecondary, fontSize: 13 }}>
+          </section>
+          <section className="greenhouse-modal-section-card">
+          <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>
             <p>建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
           </div>
+          </section>
         </div>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

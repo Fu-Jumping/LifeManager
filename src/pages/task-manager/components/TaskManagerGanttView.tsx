@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 
 const { Text } = Typography;
@@ -451,6 +452,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           okText="删除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
+                          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
                         >
                           <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="删除" danger />
                         </Popconfirm>

@@ -252,6 +252,14 @@
 - 防复犯检查项：实施前把每个装饰素材的设计坐标（left/top/width/height/rotate）列入实施计划；交付前在 1920x1080、2048x1216、1180x860 三档全分辨率截图上逐个核对装饰遮挡关系（不能只看低分辨率缩略图）；测试环境 SVG 小素材会被内联为 data URI，断言图标差异用路径数量/内容特征而非文件名；所有按钮必须有真实 onClick 或在计划文档中声明为纯装饰。
 - 关联模块：HealthRecord / SleepHealthSection / DietHealthSection / WaterTracker / figmaAssetManifest / Figma 温室场景页
 
+- 日期：2026-07-29
+- 错误现象：健康记录睡眠主记录卡在有记录态下，记录内容与卡片留白比例失衡，信息区被过高主卡和床图留白稀释；饮食/饮水页右侧饮水记录条目一多，饮水追踪卡直接被内容撑高，把下方常吃列表挤出右列。
+- 错误方向：只追求主记录卡“更突出”而没有复核信息密度；把饮水记录列表放进普通文档流，让右列网格的第一行随条目数量增长，而不是限定在水卡内部滚动。
+- 正确做法：睡眠主记录卡有记录态必须保持紧凑密度合同，主卡高度、内容锚点、床图占比要一起核对；饮水记录列表必须有独立 `water-intake-scroll` 容器，挂 `transient-scrollbars`，条目增多时只滚动水卡内部，常吃列表必须保留在右列下方。
+- 触发条件：调整 `HealthRecordScene.css` 的睡眠主列比例、`SleepHealthSection` 主卡结构、`WaterTracker` 饮水记录列表、健康饮食右列网格或视觉 QA 健康目标时。
+- 防复犯检查项：`SleepHealthSection.layout.test.tsx` 覆盖主卡 `data-density="compact-record"`；`WaterTracker.test.tsx` 覆盖多条饮水记录仍位于 `water-intake-scroll.transient-scrollbars`；健康视觉 QA 同时检查睡眠主卡密度、饮水内部滚动、常吃卡存在和健康外层不滚动。
+- 关联模块：HealthRecord / SleepHealthSection / DietHealthSection / WaterTracker / figma-greenhouse visual QA
+
 - 日期：2026-06-27
 - 错误现象：App Shell 改为浅色外壳后，曾把用户说的“透明 / 扩散”理解成透出桌面内容的透明窗口或系统 acrylic 方向，导致侧边栏文字、图标、按钮可读性下降，并且 Windows 原生圆角、阴影、贴靠和边缘缩放能力存在被破坏风险。
 - 错误方向：把桌面透明效果优先于桌面端原生窗口能力；侧栏和标题栏各自处理材质；用手工浅黄绿渐变模拟主界面关系，而不是从新版温室主背景图边缘颜色计算扩散色。

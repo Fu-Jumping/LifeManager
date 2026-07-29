@@ -1,9 +1,10 @@
 // src/pages/Calendar/components/SemesterConfigModal.tsx
 import React, { useEffect, useState } from 'react';
-import { DatePicker, Form, Input, InputNumber, Modal, message } from 'antd';
+import { Button, DatePicker, Form, Input, InputNumber, message } from 'antd';
 import dayjs from 'dayjs';
 import { saveSemesterConfig } from '../../../commands/calendar';
 import type { Semester } from '../../../types';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 
 interface SemesterConfigModalProps {
   visible: boolean;
@@ -68,17 +69,33 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     }
   };
 
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+
   return (
     <>
       <Form form={form} component={false} />
-      <Modal
+      <GreenhouseModal
         title="学期配置"
         open={visible}
-        onOk={handleOk}
-        onCancel={onCancel}
-        confirmLoading={loading}
+        subtitle="设置当前周历学期范围"
+        onClose={onCancel}
+        kind="form"
+        size="compact"
+        width={560}
+        fixedFooter
+        closeLabel="关闭学期配置"
+        dataTestId="semester-config-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={onCancel} disabled={loading}>
+            取消
+          </Button>,
+          <Button key="save" type="primary" loading={loading} onClick={handleOk}>
+            保存
+          </Button>,
+        ]}
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack semester-config-greenhouse-form">
+          <section className="greenhouse-modal-section-card">
           <Form.Item name="name" label="学期名称" rules={[{ required: true }]}>
             <Input placeholder="例如：2025-2026 第一学期" />
           </Form.Item>
@@ -87,13 +104,14 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
             label="开始日期（该周按第 1 周计算）"
             rules={[{ required: true }]}
           >
-            <DatePicker style={{ width: '100%' }} />
+            <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
           </Form.Item>
           <Form.Item name="totalWeeks" label="总周数" rules={[{ required: true }]}>
             <InputNumber min={1} max={52} style={{ width: '100%' }} />
           </Form.Item>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useMemo } from 'react';
-import { Layout, Tabs, Button, Card, Progress, Tag, Space, Typography, Tooltip, Popconfirm, Calendar, Badge, Modal, Input, InputNumber, Drawer, Empty, Avatar, DatePicker, App } from 'antd';
-import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined, EditOutlined, DeleteOutlined, BarChartOutlined, FireOutlined, CalendarOutlined, ThunderboltOutlined, ReloadOutlined, UnorderedListOutlined, PlayCircleFilled } from '@ant-design/icons';
+import { Layout, Tabs, Button, Card, Progress, Tag, Space, Typography, Tooltip, Popconfirm, Calendar, Drawer, Empty, Avatar, DatePicker, App } from 'antd';
+import { PlusOutlined, CheckCircleOutlined, EditOutlined, DeleteOutlined, BarChartOutlined, FireOutlined, CalendarOutlined, UnorderedListOutlined, PlayCircleFilled } from '@ant-design/icons';
 import dayjs, { Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
@@ -9,10 +9,10 @@ import type { DBData, Habit, HabitRecord } from '../types';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
+import { greenhouseModalCompatClassNames, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
-const { TextArea } = Input;
 
 interface HabitTrackerProps {
     onNavigate?: (key: string) => void;
@@ -32,6 +32,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     const [statsVisible, setStatsVisible] = useState(false);
     const [selectedStatsHabit, setSelectedStatsHabit] = useState<Habit | null>(null);
     const visibleHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
+    const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
     // Fetch data
     const fetchData = async () => {
@@ -298,7 +299,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                         <Button icon={<CalendarOutlined />} onClick={() => {
                             setSelectedDate(dayjs());
                         }}>今天</Button>
-                        <DatePicker value={selectedDate} onChange={(date) => {
+                        <DatePicker classNames={datePickerClassNames} value={selectedDate} onChange={(date) => {
                             if (date) setSelectedDate(date);
                         }} allowClear={false} />
                     </Space>
@@ -342,7 +343,11 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                                 </div>
                                 <Space size={4}>
                                     <Button type="text" icon={<EditOutlined />} onClick={() => { setEditingHabit(habit); setIsFormVisible(true); }}>编辑</Button>
-                                    <Popconfirm title="确定删除吗？" onConfirm={() => handleDeleteHabit(habit.id)}>
+                                    <Popconfirm
+                                        title="确定删除吗？"
+                                        onConfirm={() => handleDeleteHabit(habit.id)}
+                                        classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                                    >
                                         <Button type="text" danger icon={<DeleteOutlined />}>删除</Button>
                                     </Popconfirm>
                                 </Space>
@@ -368,6 +373,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
                 width={500}
                 onClose={() => setStatsVisible(false)}
                 open={statsVisible}
+                rootClassName={greenhouseModalCompatClassNames.drawer}
             >
                 <div style={{ marginBottom: 24 }}>
                     <Card>

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Calendar, Checkbox, Modal, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Calendar, Checkbox, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, MoonOutlined, CoffeeOutlined, RightOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
@@ -39,6 +39,7 @@ import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
 } from '../types/ai';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
 
 dayjs.locale('zh-cn');
 
@@ -1139,6 +1140,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onOpenChange={(open) => setIsPastPickerOpen(open)}
           trigger="click"
           placement="bottomRight"
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
           content={(
             <div style={{ width: 320 }}>
               <Calendar
@@ -2128,17 +2130,32 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         ) : null}
       </Suspense>
 
-      <Modal
+      <GreenhouseModal
         title="今日记录模板设置"
         open={isTemplateModalVisible}
-        onOk={handleSaveTemplate}
-        onCancel={() => setIsTemplateModalVisible(false)}
+        subtitle="新的一天开始时自动填充"
+        onClose={() => setIsTemplateModalVisible(false)}
+        kind="form"
+        size="wide"
         width={800}
+        fixedFooter
+        closeLabel="关闭今日记录模板设置"
+        dataTestId="daily-summary-template-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={() => setIsTemplateModalVisible(false)}>
+            取消
+          </Button>,
+          <Button key="save" type="primary" onClick={handleSaveTemplate}>
+            保存
+          </Button>,
+        ]}
       >
-        <div style={{ marginBottom: 16 }}>
+        <div className="greenhouse-modal-form-stack">
+        <section className="greenhouse-modal-section-card">
             <Text type="secondary">在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</Text>
-        </div>
-        <div style={{ border: '1px solid var(--color-border)', borderRadius: 8, overflow: 'hidden' }}>
+        </section>
+        <section className="greenhouse-modal-section-card">
+        <div className="greenhouse-modal-field-preview" style={{ overflow: 'hidden' }}>
             <MarkdownEditor
                 value={templateContent}
                 onChange={(val) => setTemplateContent(val || '')}
@@ -2147,7 +2164,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 preview="live"
             />
         </div>
-      </Modal>
+        </section>
+        </div>
+      </GreenhouseModal>
 
       {/* Hidden Export Component */}
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (

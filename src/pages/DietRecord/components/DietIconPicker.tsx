@@ -1,8 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { Modal, Input, Tabs, Button, Empty, message, theme } from 'antd';
+import { Input, Tabs, Button, Empty, message, theme } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
 import { ICON_MAP } from '../../../utils/icons';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { GreenhouseModal } from '../../../components/greenhouse-modal';
 
 interface DietIconPickerProps {
   visible: boolean;
@@ -15,6 +17,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
   const [searchTerm, setSearchTerm] = useState('');
   const [tempSelected, setTempSelected] = useState<string[]>(value || []);
   const { token } = theme.useToken();
+  const iconGridScrollbar = useTransientScrollbar();
 
   // Sync internal state with props when opening
   React.useEffect(() => {
@@ -57,14 +60,10 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
   }, [searchTerm]);
 
   const renderIconGrid = (icons: typeof DIET_ICON_CATEGORIES[0]['icons']) => (
-    <div style={{ 
-      display: 'grid', 
-      gridTemplateColumns: 'repeat(auto-fill, minmax(80px, 1fr))', 
-      gap: 8,
-      maxHeight: 400,
-      overflowY: 'auto',
-      padding: 4
-    }}>
+    <div
+      className={`greenhouse-modal-icon-grid ${iconGridScrollbar.scrollbarClassName}`}
+      onScroll={iconGridScrollbar.handleScroll}
+    >
       {icons.map(icon => {
         const IconComponent = ICON_MAP[icon.id];
         if (!IconComponent) return null;
@@ -76,20 +75,10 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
           <div
             key={icon.id}
             onClick={() => handleToggle(icon.id)}
+            className={`greenhouse-modal-icon-tile diet-icon-item${isSelected ? ' is-selected' : ''}`}
             style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 8,
-              borderRadius: 8,
-              cursor: 'pointer',
-              border: `1px solid ${isSelected ? token.colorPrimary : token.colorBorder}`,
-              background: isSelected ? token.colorPrimaryBg : token.colorBgContainer,
-              transition: 'all 0.2s',
-              position: 'relative'
+              borderColor: isSelected ? token.colorPrimary : undefined,
             }}
-            className="diet-icon-item"
           >
             {isSelected && (
               <div style={{
@@ -134,12 +123,18 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
   );
 
   return (
-    <Modal
+    <GreenhouseModal
       title="配置你的餐盘 (可多选)"
       open={visible}
-      onCancel={onClose}
+      subtitle="最多选择 5 个图标"
+      onClose={onClose}
+      kind="form"
+      size="wide"
       width={800}
-      styles={{ body: { padding: '16px 24px' } }}
+      fixedFooter
+      closeLabel="关闭餐盘图标选择"
+      dataTestId="diet-icon-picker-greenhouse-modal"
+      stackLevel={2}
       footer={[
         <Button key="cancel" onClick={onClose}>取消</Button>,
         <Button key="ok" type="primary" onClick={handleConfirm} disabled={tempSelected.length === 0}>
@@ -147,18 +142,23 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
         </Button>
       ]}
     >
-      <Input 
-        prefix={<SearchOutlined />} 
-        placeholder="搜索图标（支持中英文）..." 
-        value={searchTerm}
-        onChange={e => setSearchTerm(e.target.value)}
-        style={{ marginBottom: 16 }}
-        allowClear
-      />
+      <div className="greenhouse-modal-form-stack diet-icon-picker-greenhouse">
+        <section className="greenhouse-modal-section-card">
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder="搜索图标（支持中英文）..."
+            value={searchTerm}
+            onChange={e => setSearchTerm(e.target.value)}
+            allowClear
+          />
+        </section>
       
       {searchTerm ? (
         filteredCategories.length > 0 ? (
-          <div style={{ maxHeight: 400, overflowY: 'auto' }}>
+          <div
+            className={`greenhouse-modal-scroll-panel ${iconGridScrollbar.scrollbarClassName}`}
+            onScroll={iconGridScrollbar.handleScroll}
+          >
             {filteredCategories.map(category => (
               <div key={category.id} style={{ marginBottom: 16 }}>
                 <div style={{ 
@@ -188,7 +188,8 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
           style={{ height: 450 }}
         />
       )}
-    </Modal>
+      </div>
+    </GreenhouseModal>
   );
 };
 

@@ -347,6 +347,40 @@ describe('WaterTracker', () => {
       expect(screen.getByText('08:00')).toBeInTheDocument();
       expect(screen.getByText('300 ml')).toBeInTheDocument();
     });
+    expect(screen.getByTestId('water-intake-scroll')).toHaveClass('transient-scrollbars');
+    expect(screen.getByTestId('water-intake-scroll')).toHaveAttribute('data-record-count', '2');
+  });
+
+  it('keeps many water intake rows inside the card scroll area', async () => {
+    const manyIntakes = Array.from({ length: 9 }, (_, index) => ({
+      intakeId: `intake-many-${index + 1}`,
+      time: `${String(8 + index).padStart(2, '0')}:00`,
+      amount: 200,
+      createdAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
+      updatedAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
+      deletedAt: null,
+    }));
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      waterRecords: [
+        {
+          ...mockWaterRecord,
+          amount: 1800,
+          intakes: manyIntakes,
+        },
+      ],
+      settings: {},
+    });
+
+    await renderWaterTracker();
+
+    const intakeScroll = await screen.findByTestId('water-intake-scroll');
+    await waitFor(() => {
+      expect(intakeScroll).toHaveAttribute('data-record-count', '9');
+    });
+    expect(intakeScroll).toHaveClass('water-tracker-card__intake-scroll');
+    expect(intakeScroll).toHaveClass('transient-scrollbars');
+    expect(intakeScroll.querySelectorAll('[data-testid^="water-intake-delete-"]')).toHaveLength(9);
+    expect(document.querySelector('.water-tracker-card')).toContainElement(intakeScroll);
   });
 
   it('adds 200ml water when cup button is clicked', async () => {

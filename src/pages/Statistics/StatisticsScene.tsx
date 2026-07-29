@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 
 import type { DBData } from '../../types';
+import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import type { StatisticsExportTemplate, StatisticsRangeType } from '../Statistics/exportLogic';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
@@ -478,6 +479,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   ];
   const activeCategory = getStatisticsCategory(activeCategoryKey);
   const activeCategoryIndex = Math.max(0, STATISTICS_CATEGORIES.findIndex((category) => category.key === activeCategoryKey));
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
   const activeRangeIndex = Math.max(0, rangeTypes.findIndex(([value]) => value === rangeType));
   const activeScreens = activeCategory.screens;
   const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
@@ -507,6 +509,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         <DatePicker
           picker="week"
           value={dateRange[0]}
+          classNames={datePickerClassNames}
           format={(value) => (value ? `${value.format('YYYY')} 第 ${value.isoWeek()} 周` : '')}
           onChange={(value) => {
             if (!value) return;
@@ -525,6 +528,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         <DatePicker
           picker="month"
           value={dateRange[0]}
+          classNames={datePickerClassNames}
           format="YYYY 年 MM 月"
           onChange={(value) => {
             if (value) onDateRangeChange([value.startOf('month'), value.endOf('month')]);
@@ -538,6 +542,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       <RangePicker
         value={dateRange}
         format="YYYY-MM-DD"
+        classNames={datePickerClassNames}
         onChange={(value) => {
           if (value?.[0] && value[1]) onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
         }}

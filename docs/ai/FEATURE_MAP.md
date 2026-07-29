@@ -100,6 +100,7 @@
   - 业务滚动白名单由 `taskManagerScrollContracts.ts` 管理，视觉 QA 会阻断页面根、场景壳、主舞台、主工作区外壳和工具栏异常滚动
   - 2026-06-22 后任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗已接入统一温室弹窗外壳；表单和回收站有固定底部操作区，详情操作在温室标题栏，回收站支持上层只读详情
   - 2026-06-24 后任务域补齐阶段覆盖日期与项目设置、进度卡片补录 / 编辑小面板、进度详情内补录上层弹窗；不要再把这些入口当作普通白色弹窗处理
+  - 2026-07-27 后 `GreenhouseModal` 与 `greenhouseModalFloatingPanelClassNames` 已推广到专注、饮食、周历、每日总结、明日计划、笔记、日记库、习惯、倒计时、统计、健康记录和任务管理小浮层；新增主弹窗优先直接使用 `GreenhouseModal`，`Modal.confirm` / `Drawer` 使用 `greenhouseModalCompatClassNames`
 - 典型测试：
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
   - `src/App.scenicPageLayout.test.tsx`
@@ -120,6 +121,7 @@
   - `src/components/ProgressTaskInfoModal.test.tsx`
   - `src/components/ProgressTaskItem.test.tsx`
   - `src/components/RecycleBinModal.commands.test.tsx`
+  - `src/components/greenhouse-modal/GreenhouseModal.test.tsx` 覆盖全局弹窗 / 小浮层换肤静态合同
 - 视觉 QA：
   - `scripts/visual-qa/figma-greenhouse-parity.mjs --target task-manager --skip-exports`
   - `scripts/visual-qa/greenhouse-modal-qa.mjs`
@@ -140,6 +142,7 @@
   - `filterTaskManagerTasks`
   - `GreenhouseModal`
   - `greenhouse-modal-floating-panel`
+  - `greenhouseModalCompatClassNames`
   - `recycle-bin-greenhouse`
 
 ## 4. 专注计时 FocusTimer

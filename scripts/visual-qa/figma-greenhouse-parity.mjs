@@ -2575,6 +2575,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
         'health-diet-timeline-scroll',
         'health-diet-entry-scroll',
         'health-diet-side-column',
+        'water-intake-scroll',
         'diet-favorites-scroll',
         'diet-icon-picker-scroll-container',
       ],
@@ -2629,6 +2630,8 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const oldSleepHistoryRangeButton = document.querySelector('.health-sleep-history-all');
   const oldDietTimelineRangeButton = document.querySelector('.health-diet-timeline-all');
   const waterTrackerCard = document.querySelector('.water-tracker-card');
+  const waterIntakeScroll = document.querySelector('[data-testid="water-intake-scroll"]');
+  const waterIntakeScrollStyle = waterIntakeScroll ? window.getComputedStyle(waterIntakeScroll) : null;
   const waterProgressBackdrop = document.querySelector(
     '.water-tracker-card__progress-backdrop, [data-asset-name="ms1ylwks-mjh0q0p.png"]',
   );
@@ -2731,13 +2734,20 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     rangeSwitchThumbTransitionProperties: rangeSwitchThumbs.map((node) => window.getComputedStyle(node).transitionProperty),
     hasOldSleepHistoryRangeButton: Boolean(oldSleepHistoryRangeButton),
     hasOldDietTimelineRangeButton: Boolean(oldDietTimelineRangeButton),
+    sleepMainCardDensity: sleepMainCard?.getAttribute('data-density') ?? null,
     sleepEditButtonBox: rectFor(sleepEditButton),
     sleepEditButtonClassName: sleepEditButton?.className ?? '',
     sleepContentBox: rectFor(sleepContent),
     sleepContentText: sleepContent?.textContent ?? '',
     waterHydrated: waterTrackerCard?.getAttribute('data-water-hydrated') ?? null,
     waterRawPercent: waterTrackerCard?.getAttribute('data-water-percent-raw') ?? null,
+    hasWaterIntakeScroll: Boolean(waterIntakeScroll),
+    waterIntakeScrollClassName: waterIntakeScroll?.className ?? '',
+    waterIntakeScrollOverflowY: waterIntakeScrollStyle?.overflowY ?? null,
+    waterIntakeScrollMaxHeight: waterIntakeScrollStyle?.maxHeight ?? null,
+    waterIntakeScrollInsideCard: Boolean(waterTrackerCard && waterIntakeScroll && waterTrackerCard.contains(waterIntakeScroll)),
     hasWaterProgressBackdrop: Boolean(waterProgressBackdrop),
+    hasDietFavoritesCard: Boolean(dietFavoritesCard),
     hasDietEntryActions: Boolean(dietEntryActions),
     dietQuickEntryNameInputClassName: dietQuickEntryNameInput?.className ?? '',
     dietQuickEntryNameInputBackground: dietQuickEntryNameInput
@@ -2886,7 +2896,7 @@ const assertHealthChecks = (checks, viewport) => {
   }
   const requiredScrollIds = checks.expectedSection === 'sleep'
     ? ['health-sleep-history-scroll']
-    : ['health-diet-timeline-scroll', 'health-diet-entry-scroll', 'health-diet-side-column'];
+    : ['health-diet-timeline-scroll', 'health-diet-entry-scroll', 'health-diet-side-column', 'water-intake-scroll'];
   const scrollById = new Map((checks.scrollNodes ?? []).map((node) => [node.id, node]));
   const missingScrollIds = requiredScrollIds.filter((id) => !scrollById.has(id));
   if (missingScrollIds.length > 0) {
@@ -2975,6 +2985,9 @@ const assertHealthChecks = (checks, viewport) => {
     if (!String(checks.sleepMainCardClassName ?? '').includes('health-sleep-main-card--has-record')) {
       failures.push(`health sleep main card lacks has-record modifier: ${checks.sleepMainCardClassName}`);
     }
+    if (checks.sleepMainCardDensity !== 'compact-record') {
+      failures.push(`health sleep main card must keep the compact record density contract: ${checks.sleepMainCardDensity}`);
+    }
     if (!String(checks.sleepEditButtonClassName ?? '').includes('health-sleep-main-card__edit-button--record')) {
       failures.push(`health sleep edit button lacks record modifier: ${checks.sleepEditButtonClassName}`);
     }
@@ -3031,6 +3044,20 @@ const assertHealthChecks = (checks, viewport) => {
     }
     if (checks.waterHydrated !== 'true') {
       failures.push(`health diet water tracker did not finish with a hydrated stable shell: ${checks.waterHydrated}`);
+    }
+    if (!checks.hasWaterIntakeScroll || !checks.waterIntakeScrollInsideCard) {
+      failures.push(
+        `health diet water intake rows must scroll inside the water card: has=${checks.hasWaterIntakeScroll}, inside=${checks.waterIntakeScrollInsideCard}`,
+      );
+    }
+    if (!String(checks.waterIntakeScrollClassName ?? '').includes('transient-scrollbars')) {
+      failures.push(`health diet water intake scroll lacks transient scrollbar: ${checks.waterIntakeScrollClassName}`);
+    }
+    if (checks.waterIntakeScrollOverflowY !== 'auto') {
+      failures.push(`health diet water intake scroll must use internal overflow: ${checks.waterIntakeScrollOverflowY}`);
+    }
+    if (!checks.hasDietFavoritesCard) {
+      failures.push('health diet favorites card is missing below the water tracker');
     }
     if (checks.hasWaterProgressBackdrop) {
       failures.push('health diet water tracker still renders the old fixed blue progress backdrop');

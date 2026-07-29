@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Button, Popconfirm, Select } from 'antd';
+import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Popconfirm, Select, TimePicker, message } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
@@ -8,6 +8,7 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -151,16 +152,23 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     }
   };
 
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+
   return (
     <>
       <Form form={form} component={false} />
-      <Modal
+      <GreenhouseModal
         title="专注记录详情"
         open={visible}
-        onOk={handleUpdate}
-        confirmLoading={confirmLoading}
-        onCancel={onCancel}
+        subtitle={record?.date ?? undefined}
+        onClose={onCancel}
+        kind="form"
+        size="wide"
         width={800}
+        fixedFooter
+        closeLabel="关闭专注记录详情"
+        dataTestId="focus-record-detail-greenhouse-modal"
         footer={[
           <Popconfirm
             key="delete"
@@ -169,8 +177,9 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
+            classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
           >
-            <Button danger icon={<DeleteOutlined />} style={{ float: 'left' }}>
+            <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
               删除
             </Button>
           </Popconfirm>,
@@ -182,10 +191,14 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </Button>,
         ]}
       >
-        <Form form={form} layout="vertical" onValuesChange={onValuesChange}>
-          <div style={{ display: 'flex', gap: 16 }}>
+        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack focus-record-detail-greenhouse-form" onValuesChange={onValuesChange}>
+          <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
-              <DatePicker disabledDate={(current) => current && current > dayjs().endOf('day')} />
+              <DatePicker
+                disabledDate={(current) => current && current > dayjs().endOf('day')}
+                classNames={datePickerClassNames}
+              />
             </Form.Item>
             <Form.Item
               name="startTime"
@@ -202,7 +215,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear />
+              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="endTime"
@@ -219,11 +232,13 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear />
+              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
             </Form.Item>
           </div>
+          </section>
 
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-grid">
             <Form.Item
               name="duration"
               label="时长(分钟)"
@@ -242,6 +257,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                   placeholder="不关联"
                   optionFilterProp="label"
                   options={tasks.map((task) => ({ label: task.title, value: task.id }))}
+                  classNames={selectClassNames}
                 />
               </Form.Item>
             </div>
@@ -254,24 +270,30 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                   placeholder="不关联"
                   optionFilterProp="label"
                   options={habits.map((habit) => ({ label: habit.title, value: habit.id }))}
+                  classNames={selectClassNames}
                 />
               </Form.Item>
             </div>
           </div>
+          </section>
 
-          <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
+          <section className="greenhouse-modal-section-card">
+            <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
+              <Input />
+            </Form.Item>
 
-          <Form.Item name="isConcurrent" valuePropName="checked">
-            <Checkbox>允许与其他任务时间重叠</Checkbox>
-          </Form.Item>
+            <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
+              <Checkbox>允许与其他任务时间重叠</Checkbox>
+            </Form.Item>
+          </section>
 
-          <Form.Item label="内容/笔记">
-            <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={300} />
-          </Form.Item>
+          <section className="greenhouse-modal-section-card">
+            <Form.Item label="内容/笔记" style={{ marginBottom: 0 }}>
+              <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={300} />
+            </Form.Item>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

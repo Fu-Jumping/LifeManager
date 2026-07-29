@@ -21,6 +21,10 @@ import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
+import {
+    greenhouseModalCompatClassNames,
+    greenhouseModalFloatingPanelClassNames,
+} from '../../../components/greenhouse-modal';
 
 const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
@@ -441,6 +445,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 okText: '保存并关闭',
                 cancelText: '直接关闭',
                 closable: true,
+                rootClassName: greenhouseModalCompatClassNames.root,
+                className: greenhouseModalCompatClassNames.confirm,
                 onOk: async () => {
                     const saved = await handleSave();
                     if (saved) {
@@ -666,6 +672,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             open={visible}
             onCancel={handleClose}
             width={900}
+            rootClassName={greenhouseModalCompatClassNames.root}
+            className={`${greenhouseModalCompatClassNames.modal} greenhouse-modal-compat--weekly-review`}
             title={
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
                     <Button 
@@ -701,7 +709,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         </div>
                         <Space>
                             {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
-                            <Tooltip title={exportButtonText}>
+                            <Tooltip title={exportButtonText} classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
                                 <span>
                                     <Button data-testid="weekly-review-export-button" icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
                                 </span>
@@ -826,7 +834,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                         setIsTaskModalVisible(true);
                                                                     }}
                                                                 />
-                                                                <Popconfirm title="确定删除吗？" onConfirm={() => handleTaskDelete(item.id)}>
+                                                                <Popconfirm
+                                                                    title="确定删除吗？"
+                                                                    onConfirm={() => handleTaskDelete(item.id)}
+                                                                    classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                                                                >
                                                                     <Button
                                                                         type="text"
                                                                         danger

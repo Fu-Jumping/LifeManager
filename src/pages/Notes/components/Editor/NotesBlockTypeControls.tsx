@@ -19,6 +19,7 @@ import {
   Pilcrow,
   Quote,
 } from 'lucide-react';
+import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 const HEADING_LEVELS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
@@ -104,7 +105,12 @@ export const NotesBlockTypeControls: React.FC = () => {
       </Tooltip>
 
       <div className="notes-toolbar-heading-entry">
-        <Dropdown menu={headingMenu} trigger={['click']} placement="bottomLeft">
+        <Dropdown
+          menu={headingMenu}
+          trigger={['click']}
+          placement="bottomLeft"
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+        >
           <Tooltip title={headingLabel} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
             <button
               type="button"
