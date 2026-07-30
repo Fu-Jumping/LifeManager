@@ -91,8 +91,14 @@ describe('SleepHealthSection layout', () => {
     const confirmRow = importPanel.querySelector('.health-sleep-import-panel__confirm-row');
     expect(confirmRow).not.toBeNull();
     expect(confirmRow).toContainElement(screen.getByRole('button', { name: '确认导入' }));
-    expect(confirmRow?.querySelector('.health-sleep-import-panel__garden-decor')).not.toBeNull();
-    expect(confirmRow?.querySelector('.health-sleep-import-panel__lower-decor')).not.toBeNull();
+    const gardenDecor = importPanel.querySelector('.health-sleep-import-panel__garden-decor');
+    const lowerDecor = importPanel.querySelector('.health-sleep-import-panel__lower-decor');
+    expect(gardenDecor).not.toBeNull();
+    expect(lowerDecor).not.toBeNull();
+    expect(gardenDecor?.parentElement).toBe(importPanel);
+    expect(lowerDecor?.parentElement).toBe(importPanel);
+    expect(confirmRow).not.toContainElement(gardenDecor);
+    expect(confirmRow).not.toContainElement(lowerDecor);
   });
 
   it('keeps the edit button inside the main sleep card with the pencil icon', async () => {

@@ -2486,6 +2486,17 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
       }
       : null;
   };
+  const maxTransitionDurationMs = (value) => Math.max(
+    0,
+    ...String(value ?? '')
+      .split(',')
+      .map((token) => token.trim())
+      .map((token) => {
+        const parsed = Number.parseFloat(token);
+        if (!Number.isFinite(parsed)) return 0;
+        return token.endsWith('ms') ? parsed : parsed * 1000;
+      }),
+  );
   const overflowFor = (node) => {
     if (!node) return null;
     const style = window.getComputedStyle(node);
@@ -2515,7 +2526,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     };
   };
 
-  await new Promise((resolve) => window.setTimeout(resolve, 320));
+  await new Promise((resolve) => window.setTimeout(resolve, 560));
 
   const scene = document.querySelector('[data-testid="health-record-figma-scene"]');
   const workspace = document.querySelector('.health-record-figma-scene__workspace');
@@ -2528,6 +2539,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const workspaceStyle = workspace ? window.getComputedStyle(workspace) : null;
   const workspaceBeforeStyle = workspace ? window.getComputedStyle(workspace, '::before') : null;
   const workspaceAfterStyle = workspace ? window.getComputedStyle(workspace, '::after') : null;
+  const stageStyle = stage ? window.getComputedStyle(stage) : null;
   const expected = section === 'sleep'
     ? {
       activeClass: 'health-record-figma-scene--sleep',
@@ -2623,6 +2635,14 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const sleepImportConfirmButton = document.querySelector('.health-sleep-import-confirm');
   const sleepImportGardenDecor = document.querySelector('.health-sleep-import-panel__garden-decor');
   const sleepImportLowerDecor = document.querySelector('.health-sleep-import-panel__lower-decor');
+  const sleepImportContent = document.querySelector('.health-sleep-import-panel__content');
+  const sleepImportGardenDecorStyle = sleepImportGardenDecor
+    ? window.getComputedStyle(sleepImportGardenDecor)
+    : null;
+  const sleepImportLowerDecorStyle = sleepImportLowerDecor
+    ? window.getComputedStyle(sleepImportLowerDecor)
+    : null;
+  const sleepImportContentStyle = sleepImportContent ? window.getComputedStyle(sleepImportContent) : null;
   const sleepHistoryRangeSwitch = document.querySelector('.health-sleep-history-range');
   const dietTimelineRangeSwitch = document.querySelector('.health-diet-timeline-range');
   const sleepHistoryRangeSwitchThumb = sleepHistoryRangeSwitch?.querySelector('.health-record-range-switch__thumb');
@@ -2704,6 +2724,11 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     hasSectionSwitchThumb: Boolean(sectionSwitchThumb),
     sectionSwitchThumbTransitionProperty: sectionSwitchThumbStyle?.transitionProperty ?? '',
     sectionSwitchThumbTransitionDuration: sectionSwitchThumbStyle?.transitionDuration ?? '',
+    sectionSwitchThumbTransitionDurationMs: maxTransitionDurationMs(
+      sectionSwitchThumbStyle?.transitionDuration,
+    ),
+    stageAnimationDuration: stageStyle?.animationDuration ?? '',
+    stageAnimationDurationMs: maxTransitionDurationMs(stageStyle?.animationDuration),
     sleepMainCardBox: rectFor(sleepMainCard),
     sleepMainCardClassName: sleepMainCard?.className ?? '',
     sleepMainCardHasRecord: sleepMainCard?.getAttribute('data-has-record') ?? null,
@@ -2714,10 +2739,16 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     sleepImportParentClassName: sleepImportPanel?.parentElement?.className ?? '',
     sleepImportConfirmRowBox: rectFor(sleepImportConfirmRow),
     sleepImportConfirmButtonBox: rectFor(sleepImportConfirmButton),
+    sleepImportPanelBox: rectFor(sleepImportPanel),
     sleepImportGardenDecorBox: rectFor(sleepImportGardenDecor),
     sleepImportLowerDecorBox: rectFor(sleepImportLowerDecor),
-    sleepImportGardenDecorParentClassName: sleepImportGardenDecor?.parentElement?.className ?? '',
-    sleepImportLowerDecorParentClassName: sleepImportLowerDecor?.parentElement?.className ?? '',
+    sleepImportGardenDecorParentIsPanel: sleepImportGardenDecor?.parentElement === sleepImportPanel,
+    sleepImportLowerDecorParentIsPanel: sleepImportLowerDecor?.parentElement === sleepImportPanel,
+    sleepImportGardenDecorZIndex: sleepImportGardenDecorStyle?.zIndex ?? '',
+    sleepImportLowerDecorZIndex: sleepImportLowerDecorStyle?.zIndex ?? '',
+    sleepImportContentZIndex: sleepImportContentStyle?.zIndex ?? '',
+    sleepImportGardenDecorPointerEvents: sleepImportGardenDecorStyle?.pointerEvents ?? '',
+    sleepImportLowerDecorPointerEvents: sleepImportLowerDecorStyle?.pointerEvents ?? '',
     hasSleepHistoryRangeSwitch: Boolean(sleepHistoryRangeSwitch),
     sleepHistoryRangeVisualStyle: sleepHistoryRangeSwitch?.getAttribute('data-visual-style') ?? null,
     sleepHistoryRangeActiveOption: sleepHistoryRangeSwitch?.getAttribute('data-active-option') ?? null,
@@ -2748,6 +2779,7 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     waterIntakeScrollInsideCard: Boolean(waterTrackerCard && waterIntakeScroll && waterTrackerCard.contains(waterIntakeScroll)),
     hasWaterProgressBackdrop: Boolean(waterProgressBackdrop),
     hasDietFavoritesCard: Boolean(dietFavoritesCard),
+    dietFavoritesHasReuseLabel: (dietFavoritesCard?.textContent ?? '').includes('长期复用'),
     hasDietEntryActions: Boolean(dietEntryActions),
     dietQuickEntryNameInputClassName: dietQuickEntryNameInput?.className ?? '',
     dietQuickEntryNameInputBackground: dietQuickEntryNameInput
@@ -2845,11 +2877,18 @@ const assertHealthChecks = (checks, viewport) => {
   }
   if (
     checks.hasSectionSwitchThumb
-    && !/(transform|width|all)/.test(String(checks.sectionSwitchThumbTransitionProperty ?? ''))
-    && !String(checks.sectionSwitchThumbTransitionDuration ?? '').includes('220ms')
+    && (
+      !/(transform|width|all)/.test(String(checks.sectionSwitchThumbTransitionProperty ?? ''))
+      || checks.sectionSwitchThumbTransitionDurationMs < 320
+    )
   ) {
     failures.push(
-      `health section switch thumb lacks movement transition: property=${checks.sectionSwitchThumbTransitionProperty}, duration=${checks.sectionSwitchThumbTransitionDuration}`,
+      `health section switch thumb must move smoothly: property=${checks.sectionSwitchThumbTransitionProperty}, duration=${checks.sectionSwitchThumbTransitionDuration}`,
+    );
+  }
+  if (checks.stageAnimationDurationMs < 320) {
+    failures.push(
+      `health section content transition is too short: duration=${checks.stageAnimationDuration}`,
     );
   }
 
@@ -2962,21 +3001,56 @@ const assertHealthChecks = (checks, viewport) => {
       ['garden', checks.sleepImportGardenDecorBox],
       ['lower', checks.sleepImportLowerDecorBox],
     ]) {
-      if (!box || !checks.sleepImportConfirmButtonBox || !checks.sleepImportConfirmRowBox) {
-        failures.push(`health sleep import ${label} decor or confirm button is missing`);
+      if (!box || !checks.sleepImportConfirmButtonBox || !checks.sleepImportPanelBox) {
+        failures.push(`health sleep import ${label} decor, panel, or confirm button is missing`);
         continue;
       }
-      const decorBottomDelta = Math.round(box.bottom - checks.sleepImportConfirmButtonBox.top);
-      if (decorBottomDelta < -8 || decorBottomDelta > 18) {
-        failures.push(`health sleep import ${label} decor must press onto the top edge of the import button: delta=${decorBottomDelta}`);
-      }
+    }
+    if (!checks.sleepImportGardenDecorParentIsPanel || !checks.sleepImportLowerDecorParentIsPanel) {
+      failures.push(
+        'health sleep import decor must be direct card-level decorations',
+      );
+    }
+    const importPanel = checks.sleepImportPanelBox;
+    const gardenBox = checks.sleepImportGardenDecorBox;
+    const lowerBox = checks.sleepImportLowerDecorBox;
+    if (
+      !gardenBox
+      || !importPanel
+      || Math.abs(gardenBox.right - importPanel.right) > 28
+      || Math.abs(gardenBox.bottom - importPanel.bottom) > 20
+    ) {
+      failures.push(`health sleep import right decor must anchor to the card bottom-right: ${JSON.stringify(gardenBox)}`);
     }
     if (
-      !String(checks.sleepImportGardenDecorParentClassName ?? '').includes('health-sleep-import-panel__confirm-row')
-      || !String(checks.sleepImportLowerDecorParentClassName ?? '').includes('health-sleep-import-panel__confirm-row')
+      !lowerBox
+      || !importPanel
+      || Math.abs(lowerBox.left - importPanel.left) > 28
+      || Math.abs(lowerBox.bottom - importPanel.bottom) > 20
+    ) {
+      failures.push(`health sleep import left decor must anchor to the card bottom-left: ${JSON.stringify(lowerBox)}`);
+    }
+    const decorZIndex = Math.min(
+      Number.parseInt(checks.sleepImportGardenDecorZIndex, 10) || 0,
+      Number.parseInt(checks.sleepImportLowerDecorZIndex, 10) || 0,
+    );
+    const contentZIndex = Number.parseInt(checks.sleepImportContentZIndex, 10) || 0;
+    if (
+      decorZIndex <= contentZIndex
+      || checks.sleepImportGardenDecorPointerEvents !== 'none'
+      || checks.sleepImportLowerDecorPointerEvents !== 'none'
     ) {
       failures.push(
-        `health sleep import decor must live inside the confirm row: garden=${checks.sleepImportGardenDecorParentClassName}, lower=${checks.sleepImportLowerDecorParentClassName}`,
+        `health sleep import decor must be layered above content without intercepting clicks: decor=${decorZIndex}, content=${contentZIndex}`,
+      );
+    }
+    if (
+      checks.sleepImportConfirmButtonBox
+      && importPanel
+      && importPanel.bottom - checks.sleepImportConfirmButtonBox.bottom > 52
+    ) {
+      failures.push(
+        `health sleep import confirm button leaves too much bottom blank space: ${importPanel.bottom - checks.sleepImportConfirmButtonBox.bottom}`,
       );
     }
     if (checks.sleepMainCardHasRecord !== 'true') {
@@ -3058,6 +3132,9 @@ const assertHealthChecks = (checks, viewport) => {
     }
     if (!checks.hasDietFavoritesCard) {
       failures.push('health diet favorites card is missing below the water tracker');
+    }
+    if (checks.dietFavoritesHasReuseLabel) {
+      failures.push('health diet favorites card must not render the removed reuse label');
     }
     if (checks.hasWaterProgressBackdrop) {
       failures.push('health diet water tracker still renders the old fixed blue progress backdrop');

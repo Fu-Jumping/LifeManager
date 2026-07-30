@@ -236,9 +236,9 @@
     0 6px 12px rgba(32, 98, 54, 0.18);
   transform: translateX(var(--health-record-section-switch-thumb-x));
   transition:
-    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms ease;
+    width 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms ease;
   pointer-events: none;
 }
 
@@ -263,8 +263,8 @@
   white-space: nowrap;
   cursor: pointer;
   transition:
-    color 180ms ease,
-    transform 160ms ease;
+    color 260ms ease,
+    transform 220ms ease;
 }
 
 .health-record-section-switch__item img {
@@ -454,7 +454,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  animation: health-record-section-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: health-record-section-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .health-sleep-layout {
@@ -478,7 +478,7 @@
 }
 
 .health-sleep-main-column {
-  grid-template-rows: minmax(240px, 1.12fr) minmax(158px, 0.68fr);
+  grid-template-rows: minmax(330px, 1fr) minmax(132px, 0.24fr);
 }
 
 .health-sleep-side-column {
@@ -954,10 +954,14 @@
 }
 
 .health-sleep-import-panel {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 12px 14px 8px;
+  overflow: hidden;
 }
 
 .health-sleep-import-panel__content {
@@ -986,7 +990,7 @@
 .health-sleep-import-panel__confirm-row {
   position: relative;
   min-width: 0;
-  padding-top: 8px;
+  padding-top: 4px;
 }
 
 .health-sleep-import-mapping,
@@ -1016,28 +1020,29 @@
 .health-sleep-import-panel__garden-decor,
 .health-sleep-import-panel__lower-decor {
   position: absolute;
-  z-index: 3;
+  z-index: 4;
   pointer-events: none;
+  user-select: none;
 }
 
 .health-sleep-import-panel__garden-decor {
-  right: 6px;
-  bottom: 28px;
-  width: clamp(70px, 7.5vw, 118px);
-  opacity: 0.62;
+  right: clamp(6px, 0.8vw, 14px);
+  bottom: clamp(3px, 0.55vh, 8px);
+  width: clamp(84px, 7.5vw, 118px);
+  opacity: 0.72;
 }
 
 .health-sleep-import-panel__lower-decor {
-  bottom: 30px;
-  left: 10px;
-  width: clamp(34px, 3.8vw, 50px);
+  bottom: clamp(3px, 0.55vh, 8px);
+  left: clamp(6px, 0.8vw, 14px);
+  width: clamp(42px, 4vw, 58px);
   rotate: 180deg;
-  opacity: 0.72;
+  opacity: 0.8;
 }
 
 .health-sleep-import-confirm.ant-btn {
   position: relative;
-  z-index: 2;
+  z-index: 1;
   height: 36px;
   padding-inline: 16px;
   border: 1px solid #d8e1ca;
@@ -1697,7 +1702,7 @@
 @keyframes health-record-section-enter {
   from {
     opacity: 0;
-    transform: translate3d(16px, 0, 0);
+    transform: translate3d(8px, 0, 0);
   }
 
   to {
@@ -1881,7 +1886,7 @@
   }
 
   .health-sleep-main-column {
-    grid-template-rows: minmax(230px, 1.08fr) minmax(146px, 0.62fr);
+    grid-template-rows: minmax(304px, 1fr) minmax(126px, 0.26fr);
   }
 
   .health-sleep-side-column .health-sleep-trend-chart {

@@ -61,6 +61,7 @@ describe('DietFavoritesPanel', () => {
     expect(screen.getByTestId('diet-favorites-panel-title')).toHaveClass(
       'diet-favorites-panel-card__title',
     );
+    expect(screen.queryByText('长期复用')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /填\s*入/ }));
 

@@ -147,15 +147,6 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
           <span>常吃列表</span>
         </Space>
       )}
-      extra={
-        <Text
-          type="secondary"
-          className="diet-favorites-panel-card__meta"
-          style={{ fontSize: 12 }}
-        >
-          长期复用
-        </Text>
-      }
     >
       {favorites.length === 0 ? (
         <Empty

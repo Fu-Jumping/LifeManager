@@ -260,6 +260,14 @@
 - 防复犯检查项：`SleepHealthSection.layout.test.tsx` 覆盖主卡 `data-density="compact-record"`；`WaterTracker.test.tsx` 覆盖多条饮水记录仍位于 `water-intake-scroll.transient-scrollbars`；健康视觉 QA 同时检查睡眠主卡密度、饮水内部滚动、常吃卡存在和健康外层不滚动。
 - 关联模块：HealthRecord / SleepHealthSection / DietHealthSection / WaterTracker / figma-greenhouse visual QA
 
+- 日期：2026-07-30
+- 错误现象：睡眠导入卡的左右水壶、栅栏与花盆贴图被放在确认导入按钮行内，随按钮行高度错位、卡片底部出现大块空白，且图片没有显露在卡片内容上方；新建睡眠记录界面虽然视觉上默认选中睡眠质量，却因“未操作禁止保存”逻辑无法保存；睡眠与饮食饮水切换过快，肉眼读作闪烁。
+- 错误方向：把绝对定位装饰锚定到会随内容变化的按钮行，而不是导入卡边界；把默认表单值与“用户是否主动输入”混为是否允许写入的条件；只检查切换滑块是否有动画，没有限制动画时长和内容区进入过程。
+- 正确做法：导入卡装饰必须以卡片本身作为定位参照，固定在左下角和右下角，显示层级高于卡片内容但 `pointer-events: none`；睡眠弹窗的新建默认草稿在时间和质量字段初始化完成后即可保存，提交对默认质量保留兜底；健康子界面切换的滑块和内容区动画都必须平缓且时长不低于 320ms。
+- 触发条件：调整 `SleepHealthSection` 导入卡结构、`HealthRecordScene.css` 导入卡或主切换动效、`SleepRecordModal` 初始化和保存禁用逻辑、`DietFavoritesPanel` 标题栏或健康视觉 QA 时。
+- 防复犯检查项：`SleepHealthSection.layout.test.tsx` 必须确认两个导入装饰是导入卡的直接子层而非确认行子层；`SleepRecordModal.commands.test.tsx` 必须覆盖默认质量不点选也可保存 `quality: 3`；视觉 QA 必须检查导入贴图的左右下角锚点、非抢点击层级、确认按钮底部留白、切换动画时长和“长期复用”文案不存在。
+- 关联模块：HealthRecord / SleepHealthSection / SleepRecordModal / DietFavoritesPanel / figma-greenhouse visual QA
+
 - 日期：2026-06-27
 - 错误现象：App Shell 改为浅色外壳后，曾把用户说的“透明 / 扩散”理解成透出桌面内容的透明窗口或系统 acrylic 方向，导致侧边栏文字、图标、按钮可读性下降，并且 Windows 原生圆角、阴影、贴靠和边缘缩放能力存在被破坏风险。
 - 错误方向：把桌面透明效果优先于桌面端原生窗口能力；侧栏和标题栏各自处理材质；用手工浅黄绿渐变模拟主界面关系，而不是从新版温室主背景图边缘颜色计算扩散色。

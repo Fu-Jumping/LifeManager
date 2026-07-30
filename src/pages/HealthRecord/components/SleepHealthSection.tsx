@@ -437,18 +437,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               >
                 确认导入
               </Button>
-              <img
-                src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)}
-                alt=""
-                className="health-sleep-import-panel__garden-decor"
-                draggable={false}
-              />
-              <img
-                src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)}
-                alt=""
-                className="health-sleep-import-panel__lower-decor"
-                draggable={false}
-              />
             </div>
 
             {importReport ? <Alert type="info" showIcon message={importReport} /> : null}
@@ -549,6 +537,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </div>
             ) : null}
           </Space>
+          <img
+            src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)}
+            alt=""
+            className="health-sleep-import-panel__garden-decor"
+            draggable={false}
+          />
+          <img
+            src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)}
+            alt=""
+            className="health-sleep-import-panel__lower-decor"
+            draggable={false}
+          />
         </section>
       </div>
 

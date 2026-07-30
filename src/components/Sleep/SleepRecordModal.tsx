@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Form,
   TimePicker,
@@ -118,28 +118,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [quality, setQuality] = useState<number>(3);
   const [existingRecord, setExistingRecord] = useState<SleepRecord | null>(null);
-  const [hasUserInput, setHasUserInput] = useState(false);
-  const applyingSystemValuesRef = useRef(false);
-  const systemValuesTimerRef = useRef<number | null>(null);
-
-  const applySystemValues = (values: Partial<SleepFormValues>) => {
-    applyingSystemValuesRef.current = true;
-    if (systemValuesTimerRef.current !== null) {
-      window.clearTimeout(systemValuesTimerRef.current);
-    }
-    form.setFieldsValue(values);
-    systemValuesTimerRef.current = window.setTimeout(() => {
-      applyingSystemValuesRef.current = false;
-      systemValuesTimerRef.current = null;
-    }, 16);
-  };
-
-  useEffect(() => () => {
-    if (systemValuesTimerRef.current !== null) {
-      window.clearTimeout(systemValuesTimerRef.current);
-      systemValuesTimerRef.current = null;
-    }
-  }, []);
+  const [isFormReady, setIsFormReady] = useState(false);
 
   useEffect(() => {
     if (!visible) {
@@ -148,13 +127,19 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       setSelectedTags([]);
       setQuality(3);
       setExistingRecord(null);
-      setHasUserInput(false);
+      setIsFormReady(false);
       return;
     }
 
+    let cancelled = false;
     const loadData = async () => {
+      setIsFormReady(false);
       try {
         const db = await getDB();
+        if (cancelled) {
+          return;
+        }
+
         const record = db.sleepRecords?.find((item) => (
           item.date === currentDate && isActiveSyncEntity(item)
         ));
@@ -165,9 +150,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           setExistingRecord(record);
           setQuality(record.quality);
           setSelectedTags(record.tags || []);
-          setHasUserInput(false);
           setDuration(formatDurationLabel(resolveDurationMinutes(bedTime, wakeTime)));
-          applySystemValues({
+          form.setFieldsValue({
             bedTime,
             wakeTime,
             quality: record.quality,
@@ -177,6 +161,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             memo: record.memo,
             naps: mapNapsToFormValues(record.naps),
           });
+          setIsFormReady(true);
           return;
         }
 
@@ -185,9 +170,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         setExistingRecord(null);
         setQuality(3);
         setSelectedTags([]);
-        setHasUserInput(false);
         setDuration(formatDurationLabel(resolveDurationMinutes(defaultBed, defaultWake)));
-        applySystemValues({
+        form.setFieldsValue({
           bedTime: defaultBed,
           wakeTime: defaultWake,
           quality: 3,
@@ -197,19 +181,19 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           memo: '',
           naps: [],
         });
+        setIsFormReady(true);
       } catch (error) {
         console.error('Failed to load sleep record', error);
       }
     };
 
-      void loadData();
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [currentDate, form, visible]);
 
   const handleValuesChange = (changed: Partial<SleepFormValues>, all: SleepFormValues) => {
-    if (!applyingSystemValuesRef.current || form.isFieldsTouched(true)) {
-      setHasUserInput(true);
-    }
-
     if (changed.bedTime || changed.wakeTime) {
       if (all.bedTime && all.wakeTime) {
         setDuration(formatDurationLabel(resolveDurationMinutes(all.bedTime, all.wakeTime)));
@@ -221,7 +205,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const toggleTag = (tagValue: string) => {
-    setHasUserInput(true);
     setSelectedTags((current) => (
       current.includes(tagValue)
         ? current.filter((item) => item !== tagValue)
@@ -230,11 +213,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const handleSubmit = async () => {
-    if (!existingRecord && !hasUserInput) {
-      message.warning('请先填写或调整睡眠信息后再保存');
-      return;
-    }
-
     try {
       setLoading(true);
       const values = await form.validateFields();
@@ -248,7 +226,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         bedTime: values.bedTime.format('HH:mm'),
         wakeTime: values.wakeTime.format('HH:mm'),
         duration: durationMinutes,
-        quality: values.quality as SleepRecord['quality'],
+        quality: (values.quality ?? quality ?? 3) as SleepRecord['quality'],
         tags: selectedTags,
         memo: values.memo?.trim() || undefined,
         sleepLatencyMinutes: values.sleepLatencyMinutes,
@@ -294,7 +272,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     }
   };
 
-  const canSave = existingRecord !== null || hasUserInput;
+  const canSave = isFormReady;
   const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
@@ -384,7 +362,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                     key={option.value}
                     className={`sleep-record-greenhouse-form__quality-option${quality === option.value ? ' is-selected' : ''}`}
                     onClick={() => {
-                      setHasUserInput(true);
                       setQuality(option.value);
                       form.setFieldsValue({ quality: option.value });
                     }}
@@ -508,7 +485,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         <Button
                           danger
                           onClick={() => {
-                            setHasUserInput(true);
                             remove(field.name);
                           }}
                           style={{ alignSelf: index === 0 ? 'end' : 'center' }}
@@ -522,7 +498,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                     type="dashed"
                     className="sleep-record-greenhouse-form__add-nap"
                     onClick={() => {
-                      setHasUserInput(true);
                       add({ id: uuidv4() });
                     }}
                   >
