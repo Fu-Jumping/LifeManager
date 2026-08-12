@@ -41,6 +41,10 @@ vi.mock('./pages/Notes', () => ({
   default: () => <div>Notes</div>,
 }));
 
+vi.mock('./pages/ProjectCompanion', () => ({
+  default: () => <div>ProjectCompanion</div>,
+}));
+
 vi.mock('./components/SplashScreen', () => ({
   default: () => null,
 }));

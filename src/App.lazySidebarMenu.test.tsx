@@ -15,6 +15,7 @@ const mockAppDependencies = () => {
   vi.doMock('./pages/DietRecord', () => ({ default: () => <div>DietRecord</div> }));
   vi.doMock('./pages/Notes', () => ({ default: () => <div>Notes</div> }));
   vi.doMock('./pages/JournalLibrary', () => ({ default: () => <div>JournalLibrary</div> }));
+  vi.doMock('./pages/ProjectCompanion', () => ({ default: () => <div>ProjectCompanion</div> }));
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
   vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));

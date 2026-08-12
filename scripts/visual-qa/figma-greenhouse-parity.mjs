@@ -2650,8 +2650,11 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const oldSleepHistoryRangeButton = document.querySelector('.health-sleep-history-all');
   const oldDietTimelineRangeButton = document.querySelector('.health-diet-timeline-all');
   const waterTrackerCard = document.querySelector('.water-tracker-card');
+  const healthGlassPanel = document.querySelector('.health-record-glass-panel');
   const waterIntakeScroll = document.querySelector('[data-testid="water-intake-scroll"]');
   const waterIntakeScrollStyle = waterIntakeScroll ? window.getComputedStyle(waterIntakeScroll) : null;
+  const healthGlassPanelStyle = healthGlassPanel ? window.getComputedStyle(healthGlassPanel) : null;
+  const waterTrackerCardStyle = waterTrackerCard ? window.getComputedStyle(waterTrackerCard) : null;
   const waterProgressBackdrop = document.querySelector(
     '.water-tracker-card__progress-backdrop, [data-asset-name="ms1ylwks-mjh0q0p.png"]',
   );
@@ -2770,7 +2773,11 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     sleepEditButtonClassName: sleepEditButton?.className ?? '',
     sleepContentBox: rectFor(sleepContent),
     sleepContentText: sleepContent?.textContent ?? '',
+    healthGlassTextureBackground: healthGlassPanelStyle?.backgroundImage ?? '',
+    healthGlassTextureSize: healthGlassPanelStyle?.backgroundSize ?? '',
     waterHydrated: waterTrackerCard?.getAttribute('data-water-hydrated') ?? null,
+    waterPaperTextureBackground: waterTrackerCardStyle?.backgroundImage ?? '',
+    waterPaperTextureSize: waterTrackerCardStyle?.backgroundSize ?? '',
     waterRawPercent: waterTrackerCard?.getAttribute('data-water-percent-raw') ?? null,
     hasWaterIntakeScroll: Boolean(waterIntakeScroll),
     waterIntakeScrollClassName: waterIntakeScroll?.className ?? '',
@@ -2890,6 +2897,13 @@ const assertHealthChecks = (checks, viewport) => {
     failures.push(
       `health section content transition is too short: duration=${checks.stageAnimationDuration}`,
     );
+  }
+
+  if (!String(checks.healthGlassTextureBackground ?? '').includes('texture-health-glass-condensation-soft')) {
+    failures.push(`health glass panel is missing the generated condensation texture: ${checks.healthGlassTextureBackground}`);
+  }
+  if (String(checks.healthGlassTextureSize ?? '').startsWith('520px')) {
+    failures.push(`health glass panel regressed to small repeated texture tiles: ${checks.healthGlassTextureSize}`);
   }
 
   const assetText = `${JSON.stringify(checks.renderedAssetSources)} ${checks.sceneBackgroundImage ?? ''} ${checks.healthSurfaceAsset ?? ''}`;
@@ -3118,6 +3132,12 @@ const assertHealthChecks = (checks, viewport) => {
     }
     if (checks.waterHydrated !== 'true') {
       failures.push(`health diet water tracker did not finish with a hydrated stable shell: ${checks.waterHydrated}`);
+    }
+    if (!String(checks.waterPaperTextureBackground ?? '').includes('texture-health-paper-fiber-warm')) {
+      failures.push(`health diet water tracker is missing the generated paper texture: ${checks.waterPaperTextureBackground}`);
+    }
+    if (String(checks.waterPaperTextureSize ?? '').startsWith('520px')) {
+      failures.push(`health diet water tracker regressed to small repeated texture tiles: ${checks.waterPaperTextureSize}`);
     }
     if (!checks.hasWaterIntakeScroll || !checks.waterIntakeScrollInsideCard) {
       failures.push(

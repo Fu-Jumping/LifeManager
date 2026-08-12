@@ -28,7 +28,6 @@
   - `viewMode`
   - `pastDate`
   - `useTransientScrollbar`
-  - `buildDailySummaryAIContextSummary`
 
 ## 2. 笔记与日记库 Notes / JournalLibrary
 
@@ -144,6 +143,22 @@
   - `greenhouse-modal-floating-panel`
   - `greenhouseModalCompatClassNames`
   - `recycle-bin-greenhouse`
+
+### 项目陪跑过渡入口
+
+- 页面入口：
+  - `src/pages/ProjectCompanion/index.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
+- 数据边界：
+  - 项目进度继续使用 `tasks` / `progressRecords`
+  - 习惯继续使用 `habits` / `habitRecords`
+  - 重要日子继续使用 `countdowns`
+- 兼容入口：
+  - 任务管理、习惯打卡、未来倒计时旧导航仍保留
+- 典型测试：
+  - `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
+  - `src/App.projectCompanionNavigation.test.tsx`
 
 ## 4. 专注计时 FocusTimer
 

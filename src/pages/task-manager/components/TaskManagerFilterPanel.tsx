@@ -5,6 +5,7 @@ import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } 
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 
@@ -110,7 +111,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             classNames={selectClassNames}
             options={Object.entries(TASK_SCENES).map(([key, info]) => ({
               value: key,
-              label: `${info.emoji} ${info.label}`,
+              label: <IconLabel name={info.iconName} label={info.label} size={14} />,
             }))}
           />
         </label>
@@ -124,7 +125,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             classNames={selectClassNames}
             options={Object.entries(TASK_QUADRANTS).map(([key, info]) => ({
               value: key,
-              label: `${info.emoji} ${info.label}`,
+              label: <IconLabel name={info.iconName} label={info.label} size={14} />,
             }))}
           />
         </label>
@@ -140,7 +141,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               .filter(([key]) => (showCompleted ? true : ['todo', 'blocked', 'in_review'].includes(key)))
               .map(([key, info]) => ({
                 value: key,
-                label: `${info.emoji} ${info.label}`,
+                label: <IconLabel name={info.iconName} label={info.label} size={14} />,
               }))}
           />
         </label>

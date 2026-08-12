@@ -6,6 +6,7 @@ import {
   figmaGreenhouseAssetGroups,
   figmaGreenhouseAssets,
 } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import { getGeneratedUiAssetUrl } from '../../../assets/generated-ui-assets/generatedUiAssetManifest';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import '../HealthRecordScene.css';
 
@@ -44,6 +45,8 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
   const sceneStyle = {
     '--health-record-surface-bg': `url(${getAssetUrl(activeGroups.sceneBackground)})`,
+    '--generated-health-glass-texture': `url(${getGeneratedUiAssetUrl('texture-health-glass-condensation-soft')})`,
+    '--generated-health-paper-texture': `url(${getGeneratedUiAssetUrl('texture-health-paper-fiber-warm')})`,
   } as React.CSSProperties;
 
   return (
@@ -54,6 +57,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
       data-background-source="app-shared-greenhouse"
       data-background-asset={APP_SHARED_GREENHOUSE_BACKGROUND_ASSET}
       data-health-surface-asset={activeGroups.sceneBackground}
+      data-generated-ui-assets="health-material-pilot"
       style={sceneStyle}
     >
       <div

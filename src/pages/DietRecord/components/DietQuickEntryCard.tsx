@@ -31,7 +31,12 @@ import {
   saveDietFavorite,
   saveDietRecord,
 } from '../../../commands/wellness';
-import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
+import {
+  FEELING_ICON_NAMES,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -39,6 +44,9 @@ import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
+import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
 
 const { Text } = Typography;
 dayjs.extend(customParseFormat);
@@ -56,19 +64,30 @@ interface DietQuickEntryCardProps {
   onFieldScroll?: React.UIEventHandler<HTMLDivElement>;
 }
 
-const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
-  { value: 'hungry', label: '没饱', icon: '😫' },
-  { value: 'perfect', label: '正好', icon: '😋' },
-  { value: 'full', label: '饱了', icon: '😌' },
-  { value: 'stuffed', label: '吃撑', icon: '🤢' },
-  { value: 'greasy', label: '难吃', icon: '🥴' },
-  { value: 'light', label: '好吃', icon: '🥗' },
+const requireFeelingIconName = (value: DietFeeling): GeneratedIconName => {
+  const iconName = FEELING_ICON_NAMES[value];
+  if (!iconName) {
+    throw new Error(`Missing generated diet feeling icon: ${value}`);
+  }
+  return iconName;
+};
+
+const FEELING_OPTIONS: { value: DietFeeling; label: string; iconName: GeneratedIconName }[] = [
+  { value: 'hungry', label: '没饱', iconName: requireFeelingIconName('hungry') },
+  { value: 'perfect', label: '正好', iconName: requireFeelingIconName('perfect') },
+  { value: 'full', label: '饱了', iconName: requireFeelingIconName('full') },
+  { value: 'stuffed', label: '吃撑', iconName: requireFeelingIconName('stuffed') },
+  { value: 'greasy', label: '难吃', iconName: requireFeelingIconName('greasy') },
+  { value: 'light', label: '好吃', iconName: requireFeelingIconName('light') },
 ];
 
-const MEAL_OPTIONS = Object.entries(MEAL_LABELS).map(([value, label]) => ({
-  value: value as MealType,
-  label,
-}));
+const MEAL_OPTIONS = Object.entries(MEAL_LABELS).map(([value, label]) => {
+  const mealType = value as MealType;
+  return {
+    value: mealType,
+    label: <IconLabel name={MEAL_ICON_NAMES[mealType]} label={label} size={14} />,
+  };
+});
 
 const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
@@ -588,7 +607,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                       padding: '8px 4px',
                     }}
                   >
-                    <div style={{ fontSize: 18, marginBottom: 2 }}>{option.icon}</div>
+                    <GeneratedIcon
+                      name={option.iconName}
+                      size={18}
+                      label={option.label}
+                      decorative
+                      style={{ marginBottom: 2 }}
+                    />
                     <div style={{ fontSize: 11, lineHeight: 1.1 }}>{option.label}</div>
                   </Radio.Button>
                 ))}

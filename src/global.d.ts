@@ -60,6 +60,16 @@ declare module '*.webp' {
   export default src;
 }
 
+declare module '*.css?raw' {
+  const source: string;
+  export default source;
+}
+
+declare module '*.tsx?raw' {
+  const source: string;
+  export default source;
+}
+
 export interface FileNode {
   key: string;
   title: string;

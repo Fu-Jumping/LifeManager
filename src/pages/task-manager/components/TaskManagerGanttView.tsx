@@ -7,6 +7,7 @@ import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 const { Text } = Typography;
 
@@ -485,6 +486,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
             })}
           </div>
         </div>
+        {rows.length === 0 ? (
+          <TaskManagerEmptyState
+            view="gantt"
+            density="compact"
+            className="task-manager-gantt__empty-overlay"
+          />
+        ) : null}
       </div>
     </section>
   );

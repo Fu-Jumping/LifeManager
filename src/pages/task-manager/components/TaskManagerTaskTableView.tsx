@@ -8,6 +8,7 @@ import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/const
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 import {
   formatTaskDateTime,
   getTaskQuadrantLabel,
@@ -389,7 +390,11 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="task-manager-table-view__empty">暂无符合条件的任务</div>
+            <TaskManagerEmptyState
+              view="table"
+              density="compact"
+              className="task-manager-table-view__empty"
+            />
           )}
           </div>
         </div>

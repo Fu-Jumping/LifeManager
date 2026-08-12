@@ -18,6 +18,7 @@ import {
   figmaGreenhouseAssets,
 } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import { saveSleepRecord } from '../../../commands/wellness';
+import { GeneratedEmptyState } from '../../../components/generated-ui-assets/GeneratedEmptyState';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
@@ -370,7 +371,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 ) : null}
               </div>
             ) : (
-              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当天还没有睡眠记录" />
+              <GeneratedEmptyState
+                assetName="prop-health-sleep-empty-bed"
+                description="当天还没有睡眠记录"
+                density="compact"
+                className="health-sleep-main-card__empty-state"
+              />
             )}
             <Button
               type="primary"

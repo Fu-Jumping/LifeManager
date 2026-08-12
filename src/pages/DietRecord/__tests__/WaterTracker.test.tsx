@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import WaterTracker from '../components/WaterTracker';
+import waterTrackerSource from '../components/WaterTracker.tsx?raw';
 import { getDB } from '../../../services/db';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
@@ -566,6 +567,11 @@ describe('WaterTracker', () => {
 
     expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'false');
     expect(screen.getByText('正在同步饮水记录...')).toBeInTheDocument();
+    const generatedWaterProp = document.querySelector(
+      'img[data-generated-ui-asset-name="prop-health-water-empty-bottle"]',
+    ) as HTMLElement | null;
+    expect(generatedWaterProp).not.toBeNull();
+    expect(document.querySelector('.water-tracker-card')).toContainElement(generatedWaterProp);
 
     await act(async () => {
       resolveDb({
@@ -595,5 +601,11 @@ describe('WaterTracker', () => {
     expect(ring).not.toBeNull();
     expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
     expect(ring?.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
+  });
+
+  it('keeps the generated paper texture at the shared large-area health material size', () => {
+    expect(waterTrackerSource).toContain('var(--generated-health-paper-texture-size)');
+    expect(waterTrackerSource).toContain("backgroundPosition: '52% 30%, center, center'");
+    expect(waterTrackerSource).not.toContain("backgroundSize: '520px 520px, 100% 100%, 100% 100%'");
   });
 });

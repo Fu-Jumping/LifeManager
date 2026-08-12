@@ -284,6 +284,10 @@ vi.mock('./pages/JournalLibrary', () => ({
   default: () => <div>JournalLibrary</div>,
 }));
 
+vi.mock('./pages/ProjectCompanion', () => ({
+  default: () => <div>ProjectCompanion</div>,
+}));
+
 vi.mock('./pages/AIAssistant', () => ({
   default: ({
     entryContext,

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Card, Empty, Progress, Tag, Typography } from 'antd';
+import { Card, Progress, Tag, Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { ProgressRecord, ProjectKind, Task } from '../../../types';
 import ProgressTaskItem from '../../../components/ProgressTaskItem';
@@ -7,6 +7,7 @@ import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PRO
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { fromMinutes } from '../../../utils/progressTime';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 const { Text } = Typography;
 
@@ -20,6 +21,7 @@ type TaskManagerProgressViewProps = {
   progressRecords: ProgressRecord[];
   onTaskRefresh: () => void;
   onView: (task: Task) => void;
+  progressSource?: NonNullable<ProgressRecord['source']>;
 };
 
 const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
@@ -27,19 +29,27 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
   progressRecords,
   onTaskRefresh,
   onView,
+  progressSource = 'daily',
 }) => {
   const progressProjectsScrollbar = useTransientScrollbar();
   const progressRecordsScrollbar = useTransientScrollbar();
   const progressTasks = useMemo(() => tasks.filter(isProjectTask), [tasks]);
+  const projectTaskIds = useMemo(() => new Set(progressTasks.map((task) => task.id)), [progressTasks]);
   const sortedRecords = useMemo(() => (
     progressRecords
-      .filter((record) => !record.deletedAt)
+      .filter((record) => !record.deletedAt && projectTaskIds.has(record.taskId))
       .slice()
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-  ), [progressRecords]);
+  ), [progressRecords, projectTaskIds]);
 
   if (progressTasks.length === 0) {
-    return <Empty description="暂无项目型任务或进度记录" image={Empty.PRESENTED_IMAGE_SIMPLE} className="task-manager-progress__empty" />;
+    return (
+      <TaskManagerEmptyState
+        view="progress"
+        density="full"
+        className="task-manager-progress__empty"
+      />
+    );
   }
 
   return (
@@ -80,6 +90,7 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
                 <ProgressTaskItem
                   task={task}
                   onUpdate={onTaskRefresh}
+                  progressSource={progressSource}
                   onStartFocus={(target) => {
                     window.dispatchEvent(new CustomEvent('start-focus-task', { detail: target }));
                   }}

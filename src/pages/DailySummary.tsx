@@ -158,7 +158,7 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
 
 const AI_SNACK_MEAL_LABEL = '加餐';
 const sleepTagLabelMap = new Map(
-  SLEEP_TAGS.map((item) => [item.value, item.label.replace(/^[^\s]+\s+/u, '').trim()]),
+  SLEEP_TAGS.map((item) => [item.value, item.label]),
 );
 const wakeEnergyLabelMap = new Map(
   WAKE_ENERGY_OPTIONS.map((item) => [item.value, item.label]),

@@ -7,9 +7,18 @@ import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../typ
 import { saveDietRecord } from '../../../commands/wellness';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import { ICON_MAP } from '../../../utils/icons';
-import { MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
+import {
+  DIET_PLATE_PLACEHOLDER_ICON_NAME,
+  FEELING_ICON_NAMES,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
+import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
 
 const DietIconPicker = lazy(() => import('./DietIconPicker'));
 const { Text } = Typography;
@@ -22,19 +31,31 @@ interface DietEntryModalProps {
   initialValues?: Partial<DietRecord>;
 }
 
-const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
-  { value: 'hungry', label: '没吃饱', icon: '😫' },
-  { value: 'perfect', label: '正好', icon: '😋' },
-  { value: 'full', label: '饱了', icon: '😌' },
-  { value: 'stuffed', label: '太撑了', icon: '🤢' },
-  { value: 'greasy', label: '不好吃', icon: '🥴' },
-  { value: 'light', label: '真好吃', icon: '🥗' },
+const requireFeelingIconName = (value: DietFeeling): GeneratedIconName => {
+  const iconName = FEELING_ICON_NAMES[value];
+  if (!iconName) {
+    throw new Error(`Missing generated diet feeling icon: ${value}`);
+  }
+  return iconName;
+};
+
+const FEELING_OPTIONS: { value: DietFeeling; label: string; iconName: GeneratedIconName }[] = [
+  { value: 'hungry', label: '没吃饱', iconName: requireFeelingIconName('hungry') },
+  { value: 'perfect', label: '正好', iconName: requireFeelingIconName('perfect') },
+  { value: 'full', label: '饱了', iconName: requireFeelingIconName('full') },
+  { value: 'stuffed', label: '太撑了', iconName: requireFeelingIconName('stuffed') },
+  { value: 'greasy', label: '不好吃', iconName: requireFeelingIconName('greasy') },
+  { value: 'light', label: '真好吃', iconName: requireFeelingIconName('light') },
 ];
 
-const MEAL_TYPES = Object.entries(MEAL_LABELS).map(([value, label]) => ({
-  value: value as MealType,
-  label
-}));
+const MEAL_TYPES = Object.entries(MEAL_LABELS).map(([value, label]) => {
+  const mealType = value as MealType;
+  return {
+    value: mealType,
+    label,
+    iconName: MEAL_ICON_NAMES[mealType],
+  };
+});
 
 const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
@@ -141,7 +162,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
       };
 
       await saveDietRecord(record);
-      message.success('记录已保存 🥗');
+      message.success('记录已保存');
       onClose();
     } catch (error) {
       console.error('Failed to save diet record:', error);
@@ -185,7 +206,11 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
           </Form.Item>
           <Form.Item name="type" label="餐次" rules={[{ required: true }]} style={{ flex: 2 }}>
             <Select classNames={selectClassNames}>
-              {MEAL_TYPES.map(t => <Select.Option key={t.value} value={t.value}>{t.label}</Select.Option>)}
+              {MEAL_TYPES.map(t => (
+                <Select.Option key={t.value} value={t.value}>
+                  <IconLabel name={t.iconName} label={t.label} size={14} />
+                </Select.Option>
+              ))}
             </Select>
           </Form.Item>
         </div>
@@ -256,7 +281,12 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                   <span style={{ fontSize: 28 }}>🍽️</span>
+                   <GeneratedIcon
+                     name={DIET_PLATE_PLACEHOLDER_ICON_NAME}
+                     size={28}
+                     label="配置餐盘"
+                     decorative
+                   />
                    <span style={{ fontSize: 10, color: token.colorTextSecondary }}>配置餐盘</span>
                 </div>
               )}
@@ -357,7 +387,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
                   lineHeight: 1.2
                 }}
               >
-                <div style={{ fontSize: 24, marginBottom: 4 }}>{opt.icon}</div>
+                <GeneratedIcon name={opt.iconName} size={24} label={opt.label} decorative style={{ marginBottom: 4 }} />
                 <div style={{ fontSize: 12 }}>{opt.label}</div>
               </Radio.Button>
             ))}

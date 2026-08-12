@@ -7,6 +7,7 @@ import { getProjectStatus, isProjectTask } from '../../../services/projectRules'
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 const { Text } = Typography;
 
@@ -116,16 +117,26 @@ const TaskManagerTaskCard: React.FC<TaskManagerTaskCardProps> = ({
         {task.dateMode === 'recurring' ? <Tag>重复规则</Tag> : null}
         {task.scene ? (
           <Tag>
-            {TASK_SCENES[task.scene]?.emoji} {TASK_SCENES[task.scene]?.label}
+            <IconLabel
+              name={TASK_SCENES[task.scene].iconName}
+              label={TASK_SCENES[task.scene].label}
+              size={14}
+            />
           </Tag>
         ) : null}
         {task.quadrant ? (
           <Tag>
-            {TASK_QUADRANTS[task.quadrant]?.emoji} {TASK_QUADRANTS[task.quadrant]?.label}
+            <IconLabel
+              name={TASK_QUADRANTS[task.quadrant].iconName}
+              label={TASK_QUADRANTS[task.quadrant].label}
+              size={14}
+            />
           </Tag>
         ) : null}
         {statusMeta ? (
-          <Tag>{statusMeta.emoji} {statusMeta.label}</Tag>
+          <Tag>
+            <IconLabel name={statusMeta.iconName} label={statusMeta.label} size={14} />
+          </Tag>
         ) : null}
         {projectStatus ? <Tag>{GREENHOUSE_STATUS_LABELS[projectStatus] ?? projectStatus}</Tag> : null}
       </div>

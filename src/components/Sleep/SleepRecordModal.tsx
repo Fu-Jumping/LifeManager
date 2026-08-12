@@ -24,6 +24,8 @@ import { SLEEP_TAGS, QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
+import { IconLabel } from '../generated-icons/IconLabel';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -366,7 +368,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                       form.setFieldsValue({ quality: option.value });
                     }}
                   >
-                    <div style={{ fontSize: 24 }}>{option.emoji}</div>
+                    <GeneratedIcon name={option.iconName} size={24} label={option.label} decorative />
                     <div style={{ fontSize: 12 }}>{option.label}</div>
                   </div>
                 ))}
@@ -387,7 +389,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                   classNames={selectClassNames}
                   options={WAKE_ENERGY_OPTIONS.map((item) => ({
                     value: item.value,
-                    label: `${item.emoji} ${item.label}`,
+                    label: <IconLabel name={item.iconName} label={item.label} size={14} />,
                   }))}
                 />
               </Form.Item>
@@ -411,7 +413,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      {tag.label}
+                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
                     </Tag.CheckableTag>
                   ))}
                 </div>
@@ -434,7 +436,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      {tag.label}
+                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
                     </Tag.CheckableTag>
                   ))}
                 </div>

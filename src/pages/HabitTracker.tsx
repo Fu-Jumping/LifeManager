@@ -16,9 +16,10 @@ const { Title, Text } = Typography;
 
 interface HabitTrackerProps {
     onNavigate?: (key: string) => void;
+    embedded?: boolean;
 }
 
-const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
+const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate, embedded = false }) => {
     const { message } = App.useApp();
     const [habits, setHabits] = useState<Habit[]>([]);
     const [records, setRecords] = useState<HabitRecord[]>([]);
@@ -447,8 +448,16 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ onNavigate }) => {
     };
 
     return (
-        <Layout style={{ height: '100%', background: 'var(--color-bg-container)', borderRadius: 16, overflow: 'hidden' }}>
-            <Content style={{ padding: '24px', overflowY: 'auto' }}>
+        <Layout
+            className={embedded ? 'habit-tracker-page habit-tracker-page--embedded' : 'habit-tracker-page'}
+            style={{
+                height: '100%',
+                background: embedded ? 'transparent' : 'var(--color-bg-container)',
+                borderRadius: embedded ? 0 : 16,
+                overflow: 'hidden',
+            }}
+        >
+            <Content style={{ padding: embedded ? 0 : '24px', overflowY: 'auto' }}>
                 <Tabs 
                     activeKey={activeTab} 
                     onChange={setActiveTab}

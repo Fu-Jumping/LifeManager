@@ -117,6 +117,8 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(await screen.findByTestId('task-gantt-content')).toBeInTheDocument();
     expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
     expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
+    expect(screen.getByText('当前时间范围暂无任务')).toBeInTheDocument();
+    expect(document.querySelector('img[data-generated-ui-asset-name="prop-task-empty-seedling-tray"]')).toBeInTheDocument();
     expect(screen.queryByTestId('task-gantt-empty-grid-note')).not.toBeInTheDocument();
     expect(screen.queryByText('当前范围暂无任务')).not.toBeInTheDocument();
     expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();

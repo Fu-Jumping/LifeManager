@@ -22,6 +22,8 @@
   --health-record-stone-top-offset: var(--greenhouse-stone-top-offset, clamp(124px, 14.5vh, 168px));
   --health-record-page-inset: var(--greenhouse-page-inset, clamp(16px, 1.65vw, 30px));
   --health-record-scrollbar-thumb: rgba(32, 98, 54, 0.46);
+  --generated-health-glass-texture-size: clamp(1120px, 82vw, 1760px) clamp(1120px, 82vw, 1760px);
+  --generated-health-paper-texture-size: clamp(920px, 70vw, 1420px) clamp(920px, 70vw, 1420px);
   position: relative;
   width: 100%;
   height: 100%;
@@ -655,6 +657,52 @@
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.06)),
     rgba(255, 255, 250, 0.44);
+}
+
+.health-sleep-main-card--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 2.6vh, 24px) clamp(16px, 2vw, 24px) clamp(56px, 7.2vh, 72px);
+  background:
+    var(--generated-health-paper-texture, none),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.08)),
+    rgba(255, 255, 250, 0.48);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: var(--generated-health-paper-texture-size), 100% 100%, 100% 100%;
+  background-position: 46% 42%, center, center;
+}
+
+.health-sleep-main-card--empty .health-sleep-main-card__bed-shell {
+  right: -3%;
+  bottom: -10%;
+  width: min(39%, 340px);
+  opacity: 0.32;
+}
+
+.health-sleep-main-card__empty-state.generated-empty-state {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: min(100%, 280px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--health-record-muted);
+  text-align: center;
+}
+
+.health-sleep-main-card__empty-state .generated-empty-state__image {
+  width: min(190px, 58%);
+  margin: 0 auto;
+  filter: drop-shadow(0 10px 18px rgba(83, 105, 61, 0.12));
+}
+
+.health-sleep-main-card__empty-state .generated-empty-state__description {
+  color: var(--health-record-muted);
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .health-sleep-main-card__bed-shell {
@@ -1431,6 +1479,14 @@
   display: flex;
   max-height: clamp(190px, 28vh, 282px);
   flex-direction: column;
+  background:
+    var(--generated-health-paper-texture, none),
+    var(--greenhouse-glass-condensation-mist, none),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.16)),
+    rgba(253, 252, 247, 0.72) !important;
+  background-repeat: repeat, repeat, no-repeat, no-repeat !important;
+  background-size: var(--generated-health-paper-texture-size), 760px 760px, 100% 100%, 100% 100% !important;
+  background-position: 52% 30%, -142px -218px, center, center !important;
 }
 
 .health-diet-side-column .water-tracker-card.ant-card .ant-card-body {
@@ -1477,6 +1533,7 @@
 }
 
 .water-tracker-card__records {
+  position: relative;
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
@@ -1486,7 +1543,27 @@
   border-top: 1px solid rgba(217, 223, 200, 0.68);
 }
 
+.water-tracker-card__empty-prop {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  z-index: 0;
+  width: min(118px, 36%);
+  opacity: 0.88;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 18px rgba(54, 97, 98, 0.12));
+}
+
+.water-tracker-card__empty-message {
+  position: relative;
+  z-index: 1;
+  min-height: 72px;
+  padding-right: min(128px, 38%);
+}
+
 .water-tracker-card__intake-scroll {
+  position: relative;
+  z-index: 1;
   min-height: 32px;
   max-height: clamp(52px, 9.5vh, 116px);
   overflow-x: hidden;
@@ -1611,11 +1688,13 @@
   border: 1px solid var(--health-record-border);
   border-radius: 16px;
   background:
+    var(--generated-health-glass-texture, none),
     var(--greenhouse-glass-condensation-mist, none),
     linear-gradient(180deg, rgba(255, 255, 255, 0.54), rgba(255, 255, 255, 0.14)),
     var(--health-record-glass);
-  background-repeat: repeat, no-repeat, no-repeat;
-  background-size: 620px 620px, 100% 100%, 100% 100%;
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: var(--generated-health-glass-texture-size), 760px 760px, 100% 100%, 100% 100%;
+  background-position: 44% 38%, -164px -226px, center, center;
   box-shadow:
     var(--health-record-panel-shadow),
     inset 0 1px 0 rgba(255, 255, 255, 0.86),

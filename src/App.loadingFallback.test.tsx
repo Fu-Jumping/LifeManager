@@ -1,29 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import indexCssSnapshot from './index.css.snapshot.txt?raw';
 
-const mockAppDependencies = (options?: { suspendHabitTracker?: boolean }) => {
+const mockAppDependencies = (options?: { suspendCountdownTimer?: boolean }) => {
   vi.doMock('./pages/DailySummary', () => ({
     default: () => <div data-testid="daily-summary-page">DailySummary</div>,
   }));
   vi.doMock('./pages/TaskManager', () => ({ default: () => <div>TaskManager</div> }));
   vi.doMock('./pages/FocusTimer', () => ({ default: () => <div>FocusTimer</div> }));
   vi.doMock('./pages/Statistics', () => ({ default: () => <div>Statistics</div> }));
-  if (options?.suspendHabitTracker) {
-    vi.doMock('./pages/HabitTracker', async () => {
+  vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
+  if (options?.suspendCountdownTimer) {
+    vi.doMock('./pages/CountdownTimer', async () => {
       await new Promise(() => {});
-      return { default: () => <div>HabitTracker</div> };
+      return { default: () => <div>CountdownTimer</div> };
     });
   } else {
-    vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
+    vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
   }
-  vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
   vi.doMock('./pages/Calendar', () => ({ default: () => <div>Calendar</div> }));
   vi.doMock('./pages/DietRecord', () => ({ default: () => <div>DietRecord</div> }));
   vi.doMock('./pages/Notes', () => ({ default: () => <div>Notes</div> }));
   vi.doMock('./pages/JournalLibrary', () => ({ default: () => <div>JournalLibrary</div> }));
+  vi.doMock('./pages/ProjectCompanion', () => ({ default: () => <div>ProjectCompanion</div> }));
   vi.doMock('./pages/AIAssistant', () => ({ default: () => <div>AIAssistant</div> }));
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
@@ -119,14 +120,17 @@ describe('App page loading fallback', () => {
   });
 
   it('uses the shared custom loading indicator for page-level suspense fallback', async () => {
-    mockAppDependencies({ suspendHabitTracker: true });
+    mockAppDependencies({ suspendCountdownTimer: true });
 
     const { default: App } = await import('./App');
 
     render(<App />);
 
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
-    fireEvent.click(await screen.findByTestId('sidebar-nav-5'));
+    await waitFor(() => {
+      expect(screen.getByTestId('sidebar-nav-6').tagName).toBe('BUTTON');
+    });
+    fireEvent.click(screen.getByTestId('sidebar-nav-6'));
 
     expect(await screen.findByTestId('custom-loading')).toBeInTheDocument();
     expect(screen.getByTestId('page-loading-state')).toHaveStyle({

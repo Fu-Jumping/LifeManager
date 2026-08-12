@@ -5,6 +5,8 @@ import type { SleepRecord } from '../../types';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { summarizeSleepTrend } from '../../services/wellnessTrends';
+import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
+import { IconLabel } from '../generated-icons/IconLabel';
 const SleepRecordModal = lazy(() => import('./SleepRecordModal'));
 
 const { Text, Title } = Typography;
@@ -38,7 +40,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
   }, [activeSleepRecords, currentDate]);
 
   const getQualityInfo = (val: number) => QUALITY_OPTIONS.find(q => q.value === val);
-  const getTagLabel = (val: string) => SLEEP_TAGS.find(t => t.value === val)?.label || val;
+  const getTagInfo = (val: string) => SLEEP_TAGS.find(t => t.value === val);
 
   const getInsight = (duration: number, quality: number) => {
     if (duration < 360 || quality <= 2) {
@@ -181,7 +183,9 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
             </Text>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 28 }}>{qualityInfo?.emoji}</div>
+            {qualityInfo ? (
+              <GeneratedIcon name={qualityInfo.iconName} size={28} label={qualityInfo.label} decorative />
+            ) : null}
             <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{qualityInfo?.label}</div>
           </div>
         </div>
@@ -202,9 +206,16 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
 
         {record.tags && record.tags.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {record.tags.map(tag => (
-              <Tag key={tag} style={{ margin: 0, fontSize: 12 }}>{getTagLabel(tag)}</Tag>
-            ))}
+            {record.tags.map(tag => {
+              const tagInfo = getTagInfo(tag);
+              return (
+                <Tag key={tag} style={{ margin: 0, fontSize: 12 }}>
+                  {tagInfo ? (
+                    <IconLabel name={tagInfo.iconName} label={tagInfo.label} size={14} />
+                  ) : tag}
+                </Tag>
+              );
+            })}
           </div>
         )}
         {renderTrendHint()}

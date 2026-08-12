@@ -1,9 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
 import dayjs from 'dayjs';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import HealthRecordScene from './components/HealthRecordScene';
+
+const readWorkspaceText = (filePath: string): string => {
+  const nodeProcess = process as NodeJS.Process & {
+    getBuiltinModule?: (name: 'fs') => typeof import('node:fs');
+  };
+  return nodeProcess.getBuiltinModule?.('fs').readFileSync(filePath, 'utf8') ?? '';
+};
+
+const healthRecordSceneCss = readWorkspaceText('src/pages/HealthRecord/HealthRecordScene.css');
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as {
@@ -59,6 +68,13 @@ describe('HealthRecordScene', () => {
     expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
     expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
     expect(scene).toHaveAttribute('data-health-surface-asset', 'ms1yl0nr-ptpmzuj.png');
+    expect(scene).toHaveAttribute('data-generated-ui-assets', 'health-material-pilot');
+    expect((scene as HTMLElement).style.getPropertyValue('--generated-health-glass-texture')).toContain(
+      'texture-health-glass-condensation-soft',
+    );
+    expect((scene as HTMLElement).style.getPropertyValue('--generated-health-paper-texture')).toContain(
+      'texture-health-paper-fiber-warm',
+    );
     expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
       'data-asset-name',
       'ms1yl0o3-tywttd3.png',
@@ -79,6 +95,14 @@ describe('HealthRecordScene', () => {
     expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
       'data-visual-style',
       'statistics-greenhouse',
+    );
+    expect(healthRecordSceneCss).toContain('--generated-health-glass-texture-size');
+    expect(healthRecordSceneCss).toContain('--generated-health-paper-texture-size');
+    expect(healthRecordSceneCss).toContain(
+      'background-size: var(--generated-health-glass-texture-size), 760px 760px, 100% 100%, 100% 100%',
+    );
+    expect(healthRecordSceneCss).toContain(
+      'background-size: var(--generated-health-paper-texture-size), 100% 100%, 100% 100%',
     );
     expect(container.innerHTML).not.toContain('.figma');
   });

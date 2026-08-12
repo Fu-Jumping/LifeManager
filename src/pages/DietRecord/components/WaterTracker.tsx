@@ -29,6 +29,7 @@ import { updateUserSettings } from '../../../commands/settings';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import type { DailyWater } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { GeneratedUiAsset } from '../../../components/generated-ui-assets/GeneratedUiAsset';
 import { GreenhouseModal } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 
@@ -124,7 +125,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
       waterRecordCacheByDate.set(date, record);
       setWaterRecord(record);
       setIsHydrated(true);
-      message.success(`已记录 +${amount}ml 💧`);
+      message.success(`已记录 +${amount}ml`);
 
       if (waterRecord.amount < waterRecord.goal && record.amount >= record.goal) {
         message.success('恭喜，今天的饮水目标达成了。');
@@ -218,10 +219,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         right.createdAt.localeCompare(left.createdAt)
         || right.intakeId.localeCompare(left.intakeId),
     );
+  const shouldShowEmptyWaterProp = !isHydrated || activeIntakes.length === 0;
 
   const bgStyle = {
     background:
-      'linear-gradient(180deg, rgba(255,255,255,0.56), rgba(255,255,255,0.18)), rgba(253, 252, 247, 0.72)',
+      'var(--generated-health-paper-texture, none), linear-gradient(180deg, rgba(255,255,255,0.56), rgba(255,255,255,0.18)), rgba(253, 252, 247, 0.72)',
+    backgroundRepeat: 'repeat, no-repeat, no-repeat',
+    backgroundSize: 'var(--generated-health-paper-texture-size), 100% 100%, 100% 100%',
+    backgroundPosition: '52% 30%, center, center',
     borderRadius: 16,
     boxShadow: '0 16px 30px rgba(65, 95, 52, 0.12), inset 0 1px 0 rgba(255,255,255,0.86)',
     border: '1px solid rgba(217, 223, 200, 0.92)',
@@ -331,6 +336,13 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         </div>
 
           <div className="water-tracker-card__records">
+            {shouldShowEmptyWaterProp ? (
+              <GeneratedUiAsset
+                name="prop-health-water-empty-bottle"
+                decorative
+                className="water-tracker-card__empty-prop"
+              />
+            ) : null}
             <div
               style={{
                 display: 'flex',
@@ -367,6 +379,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             >
               {!isHydrated ? (
                 <Text
+                  className="water-tracker-card__empty-message"
                   style={{
                     display: 'block',
                     fontSize: 12,
@@ -417,6 +430,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 </div>
               ) : (
                 <Text
+                  className="water-tracker-card__empty-message"
                   style={{
                     display: 'block',
                     fontSize: 12,

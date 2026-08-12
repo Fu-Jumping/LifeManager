@@ -268,6 +268,14 @@
 - 防复犯检查项：`SleepHealthSection.layout.test.tsx` 必须确认两个导入装饰是导入卡的直接子层而非确认行子层；`SleepRecordModal.commands.test.tsx` 必须覆盖默认质量不点选也可保存 `quality: 3`；视觉 QA 必须检查导入贴图的左右下角锚点、非抢点击层级、确认按钮底部留白、切换动画时长和“长期复用”文案不存在。
 - 关联模块：HealthRecord / SleepHealthSection / SleepRecordModal / DietFavoritesPanel / figma-greenhouse visual QA
 
+- 日期：2026-08-12
+- 错误现象：健康记录生成的玻璃水汽和暖纸纹理虽然是带 alpha 的 PNG，但上一版后处理把细节洗得近似空白；contact sheet 在浅色面板底上几乎看不出纹理，运行时又用 1K 小纹理和偏小 `background-size` 平铺，用户在健康页玻璃面板、睡眠空状态纸面和饮水卡里基本感受不到材质。
+- 错误方向：只把“有透明通道、alpha 不太重、文件能解码”当作纹理验收；没有把真实浅色卡片底合成后的细节强度、大面积覆盖尺寸和 computed `background-size` 纳入检查。
+- 正确做法：健康页材质纹理必须用可追溯 2K 源图后处理为 2048x2048 RGBA 运行时资产，并保留低对比但肉眼可见的水汽、冷暖变化和纸纤维；`HealthRecordScene.css` 和 `WaterTracker.tsx` 都必须通过共享 `--generated-health-*-texture-size` 使用大面积覆盖，不能退回 520px 小平铺；contact sheet 必须包含浅色面板合成、大面积覆盖和 alpha 增强预览。
+- 触发条件：重做或替换 `src/assets/generated-ui-assets/textures/texture-health-*.png`、调整 `scripts/generated-ui-assets/*`、`HealthRecordScene.css` 的生成纹理变量、`WaterTracker` 饮水卡背景或健康视觉 QA 时。
+- 防复犯检查项：`verify-generated-ui-assets.py` 必须校验纹理最小 2048、alpha 均值下限、强细节覆盖和浅色面板合成细节；`HealthRecordScene.test.tsx` 与 `WaterTracker.test.tsx` 必须阻断旧 520px 小平铺；`figma-greenhouse-parity.mjs` 必须读取健康玻璃面板与饮水卡 computed background，确认包含生成纹理且没有退回小平铺；人工验收必须查看 contact sheet 和健康页截图，确认纹理可见但不压低中文、数字、按钮和输入框可读性。
+- 关联模块：generated-ui-assets / HealthRecord / HealthRecordScene / WaterTracker / figma-greenhouse visual QA
+
 - 日期：2026-06-27
 - 错误现象：App Shell 改为浅色外壳后，曾把用户说的“透明 / 扩散”理解成透出桌面内容的透明窗口或系统 acrylic 方向，导致侧边栏文字、图标、按钮可读性下降，并且 Windows 原生圆角、阴影、贴靠和边缘缩放能力存在被破坏风险。
 - 错误方向：把桌面透明效果优先于桌面端原生窗口能力；侧栏和标题栏各自处理材质；用手工浅黄绿渐变模拟主界面关系，而不是从新版温室主背景图边缘颜色计算扩散色。

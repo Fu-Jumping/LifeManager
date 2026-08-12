@@ -5,6 +5,7 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskQuadrant } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES } from '../utils/constants';
 import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { IconLabel } from './generated-icons/IconLabel';
 
 const { Text, Title } = Typography;
 
@@ -78,8 +79,11 @@ const TaskQuadrants: React.FC<TaskQuadrantsProps> = ({ tasks, onEdit, onView, on
                     >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexShrink: 0 }}>
                             <Space>
-                                <span style={{ fontSize: 20 }}>{info.emoji}</span>
-                                <Text strong style={{ color: info.color, fontSize: 16 }}>{info.label}</Text>
+                                <IconLabel
+                                    name={info.iconName}
+                                    label={<Text strong style={{ color: info.color, fontSize: 16 }}>{info.label}</Text>}
+                                    size={20}
+                                />
                             </Space>
                             <Tag color={info.color} style={{ borderRadius: 10 }}>{quadrantTasks.length}</Tag>
                         </div>
@@ -158,7 +162,11 @@ const TaskQuadrants: React.FC<TaskQuadrantsProps> = ({ tasks, onEdit, onView, on
                                                         color={TASK_SCENES[task.scene]?.color} 
                                                         style={{ margin: '4px 0 0 0', fontSize: 10, border: 'none' }}
                                                     >
-                                                        {TASK_SCENES[task.scene]?.emoji} {TASK_SCENES[task.scene]?.label}
+                                                        <IconLabel
+                                                            name={TASK_SCENES[task.scene].iconName}
+                                                            label={TASK_SCENES[task.scene].label}
+                                                            size={12}
+                                                        />
                                                     </Tag>
                                                 )}
                                                 {task.dateMode === 'recurring' && (

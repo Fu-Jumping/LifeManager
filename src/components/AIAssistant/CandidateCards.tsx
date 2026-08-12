@@ -34,8 +34,14 @@ import type {
   AIAssistantWeeklyReviewDraft,
 } from '../../types/ai';
 import type { Habit, Task } from '../../types';
-import { TASK_QUADRANTS, TASK_STATUSES } from '../../utils/constants';
-import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../constants/diet';
+import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../utils/constants';
+import {
+  FEELING_ICON_NAMES,
+  FEELING_LABELS,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../Sleep/constants';
 import { validateAIAssistantCandidateForConfirm } from '../../shared/ai/candidateValidation';
@@ -48,6 +54,8 @@ import {
 } from './candidateTargetSuggestions';
 import { ICON_MAP } from '../../utils/icons';
 import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { IconLabel } from '../generated-icons/IconLabel';
+import type { GeneratedIconName } from '../../assets/generated-icons/generatedIconManifest';
 
 const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
@@ -133,48 +141,83 @@ interface CandidateCardsProps {
 }
 
 const TASK_SCENE_OPTIONS: Array<{
-  label: string;
+  label: React.ReactNode;
+  plainLabel: string;
   value: NonNullable<AIAssistantTaskCandidate['scene']>;
 }> = [
-  { label: '学习', value: 'study' },
-  { label: '生活', value: 'life' },
-  { label: '实习', value: 'internship' },
-  { label: '社团', value: 'club' },
-  { label: '自我成长', value: 'self_growth' },
-  { label: '财务', value: 'finance' },
-  { label: '习惯', value: 'habit' },
+  {
+    label: <IconLabel name={TASK_SCENES.study.iconName} label="学习" size={14} />,
+    plainLabel: '学习',
+    value: 'study',
+  },
+  {
+    label: <IconLabel name={TASK_SCENES.life.iconName} label="生活" size={14} />,
+    plainLabel: '生活',
+    value: 'life',
+  },
+  {
+    label: <IconLabel name={TASK_SCENES.internship.iconName} label="实习" size={14} />,
+    plainLabel: '实习',
+    value: 'internship',
+  },
+  {
+    label: <IconLabel name={TASK_SCENES.club.iconName} label="社团" size={14} />,
+    plainLabel: '社团',
+    value: 'club',
+  },
+  {
+    label: <IconLabel name={TASK_SCENES.self_growth.iconName} label="自我成长" size={14} />,
+    plainLabel: '自我成长',
+    value: 'self_growth',
+  },
+  {
+    label: <IconLabel name={TASK_SCENES.finance.iconName} label="财务" size={14} />,
+    plainLabel: '财务',
+    value: 'finance',
+  },
+  { label: '习惯', plainLabel: '习惯', value: 'habit' },
 ];
 
 const TASK_QUADRANT_OPTIONS = Object.entries(TASK_QUADRANTS).map(([value, meta]) => ({
   value: value as NonNullable<AIAssistantTaskCandidate['quadrant']>,
-  label: meta.label,
+  label: <IconLabel name={meta.iconName} label={meta.label} size={14} />,
 }));
 
 const TASK_STATUS_OPTIONS = Object.entries(TASK_STATUSES).map(([value, meta]) => ({
   value: value as NonNullable<AIAssistantTaskCandidate['status']>,
-  label: meta.label,
+  label: <IconLabel name={meta.iconName} label={meta.label} size={14} />,
 }));
 
 const MEAL_TYPE_OPTIONS: Array<{
-  label: string;
+  label: React.ReactNode;
   value: NonNullable<AIAssistantDietCandidate['mealType']>;
 }> = [
-  { label: '早餐', value: 'breakfast' },
-  { label: '午餐', value: 'lunch' },
-  { label: '晚餐', value: 'dinner' },
-  { label: '加餐', value: 'snack' },
+  { label: <IconLabel name={MEAL_ICON_NAMES.breakfast} label="早餐" size={14} />, value: 'breakfast' },
+  { label: <IconLabel name={MEAL_ICON_NAMES.lunch} label="午餐" size={14} />, value: 'lunch' },
+  { label: <IconLabel name={MEAL_ICON_NAMES.dinner} label="晚餐" size={14} />, value: 'dinner' },
+  { label: <IconLabel name={MEAL_ICON_NAMES.snack} label="加餐" size={14} />, value: 'snack' },
 ];
+
+const requireDietFeelingIconName = (
+  value: NonNullable<AIAssistantDietCandidate['feeling']>,
+): GeneratedIconName => {
+  const iconName = FEELING_ICON_NAMES[value];
+  if (!iconName) {
+    throw new Error(`Missing generated diet feeling icon: ${value}`);
+  }
+  return iconName;
+};
 
 const DIET_FEELING_OPTIONS: Array<{
   value: NonNullable<AIAssistantDietCandidate['feeling']>;
-  label: string;
+  label: React.ReactNode;
 }> = [
-  { value: 'hungry', label: FEELING_LABELS.hungry },
-  { value: 'perfect', label: FEELING_LABELS.perfect },
-  { value: 'full', label: FEELING_LABELS.full },
-  { value: 'stuffed', label: FEELING_LABELS.stuffed },
-  { value: 'greasy', label: FEELING_LABELS.greasy },
-  { value: 'light', label: FEELING_LABELS.light },
+  { value: 'hungry', label: <IconLabel name={requireDietFeelingIconName('hungry')} label={FEELING_LABELS.hungry} size={14} /> },
+  { value: 'perfect', label: <IconLabel name={requireDietFeelingIconName('perfect')} label={FEELING_LABELS.perfect} size={14} /> },
+  { value: 'full', label: <IconLabel name={requireDietFeelingIconName('full')} label={FEELING_LABELS.full} size={14} /> },
+  { value: 'stuffed', label: <IconLabel name={requireDietFeelingIconName('stuffed')} label={FEELING_LABELS.stuffed} size={14} /> },
+  { value: 'greasy', label: <IconLabel name={requireDietFeelingIconName('greasy')} label={FEELING_LABELS.greasy} size={14} /> },
+  { value: 'light', label: <IconLabel name={requireDietFeelingIconName('light')} label={FEELING_LABELS.light} size={14} /> },
 ];
 
 const DIET_TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
@@ -184,12 +227,12 @@ const DIET_TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
 
 const SLEEP_QUALITY_OPTIONS = QUALITY_OPTIONS.map((item) => ({
   value: item.value,
-  label: `${item.emoji} ${item.label}`,
+  label: <IconLabel name={item.iconName} label={item.label} size={14} />,
 }));
 
 const SLEEP_WAKE_ENERGY_OPTIONS = WAKE_ENERGY_OPTIONS.map((item) => ({
   value: item.value,
-  label: `${item.emoji} ${item.label}`,
+  label: <IconLabel name={item.iconName} label={item.label} size={14} />,
 }));
 
 const PROJECT_PROGRESS_MODE_OPTIONS: Array<{
@@ -379,6 +422,43 @@ const formatTimeOfDayLabel = (value: AIAssistantHabitCandidate['timeOfDay']): st
   return matched?.label ?? value;
 };
 
+const formatTaskSceneLabel = (value: AIAssistantTaskCandidate['scene']): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  return TASK_SCENE_OPTIONS.find((item) => item.value === value)?.plainLabel ?? value;
+};
+
+const renderTaskSceneLabel = (value: AIAssistantTaskCandidate['scene']): React.ReactNode => {
+  if (!value) {
+    return null;
+  }
+
+  const meta = value in TASK_SCENES
+    ? TASK_SCENES[value as keyof typeof TASK_SCENES]
+    : null;
+  return meta ? <IconLabel name={meta.iconName} label={formatTaskSceneLabel(value)} size={14} /> : formatTaskSceneLabel(value);
+};
+
+const renderTaskQuadrantLabel = (value: AIAssistantTaskCandidate['quadrant']): React.ReactNode => {
+  if (!value) {
+    return null;
+  }
+
+  const meta = TASK_QUADRANTS[value];
+  return meta ? <IconLabel name={meta.iconName} label={meta.label} size={14} /> : value;
+};
+
+const renderTaskStatusLabel = (value: AIAssistantTaskCandidate['status']): React.ReactNode => {
+  if (!value) {
+    return null;
+  }
+
+  const meta = TASK_STATUSES[value];
+  return meta ? <IconLabel name={meta.iconName} label={meta.label} size={14} /> : value;
+};
+
 const formatMemorySourceRefs = (draft: AIMemoryDraft): string =>
   draft.sourceRefs
     .map((item) => item.label)
@@ -394,13 +474,18 @@ const parseStringList = (value: string): string[] | undefined => {
   return items.length > 0 ? Array.from(new Set(items)) : undefined;
 };
 
-const formatSleepQualityLabel = (value: AIAssistantSleepCandidate['quality']): string | null => {
+const renderSleepQualityLabel = (value: AIAssistantSleepCandidate['quality']): React.ReactNode => {
   if (!value) {
     return null;
   }
 
   const matched = QUALITY_OPTIONS.find((item) => item.value === value);
-  return matched ? `${matched.emoji} ${matched.label}` : String(value);
+  return matched ? <IconLabel name={matched.iconName} label={matched.label} size={14} /> : String(value);
+};
+
+const renderSleepTagLabel = (value: string): React.ReactNode => {
+  const matched = SLEEP_TAGS.find((item) => item.value === value);
+  return matched ? <IconLabel name={matched.iconName} label={matched.label} size={14} /> : value;
 };
 
 const formatSleepNapLabel = (
@@ -424,6 +509,18 @@ const formatDietFeelingLabel = (value: AIAssistantDietCandidate['feeling']): str
 
 const formatMealTypeLabel = (value: AIAssistantDietCandidate['mealType']): string | null =>
   value ? (MEAL_LABELS[value] ?? value) : null;
+
+const renderDietFeelingLabel = (value: AIAssistantDietCandidate['feeling']): React.ReactNode => {
+  const label = formatDietFeelingLabel(value);
+  const iconName = value ? FEELING_ICON_NAMES[value] : undefined;
+  return label && iconName ? <IconLabel name={iconName} label={label} size={14} /> : label;
+};
+
+const renderMealTypeLabel = (value: AIAssistantDietCandidate['mealType']): React.ReactNode => {
+  const label = formatMealTypeLabel(value);
+  const iconName = value ? MEAL_ICON_NAMES[value] : undefined;
+  return label && iconName ? <IconLabel name={iconName} label={label} size={14} /> : label;
+};
 
 const formatDietTagLabel = (value: string): string => TAG_LABELS[value] ?? value;
 
@@ -1180,9 +1277,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                         <Space wrap>
                           <Text strong>{task.title}</Text>
-                          {task.scene ? <Tag>{TASK_SCENE_OPTIONS.find((item) => item.value === task.scene)?.label ?? task.scene}</Tag> : null}
-                          {task.quadrant ? <Tag>{TASK_QUADRANTS[task.quadrant].label}</Tag> : null}
-                          {task.status ? <Tag>{TASK_STATUSES[task.status].label}</Tag> : null}
+                          {task.scene ? <Tag>{renderTaskSceneLabel(task.scene)}</Tag> : null}
+                          {task.quadrant ? <Tag>{renderTaskQuadrantLabel(task.quadrant)}</Tag> : null}
+                          {task.status ? <Tag>{renderTaskStatusLabel(task.status)}</Tag> : null}
                           {task.isDailyPlan ? <Tag color="gold">明日计划</Tag> : null}
                           {task.estimatedMinutes ? <Tag>{task.estimatedMinutes} 分钟</Tag> : null}
                           {formatAIAssistantTaskPlanDateLabel(task, activeDate) ? (
@@ -1439,9 +1536,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {candidate.startTime ? <Tag>开始 {candidate.startTime}</Tag> : null}
                           {candidate.endTime ? <Tag>结束 {candidate.endTime}</Tag> : null}
                           {candidate.color ? <Tag color={candidate.color}>颜色 {candidate.color}</Tag> : null}
-                          {candidate.scene ? <Tag>{TASK_SCENE_OPTIONS.find((item) => item.value === candidate.scene)?.label ?? candidate.scene}</Tag> : null}
-                          {candidate.quadrant ? <Tag>{TASK_QUADRANTS[candidate.quadrant].label}</Tag> : null}
-                          {candidate.status ? <Tag>{TASK_STATUSES[candidate.status].label}</Tag> : null}
+                          {candidate.scene ? <Tag>{renderTaskSceneLabel(candidate.scene)}</Tag> : null}
+                          {candidate.quadrant ? <Tag>{renderTaskQuadrantLabel(candidate.quadrant)}</Tag> : null}
+                          {candidate.status ? <Tag>{renderTaskStatusLabel(candidate.status)}</Tag> : null}
                         </Space>
                         {candidate.title ? <Text strong>新标题: {candidate.title}</Text> : null}
                         {candidate.description ? (
@@ -2634,7 +2731,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   {parsed.sleepCandidate.date ? <Tag>{parsed.sleepCandidate.date}</Tag> : null}
                   {parsed.sleepCandidate.bedtime ? <Tag>入睡 {parsed.sleepCandidate.bedtime}</Tag> : null}
                   {parsed.sleepCandidate.wakeTime ? <Tag>起床 {parsed.sleepCandidate.wakeTime}</Tag> : null}
-                  {parsed.sleepCandidate.quality ? <Tag>{formatSleepQualityLabel(parsed.sleepCandidate.quality)}</Tag> : null}
+                  {parsed.sleepCandidate.quality ? <Tag>{renderSleepQualityLabel(parsed.sleepCandidate.quality)}</Tag> : null}
                   {parsed.sleepCandidate.sleepLatencyMinutes !== undefined
                     ? <Tag>{`入睡耗时 ${parsed.sleepCandidate.sleepLatencyMinutes} 分钟`}</Tag>
                     : null}
@@ -2648,7 +2745,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                 {parsed.sleepCandidate.tags && parsed.sleepCandidate.tags.length > 0 ? (
                   <Space wrap>
                     {parsed.sleepCandidate.tags.map((tag) => (
-                      <Tag key={tag}>{SLEEP_TAGS.find((item) => item.value === tag)?.label ?? tag}</Tag>
+                      <Tag key={tag}>{renderSleepTagLabel(tag)}</Tag>
                     ))}
                   </Space>
                 ) : null}
@@ -2827,8 +2924,8 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         <Space wrap>
                           {item.date ? <Tag>{item.date}</Tag> : null}
                           {item.time ? <Tag>{item.time}</Tag> : null}
-                          {item.mealType ? <Tag>{formatMealTypeLabel(item.mealType)}</Tag> : null}
-                          {item.feeling ? <Tag>{formatDietFeelingLabel(item.feeling)}</Tag> : null}
+                          {item.mealType ? <Tag>{renderMealTypeLabel(item.mealType)}</Tag> : null}
+                          {item.feeling ? <Tag>{renderDietFeelingLabel(item.feeling)}</Tag> : null}
                           {item.cost !== undefined ? <Tag>{`￥${item.cost}`}</Tag> : null}
                         </Space>
                         {item.icons && item.icons.length > 0 ? (

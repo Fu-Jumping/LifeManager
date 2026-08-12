@@ -537,7 +537,7 @@ describe('GreenhouseModal', () => {
       'src/pages/DailySummary.tsx',
       'src/pages/Notes/index.tsx',
       'src/pages/JournalLibrary/JournalLibraryWorkspace.tsx',
-      'src/pages/CountdownTimer.tsx',
+      'src/components/countdown/CountdownFormModal.tsx',
     ];
 
     greenhouseModalFiles.forEach((path) => {

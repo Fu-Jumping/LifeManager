@@ -13,6 +13,7 @@ import TaskDatePicker from './TaskDatePicker';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { IconLabel } from './generated-icons/IconLabel';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -390,9 +391,11 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 <section className="greenhouse-modal-section-card">
                 <Form.Item name="status" label="任务状态" rules={[{ required: true, message: '请选择任务状态' }]}>
                     <Select classNames={selectClassNames}>
-                        {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
+                        {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                             <Option key={key} value={key}>
-                                <span style={{ color: 'var(--color-text-main)' }}>{emoji} {label}</span>
+                                <span style={{ color: 'var(--color-text-main)' }}>
+                                    <IconLabel name={iconName} label={label} size={14} />
+                                </span>
                             </Option>
                         ))}
                     </Select>
@@ -400,11 +403,12 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
 
                 <Form.Item name="scene" label="场景分类">
                     <Select placeholder="选择任务场景" allowClear classNames={selectClassNames}>
-                        {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
+                        {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
                             <Option key={key} value={key}>
                                 <Space>
-                                    <span>{emoji}</span>
-                                    <Tag color={color}>{label}</Tag>
+                                    <Tag color={color}>
+                                        <IconLabel name={iconName} label={label} size={14} />
+                                    </Tag>
                                 </Space>
                             </Option>
                         ))}
@@ -413,12 +417,11 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
 
                 <Form.Item name="quadrant" label="四象限/优先级" initialValue="q2">
                     <Select placeholder="选择优先级" allowClear classNames={selectClassNames}>
-                        {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color, desc }]) => (
+                        {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, desc }]) => (
                             <Option key={key} value={key}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <Space>
-                                        <span style={{ color }}>{emoji}</span>
-                                        <span>{label}</span>
+                                        <IconLabel name={iconName} label={label} size={14} iconStyle={{ filter: 'none' }} />
                                     </Space>
                                     <span style={{ fontSize: 12, color: '#9ca3af' }}>{desc}</span>
                                 </div>

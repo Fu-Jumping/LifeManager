@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Countdown } from '../types';
+import { createCountdownCommands } from './countdowns';
+import type { CountdownRepository } from '../repositories/countdownRepository';
+
+const buildCountdown = (overrides: Partial<Countdown> = {}): Countdown => ({
+  id: 'countdown-1',
+  title: '期末考试',
+  targetDate: '2026-08-10 09:00:00',
+  category: 'Exam',
+  color: '#722ed1',
+  createdAt: '2026-08-01T08:00:00.000Z',
+  ...overrides,
+});
+
+const createFakeRepository = (initial: Countdown[] = []) => {
+  let countdowns = [...initial];
+  const repository: CountdownRepository = {
+    readAll: vi.fn(async () => countdowns),
+    writeAll: vi.fn(async (next) => {
+      countdowns = next;
+      return next;
+    }),
+    findById: vi.fn(async (id) => countdowns.find((item) => item.id === id)),
+  };
+  return repository;
+};
+
+describe('countdown commands', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-01T08:00:00.000Z'));
+  });
+
+  it('creates a countdown and generates id and createdAt', async () => {
+    const repository = createFakeRepository();
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const result = await commands.saveCountdown({
+      title: '旅行',
+      targetDate: '2026-08-20 00:00:00',
+      category: 'Trip',
+    });
+
+    expect(result.created).toBe(true);
+    expect(result.countdown.id).toEqual(expect.any(String));
+    expect(result.countdown.createdAt).toBe('2026-08-01T08:00:00.000Z');
+    expect(repository.writeAll).toHaveBeenCalledWith([result.countdown]);
+  });
+
+  it('keeps createdAt when editing an existing countdown', async () => {
+    const existing = buildCountdown();
+    const repository = createFakeRepository([existing]);
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const result = await commands.saveCountdown({
+      id: existing.id,
+      title: '期末考试（已改期）',
+      targetDate: '2026-08-12 09:00:00',
+      category: existing.category,
+    }, '2026-08-02T08:00:00.000Z');
+
+    expect(result.created).toBe(false);
+    expect(result.countdown.createdAt).toBe(existing.createdAt);
+    expect(result.countdown.title).toBe('期末考试（已改期）');
+  });
+
+  it('does not duplicate a repeated save and preserves unknown fields', async () => {
+    const existing = buildCountdown({ color: '#123456' });
+    const repository = createFakeRepository([existing]);
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const result = await commands.saveCountdown({
+      id: existing.id,
+      title: '更新标题',
+      targetDate: existing.targetDate,
+      category: existing.category,
+    });
+
+    expect(result.countdowns).toHaveLength(1);
+    expect(result.countdown.color).toBe('#123456');
+  });
+
+  it('returns unchanged data when deleting an unknown id', async () => {
+    const existing = buildCountdown();
+    const repository = createFakeRepository([existing]);
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const result = await commands.deleteCountdown('missing');
+
+    expect(result.changed).toBe(false);
+    expect(result.countdowns).toEqual([existing]);
+    expect(repository.writeAll).not.toHaveBeenCalled();
+  });
+
+  it('writes through the app repository so DB_UPDATED_EVENT is emitted', async () => {
+    const originalApi = window.electronAPI;
+    const db = { countdowns: [] as Countdown[] };
+    const dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      (db as Record<string, unknown>)[key] = value;
+      return db;
+    });
+    window.electronAPI = {
+      ...(originalApi ?? {}),
+      dbRead: vi.fn(async () => db),
+      dbUpdate,
+    } as Window['electronAPI'];
+
+    const events: Event[] = [];
+    const listener = (event: Event) => events.push(event);
+    window.addEventListener('lifemanager:db-updated', listener);
+
+    try {
+      const commands = createCountdownCommands();
+      await commands.saveCountdown({
+        title: '事件测试',
+        targetDate: '2026-08-20 00:00:00',
+        category: 'Life',
+      }, '2026-08-01T08:00:00.000Z');
+
+      expect(dbUpdate).toHaveBeenCalledWith('countdowns', expect.any(Array));
+      expect(events).toHaveLength(1);
+      expect((events[0] as CustomEvent).detail.key).toBe('countdowns');
+    } finally {
+      window.removeEventListener('lifemanager:db-updated', listener);
+      window.electronAPI = originalApi;
+    }
+  });
+});

@@ -689,12 +689,14 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("const loadFocusTimerPage = () => import('./pages/FocusTimer')");
     expect(appSource).toContain("const loadStatisticsPage = () => import('./pages/Statistics')");
     expect(appSource).toContain("const loadNotesPage = () => import('./pages/Notes')");
-    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10'])");
-    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10'])");
+    expect(appSource).toContain("const loadProjectCompanionPage = () => import('./pages/ProjectCompanion')");
+    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
+    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
     expect(appSource).toContain('void loadTaskManagerPage();');
     expect(appSource).toContain('void loadFocusTimerPage();');
     expect(appSource).toContain('void loadStatisticsPage();');
     expect(appSource).toContain('void loadNotesPage();');
+    expect(appSource).not.toContain('void loadProjectCompanionPage();');
   });
 
   it('does not render a centered page spinner when switching shared greenhouse pages', async () => {

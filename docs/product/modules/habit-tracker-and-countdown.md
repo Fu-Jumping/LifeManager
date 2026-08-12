@@ -107,3 +107,23 @@
 
 - `src/pages/HabitTracker.tsx`
 - `src/pages/CountdownTimer.tsx`
+
+## 项目陪跑过渡入口
+
+`项目陪跑`（导航 key `12`）提供习惯打卡和重要日子的嵌入式入口，旧的习惯打卡与未来倒计时页面仍然保留。嵌入模式只去掉旧页面外层布局，不改变领域页面的读取、事件监听、打卡、习惯维护和倒计时 CRUD。
+
+倒计时仍然是独立的倒计时语义，不是普通日期记录：
+
+- 未来节点显示剩余时间；
+- 全天节点在目标日仍按当天状态显示；
+- 过期节点显示从目标日结束后计算的已过去时间；
+- 目标日 00:00 的相距时间、目标日 24:00 的已过去时间规则保持不变。
+
+倒计时的写入边界为：
+
+- `src/repositories/countdownRepository.ts`
+- `src/commands/countdowns.ts`
+- `src/services/countdownMetrics.ts`
+- `src/components/countdown/CountdownFormModal.tsx`
+
+`countdowns`、`habits`、`habitRecords`、`tasks` 和 `progressRecords` 继续各自作为真实数据源，没有合并底层模型、复制跨域数据或注入 AI 专属上下文。

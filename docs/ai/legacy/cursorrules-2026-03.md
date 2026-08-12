@@ -112,8 +112,8 @@ npm run migrate  # 数据库迁移
 ```
 
 ## 重要提醒
-- ⚠️ 空的 catch 块必须添加注释
-- ⚠️ 所有新功能必须有测试覆盖
-- ⚠️ 提交前运行 `npm run lint` 和 `npm run test`
-- ⚠️ lowdb 是 ESM-only，确保正确配置
-- ⚠️ 用户数据存储在 AppData，不在项目目录
+- [注意] 空的 catch 块必须添加注释
+- [注意] 所有新功能必须有测试覆盖
+- [注意] 提交前运行 `npm run lint` 和 `npm run test`
+- [注意] lowdb 是 ESM-only，确保正确配置
+- [注意] 用户数据存储在 AppData，不在项目目录

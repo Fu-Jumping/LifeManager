@@ -131,3 +131,15 @@
 - `task-calendar-scroll-container`
 - `task-gantt-label-resize-handle`
 - `useTransientScrollbar`
+
+## 7. 项目陪跑过渡入口
+
+当前新增的 `项目陪跑` 是兼容性过渡入口，导航稳定 key 为 `12`，默认展示进度任务。页面通过三段互斥切换进入：
+
+- `src/pages/ProjectCompanion/index.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
+
+项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并复用 `TaskManagerProgressView`、`ProgressTaskItem`、`ProgressTaskInfoModal` 和 `TaskEditModal`。项目进度写入来源可选，旧任务管理默认使用 `daily`，项目陪跑传入已有的 `manager`，不增加同步协议值。
+
+任务管理旧入口和其中的进度视图继续保留；项目关联、六步创建向导、跨对象评分和历史迁移不属于当前阶段。项目陪跑不复制项目数据，也不建立新的关系表。

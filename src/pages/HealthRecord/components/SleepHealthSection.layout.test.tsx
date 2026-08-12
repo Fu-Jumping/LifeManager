@@ -148,6 +148,10 @@ describe('SleepHealthSection layout', () => {
     expect(mainCard).toHaveAttribute('data-has-record', 'false');
     expect(mainCard).toContainElement(recordButton);
     expect(recordButton).toHaveClass('health-sleep-main-card__edit-button--empty');
+    expect(screen.getByText('当天还没有睡眠记录')).toBeInTheDocument();
+    expect(
+      mainCard?.querySelector('[data-generated-ui-asset-name="prop-health-sleep-empty-bed"]'),
+    ).not.toBeNull();
 
     fireEvent.click(recordButton);
     expect(screen.getByTestId('sleep-record-modal')).toBeInTheDocument();

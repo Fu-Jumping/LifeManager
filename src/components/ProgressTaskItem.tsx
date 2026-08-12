@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Button, InputNumber, Popover, Progress, Radio, Space, Tag, Typography, message } from 'antd';
 import { ClockCircleOutlined, EditOutlined, MinusOutlined, PlayCircleFilled, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import type { Task } from '../types';
+import type { ProgressRecord, Task } from '../types';
 import { applyTaskProgress } from '../commands/taskProgress';
 import {
   PROJECT_KIND_META,
@@ -28,9 +28,15 @@ interface ProgressTaskItemProps {
   task: Task;
   onUpdate: () => void;
   onStartFocus: (task: Task) => void;
+  progressSource?: NonNullable<ProgressRecord['source']>;
 }
 
-const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onStartFocus }) => {
+const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
+  task,
+  onUpdate,
+  onStartFocus,
+  progressSource = 'daily',
+}) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editValue, setEditValue] = useState<number>(0);
   const [editMode, setEditMode] = useState<'absolute' | 'delta'>('absolute');
@@ -69,7 +75,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({ task, onUpdate, onS
       date: today,
       mode: opts.mode,
       value: opts.value,
-      source: 'daily',
+      source: progressSource,
       absoluteNote: TEXT.editAbsolute,
       deltaNote: TEXT.editDelta,
     });
