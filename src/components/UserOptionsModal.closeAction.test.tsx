@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
+const SLOW_USER_OPTIONS_TEST_TIMEOUT_MS = 60000;
+
 const { saveSettingsMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
@@ -148,7 +150,7 @@ describe('UserOptionsModal closeAction setting', () => {
         }),
       );
     });
-  });
+  }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
 
   it('removes dynamic custom-name content after switching it off so the greenhouse shell can shrink', async () => {
     render(

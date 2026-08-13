@@ -1,8 +1,18 @@
+import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
+import type { DietFeeling, MealType } from '../types';
+
 export const MEAL_LABELS: Record<string, string> = {
   breakfast: '早餐',
   lunch: '午餐',
   dinner: '晚餐',
   snack: '加餐/零食',
+};
+
+export const MEAL_ICON_NAMES: Record<MealType, GeneratedIconName> = {
+  breakfast: 'diet-meal-breakfast',
+  lunch: 'diet-meal-lunch',
+  dinner: 'diet-meal-dinner',
+  snack: 'diet-meal-snack',
 };
 
 export const FEELING_LABELS: Record<string, string> = {
@@ -16,6 +26,18 @@ export const FEELING_LABELS: Record<string, string> = {
   energetic: '精力充沛',
   tired: '疲惫',
 };
+
+export const FEELING_ICON_NAMES: Partial<Record<DietFeeling, GeneratedIconName>> = {
+  hungry: 'diet-feeling-hungry',
+  perfect: 'diet-feeling-perfect',
+  full: 'diet-feeling-full',
+  stuffed: 'diet-feeling-stuffed',
+  greasy: 'diet-feeling-greasy',
+  light: 'diet-feeling-light',
+};
+
+export const DIET_PLATE_PLACEHOLDER_ICON_NAME = 'diet-plate-placeholder' satisfies GeneratedIconName;
+export const DIET_WATER_ICON_NAME = 'diet-water' satisfies GeneratedIconName;
 
 export const TAG_LABELS: Record<string, string> = {
   // Existing FoodSource values

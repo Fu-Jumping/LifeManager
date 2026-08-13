@@ -343,6 +343,14 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(rowPlantAssets).toHaveLength(tasks.length);
   });
 
+  it('renders the generated seedling tray illustration for the empty table view', () => {
+    const { container } = renderScene();
+
+    expect(screen.getByText('暂无符合条件的任务')).toBeInTheDocument();
+    expect(container.querySelector('img[data-generated-ui-asset-name="prop-task-empty-seedling-tray"]')).toBeInTheDocument();
+    expect(container.querySelector('.ant-empty')).not.toBeInTheDocument();
+  });
+
   it('renders project status labels in Chinese in the compact list view', () => {
     const { container } = renderScene([
       buildTask({
@@ -385,6 +393,65 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(decorLayer).toBeInTheDocument();
     expect(decorLayer?.querySelector('[data-asset-name="mq4ok10q-5ebztwh.png"]')).toBeInTheDocument();
     expect(innerLayer?.querySelector('[data-asset-name="mq4ok10q-5ebztwh.png"]')).not.toBeInTheDocument();
+  });
+
+  it('keeps decorative panel assets below functional task content', () => {
+    const decorLayerBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-view-panel__decor-layer\s*\{([\s\S]*?)\n\}/,
+    );
+    const decorBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-view-panel__decor\s*\{([\s\S]*?)\n\}/,
+    );
+    const innerBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-view-panel__inner\s*\{([\s\S]*?)\n\}/,
+    );
+
+    expect(decorLayerBlock).toContain('z-index: 1;');
+    expect(decorBlock).toContain('z-index: 1;');
+    expect(innerBlock).toContain('z-index: 2;');
+  });
+
+  it('keeps the task manager shell constrained at narrow desktop widths', () => {
+    const topBandBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-figma-scene__top-band\s*\{([\s\S]*?)\n\}/,
+    );
+    const viewPanelBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-view-panel\s*\{([\s\S]*?)\n\}/,
+    );
+    const narrowSection = getCssSection(
+      sceneCss,
+      '@media (max-width: 980px) {',
+      '@media (prefers-reduced-motion: reduce)',
+    );
+
+    expect(topBandBlock).toContain('min-width: 0;');
+    expect(topBandBlock).toContain('box-sizing: border-box;');
+    expect(viewPanelBlock).toContain('min-width: 0;');
+    expect(viewPanelBlock).toContain('box-sizing: border-box;');
+    expect(narrowSection).toContain('grid-template-columns: minmax(0, 1fr) auto;');
+    expect(narrowSection).toContain('grid-template-rows: auto auto;');
+    expect(narrowSection).toContain('.task-manager-toolbar__views');
+    expect(narrowSection).toContain('grid-column: 1 / -1;');
+    expect(narrowSection).toContain('--task-manager-view-switch-right-reserve: 24px;');
+  });
+
+  it('gives the filter popover a readable base and a real scroll body', () => {
+    const filterPanelBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-filter-panel\s*\{([\s\S]*?)\n\}/,
+    );
+    const filterBodyBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-filter-panel__body\s*\{([\s\S]*?)\n\}/,
+    );
+
+    expect(filterPanelBlock).toContain('background-color: rgba(255, 254, 244, 0.9);');
+    expect(filterBodyBlock).toContain('overflow-y: auto;');
   });
 
   it('uses the Figma view switch surface and today progress card', () => {
@@ -598,6 +665,26 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(calendarBody).toBeInTheDocument();
   });
 
+  it('renders the generated calendar empty illustration without removing the calendar grid', () => {
+    const { container } = renderSceneWithState([], { activeTab: 'calendar' });
+
+    expect(screen.getByTestId('task-manager-calendar-scroll')).toBeInTheDocument();
+    expect(container.querySelector('.ant-picker-calendar')).toBeInTheDocument();
+    expect(screen.getByText('当前月份暂无任务')).toBeInTheDocument();
+    expect(container.querySelector('img[data-generated-ui-asset-name="prop-task-calendar-empty-tag"]')).toBeInTheDocument();
+  });
+
+  it('renders the generated gantt empty illustration while keeping the timeline table visible', async () => {
+    const { container } = renderSceneWithState([], { activeTab: 'gantt' });
+
+    expect(await screen.findByTestId('task-gantt-content')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
+    expect(screen.getByText('当前时间范围暂无任务')).toBeInTheDocument();
+    expect(container.querySelector('img[data-generated-ui-asset-name="prop-task-empty-seedling-tray"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('task-gantt-empty-grid-note')).not.toBeInTheDocument();
+  });
+
   it('keeps progress fade inside each column and makes record flow heading sticky', () => {
     const projectTask = buildTask({
       id: 'project-1',
@@ -643,6 +730,14 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(recordHeading).toBeInTheDocument();
     expect(recordHeading).toHaveTextContent('记录流');
     expect(recordsScroll).not.toContainElement(recordHeading as HTMLElement);
+  });
+
+  it('renders the generated progress-board illustration for the empty progress view', () => {
+    const { container } = renderSceneWithState([], { activeTab: 'progress' });
+
+    expect(screen.getByText('暂无项目型任务或进度记录')).toBeInTheDocument();
+    expect(container.querySelector('img[data-generated-ui-asset-name="prop-task-progress-empty-board"]')).toBeInTheDocument();
+    expect(container.querySelector('.ant-empty')).not.toBeInTheDocument();
   });
 
   it('opens the filter arrow downward from the controlled dropdown open state', async () => {

@@ -31,13 +31,22 @@ import {
   saveDietFavorite,
   saveDietRecord,
 } from '../../../commands/wellness';
-import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
+import {
+  FEELING_ICON_NAMES,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
+import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
 
 const { Text } = Typography;
 dayjs.extend(customParseFormat);
@@ -50,21 +59,35 @@ interface DietQuickEntryCardProps {
   onFavoriteSaved?: (favorite: DietFavorite) => void;
   onCancelEdit?: () => void;
   onClearFavorite?: () => void;
+  fieldScrollClassName?: string;
+  fieldScrollTestId?: string;
+  onFieldScroll?: React.UIEventHandler<HTMLDivElement>;
 }
 
-const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
-  { value: 'hungry', label: '没饱', icon: '😫' },
-  { value: 'perfect', label: '正好', icon: '😋' },
-  { value: 'full', label: '饱了', icon: '😌' },
-  { value: 'stuffed', label: '吃撑', icon: '🤢' },
-  { value: 'greasy', label: '难吃', icon: '🥴' },
-  { value: 'light', label: '好吃', icon: '🥗' },
+const requireFeelingIconName = (value: DietFeeling): GeneratedIconName => {
+  const iconName = FEELING_ICON_NAMES[value];
+  if (!iconName) {
+    throw new Error(`Missing generated diet feeling icon: ${value}`);
+  }
+  return iconName;
+};
+
+const FEELING_OPTIONS: { value: DietFeeling; label: string; iconName: GeneratedIconName }[] = [
+  { value: 'hungry', label: '没饱', iconName: requireFeelingIconName('hungry') },
+  { value: 'perfect', label: '正好', iconName: requireFeelingIconName('perfect') },
+  { value: 'full', label: '饱了', iconName: requireFeelingIconName('full') },
+  { value: 'stuffed', label: '吃撑', iconName: requireFeelingIconName('stuffed') },
+  { value: 'greasy', label: '难吃', iconName: requireFeelingIconName('greasy') },
+  { value: 'light', label: '好吃', iconName: requireFeelingIconName('light') },
 ];
 
-const MEAL_OPTIONS = Object.entries(MEAL_LABELS).map(([value, label]) => ({
-  value: value as MealType,
-  label,
-}));
+const MEAL_OPTIONS = Object.entries(MEAL_LABELS).map(([value, label]) => {
+  const mealType = value as MealType;
+  return {
+    value: mealType,
+    label: <IconLabel name={MEAL_ICON_NAMES[mealType]} label={label} size={14} />,
+  };
+});
 
 const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
@@ -111,6 +134,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   onFavoriteSaved,
   onCancelEdit,
   onClearFavorite,
+  fieldScrollClassName,
+  fieldScrollTestId,
+  onFieldScroll,
 }) => {
   const [form] = Form.useForm();
   const { message } = App.useApp();
@@ -124,6 +150,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const [successVisible, setSuccessVisible] = useState(false);
   const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
   const iconPickerScrollbar = useTransientScrollbar();
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
   const applyCreateDefaults = () => {
     form.setFieldsValue(buildBaseDraft());
@@ -352,6 +380,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   return (
     <Card
+      className="diet-quick-entry-card"
       styles={{ body: { padding: 14 } }}
       style={{
         borderRadius: 20,
@@ -379,35 +408,44 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         ) : null
       }
     >
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        {successVisible ? (
-          <Alert
-            type="success"
-            showIcon
-            icon={<CheckCircleOutlined />}
-            title="录入成功"
-            description="表单已清空，可以继续补记下一餐。"
-            action={(
-              <Button
-                size="small"
-                type="link"
-                onClick={() => {
-                  setSuccessVisible(false);
-                  inputRef.current?.focus();
-                }}
-              >
-                再录入一个
-              </Button>
-            )}
-          />
-        ) : null}
-
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={buildBaseDraft()}
-          onFinish={(values) => void handleSubmit(values)}
+      <Form
+        form={form}
+        layout="vertical"
+        className="diet-quick-entry-form"
+        initialValues={buildBaseDraft()}
+        onFinish={(values) => void handleSubmit(values)}
+      >
+        <div
+          data-testid={fieldScrollTestId ?? 'diet-quick-entry-fields'}
+          className={[
+            'diet-quick-entry-fields',
+            fieldScrollClassName,
+          ].filter(Boolean).join(' ')}
+          onScroll={onFieldScroll}
         >
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            {successVisible ? (
+              <Alert
+                type="success"
+                showIcon
+                icon={<CheckCircleOutlined />}
+                title="录入成功"
+                description="表单已清空，可以继续补记下一餐。"
+                action={(
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => {
+                      setSuccessVisible(false);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    再录入一个
+                  </Button>
+                )}
+              />
+            ) : null}
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <Form.Item
               name="time"
@@ -415,7 +453,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               rules={[{ required: true, message: '请选择时间' }]}
               style={{ marginBottom: 12 }}
             >
-              <TimePicker format="HH:mm" style={{ width: '100%' }} />
+              <TimePicker format="HH:mm" style={{ width: '100%' }} classNames={timePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="type"
@@ -426,6 +464,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               <Select
                 options={MEAL_OPTIONS}
                 onChange={handleMealTypeChange}
+                classNames={selectClassNames}
               />
             </Form.Item>
           </div>
@@ -438,6 +477,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           >
             <Input
               ref={inputRef}
+              className="diet-quick-entry-name-input"
               allowClear
               placeholder="例如：食堂二楼黄焖鸡"
               maxLength={60}
@@ -457,13 +497,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               {iconPickerExpanded ? (
                 <div
                   data-testid="diet-icon-picker-scroll-container"
-                  className={iconPickerScrollbar.scrollbarClassName}
+                  className={`${iconPickerScrollbar.scrollbarClassName} greenhouse-modal-scroll-panel`}
                   onScroll={iconPickerScrollbar.handleScroll}
                   style={{
                     border: `1px solid ${token.colorBorderSecondary}`,
                     borderRadius: 16,
                     padding: 10,
-                    background: token.colorBgLayout,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 10,
@@ -534,6 +573,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 allowClear
                 placeholder="选择这顿饭的标签"
                 options={TAG_OPTIONS}
+                classNames={selectClassNames}
               />
             </Form.Item>
 
@@ -567,7 +607,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                       padding: '8px 4px',
                     }}
                   >
-                    <div style={{ fontSize: 18, marginBottom: 2 }}>{option.icon}</div>
+                    <GeneratedIcon
+                      name={option.iconName}
+                      size={18}
+                      label={option.label}
+                      decorative
+                      style={{ marginBottom: 2 }}
+                    />
                     <div style={{ fontSize: 11, lineHeight: 1.1 }}>{option.label}</div>
                   </Radio.Button>
                 ))}
@@ -621,8 +667,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               },
             ]}
           />
+          </Space>
+        </div>
 
           <div
+            data-testid="diet-quick-entry-actions"
+            className="diet-quick-entry-actions"
             style={{
               display: 'flex',
               justifyContent: 'space-between',
@@ -659,8 +709,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               </Button>
             </Space>
           </div>
-        </Form>
-      </Space>
+      </Form>
     </Card>
   );
 };

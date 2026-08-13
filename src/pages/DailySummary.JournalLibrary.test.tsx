@@ -184,10 +184,10 @@ describe('DailySummary journal library integration', () => {
     const inlineStyle = button.getAttribute('style') || '';
 
     expect(inlineStyle).toContain('border-radius: 999px');
-    expect(inlineStyle).toContain('height: 46px');
+    expect(inlineStyle).toContain('height: 42px');
     expect(inlineStyle).toContain('border: 1px solid var(--daily-summary-garden-button-subtle-border)');
     expect(inlineStyle).toContain('background: var(--daily-summary-garden-button-subtle-bg)');
-    expect(inlineStyle).toContain('padding-inline: 18px');
+    expect(inlineStyle).toContain('padding-inline: 16px');
   });
 
   it('keeps 今日记录 and 明日计划 on custom garden panel headers', async () => {

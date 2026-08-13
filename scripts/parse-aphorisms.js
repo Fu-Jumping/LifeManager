@@ -32,8 +32,8 @@ try {
     categories: {}
   };
 
-  // Split by groups
-  const sections = data.split('### 📂');
+  // Split by markdown group headings without depending on decorative emoji.
+  const sections = data.split(/^###\s+/gm);
   
   sections.forEach(section => {
     if (!section.trim()) return;

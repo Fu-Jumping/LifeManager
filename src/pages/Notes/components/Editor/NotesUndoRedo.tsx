@@ -14,9 +14,11 @@ import {
   REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
+import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 const isApplePlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+const notesToolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
 
 export const NotesUndoRedo: React.FC = () => {
   const [iconComponentFor, activeEditor] = useCellValues(iconComponentFor$, activeEditor$);
@@ -61,7 +63,7 @@ export const NotesUndoRedo: React.FC = () => {
 
   return (
     <>
-      <Tooltip title={undoTitle} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
+      <Tooltip title={undoTitle} placement="top" classNames={notesToolbarTooltipClassNames}>
         <span className="notes-toolbar-tooltip-anchor">
           <button
             type="button"
@@ -78,7 +80,7 @@ export const NotesUndoRedo: React.FC = () => {
         </span>
       </Tooltip>
 
-      <Tooltip title={redoTitle} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
+      <Tooltip title={redoTitle} placement="top" classNames={notesToolbarTooltipClassNames}>
         <span className="notes-toolbar-tooltip-anchor">
           <button
             type="button"

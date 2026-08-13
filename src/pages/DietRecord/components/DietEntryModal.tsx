@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Modal, Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
+import { Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
 import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,8 +7,18 @@ import type { DietRecord, MealType, DietFeeling, FoodSource } from '../../../typ
 import { saveDietRecord } from '../../../commands/wellness';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import { ICON_MAP } from '../../../utils/icons';
-import { MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
+import {
+  DIET_PLATE_PLACEHOLDER_ICON_NAME,
+  FEELING_ICON_NAMES,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
+import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
 
 const DietIconPicker = lazy(() => import('./DietIconPicker'));
 const { Text } = Typography;
@@ -21,19 +31,31 @@ interface DietEntryModalProps {
   initialValues?: Partial<DietRecord>;
 }
 
-const FEELING_OPTIONS: { value: DietFeeling; label: string; icon: string }[] = [
-  { value: 'hungry', label: '没吃饱', icon: '😫' },
-  { value: 'perfect', label: '正好', icon: '😋' },
-  { value: 'full', label: '饱了', icon: '😌' },
-  { value: 'stuffed', label: '太撑了', icon: '🤢' },
-  { value: 'greasy', label: '不好吃', icon: '🥴' },
-  { value: 'light', label: '真好吃', icon: '🥗' },
+const requireFeelingIconName = (value: DietFeeling): GeneratedIconName => {
+  const iconName = FEELING_ICON_NAMES[value];
+  if (!iconName) {
+    throw new Error(`Missing generated diet feeling icon: ${value}`);
+  }
+  return iconName;
+};
+
+const FEELING_OPTIONS: { value: DietFeeling; label: string; iconName: GeneratedIconName }[] = [
+  { value: 'hungry', label: '没吃饱', iconName: requireFeelingIconName('hungry') },
+  { value: 'perfect', label: '正好', iconName: requireFeelingIconName('perfect') },
+  { value: 'full', label: '饱了', iconName: requireFeelingIconName('full') },
+  { value: 'stuffed', label: '太撑了', iconName: requireFeelingIconName('stuffed') },
+  { value: 'greasy', label: '不好吃', iconName: requireFeelingIconName('greasy') },
+  { value: 'light', label: '真好吃', iconName: requireFeelingIconName('light') },
 ];
 
-const MEAL_TYPES = Object.entries(MEAL_LABELS).map(([value, label]) => ({
-  value: value as MealType,
-  label
-}));
+const MEAL_TYPES = Object.entries(MEAL_LABELS).map(([value, label]) => {
+  const mealType = value as MealType;
+  return {
+    value: mealType,
+    label,
+    iconName: MEAL_ICON_NAMES[mealType],
+  };
+});
 
 const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
@@ -140,7 +162,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
       };
 
       await saveDietRecord(record);
-      message.success('记录已保存 🥗');
+      message.success('记录已保存');
       onClose();
     } catch (error) {
       console.error('Failed to save diet record:', error);
@@ -150,33 +172,52 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
     }
   };
 
+  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+
   return (
     <>
     <Form form={form} component={false} />
-    <Modal
+    <GreenhouseModal
       title={initialValues ? "编辑饮食记录" : "记一笔饮食"}
       open={visible}
-      onCancel={onClose}
-      onOk={form.submit}
-      confirmLoading={loading}
+      subtitle={defaultDate ?? dayjs().format('YYYY-MM-DD')}
+      onClose={onClose}
+      kind="form"
+      size="compact"
       width={500}
-      centered
-      okText="保存"
-      cancelText="取消"
+      fixedFooter
+      closeLabel="关闭饮食记录"
+      dataTestId="diet-entry-greenhouse-modal"
+      footer={[
+        <Button key="cancel" onClick={onClose} disabled={loading}>
+          取消
+        </Button>,
+        <Button key="submit" type="primary" loading={loading} onClick={() => form.submit()}>
+          保存
+        </Button>,
+      ]}
     >
-      <Form form={form} layout="vertical" onFinish={handleSubmit}>
-        <div style={{ display: 'flex', gap: 16 }}>
+      <Form form={form} layout="vertical" className="greenhouse-modal-form-stack diet-entry-greenhouse-form" onFinish={handleSubmit}>
+        <section className="greenhouse-modal-section-card">
+        <div className="greenhouse-modal-form-row">
           <Form.Item name="time" label="时间" rules={[{ required: true }]} style={{ flex: 1 }}>
-            <TimePicker format="HH:mm" style={{ width: '100%' }} />
+            <TimePicker format="HH:mm" style={{ width: '100%' }} classNames={timePickerClassNames} />
           </Form.Item>
           <Form.Item name="type" label="餐次" rules={[{ required: true }]} style={{ flex: 2 }}>
-            <Select>
-              {MEAL_TYPES.map(t => <Select.Option key={t.value} value={t.value}>{t.label}</Select.Option>)}
+            <Select classNames={selectClassNames}>
+              {MEAL_TYPES.map(t => (
+                <Select.Option key={t.value} value={t.value}>
+                  <IconLabel name={t.iconName} label={t.label} size={14} />
+                </Select.Option>
+              ))}
             </Select>
           </Form.Item>
         </div>
+        </section>
 
-        <Form.Item label="吃了什么" required>
+        <section className="greenhouse-modal-section-card">
+        <Form.Item label="吃了什么" required style={{ marginBottom: 0 }}>
           <div style={{ display: 'flex', gap: 12 }}>
             <div 
               onClick={() => setIsIconPickerVisible(true)}
@@ -240,7 +281,12 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                   <span style={{ fontSize: 28 }}>🍽️</span>
+                   <GeneratedIcon
+                     name={DIET_PLATE_PLACEHOLDER_ICON_NAME}
+                     size={28}
+                     label="配置餐盘"
+                     decorative
+                   />
                    <span style={{ fontSize: 10, color: token.colorTextSecondary }}>配置餐盘</span>
                 </div>
               )}
@@ -250,8 +296,10 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
             </Form.Item>
           </div>
         </Form.Item>
+        </section>
 
-        <Form.Item label="照片">
+        <section className="greenhouse-modal-section-card">
+        <Form.Item label="照片" style={{ marginBottom: 0 }}>
           {imagePath ? (
             <div style={{ position: 'relative', width: '100%', height: 200, borderRadius: 8, overflow: 'hidden', border: `1px solid ${token.colorBorder}` }}>
               <img src={authorizedImageUrl} alt="food" style={{ width: '100%', height: '100%', objectFit: 'contain', background: token.colorBgLayout }} />
@@ -306,16 +354,22 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
             </div>
           )}
         </Form.Item>
+        </section>
 
-        <Form.Item name="tags" label="标签">
-          <Select mode="tags" placeholder="选择或输入标签" options={TAG_OPTIONS} />
-        </Form.Item>
+        <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-row">
+            <Form.Item name="tags" label="标签">
+              <Select mode="tags" placeholder="选择或输入标签" options={TAG_OPTIONS} classNames={selectClassNames} />
+            </Form.Item>
 
-        <Form.Item name="cost" label="花费 (元)">
-          <InputNumber style={{ width: '100%' }} placeholder="输入金额" min={0} precision={2} />
-        </Form.Item>
+            <Form.Item name="cost" label="花费 (元)">
+              <InputNumber style={{ width: '100%' }} placeholder="输入金额" min={0} precision={2} />
+            </Form.Item>
+          </div>
+        </section>
 
-        <Form.Item name="feeling" label="吃完感觉如何">
+        <section className="greenhouse-modal-section-card">
+        <Form.Item name="feeling" label="吃完感觉如何" style={{ marginBottom: 0 }}>
           <Radio.Group style={{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
             {FEELING_OPTIONS.map(opt => (
               <Radio.Button 
@@ -333,12 +387,13 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
                   lineHeight: 1.2
                 }}
               >
-                <div style={{ fontSize: 24, marginBottom: 4 }}>{opt.icon}</div>
+                <GeneratedIcon name={opt.iconName} size={24} label={opt.label} decorative style={{ marginBottom: 4 }} />
                 <div style={{ fontSize: 12 }}>{opt.label}</div>
               </Radio.Button>
             ))}
           </Radio.Group>
         </Form.Item>
+        </section>
       </Form>
       
       {isIconPickerVisible ? (
@@ -351,7 +406,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
           />
         </Suspense>
       ) : null}
-    </Modal>
+    </GreenhouseModal>
     </>
   );
 };

@@ -1771,7 +1771,7 @@
 
 .focus-goal-card__decor--foreground {
   left: -30px;
-  bottom: -118px;
-  z-index: 3;
+  bottom: clamp(-260px, -24vh, -220px);
+  z-index: 1;
   width: clamp(188px, 13vw, 225px);
 }

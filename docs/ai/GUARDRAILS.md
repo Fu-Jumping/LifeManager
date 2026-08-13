@@ -236,6 +236,46 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-07-27
+- 错误现象：健康记录睡眠/饮食温室重构和细节打磨后，两个子界面的文字、图标、卡片、按钮比例相对任务管理、数据统计等已完成温室页面整体偏大；睡眠/饮食仍使用各自 Figma 图作为整页背景，导致从其他温室页切换到健康页时背景世界观断开，睡眠/饮食内部切换也有整页背景跳变感。
+- 错误方向：把健康页作为 shared greenhouse 背景体系之外的长期例外；把 Figma 背景图直接作为整页 scene background，而不是区分 App 统一整页背景与页面局部材质；细节打磨时只修装饰错位和按钮行为，没有重新核对页面比例与已完成温室页的密度基线。
+- 正确做法：健康页 key `8` 必须接入 App shared greenhouse background，整页底图使用 `daily-summary-garden/garden-ground.png`；睡眠/饮食 Figma 背景只允许作为工作台内低透明局部材质或装饰氛围，并用 `data-health-surface-asset` 等独立字段记录；比例应优先对齐 TaskManager / Statistics 的工作台密度，整体收紧 hero、控件、面板头、图标、卡片 padding/gap、历史条目和表单控件。
+- 触发条件：调整 `src/App.tsx` scenic/shared 背景集合、`HealthRecordScene` 场景根、`HealthRecordScene.css`、健康视觉 QA、睡眠/饮食子界面切换或健康页比例密度时。
+- 防复犯检查项：`src/App.scenicPageLayout.test.tsx` 必须把 `8` 包含在 `SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS`；健康 scene 必须声明 `data-background-source="app-shared-greenhouse"` 和 `data-background-asset="daily-summary-garden/garden-ground.png"`；视觉 QA 必须确认存在 App shared greenhouse background、scene 不再 paint 睡眠/饮食旧整页背景、健康局部材质资产仍存在；1180x860、1920x1080、2048x1216 三档截图必须核对比例不偏大、文字不重叠、外层不滚动。
+- 关联模块：HealthRecord / HealthRecordScene / SleepHealthSection / DietHealthSection / App shared greenhouse background / figma-greenhouse visual QA
+
+- 日期：2026-07-27
+- 错误现象：健康记录温室重构后细节审查发现多处装饰错位——睡眠 CSV 导入面板大水壶 `ms1yl0o3-y1np6x3.png` 未按设计稿旋转（设计 `rotate: -180deg`）且尺寸放大到 232px（设计 113px）、位置从设计左下错放右下，三档分辨率均盖住“确认导入”按钮；趋势卡把 29x95 细藤 `59bztup` 放大到 96px 宽放右侧（等比拉高 300+px）遮挡柱图与日期标签，左右装饰与设计稿对调；饮水卡蓝色笔触 `mjh0q0p` 固定像素定位与文档流中的进度环错位，渲染成漂浮污迹；1180 档趋势面板双列 `minmax(210px)` 之和超宽导致柱图被裁、日期标签互相重叠；两个“查看全部记录”按钮无 onClick 成为死按钮；睡眠历史条目不可点击。
+- 错误方向：迁移 Figma 装饰素材时只搬文件、不核对设计稿 SCSS 中的 `rotate / width / height / left / top` 原始定位；把“装饰差不多放上就行”当完成标准；新增设计稿按钮元素时不接交互。
+- 正确做法：Figma 高拟真还原的装饰素材必须逐个核对设计稿 SCSS 的绝对定位、尺寸与旋转（素材本体可能是倒挂/旋转姿态，需要按设计 rotate 回正）；绝对定位装饰不得依赖与文档流元素的偶然对齐，应对齐到同一个相对定位容器盒；`minmax()` 网格列最小宽度之和必须在最窄目标分辨率下实测；设计稿中的按钮元素必须要么接交互、要么明确标注装饰属性，禁止死按钮。
+- 触发条件：任何 Figma 温室/拟真页面重构、装饰素材迁移、QA 截图审查，以及新增设计稿导出的按钮/可点击元素时。
+- 防复犯检查项：实施前把每个装饰素材的设计坐标（left/top/width/height/rotate）列入实施计划；交付前在 1920x1080、2048x1216、1180x860 三档全分辨率截图上逐个核对装饰遮挡关系（不能只看低分辨率缩略图）；测试环境 SVG 小素材会被内联为 data URI，断言图标差异用路径数量/内容特征而非文件名；所有按钮必须有真实 onClick 或在计划文档中声明为纯装饰。
+- 关联模块：HealthRecord / SleepHealthSection / DietHealthSection / WaterTracker / figmaAssetManifest / Figma 温室场景页
+
+- 日期：2026-07-29
+- 错误现象：健康记录睡眠主记录卡在有记录态下，记录内容与卡片留白比例失衡，信息区被过高主卡和床图留白稀释；饮食/饮水页右侧饮水记录条目一多，饮水追踪卡直接被内容撑高，把下方常吃列表挤出右列。
+- 错误方向：只追求主记录卡“更突出”而没有复核信息密度；把饮水记录列表放进普通文档流，让右列网格的第一行随条目数量增长，而不是限定在水卡内部滚动。
+- 正确做法：睡眠主记录卡有记录态必须保持紧凑密度合同，主卡高度、内容锚点、床图占比要一起核对；饮水记录列表必须有独立 `water-intake-scroll` 容器，挂 `transient-scrollbars`，条目增多时只滚动水卡内部，常吃列表必须保留在右列下方。
+- 触发条件：调整 `HealthRecordScene.css` 的睡眠主列比例、`SleepHealthSection` 主卡结构、`WaterTracker` 饮水记录列表、健康饮食右列网格或视觉 QA 健康目标时。
+- 防复犯检查项：`SleepHealthSection.layout.test.tsx` 覆盖主卡 `data-density="compact-record"`；`WaterTracker.test.tsx` 覆盖多条饮水记录仍位于 `water-intake-scroll.transient-scrollbars`；健康视觉 QA 同时检查睡眠主卡密度、饮水内部滚动、常吃卡存在和健康外层不滚动。
+- 关联模块：HealthRecord / SleepHealthSection / DietHealthSection / WaterTracker / figma-greenhouse visual QA
+
+- 日期：2026-07-30
+- 错误现象：睡眠导入卡的左右水壶、栅栏与花盆贴图被放在确认导入按钮行内，随按钮行高度错位、卡片底部出现大块空白，且图片没有显露在卡片内容上方；新建睡眠记录界面虽然视觉上默认选中睡眠质量，却因“未操作禁止保存”逻辑无法保存；睡眠与饮食饮水切换过快，肉眼读作闪烁。
+- 错误方向：把绝对定位装饰锚定到会随内容变化的按钮行，而不是导入卡边界；把默认表单值与“用户是否主动输入”混为是否允许写入的条件；只检查切换滑块是否有动画，没有限制动画时长和内容区进入过程。
+- 正确做法：导入卡装饰必须以卡片本身作为定位参照，固定在左下角和右下角，显示层级高于卡片内容但 `pointer-events: none`；睡眠弹窗的新建默认草稿在时间和质量字段初始化完成后即可保存，提交对默认质量保留兜底；健康子界面切换的滑块和内容区动画都必须平缓且时长不低于 320ms。
+- 触发条件：调整 `SleepHealthSection` 导入卡结构、`HealthRecordScene.css` 导入卡或主切换动效、`SleepRecordModal` 初始化和保存禁用逻辑、`DietFavoritesPanel` 标题栏或健康视觉 QA 时。
+- 防复犯检查项：`SleepHealthSection.layout.test.tsx` 必须确认两个导入装饰是导入卡的直接子层而非确认行子层；`SleepRecordModal.commands.test.tsx` 必须覆盖默认质量不点选也可保存 `quality: 3`；视觉 QA 必须检查导入贴图的左右下角锚点、非抢点击层级、确认按钮底部留白、切换动画时长和“长期复用”文案不存在。
+- 关联模块：HealthRecord / SleepHealthSection / SleepRecordModal / DietFavoritesPanel / figma-greenhouse visual QA
+
+- 日期：2026-08-12
+- 错误现象：健康记录生成的玻璃水汽和暖纸纹理虽然是带 alpha 的 PNG，但上一版后处理把细节洗得近似空白；contact sheet 在浅色面板底上几乎看不出纹理，运行时又用 1K 小纹理和偏小 `background-size` 平铺，用户在健康页玻璃面板、睡眠空状态纸面和饮水卡里基本感受不到材质。
+- 错误方向：只把“有透明通道、alpha 不太重、文件能解码”当作纹理验收；没有把真实浅色卡片底合成后的细节强度、大面积覆盖尺寸和 computed `background-size` 纳入检查。
+- 正确做法：健康页材质纹理必须用可追溯 2K 源图后处理为 2048x2048 RGBA 运行时资产，并保留低对比但肉眼可见的水汽、冷暖变化和纸纤维；`HealthRecordScene.css` 和 `WaterTracker.tsx` 都必须通过共享 `--generated-health-*-texture-size` 使用大面积覆盖，不能退回 520px 小平铺；contact sheet 必须包含浅色面板合成、大面积覆盖和 alpha 增强预览。
+- 触发条件：重做或替换 `src/assets/generated-ui-assets/textures/texture-health-*.png`、调整 `scripts/generated-ui-assets/*`、`HealthRecordScene.css` 的生成纹理变量、`WaterTracker` 饮水卡背景或健康视觉 QA 时。
+- 防复犯检查项：`verify-generated-ui-assets.py` 必须校验纹理最小 2048、alpha 均值下限、强细节覆盖和浅色面板合成细节；`HealthRecordScene.test.tsx` 与 `WaterTracker.test.tsx` 必须阻断旧 520px 小平铺；`figma-greenhouse-parity.mjs` 必须读取健康玻璃面板与饮水卡 computed background，确认包含生成纹理且没有退回小平铺；人工验收必须查看 contact sheet 和健康页截图，确认纹理可见但不压低中文、数字、按钮和输入框可读性。
+- 关联模块：generated-ui-assets / HealthRecord / HealthRecordScene / WaterTracker / figma-greenhouse visual QA
+
 - 日期：2026-06-27
 - 错误现象：App Shell 改为浅色外壳后，曾把用户说的“透明 / 扩散”理解成透出桌面内容的透明窗口或系统 acrylic 方向，导致侧边栏文字、图标、按钮可读性下降，并且 Windows 原生圆角、阴影、贴靠和边缘缩放能力存在被破坏风险。
 - 错误方向：把桌面透明效果优先于桌面端原生窗口能力；侧栏和标题栏各自处理材质；用手工浅黄绿渐变模拟主界面关系，而不是从新版温室主背景图边缘颜色计算扩散色。
@@ -1118,6 +1158,13 @@
 
 ## 7.3 用户偏好台账（初始）
 
+- 日期：2026-07-28
+- 偏好类型：视觉 / 交互
+- 偏好内容：健康记录这类 full-bleed 温室场景页不要用一张包住所有子卡片的大底板；子卡片应直接浮在共享温室背景上，并用自己的玻璃材质、阴影和底边对齐石墙区域。用户选项弹窗的功能分区应支持右侧内容连续滚动，左侧分区导航固定可点选且随滚动同步高亮。
+- 默认继承范围：HealthRecord 睡眠/饮食场景、后续同类温室记录页、UserOptionsModal 和同类多分区设置弹窗。
+- 反例（不应采用）：恢复 health workspace 可见大玻璃底板；让卡片底边只对齐大底板而不是石墙；用户选项只靠左侧页签互斥切换，不能从上到下连续浏览全部设置内容。
+- 关联模块：HealthRecord / UserOptionsModal / Greenhouse scenic pages / transient scrollbars
+
 - 日期：2026-06-22
 - 偏好类型：沟通 / 文案
 - 偏好内容：面向用户的提问、计划和说明必须使用中文大白话解释术语；禁止直接抛出未解释英文技术词。代码文件名、组件名、命令名可以保留英文，但需要先说明它对应的界面对象或用户行为。
@@ -1889,3 +1936,10 @@
 - 落地动作：用户选项弹窗继续复用 `GreenhouseModal`，内容区改为卡片分组；基础设置拆为“昵称与签名 / 称呼 / 界面”三张卡，AI 助手拆为“接入信息 / 连接与权限”两张卡；右侧页签内容使用独立滚动区并保留覆盖式细滑块，左侧页签栏从滚动区中脱离；补齐签名、模型、API Key、登录态 JSON 等输入槽的温室玻璃样式覆盖。
 - 后续约束：后续调整用户选项或同类设置弹窗时，不要恢复大段分割线式布局；内容分组应优先用统一玻璃卡片；左侧导航必须保持固定可见，不能放进右侧滚动容器；内容滚动条必须是无底色轨道、覆盖式细滑块，不占内容宽高；密码框、组合输入框、多行文本和懒加载页签内输入框都要纳入主题覆盖，不得漏出纯白底。
 - 关联模块：UserOptionsModal / UserOptionsModalContent / UserOptions settings tabs / GreenhouseModal / transient scrollbars
+
+- 日期：2026-07-28
+- 对话类型：关键修改 / 关键偏好 / 防复犯
+- 对话摘要：用户要求健康记录睡眠/饮食两个子页面去掉包住全部子卡片的大卡片，让各子卡片直接放在共享温室背景上并与石墙对齐；同时要求用户选项弹窗不再只能点侧边栏切换，所有分区内容可以连续滚动，滚动时侧边栏选中分区同步变化且仍支持点选。
+- 落地动作：健康页 workspace 改为透明布局容器，保留 scene / stage 的 full-bleed 与底部石墙对齐合同；睡眠/饮食局部卡片继续用独立温室玻璃材质。用户选项弹窗从互斥 Tabs 改为左侧导航 + 右侧单一连续滚动区，所有分区连续渲染，点击侧栏滚动到对应分区，滚动监听同步 active 状态。
+- 后续约束：后续不要恢复健康页外层可见大底板，也不要让 scene、stage、hero 或页面根成为业务滚动容器；用户选项不应退回互斥页签内容模型，侧栏必须固定可见、可点选并随右侧连续滚动同步高亮。
+- 关联模块：HealthRecord / HealthRecordScene / SleepHealthSection / DietHealthSection / UserOptionsModal / UserOptionsModalContent

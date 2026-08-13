@@ -3,7 +3,9 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskQuadrant } from '../../../types';
 import { TASK_QUADRANTS } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerQuadrantViewProps = {
   tasks: Task[];
@@ -72,7 +74,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
           style={{ '--quadrant-accent': info.color } as React.CSSProperties}
         >
           <header className="task-manager-quadrant__header task-manager-translucent-header">
-            <span>{info.emoji} {info.label}</span>
+            <IconLabel name={info.iconName} label={info.label} size={18} />
             <span className="task-manager-quadrant__count">{tasks.length}</span>
           </header>
           <div
@@ -100,7 +102,14 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
                 )}
               </Draggable>
             ))}
-            {tasks.length === 0 ? <div className="task-manager-quadrant__empty">暂无象限任务</div> : null}
+            {tasks.length === 0 ? (
+              <TaskManagerEmptyState
+                view="quadrant"
+                density="inline"
+                description="暂无象限任务"
+                className="task-manager-quadrant__empty"
+              />
+            ) : null}
             {provided.placeholder}
           </div>
         </section>

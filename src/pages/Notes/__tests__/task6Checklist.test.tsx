@@ -99,7 +99,7 @@ describe('Task6: Notes 未勾选清单项与布局回归', () => {
     const topbarRight = container.querySelector('.notes-topbar-right') as HTMLElement;
     fireEvent.click(within(topbarRight).getByRole('button', { name: '新建笔记' }));
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'task6-new' } });
-    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    fireEvent.click(screen.getByRole('button', { name: /创\s*建/ }));
 
     await waitFor(() => {
       expect(createFileMock).toHaveBeenCalledWith('C:\\notes\\task6-new.md', 'file');

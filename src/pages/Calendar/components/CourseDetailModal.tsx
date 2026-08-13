@@ -5,7 +5,6 @@ import {
   Checkbox,
   Divider,
   Input,
-  Modal,
   Space,
   Typography,
   message,
@@ -27,6 +26,7 @@ import {
 } from '../../../commands/calendar';
 import { setTaskCompleted } from '../../../commands/tasks';
 import type { Course, CourseException, CourseSchedule, Task } from '../../../types';
+import { GreenhouseModal } from '../../../components/greenhouse-modal';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -153,34 +153,23 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   }
 
   return (
-    <Modal
+    <GreenhouseModal
       open={visible}
-      onCancel={() => {
+      onClose={() => {
         setIsEditingNote(false);
         onCancel();
       }}
-      footer={null}
-      title={null}
+      title="课程详情"
+      subtitle={`${dayjs(date).format('MM月D日 dddd')} · ${schedule.startTime} - ${schedule.endTime}`}
+      kind="detail"
+      size="compact"
       width={400}
-      closeIcon={
-        <div
-          style={{
-            width: 24,
-            height: 24,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: '#f3f4f6',
-            borderRadius: '50%',
-            color: '#6b7280',
-          }}
-        >
-          ×
-        </div>
-      }
-      styles={{ header: { position: 'absolute', right: 16, top: 16, zIndex: 10 } }}
+      closeLabel="关闭课程详情"
+      dataTestId="course-detail-greenhouse-modal"
     >
-      <div
+      <div className="greenhouse-modal-form-stack course-detail-greenhouse">
+      <section
+        className="greenhouse-modal-section-card"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -202,8 +191,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
           type="text"
           style={{ marginRight: 8 }}
         />
-      </div>
+      </section>
 
+      <section className="greenhouse-modal-section-card">
       <Space orientation="vertical" style={{ width: '100%' }} size={16}>
         <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
           <Space>
@@ -353,7 +343,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
           </Button>
         </div>
       </Space>
-    </Modal>
+      </section>
+      </div>
+    </GreenhouseModal>
   );
 };
 

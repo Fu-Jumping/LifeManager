@@ -89,15 +89,15 @@ const createDb = (): DBData => ({
   },
 });
 
-const renderScene = () => render(
+const renderScene = (overrides: Partial<React.ComponentProps<typeof StatisticsScene>> = {}) => render(
   <StatisticsScene
     data={createDb()}
-    rangeType="week"
-    dateRange={[dayjs('2026-06-15'), dayjs('2026-06-21')]}
+    rangeType={overrides.rangeType ?? 'week'}
+    dateRange={overrides.dateRange ?? [dayjs('2026-06-15'), dayjs('2026-06-21')]}
     onRangeTypeChange={vi.fn()}
-    onDateRangeChange={vi.fn()}
+    onDateRangeChange={overrides.onDateRangeChange ?? vi.fn()}
     onExport={vi.fn()}
-    startOfWeek={1}
+    startOfWeek={overrides.startOfWeek ?? 1}
   />,
 );
 
@@ -226,6 +226,61 @@ describe('StatisticsScene Figma contracts', () => {
     expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目摘要');
   });
 
+  it('keeps week and month range selectors from rendering duplicate range labels', () => {
+    const { rerender } = renderScene();
+
+    const weekPicker = screen.getByTestId('statistics-range-picker');
+    expect(weekPicker).toHaveClass('statistics-range-picker--week');
+    expect(weekPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Select week')).toHaveValue('2026 第 25 周');
+    expect(screen.getByPlaceholderText('Select week')).not.toHaveValue(expect.stringMatching(/(?:st|nd|rd|th)/i));
+
+    rerender(
+      <StatisticsScene
+        data={createDb()}
+        rangeType="month"
+        dateRange={[dayjs('2026-06-01'), dayjs('2026-06-30')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+      />,
+    );
+
+    const monthPicker = screen.getByTestId('statistics-range-picker');
+    expect(monthPicker).toHaveClass('statistics-range-picker--month');
+    expect(monthPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Select month')).toHaveValue('2026 年 06 月');
+  });
+
+  it('uses a single readable label for today and only the range picker for custom ranges', () => {
+    const { rerender } = renderScene({
+      rangeType: 'today',
+      dateRange: [dayjs('2026-06-18'), dayjs('2026-06-18').endOf('day')],
+    });
+
+    expect(screen.getByTestId('statistics-range-picker')).toHaveClass('statistics-range-picker--today');
+    expect(screen.getByTestId('statistics-range-label')).toHaveTextContent('2026-06-18');
+    expect(screen.queryByPlaceholderText('Select week')).not.toBeInTheDocument();
+
+    rerender(
+      <StatisticsScene
+        data={createDb()}
+        rangeType="custom"
+        dateRange={[dayjs('2026-06-01'), dayjs('2026-06-21')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+      />,
+    );
+
+    const customPicker = screen.getByTestId('statistics-range-picker');
+    expect(customPicker).toHaveClass('statistics-range-picker--custom');
+    expect(customPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
+    expect(screen.getAllByPlaceholderText(/Start date|End date/)).toHaveLength(2);
+  });
+
   it('keeps scroll containers restricted to the explicit card-level whitelist', () => {
     expect(STATISTICS_SCROLL_TEST_IDS).toContain('statistics-project-list-scroll');
     expect(isAllowedStatisticsScrollTestId('statistics-project-list-scroll')).toBe(true);
@@ -234,9 +289,19 @@ describe('StatisticsScene Figma contracts', () => {
 
     renderScene();
     fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪第 2 屏' }));
+    fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
 
     expect(screen.getByTestId('statistics-project-list-scroll')).toHaveClass('transient-scrollbars');
     expect(screen.getByTestId('statistics-progress-records-scroll')).toHaveClass('transient-scrollbars');
+  });
+
+  it('keeps category and pager button accessible names distinct', () => {
+    renderScene();
+
+    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+
+    expect(screen.getByTestId('statistics-category-nav').querySelector('[aria-label="进度追踪"]')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '分页：进度追踪第 1 屏' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '进度追踪第 1 屏' })).not.toBeInTheDocument();
   });
 });

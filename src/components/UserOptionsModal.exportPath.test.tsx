@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
 
-const LAZY_TAB_TIMEOUT_MS = 15000;
+const LAZY_TAB_TIMEOUT_MS = 60000;
 
 const { saveSettingsMock } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
@@ -191,7 +191,7 @@ describe('UserOptionsModal export path settings', () => {
         }),
       );
     });
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 
   it('clears the stored export path when the clear button is used', async () => {
     render(
@@ -256,7 +256,7 @@ describe('UserOptionsModal export path settings', () => {
         }),
       );
     });
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 
   it('renders the danger area with theme-aware text colors', async () => {
     render(

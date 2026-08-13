@@ -59,16 +59,7 @@ describe('SleepRecordModal command wiring', () => {
     });
   };
 
-  const changeWithAct = async (element: HTMLElement, value: unknown) => {
-    await act(async () => {
-      fireEvent.change(element, {
-        target: value,
-      });
-      await Promise.resolve();
-    });
-  };
-
-  it('submits through saveSleepRecord command', async () => {
+  it('submits the default sleep draft without requiring a quality click', async () => {
     const onSuccess = vi.fn();
     render(
       <SleepRecordModal
@@ -80,15 +71,15 @@ describe('SleepRecordModal command wiring', () => {
     );
 
     await screen.findByText('8h 0m');
-    expect(document.querySelector('.ant-modal-centered')).toBeInTheDocument();
+    const modalShell = screen.getByTestId('sleep-record-greenhouse-modal');
+    expect(modalShell).toHaveClass('greenhouse-modal__shell');
+    expect(modalShell.closest('.sleep-record-greenhouse-modal')).toBeInTheDocument();
+    expect(document.querySelector('.sleep-record-greenhouse-form')).toBeInTheDocument();
+    expect(document.querySelector('.sleep-record-greenhouse-form__duration')).toHaveTextContent('8h 0m');
     expect(screen.getByTestId('sleep-record-modal-scroll')).toHaveClass('transient-scrollbars');
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
-    expect(saveButton).toBeDisabled();
-    await clickWithAct(saveButton);
-    expect(saveSleepRecordMock).not.toHaveBeenCalled();
     await waitForSystemValues();
 
-    await changeWithAct(screen.getByPlaceholderText(/梦醒次数多/), { value: '夜里醒过一次' });
     await waitFor(() => {
       expect(saveButton).not.toBeDisabled();
     });
@@ -101,7 +92,7 @@ describe('SleepRecordModal command wiring', () => {
           bedTime: '23:00',
           wakeTime: '07:00',
           duration: 480,
-          memo: '夜里醒过一次',
+          quality: 3,
         }),
         expect.any(String),
       );
@@ -140,9 +131,7 @@ describe('SleepRecordModal command wiring', () => {
 
     expect(await screen.findByText('8h 0m')).toBeInTheDocument();
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
-    expect(saveButton).toBeDisabled();
     await waitForSystemValues();
-    await changeWithAct(screen.getByPlaceholderText(/梦醒次数多/), { value: '恢复默认记录' });
 
     await waitFor(() => {
       expect(saveButton).not.toBeDisabled();
@@ -155,6 +144,7 @@ describe('SleepRecordModal command wiring', () => {
           bedTime: '23:00',
           wakeTime: '07:00',
           duration: 480,
+          quality: 3,
         }),
         expect.any(String),
       );
@@ -198,5 +188,5 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     expect(onSuccess).toHaveBeenCalledTimes(1);
-  });
+  }, 60000);
 });

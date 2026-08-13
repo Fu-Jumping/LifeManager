@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  greenhouseModalCompatClassNames,
   GREENHOUSE_MODAL_FLOATING_PANEL_CLASS,
   GreenhouseModal,
   greenhouseModalDecorLevels,
@@ -276,6 +277,86 @@ describe('GreenhouseModal', () => {
     expect(shell.style.height).toBe('252px');
   });
 
+  it('初始高度锁定后，内容高度变化保持过渡类并更新到新高度', async () => {
+    const { rerender } = render(
+      <GreenhouseModal
+        open
+        title="高度动效"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存</button>}
+      >
+        <div data-testid="height-motion-panel">基础内容</div>
+      </GreenhouseModal>,
+    );
+
+    const shell = screen.getByTestId('greenhouse-modal-shell') as HTMLElement;
+    const header = document.querySelector('.greenhouse-modal__header') as HTMLElement;
+    const body = document.querySelector('.greenhouse-modal__body') as HTMLElement;
+    const footer = document.querySelector('.greenhouse-modal__footer') as HTMLElement;
+
+    const setElementHeight = (element: HTMLElement, height: number) => {
+      Object.defineProperty(element, 'offsetHeight', {
+        configurable: true,
+        get: () => height,
+      });
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          width: 680,
+          height,
+          top: 0,
+          left: 0,
+          right: 680,
+          bottom: height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+    };
+    const setBodyContentHeight = (height: number) => {
+      const content = screen.getByTestId('height-motion-panel') as HTMLElement;
+      Object.defineProperty(content, 'offsetTop', { configurable: true, get: () => 0 });
+      setElementHeight(content, height);
+      setElementHeight(body, height);
+      Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => height });
+    };
+    const flushMeasure = () => {
+      resizeObserverInstances.at(-1)?.callback([], resizeObserverInstances.at(-1) as unknown as ResizeObserver);
+    };
+
+    setElementHeight(header, 68);
+    setElementHeight(footer, 64);
+    setBodyContentHeight(120);
+    flushMeasure();
+
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('252px'));
+
+    await waitFor(() => expect(shell).toHaveClass('greenhouse-modal__shell--height-transition-ready'), {
+      timeout: 700,
+    });
+
+    rerender(
+      <GreenhouseModal
+        open
+        title="高度动效"
+        onClose={vi.fn()}
+        fixedFooter
+        footer={<button type="button">保存</button>}
+      >
+        <div data-testid="height-motion-panel">展开后的内容</div>
+      </GreenhouseModal>,
+    );
+
+    setBodyContentHeight(360);
+    flushMeasure();
+
+    expect(shell).toHaveClass('greenhouse-modal__shell--height-transition-ready');
+    await waitFor(() => expect(shell.style.getPropertyValue('--greenhouse-modal-measured-height')).toBe('492px'));
+    expect(shell.style.height).toBe('492px');
+  });
+
   it('提供浮在弹窗上方的小面板统一样式类名和装饰等级', () => {
     expect(GREENHOUSE_MODAL_FLOATING_PANEL_CLASS).toBe('greenhouse-modal-floating-panel');
     expect(greenhouseModalFloatingPanelClassNames).toEqual({
@@ -284,6 +365,12 @@ describe('GreenhouseModal', () => {
       dropdown: 'greenhouse-modal-floating-panel',
       tooltip: 'greenhouse-modal-floating-panel',
       popconfirm: 'greenhouse-modal-floating-panel',
+    });
+    expect(greenhouseModalCompatClassNames).toEqual({
+      root: 'greenhouse-modal-root greenhouse-modal-compat-root',
+      modal: 'greenhouse-modal-compat',
+      confirm: 'greenhouse-modal-compat greenhouse-modal-compat--confirm',
+      drawer: 'greenhouse-modal-drawer',
     });
     expect(greenhouseModalDecorLevels).toEqual(['none', 'soft', 'medium']);
   });
@@ -407,6 +494,7 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-select-content-value[\s\S]*width:\s*100%/);
     expect(css).toMatch(/\.greenhouse-modal__shell\s+\.ant-select\s+\.ant-tag\s+span[\s\S]*overflow:\s*visible/);
     expect(css).toMatch(/\.task-edit-greenhouse-form__side\s+\.ant-select[\s\S]*min-width:\s*0/);
+    expect(css).toMatch(/\.greenhouse-modal__shell[\s\S]*will-change:\s*height,\s*max-height/);
     expect(css).toContain('.task-date-config-greenhouse');
     expect(css).toMatch(/\.task-date-config-greenhouse__section\s*\{[\s\S]*var\(--greenhouse-modal-panel\)/);
     expect(css).toMatch(/\.task-date-config-greenhouse__grid[\s\S]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
@@ -418,8 +506,94 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-picker-header[\s\S]*background:\s*transparent/);
     expect(css).toMatch(/\.greenhouse-modal__header-action--danger\.ant-btn:hover[\s\S]*rgba\(244,\s*158,\s*91/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-select-dropdown[\s\S]*scrollbar-gutter:\s*auto/);
+    expect(css).toContain('.greenhouse-modal-form-stack');
+    expect(css).toContain('.greenhouse-modal-section-card');
+    expect(css).toContain('.greenhouse-modal-scroll-panel');
+    expect(css).toContain('.greenhouse-modal-compat-root .ant-modal-mask');
+    expect(css).toContain('.greenhouse-modal-compat--confirm.ant-modal-confirm');
+    expect(css).toContain('.greenhouse-modal-drawer .ant-drawer-content');
     expect(css).toMatch(/\.greenhouse-modal-floating-panel[\s\S]*::-webkit-scrollbar-track[\s\S]*background:\s*transparent/);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.greenhouse-modal__mist-layer[\s\S]*animation:\s*none/);
+  });
+
+  it('全局弹窗换肤覆盖关键旧弹窗和小浮层入口', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const readSource = (path: string) => readFileSync(path, 'utf8') as string;
+
+    const greenhouseModalFiles = [
+      'src/components/SupplementaryFocusModal.tsx',
+      'src/components/FocusRecordDetailModal.tsx',
+      'src/components/TaskInfoModal.tsx',
+      'src/components/HabitForm.tsx',
+      'src/components/TomorrowPlanningModal.tsx',
+      'src/pages/DietRecord/components/DietEntryModal.tsx',
+      'src/pages/DietRecord/components/DietIconPicker.tsx',
+      'src/pages/DietRecord/components/WaterTracker.tsx',
+      'src/pages/Calendar/components/CourseEditModal.tsx',
+      'src/pages/Calendar/components/SemesterConfigModal.tsx',
+      'src/pages/Calendar/components/CourseDetailModal.tsx',
+      'src/pages/Calendar/index.tsx',
+      'src/pages/DailySummary.tsx',
+      'src/pages/Notes/index.tsx',
+      'src/pages/JournalLibrary/JournalLibraryWorkspace.tsx',
+      'src/components/countdown/CountdownFormModal.tsx',
+    ];
+
+    greenhouseModalFiles.forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('GreenhouseModal');
+      expect(source, path).not.toMatch(/<Modal\b/);
+    });
+
+    [
+      'src/pages/Calendar/components/WeeklyReviewModal.tsx',
+      'src/pages/Calendar/components/WeekView/index.tsx',
+      'src/components/settings/DataSettings.tsx',
+      'src/pages/Notes/index.tsx',
+      'src/pages/HabitTracker.tsx',
+      'src/App.tsx',
+    ].forEach((path) => {
+      expect(readSource(path), path).toContain('greenhouseModalCompatClassNames');
+    });
+
+    [
+      'src/pages/Notes/components/TopBar/NotesTopBar.tsx',
+      'src/pages/Notes/components/FileSidebar/FileTree.tsx',
+      'src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx',
+      'src/pages/DietRecord/components/DietQuickEntryCard.tsx',
+      'src/pages/focus-timer/FocusTimerBackgroundPanel.tsx',
+      'src/pages/focus-timer/FocusTimerAudioPanel.tsx',
+      'src/pages/focus-timer/FocusTimerDisplayPanel.tsx',
+      'src/pages/Statistics/StatisticsScene.tsx',
+      'src/pages/Statistics/components/Progress/ProgressStatistics.tsx',
+      'src/pages/HealthRecord/components/HealthRecordScene.tsx',
+      'src/pages/HealthRecord/components/SleepHealthSection.tsx',
+      'src/pages/task-manager/components/TaskManagerToolbar.tsx',
+      'src/pages/task-manager/components/TaskManagerFilterPanel.tsx',
+      'src/pages/task-manager/components/TaskManagerCalendarView.tsx',
+      'src/pages/task-manager/components/TaskManagerTaskCard.tsx',
+      'src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx',
+      'src/pages/task-manager/components/TaskManagerGanttView.tsx',
+      'src/pages/task-manager/components/TaskManagerTaskTableView.tsx',
+      'src/components/TaskQuadrants.tsx',
+      'src/components/settings/FocusSettings.tsx',
+      'src/components/settings/NotificationSettings.tsx',
+      'src/components/settings/ScheduleSettings.tsx',
+      'src/components/AIAssistant/CandidateCards.tsx',
+      'src/components/BlockEditor/Toolbar.tsx',
+      'src/components/BlockEditor/BlockEditor.tsx',
+      'src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx',
+      'src/pages/Notes/components/Editor/NotesUndoRedo.tsx',
+    ].forEach((path) => {
+      expect(readSource(path), path).toContain('greenhouseModalFloatingPanelClassNames');
+    });
+
+    const aiCandidateCardsSource = readSource('src/components/AIAssistant/CandidateCards.tsx');
+    const aiCandidateSelectCount = aiCandidateCardsSource.match(/<Select\b/g)?.length ?? 0;
+    const aiCandidateSkinnedSelectCount = aiCandidateCardsSource
+      .match(/classNames=\{aiCandidateSelectClassNames\}/g)?.length ?? 0;
+    expect(aiCandidateSkinnedSelectCount).toBe(aiCandidateSelectCount);
   });
 
   it('温室弹窗开合动效保持更慢可见且水汽层有进入退出细节', async () => {

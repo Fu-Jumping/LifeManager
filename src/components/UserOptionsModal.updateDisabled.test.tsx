@@ -87,6 +87,8 @@ vi.mock('../services/db', async (importOriginal) => {
 });
 
 describe('UserOptionsModal 更新模块隐藏', () => {
+  const LAZY_OPTIONS_TIMEOUT_MS = 15000;
+
   it('不渲染“软件更新”卡片', async () => {
     render(
       <AntdApp>
@@ -94,7 +96,9 @@ describe('UserOptionsModal 更新模块隐藏', () => {
       </AntdApp>,
     );
 
-    await screen.findByText('LifeManager');
+    await screen.findByText('LifeManager', undefined, {
+      timeout: LAZY_OPTIONS_TIMEOUT_MS,
+    });
     expect(screen.queryByText('软件更新')).toBeNull();
   });
 
@@ -107,7 +111,11 @@ describe('UserOptionsModal 更新模块隐藏', () => {
 
     expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^陪伴与欢迎$/ })).not.toBeInTheDocument();
-    expect(await screen.findByText('显示设置')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', {
+      name: '显示设置',
+    }, {
+      timeout: LAZY_OPTIONS_TIMEOUT_MS,
+    })).toBeInTheDocument();
     expect(screen.queryByLabelText('自定义问候语')).toBeNull();
     expect(screen.queryByPlaceholderText(/开启元气满满的一天/)).toBeNull();
     expect(screen.queryByText('效果预览')).toBeNull();

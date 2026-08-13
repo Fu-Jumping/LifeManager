@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import DietRecordPage from './index';
@@ -55,6 +55,9 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
 
     expect(screen.queryByTestId('diet-record-ai-parse-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('diet-record-ai-recall-entry')).not.toBeInTheDocument();
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveClass(
+      'health-record-figma-scene--diet',
+    );
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
@@ -62,14 +65,16 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
     localStorage.removeItem('health-record:last-section');
   });
 
-  it('opens the single health-record chat entry with selected date and active section', () => {
+  it('keeps the health-record context state without rendering the removed top AI entry', () => {
     const onOpenAIAssistant = vi.fn();
+    const onAIContextStateChange = vi.fn();
     localStorage.setItem('health-record:last-section', 'diet');
 
     render(
       <AntdApp>
         <DietRecordPage
           onOpenAIAssistant={onOpenAIAssistant}
+          onAIContextStateChange={onAIContextStateChange}
           restoreState={{
             selectedDate: '2026-04-21',
             activeSection: 'diet',
@@ -78,20 +83,22 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(screen.getByTestId('health-record-ai-chat-entry'));
-
-    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'health-record',
-      currentPage: 'health-record',
-      initialIntent: 'parse',
-      activeDate: '2026-04-21',
-      suggestedInput: expect.stringContaining('2026-04-21'),
-      contextSummary: expect.stringContaining('当前健康板块：饮食/饮水'),
-      sourceState: {
-        selectedDate: '2026-04-21',
-        activeSection: 'diet',
-      },
-    }));
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
+      'data-background-asset',
+      'daily-summary-garden/garden-ground.png',
+    );
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
+      'data-health-surface-asset',
+      'ms1ylwks-ra8lxwo.png',
+    );
+    expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
+    expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-04-21');
+    expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
+    expect(onOpenAIAssistant).not.toHaveBeenCalled();
+    expect(onAIContextStateChange).toHaveBeenCalledWith({
+      selectedDate: '2026-04-21',
+      activeSection: 'diet',
+    });
     localStorage.removeItem('health-record:last-section');
   });
 });

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Calendar, Checkbox, Modal, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Calendar, Checkbox, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
 import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, MoonOutlined, CoffeeOutlined, RightOutlined } from '@ant-design/icons';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
@@ -39,6 +39,7 @@ import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
 } from '../types/ai';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
 
 dayjs.locale('zh-cn');
 
@@ -157,7 +158,7 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
 
 const AI_SNACK_MEAL_LABEL = '加餐';
 const sleepTagLabelMap = new Map(
-  SLEEP_TAGS.map((item) => [item.value, item.label.replace(/^[^\s]+\s+/u, '').trim()]),
+  SLEEP_TAGS.map((item) => [item.value, item.label]),
 );
 const wakeEnergyLabelMap = new Map(
   WAKE_ENERGY_OPTIONS.map((item) => [item.value, item.label]),
@@ -1139,11 +1140,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onOpenChange={(open) => setIsPastPickerOpen(open)}
           trigger="click"
           placement="bottomRight"
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
           content={(
             <div style={{ width: 320 }}>
               <Calendar
                 fullscreen={false}
-                value={dayjs(pastDate)}
+                value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
                 onSelect={(d) => {
                   const selected = d;
                   const today = dayjs();
@@ -1167,9 +1169,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             <button
               type="button"
               aria-pressed={viewMode === 'past'}
+              aria-expanded={isPastPickerOpen}
               data-testid="daily-summary-view-past"
               onClick={() => {
-                setViewMode('past');
                 setIsPastPickerOpen(true);
               }}
               style={dateControlButtonStyle(viewMode === 'past')}
@@ -1186,7 +1188,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-end',
-    gap: 12,
+    gap: 8,
     maxWidth: '100%',
   } satisfies React.CSSProperties;
 
@@ -1194,14 +1196,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 10,
+    gap: 8,
     flexWrap: 'wrap',
     maxWidth: '100%',
   } satisfies React.CSSProperties;
 
   const topBarJournalLibraryEntryButtonStyle = {
-    height: 46,
-    paddingInline: 18,
+    height: 42,
+    paddingInline: 16,
     borderRadius: 999,
     border: '1px solid var(--daily-summary-garden-button-subtle-border)',
     background: 'var(--daily-summary-garden-button-subtle-bg)',
@@ -1211,8 +1213,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   } satisfies React.CSSProperties;
 
   const topBarAIAssistantEntryButtonStyle = {
-    height: 46,
-    paddingInline: 18,
+    height: 42,
+    paddingInline: 16,
     borderRadius: 999,
     border: '1px solid var(--daily-summary-garden-button-subtle-border)',
     background: 'var(--daily-summary-garden-button-subtle-bg)',
@@ -1266,26 +1268,26 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         >
           查看日记库
         </Button>
+        <Button
+          data-testid="daily-summary-export-button"
+          type="primary"
+          icon={<ExportOutlined />}
+          onClick={handleExport}
+          size="middle"
+          shape="round"
+          style={{
+            height: 42,
+            padding: '0 18px',
+            border: '1px solid var(--daily-summary-garden-button-solid)',
+            background: 'var(--daily-summary-garden-button-solid)',
+            color: 'var(--daily-summary-garden-button-solid-text)',
+            fontWeight: 700,
+            boxShadow: '0 10px 24px rgba(74, 91, 58, 0.18)',
+          }}
+        >
+          导出图片
+        </Button>
       </div>
-      <Button
-        data-testid="daily-summary-export-button"
-        type="primary"
-        icon={<ExportOutlined />}
-        onClick={handleExport}
-        size="middle"
-        shape="round"
-        style={{
-          height: 42,
-          padding: '0 20px',
-          border: '1px solid var(--daily-summary-garden-button-solid)',
-          background: 'var(--daily-summary-garden-button-solid)',
-          color: 'var(--daily-summary-garden-button-solid-text)',
-          fontWeight: 700,
-          boxShadow: '0 10px 24px rgba(74, 91, 58, 0.18)',
-        }}
-      >
-        导出图片
-      </Button>
     </div>
   );
 
@@ -1656,8 +1658,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               left: 50%;
               top: 42%;
               transform: translate(-50%, -50%);
-              width: max-content;
-              max-width: calc(100% - 40px);
+              width: min(320px, calc(100% - 32px));
+              max-width: calc(100% - 32px);
               color: var(--daily-summary-garden-text-muted);
               pointer-events: none;
               font-style: normal;
@@ -1666,7 +1668,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               letter-spacing: 0.02em;
               text-align: center;
               opacity: 0;
-              white-space: nowrap;
+              white-space: normal;
+              overflow-wrap: break-word;
+              text-wrap: balance;
               z-index: 10;
               transition: opacity 0.18s ease;
             }
@@ -2126,17 +2130,32 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         ) : null}
       </Suspense>
 
-      <Modal
+      <GreenhouseModal
         title="今日记录模板设置"
         open={isTemplateModalVisible}
-        onOk={handleSaveTemplate}
-        onCancel={() => setIsTemplateModalVisible(false)}
+        subtitle="新的一天开始时自动填充"
+        onClose={() => setIsTemplateModalVisible(false)}
+        kind="form"
+        size="wide"
         width={800}
+        fixedFooter
+        closeLabel="关闭今日记录模板设置"
+        dataTestId="daily-summary-template-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={() => setIsTemplateModalVisible(false)}>
+            取消
+          </Button>,
+          <Button key="save" type="primary" onClick={handleSaveTemplate}>
+            保存
+          </Button>,
+        ]}
       >
-        <div style={{ marginBottom: 16 }}>
+        <div className="greenhouse-modal-form-stack">
+        <section className="greenhouse-modal-section-card">
             <Text type="secondary">在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</Text>
-        </div>
-        <div style={{ border: '1px solid var(--color-border)', borderRadius: 8, overflow: 'hidden' }}>
+        </section>
+        <section className="greenhouse-modal-section-card">
+        <div className="greenhouse-modal-field-preview" style={{ overflow: 'hidden' }}>
             <MarkdownEditor
                 value={templateContent}
                 onChange={(val) => setTemplateContent(val || '')}
@@ -2145,7 +2164,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                 preview="live"
             />
         </div>
-      </Modal>
+        </section>
+        </div>
+      </GreenhouseModal>
 
       {/* Hidden Export Component */}
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (

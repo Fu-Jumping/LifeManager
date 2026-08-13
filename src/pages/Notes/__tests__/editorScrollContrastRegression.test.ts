@@ -16,6 +16,42 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(/\[class\*='rootContentEditableWrapper'\]\s*\{[\s\S]*overflow-y:\s*auto\s*;/);
   });
 
+  it('keeps the MDX popup container fixed so it cannot add document height', () => {
+    expect(notesCss).toMatch(
+      /\.mdxeditor-popup-container\s*\{[\s\S]*position:\s*fixed\s*!important\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.mdxeditor-popup-container\s*\{[\s\S]*height:\s*0\s*!important\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.mdxeditor-popup-container\s*\{[\s\S]*overflow:\s*visible\s*!important\s*;/,
+    );
+  });
+
+  it('keeps the editable surface as the only vertical scroll owner inside the editor card', () => {
+    expect(notesCss).toMatch(
+      /\.notes-editor-surface-inner\s*\{[\s\S]*overflow:\s*hidden\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.notes-mdxeditor\s+\[class\*='rootContentEditableWrapper'\]\s*\{[\s\S]*min-height:\s*0\s*;[\s\S]*overflow-y:\s*auto\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.notes-greenhouse \.notes-editor-surface\s*\{[\s\S]*--notes-editor-decor-right-safe:/,
+    );
+  });
+
+  it('keeps greenhouse editor decorations behind the interactive editor pane', () => {
+    expect(notesCss).toMatch(
+      /\.notes-greenhouse \.notes-editor > \.notes-figma-editor__right-plant,[\s\S]*\.notes-greenhouse \.notes-editor > \.notes-figma-editor__terrarium\s*\{[\s\S]*z-index:\s*1\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.notes-greenhouse \.notes-editor \.notes-editor-pane\s*\{[\s\S]*z-index:\s*3\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-greenhouse \.notes-editor > \.notes-figma-editor__right-plant\s*\{[\s\S]*opacity:\s*0\.42\s*;/,
+    );
+  });
+
   it('constrains the language picker with vertical scrolling', () => {
     expect(notesCss).toMatch(
       /\.notes-mdxeditor\s+\.mdxeditor-select-content\s*\{[\s\S]*max-height:\s*min\(280px,\s*calc\(100vh - 120px\)\)\s*;/,
@@ -235,8 +271,9 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(/pointer-events:\s*none\s*;/);
   });
 
-  it('styles toolbar hover tips as rounded bubbles instead of native rectangular titles', () => {
+  it('styles toolbar hover tips as rounded greenhouse bubbles instead of native rectangular titles', () => {
     expect(notesCss).toMatch(/\.notes-toolbar-tooltip\s+\.ant-tooltip-inner\s*\{/);
+    expect(notesCss).toMatch(/\.notes-toolbar-tooltip\s+\.ant-tooltip-inner\s*\{[\s\S]*background:\s*var\(--notes-editor-tooltip-bg\)\s*!important\s*;/);
     expect(notesCss).toMatch(/\.notes-toolbar-tooltip\s+\.ant-tooltip-inner\s*\{[\s\S]*border-radius:\s*999px\s*;/);
     expect(notesCss).toMatch(/\.notes-toolbar-tooltip\s+\.ant-tooltip-inner\s*\{[\s\S]*box-shadow:\s*var\(--notes-editor-tooltip-shadow\)\s*;/);
   });
@@ -245,10 +282,10 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(themesCss).not.toMatch(/--color-text-main:\s*#fff/i);
   });
 
-  it('provides dark-mode popup tokens on the body-scoped portal class', () => {
-    expect(notesCss).toMatch(/--notes-editor-tooltip-bg:\s*var\(--color-bg-elevated\)\s*;/);
+  it('provides greenhouse popup tokens on the body-scoped portal class', () => {
+    expect(notesCss).toMatch(/--notes-editor-tooltip-bg:\s*var\(--lm-passive-bubble-bg,\s*#fff8d7\)\s*;/);
     expect(notesCss).toMatch(
-      /\.notes-mdxeditor\.dark-theme\s*\{[\s\S]*--notes-editor-tooltip-bg:\s*color-mix\(in srgb,\s*var\(--color-bg-layout\),\s*#000 14%\)\s*;/,
+      /\.notes-mdxeditor\.dark-theme\s*\{[\s\S]*--notes-editor-tooltip-bg:\s*var\(--lm-passive-bubble-bg,\s*#fff8d7\)\s*;/,
     );
     expect(notesCss).toMatch(
       /\.notes-mdxeditor-dark-mode\s*\{[\s\S]*--color-bg-popup:\s*color-mix\(in srgb,\s*var\(--color-bg-layout\),\s*#000 14%\)\s*;/,
@@ -256,6 +293,10 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(
       /\.notes-mdxeditor-dark-mode\s*\{[\s\S]*--color-text-popup:\s*var\(--color-text-main,\s*#F3F4F6\)\s*;/,
     );
+    expect(notesCss).toMatch(
+      /\.notes-mdxeditor-dark-mode\s*\{[\s\S]*--notes-editor-tooltip-bg:\s*var\(--lm-passive-bubble-bg,\s*#fff8d7\)\s*;/,
+    );
+    expect(notesCss).not.toMatch(/--notes-editor-tooltip-bg:\s*#000\s*;/);
     expect(notesCss).toMatch(/\.notes-mdxeditor-dark-mode\s+\.mdxeditor-popup-container\s+\[role="tooltip"\]/);
   });
 

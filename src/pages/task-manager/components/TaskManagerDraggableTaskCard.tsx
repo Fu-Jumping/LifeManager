@@ -9,7 +9,9 @@ import type {
 import type { Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 const { Text } = Typography;
 
@@ -128,16 +130,26 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
           {task.dateMode === 'recurring' ? <Tag>重复规则</Tag> : null}
           {task.scene ? (
             <Tag>
-              {TASK_SCENES[task.scene]?.emoji} {TASK_SCENES[task.scene]?.label}
+              <IconLabel
+                name={TASK_SCENES[task.scene].iconName}
+                label={TASK_SCENES[task.scene].label}
+                size={14}
+              />
             </Tag>
           ) : null}
           {task.quadrant && !compact ? (
             <Tag>
-              {TASK_QUADRANTS[task.quadrant]?.emoji} {TASK_QUADRANTS[task.quadrant]?.label}
+              <IconLabel
+                name={TASK_QUADRANTS[task.quadrant].iconName}
+                label={TASK_QUADRANTS[task.quadrant].label}
+                size={14}
+              />
             </Tag>
           ) : null}
           {statusMeta && !compact ? (
-            <Tag>{statusMeta.emoji} {statusMeta.label}</Tag>
+            <Tag>
+              <IconLabel name={statusMeta.iconName} label={statusMeta.label} size={14} />
+            </Tag>
           ) : null}
           {projectStatus ? <Tag>{GREENHOUSE_STATUS_LABELS[projectStatus] ?? projectStatus}</Tag> : null}
         </div>
@@ -191,6 +203,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
+            classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
           >
             <Tooltip title="删除">
               <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label="删除" />

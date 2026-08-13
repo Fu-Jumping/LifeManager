@@ -39,6 +39,48 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(content).toHaveAttribute('data-range-end', dayjs().add(30, 'day').format('YYYY-MM-DD'));
   });
 
+  it('anchors the initial range around recent past tasks when the today range is empty', async () => {
+    const pastEnd = dayjs().subtract(45, 'day').startOf('day');
+    const pastTasks: Task[] = [
+      {
+        ...tasks[0],
+        id: 'past-task',
+        title: '过去阶段任务',
+        startDate: pastEnd.subtract(5, 'day').format('YYYY-MM-DD'),
+        endDate: pastEnd.format('YYYY-MM-DD'),
+      },
+    ];
+
+    render(<TaskManagerGanttView tasks={pastTasks} onView={vi.fn()} />);
+
+    const content = await screen.findByTestId('task-gantt-content');
+    expect(content).toHaveAttribute('data-range-start', pastEnd.subtract(30, 'day').format('YYYY-MM-DD'));
+    expect(screen.getByTestId('task-gantt-row-label-past-task')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-segment-past-task')).toBeInTheDocument();
+  });
+
+  it('keeps the today marker when nearby past tasks still fit in the initial range', async () => {
+    const recentEnd = dayjs().subtract(10, 'day').startOf('day');
+    const recentPastTasks: Task[] = [
+      {
+        ...tasks[0],
+        id: 'recent-past-task',
+        title: '近期历史任务',
+        startDate: recentEnd.subtract(4, 'day').format('YYYY-MM-DD'),
+        endDate: recentEnd.format('YYYY-MM-DD'),
+      },
+    ];
+
+    render(<TaskManagerGanttView tasks={recentPastTasks} onView={vi.fn()} />);
+
+    const content = await screen.findByTestId('task-gantt-content');
+    expect(content).toHaveAttribute('data-range-start', dayjs().subtract(31, 'day').format('YYYY-MM-DD'));
+    expect(content).toHaveAttribute('data-range-end', dayjs().format('YYYY-MM-DD'));
+    expect(document.querySelector('.task-manager-gantt__header-day--today')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-gantt__grid-day--today')).toBeInTheDocument();
+    expect(screen.getByTestId('task-gantt-segment-recent-past-task')).toBeInTheDocument();
+  });
+
   it('uses matching material classes for the left task column and timeline header', async () => {
     render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
 
@@ -75,6 +117,8 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(await screen.findByTestId('task-gantt-content')).toBeInTheDocument();
     expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
     expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
+    expect(screen.getByText('当前时间范围暂无任务')).toBeInTheDocument();
+    expect(document.querySelector('img[data-generated-ui-asset-name="prop-task-empty-seedling-tray"]')).toBeInTheDocument();
     expect(screen.queryByTestId('task-gantt-empty-grid-note')).not.toBeInTheDocument();
     expect(screen.queryByText('当前范围暂无任务')).not.toBeInTheDocument();
     expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();

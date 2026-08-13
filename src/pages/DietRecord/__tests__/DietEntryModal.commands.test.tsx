@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DietEntryModal from '../components/DietEntryModal';
@@ -29,6 +29,7 @@ describe('DietEntryModal command wiring', () => {
   });
 
   afterEach(() => {
+    cleanup();
     document.body.innerHTML = '';
   });
 
@@ -46,11 +47,7 @@ describe('DietEntryModal command wiring', () => {
     }
     fireEvent.change(nameInput, { target: { value: 'Test Lunch' } });
 
-    const submitButton = document.body.querySelector('.ant-modal-footer .ant-btn-primary');
-    if (!submitButton) {
-      throw new Error('Submit button not found');
-    }
-    fireEvent.click(submitButton);
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenCalledWith(

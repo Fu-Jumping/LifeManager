@@ -19,8 +19,10 @@ import {
   Pilcrow,
   Quote,
 } from 'lucide-react';
+import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 const HEADING_LEVELS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
+const notesToolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
 
 const HEADING_ICON_MAP = {
   h1: Heading1,
@@ -77,7 +79,7 @@ export const NotesBlockTypeControls: React.FC = () => {
 
   return (
     <div className="notes-toolbar-blocktype-group" aria-label={t('toolbar.blockTypeSelect.placeholder', 'Block type')}>
-      <Tooltip title={paragraphLabel} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
+      <Tooltip title={paragraphLabel} placement="top" classNames={notesToolbarTooltipClassNames}>
         <button
           type="button"
           data-toolbar-item
@@ -90,7 +92,7 @@ export const NotesBlockTypeControls: React.FC = () => {
         </button>
       </Tooltip>
 
-      <Tooltip title={quoteLabel} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
+      <Tooltip title={quoteLabel} placement="top" classNames={notesToolbarTooltipClassNames}>
         <button
           type="button"
           data-toolbar-item
@@ -104,8 +106,13 @@ export const NotesBlockTypeControls: React.FC = () => {
       </Tooltip>
 
       <div className="notes-toolbar-heading-entry">
-        <Dropdown menu={headingMenu} trigger={['click']} placement="bottomLeft">
-          <Tooltip title={headingLabel} placement="top" classNames={{ root: 'notes-toolbar-tooltip' }}>
+        <Dropdown
+          menu={headingMenu}
+          trigger={['click']}
+          placement="bottomLeft"
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+        >
+          <Tooltip title={headingLabel} placement="top" classNames={notesToolbarTooltipClassNames}>
             <button
               type="button"
               data-toolbar-item

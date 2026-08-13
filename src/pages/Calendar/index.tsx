@@ -1,6 +1,6 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect } from 'react';
-import { Layout, App, Button, Space, Modal, List, Tag } from 'antd';
+import { Layout, App, Button, Space, List, Tag } from 'antd';
 import { EditOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -26,6 +26,7 @@ import {
   figmaGreenhouseAssetGroups,
   figmaGreenhouseAssets,
 } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { GreenhouseModal } from '../../components/greenhouse-modal';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -678,15 +679,22 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             ) : null}
         </Suspense>
 
-        <Modal
+        <GreenhouseModal
             title="课程列表"
             open={isCourseListModalVisible}
-            onCancel={() => setIsCourseListModalVisible(false)}
+            subtitle={`当前共 ${data.courses.length} 门课程`}
+            onClose={() => setIsCourseListModalVisible(false)}
+            kind="detail"
+            size="standard"
             footer={[
                 <Button key="close" onClick={() => setIsCourseListModalVisible(false)}>关闭</Button>
             ]}
             width={600}
+            fixedFooter
+            closeLabel="关闭课程列表"
+            dataTestId="course-list-greenhouse-modal"
         >
+            <div className="greenhouse-modal-form-stack">
             <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
                  <Button 
                     type="primary" 
@@ -703,6 +711,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     添加新课程
                 </Button>
             </div>
+            <section className="greenhouse-modal-section-card">
             <List
                 dataSource={data.courses}
                 renderItem={item => (
@@ -736,7 +745,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                 )}
                 locale={{ emptyText: '暂无课程，快去添加吧' }}
             />
-        </Modal>
+            </section>
+            </div>
+        </GreenhouseModal>
 
       </Content>
     </Layout>

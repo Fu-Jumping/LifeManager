@@ -1,0 +1,170 @@
+.project-companion-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: clamp(18px, 3vw, 34px);
+  color: var(--color-text-main);
+}
+
+.project-companion-page__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 18px;
+}
+
+.project-companion-page__eyebrow {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.project-companion-page h1,
+.project-companion-panel__header h2 {
+  margin: 0;
+  color: var(--color-text-main);
+}
+
+.project-companion-page h1 {
+  font-size: 30px;
+}
+
+.project-companion-page__header p,
+.project-companion-panel__header p {
+  margin: 7px 0 0;
+  color: var(--color-text-secondary);
+}
+
+.project-companion-section-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(108px, 1fr));
+  width: min(480px, 100%);
+  padding: 4px;
+  border: 1px solid rgba(107, 145, 83, 0.25);
+  border-radius: 14px;
+  background: rgba(247, 250, 238, 0.76);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.project-companion-section-switch__indicator {
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / 3);
+  border-radius: 10px;
+  background: var(--color-bg-container);
+  box-shadow: 0 4px 10px rgba(77, 109, 56, 0.14);
+  transition: transform 180ms ease;
+  pointer-events: none;
+}
+
+.project-companion-section-switch__button {
+  position: relative;
+  z-index: 1;
+  min-height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.project-companion-section-switch__button.is-active {
+  color: var(--color-primary);
+}
+
+.project-companion-page__content,
+.project-companion-progress-panel,
+.project-companion-embedded-panel {
+  min-height: 0;
+  flex: 1;
+}
+
+.project-companion-progress-panel,
+.project-companion-embedded-panel {
+  border: 1px solid rgba(107, 145, 83, 0.22);
+  border-radius: 16px;
+  padding: 18px;
+  background: rgba(255, 254, 246, 0.48);
+}
+
+.project-companion-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.project-companion-panel__header h2 {
+  font-size: 20px;
+}
+
+.project-companion-panel__loading,
+.project-companion-panel__empty {
+  display: grid;
+  min-height: 240px;
+  place-items: center;
+  color: var(--color-text-secondary);
+}
+
+.project-companion-progress-panel .task-manager-progress {
+  min-height: 420px;
+  height: calc(100% - 76px);
+}
+
+.project-companion-embedded-panel > .countdown-timer-page,
+.project-companion-embedded-panel > .ant-layout {
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .project-companion-page__header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .project-companion-section-switch {
+    width: 100%;
+  }
+
+  .project-companion-progress-panel .task-manager-progress {
+    height: auto;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .project-companion-page {
+    padding: 14px;
+  }
+
+  .project-companion-page h1 {
+    font-size: 26px;
+  }
+
+  .project-companion-section-switch {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .project-companion-section-switch__button {
+    min-width: 0;
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+
+  .project-companion-progress-panel,
+  .project-companion-embedded-panel {
+    padding: 12px;
+  }
+
+  .project-companion-panel__header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

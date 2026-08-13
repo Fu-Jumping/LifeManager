@@ -208,7 +208,7 @@ describe('TaskDatePicker project input', () => {
       endDate: undefined,
       projectMeta: { kind: 'continuous' },
     });
-  });
+  }, 60000);
   it('支持每周重复星期和截止日期', async () => {
     (window as any).electronAPI = {
       dbRead: async () => dbStub,

@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Tooltip } from 'antd';
 import type { BlockType } from '../../utils/markdownUtils';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 interface ToolbarProps {
   onToggleType: (type: BlockType) => void;
@@ -18,12 +19,14 @@ interface ToolbarProps {
   activeFormats?: string[];
 }
 
+const toolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
+
 const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImage, currentType, activeFormats = [] }) => {
   const isBold = activeFormats.includes('bold');
 
   return (
     <div className="block-editor-toolbar" style={{ padding: '4px 8px', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-      <Tooltip title="普通文本">
+      <Tooltip title="普通文本" classNames={toolbarTooltipClassNames}>
         <Button 
           aria-label="普通文本"
           size="small"
@@ -32,7 +35,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           onClick={() => onToggleType('p')}
         />
       </Tooltip>
-      <Tooltip title="加粗 (Ctrl+B)">
+      <Tooltip title="加粗 (Ctrl+B)" classNames={toolbarTooltipClassNames}>
         <Button 
           size="small"
           type={isBold ? 'primary' : 'text'}
@@ -40,7 +43,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           onClick={onToggleBold}
         />
       </Tooltip>
-      <Tooltip title="标题 1">
+      <Tooltip title="标题 1" classNames={toolbarTooltipClassNames}>
         <Button 
           size="small"
           style={{ padding: '0 4px', minWidth: 'auto' }}
@@ -50,7 +53,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           H1
         </Button>
       </Tooltip>
-      <Tooltip title="标题 2">
+      <Tooltip title="标题 2" classNames={toolbarTooltipClassNames}>
         <Button 
           size="small"
           style={{ padding: '0 4px', minWidth: 'auto' }}
@@ -60,7 +63,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           H2
         </Button>
       </Tooltip>
-      <Tooltip title="标题 3">
+      <Tooltip title="标题 3" classNames={toolbarTooltipClassNames}>
         <Button 
           size="small"
           style={{ padding: '0 4px', minWidth: 'auto' }}
@@ -71,7 +74,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         </Button>
       </Tooltip>
       
-      <Tooltip title="无序列表">
+      <Tooltip title="无序列表" classNames={toolbarTooltipClassNames}>
         <Button 
           aria-label="无序列表"
           size="small"
@@ -80,7 +83,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           onClick={() => onToggleType('ul')}
         />
       </Tooltip>
-      <Tooltip title="有序列表">
+      <Tooltip title="有序列表" classNames={toolbarTooltipClassNames}>
         <Button 
           aria-label="有序列表"
           size="small"
@@ -89,7 +92,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
           onClick={() => onToggleType('ol')}
         />
       </Tooltip>
-      <Tooltip title="待办列表">
+      <Tooltip title="待办列表" classNames={toolbarTooltipClassNames}>
         <Button 
           aria-label="待办列表"
           size="small"
@@ -99,7 +102,7 @@ const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImag
         />
       </Tooltip>
 
-      <Tooltip title="插入图片">
+      <Tooltip title="插入图片" classNames={toolbarTooltipClassNames}>
         <Button 
           size="small"
           type="text"

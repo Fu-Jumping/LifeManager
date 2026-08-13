@@ -332,7 +332,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   };
 
   return (
-    <Form form={form} layout="vertical">
+    <>
       <Title level={4} style={sectionTitleStyle}>AI 助手</Title>
 
       <div className="user-options-greenhouse__card-stack">
@@ -479,7 +479,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           </Space>
         </section>
       </div>
-    </Form>
+    </>
   );
 };
 

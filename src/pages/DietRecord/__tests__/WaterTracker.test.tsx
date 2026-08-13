@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import WaterTracker from '../components/WaterTracker';
+import waterTrackerSource from '../components/WaterTracker.tsx?raw';
 import { getDB } from '../../../services/db';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
@@ -214,12 +215,32 @@ vi.mock('antd', async () => {
   return {
     ...actual,
     Button: MockButton,
-    Card: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    Card: ({
+      children,
+      className,
+      variant: _variant,
+      styles: _styles,
+      ...props
+    }: React.HTMLAttributes<HTMLDivElement> & {
+      children?: React.ReactNode;
+      variant?: string;
+      styles?: unknown;
+    }) => (
+      <div className={className} {...props}>{children}</div>
+    ),
     Col: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
     InputNumber: MockInputNumber,
     Modal: MockModal,
-    Progress: ({ percent }: { percent?: number }) => (
-      <div data-testid="mock-water-progress">{percent ?? 0}%</div>
+    Progress: ({
+      percent,
+      format,
+    }: {
+      percent?: number;
+      format?: (percent?: number) => React.ReactNode;
+    }) => (
+      <div data-testid="mock-water-progress" data-percent={percent ?? 0}>
+        {format ? format(percent) : `${percent ?? 0}%`}
+      </div>
     ),
     Row: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
     Slider: MockSlider,
@@ -327,6 +348,40 @@ describe('WaterTracker', () => {
       expect(screen.getByText('08:00')).toBeInTheDocument();
       expect(screen.getByText('300 ml')).toBeInTheDocument();
     });
+    expect(screen.getByTestId('water-intake-scroll')).toHaveClass('transient-scrollbars');
+    expect(screen.getByTestId('water-intake-scroll')).toHaveAttribute('data-record-count', '2');
+  });
+
+  it('keeps many water intake rows inside the card scroll area', async () => {
+    const manyIntakes = Array.from({ length: 9 }, (_, index) => ({
+      intakeId: `intake-many-${index + 1}`,
+      time: `${String(8 + index).padStart(2, '0')}:00`,
+      amount: 200,
+      createdAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
+      updatedAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
+      deletedAt: null,
+    }));
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      waterRecords: [
+        {
+          ...mockWaterRecord,
+          amount: 1800,
+          intakes: manyIntakes,
+        },
+      ],
+      settings: {},
+    });
+
+    await renderWaterTracker();
+
+    const intakeScroll = await screen.findByTestId('water-intake-scroll');
+    await waitFor(() => {
+      expect(intakeScroll).toHaveAttribute('data-record-count', '9');
+    });
+    expect(intakeScroll).toHaveClass('water-tracker-card__intake-scroll');
+    expect(intakeScroll).toHaveClass('transient-scrollbars');
+    expect(intakeScroll.querySelectorAll('[data-testid^="water-intake-delete-"]')).toHaveLength(9);
+    expect(document.querySelector('.water-tracker-card')).toContainElement(intakeScroll);
   });
 
   it('adds 200ml water when cup button is clicked', async () => {
@@ -459,5 +514,98 @@ describe('WaterTracker', () => {
     await waitFor(() => {
       expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
     });
+  });
+
+  it('shows the true over-goal water percent while keeping the visual ring capped', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      waterRecords: [
+        {
+          ...mockWaterRecord,
+          amount: 4000,
+          goal: 2000,
+          intakes: [
+            {
+              intakeId: 'intake-over-goal',
+              time: '12:00',
+              amount: 4000,
+              createdAt: '2026-03-01T12:00:00.000Z',
+              updatedAt: '2026-03-01T12:00:00.000Z',
+              deletedAt: null,
+            },
+          ],
+        },
+      ],
+      settings: {},
+    });
+
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('mock-water-progress')).toHaveAttribute('data-percent', '100');
+    expect(screen.getByTestId('mock-water-progress')).toHaveTextContent('200%');
+    expect(screen.getByText('4000 / 2000 ml')).toBeInTheDocument();
+    expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-percent-raw', '200');
+    expect(document.querySelector('.water-tracker-card')).toHaveClass('water-tracker-card--over-goal');
+    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
+    expect(document.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
+  });
+
+  it('keeps a stable water card shell before hydration finishes', async () => {
+    let resolveDb: (value: unknown) => void = () => undefined;
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveDb = resolve;
+      }),
+    );
+
+    await act(async () => {
+      render(<WaterTracker date="2026-03-02" />);
+    });
+
+    expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'false');
+    expect(screen.getByText('正在同步饮水记录...')).toBeInTheDocument();
+    const generatedWaterProp = document.querySelector(
+      'img[data-generated-ui-asset-name="prop-health-water-empty-bottle"]',
+    ) as HTMLElement | null;
+    expect(generatedWaterProp).not.toBeNull();
+    expect(document.querySelector('.water-tracker-card')).toContainElement(generatedWaterProp);
+
+    await act(async () => {
+      resolveDb({
+        waterRecords: [],
+        settings: {
+          diet: { dailyWaterGoal: 2200 },
+        },
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'true');
+      expect(screen.getByText('0 / 2200 ml')).toBeInTheDocument();
+    });
+  });
+
+  it('does not render the old fixed brush backdrop inside the progress ring', async () => {
+    await renderWaterTracker();
+
+    await waitFor(() => {
+      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
+    });
+
+    const ring = document.querySelector('.water-tracker-card__ring');
+
+    expect(ring).not.toBeNull();
+    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
+    expect(ring?.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
+  });
+
+  it('keeps the generated paper texture at the shared large-area health material size', () => {
+    expect(waterTrackerSource).toContain('var(--generated-health-paper-texture-size)');
+    expect(waterTrackerSource).toContain("backgroundPosition: '52% 30%, center, center'");
+    expect(waterTrackerSource).not.toContain("backgroundSize: '520px 520px, 100% 100%, 100% 100%'");
   });
 });

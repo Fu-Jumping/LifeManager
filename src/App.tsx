@@ -21,6 +21,7 @@ import {
   CoffeeOutlined,
   BookOutlined,
   ProfileOutlined,
+  ProjectOutlined,
   RobotOutlined,
   SettingOutlined,
   CloseOutlined,
@@ -61,12 +62,14 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { greenhouseModalCompatClassNames } from './components/greenhouse-modal';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
 const loadStatisticsPage = () => import('./pages/Statistics');
 const loadCalendarPage = () => import('./pages/Calendar');
 const loadNotesPage = () => import('./pages/Notes');
+const loadProjectCompanionPage = () => import('./pages/ProjectCompanion');
 
 const TaskManager = React.lazy(loadTaskManagerPage);
 const FocusTimer = React.lazy(loadFocusTimerPage);
@@ -76,6 +79,7 @@ const CountdownTimer = React.lazy(() => import('./pages/CountdownTimer'));
 const CalendarPage = React.lazy(loadCalendarPage);
 const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
 const NotesPage = React.lazy(loadNotesPage);
+const ProjectCompanion = React.lazy(loadProjectCompanionPage);
 const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
@@ -135,6 +139,12 @@ const initialItems: MenuItem[] = [
     icon: <CheckSquareOutlined />,
     label: '任务管理',
     component: <TaskManager />,
+  },
+  {
+    key: '12',
+    icon: <ProjectOutlined />,
+    label: '项目陪跑',
+    component: <ProjectCompanion />,
   },
   {
     key: '5',
@@ -207,6 +217,12 @@ const initialItems: MenuItem[] = [
     component: <TaskManager />,
   },
   {
+    key: '12',
+    icon: <ProjectOutlined />,
+    label: '项目陪跑',
+    component: <ProjectCompanion />,
+  },
+  {
     key: '5',
     icon: <ThunderboltOutlined />,
     label: '习惯打卡',
@@ -246,8 +262,9 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeView: 'table',
   activeDate: '',
 };
-const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
-const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '9', '10']);
+const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12']);
+const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12']);
+const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7', '8']);
 const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
 const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
 
@@ -338,7 +355,31 @@ const resolveInitialPageKey = (visualPage: string | null): string => {
     return '9';
   }
 
+  if (visualPage === 'health-sleep' || visualPage === 'health-diet') {
+    return '8';
+  }
+
   return '1';
+};
+
+const resolveInitialHealthRecordRestoreState = (
+  visualPage: string | null,
+): AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null => {
+  if (visualPage === 'health-sleep') {
+    return {
+      selectedDate: FIGMA_GREENHOUSE_VISUAL_DATE,
+      activeSection: 'sleep',
+    };
+  }
+
+  if (visualPage === 'health-diet') {
+    return {
+      selectedDate: FIGMA_GREENHOUSE_VISUAL_DATE,
+      activeSection: 'diet',
+    };
+  }
+
+  return null;
 };
 
 const resolveInitialNotesEntryMode = (
@@ -390,7 +431,7 @@ const AppInner: React.FC = () => {
   ));
   const [healthRecordRestoreState, setHealthRecordRestoreState] = useState<
     AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null
-  >(null);
+  >(() => resolveInitialHealthRecordRestoreState(visualPage));
   const [healthRecordAIContextState, setHealthRecordAIContextState] = useState<
     AIAssistantHealthRecordSourceState | null
   >(null);
@@ -936,6 +977,9 @@ const AppInner: React.FC = () => {
         />
       );
     }
+    if (pageKey === '12') {
+      return <ProjectCompanion />;
+    }
     if (pageKey === '3') {
       return <FocusTimer onFullscreenChange={setIsFocusFullscreen} />;
     }
@@ -987,7 +1031,9 @@ const AppInner: React.FC = () => {
     ? sharedGreenhousePageLoadingFallback
     : scenicPageLoadingFallback;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
-  const showGlobalAIFloat = !isFocusFullscreen && currentKey !== '11';
+  const showGlobalAIFloat = !isFocusFullscreen
+    && currentKey !== '11'
+    && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
   const sidebarMenuFallback = (
     <SidebarMenuStatic
       items={menuItems}
@@ -1331,6 +1377,7 @@ const AppInner: React.FC = () => {
         onClose={handleCloseAIDrawer}
         closable={false}
         destroyOnClose={false}
+        rootClassName={greenhouseModalCompatClassNames.drawer}
         extra={(
           <Space size={8}>
             <Button

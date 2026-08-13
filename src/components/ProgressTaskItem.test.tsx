@@ -195,7 +195,46 @@ describe('ProgressTaskItem', () => {
 
     await waitFor(() => {
       expect(mockedApplyTaskProgress).toHaveBeenCalledTimes(1);
+      expect(mockedApplyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({ source: 'daily' }));
       expect(onUpdate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('supports the project companion manager progress source without changing the default', async () => {
+    const mockedApplyTaskProgress = vi.mocked(applyTaskProgress);
+    mockedApplyTaskProgress.mockResolvedValueOnce({
+      changed: true,
+      reopened: false,
+      tasks: [],
+      progressRecords: [],
+    });
+    const task: any = {
+      id: 'pc-manager-source',
+      title: 'Manager Source Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(
+      <ProgressTaskItem
+        task={task}
+        progressSource="manager"
+        onUpdate={vi.fn()}
+        onStartFocus={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByLabelText('plus')[0]);
+
+    await waitFor(() => {
+      expect(mockedApplyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({ source: 'manager' }));
     });
   });
 });

@@ -243,19 +243,33 @@
 }
 
 .statistics-range-picker {
+  --statistics-range-picker-width: clamp(168px, 12.8vw, 204px);
   display: inline-flex;
   align-items: center;
   min-height: 42px;
-  flex: 0 0 clamp(172px, 12.6vw, 206px);
-  width: clamp(172px, 12.6vw, 206px);
-  min-width: clamp(172px, 12.6vw, 206px);
-  max-width: clamp(172px, 12.6vw, 206px);
+  flex: 0 0 var(--statistics-range-picker-width);
+  width: var(--statistics-range-picker-width);
+  min-width: var(--statistics-range-picker-width);
+  max-width: var(--statistics-range-picker-width);
   justify-content: center;
   padding: 0 12px;
   overflow: hidden;
   color: var(--statistics-green);
   font-size: clamp(12px, 0.78vw, 14px);
   white-space: nowrap;
+}
+
+.statistics-range-picker--today {
+  --statistics-range-picker-width: clamp(132px, 10.2vw, 164px);
+}
+
+.statistics-range-picker--week,
+.statistics-range-picker--month {
+  --statistics-range-picker-width: clamp(168px, 12.8vw, 204px);
+}
+
+.statistics-range-picker--custom {
+  --statistics-range-picker-width: clamp(236px, 18vw, 274px);
 }
 
 .statistics-range-picker > span,
@@ -278,6 +292,20 @@
   box-shadow: none;
   background: transparent;
   padding: 0;
+  width: 100%;
+}
+
+.statistics-range-picker .ant-picker-range {
+  min-width: 0;
+}
+
+.statistics-range-picker .ant-picker-range .ant-picker-input {
+  flex: 1 1 0;
+}
+
+.statistics-range-picker .ant-picker-separator {
+  flex: 0 0 auto;
+  padding-inline: 3px;
 }
 
 .statistics-export-button {
@@ -1222,10 +1250,6 @@
   }
 
   .statistics-range-picker {
-    flex-basis: 174px;
-    width: 174px;
-    min-width: 174px;
-    max-width: 174px;
     padding-inline: 12px;
   }
 

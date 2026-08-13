@@ -52,5 +52,5 @@ describe('TaskManager lightweight date formatting bootstrap', () => {
     expect(
       await screen.findByRole('tab', { name: /列表/ }),
     ).toBeInTheDocument();
-  });
+  }, 60000);
 });

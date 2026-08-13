@@ -5,7 +5,6 @@ import {
   Descriptions,
   Divider,
   InputNumber,
-  Modal,
   Popconfirm,
   Progress,
   Radio,
@@ -33,6 +32,7 @@ import {
   greenhouseModalFloatingPanelClassNames,
   type GreenhouseModalAction,
 } from './greenhouse-modal';
+import { IconLabel } from './generated-icons/IconLabel';
 
 const { Text, Title } = Typography;
 
@@ -382,16 +382,28 @@ const TaskInfoModal: React.FC<Props> = ({
                 </div>
                 <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   <Tag color={TASK_STATUSES[currentTask.status || 'todo'].color}>
-                    {TASK_STATUSES[currentTask.status || 'todo'].emoji} {TASK_STATUSES[currentTask.status || 'todo'].label}
+                    <IconLabel
+                      name={TASK_STATUSES[currentTask.status || 'todo'].iconName}
+                      label={TASK_STATUSES[currentTask.status || 'todo'].label}
+                      size={14}
+                    />
                   </Tag>
                   {currentTask.scene && TASK_SCENES[currentTask.scene] && (
                     <Tag color={TASK_SCENES[currentTask.scene].color}>
-                      {TASK_SCENES[currentTask.scene].emoji} {TASK_SCENES[currentTask.scene].label}
+                      <IconLabel
+                        name={TASK_SCENES[currentTask.scene].iconName}
+                        label={TASK_SCENES[currentTask.scene].label}
+                        size={14}
+                      />
                     </Tag>
                   )}
                   {currentTask.quadrant && TASK_QUADRANTS[currentTask.quadrant] && (
                     <Tag color={TASK_QUADRANTS[currentTask.quadrant].color}>
-                      {TASK_QUADRANTS[currentTask.quadrant].emoji} {TASK_QUADRANTS[currentTask.quadrant].label}
+                      <IconLabel
+                        name={TASK_QUADRANTS[currentTask.quadrant].iconName}
+                        label={TASK_QUADRANTS[currentTask.quadrant].label}
+                        size={14}
+                      />
                     </Tag>
                   )}
                   {currentTask.isDailyPlan && <Tag color="blue">{TEXT.featuredTask}</Tag>}
@@ -467,17 +479,25 @@ const TaskInfoModal: React.FC<Props> = ({
               </div>
             )}
 
-            <Modal
+            <GreenhouseModal
               title={TEXT.supplement}
               open={isSupplementOpen}
-              onCancel={() => setIsSupplementOpen(false)}
-              onOk={handleSubmitSupplement}
-              okText={TEXT.confirm}
-              cancelText={TEXT.cancel}
-              confirmLoading={isActing}
+              onClose={() => setIsSupplementOpen(false)}
+              kind="form"
+              size="compact"
+              stackLevel={2}
+              fixedFooter
+              footer={
+                <div className="greenhouse-modal-compact-actions">
+                  <Button onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</Button>
+                  <Button type="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
+                    {TEXT.confirm}
+                  </Button>
+                </div>
+              }
               destroyOnHidden
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="greenhouse-modal-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Radio.Group value={supplementMode} onChange={(event) => setSupplementMode(event.target.value)}>
                   <Radio value="absolute">{TEXT.editAbsolute}</Radio>
                   <Radio value="delta">{TEXT.editDelta}</Radio>
@@ -494,7 +514,7 @@ const TaskInfoModal: React.FC<Props> = ({
                   <div style={{ color: 'var(--color-text-secondary)' }}>{progressConfig?.unit || ''}</div>
                 </div>
               </div>
-            </Modal>
+            </GreenhouseModal>
 
             <Divider style={{ margin: '16px 0' }} />
 

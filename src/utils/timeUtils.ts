@@ -1,5 +1,6 @@
 // src/utils/timeUtils.ts
 import dayjs from 'dayjs';
+import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
 import type { AppSettings } from '../types';
 import { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
 export { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
@@ -15,22 +16,29 @@ export type CompanionGreetingContext = {
 
 type CompanionGreetingResult = {
     greeting: string;
-    icon: string;
+    iconName: GeneratedIconName;
     supportingText: string;
     scene: CompanionScene;
 };
 
 type CompanionCopy = {
-    icon: string;
     withName: string[];
     withoutName: string[];
     supporting: string[];
 };
 
+const COMPANION_SCENE_ICON_NAMES: Record<CompanionScene, GeneratedIconName> = {
+    day_open: 'companion-day-open',
+    busy_day: 'companion-busy-day',
+    light_day: 'companion-light-day',
+    focused_day: 'companion-focused-day',
+    evening_wrap: 'companion-evening-wrap',
+    late_night: 'companion-late-night',
+};
+
 const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Record<CompanionScene, CompanionCopy>> = {
     gentle: {
         day_open: {
-            icon: '🌤️',
             withName: [
                 '早上好，{name}。今天照常开始。',
                 '早上好，{name}。先把日期记下，再看手头的事。',
@@ -57,7 +65,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         busy_day: {
-            icon: '🗂️',
             withName: [
                 '{name}，今天事情不少，先做最要紧的一件。',
                 '{name}，今天排得满，先把手头这件办完。',
@@ -84,7 +91,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         light_day: {
-            icon: '🍃',
             withName: [
                 '{name}，今天事情不多，慢慢记就好。',
                 '{name}，今天页上空些，也很清爽。',
@@ -111,7 +117,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         focused_day: {
-            icon: '✨',
             withName: [
                 '{name}，今天已经做了不少，先歇一歇再看。',
                 '{name}，今天手上有进展，先缓口气。',
@@ -138,7 +143,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         evening_wrap: {
-            icon: '🌆',
             withName: [
                 '晚上好，{name}。今天辛苦了。',
                 '晚上好，{name}。先把今天记到这里。',
@@ -165,7 +169,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         late_night: {
-            icon: '🌙',
             withName: [
                 '夜深了，{name}。能放的先放一放。',
                 '夜深了，{name}。写完这一点就歇吧。',
@@ -194,7 +197,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
     },
     calm: {
         day_open: {
-            icon: '🌥️',
             withName: [
                 '早上好，{name}。今天照旧。',
                 '早上好，{name}。先记日期，再看事情。',
@@ -221,7 +223,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         busy_day: {
-            icon: '🧾',
             withName: [
                 '{name}，今天事情多，先做最紧的一件。',
                 '{name}，先把手头这项办完。',
@@ -248,7 +249,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         light_day: {
-            icon: '🫧',
             withName: [
                 '{name}，今天不算忙。',
                 '{name}，今天空些，也好。',
@@ -275,7 +275,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         focused_day: {
-            icon: '📘',
             withName: [
                 '{name}，今天已经做了不少。',
                 '{name}，先歇一会儿，再往下看。',
@@ -302,7 +301,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         evening_wrap: {
-            icon: '🌃',
             withName: [
                 '晚上好，{name}。今天辛苦了。',
                 '晚上好，{name}。写几句就收笔。',
@@ -329,7 +327,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         late_night: {
-            icon: '🌙',
             withName: [
                 '夜深了，{name}。早点休息。',
                 '{name}，已经很晚了。',
@@ -358,7 +355,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
     },
     light: {
         day_open: {
-            icon: '🌤️',
             withName: [
                 '早上好，{name}。今天先写一笔。',
                 '早上好，{name}。先把眼前的小事做好。',
@@ -385,7 +381,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         busy_day: {
-            icon: '📚',
             withName: [
                 '{name}，今天事情多，先办最先这一件。',
                 '{name}，先把手边这项落定。',
@@ -412,7 +407,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         light_day: {
-            icon: '☁️',
             withName: [
                 '{name}，今天轻些，照常过就好。',
                 '{name}，今天事不多，记几句便够了。',
@@ -439,7 +433,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         focused_day: {
-            icon: '📝',
             withName: [
                 '{name}，今天已有些进展，先歇一歇。',
                 '{name}，这一阵做得不错，先缓口气。',
@@ -466,7 +459,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         evening_wrap: {
-            icon: '🌇',
             withName: [
                 '晚上好，{name}。今天先写到这里。',
                 '晚上好，{name}。记几句就好。',
@@ -493,7 +485,6 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
             ],
         },
         late_night: {
-            icon: '🌙',
             withName: [
                 '夜深了，{name}。写完就歇吧。',
                 '{name}，已经很晚了，早些休息。',
@@ -630,7 +621,7 @@ export const getGreetingMessage = (
     return {
         greeting: interpolateCompanionText(greetingTemplate, name),
         supportingText: interpolateCompanionText(supportingTemplate, name),
-        icon: copy.icon,
+        iconName: COMPANION_SCENE_ICON_NAMES[scene],
         scene,
     };
 };

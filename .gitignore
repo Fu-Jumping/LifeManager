@@ -15,6 +15,7 @@ node_modules
 
 # Build outputs
 dist
+.dist-stale-quarantined/
 dist-ssr
 dist-electron/
 release/
@@ -24,6 +25,10 @@ lifemanager/
 /output/
 /artifacts/
 /.playwright-cli/
+
+# Python cache
+__pycache__/
+*.pyc
 
 # Local env
 *.local

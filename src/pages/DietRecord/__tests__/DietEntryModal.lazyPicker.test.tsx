@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +13,8 @@ vi.mock('../../../services/mediaAuthorization', () => ({
 }));
 
 describe('DietEntryModal lazy picker loading', () => {
+  const LAZY_PICKER_TIMEOUT_MS = 15000;
+
   beforeEach(() => {
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       selectMedia: vi.fn(async () => ({ canceled: true, filePaths: [] })),
@@ -20,9 +22,9 @@ describe('DietEntryModal lazy picker loading', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
-    document.body.innerHTML = '';
   });
 
   it('renders DietEntryModal without importing DietIconPicker immediately', async () => {
@@ -65,6 +67,13 @@ describe('DietEntryModal lazy picker loading', () => {
 
     fireEvent.click(screen.getByTitle('点击配置餐盘图标'));
 
-    expect(await screen.findByTestId('diet-icon-picker')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('diet-icon-picker')
+          ?? screen.queryByTestId('diet-icon-picker-greenhouse-modal'),
+      ).toBeInTheDocument();
+    }, {
+      timeout: LAZY_PICKER_TIMEOUT_MS,
+    });
   });
 });

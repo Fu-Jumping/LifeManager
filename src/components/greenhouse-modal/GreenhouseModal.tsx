@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
@@ -524,6 +524,12 @@ const GreenhouseModal: React.FC<GreenhouseModalProps> = ({
       clearHeightTransitionReadyTimer();
     };
   }, [clearHeightTransitionReadyTimer, clearMeasureFrame, isClosing, isPresented, measureShellHeight]);
+
+  useLayoutEffect(() => {
+    if (!isPresented || isClosing || typeof window === 'undefined') return;
+
+    measureShellHeight();
+  });
 
   useEffect(() => {
     if (open) return undefined;

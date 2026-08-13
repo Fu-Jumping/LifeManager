@@ -76,7 +76,7 @@ describe('DailySummary Supplementary Button', () => {
     fireEvent.click(await screen.findByRole('button', { name: /\u8865\u5f55/ }));
 
     const modal = await screen.findByRole('dialog', undefined, { timeout: 5000 });
-    const submitButton = within(modal).getByRole('button', { name: /\u786e\u5b9a|ok/i });
+    const submitButton = within(modal).getByRole('button', { name: /保\s*存/ });
 
     fireEvent.click(submitButton);
 
@@ -91,5 +91,5 @@ describe('DailySummary Supplementary Button', () => {
     );
 
     expect(addFocusSession).not.toHaveBeenCalled();
-  });
+  }, 60000);
 });

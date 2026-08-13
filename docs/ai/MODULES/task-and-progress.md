@@ -59,6 +59,8 @@
 - 最小/最大宽度约束
 - 拖拽后影响任务条起点、网格偏移、左侧 sticky 区
 - 只在会话内保留，不写设置
+- 默认初始范围优先覆盖 `今天` 附近；如果当前范围没有任务，近期历史任务会使用以今天为右边界的窗口保留今天标记，更早或更远任务才按最近任务日期兜底定位，避免首次进入时出现空白甘特。
+- `今天` 按钮始终回到真实今天的默认范围，不沿用兜底锚点。
 
 关键词：
 
@@ -129,3 +131,15 @@
 - `task-calendar-scroll-container`
 - `task-gantt-label-resize-handle`
 - `useTransientScrollbar`
+
+## 7. 项目陪跑过渡入口
+
+当前新增的 `项目陪跑` 是兼容性过渡入口，导航稳定 key 为 `12`，默认展示进度任务。页面通过三段互斥切换进入：
+
+- `src/pages/ProjectCompanion/index.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
+
+项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并复用 `TaskManagerProgressView`、`ProgressTaskItem`、`ProgressTaskInfoModal` 和 `TaskEditModal`。项目进度写入来源可选，旧任务管理默认使用 `daily`，项目陪跑传入已有的 `manager`，不增加同步协议值。
+
+任务管理旧入口和其中的进度视图继续保留；项目关联、六步创建向导、跨对象评分和历史迁移不属于当前阶段。项目陪跑不复制项目数据，也不建立新的关系表。

@@ -622,6 +622,7 @@
   color: var(--daily-summary-garden-text-soft);
   font-size: 13px;
   line-height: 1.5;
+  text-wrap: balance;
 }
 
 .daily-summary-diet-card {
@@ -1240,6 +1241,7 @@
   grid-area: copy;
   min-width: 0;
   line-height: 1.45;
+  text-wrap: balance;
 }
 
 .daily-summary-goals-card__empty-block > .ant-btn {
@@ -1332,15 +1334,20 @@
 }
 
 .daily-summary-tomorrow-card__empty-copy {
-  font-size: 24px;
+  font-size: clamp(21px, 1.35vw, 24px);
   line-height: 1.08;
   font-weight: 700;
   color: var(--daily-summary-garden-text);
+  text-wrap: balance;
 }
 
 .daily-summary-tomorrow-card__empty-subtitle {
+  max-width: 13em;
+  margin: 0 auto;
   font-size: 14px;
+  line-height: 1.45;
   color: var(--daily-summary-garden-text-soft);
+  text-wrap: balance;
 }
 
 @media (max-width: 1500px) {
@@ -2792,11 +2799,9 @@
 .daily-summary-garden__botanical--journal-left-vine {
   left: calc(-22 / 379 * 100%);
   top: calc(-2 / 496 * 100%);
-  width: calc(48 / 379 * 100%);
-  aspect-ratio: 48 / 209;
-  background-repeat: no-repeat;
-  background-position: -52px -11px;
-  background-size: 325% 111.96%;
+  width: calc(54 / 379 * 100%);
+  height: auto;
+  image-rendering: auto;
 }
 
 .daily-summary-garden__botanical--journal-flower-trail {
@@ -2853,11 +2858,9 @@
 .daily-summary-garden__botanical--tomorrow-right-vine {
   left: calc(352 / 415 * 100%);
   top: calc(1 / 668 * 100%);
-  width: calc(63 / 415 * 100%);
-  aspect-ratio: 63 / 243;
-  background-repeat: no-repeat;
-  background-position: -52px -1px;
-  background-size: 258.47% 100.11%;
+  width: calc(54 / 415 * 100%);
+  height: auto;
+  image-rendering: auto;
   transform: scaleX(-1);
 }
 

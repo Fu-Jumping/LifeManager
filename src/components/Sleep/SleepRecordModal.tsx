@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Form,
   TimePicker,
   Input,
@@ -24,6 +23,9 @@ import { getDB } from '../../services/db';
 import { SLEEP_TAGS, QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
+import { IconLabel } from '../generated-icons/IconLabel';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -118,28 +120,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [quality, setQuality] = useState<number>(3);
   const [existingRecord, setExistingRecord] = useState<SleepRecord | null>(null);
-  const [hasUserInput, setHasUserInput] = useState(false);
-  const applyingSystemValuesRef = useRef(false);
-  const systemValuesTimerRef = useRef<number | null>(null);
-
-  const applySystemValues = (values: Partial<SleepFormValues>) => {
-    applyingSystemValuesRef.current = true;
-    if (systemValuesTimerRef.current !== null) {
-      window.clearTimeout(systemValuesTimerRef.current);
-    }
-    form.setFieldsValue(values);
-    systemValuesTimerRef.current = window.setTimeout(() => {
-      applyingSystemValuesRef.current = false;
-      systemValuesTimerRef.current = null;
-    }, 16);
-  };
-
-  useEffect(() => () => {
-    if (systemValuesTimerRef.current !== null) {
-      window.clearTimeout(systemValuesTimerRef.current);
-      systemValuesTimerRef.current = null;
-    }
-  }, []);
+  const [isFormReady, setIsFormReady] = useState(false);
 
   useEffect(() => {
     if (!visible) {
@@ -148,13 +129,19 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       setSelectedTags([]);
       setQuality(3);
       setExistingRecord(null);
-      setHasUserInput(false);
+      setIsFormReady(false);
       return;
     }
 
+    let cancelled = false;
     const loadData = async () => {
+      setIsFormReady(false);
       try {
         const db = await getDB();
+        if (cancelled) {
+          return;
+        }
+
         const record = db.sleepRecords?.find((item) => (
           item.date === currentDate && isActiveSyncEntity(item)
         ));
@@ -165,9 +152,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           setExistingRecord(record);
           setQuality(record.quality);
           setSelectedTags(record.tags || []);
-          setHasUserInput(false);
           setDuration(formatDurationLabel(resolveDurationMinutes(bedTime, wakeTime)));
-          applySystemValues({
+          form.setFieldsValue({
             bedTime,
             wakeTime,
             quality: record.quality,
@@ -177,6 +163,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             memo: record.memo,
             naps: mapNapsToFormValues(record.naps),
           });
+          setIsFormReady(true);
           return;
         }
 
@@ -185,9 +172,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         setExistingRecord(null);
         setQuality(3);
         setSelectedTags([]);
-        setHasUserInput(false);
         setDuration(formatDurationLabel(resolveDurationMinutes(defaultBed, defaultWake)));
-        applySystemValues({
+        form.setFieldsValue({
           bedTime: defaultBed,
           wakeTime: defaultWake,
           quality: 3,
@@ -197,19 +183,19 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           memo: '',
           naps: [],
         });
+        setIsFormReady(true);
       } catch (error) {
         console.error('Failed to load sleep record', error);
       }
     };
 
-      void loadData();
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [currentDate, form, visible]);
 
   const handleValuesChange = (changed: Partial<SleepFormValues>, all: SleepFormValues) => {
-    if (!applyingSystemValuesRef.current || form.isFieldsTouched(true)) {
-      setHasUserInput(true);
-    }
-
     if (changed.bedTime || changed.wakeTime) {
       if (all.bedTime && all.wakeTime) {
         setDuration(formatDurationLabel(resolveDurationMinutes(all.bedTime, all.wakeTime)));
@@ -221,7 +207,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const toggleTag = (tagValue: string) => {
-    setHasUserInput(true);
     setSelectedTags((current) => (
       current.includes(tagValue)
         ? current.filter((item) => item !== tagValue)
@@ -230,11 +215,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const handleSubmit = async () => {
-    if (!existingRecord && !hasUserInput) {
-      message.warning('请先填写或调整睡眠信息后再保存');
-      return;
-    }
-
     try {
       setLoading(true);
       const values = await form.validateFields();
@@ -248,7 +228,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         bedTime: values.bedTime.format('HH:mm'),
         wakeTime: values.wakeTime.format('HH:mm'),
         duration: durationMinutes,
-        quality: values.quality as SleepRecord['quality'],
+        quality: (values.quality ?? quality ?? 3) as SleepRecord['quality'],
         tags: selectedTags,
         memo: values.memo?.trim() || undefined,
         sleepLatencyMinutes: values.sleepLatencyMinutes,
@@ -294,26 +274,31 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     }
   };
 
-  const canSave = existingRecord !== null || hasUserInput;
+  const canSave = isFormReady;
+  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
   return (
     <>
       <Form form={form} component={false} />
-      <Modal
-        title={`记录睡眠 (${currentDate})`}
+      <GreenhouseModal
+        title={existingRecord ? '编辑睡眠' : '记录睡眠'}
+        subtitle={currentDate}
         open={visible}
-        onCancel={onCancel}
-        centered
-        width={720}
-        styles={{
-          body: { padding: 0, overflow: 'hidden' },
-          wrapper: { overflowY: 'hidden' },
-        }}
+        onClose={onCancel}
+        kind="form"
+        size="standard"
+        width={760}
+        fixedFooter
+        closeLabel="关闭睡眠记录"
+        dataTestId="sleep-record-greenhouse-modal"
+        className="sleep-record-greenhouse-modal"
         footer={[
           existingRecord ? (
             <Button
               key="delete"
               danger
+              className="sleep-record-greenhouse-form__delete"
               onClick={() => void handleDelete()}
               loading={loading}
             >
@@ -336,63 +321,61 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       >
         <div
           data-testid="sleep-record-modal-scroll"
-          className={modalBodyScrollbar.scrollbarClassName}
+          className={`sleep-record-greenhouse-scroll ${modalBodyScrollbar.scrollbarClassName}`}
           onScroll={modalBodyScrollbar.handleScroll}
-          style={{
-            maxHeight: 'min(calc(100vh - 320px), 560px)',
-            overflowY: 'auto',
-            overflowX: 'hidden',
-            padding: '20px 24px 8px',
-          }}
         >
           <Form<SleepFormValues>
             form={form}
             layout="vertical"
+            className="sleep-record-greenhouse-form"
             onValuesChange={handleValuesChange}
           >
-            <Form.Item label="夜间睡眠时间" required style={{ marginBottom: 0 }}>
-              <Space align="baseline">
+            <Form.Item label="夜间睡眠时间" required className="sleep-record-greenhouse-form__night-time" style={{ marginBottom: 0 }}>
+              <Space align="baseline" className="sleep-record-greenhouse-form__time-row">
                 <Form.Item name="bedTime" rules={[{ required: true, message: '请选择入睡时间' }]}>
-                  <TimePicker format="HH:mm" placeholder="入睡时间" minuteStep={5} />
+                  <TimePicker
+                    format="HH:mm"
+                    placeholder="入睡时间"
+                    minuteStep={5}
+                    classNames={timePickerClassNames}
+                  />
                 </Form.Item>
                 <span style={{ color: 'var(--color-text-secondary)' }}>至</span>
                 <Form.Item name="wakeTime" rules={[{ required: true, message: '请选择起床时间' }]}>
-                  <TimePicker format="HH:mm" placeholder="起床时间" minuteStep={5} />
+                  <TimePicker
+                    format="HH:mm"
+                    placeholder="起床时间"
+                    minuteStep={5}
+                    classNames={timePickerClassNames}
+                  />
                 </Form.Item>
               </Space>
             </Form.Item>
 
-            <div style={{ textAlign: 'center', marginBottom: 20, marginTop: -12 }}>
+            <div className="sleep-record-greenhouse-form__duration">
               <Text type="secondary">睡眠时长: </Text>
-              <Text strong style={{ fontSize: 18, color: 'var(--color-primary)' }}>{duration}</Text>
+              <Text strong>{duration}</Text>
             </div>
 
-            <Form.Item label="睡眠质量" name="quality" rules={[{ required: true }]}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 12px' }}>
+            <Form.Item label="睡眠质量" name="quality" rules={[{ required: true }]} className="sleep-record-greenhouse-form__quality">
+              <div className="sleep-record-greenhouse-form__quality-grid">
                 {QUALITY_OPTIONS.map((option) => (
                   <div
                     key={option.value}
+                    className={`sleep-record-greenhouse-form__quality-option${quality === option.value ? ' is-selected' : ''}`}
                     onClick={() => {
-                      setHasUserInput(true);
                       setQuality(option.value);
                       form.setFieldsValue({ quality: option.value });
                     }}
-                    style={{
-                      cursor: 'pointer',
-                      textAlign: 'center',
-                      opacity: quality === option.value ? 1 : 0.4,
-                      transform: quality === option.value ? 'scale(1.1)' : 'scale(1)',
-                      transition: 'all 0.2s',
-                    }}
                   >
-                    <div style={{ fontSize: 24 }}>{option.emoji}</div>
+                    <GeneratedIcon name={option.iconName} size={24} label={option.label} decorative />
                     <div style={{ fontSize: 12 }}>{option.label}</div>
                   </div>
                 ))}
               </div>
             </Form.Item>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+            <div className="sleep-record-greenhouse-form__metric-grid">
               <Form.Item label="入睡耗时(分钟)" name="sleepLatencyMinutes">
                 <InputNumber min={0} max={360} precision={0} style={{ width: '100%' }} placeholder="选填" />
               </Form.Item>
@@ -403,20 +386,21 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                 <Select
                   allowClear
                   placeholder="选填"
+                  classNames={selectClassNames}
                   options={WAKE_ENERGY_OPTIONS.map((item) => ({
                     value: item.value,
-                    label: `${item.emoji} ${item.label}`,
+                    label: <IconLabel name={item.iconName} label={item.label} size={14} />,
                   }))}
                 />
               </Form.Item>
             </div>
 
             <Form.Item label="影响因素">
-              <div style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>
+              <div className="sleep-record-greenhouse-form__tag-group sleep-record-greenhouse-form__tag-group--negative">
+                <div className="sleep-record-greenhouse-form__tag-label">
                   消极因素 (睡前/日间)
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <div className="sleep-record-greenhouse-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'negative').map((tag) => (
                     <Tag.CheckableTag
                       key={tag.value}
@@ -429,17 +413,17 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      {tag.label}
+                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
                     </Tag.CheckableTag>
                   ))}
                 </div>
               </div>
 
-              <div>
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginBottom: 4 }}>
+              <div className="sleep-record-greenhouse-form__tag-group sleep-record-greenhouse-form__tag-group--positive">
+                <div className="sleep-record-greenhouse-form__tag-label">
                   积极因素 (助眠/习惯)
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <div className="sleep-record-greenhouse-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'positive').map((tag) => (
                     <Tag.CheckableTag
                       key={tag.value}
@@ -452,7 +436,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      {tag.label}
+                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
                     </Tag.CheckableTag>
                   ))}
                 </div>
@@ -462,30 +446,36 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             <Divider style={{ margin: '8px 0 16px' }}>午睡补记（可选）</Divider>
             <Form.List name="naps">
               {(fields, { add, remove }) => (
-                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+                <Space orientation="vertical" size={12} className="sleep-record-greenhouse-form__nap-list">
                   {fields.map((field, index) => (
                     <div
                       key={field.key}
-                      style={{
-                        border: '1px solid var(--color-border-light)',
-                        borderRadius: 12,
-                        padding: 12,
-                      }}
+                      className="sleep-record-greenhouse-form__nap-card"
                     >
-                      <div style={{ display: 'grid', gridTemplateColumns: '120px 120px minmax(0, 1fr) auto', gap: 10 }}>
+                      <div className="sleep-record-greenhouse-form__nap-grid">
                         <Form.Item
                           name={[field.name, 'startTime']}
                           label={index === 0 ? '开始' : undefined}
                           style={{ marginBottom: 0 }}
                         >
-                          <TimePicker format="HH:mm" minuteStep={5} style={{ width: '100%' }} />
+                          <TimePicker
+                            format="HH:mm"
+                            minuteStep={5}
+                            style={{ width: '100%' }}
+                            classNames={timePickerClassNames}
+                          />
                         </Form.Item>
                         <Form.Item
                           name={[field.name, 'endTime']}
                           label={index === 0 ? '结束' : undefined}
                           style={{ marginBottom: 0 }}
                         >
-                          <TimePicker format="HH:mm" minuteStep={5} style={{ width: '100%' }} />
+                          <TimePicker
+                            format="HH:mm"
+                            minuteStep={5}
+                            style={{ width: '100%' }}
+                            classNames={timePickerClassNames}
+                          />
                         </Form.Item>
                         <Form.Item
                           name={[field.name, 'note']}
@@ -497,7 +487,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         <Button
                           danger
                           onClick={() => {
-                            setHasUserInput(true);
                             remove(field.name);
                           }}
                           style={{ alignSelf: index === 0 ? 'end' : 'center' }}
@@ -509,8 +498,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                   ))}
                   <Button
                     type="dashed"
+                    className="sleep-record-greenhouse-form__add-nap"
                     onClick={() => {
-                      setHasUserInput(true);
                       add({ id: uuidv4() });
                     }}
                   >
@@ -520,12 +509,12 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               )}
             </Form.List>
 
-            <Form.Item label="备注" name="memo" style={{ marginTop: 16 }}>
+            <Form.Item label="备注" name="memo" className="sleep-record-greenhouse-form__memo">
               <TextArea rows={2} placeholder="例如：梦醒次数多，早起偏困。" maxLength={200} />
             </Form.Item>
           </Form>
         </div>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

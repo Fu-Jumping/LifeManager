@@ -26,6 +26,11 @@ import {
 import CustomLoading from '../../components/CustomLoading';
 import FileTree from './components/FileSidebar/FileTree';
 import NotesTopBar from './components/TopBar/NotesTopBar';
+import {
+  GreenhouseModal,
+  greenhouseModalCompatClassNames,
+  greenhouseModalFloatingPanelClassNames,
+} from '../../components/greenhouse-modal';
 import { useFileSystem } from './hooks/useFileSystem';
 import {
   getBasename,
@@ -409,6 +414,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
+      rootClassName: greenhouseModalCompatClassNames.root,
+      className: greenhouseModalCompatClassNames.confirm,
       onOk: () => deleteNode(path),
     });
   };
@@ -840,7 +847,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                 {isSearchMode ? (
                   renderSearchContent()
                 ) : (
-                  <Dropdown menu={sidebarContextMenu} trigger={['contextMenu']}>
+                  <Dropdown
+                    menu={sidebarContextMenu}
+                    trigger={['contextMenu']}
+                    classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+                  >
                     <div className="notes-tree">
                       {isLoading && fileTree.length === 0 ? (
                         <div className="notes-loading">
@@ -1036,15 +1047,28 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           )
         : null}
 
-      <Modal
+      <GreenhouseModal
         title="重命名"
         open={isRenameModalOpen}
-        onOk={handleRenameSubmit}
-        onCancel={() => setIsRenameModalOpen(false)}
+        onClose={() => setIsRenameModalOpen(false)}
+        kind="form"
+        size="compact"
+        width={520}
+        fixedFooter
+        closeLabel="关闭重命名"
+        dataTestId="notes-rename-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={() => setIsRenameModalOpen(false)}>
+            取消
+          </Button>,
+          <Button key="submit" type="primary" onClick={handleRenameSubmit}>
+            保存
+          </Button>,
+        ]}
         destroyOnHidden
-        centered
       >
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack notes-rename-greenhouse-form">
+          <section className="greenhouse-modal-section-card">
           <Form.Item
             name="name"
             label="名称"
@@ -1052,18 +1076,32 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           >
             <Input autoFocus />
           </Form.Item>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
 
-      <Modal
+      <GreenhouseModal
         title={createType === 'file' ? '新建笔记' : '新建文件夹'}
         open={isCreateModalOpen}
-        onOk={handleCreateSubmit}
-        onCancel={() => setIsCreateModalOpen(false)}
+        onClose={() => setIsCreateModalOpen(false)}
+        kind="form"
+        size="compact"
+        width={520}
+        fixedFooter
+        closeLabel={createType === 'file' ? '关闭新建笔记' : '关闭新建文件夹'}
+        dataTestId="notes-create-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={() => setIsCreateModalOpen(false)}>
+            取消
+          </Button>,
+          <Button key="submit" type="primary" onClick={handleCreateSubmit}>
+            创建
+          </Button>,
+        ]}
         destroyOnHidden
-        centered
       >
-        <Form form={createForm} layout="vertical">
+        <Form form={createForm} layout="vertical" className="greenhouse-modal-form-stack notes-create-greenhouse-form">
+          <section className="greenhouse-modal-section-card">
           <Form.Item
             name="name"
             label="名称"
@@ -1074,8 +1112,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
               placeholder={createType === 'file' ? 'My Note（自动补全 .md）' : 'My Folder'}
             />
           </Form.Item>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </div>
   );
 };

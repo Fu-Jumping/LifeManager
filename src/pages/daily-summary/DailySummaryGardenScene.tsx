@@ -10,7 +10,8 @@ import tomorrowVineChain from '../../assets/daily-summary-garden/tomorrow-vine-c
 import tomorrowVineChainAlt from '../../assets/daily-summary-garden/tomorrow-vine-chain-alt.png';
 import vineFlowerTrail from '../../assets/daily-summary-garden/vine-flower-trail.png';
 import vineLeftSprig from '../../assets/daily-summary-garden/vine-left-sprig.png';
-import vineThinTrail from '../../assets/daily-summary-garden/vine-thin-trail.png';
+import journalCornerVine from '../../assets/daily-summary-garden/woodleaf/vine-curl-thin.png';
+import tomorrowCornerVine from '../../assets/daily-summary-garden/woodleaf/vine-slim.png';
 import type { DailySummaryGardenCardKey, DailySummaryGardenLayoutColumn, DailySummaryGardenLayoutItem } from './gardenLayout';
 import './DailySummaryGardenScene.css';
 
@@ -46,9 +47,10 @@ const renderSlotDecor = (
   if (key === 'journal') {
     return (
       <span className="daily-summary-garden__decor-layer" aria-hidden="true">
-        <span
+        <img
           className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--journal-left-vine"
-          style={{ backgroundImage: `url(${vineThinTrail})` }}
+          src={journalCornerVine}
+          alt=""
         />
         <span
           className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--journal-flower-trail"
@@ -92,9 +94,10 @@ const renderSlotDecor = (
           src={tomorrowVineChain}
           alt=""
         />
-        <span
+        <img
           className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-right-vine"
-          style={{ backgroundImage: `url(${vineLeftSprig})` }}
+          src={tomorrowCornerVine}
+          alt=""
         />
         <img
           className="daily-summary-garden__decor daily-summary-garden__botanical daily-summary-garden__botanical--tomorrow-flowers"

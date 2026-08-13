@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/CourseEditModal.tsx
 import React, { useEffect, useState } from 'react';
-import { Button, Form, Input, InputNumber, Modal, Popconfirm, Radio, Select, Space, TimePicker, message } from 'antd';
+import { Button, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, TimePicker, message } from 'antd';
 import { DeleteOutlined, MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,6 +10,7 @@ import {
   softDeleteCourse,
 } from '../../../commands/calendar';
 import type { Course, CourseSchedule } from '../../../types';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 
 const { Option } = Select;
 
@@ -200,16 +201,23 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     }
   };
 
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+
   return (
     <>
       <Form form={form} component={false} />
-      <Modal
+      <GreenhouseModal
         title={course ? '编辑课程' : '新建课程'}
         open={visible}
-        onOk={handleOk}
-        onCancel={onCancel}
+        subtitle={course ? '调整课程信息与上课时间' : '添加课程到当前学期'}
+        onClose={onCancel}
+        kind="form"
+        size="wide"
         width={700}
-        confirmLoading={loading}
+        fixedFooter
+        closeLabel="关闭课程编辑"
+        dataTestId="course-edit-greenhouse-modal"
         footer={[
           course ? (
             <Popconfirm
@@ -219,8 +227,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
+              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
             >
-              <Button danger icon={<DeleteOutlined />} style={{ float: 'left' }}>
+              <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
                 删除
               </Button>
             </Popconfirm>
@@ -233,8 +242,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </Button>,
         ]}
       >
-        <Form form={form} layout="vertical">
-          <div style={{ display: 'flex', gap: 16 }}>
+        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack course-edit-greenhouse-form">
+          <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-row">
             <Form.Item
               name="name"
               label="课程名称"
@@ -247,7 +257,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               <Input placeholder="选填" />
             </Form.Item>
             <Form.Item name="color" label="颜色" style={{ flex: 1 }}>
-              <Select>
+              <Select classNames={selectClassNames}>
                 {PRESET_COLORS.map((color) => (
                   <Option key={color} value={color}>
                     <div
@@ -263,11 +273,15 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               </Select>
             </Form.Item>
           </div>
+          </section>
 
-          <Form.Item name="defaultLocation" label="默认地点">
-            <Input placeholder="例如：A101" />
-          </Form.Item>
+          <section className="greenhouse-modal-section-card">
+            <Form.Item name="defaultLocation" label="默认地点" style={{ marginBottom: 0 }}>
+              <Input placeholder="例如：A101" />
+            </Form.Item>
+          </section>
 
+          <section className="greenhouse-modal-section-card">
           <Form.List name="schedule">
             {(fields, { add, remove }) => (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -275,10 +289,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                   <div
                     key={key}
                     style={{
-                      background: 'var(--color-bg-subtle)',
                       padding: 16,
                       borderRadius: 8,
-                      border: '1px solid var(--color-border-light)',
+                      border: '1px solid rgba(126, 164, 102, 0.24)',
+                      background: 'rgba(249, 255, 239, 0.18)',
                       position: 'relative',
                     }}
                   >
@@ -289,7 +303,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         rules={[{ required: true, message: '请选择星期' }]}
                         style={{ width: 100, marginBottom: 0 }}
                       >
-                        <Select placeholder="星期">
+                        <Select placeholder="星期" classNames={selectClassNames}>
                           {DAY_OPTIONS.map((item) => (
                             <Option key={item.value} value={item.value}>
                               {item.label}
@@ -303,7 +317,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         rules={[{ required: true, message: '请选择时间段' }]}
                         style={{ width: 200, marginBottom: 0 }}
                       >
-                        <TimePicker.RangePicker format="HH:mm" />
+                        <TimePicker.RangePicker format="HH:mm" classNames={timePickerClassNames} />
                       </Form.Item>
                       <div style={{ width: 240, maxWidth: '100%' }}>
                         <Space.Compact style={{ width: '100%' }}>
@@ -377,8 +391,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               </div>
             )}
           </Form.List>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

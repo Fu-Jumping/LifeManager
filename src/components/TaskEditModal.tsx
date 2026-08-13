@@ -13,6 +13,7 @@ import { applyManualProjectStatus, syncProjectTask } from '../services/projectRu
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { IconLabel } from './generated-icons/IconLabel';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -274,10 +275,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <div className="task-edit-greenhouse-form__compact-row">
                 <Form.Item name="status" label="任务状态">
                   <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
-                    {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
+                    {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
                         <span style={{ color: 'var(--color-text-main)' }}>
-                          {emoji} {label}
+                          <IconLabel name={iconName} label={label} size={14} />
                         </span>
                       </Option>
                     ))}
@@ -285,10 +286,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 </Form.Item>
                 <Form.Item name="quadrant" label="四象限">
                   <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
-                    {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color }]) => (
+                    {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
                         <Tag color={color}>
-                          {emoji} {label}
+                          <IconLabel name={iconName} label={label} size={14} />
                         </Tag>
                       </Option>
                     ))}
@@ -299,10 +300,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <div className="task-edit-greenhouse-form__compact-row">
                 <Form.Item name="scene" label="场景">
                   <Select allowClear classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
-                    {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
+                    {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
                         <Tag color={color}>
-                          {emoji} {label}
+                          <IconLabel name={iconName} label={label} size={14} />
                         </Tag>
                       </Option>
                     ))}

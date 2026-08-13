@@ -13,6 +13,7 @@ import { resolveTaskProgressMetrics } from '../../../../services/taskProgressMet
 import { buildProjectProgressSeries } from '../../progressChart';
 import { ClockCircleOutlined, CalendarOutlined, AppstoreOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import GitHubHeatmap from '../../../../components/Heatmap/GitHubHeatmap';
+import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 const ProgressTaskInfoModal = lazy(() => import('../../../../components/ProgressTaskInfoModal'));
 const TaskEditModal = lazy(() => import('../../../../components/TaskEditModal'));
@@ -36,6 +37,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
 
   // Heatmap State (End Date)
   const [heatmapEndDate, setHeatmapEndDate] = useState(dayjs());
@@ -257,6 +259,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
               onChange={setSelectedTaskId} 
               style={{ width: 200 }}
               placeholder="选择任务"
+              classNames={selectClassNames}
             >
               <Option value="all">所有任务</Option>
               {filteredTasks.map(t => (
@@ -271,6 +274,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                 setSelectedTaskId('all');
               }}
               style={{ width: 160 }}
+              classNames={selectClassNames}
             >
               <Option value="all">全部项目类型</Option>
               <Option value="stage">{PROJECT_KIND_META.stage.label}</Option>
@@ -284,6 +288,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
                 setSelectedTaskId('all');
               }}
               style={{ width: 160 }}
+              classNames={selectClassNames}
             >
               <Option value="all">全部项目状态</Option>
               {Object.entries(PROJECT_STATUS_META).map(([key, info]) => (

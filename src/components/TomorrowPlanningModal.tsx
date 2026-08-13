@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Modal, Button, Input, Form, Space, Tag, Empty, Card, Divider, Select, DatePicker, message, Radio } from 'antd';
+import { Button, Input, Form, Space, Tag, Empty, Card, Divider, Select, DatePicker, message, Radio } from 'antd';
 import { PlusOutlined, UnorderedListOutlined, DeleteOutlined, DragOutlined } from '@ant-design/icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import { v4 as uuidv4 } from 'uuid';
@@ -12,6 +12,8 @@ import TaskDatePicker from './TaskDatePicker';
 
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { IconLabel } from './generated-icons/IconLabel';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -166,21 +168,28 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
         { color: '#13c2c2', name: '碧海青' },
         { color: '#fa8c16', name: '落日橙' },
     ];
+    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+    const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
   return (
     <>
         <Form form={addTaskForm} component={false} />
-        <Modal
+        <GreenhouseModal
         title={`明日计划 (${tomorrow})`}
         open={visible}
-        onCancel={onCancel}
+        subtitle="整理明天任务池与计划"
+        onClose={onCancel}
+        kind="detail"
+        size="wide"
         footer={[
             <Button key="close" onClick={onSuccess}>完成计划</Button>
         ]}
         width={showTaskPool ? 900 : 500}
-        styles={{ body: { height: '60vh', overflow: 'hidden', padding: 0 } }}
-        centered
+        fixedFooter
+        closeLabel="关闭明日计划"
+        dataTestId="tomorrow-planning-greenhouse-modal"
         >
+        <div style={{ height: '60vh', overflow: 'hidden' }}>
         <DragDropContext onDragEnd={handleDragEnd}>
             <div style={{ display: 'flex', height: '100%' }}>
                 {/* Left Column: Task Pool */}
@@ -327,24 +336,46 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 </div>
             </div>
         </DragDropContext>
-        </Modal>
+        </div>
+        </GreenhouseModal>
 
-        <Modal
+        <GreenhouseModal
             title="添加新任务"
             open={isAddTaskModalVisible}
-            onOk={handleAddTask}
-            onCancel={() => {
+            subtitle={tomorrow}
+            onClose={() => {
                 setIsAddTaskModalVisible(false);
                 addTaskForm.resetFields();
             }}
+            kind="form"
+            size="standard"
+            fixedFooter
+            closeLabel="关闭添加新任务"
+            dataTestId="tomorrow-add-task-greenhouse-modal"
+            stackLevel={2}
+            footer={[
+                <Button
+                    key="cancel"
+                    onClick={() => {
+                        setIsAddTaskModalVisible(false);
+                        addTaskForm.resetFields();
+                    }}
+                >
+                    取消
+                </Button>,
+                <Button key="submit" type="primary" onClick={handleAddTask}>
+                    保存
+                </Button>,
+            ]}
         >
-            <Form form={addTaskForm} layout="vertical" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
-                <div style={{ display: 'flex', gap: 16 }}>
+            <Form form={addTaskForm} layout="vertical" className="greenhouse-modal-form-stack tomorrow-add-task-greenhouse-form" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
+                <section className="greenhouse-modal-section-card">
+                <div className="greenhouse-modal-form-row">
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />
                     </Form.Item>
                     <Form.Item name="color" label="颜色">
-                        <Select style={{ width: 120 }} popupMatchSelectWidth={false}>
+                        <Select style={{ width: 120 }} popupMatchSelectWidth={false} classNames={selectClassNames}>
                             {PRESET_COLORS.map(({ color, name }) => (
                                 <Option key={color} value={color}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -356,23 +387,28 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                         </Select>
                     </Form.Item>
                 </div>
+                </section>
+                <section className="greenhouse-modal-section-card">
                 <Form.Item name="status" label="任务状态" rules={[{ required: true, message: '请选择任务状态' }]}>
-                    <Select>
-                        {Object.entries(TASK_STATUSES).map(([key, { label, emoji }]) => (
+                    <Select classNames={selectClassNames}>
+                        {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                             <Option key={key} value={key}>
-                                <span style={{ color: 'var(--color-text-main)' }}>{emoji} {label}</span>
+                                <span style={{ color: 'var(--color-text-main)' }}>
+                                    <IconLabel name={iconName} label={label} size={14} />
+                                </span>
                             </Option>
                         ))}
                     </Select>
                 </Form.Item>
 
                 <Form.Item name="scene" label="场景分类">
-                    <Select placeholder="选择任务场景" allowClear>
-                        {Object.entries(TASK_SCENES).map(([key, { label, emoji, color }]) => (
+                    <Select placeholder="选择任务场景" allowClear classNames={selectClassNames}>
+                        {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
                             <Option key={key} value={key}>
                                 <Space>
-                                    <span>{emoji}</span>
-                                    <Tag color={color}>{label}</Tag>
+                                    <Tag color={color}>
+                                        <IconLabel name={iconName} label={label} size={14} />
+                                    </Tag>
                                 </Space>
                             </Option>
                         ))}
@@ -380,13 +416,12 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 </Form.Item>
 
                 <Form.Item name="quadrant" label="四象限/优先级" initialValue="q2">
-                    <Select placeholder="选择优先级" allowClear>
-                        {Object.entries(TASK_QUADRANTS).map(([key, { label, emoji, color, desc }]) => (
+                    <Select placeholder="选择优先级" allowClear classNames={selectClassNames}>
+                        {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, desc }]) => (
                             <Option key={key} value={key}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <Space>
-                                        <span style={{ color }}>{emoji}</span>
-                                        <span>{label}</span>
+                                        <IconLabel name={iconName} label={label} size={14} iconStyle={{ filter: 'none' }} />
                                     </Space>
                                     <span style={{ fontSize: 12, color: '#9ca3af' }}>{desc}</span>
                                 </div>
@@ -400,13 +435,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 </Form.Item>
 
                 <Form.Item name="timeRange" label="任务时间">
-                    <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} />
+                    <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} classNames={datePickerClassNames} />
                 </Form.Item>
                 <Form.Item name="description" label="任务描述">
                     <TextArea rows={4} placeholder="请输入任务描述" />
                 </Form.Item>
+                </section>
             </Form>
-        </Modal>
+        </GreenhouseModal>
     </>
   );
 };

@@ -1,20 +1,27 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Divider,
-  Grid,
   App,
-  theme,
 } from 'antd';
 import type { Dayjs } from 'dayjs';
+import {
+  figmaGreenhouseAssetGroups,
+  figmaGreenhouseAssets,
+} from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import type { DietFavorite, DietRecord } from '../../../types';
 import { saveDietFavorite } from '../../../commands/wellness';
-import { getDB } from '../../../services/db';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import WaterTracker from '../../DietRecord/components/WaterTracker';
 import DietFavoritesPanel from '../../DietRecord/components/DietFavoritesPanel';
 import DietQuickEntryCard from '../../DietRecord/components/DietQuickEntryCard';
 import DietTimeline from '../../DietRecord/components/DietTimeline';
+import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
 
-const { useBreakpoint } = Grid;
+const healthAssets = figmaGreenhouseAssets.health;
+const dietAssets = figmaGreenhouseAssetGroups.health.diet;
+
+const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
 
 interface DietHealthSectionProps {
   selectedDate: Dayjs;
@@ -23,13 +30,52 @@ interface DietHealthSectionProps {
 const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   selectedDate,
 }) => {
-  const screens = useBreakpoint();
   const { message } = App.useApp();
-  const { token } = theme.useToken();
   const [editingRecord, setEditingRecord] = useState<DietRecord | null>(null);
   const [activeFavorite, setActiveFavorite] = useState<DietFavorite | null>(null);
+  const [showAllDates, setShowAllDates] = useState(false);
+  const [recordDates, setRecordDates] = useState<string[]>([]);
+  const timelineScrollbar = useTransientScrollbar();
+  const entryScrollbar = useTransientScrollbar();
+  const sideScrollbar = useTransientScrollbar();
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
-  const isWideLayout = Boolean(screens.lg);
+
+  const fetchRecordDates = useCallback(async () => {
+    try {
+      const db = await getDB();
+      const dates = Array.from(new Set(
+        (db.dietRecords ?? [])
+          .filter(isActiveSyncEntity)
+          .map((record) => record.date),
+      ))
+        .sort((left, right) => right.localeCompare(left))
+        .slice(0, 14);
+      setRecordDates(dates);
+    } catch (error) {
+      console.error('Failed to fetch diet record dates:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showAllDates) {
+      return;
+    }
+
+    void fetchRecordDates();
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (detail?.key === 'dietRecords') {
+        void fetchRecordDates();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
+  }, [fetchRecordDates, showAllDates]);
+
+  const handleEditTimelineRecord = (record: DietRecord) => {
+    setEditingRecord(record);
+    setActiveFavorite(null);
+  };
 
   const handleFavoriteRecord = async (record: DietRecord) => {
     try {
@@ -67,20 +113,95 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   };
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: isWideLayout ? 'minmax(320px, 380px) minmax(0, 1fr)' : '1fr',
-        gap: 24,
-        alignItems: 'start',
-      }}
-    >
-      <div style={isWideLayout ? { position: 'sticky', top: 16 } : undefined}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <section className="health-diet-layout" data-testid="health-diet-layout">
+      <aside
+        className="health-record-glass-panel health-diet-timeline-column"
+        data-testid="health-diet-timeline-column"
+      >
+        <div className="health-record-panel-header">
+          <div className="health-record-panel-title">
+            <img src={getHealthAssetUrl(dietAssets.timeline.titleIcon)} alt="" draggable={false} />
+            <span>
+              {showAllDates ? '最近饮食记录' : `${selectedDate.format('M月D日')} 饮食记录`}
+            </span>
+          </div>
+        </div>
+        <div
+          data-testid="health-diet-timeline-scroll"
+          className={`health-diet-timeline-scroll ${timelineScrollbar.scrollbarClassName}`}
+          onScroll={timelineScrollbar.handleScroll}
+        >
+          {showAllDates ? (
+            recordDates.length === 0 ? (
+              <DietTimeline
+                date={selectedDateText}
+                onEditRecord={handleEditTimelineRecord}
+                onFavoriteRecord={(record) => {
+                  void handleFavoriteRecord(record);
+                }}
+              />
+            ) : (
+              recordDates.map((dateText) => (
+                <div key={dateText} className="health-diet-timeline-day">
+                  <h4>{dateText}</h4>
+                  <DietTimeline
+                    date={dateText}
+                    onEditRecord={handleEditTimelineRecord}
+                    onFavoriteRecord={(record) => {
+                      void handleFavoriteRecord(record);
+                    }}
+                  />
+                </div>
+              ))
+            )
+          ) : (
+            <DietTimeline
+              date={selectedDateText}
+              onEditRecord={handleEditTimelineRecord}
+              onFavoriteRecord={(record) => {
+                void handleFavoriteRecord(record);
+              }}
+            />
+          )}
+        </div>
+        <div className="health-diet-timeline-footer">
+          <HealthRecordRangeSwitch
+            ariaLabel="饮食记录显示范围"
+            className="health-diet-timeline-range"
+            value={showAllDates ? 'all' : 'day'}
+            options={[
+              { value: 'day', label: '当天' },
+              { value: 'all', label: '全部' },
+            ]}
+            onChange={(value) => setShowAllDates(value === 'all')}
+          />
+          <img
+            src={getHealthAssetUrl(dietAssets.timeline.wateringCan)}
+            alt=""
+            className="health-diet-timeline-column__decor"
+            draggable={false}
+          />
+        </div>
+      </aside>
+
+      <section
+        className="health-record-glass-panel health-diet-entry-column"
+        data-testid="health-diet-entry-column"
+      >
+        <div className="health-record-panel-header">
+          <div className="health-record-panel-title">
+            <img src={getHealthAssetUrl(dietAssets.entryForm.titleIcon)} alt="" draggable={false} />
+            <span>{editingRecord ? '编辑这顿饭' : '记录一餐'}</span>
+          </div>
+        </div>
+        <div className="health-diet-entry-shell">
           <DietQuickEntryCard
             date={selectedDateText}
             editingRecord={editingRecord}
             activeFavorite={activeFavorite}
+            fieldScrollTestId="health-diet-entry-scroll"
+            fieldScrollClassName={`health-diet-entry-scroll ${entryScrollbar.scrollbarClassName}`}
+            onFieldScroll={entryScrollbar.handleScroll}
             onSaved={() => {
               setEditingRecord(null);
               setActiveFavorite(null);
@@ -91,40 +212,25 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             onCancelEdit={() => setEditingRecord(null)}
             onClearFavorite={() => setActiveFavorite(null)}
           />
-          <DietFavoritesPanel
-            date={selectedDateText}
-            activeFavoriteId={activeFavorite?.id ?? null}
-            onApplyFavorite={(favorite) => {
-              setActiveFavorite(favorite);
-              setEditingRecord(null);
-            }}
-          />
         </div>
-      </div>
+      </section>
 
-      <div>
-        <div style={{ marginBottom: 20 }}>
-          <WaterTracker date={selectedDateText} />
-        </div>
-
-        <Divider titlePlacement="left" style={{ borderColor: token.colorBorder }}>
-          <span style={{ color: token.colorTextSecondary, fontSize: 14 }}>
-            {selectedDate.format('M月D日')} 饮食记录
-          </span>
-        </Divider>
-
-        <DietTimeline
+      <aside
+        className={`health-diet-side-column ${sideScrollbar.scrollbarClassName}`}
+        data-testid="health-diet-side-column"
+        onScroll={sideScrollbar.handleScroll}
+      >
+        <WaterTracker date={selectedDateText} />
+        <DietFavoritesPanel
           date={selectedDateText}
-          onEditRecord={(record) => {
-            setEditingRecord(record);
-            setActiveFavorite(null);
-          }}
-          onFavoriteRecord={(record) => {
-            void handleFavoriteRecord(record);
+          activeFavoriteId={activeFavorite?.id ?? null}
+          onApplyFavorite={(favorite) => {
+            setActiveFavorite(favorite);
+            setEditingRecord(null);
           }}
         />
-      </div>
-    </div>
+      </aside>
+    </section>
   );
 };
 

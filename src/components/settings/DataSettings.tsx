@@ -5,6 +5,10 @@ import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { clearAllData, getDB, replaceAllData } from '../../services/db';
 import type { DBData } from '../../types';
+import {
+    greenhouseModalCompatClassNames,
+    greenhouseModalFloatingPanelClassNames,
+} from '../greenhouse-modal';
 
 const { Title, Paragraph } = Typography;
 const { Option } = Select;
@@ -48,6 +52,8 @@ const DataSettings: React.FC = () => {
                     okText: '确认导入',
                     cancelText: '取消',
                     okType: 'danger',
+                    rootClassName: greenhouseModalCompatClassNames.root,
+                    className: greenhouseModalCompatClassNames.confirm,
                     onOk: async () => {
                         await replaceAllData(data);
                         
@@ -88,6 +94,8 @@ const DataSettings: React.FC = () => {
             okText: '清除数据',
             okType: 'danger',
             cancelText: '取消',
+            rootClassName: greenhouseModalCompatClassNames.root,
+            className: greenhouseModalCompatClassNames.confirm,
             onOk: async () => {
                 if (confirmText.trim() !== '删除') {
                     message.error('请输入“删除”确认');
@@ -121,7 +129,13 @@ const DataSettings: React.FC = () => {
                             <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>下载当前所有数据的备份文件</div>
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
-                            <Select value={exportFormat} onChange={setExportFormat} style={{ width: 100 }} disabled>
+                            <Select
+                                value={exportFormat}
+                                onChange={setExportFormat}
+                                style={{ width: 100 }}
+                                disabled
+                                classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+                            >
                                 <Option value="json">JSON</Option>
                                 <Option value="csv">CSV</Option>
                                 <Option value="xlsx">Excel</Option>

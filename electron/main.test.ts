@@ -250,6 +250,7 @@ vi.mock('./notifications', () => ({
   createNotificationManager: vi.fn(() => ({
     startDailySummaryScheduler: vi.fn(),
     syncFocusReminderState: vi.fn(),
+    syncFocusSessionSnapshot: vi.fn(),
     dispose: vi.fn(),
   })),
 }));
@@ -422,6 +423,39 @@ describe('main window bootstrap', () => {
     didFinishLoadListener?.();
 
     expect(recreated?.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+  });
+
+  it('waits for a recreated main window to load before opening a page from a system notification click', async () => {
+    await import('./main');
+    const { createNotificationManager } = await import('./notifications');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const firstWindow = browserWindowInstances[0];
+    const closedListener = firstWindow?.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+      | (() => void)
+      | undefined;
+    closedListener?.();
+
+    const notificationOptions = vi.mocked(createNotificationManager).mock.calls[0]?.[0] as
+      | { openPage?: (page: 'daily-summary' | 'focus-timer') => void }
+      | undefined;
+    notificationOptions?.openPage?.('daily-summary');
+
+    const recreated = browserWindowInstances[1];
+    expect(recreated).toBeTruthy();
+    expect(recreated?.show).toHaveBeenCalledTimes(1);
+    expect(recreated?.focus).toHaveBeenCalledTimes(1);
+    expect(recreated?.webContents.send).not.toHaveBeenCalledWith('lifemanager:open-page', 'daily-summary');
+
+    const didFinishLoadListener = recreated?.webContents.once.mock.calls.find(([eventName]) => eventName === 'did-finish-load')?.[1] as
+      | (() => void)
+      | undefined;
+    expect(didFinishLoadListener).toBeTruthy();
+
+    didFinishLoadListener?.();
+
+    expect(recreated?.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'daily-summary');
   });
 
   it('registers a native fullscreen IPC handler for the renderer focus scene', async () => {
@@ -664,6 +698,33 @@ describe('main window bootstrap', () => {
     });
 
     expect(win?.webContents.send).toHaveBeenCalledWith('focus-session:snapshot', expect.objectContaining({
+      status: 'running',
+      displayTime: '00:00',
+    }));
+  });
+
+  it('syncs focus session snapshots into the system notification manager', async () => {
+    await import('./main');
+    const { createNotificationManager } = await import('./notifications');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const notificationManager = vi.mocked(createNotificationManager).mock.results[0]?.value as
+      | { syncFocusSessionSnapshot?: ReturnType<typeof vi.fn> }
+      | undefined;
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+
+    await startHandler?.({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '写计划' },
+      soundsEnabled: true,
+    });
+
+    expect(notificationManager?.syncFocusSessionSnapshot).toHaveBeenCalledWith(expect.objectContaining({
       status: 'running',
       displayTime: '00:00',
     }));

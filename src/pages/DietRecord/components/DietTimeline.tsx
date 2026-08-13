@@ -4,9 +4,17 @@ import { DeleteOutlined, EditOutlined, PayCircleOutlined, StarOutlined } from '@
 import { softDeleteDietRecord } from '../../../commands/wellness';
 import { getDB, DB_UPDATED_EVENT } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
-import type { DietRecord, MealType, DietFeeling } from '../../../types';
+import type { DietRecord } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
-import { MEAL_LABELS, FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
+import {
+  FEELING_ICON_NAMES,
+  FEELING_LABELS,
+  MEAL_ICON_NAMES,
+  MEAL_LABELS,
+  TAG_LABELS,
+} from '../../../constants/diet';
+import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 const { Text } = Typography;
 
@@ -15,22 +23,6 @@ interface DietTimelineProps {
   onEditRecord?: (record: DietRecord) => void;
   onFavoriteRecord?: (record: DietRecord) => void;
 }
-
-const MEAL_ICONS: Record<MealType, string> = {
-  breakfast: '🍳',
-  lunch: '🍱',
-  dinner: '🍲',
-  snack: '🍎',
-};
-
-const FEELING_ICONS: Record<DietFeeling, string> = {
-  hungry: '😫',
-  perfect: '😋',
-  full: '😌',
-  stuffed: '🤢',
-  greasy: '🥴',
-  light: '🥗',
-};
 
 const DietTimeline: React.FC<DietTimelineProps> = ({
   date,
@@ -120,6 +112,8 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           const icons = record.icons && record.icons.length > 0
             ? record.icons
             : (record.icon ? [record.icon] : []);
+          const feelingIconName = record.feeling ? FEELING_ICON_NAMES[record.feeling] : undefined;
+          const feelingLabel = record.feeling ? (FEELING_LABELS[record.feeling] || record.feeling) : '';
           const isFirst = index === 0;
           const isLast = index === records.length - 1;
 
@@ -268,9 +262,16 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                     }}
                   >
                     <Space size={8}>
-                      <span style={{ fontSize: 20, lineHeight: 1 }}>{record.feeling ? FEELING_ICONS[record.feeling] : ''}</span>
+                      {feelingIconName ? (
+                        <GeneratedIcon
+                          name={feelingIconName}
+                          size={20}
+                          label={feelingLabel}
+                          decorative
+                        />
+                      ) : null}
                       <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.2 }}>
-                        {record.feeling ? (FEELING_LABELS[record.feeling] || record.feeling) : ''}
+                        {feelingLabel}
                       </Text>
                     </Space>
                     <Space size={12}>
@@ -281,7 +282,11 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                         </Space>
                       )}
                       <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.2 }}>
-                        {MEAL_LABELS[record.type] || record.type}
+                        <IconLabel
+                          name={MEAL_ICON_NAMES[record.type]}
+                          label={MEAL_LABELS[record.type] || record.type}
+                          size={14}
+                        />
                       </Text>
                     </Space>
                   </div>

@@ -30,6 +30,7 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
           <div
             onClick={() => onNavigate(item.key)}
             className={`sidebar-item ${sidebarStateClass} ${currentKey === item.key ? 'active' : ''}`}
+            data-testid={`sidebar-nav-${item.key}`}
             style={{
               userSelect: 'none',
               cursor: 'pointer',

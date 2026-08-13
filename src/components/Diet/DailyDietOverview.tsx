@@ -1,8 +1,10 @@
 import React from 'react';
-import { Card, Progress, Space, Typography, Tooltip, Empty } from 'antd';
+import { Card, Progress, Space, Typography, Tooltip } from 'antd';
 import { CoffeeOutlined, RightOutlined } from '@ant-design/icons';
 import type { DietRecord, DailyWater } from '../../types';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
+import { MEAL_ICON_NAMES } from '../../constants/diet';
+import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
 
 const { Text } = Typography;
 
@@ -22,13 +24,6 @@ const DailyDietOverview: React.FC<DailyDietOverviewProps> = ({ date, dietRecords
   const todayRecords = dietRecords
     .filter(r => r.date === date && isActiveSyncEntity(r))
     .sort((a, b) => a.time.localeCompare(b.time));
-
-  const mealIcons: Record<string, string> = {
-    breakfast: '🍳',
-    lunch: '🍱',
-    dinner: '🍲',
-    snack: '🍎',
-  };
 
   return (
     <Card
@@ -81,7 +76,7 @@ const DailyDietOverview: React.FC<DailyDietOverviewProps> = ({ date, dietRecords
                   borderRadius: 8,
                   minWidth: 40
                 }}>
-                  <span style={{ fontSize: 16 }}>{mealIcons[record.type]}</span>
+                  <GeneratedIcon name={MEAL_ICON_NAMES[record.type]} size={16} label={record.type} decorative />
                   <span style={{ fontSize: 10, color: 'var(--color-text-secondary)', maxWidth: 40, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {record.time}
                   </span>

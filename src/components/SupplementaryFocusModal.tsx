@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Form, DatePicker, TimePicker, InputNumber, Input, message, Checkbox, Select } from 'antd';
+import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Select, TimePicker, message } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { addFocusSession } from '../commands/focus';
@@ -7,6 +7,7 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
+import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -135,27 +136,46 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     }
   };
 
+  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+
   return (
     <>
       <Form form={manualForm} component={false} />
-      <Modal
+      <GreenhouseModal
         title="手动添加记录"
         open={visible}
-        onOk={handleManualAdd}
-        confirmLoading={confirmLoading}
-        onCancel={onCancel}
+        subtitle="补录专注时段、关联任务或习惯"
+        onClose={onCancel}
+        kind="form"
+        size="wide"
         width={800}
-        destroyOnHidden
+        fixedFooter
+        closeLabel="关闭手动补录"
+        dataTestId="supplementary-focus-greenhouse-modal"
+        footer={[
+          <Button key="cancel" onClick={onCancel} disabled={confirmLoading}>
+            取消
+          </Button>,
+          <Button key="submit" type="primary" loading={confirmLoading} onClick={handleManualAdd}>
+            保存
+          </Button>,
+        ]}
       >
         <Form
           form={manualForm}
           layout="vertical"
+          className="greenhouse-modal-form-stack supplementary-focus-greenhouse-form"
           initialValues={{ date: dayjs(), duration: 30, tag: '自主学习' }}
           onValuesChange={onValuesChange}
         >
-          <div style={{ display: 'flex', gap: 16 }}>
+          <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
-              <DatePicker disabledDate={(current) => current && current > dayjs().endOf('day')} />
+              <DatePicker
+                disabledDate={(current) => current && current > dayjs().endOf('day')}
+                classNames={datePickerClassNames}
+              />
             </Form.Item>
             <Form.Item
               name="startTime"
@@ -172,7 +192,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear />
+              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="endTime"
@@ -189,11 +209,13 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear />
+              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
             </Form.Item>
           </div>
+          </section>
 
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <section className="greenhouse-modal-section-card">
+          <div className="greenhouse-modal-form-grid">
             <Form.Item
               name="duration"
               label="时长(分钟)"
@@ -212,6 +234,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                   placeholder="不关联"
                   optionFilterProp="label"
                   options={tasks.map((task) => ({ label: task.title, value: task.id }))}
+                  classNames={selectClassNames}
                 />
               </Form.Item>
             </div>
@@ -224,6 +247,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                   placeholder="不关联"
                   optionFilterProp="label"
                   options={habits.map((habit) => ({ label: habit.title, value: habit.id }))}
+                  classNames={selectClassNames}
                 />
               </Form.Item>
             </div>
@@ -232,16 +256,21 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               <Input />
             </Form.Item>
           </div>
+          </section>
 
-          <Form.Item name="isConcurrent" valuePropName="checked">
-            <Checkbox>允许时间重叠</Checkbox>
-          </Form.Item>
+          <section className="greenhouse-modal-section-card">
+            <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
+              <Checkbox>允许时间重叠</Checkbox>
+            </Form.Item>
+          </section>
 
-          <Form.Item label="记录内容/笔记 (Markdown)">
-            <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={300} />
-          </Form.Item>
+          <section className="greenhouse-modal-section-card">
+            <Form.Item label="记录内容/笔记 (Markdown)" style={{ marginBottom: 0 }}>
+              <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={300} />
+            </Form.Item>
+          </section>
         </Form>
-      </Modal>
+      </GreenhouseModal>
     </>
   );
 };

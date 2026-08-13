@@ -54,16 +54,7 @@ describe('SemesterConfigModal command wiring', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(
-        document.querySelector('.ant-modal-footer .ant-btn-primary'),
-      ).not.toBeNull();
-    });
-    fireEvent.click(
-      document.querySelector(
-        '.ant-modal-footer .ant-btn-primary',
-      ) as HTMLButtonElement,
-    );
+    fireEvent.click(await screen.findByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
       expect(saveSemesterConfigMock).toHaveBeenCalledWith(

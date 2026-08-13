@@ -292,6 +292,39 @@ describe('Notes Figma greenhouse scene', () => {
     );
     expect(reducedMotionBlock).toContain('.notes-figma-sidebar');
     expect(reducedMotionBlock).toContain('transition: none');
-    expect(notesCss).toContain('.notes-figma-sidebar .notes-sidebar-rail {\n    animation: none;');
+    expect(notesCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.notes-figma-sidebar \.notes-sidebar-rail\s*\{[\s\S]*animation:\s*none\s*;/,
+    );
+  });
+
+  it('keeps greenhouse navigation and import affordances visible', async () => {
+    const notesCss = await readNotesCss();
+
+    expect(notesCss).toMatch(
+      /\.notes-greenhouse \.notes-topbar-left\s*\{[\s\S]*display:\s*inline-flex\s*;/,
+    );
+    expect(notesCss).not.toMatch(
+      /\.notes-greenhouse \.notes-topbar-left\s*\{[\s\S]*display:\s*none\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /\.notes-figma-sidebar \.notes-sidebar-import\s*\{[\s\S]*display:\s*flex\s*;/,
+    );
+    expect(notesCss).not.toMatch(
+      /\.notes-figma-sidebar \.notes-sidebar-import\s*\{[\s\S]*display:\s*none\s*;/,
+    );
+  });
+
+  it('defines a compact responsive topbar contract for narrow greenhouse widths', async () => {
+    const notesCss = await readNotesCss();
+
+    expect(notesCss).toMatch(
+      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-greenhouse \.notes-topbar\s*\{[\s\S]*flex-wrap:\s*wrap\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-greenhouse \.notes-topbar-center\s*\{[\s\S]*order:\s*3\s*;/,
+    );
+    expect(notesCss).toMatch(
+      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-greenhouse \.notes-topbar-search\.ant-input-affix-wrapper\s*\{[\s\S]*min-width:\s*min\(100%,\s*280px\)\s*;/,
+    );
   });
 });

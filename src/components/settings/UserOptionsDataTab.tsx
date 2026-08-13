@@ -50,24 +50,22 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
       <div className="user-options-greenhouse__card-stack">
         <section className="user-options-greenhouse__section-card">
           <Title level={5} style={{ marginTop: 0 }}>导出目录</Title>
-          <Form form={form} layout="vertical">
-            <Form.Item label="默认导出目录" style={{ marginBottom: 0 }}>
-              <Space.Compact style={{ width: '100%' }}>
-                <Form.Item name="exportPath" noStyle>
-                  <Input
-                    readOnly
-                    placeholder="未设置（导出时再选择）"
-                  />
-                </Form.Item>
-                <Button icon={<FolderOpenOutlined />} onClick={() => void onSelectExportPath()}>
-                  选择
-                </Button>
-                <Button danger onClick={() => form.setFieldValue('exportPath', '')}>
-                  清除
-                </Button>
-              </Space.Compact>
-            </Form.Item>
-          </Form>
+          <Form.Item label="默认导出目录" style={{ marginBottom: 0 }}>
+            <Space.Compact style={{ width: '100%' }}>
+              <Form.Item name="exportPath" noStyle>
+                <Input
+                  readOnly
+                  placeholder="未设置（导出时再选择）"
+                />
+              </Form.Item>
+              <Button icon={<FolderOpenOutlined />} onClick={() => void onSelectExportPath()}>
+                选择
+              </Button>
+              <Button danger onClick={() => form.setFieldValue('exportPath', '')}>
+                清除
+              </Button>
+            </Space.Compact>
+          </Form.Item>
         </section>
 
         <section className="user-options-greenhouse__section-card">

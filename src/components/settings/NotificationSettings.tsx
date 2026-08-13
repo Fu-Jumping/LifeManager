@@ -1,8 +1,11 @@
 import React from 'react';
 import { Form, Switch, TimePicker, InputNumber, Divider, Alert } from 'antd';
 import dayjs from 'dayjs';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 const NotificationSettings: React.FC = () => {
+    const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
             <Alert 
@@ -31,7 +34,7 @@ const NotificationSettings: React.FC = () => {
                             getValueProps={(value) => ({ value: value ? dayjs(value, 'HH:mm') : null })}
                             getValueFromEvent={(time) => time ? time.format('HH:mm') : null}
                         >
-                            <TimePicker format="HH:mm" />
+                            <TimePicker format="HH:mm" classNames={timePickerClassNames} />
                         </Form.Item>
                     ) : null;
                 }}

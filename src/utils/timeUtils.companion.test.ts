@@ -78,6 +78,7 @@ describe('getGreetingMessage companion mode', () => {
 
     expect(result.greeting).toContain('阿满');
     expect(result.scene).toBe('day_open');
+    expect(result.iconName).toBe('companion-day-open');
     expect(result.supportingText).toBeTruthy();
   });
 
@@ -89,6 +90,7 @@ describe('getGreetingMessage companion mode', () => {
     });
 
     expect(result.scene).toBe('late_night');
+    expect(result.iconName).toBe('companion-late-night');
     expect(result.greeting).toMatch(/夜|很晚|休息|明天再续|钟点不早/);
   });
 

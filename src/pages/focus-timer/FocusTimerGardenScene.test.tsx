@@ -107,6 +107,11 @@ const createTimeDisplay = (
   ...overrides,
 });
 
+const extractCssNumber = (block: string, property: string): number | null => {
+  const match = block.match(new RegExp(`${property}:\\s*(-?\\d+(?:\\.\\d+)?)`));
+  return match ? Number(match[1]) : null;
+};
+
 const achievements: FocusAchievementView[] = [
   {
     key: 'sprout',
@@ -407,6 +412,31 @@ describe('FocusTimer greenhouse scene right card', () => {
     expect(targetRowBlock).not.toContain('backdrop-filter');
     expect(recentRecordBlock).not.toContain('condensation');
     expect(recentRecordBlock).not.toContain('backdrop-filter');
+  });
+
+  it('keeps the left goal-card foreground decor below functional content', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusGardenCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'utf8',
+    );
+    const goalShellBlock = focusGardenCss.match(/\.focus-goal-card__shell\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const foregroundDecorBlock =
+      focusGardenCss.match(/\.focus-goal-card__decor--foreground\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+
+    expect(goalShellBlock).toContain('z-index: 2');
+    expect(foregroundDecorBlock).not.toContain('z-index: 3');
+    expect(foregroundDecorBlock).toContain('z-index: 1');
+    expect(foregroundDecorBlock).toContain('bottom: clamp(-260px, -24vh, -220px)');
+    expect(foregroundDecorBlock).not.toContain('bottom: -118px');
+
+    const shellZIndex = extractCssNumber(goalShellBlock, 'z-index');
+    const foregroundZIndex = extractCssNumber(foregroundDecorBlock, 'z-index');
+
+    expect(shellZIndex).toBe(2);
+    expect(foregroundZIndex).toBe(1);
+    expect(foregroundZIndex).toBeLessThan(shellZIndex as number);
   });
 
   it('adds visible small-control ripple feedback for ordinary Focus controls', async () => {

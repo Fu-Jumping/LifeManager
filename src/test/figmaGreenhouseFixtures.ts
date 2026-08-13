@@ -2,6 +2,7 @@ import type {
   Course,
   DBData,
   DailyWater,
+  DietFavorite,
   DietRecord,
   FocusLog,
   Habit,
@@ -348,6 +349,130 @@ const buildWaterRecord = (): DailyWater => ({
   ],
   createdAt: now,
   updatedAt: now,
+});
+
+const shiftFixtureDate = (offsetDays: number): string => {
+  const date = new Date(`${FIGMA_GREENHOUSE_DATE}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  return date.toISOString().slice(0, 10);
+};
+
+const buildHealthSleepRecords = (): SleepRecord[] =>
+  Array.from({ length: 14 }, (_, index) => {
+    const date = shiftFixtureDate(-index);
+    const duration = 480 - ((index % 4) * 10);
+
+    return {
+      id: `health-sleep-${index}`,
+      date,
+      bedTime: index % 3 === 0 ? '23:10' : '23:00',
+      wakeTime: index % 2 === 0 ? '07:00' : '06:50',
+      duration,
+      quality: ((index % 3) + 3) as SleepRecord['quality'],
+      tags: ['regular'],
+      sleepLatencyMinutes: 15 + (index % 4) * 5,
+      nightAwakenings: index % 3,
+      wakeEnergy: ((index % 3) + 3) as SleepRecord['wakeEnergy'],
+      naps: index % 5 === 0
+        ? [{
+            id: `health-nap-${index}`,
+            startTime: '13:10',
+            endTime: '13:35',
+            duration: 25,
+            note: '午后短休',
+            source: 'manual',
+          }]
+        : [],
+      source: index === 0 ? 'manual' : 'import-huawei',
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+const buildHealthDietRecords = (): DietRecord[] => [
+  {
+    id: 'health-diet-lunch-1',
+    date: FIGMA_GREENHOUSE_DATE,
+    time: '12:00',
+    type: 'lunch',
+    name: '面条',
+    icons: ['MdRamenDining', 'FaEgg'],
+    icon: 'MdRamenDining',
+    tags: ['canteen'],
+    feeling: 'full',
+    cost: 12,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: 'health-diet-snack-1',
+    date: FIGMA_GREENHOUSE_DATE,
+    time: '15:30',
+    type: 'snack',
+    name: '酸奶和苹果',
+    icons: ['LuMilk', 'FaAppleWhole'],
+    icon: 'LuMilk',
+    tags: ['fruit', 'healthy'],
+    feeling: 'light',
+    cost: 8,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: 'health-diet-dinner-1',
+    date: FIGMA_GREENHOUSE_DATE,
+    time: '18:20',
+    type: 'dinner',
+    name: '黄焖鸡米饭套餐',
+    icons: ['FaDrumstickBite', 'FaBowlRice'],
+    icon: 'FaDrumstickBite',
+    tags: ['canteen'],
+    feeling: 'perfect',
+    cost: 16,
+    createdAt: now,
+    updatedAt: now,
+  },
+];
+
+const buildHealthDietFavorites = (): DietFavorite[] => (
+  ['黄焖鸡米饭套餐', '番茄鸡蛋面', '轻食鸡胸饭'].map((name, index) => ({
+    id: `health-favorite-${index}`,
+    name,
+    icons: index === 1 ? ['MdRamenDining', 'FaEgg'] : ['FaDrumstickBite', 'FaBowlRice'],
+    tags: index === 2 ? ['healthy'] : ['canteen'],
+    feeling: index === 2 ? 'light' : 'perfect',
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    lastUsedAt: index === 0 ? now : null,
+  }))
+);
+
+const buildHealthWaterRecord = (): DailyWater => ({
+  id: 'health-water-1',
+  date: FIGMA_GREENHOUSE_DATE,
+  amount: 200,
+  goal: 2000,
+  goalUpdatedAt: now,
+  intakes: [
+    {
+      intakeId: 'health-water-intake-1',
+      time: '16:53',
+      amount: 200,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ],
+  createdAt: now,
+  updatedAt: now,
+});
+
+export const buildFigmaGreenhouseHealthDb = (): DBData => ({
+  ...buildFigmaGreenhouseCalendarDb(),
+  sleepRecords: buildHealthSleepRecords(),
+  dietRecords: buildHealthDietRecords(),
+  dietFavorites: buildHealthDietFavorites(),
+  waterRecords: [buildHealthWaterRecord()],
 });
 
 type ExportFixtureScale = false | true | 'ultra';

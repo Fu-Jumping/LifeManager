@@ -75,16 +75,7 @@ describe('CourseEditModal command wiring', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(
-        document.querySelector('.ant-modal-footer .ant-btn-primary'),
-      ).not.toBeNull();
-    });
-    fireEvent.click(
-      document.querySelector(
-        '.ant-modal-footer .ant-btn-primary',
-      ) as HTMLButtonElement,
-    );
+    fireEvent.click(await screen.findByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
       expect(saveCourseMock).toHaveBeenCalledWith(
@@ -132,16 +123,7 @@ describe('CourseEditModal command wiring', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(
-        document.querySelector('.ant-modal-footer .ant-btn-dangerous'),
-      ).not.toBeNull();
-    });
-    fireEvent.click(
-      document.querySelector(
-        '.ant-modal-footer .ant-btn-dangerous',
-      ) as HTMLButtonElement,
-    );
+    fireEvent.click(await screen.findByRole('button', { name: /删除/ }));
 
     await waitFor(() => {
       expect(

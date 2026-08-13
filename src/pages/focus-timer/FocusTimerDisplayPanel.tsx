@@ -7,6 +7,7 @@ import type {
   FocusFloatingLayoutPreset,
   FocusTimeSize,
 } from '../../types';
+import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { FOCUS_FLOATING_SIZE_LIMITS } from '../../focus-floating/focusFloatingDisplaySettings';
 
 type FocusTimerDisplayPanelProps = {
@@ -281,6 +282,7 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
         onChange={onFontFamilyChange}
         style={{ width: '100%' }}
         size="small"
+        classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
         options={[
           { label: '等宽字体', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
           { label: '现代无衬线', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },

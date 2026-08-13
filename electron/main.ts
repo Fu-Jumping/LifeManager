@@ -115,22 +115,28 @@ const revealMainWindow = (): RestoreMainWindowResult => {
   return restoreMainWindow();
 };
 
-const revealFocusTimerInMainWindow = () => {
+type NotificationTargetPage = 'daily-summary' | 'focus-timer';
+
+const revealPageInMainWindow = (page: NotificationTargetPage) => {
   const { window: targetWindow, recreated } = revealMainWindow();
   if (!targetWindow || targetWindow.isDestroyed()) return;
 
-  const openFocusTimer = () => {
+  const openPage = () => {
     if (!targetWindow.isDestroyed()) {
-      targetWindow.webContents.send('lifemanager:open-page', 'focus-timer');
+      targetWindow.webContents.send('lifemanager:open-page', page);
     }
   };
 
   if (recreated) {
-    targetWindow.webContents.once('did-finish-load', openFocusTimer);
+    targetWindow.webContents.once('did-finish-load', openPage);
     return;
   }
 
-  openFocusTimer();
+  openPage();
+};
+
+const revealFocusTimerInMainWindow = () => {
+  revealPageInMainWindow('focus-timer');
 };
 
 const getAppIconPath = () => (
@@ -235,6 +241,7 @@ const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
     targetWindow.webContents.send('focus-session:snapshot', snapshot);
   });
 
+  notificationManager?.syncFocusSessionSnapshot(snapshot);
   notifyFocusSessionCompleted(snapshot);
 };
 
@@ -539,11 +546,7 @@ if (acquiredSingleInstanceLock) {
 
   notificationManager = createNotificationManager({
     getSettings: () => getMainDB().data.settings,
-    restoreMainWindow: revealMainWindow,
-    openPage: (page) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.webContents.send('lifemanager:open-page', page);
-    },
+    openPage: revealPageInMainWindow,
   });
   notificationManager.startDailySummaryScheduler();
 

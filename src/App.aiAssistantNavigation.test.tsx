@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import App from './App';
 
 type MockLaunchRequest = {
@@ -215,8 +215,8 @@ vi.mock('./pages/Calendar', () => ({
   ),
 }));
 
-vi.mock('./pages/DietRecord', () => ({
-  default: ({
+vi.mock('./pages/DietRecord', () => {
+  const MockDietRecord = ({
     onOpenAIAssistant,
     restoreState,
     onAIContextStateChange,
@@ -224,61 +224,57 @@ vi.mock('./pages/DietRecord', () => ({
     onOpenAIAssistant?: (request: MockLaunchRequest) => void;
     restoreState?: { selectedDate: string; activeSection?: 'sleep' | 'diet' } | null;
     onAIContextStateChange?: (state: { selectedDate: string; activeSection: 'sleep' | 'diet' }) => void;
-  }) => (
-    <div>
-      <div>HealthRecord</div>
-      <div data-testid="diet-record-restore-selected-date">{restoreState?.selectedDate ?? 'none'}</div>
-      <div data-testid="diet-record-restore-active-section">{restoreState?.activeSection ?? 'none'}</div>
-      <button
-        type="button"
-        onClick={() => onAIContextStateChange?.({
-          selectedDate: '2026-04-21',
-          activeSection: 'sleep',
-        })}
-      >
-        HealthRecord Set Sleep Context
-      </button>
-      <button
-        type="button"
-        onClick={() => onOpenAIAssistant?.({
-          source: 'health-record',
-          currentPage: 'health-record',
-          sourceLabel: 'Health Record',
-          description: 'Capture health record parse context',
-          initialIntent: 'parse',
-          suggestedInput: 'health record parse seed',
-          contextSummary: 'selected date: 2026-04-19; section: diet; entry: parse',
-          activeDate: '2026-04-19',
-          sourceState: {
-            selectedDate: '2026-04-19',
-            activeSection: 'diet',
-          },
-        })}
-      >
-        HealthRecord AI Parse
-      </button>
-      <button
-        type="button"
-        onClick={() => onOpenAIAssistant?.({
-          source: 'health-record',
-          currentPage: 'health-record',
-          sourceLabel: 'Health Record',
-          description: 'Capture health record recall context',
-          initialIntent: 'recall',
-          suggestedInput: 'health record recall seed',
-          contextSummary: 'selected date: 2026-04-19; section: diet; entry: recall',
-          activeDate: '2026-04-19',
-          sourceState: {
-            selectedDate: '2026-04-19',
-            activeSection: 'diet',
-          },
-        })}
-      >
-        HealthRecord AI Recall
-      </button>
-    </div>
-  ),
-}));
+  }) => {
+    const [contextState, setContextState] = useState({
+      selectedDate: restoreState?.selectedDate ?? '2026-04-19',
+      activeSection: restoreState?.activeSection ?? 'diet',
+    });
+    const publishContextState = (nextState: { selectedDate: string; activeSection: 'sleep' | 'diet' }) => {
+      setContextState(nextState);
+      onAIContextStateChange?.(nextState);
+    };
+    const openHealthRecordAssistant = (intent: 'parse' | 'recall') => {
+      onOpenAIAssistant?.({
+        source: 'health-record',
+        currentPage: 'health-record',
+        sourceLabel: 'Health Record',
+        description: `Capture health record ${intent} context`,
+        initialIntent: intent,
+        suggestedInput: `health record ${intent} seed for ${contextState.selectedDate}`,
+        contextSummary: `selected date: ${contextState.selectedDate}; section: ${contextState.activeSection}; entry: ${intent}`,
+        activeDate: contextState.selectedDate,
+        sourceState: contextState,
+      });
+    };
+
+    return (
+      <div>
+        <div>HealthRecord</div>
+        <div data-testid="diet-record-restore-selected-date">{restoreState?.selectedDate ?? 'none'}</div>
+        <div data-testid="diet-record-restore-active-section">{restoreState?.activeSection ?? 'none'}</div>
+        <button
+          type="button"
+          onClick={() => publishContextState({
+            selectedDate: '2026-04-21',
+            activeSection: 'sleep',
+          })}
+        >
+          HealthRecord Set Sleep Context
+        </button>
+        <button type="button" onClick={() => openHealthRecordAssistant('parse')}>
+          HealthRecord AI Parse
+        </button>
+        <button type="button" onClick={() => openHealthRecordAssistant('recall')}>
+          HealthRecord AI Recall
+        </button>
+      </div>
+    );
+  };
+
+  return {
+    default: MockDietRecord,
+  };
+});
 
 vi.mock('./pages/Notes', () => ({
   default: () => <div>Notes</div>,
@@ -286,6 +282,10 @@ vi.mock('./pages/Notes', () => ({
 
 vi.mock('./pages/JournalLibrary', () => ({
   default: () => <div>JournalLibrary</div>,
+}));
+
+vi.mock('./pages/ProjectCompanion', () => ({
+  default: () => <div>ProjectCompanion</div>,
 }));
 
 vi.mock('./pages/AIAssistant', () => ({
@@ -636,32 +636,35 @@ describe('App AI assistant navigation', () => {
     });
   });
 
-  it('uses the live health-record context for global AI entry', async () => {
+  it('uses the live health-record context from the contextual AI entry', async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
     fireEvent.click(await findPageAction('HealthRecord Set Sleep Context'));
-    fireEvent.click(await screen.findByTestId('global-ai-float-button'));
+    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
+    fireEvent.click(await findPageAction('HealthRecord AI Recall'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('健康记录');
+    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Health Record');
+    expect(screen.getByTestId('ai-entry-intent')).toHaveTextContent('recall');
     expect(screen.getByTestId('ai-entry-active-date')).toHaveTextContent('2026-04-21');
     expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('2026-04-21');
-    expect(screen.getByTestId('ai-entry-summary')).toHaveTextContent('当前健康板块：睡眠');
+    expect(screen.getByTestId('ai-entry-summary')).toHaveTextContent('section: sleep');
     expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"selectedDate":"2026-04-21"');
     expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"activeSection":"sleep"');
   });
 
-  it('uses a coach-friendly calendar prompt for global AI entry', async () => {
+  it('uses a coach-friendly calendar prompt from the contextual AI entry', async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    fireEvent.click(await screen.findByTestId('global-ai-float-button'));
+    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
+    fireEvent.click(await findPageAction('Calendar AI Coach'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('周历面板');
+    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('Calendar');
     expect(screen.getByTestId('ai-entry-intent')).toHaveTextContent('coach');
-    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('本周课程、任务和周回顾');
+    expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('calendar coach seed');
     expect(screen.getByTestId('ai-entry-source-state')).toHaveTextContent('"viewedDate"');
   });
 

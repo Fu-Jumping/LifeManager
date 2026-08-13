@@ -16,6 +16,7 @@ import {
     figmaGreenhouseAssets,
     figmaGreenhouseDerivedAssets,
 } from '../../../../assets/figma-greenhouse/figmaAssetManifest';
+import { greenhouseModalCompatClassNames } from '../../../../components/greenhouse-modal';
 
 interface WeekViewProps {
     date: dayjs.Dayjs;
@@ -338,6 +339,8 @@ const WeekView: React.FC<WeekViewProps> = ({
                     title: '该任务时长大于课程时长，是否将其设定为课程子任务？',
                     okText: '是',
                     cancelText: '否',
+                    rootClassName: greenhouseModalCompatClassNames.root,
+                    className: greenhouseModalCompatClassNames.confirm,
                     onOk: applyAsCourseSubtask
                 });
                 return;

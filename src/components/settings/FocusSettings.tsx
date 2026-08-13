@@ -1,10 +1,12 @@
 import React from 'react';
 import { Form, InputNumber, Switch, Slider, Select, Divider } from 'antd';
-import { SoundOutlined } from '@ant-design/icons';
+import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
 
 const { Option } = Select;
 
 const FocusSettings: React.FC = () => {
+    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>
             <Divider titlePlacement="left">番茄钟设置</Divider>
@@ -26,7 +28,7 @@ const FocusSettings: React.FC = () => {
             </Form.Item>
             
             <Form.Item label="提示音效 (Coming Soon)" tooltip="更多音效将在后续版本中支持">
-                <Select disabled defaultValue="default">
+                <Select disabled defaultValue="default" classNames={selectClassNames}>
                     <Option value="default">默认提示音</Option>
                 </Select>
             </Form.Item>

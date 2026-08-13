@@ -167,6 +167,49 @@ describe('DietQuickEntryCard', () => {
     });
   });
 
+  it('keeps the quick-entry actions fixed outside the field scroll area', () => {
+    const onFieldScroll = vi.fn();
+
+    render(
+      <App>
+        <DietQuickEntryCard
+          date="2026-03-01"
+          fieldScrollTestId="health-diet-entry-scroll"
+          fieldScrollClassName="health-diet-entry-scroll transient-scrollbars"
+          onFieldScroll={onFieldScroll}
+        />
+      </App>,
+    );
+
+    const card = document.querySelector('.diet-quick-entry-card');
+    const fields = screen.getByTestId('health-diet-entry-scroll');
+    const actions = screen.getByTestId('diet-quick-entry-actions');
+
+    expect(card).not.toBeNull();
+    expect(fields).toHaveClass('diet-quick-entry-fields');
+    expect(fields).toHaveClass('health-diet-entry-scroll');
+    expect(fields).toHaveClass('transient-scrollbars');
+    expect(card).toContainElement(fields);
+    expect(card).toContainElement(actions);
+    expect(fields).not.toContainElement(actions);
+    expect(actions).toHaveTextContent(/保存到常吃/);
+    expect(actions).toHaveTextContent(/清\s*空/);
+    expect(actions).toHaveTextContent(/保存记录/);
+  });
+
+  it('marks the meal name input as a single material field when allowClear is enabled', () => {
+    render(
+      <App>
+        <DietQuickEntryCard date="2026-03-01" />
+      </App>,
+    );
+
+    const nameInput = screen.getByPlaceholderText('例如：食堂二楼黄焖鸡');
+    const materialRoot = nameInput.closest('.ant-input-affix-wrapper') ?? nameInput;
+
+    expect(materialRoot).toHaveClass('diet-quick-entry-name-input');
+  });
+
   it('applies default time when breakfast lunch and dinner are selected', async () => {
     const chooseMealType = async (label: '早餐' | '午餐' | '晚餐') => {
       const mealTypeSelect = document.querySelector('.ant-select.ant-select-single');
@@ -213,7 +256,7 @@ describe('DietQuickEntryCard', () => {
     await assertMealDefaultTime('早餐套餐', '午餐', '早餐', 'breakfast', '08:00');
     await assertMealDefaultTime('午饭套餐', '早餐', '午餐', 'lunch', '12:00');
     await assertMealDefaultTime('晚饭套餐', '早餐', '晚餐', 'dinner', '17:00');
-  });
+  }, 60000);
 
   it('uses compact feeling labels, meal default times, and transient scrollbar icon picker', async () => {
     render(

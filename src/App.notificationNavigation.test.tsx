@@ -41,6 +41,10 @@ vi.mock('./pages/Notes', () => ({
   default: () => <div>Notes</div>,
 }));
 
+vi.mock('./pages/ProjectCompanion', () => ({
+  default: () => <div>ProjectCompanion</div>,
+}));
+
 vi.mock('./components/SplashScreen', () => ({
   default: () => null,
 }));
@@ -92,8 +96,14 @@ vi.mock('@hello-pangea/dnd', () => ({
         dragHandleProps: {},
       },
       { isDragging: false },
-    ),
+  ),
 }));
+
+const advanceSharedGreenhouseTransition = async () => {
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+  });
+};
 
 describe('App notification navigation', () => {
   beforeEach(() => {
@@ -124,8 +134,8 @@ describe('App notification navigation', () => {
   it('shows FocusTimer when the main process requests focus-timer navigation', async () => {
     render(<App />);
 
-    const focusTimer = await screen.findByText('FocusTimer');
-    expect(focusTimer).not.toBeVisible();
+    expect(await screen.findByText('DailySummary')).toBeVisible();
+    expect(screen.queryByText('FocusTimer')).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(openPageListener).toBeDefined();
@@ -134,9 +144,10 @@ describe('App notification navigation', () => {
     act(() => {
       openPageListener?.('focus-timer');
     });
+    await advanceSharedGreenhouseTransition();
 
     await waitFor(() => {
-      expect(focusTimer).toBeVisible();
+      expect(screen.getByText('FocusTimer')).toBeVisible();
     });
   });
 });

@@ -28,7 +28,6 @@
   - `viewMode`
   - `pastDate`
   - `useTransientScrollbar`
-  - `buildDailySummaryAIContextSummary`
 
 ## 2. 笔记与日记库 Notes / JournalLibrary
 
@@ -100,6 +99,7 @@
   - 业务滚动白名单由 `taskManagerScrollContracts.ts` 管理，视觉 QA 会阻断页面根、场景壳、主舞台、主工作区外壳和工具栏异常滚动
   - 2026-06-22 后任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗已接入统一温室弹窗外壳；表单和回收站有固定底部操作区，详情操作在温室标题栏，回收站支持上层只读详情
   - 2026-06-24 后任务域补齐阶段覆盖日期与项目设置、进度卡片补录 / 编辑小面板、进度详情内补录上层弹窗；不要再把这些入口当作普通白色弹窗处理
+  - 2026-07-27 后 `GreenhouseModal` 与 `greenhouseModalFloatingPanelClassNames` 已推广到专注、饮食、周历、每日总结、明日计划、笔记、日记库、习惯、倒计时、统计、健康记录和任务管理小浮层；新增主弹窗优先直接使用 `GreenhouseModal`，`Modal.confirm` / `Drawer` 使用 `greenhouseModalCompatClassNames`
 - 典型测试：
   - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
   - `src/App.scenicPageLayout.test.tsx`
@@ -120,6 +120,7 @@
   - `src/components/ProgressTaskInfoModal.test.tsx`
   - `src/components/ProgressTaskItem.test.tsx`
   - `src/components/RecycleBinModal.commands.test.tsx`
+  - `src/components/greenhouse-modal/GreenhouseModal.test.tsx` 覆盖全局弹窗 / 小浮层换肤静态合同
 - 视觉 QA：
   - `scripts/visual-qa/figma-greenhouse-parity.mjs --target task-manager --skip-exports`
   - `scripts/visual-qa/greenhouse-modal-qa.mjs`
@@ -140,7 +141,24 @@
   - `filterTaskManagerTasks`
   - `GreenhouseModal`
   - `greenhouse-modal-floating-panel`
+  - `greenhouseModalCompatClassNames`
   - `recycle-bin-greenhouse`
+
+### 项目陪跑过渡入口
+
+- 页面入口：
+  - `src/pages/ProjectCompanion/index.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
+- 数据边界：
+  - 项目进度继续使用 `tasks` / `progressRecords`
+  - 习惯继续使用 `habits` / `habitRecords`
+  - 重要日子继续使用 `countdowns`
+- 兼容入口：
+  - 任务管理、习惯打卡、未来倒计时旧导航仍保留
+- 典型测试：
+  - `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
+  - `src/App.projectCompanionNavigation.test.tsx`
 
 ## 4. 专注计时 FocusTimer
 
@@ -316,25 +334,59 @@
 - 页面入口：
   - `src/pages/HealthRecord/index.tsx`
   - `src/pages/DietRecord/index.tsx`
-  - `src/components/Sleep/*`
-- 近期收口点：
-  - 侧边栏入口统一改为 `健康记录`，页面分区为 `睡眠` 与 `饮食/饮水`
-  - 睡眠分区支持主记录编辑、午睡补记、趋势洞察、历史列表和手动 CSV 导入
-  - `DietRecord` 页面入口保留为兼容导出，实际承接到 `HealthRecord`
-  - 饮食页改为左侧常驻快速录入、右侧当天时间线的双栏结构
-  - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃
-  - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
-- 典型测试：
-  - `src/pages/DietRecord/__tests__/*`
-  - `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
-  - `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
-  - `src/components/Sleep/*.test.tsx`
-- 关键组件 / 命令：
+- 温室工作台与拆分组件：
+  - `src/pages/HealthRecord/components/HealthRecordScene.tsx`
+  - `src/pages/HealthRecord/HealthRecordScene.css`
+  - `src/pages/HealthRecord/components/SleepHealthSection.tsx`
+  - `src/pages/HealthRecord/components/DietHealthSection.tsx`
   - `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
   - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
   - `src/pages/DietRecord/components/DietTimeline.tsx`
   - `src/pages/DietRecord/components/WaterTracker.tsx`
+- Figma 运行时资产：
+  - `src/assets/figma-greenhouse/health/*`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- 相关命令：
   - `src/commands/wellness.ts`
+  - `src/commands/settings.ts`
+- 近期收口点：
+  - 2026-07-26 后健康记录已纳入沉浸式温室工作台，页面 key `8` 是 scenic/full-bleed，但不进入 shared greenhouse background。
+  - `lmVisualPage=health-sleep` 与 `lmVisualPage=health-diet` 可直接进入健康视觉预览，并使用健康专属 Figma 背景。
+  - 睡眠分区为左侧历史记录、中间主睡眠记录 + 近七天趋势、右侧 CSV 导入 + 小贴士。
+  - 饮食/饮水分区为左侧饮食时间线、中间记录一餐、右侧饮水追踪 + 常吃列表。
+  - `DietRecord` 页面入口保留为兼容入口，实际承接到 `HealthRecord`。
+  - 新增 `常吃列表`，支持从已记录卡片收藏，也支持直接把表单保存为常吃。
+  - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
+  - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
+  - 2026-07-27 细节打磨收口：睡眠历史条目可点击切换日期，选中项带右缘箭头；睡眠与饮食左栏 `查看全部记录` 可在"最近窗口 / 全部或最近 14 天"间切换；`编辑睡眠` 按钮位于床图卡底部；趋势卡藤蔓在左、植物在右；饮水卡蓝色笔触对齐进度环盒。排查与计划见 `docs/plans/2026-07-27-health-record-greenhouse-polish-audit.md` 与 `docs/plans/2026-07-27-health-record-greenhouse-polish-fix-plan.md`。
+- 典型测试：
+  - `src/App.scenicPageLayout.test.tsx`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+  - `src/pages/HealthRecord/HealthRecordScene.test.tsx`
+  - `src/pages/HealthRecord/components/SleepHealthSection.test.tsx`
+  - `src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx`
+  - `src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx`
+  - `src/pages/DietRecord/DietRecord.layout.test.tsx`
+  - `src/pages/DietRecord/DietRecord.aiEntry.test.tsx`
+  - `src/pages/DietRecord/__tests__/*`
+  - `src/pages/DietRecord/components/DietQuickEntryCard.test.tsx`
+  - `src/pages/DietRecord/components/DietFavoritesPanel.test.tsx`
+  - `src/components/Sleep/*.test.tsx`
+- 视觉 QA：
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target health-sleep --skip-exports`
+  - `scripts/visual-qa/figma-greenhouse-parity.mjs --target health-diet --skip-exports`
+- 适合搜索的关键词：
+  - `health-record-figma-scene`
+  - `health-sleep-layout`
+  - `health-diet-layout`
+  - `health-sleep-history-scroll`
+  - `health-diet-timeline-scroll`
+  - `health-sleep-history-item__chevron`
+  - `health-sleep-main-card__edit-button`
+  - `health-sleep-import-confirm`
+  - `water-tracker-card__ring`
+  - `health-diet-timeline-day`
+  - `figmaGreenhouseAssetGroups.health`
 
 ## 10. 主题与用户选项
 
@@ -348,7 +400,8 @@
 - 近期收口点：
   - 标签命名重组为 `基础设置 / 时间设置 / 专注设置 / 数据设置`
   - AI 连接测试结果采用图标 + 文案四态
-  - tooltip 与 passive popover 统一黑色圆角气泡
+  - tooltip 与 passive popover 统一淡黄绿色圆角气泡
+  - 后续全局温室浮层收口时，AI 抽屉候选卡下拉、块编辑器工具提示和 Notes 编辑器工具提示都应复用共享温室浮层类，不再回到黑色旧壳
   - 页面级滚动容器统一 transient scrollbar（thumb-only）
 - 典型测试：
   - `src/components/UserOptionsModal.*.test.tsx`
@@ -365,12 +418,14 @@
 - 页面与组件：
   - `src/pages/AIAssistant/index.tsx`
   - `src/components/AIAssistant/*`
+  - `src/App.tsx` 中的全局 AI 抽屉
 - 解析与提示词：
   - `electron/ai/parseInput.ts`
   - `src/shared/ai/prompts.ts`
   - `src/shared/ai/schemas.ts`
   - `src/shared/ai/taskDateResolution.ts`
 - 近期收口点：
+  - 候选卡内部 Select 下拉与相关提示统一走 `greenhouseModalFloatingPanelClassNames`
   - `dailySummaryDraft.appendText` 在 parse 阶段会规范成 markdown（优先 `## 学习情况 / ## 今日生活`，否则 `## 今日记录` + 列表）
 - Provider 与连接：
   - `electron/ai/providerRegistry.ts`

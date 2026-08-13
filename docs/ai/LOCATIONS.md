@@ -128,6 +128,38 @@
 注意：
 
 - 第一阶段迁移任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗。
+
+## 4.0.2 我想改全局弹窗 / 小浮层温室皮肤
+
+看：
+
+- `src/components/greenhouse-modal/GreenhouseModal.tsx`
+- `src/components/greenhouse-modal/GreenhouseModal.css`
+- `src/components/greenhouse-modal/greenhouseModalDecor.ts`
+- 专注：`src/components/SupplementaryFocusModal.tsx`、`src/components/FocusRecordDetailModal.tsx`
+- AI 抽屉与候选卡：`src/App.tsx`、`src/components/AIAssistant/CandidateCards.tsx`
+- 编辑器工具提示：`src/components/BlockEditor/Toolbar.tsx`、`src/components/BlockEditor/BlockEditor.tsx`、`src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx`、`src/pages/Notes/components/Editor/NotesUndoRedo.tsx`
+- 健康 / 饮食：`src/pages/DietRecord/components/*`、`src/pages/HealthRecord/components/*`
+- 周历：`src/pages/Calendar/components/*`、`src/pages/Calendar/index.tsx`
+- 每日总结 / 明日计划：`src/pages/DailySummary.tsx`、`src/components/TomorrowPlanningModal.tsx`
+- 笔记 / 日记库：`src/pages/Notes/index.tsx`、`src/pages/Notes/components/*`、`src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- 习惯 / 倒计时：`src/components/HabitForm.tsx`、`src/pages/HabitTracker.tsx`、`src/pages/CountdownTimer.tsx`
+
+搜索：
+
+- `greenhouse-modal-form-stack`
+- `greenhouse-modal-section-card`
+- `greenhouse-modal-compat`
+- `greenhouse-modal-drawer`
+- `greenhouseModalFloatingPanelClassNames`
+- `greenhouseModalCompatClassNames`
+
+注意：
+
+- 2026-07-27 后温室弹窗外壳已从任务域扩展到主导航可达页面的主弹窗、二级小弹窗、删除确认、Dropdown / Select / DatePicker / TimePicker 等浮层。
+- 新增弹窗优先直接使用 `GreenhouseModal`；不能迁移的 AntD `Modal.confirm` / `Drawer` 至少挂 `greenhouseModalCompatClassNames`。
+- 小下拉、日期时间面板、Tooltip、Popconfirm 默认挂 `greenhouseModalFloatingPanelClassNames`，避免回退到 AntD 白底浮层。
+- AI 抽屉内的候选卡 Select、块编辑器工具栏 Tooltip、Notes 编辑器工具栏 Tooltip 也走同一套浮层类，不再保留黑色旧壳。
 - 任务域补齐阶段已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗。
 - 用户选项、健康、睡眠、饮食弹窗仍不在当前任务域覆盖范围。
 - 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。
@@ -248,6 +280,40 @@
 - 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1`。
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
 - 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
+
+## 7.1 我想改健康记录睡眠、饮食/饮水温室工作台
+
+看：
+
+- `src/pages/HealthRecord/index.tsx`
+- `src/pages/HealthRecord/components/HealthRecordScene.tsx`
+- `src/pages/HealthRecord/HealthRecordScene.css`
+- `src/pages/HealthRecord/components/SleepHealthSection.tsx`
+- `src/pages/HealthRecord/components/DietHealthSection.tsx`
+- `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
+- `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
+- `src/pages/DietRecord/components/DietTimeline.tsx`
+- `src/pages/DietRecord/components/WaterTracker.tsx`
+- `src/assets/figma-greenhouse/health/*`
+- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+
+搜索：
+
+- `health-record-figma-scene`
+- `health-sleep-layout`
+- `health-diet-layout`
+- `health-sleep-history-scroll`
+- `health-diet-timeline-scroll`
+- `lmVisualPage=health-sleep`
+- `lmVisualPage=health-diet`
+- `figmaGreenhouseAssetGroups.health`
+
+注意：
+
+- 健康记录页是 scenic/full-bleed 页面，但不使用 shared greenhouse background；睡眠和饮食/饮水使用各自 health Figma 背景。
+- 页面根、scene 壳、hero、主舞台外壳不得成为业务滚动容器；历史列表、导入预览、饮食时间线、录入表单、右栏和常吃列表等业务滚动必须使用 `useTransientScrollbar`。
+- 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把 lowdb 写入逻辑散回页面层。
 
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈
 

@@ -6,7 +6,9 @@ import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../s
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 import {
   formatTaskDateTime,
   getTaskQuadrantLabel,
@@ -251,6 +253,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           okText="删除"
           cancelText="取消"
           okButtonProps={{ danger: true }}
+          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
         >
           <Tooltip title="删除">
             <Button type="text" aria-label="删除" danger>
@@ -387,7 +390,11 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="task-manager-table-view__empty">暂无符合条件的任务</div>
+            <TaskManagerEmptyState
+              view="table"
+              density="compact"
+              className="task-manager-table-view__empty"
+            />
           )}
           </div>
         </div>

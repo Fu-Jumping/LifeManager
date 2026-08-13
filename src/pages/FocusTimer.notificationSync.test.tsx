@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
@@ -37,9 +37,6 @@ const renderFocusTimer = () =>
     </AntdApp>,
   );
 
-const getControlButton = (title: string) =>
-  within(screen.getByLabelText('专注控制')).getByTitle(title);
-
 const flushEffects = async () => {
   await act(async () => {
     await Promise.resolve();
@@ -60,12 +57,12 @@ describe('FocusTimer notification sync', () => {
     vi.restoreAllMocks();
   });
 
-  it('syncs focus reminder state to the main process on start, pause, resume, and stop', async () => {
+  it('leaves system focus reminder scheduling to the main process runtime', async () => {
     vi.setSystemTime(new Date('2026-03-22T10:00:00'));
 
     const task = {
-      id: 't-focus-sync',
-      title: 'Sync Task',
+      id: 't-focus-main-owned-reminder',
+      title: 'Main Owned Reminder Task',
       status: 'todo',
       startDate: '2026-03-22',
       createdAt: new Date().toISOString(),
@@ -109,113 +106,34 @@ describe('FocusTimer notification sync', () => {
       syncFocusReminderState,
     };
 
-    renderFocusTimer();
-
-    await act(async () => {
-      await Promise.resolve();
-    });
+    const { unmount } = renderFocusTimer();
+    await flushEffects();
 
     await act(async () => {
       window.dispatchEvent(new CustomEvent('focus-timer-start-task', { detail: task }));
       await Promise.resolve();
     });
 
-    await act(async () => {
-      await Promise.resolve();
-    });
-
     await flushEffects();
-    expect(syncFocusReminderState).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        intervalMinutes: 120,
-        isRunning: true,
-        startedAtMs: new Date('2026-03-22T10:00:00').getTime(),
-        elapsedMs: 0,
-      }),
-    );
 
     await act(async () => {
-      vi.advanceTimersByTime(3000);
       focusSession.emit(createFocusSessionSnapshot({
         ...focusSession.getSnapshot(),
         status: 'running',
         hasStarted: true,
         isActive: true,
         startedAtMs: new Date('2026-03-22T10:00:00').getTime(),
-        elapsedMs: 3000,
-        timeSeconds: 3,
-        displayTime: '00:03',
+        elapsedMs: 120 * 60 * 1000,
+        timeSeconds: 120 * 60,
+        displayTime: '02:00:00',
         statusLabel: '专注中',
         modeStatusLabel: '正计时 · 专注中',
       }));
       await Promise.resolve();
     });
 
-    await act(async () => {
-      fireEvent.click(getControlButton('暂停计时'));
-      await Promise.resolve();
-    });
+    unmount();
 
-    await flushEffects();
-    expect(syncFocusReminderState).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        intervalMinutes: 120,
-        isRunning: false,
-        startedAtMs: null,
-        elapsedMs: 3000,
-      }),
-    );
-
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
-    });
-
-    await act(async () => {
-      fireEvent.click(getControlButton('继续专注'));
-      await Promise.resolve();
-    });
-
-    await flushEffects();
-    expect(syncFocusReminderState).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        intervalMinutes: 120,
-        isRunning: true,
-        startedAtMs: new Date('2026-03-22T10:00:05').getTime(),
-        elapsedMs: 3000,
-      }),
-    );
-
-    const stopButton = getControlButton('结束专注');
-    expect(stopButton).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(stopButton!);
-      await Promise.resolve();
-    });
-
-    const confirmButton = screen
-      .getAllByRole('button')
-      .find((button) => button.textContent?.replace(/\s+/g, '') === '结束');
-    expect(confirmButton).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(confirmButton!);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    await flushEffects();
-
-    expect(syncFocusReminderState).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        enabled: true,
-        intervalMinutes: 120,
-        isRunning: false,
-      }),
-    );
+    expect(syncFocusReminderState).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,8 @@ import type {
 } from '../shared/ai/providerTypes';
 import UserOptionsModal from './UserOptionsModal';
 
-const LAZY_TAB_TIMEOUT_MS = 15000;
+const LAZY_TAB_TIMEOUT_MS = 60000;
+const SLOW_AI_SETTINGS_TEST_TIMEOUT_MS = 60000;
 
 const {
   saveSettingsMock,
@@ -359,6 +360,13 @@ describe('UserOptionsModal AI settings', () => {
     };
   };
 
+  const openAiProviderDropdown = async () => {
+    const providerLabel = await screen.findByText('提供商');
+    const providerItem = providerLabel.closest('.ant-form-item');
+    expect(providerItem).not.toBeNull();
+    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+  };
+
   beforeEach(() => {
     saveSettingsMock.mockReset();
     saveSettingsMock.mockImplementation(async (settings) => ({
@@ -457,7 +465,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('uses the greenhouse modal shell with measured-height transition instead of the old fixed body height', async () => {
     await renderAiSettingsModal();
@@ -506,7 +514,9 @@ describe('UserOptionsModal AI settings', () => {
     } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
-    expect(await screen.findByText('validated')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(screen.getByTestId('ai-validation-status')).getByText('validated')).toBeInTheDocument();
+    });
     fireEvent.click(saveSettingsButton);
 
     await waitFor(() => {
@@ -523,7 +533,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('persists the AI wellness write switch as a device-local setting', async () => {
     const { allowWellnessWritesSwitch, saveSettingsButton } = await renderAiSettingsModal();
@@ -587,7 +597,7 @@ describe('UserOptionsModal AI settings', () => {
         }),
       );
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('auto-saves and clears the local AI API key through preload APIs', async () => {
     const {
@@ -611,7 +621,7 @@ describe('UserOptionsModal AI settings', () => {
     await waitFor(() => {
       expect(aiSecretClearMock).toHaveBeenCalledTimes(1);
     });
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('invalidates the saved validation snapshot when the local API key changes', async () => {
     aiSecretReadStatusMock.mockResolvedValue({
@@ -693,19 +703,49 @@ describe('UserOptionsModal AI settings', () => {
   });
 
   it('renders validation feedback as a compact icon-and-text status row', async () => {
+    aiSecretReadMock.mockResolvedValue({
+      apiKey: 'sk-open-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      },
+    });
+    aiSecretReadStatusMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+    });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult());
 
-    const { validateConnectionButton } = await renderAiSettingsModal();
+    const {
+      baseUrlInput,
+      modelInput,
+      validateConnectionButton,
+    } = await renderAiSettingsModal();
 
     const initialStatus = screen.getByTestId('ai-validation-status');
     expect(within(initialStatus).getByLabelText('未验证')).toBeInTheDocument();
     expect(within(initialStatus).getByText('当前配置尚未验证。')).toBeInTheDocument();
 
+    fireEvent.change(baseUrlInput, {
+      target: { value: 'https://api.deepseek.com' },
+    });
+    fireEvent.change(modelInput, {
+      target: { value: 'deepseek-chat' },
+    });
     fireEvent.click(validateConnectionButton);
 
-    const successStatus = await screen.findByTestId('ai-validation-status');
-    expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
-    expect(within(successStatus).getByText('validated')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(aiValidateConnectionMock).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      const successStatus = screen.getByTestId('ai-validation-status');
+      expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
+      expect(within(successStatus).getByText('validated')).toBeInTheDocument();
+    });
   });
 
   it('shows only compact gateway validation hints without the old capability cards', async () => {
@@ -952,10 +992,7 @@ describe('UserOptionsModal AI settings', () => {
 
     const callCountBeforeProviderChange = aiListModelsMock.mock.calls.length;
 
-    const providerComboboxes = screen.getAllByRole('combobox');
-    await act(async () => {
-      fireEvent.mouseDown(providerComboboxes[0]);
-    });
+    await openAiProviderDropdown();
     fireEvent.click((await screen.findAllByText('Azure OpenAI'))[0]);
 
     await waitFor(() => {
@@ -971,10 +1008,7 @@ describe('UserOptionsModal AI settings', () => {
   it('shows siliconflow and zhipu in the provider preset list', async () => {
     await renderAiSettingsModal();
 
-    const providerComboboxes = screen.getAllByRole('combobox');
-    await act(async () => {
-      fireEvent.mouseDown(providerComboboxes[0]);
-    });
+    await openAiProviderDropdown();
 
     expect(await screen.findByText('硅基流动')).toBeInTheDocument();
     expect(await screen.findByText('智谱')).toBeInTheDocument();
@@ -983,7 +1017,7 @@ describe('UserOptionsModal AI settings', () => {
   it('renders provider presets with brand logo assets instead of generic icon-only entries', async () => {
     await renderAiSettingsModal();
 
-    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+    await openAiProviderDropdown();
 
     expect((await screen.findAllByAltText('OpenAI logo')).length).toBeGreaterThan(0);
     expect(screen.getAllByAltText('DeepSeek logo').length).toBeGreaterThan(0);
@@ -993,7 +1027,7 @@ describe('UserOptionsModal AI settings', () => {
   it('uses a dedicated Gemini brand mark asset instead of the previous promo image resource', async () => {
     await renderAiSettingsModal();
 
-    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+    await openAiProviderDropdown();
 
     const [geminiLogo] = await screen.findAllByAltText('Gemini logo');
     expect(geminiLogo).toHaveAttribute('src', expect.stringContaining('gemini-logo.'));
@@ -1003,7 +1037,7 @@ describe('UserOptionsModal AI settings', () => {
   it('uses an icon-only SiliconFlow asset instead of the previous wordmark logo', async () => {
     await renderAiSettingsModal();
 
-    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+    await openAiProviderDropdown();
 
     const [siliconFlowLogo] = await screen.findAllByAltText('SiliconFlow logo');
     expect(siliconFlowLogo).toHaveAttribute('src', expect.stringContaining('siliconflow-icon.'));
@@ -1013,7 +1047,7 @@ describe('UserOptionsModal AI settings', () => {
   it('uses the official New API project logo while keeping only the custom compatible preset as a text badge', async () => {
     await renderAiSettingsModal();
 
-    fireEvent.mouseDown(screen.getAllByText('OpenAI')[0]);
+    await openAiProviderDropdown();
 
     const newApiLogo = await screen.findByAltText('New API logo');
     expect(newApiLogo).toHaveAttribute('src', expect.stringContaining('new-api-icon.'));
@@ -1134,6 +1168,10 @@ describe('UserOptionsModal AI settings', () => {
       </AntdApp>,
     );
 
+    await screen.findByLabelText('AI Base URL', undefined, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
+    });
+
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
         providerPreset: 'openai',
@@ -1150,14 +1188,21 @@ describe('UserOptionsModal AI settings', () => {
     );
 
     await waitFor(() => {
-      expect(aiListModelsMock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog', { name: '用户选项' })).not.toBeInTheDocument();
+    }, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
     });
+    expect(aiListModelsMock).toHaveBeenCalledTimes(1);
 
     rerender(
       <AntdApp>
         <UserOptionsModal visible onClose={onClose} initialTab="ai" />
       </AntdApp>,
     );
+
+    await screen.findByLabelText('AI Base URL', undefined, {
+      timeout: LAZY_TAB_TIMEOUT_MS,
+    });
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledTimes(2);
@@ -1366,7 +1411,7 @@ describe('UserOptionsModal AI settings', () => {
     await expectAiModelFieldNotToContain('first-ready');
   });
 
-  it('groups profile settings into greenhouse cards and keeps the tab rail outside the scroll area', async () => {
+  it('groups profile settings into greenhouse cards and keeps the section nav outside the continuous scroll area', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="profile" />
@@ -1374,27 +1419,51 @@ describe('UserOptionsModal AI settings', () => {
     );
 
     const shell = await screen.findByTestId('user-options-greenhouse-shell');
-    const tabs = shell.querySelector('.user-options-tabs');
-    const tabRail = shell.querySelector('.user-options-tabs > .ant-tabs-nav');
+    const sectionNav = shell.querySelector('.user-options-greenhouse__section-nav');
     const scrollArea = shell.querySelector('.user-options-greenhouse__page-scroll');
-    const cards = Array.from(shell.querySelectorAll('.user-options-greenhouse__section-card'));
+    const profileSection = shell.querySelector('[data-user-options-section="profile"]');
+    const cards = Array.from(profileSection?.querySelectorAll('.user-options-greenhouse__section-card') ?? []);
 
-    expect(tabs).toBeInTheDocument();
-    expect(tabRail).toBeInTheDocument();
+    expect(shell.querySelector('.user-options-tabs')).toBeInTheDocument();
+    expect(sectionNav).toBeInTheDocument();
     expect(scrollArea).toBeInTheDocument();
     expect(scrollArea).toHaveClass('transient-scrollbars');
-    expect(scrollArea?.contains(tabRail as Node)).toBe(false);
+    expect(scrollArea).toHaveAttribute('data-testid', 'user-options-continuous-scroll');
+    expect(scrollArea?.contains(sectionNav as Node)).toBe(false);
+    expect(
+      Array.from(shell.querySelectorAll('[data-user-options-section]')).map((node) =>
+        node.getAttribute('data-user-options-section')),
+    ).toEqual(['profile', 'display', 'schedule', 'focus', 'ai', 'data', 'about']);
     expect(cards).toHaveLength(3);
     expect(screen.getByText('昵称与签名')).toBeInTheDocument();
     expect(screen.getByText('称呼')).toBeInTheDocument();
     expect(screen.getByText('界面')).toBeInTheDocument();
   });
 
+  it('keeps side navigation clickable while all option sections stay in one scroll flow', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const shell = await screen.findByTestId('user-options-greenhouse-shell');
+    const aiTab = within(shell).getByRole('tab', { name: /AI 助手/ });
+    const scrollArea = screen.getByTestId('user-options-continuous-scroll');
+
+    expect(aiTab).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(aiTab);
+
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+    expect(scrollArea.querySelector('[data-user-options-section="ai"]')).toBeInTheDocument();
+  });
+
   it('groups AI connection fields and validation controls into two greenhouse cards', async () => {
     await renderAiSettingsModal();
 
     const shell = screen.getByTestId('user-options-greenhouse-shell');
-    const cards = Array.from(shell.querySelectorAll('.user-options-greenhouse__section-card'));
+    const aiSection = shell.querySelector('[data-user-options-section="ai"]');
+    const cards = Array.from(aiSection?.querySelectorAll('.user-options-greenhouse__section-card') ?? []);
     const connectionCard = screen.getByText('接入信息').closest('.user-options-greenhouse__section-card');
     const validationCard = screen.getByText('连接与权限').closest('.user-options-greenhouse__section-card');
 

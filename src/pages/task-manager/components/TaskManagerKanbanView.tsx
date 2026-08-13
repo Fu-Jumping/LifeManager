@@ -3,7 +3,9 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskStatus } from '../../../types';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
+import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerKanbanViewProps = {
   tasks: Task[];
@@ -16,7 +18,7 @@ type TaskManagerKanbanViewProps = {
 };
 
 type TaskManagerKanbanColumnProps = {
-  column: { id: string; title: string; color: string };
+  column: { id: string; title: React.ReactNode; color: string };
   tasks: Task[];
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -102,7 +104,12 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
               </Draggable>
             ))}
             {tasks.length === 0 ? (
-              <div className="task-manager-kanban__empty">暂无任务</div>
+              <TaskManagerEmptyState
+                view="kanban"
+                density="inline"
+                description="暂无任务"
+                className="task-manager-kanban__empty"
+              />
             ) : null}
             {provided.placeholder}
           </div>
@@ -127,14 +134,20 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
       const orderedStatusKeys: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
       return orderedStatusKeys.map((key) => ({
         id: key,
-        title: `${TASK_STATUSES[key].emoji} ${TASK_STATUSES[key].label}`,
+        title: (
+          <IconLabel
+            name={TASK_STATUSES[key].iconName}
+            label={TASK_STATUSES[key].label}
+            size={18}
+          />
+        ),
         color: TASK_STATUSES[key].color,
       }));
     }
 
-    return Object.entries(TASK_SCENES).map(([key, { label, color, emoji }]) => ({
+    return Object.entries(TASK_SCENES).map(([key, { label, color, iconName }]) => ({
       id: key,
-      title: `${emoji} ${label}`,
+      title: <IconLabel name={iconName} label={label} size={18} />,
       color,
     }));
   }, [groupBy]);

@@ -24,6 +24,7 @@ import {
   softDeleteDietFavorite,
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DietFavorite } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
@@ -63,6 +64,7 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
   const [editingFavoriteId, setEditingFavoriteId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [renaming, setRenaming] = useState(false);
+  const favoritesScrollbar = useTransientScrollbar();
 
   const fetchFavorites = async () => {
     try {
@@ -132,6 +134,7 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
 
   return (
     <Card
+      className="diet-favorites-panel-card"
       styles={{ body: { padding: 16 } }}
       style={{
         borderRadius: 20,
@@ -139,16 +142,11 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
         background: token.colorBgContainer,
       }}
       title={(
-        <Space size={8}>
+        <Space size={8} className="diet-favorites-panel-card__title" data-testid="diet-favorites-panel-title">
           <StarOutlined />
           <span>常吃列表</span>
         </Space>
       )}
-      extra={
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          长期复用
-        </Text>
-      }
     >
       {favorites.length === 0 ? (
         <Empty
@@ -156,7 +154,11 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
           description="还没有常吃，先收藏一顿喜欢的吧。"
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div
+          data-testid="diet-favorites-scroll"
+          className={`diet-favorites-panel-list ${favoritesScrollbar.scrollbarClassName}`}
+          onScroll={favoritesScrollbar.handleScroll}
+        >
           {favorites.map((favorite) => {
             const isActive = activeFavoriteId === favorite.id;
             return (

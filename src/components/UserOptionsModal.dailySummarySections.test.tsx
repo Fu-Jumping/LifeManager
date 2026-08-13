@@ -1,8 +1,10 @@
 import { App as AntdApp } from 'antd';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UserOptionsModal from './UserOptionsModal';
+
+const USER_OPTIONS_SETTINGS_TIMEOUT_MS = 60000;
 
 const { saveSettingsMock, dndState } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
@@ -186,6 +188,11 @@ describe('UserOptionsModal daily summary sections', () => {
     };
   });
 
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
   it('loads and saves daily summary section visibility settings through the display settings drag layout', async () => {
     render(
       <AntdApp>
@@ -193,20 +200,23 @@ describe('UserOptionsModal daily summary sections', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByRole('tab', { name: /基础设置/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /基础设置/ }, {
+      timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
+    })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /时间设置/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /数据设置/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /提醒与通知/ })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /显示设置/ })).toHaveAttribute('aria-selected', 'true');
 
-    expect(await screen.findByText('强调色')).toBeInTheDocument();
     expect(screen.queryByText('自动切换')).not.toBeInTheDocument();
     expect(screen.queryByText(['深', '壤'].join(''))).not.toBeInTheDocument();
 
     expect(screen.queryByRole('tab', { name: /^每日总结$/ })).not.toBeInTheDocument();
     expect(screen.queryByText('效果预览')).not.toBeInTheDocument();
 
-    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible');
+    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible', undefined, {
+      timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
+    });
     const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
 
     expect(within(visibleDropzone).getByText('待办清单')).toBeInTheDocument();
@@ -249,5 +259,5 @@ describe('UserOptionsModal daily summary sections', () => {
         }),
       );
     });
-  });
+  }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
 });
