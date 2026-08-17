@@ -11,6 +11,32 @@ const EXPORT_CAPTURE_HOST_ATTR = 'data-export-capture-host';
 const EXPORT_CAPTURE_HOST_ACTIVE_ATTR = 'data-export-capture-host-active';
 const EXPORT_CAPTURE_TARGET_ATTR = 'data-export-capture-target';
 
+// Leave headroom under Chromium's ~2^28 pixel canvas area cap.
+const MAX_EXPORT_PIXELS = 2 ** 26;
+
+export class ExportTooLargeError extends Error {
+  constructor() {
+    super('导出内容过长，请精简内容后重试');
+    this.name = 'ExportTooLargeError';
+  }
+}
+
+const resolveExportScale = (width: number, height: number, requestedScale: number) => {
+  if (width <= 0 || height <= 0) {
+    return requestedScale;
+  }
+
+  if (width * height * requestedScale * requestedScale <= MAX_EXPORT_PIXELS) {
+    return requestedScale;
+  }
+
+  const maxScale = Math.floor(Math.sqrt(MAX_EXPORT_PIXELS / (width * height)));
+  if (maxScale < 1) {
+    throw new ExportTooLargeError();
+  }
+  return maxScale;
+};
+
 const nextAnimationFrame = () =>
   new Promise<void>((resolve) => {
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
@@ -79,8 +105,18 @@ export const captureElementToPngDataUrl = async (
       )
     : 0;
 
+  const captureWidth = Number(html2canvasOptions.width)
+    || exportHostWidth
+    || Math.ceil(element.getBoundingClientRect().width || 1600);
+  const captureHeight = Number(html2canvasOptions.height)
+    || Math.ceil(element.scrollHeight || element.getBoundingClientRect().height || 900);
+  const requestedScale = Number(html2canvasOptions.scale) || 2;
+  const safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
+
   let captureId: string | null = null;
-  let nextHtml2canvasOptions = html2canvasOptions;
+  let nextHtml2canvasOptions = safeScale === requestedScale
+    ? html2canvasOptions
+    : { ...html2canvasOptions, scale: safeScale };
 
   if (exportHost || userOnclone) {
     if (exportHost) {
@@ -130,4 +166,24 @@ export const captureElementToPngDataUrl = async (
       exportHost?.removeAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR);
     }
   }
+};
+
+export const buildExportHtml2CanvasOptions = (
+  element: HTMLElement,
+  options: { scale?: number; backgroundColor?: string | null } = {},
+): Html2CanvasOptions => {
+  const rect = element.getBoundingClientRect();
+  const width = Math.ceil(rect.width || 1600);
+  const height = Math.ceil(element.scrollHeight || rect.height);
+  return {
+    useCORS: true,
+    scale: options.scale ?? 2,
+    backgroundColor: options.backgroundColor ?? null,
+    width,
+    height,
+    windowWidth: width,
+    windowHeight: height,
+    scrollX: 0,
+    scrollY: 0,
+  };
 };

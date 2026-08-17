@@ -65,7 +65,7 @@ const toDayRange = (value: dayjs.Dayjs): StatisticsRange => ({
 });
 
 const formatRangeToken = (range: StatisticsRange) => {
-  return `${range.start.format('YYYYMMDD')}_${range.end.format('YYYYMMDD')}`;
+  return `${range.start.format('YYYY-MM-DD')}_${range.end.format('YYYY-MM-DD')}`;
 };
 
 const normalizeRange = (range: StatisticsRange): StatisticsRange => {
@@ -116,7 +116,7 @@ export const resolveStatisticsExportTarget = ({
     return {
       effectiveRange,
       exportTemplate: 'daily',
-      fileNameToken: logicalDate.format('YYYYMMDD'),
+      fileNameToken: logicalDate.format('YYYY-MM-DD'),
     };
   }
 

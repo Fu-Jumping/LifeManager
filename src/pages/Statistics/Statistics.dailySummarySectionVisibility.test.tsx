@@ -18,6 +18,23 @@ vi.mock('../../commands/settings', () => ({
 
 vi.mock('../../utils/exportCapture', () => ({
   captureElementToPngDataUrl: vi.fn(async () => 'data:image/png;base64,mock'),
+  buildExportHtml2CanvasOptions: vi.fn((element) => {
+    const rect = element?.getBoundingClientRect?.() ?? { width: 0, height: 0 };
+    const width = Math.ceil(rect.width || 1600);
+    const height = Math.ceil(element?.scrollHeight || rect.height || width);
+    return {
+      useCORS: true,
+      scale: 2,
+      backgroundColor: null,
+      width,
+      height,
+      windowWidth: width,
+      windowHeight: height,
+      scrollX: 0,
+      scrollY: 0,
+    };
+  }),
+  ExportTooLargeError: class ExportTooLargeErrorMock extends Error {},
 }));
 
 vi.mock('../../components/DailySummaryExport', () => ({

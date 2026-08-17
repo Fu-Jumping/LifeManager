@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { extractMarkdownImageSources } from '../utils/markdownUtils';
 import {
   localMediaSourceToFilePath,
   resolveLocalMediaDisplayUrl,
@@ -70,6 +71,14 @@ export const rememberAuthorizedLocalMedia = (sources: MediaSource[]) => {
     authorizedLocalMediaPaths.add(filePath);
   }
   return filePaths;
+};
+
+export const authorizeLocalMarkdownMedia = async (markdown?: string | null) => {
+  const localFilePaths = toUniqueLocalMediaPaths(extractMarkdownImageSources(markdown || ''));
+  if (localFilePaths.length > 0) {
+    await ensureLocalMediaAuthorized(localFilePaths);
+  }
+  return localFilePaths;
 };
 
 export const ensureLocalMediaAuthorized = async (sources: MediaSource[]) => {

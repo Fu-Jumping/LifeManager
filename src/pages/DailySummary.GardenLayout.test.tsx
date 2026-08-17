@@ -295,6 +295,28 @@ describe('DailySummary garden stage', () => {
     }
   });
 
+  it('adds a low-opacity generated texture layer to every primary card shell only', async () => {
+    const gardenRoot = await renderGardenStage();
+
+    expect(gardenRoot).toHaveAttribute('data-generated-ui-assets', 'daily-summary-material-pilot');
+    expect(gardenSceneSource).toContain("getGeneratedUiAssetUrl('texture-health-glass-condensation-soft')");
+    expect(gardenSceneSource).toContain('--daily-summary-generated-card-texture');
+
+    const materials = within(gardenRoot).getAllByTestId('daily-summary-card-material');
+    expect(materials).toHaveLength(6);
+    materials.forEach((material) => {
+      expect(material).toHaveClass('daily-summary-garden-panel__material');
+      expect(material.parentElement).toHaveClass('daily-summary-garden-panel__inner');
+    });
+
+    expect(gardenSceneCss).toContain('--daily-summary-generated-card-texture-opacity: 0.08');
+    expect(gardenSceneCss).toContain('opacity: var(--daily-summary-generated-card-texture-opacity)');
+    expect(gardenSceneCss).toContain('pointer-events: none');
+    expect(gardenSceneCss).not.toMatch(
+      /\.daily-summary-garden-panel--goals\s+\.daily-summary-goals-card__task-row[\s\S]*?--daily-summary-generated-card-texture/u,
+    );
+  });
+
   it('does not cover the App shared greenhouse background with the DailySummary root surface', () => {
     const sharedRootBlock = getCssBlock(
       gardenSceneCss,

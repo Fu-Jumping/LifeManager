@@ -6,17 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Statistics from './index';
 
 const {
-  ensureLocalMediaAuthorizedMock,
+  authorizeLocalMarkdownMediaMock,
   captureElementToPngDataUrlMock,
   runExportWithDefaultPathMock,
 } = vi.hoisted(() => ({
-  ensureLocalMediaAuthorizedMock: vi.fn(async () => []),
+  authorizeLocalMarkdownMediaMock: vi.fn(async () => []),
   captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
   runExportWithDefaultPathMock: vi.fn(async () => undefined),
 }));
 
 vi.mock('../../services/mediaAuthorization', () => ({
-  ensureLocalMediaAuthorized: ensureLocalMediaAuthorizedMock,
+  authorizeLocalMarkdownMedia: authorizeLocalMarkdownMediaMock,
 }));
 
 vi.mock('../../utils/defaultExportPathFlow', () => ({
@@ -25,6 +25,23 @@ vi.mock('../../utils/defaultExportPathFlow', () => ({
 
 vi.mock('../../utils/exportCapture', () => ({
   captureElementToPngDataUrl: captureElementToPngDataUrlMock,
+  buildExportHtml2CanvasOptions: vi.fn((element) => {
+    const rect = element?.getBoundingClientRect?.() ?? { width: 0, height: 0 };
+    const width = Math.ceil(rect.width || 1600);
+    const height = Math.ceil(element?.scrollHeight || rect.height || width);
+    return {
+      useCORS: true,
+      scale: 2,
+      backgroundColor: null,
+      width,
+      height,
+      windowWidth: width,
+      windowHeight: height,
+      scrollX: 0,
+      scrollY: 0,
+    };
+  }),
+  ExportTooLargeError: class ExportTooLargeErrorMock extends Error {},
 }));
 
 vi.mock('../../components/DailySummaryExport', () => ({
@@ -93,7 +110,7 @@ describe('Statistics export media authorization', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-04-14T10:00:00'));
 
-    ensureLocalMediaAuthorizedMock.mockClear();
+    authorizeLocalMarkdownMediaMock.mockClear();
     captureElementToPngDataUrlMock.mockClear();
     runExportWithDefaultPathMock.mockClear();
 
@@ -151,7 +168,7 @@ describe('Statistics export media authorization', () => {
     vi.useRealTimers();
   });
 
-  it('authorizes local markdown images before capturing today exports', async () => {
+  it('delegates today journal media to authorizeLocalMarkdownMedia before capturing', async () => {
     render(
       <App>
         <Statistics />
@@ -166,18 +183,18 @@ describe('Statistics export media authorization', () => {
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {
-      expect(ensureLocalMediaAuthorizedMock).toHaveBeenCalledWith([
-        'file:///D:/Exports/journal.png',
-      ]);
+      expect(authorizeLocalMarkdownMediaMock).toHaveBeenCalledWith(
+        '![本地图片](file:///D:/Exports/journal.png)',
+      );
       expect(captureElementToPngDataUrlMock).toHaveBeenCalled();
     });
 
-    expect(ensureLocalMediaAuthorizedMock.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(authorizeLocalMarkdownMediaMock.mock.invocationCallOrder[0]).toBeLessThan(
       captureElementToPngDataUrlMock.mock.invocationCallOrder[0],
     );
   });
 
-  it('skips media authorization when today journal has no local markdown images', async () => {
+  it('delegates remote-only today journal to authorizeLocalMarkdownMedia (helper skips IPC internally)', async () => {
     (window as any).__test_db__ = {
       ...(window as any).__test_db__,
       journals: {
@@ -202,9 +219,10 @@ describe('Statistics export media authorization', () => {
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {
+      expect(authorizeLocalMarkdownMediaMock).toHaveBeenCalledWith(
+        '![远程图片](https://example.com/cover.png)',
+      );
       expect(captureElementToPngDataUrlMock).toHaveBeenCalled();
     });
-
-    expect(ensureLocalMediaAuthorizedMock).not.toHaveBeenCalled();
   });
 });

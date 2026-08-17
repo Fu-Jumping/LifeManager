@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Statistics from './index';
 
-const { runExportWithDefaultPathMock } = vi.hoisted(() => ({
+const { runExportWithDefaultPathMock, captureElementToPngDataUrlMock } = vi.hoisted(() => ({
   runExportWithDefaultPathMock: vi.fn(async () => undefined),
+  captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
 }));
 
 vi.mock('../../utils/defaultExportPathFlow', () => ({
@@ -14,7 +15,24 @@ vi.mock('../../utils/defaultExportPathFlow', () => ({
 }));
 
 vi.mock('../../utils/exportCapture', () => ({
-  captureElementToPngDataUrl: vi.fn(async () => 'data:image/png;base64,mock'),
+  captureElementToPngDataUrl: captureElementToPngDataUrlMock,
+  buildExportHtml2CanvasOptions: vi.fn((element) => {
+    const rect = element?.getBoundingClientRect?.() ?? { width: 0, height: 0 };
+    const width = Math.ceil(rect.width || 1600);
+    const height = Math.ceil(element?.scrollHeight || rect.height || width);
+    return {
+      useCORS: true,
+      scale: 2,
+      backgroundColor: null,
+      width,
+      height,
+      windowWidth: width,
+      windowHeight: height,
+      scrollX: 0,
+      scrollY: 0,
+    };
+  }),
+  ExportTooLargeError: class ExportTooLargeErrorMock extends Error {},
 }));
 
 vi.mock('../../components/DailySummaryExport', () => ({
@@ -141,12 +159,13 @@ describe('Statistics custom export', () => {
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('range-summary-export')).toBeInTheDocument();
       expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          fileName: expect.stringMatching(/^LifeManager_Statistics_custom_\d{8}_\d{8}\.png$/),
+          fileName: expect.stringMatching(/^LifeManager_Statistics_custom_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.png$/),
         }),
       );
+      const capturedElement = captureElementToPngDataUrlMock.mock.calls[0]?.[0];
+      expect(capturedElement?.getAttribute('data-testid')).toBe('range-summary-export');
     }, { timeout: 10000 });
 
     expect(screen.queryByText('本周总结')).not.toBeInTheDocument();

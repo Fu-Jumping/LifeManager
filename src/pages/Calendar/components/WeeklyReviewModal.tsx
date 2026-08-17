@@ -17,7 +17,7 @@ import MarkdownEditor from '../../../components/MarkdownEditor';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
-import { captureElementToPngDataUrl } from '../../../utils/exportCapture';
+import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../../utils/exportCapture';
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
@@ -594,14 +594,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             filenameDate = `${lastWeekExportData.startDate}_${lastWeekExportData.endDate}`;
         }
 
+        const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+
         try {
             const exportElement = await ensureExportTargetReady(targetMode);
             const url = await captureElementToPngDataUrl(exportElement, {
-                html2canvas: {
-                    useCORS: true,
-                    scale: 2,
-                    backgroundColor: null
-                }
+                html2canvas: buildExportHtml2CanvasOptions(exportElement)
             });
             
             if (window.electronAPI?.saveImage) {
@@ -637,8 +635,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             }
         } catch (error) {
             console.error(error);
-            message.error('导出失败');
+            if (error instanceof ExportTooLargeError) {
+                message.error(error.message);
+            } else {
+                message.error('导出失败');
+            }
         } finally {
+            loadingClose?.();
             flushSync(() => {
                 setActiveExportMode(null);
             });

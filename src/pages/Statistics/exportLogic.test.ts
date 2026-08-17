@@ -27,7 +27,7 @@ describe('statistics export logic', () => {
     });
     expect(result.warningMessage).toBeUndefined();
     expect(result.exportTemplate).toBe('weekly');
-    expect(result.fileNameToken).toBe('20260406_20260412');
+    expect(result.fileNameToken).toBe('2026-04-06_2026-04-12');
   });
 
   it('uses sunday-based week bounds when startOfWeek is sunday', () => {
@@ -63,7 +63,7 @@ describe('statistics export logic', () => {
       end: '2026-04-12',
     });
     expect(result.warningMessage).toBeUndefined();
-    expect(result.fileNameToken).toBe('20260406_20260412');
+    expect(result.fileNameToken).toBe('2026-04-06_2026-04-12');
   });
 
   it('blocks exporting a future week', () => {
@@ -98,7 +98,7 @@ describe('statistics export logic', () => {
     });
     expect(result.warningMessage).toBeUndefined();
     expect(result.exportTemplate).toBe('monthly');
-    expect(result.fileNameToken).toBe('20260301_20260331');
+    expect(result.fileNameToken).toBe('2026-03-01_2026-03-31');
   });
 
   it('blocks exporting a future month', () => {
@@ -136,7 +136,7 @@ describe('statistics export logic', () => {
       end: '2026-04-12',
     });
     expect(result.exportTemplate).toBe('daily');
-    expect(result.fileNameToken).toBe('20260412');
+    expect(result.fileNameToken).toBe('2026-04-12');
   });
 
   it('uses a dedicated range export target for custom ranges', () => {
@@ -155,7 +155,7 @@ describe('statistics export logic', () => {
       end: '2026-04-10',
     });
     expect(result.exportTemplate).toBe('range');
-    expect(result.fileNameToken).toBe('20260401_20260410');
+    expect(result.fileNameToken).toBe('2026-04-01_2026-04-10');
   });
 
   it('ignores deleted progress records when building export trends for count-based projects', () => {

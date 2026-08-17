@@ -5,10 +5,10 @@ import dayjs from 'dayjs';
 
 import { updateDeviceSettings } from '../../commands/settings';
 import { buildDailySummaryExportData } from '../../utils/dailySummaryExport';
-import { captureElementToPngDataUrl } from '../../utils/exportCapture';
+import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../utils/exportCapture';
 import { waitForExportContainerReady } from '../../utils/exportRender';
 import { runExportWithDefaultPath } from '../../utils/defaultExportPathFlow';
-import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
+import { authorizeLocalMarkdownMedia } from '../../services/mediaAuthorization';
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import {
   getProjectTasksForMonthExport,
@@ -16,8 +16,6 @@ import {
 } from '../../services/projectCollections';
 import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
-import { extractMarkdownImageSources } from '../../utils/markdownUtils';
-import { localMediaSourceToFilePath } from '../../utils/urlUtils';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTheme } from '../../context/ThemeContext';
 import type { DBData } from '../../types';
@@ -181,18 +179,16 @@ const Statistics: React.FC = () => {
       return;
     }
 
+    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+
     try {
-      const localMarkdownSources = exportTarget.exportTemplate === 'daily'
-        ? extractMarkdownImageSources(
+      if (exportTarget.exportTemplate === 'daily') {
+        await authorizeLocalMarkdownMedia(
           buildDailySummaryExportData(
             data,
             exportTarget.effectiveRange.start.format('YYYY-MM-DD'),
           ).journal,
-        ).filter((source) => Boolean(localMediaSourceToFilePath(source)))
-        : [];
-
-      if (localMarkdownSources.length > 0) {
-        await ensureLocalMediaAuthorized(localMarkdownSources);
+        );
       }
 
       const exportFileName = buildStatisticsExportFileName(rangeType, exportTarget.fileNameToken);
@@ -201,24 +197,8 @@ const Statistics: React.FC = () => {
         exportTemplate: exportTarget.exportTemplate,
         effectiveRange: exportTarget.effectiveRange,
       });
-      const exportWidth = Math.ceil(exportElement.getBoundingClientRect().width || 1600);
-      const exportHeight = Math.ceil(exportElement.scrollHeight || exportElement.getBoundingClientRect().height);
       const url = await captureElementToPngDataUrl(exportElement, {
-        html2canvas: {
-          useCORS: true,
-          scale: 2,
-          backgroundColor: null,
-          ...(exportTarget.exportTemplate === 'daily'
-            ? {
-              width: exportWidth,
-              height: exportHeight,
-              windowWidth: exportWidth,
-              windowHeight: exportHeight,
-              scrollX: 0,
-              scrollY: 0,
-            }
-            : {}),
-        },
+        html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
 
       if (window.electronAPI?.saveImage) {
@@ -254,12 +234,16 @@ const Statistics: React.FC = () => {
       }
     } catch (error) {
       console.error(error);
-      message.error('导出失败');
-      window.setTimeout(() => {
-        flushSync(() => {
-          setActiveExportRequest(null);
-        });
-      }, 0);
+      if (error instanceof ExportTooLargeError) {
+        message.error(error.message);
+      } else {
+        message.error('导出失败');
+      }
+    } finally {
+      loadingClose?.();
+      flushSync(() => {
+        setActiveExportRequest(null);
+      });
     }
   }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 

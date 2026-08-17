@@ -16,6 +16,7 @@ import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../constants/diet';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
+import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
@@ -23,7 +24,7 @@ import { useDailyQuote } from '../hooks/useAphorism';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
-import { captureElementToPngDataUrl } from '../utils/exportCapture';
+import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
@@ -230,6 +231,11 @@ const DailySummaryGardenPanel: React.FC<DailySummaryGardenPanelProps> = ({
       className={`daily-summary-garden-panel daily-summary-garden-panel--${slot}`}
     >
     <div className="daily-summary-garden-panel__inner">
+      <span
+        className="daily-summary-garden-panel__material"
+        data-testid="daily-summary-card-material"
+        aria-hidden="true"
+      />
       <div
         data-testid={headerTestId}
         className="daily-summary-garden-panel__header"
@@ -684,22 +690,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   const handleExport = async () => {
+    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
     try {
+      await authorizeLocalMarkdownMedia(data?.journals[currentDate]?.lifeLog);
       const exportElement = await ensureExportTargetReady();
-      const exportWidth = Math.ceil(exportElement.getBoundingClientRect().width || 1600);
-      const exportHeight = Math.ceil(exportElement.scrollHeight || exportElement.getBoundingClientRect().height);
       const url = await captureElementToPngDataUrl(exportElement, {
-        html2canvas: {
-          useCORS: true,
-          scale: 2,
-          width: exportWidth,
-          height: exportHeight,
-          windowWidth: exportWidth,
-          windowHeight: exportHeight,
-          scrollX: 0,
-          scrollY: 0,
-          backgroundColor: null,
-        },
+        html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
       const fileName = `LifeManager_DailySummary_${currentDate}.png`;
       
@@ -737,8 +733,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     } catch (err) {
       console.error(err);
-      message.error('导出失败');
+      if (err instanceof ExportTooLargeError) {
+        message.error(err.message);
+      } else {
+        message.error('导出失败');
+      }
     } finally {
+      loadingClose?.();
       flushSync(() => {
         setShowExportContent(false);
       });

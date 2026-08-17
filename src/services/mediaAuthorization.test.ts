@@ -47,4 +47,27 @@ describe('media authorization service', () => {
 
     expect((window as any).electronAPI.authorizeMediaPaths).toHaveBeenCalledTimes(1);
   });
+
+  it('authorizeLocalMarkdownMedia extracts local sources from markdown and authorizes once', async () => {
+    const mediaAuthorization = await import('./mediaAuthorization');
+
+    await mediaAuthorization.authorizeLocalMarkdownMedia(
+      '![a](D:\\Focus\\bg.png) 文本 ![b](https://example.com/remote.png)\n![c](lifemanager-file:///E:/Audio/rain.mp3)',
+    );
+
+    expect((window as any).electronAPI.authorizeMediaPaths).toHaveBeenCalledTimes(1);
+    expect((window as any).electronAPI.authorizeMediaPaths).toHaveBeenCalledWith([
+      'D:/Focus/bg.png',
+      'E:/Audio/rain.mp3',
+    ]);
+  });
+
+  it('authorizeLocalMarkdownMedia skips authorization for empty or remote-only markdown', async () => {
+    const mediaAuthorization = await import('./mediaAuthorization');
+
+    await mediaAuthorization.authorizeLocalMarkdownMedia('');
+    await mediaAuthorization.authorizeLocalMarkdownMedia('![x](https://example.com/remote.png)');
+
+    expect((window as any).electronAPI.authorizeMediaPaths).not.toHaveBeenCalled();
+  });
 });

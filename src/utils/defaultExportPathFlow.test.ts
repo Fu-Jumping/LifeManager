@@ -89,5 +89,71 @@ describe('runExportWithDefaultPath', () => {
     expect(notify).not.toHaveBeenCalledWith('success', '已导出到默认路径');
     expect(notify).toHaveBeenCalledWith('error', '导出失败');
   });
+
+  it('falls back to the setup flow when the default path save fails', async () => {
+    const destroy = vi.fn();
+    const confirm = vi.fn((cfg: any) => {
+      (confirm as any).cfg = cfg;
+      return { destroy };
+    });
+    const selectFolder = vi.fn(async () => ({
+      canceled: false,
+      baseDir: 'C:\\Users\\sky\\Pictures',
+      filePaths: ['C:\\Users\\sky\\Pictures\\0.jpg'],
+    }));
+    const persist = vi.fn(async () => {});
+    const saveImage = vi
+      .fn()
+      .mockResolvedValueOnce({ canceled: true, error: '导出路径不存在，请重新设置后重试' })
+      .mockResolvedValueOnce({ canceled: false, filePath: 'C:\\Users\\sky\\Pictures\\x.png' });
+    const notify = vi.fn();
+
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Users\\sky\\Desktop',
+      confirm,
+      selectFolder,
+      persistExportPath: persist,
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    expect(notify).toHaveBeenCalledWith('error', '导出路径不存在，请重新设置后重试');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect((confirm as any).cfg.content).toContain('默认导出路径当前不可用');
+
+    await (confirm as any).cfg.onOk();
+    expect(persist).toHaveBeenCalledWith('C:\\Users\\sky\\Pictures');
+    expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Pictures');
+    expect(notify).toHaveBeenCalledWith('success', '设置成功并已导出！');
+  });
+
+  it('closes the setup modal quietly when folder selection is canceled', async () => {
+    const confirm = vi.fn((cfg: any) => {
+      (confirm as any).cfg = cfg;
+      return { destroy: vi.fn() };
+    });
+    const selectFolder = vi.fn(async () => ({ canceled: true, filePaths: [], baseDir: null }));
+    const persist = vi.fn(async () => {});
+    const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'x.png' }));
+    const notify = vi.fn();
+
+    await runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder,
+      persistExportPath: persist,
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    await expect((confirm as any).cfg.onOk()).resolves.toBeUndefined();
+    expect(notify).toHaveBeenCalledWith('info', '已取消选择');
+    expect(persist).not.toHaveBeenCalled();
+    expect(saveImage).not.toHaveBeenCalled();
+  });
 });
 

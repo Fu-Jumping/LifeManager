@@ -10,6 +10,17 @@ export type SaveImageResult = {
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
 
+// ~52MB decoded image; guards the renderer -> main IPC payload size.
+export const MAX_SAVE_IMAGE_BASE64_LENGTH = 70 * 1024 * 1024;
+
+export const normalizeSavedImageExtension = (filePath: string) => {
+  const parsed = path.parse(filePath);
+  if (parsed.ext && parsed.ext.toLowerCase() !== '.png') {
+    return path.join(parsed.dir, `${parsed.name}.png`);
+  }
+  return filePath;
+};
+
 export const normalizeImageExportDir = (defaultPath: string) => {
   let dir = path.resolve(defaultPath.trim());
   const ext = path.extname(dir).toLowerCase();
@@ -60,19 +71,19 @@ export const saveImageToDefaultPath = async ({
     const code = (error as NodeJS.ErrnoException).code;
     return {
       canceled: true,
-      error: code === 'ENOENT' ? '导出路径不存在，请在用户选项中重新设置' : '导出路径不可访问，请在用户选项中重新设置',
+      error: code === 'ENOENT' ? '导出路径不存在，请重新设置后重试' : '导出路径不可访问，请重新设置后重试',
       normalizedDir: dir,
     };
   }
 
   if (!stat.isDirectory()) {
-    return { canceled: true, error: '导出路径必须是文件夹，请在用户选项中重新设置', normalizedDir: dir };
+    return { canceled: true, error: '导出路径必须是文件夹，请重新设置后重试', normalizedDir: dir };
   }
 
   try {
     await fs.promises.access(dir, fs.constants.W_OK);
   } catch {
-    return { canceled: true, error: '导出路径不可写，请在用户选项中重新设置', normalizedDir: dir };
+    return { canceled: true, error: '导出路径不可写，请重新设置后重试', normalizedDir: dir };
   }
 
   const filePath = await resolveAvailableImagePath(dir, fileName);

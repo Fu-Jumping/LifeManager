@@ -66,19 +66,29 @@ export async function runExportWithDefaultPath(opts: {
     if (result.normalizedDir && result.normalizedDir !== normalized) {
       await opts.persistExportPath(result.normalizedDir);
     }
-    notifySaveImageResult({
-      result,
-      successMessage: '已导出到默认路径',
-      notify: opts.notify,
-    });
-    return;
+
+    if (!result.error) {
+      notifySaveImageResult({
+        result,
+        successMessage: '已导出到默认路径',
+        notify: opts.notify,
+      });
+      return;
+    }
+
+    // The default path failed (deleted / unwritable / not a folder). Surface the
+    // reason, then fall through to the setup flow so the user can recover without
+    // leaving the export flow.
+    opts.notify('error', result.error);
   }
 
   let confirmRef: { destroy: () => void } | null = null;
 
   confirmRef = opts.confirm({
     title: '设置默认导出路径',
-    content: '您尚未设置默认图片导出路径。设置后，后续导出将自动保存到该文件夹，不再弹出选择框。是否立即设置？',
+    content: normalized
+      ? '默认导出路径当前不可用，请重新设置，或选择“本次仅导出”临时保存。'
+      : '您尚未设置默认图片导出路径。设置后，后续导出将自动保存到该文件夹，不再弹出选择框。是否立即设置？',
     okText: '设置路径',
     cancelText: '本次仅导出',
     onOk: async () => {
@@ -86,7 +96,7 @@ export async function runExportWithDefaultPath(opts: {
       const dir = getSelectedDirFromMediaSelect(res);
       if (!dir) {
         opts.notify('info', '已取消选择');
-        throw new Error('exportPathNotSelected');
+        return;
       }
 
       await opts.persistExportPath(dir);

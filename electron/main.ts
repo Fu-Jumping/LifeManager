@@ -32,7 +32,12 @@ import {
   readAuthorizedMediaRoots,
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
-import { saveImageToDefaultPath, writeBase64ImageFile } from './saveImage';
+import {
+  MAX_SAVE_IMAGE_BASE64_LENGTH,
+  normalizeSavedImageExtension,
+  saveImageToDefaultPath,
+  writeBase64ImageFile,
+} from './saveImage';
 import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
 import { createTrayManager, type CloseAction } from './trayManager';
 import { installSafeMainProcessLogging } from './safeMainProcessLogging';
@@ -663,8 +668,10 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle('dialog:save-image', async (_, { data, fileName, defaultPath: explicitDefaultPath }) => {
     try {
-      let filePath: string | undefined;
-      
+      if (typeof data !== 'string' || data.length > MAX_SAVE_IMAGE_BASE64_LENGTH) {
+        throw new Error('导出图片数据过大，无法保存');
+      }
+
       if (explicitDefaultPath && typeof explicitDefaultPath === 'string' && explicitDefaultPath.length > 0) {
         return await saveImageToDefaultPath({
           data,
@@ -673,26 +680,27 @@ if (acquiredSingleInstanceLock) {
         });
       }
 
-      if (!filePath) {
-          const lastPath = store.get('lastExportPath');
-          const defaultDialogPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
+      const lastPath = store.get('lastExportPath');
+      const defaultDialogPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
 
-          const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
-            defaultPath: defaultDialogPath,
-            filters: [{ name: 'Images', extensions: ['png'] }]
-          });
+      const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
+        defaultPath: defaultDialogPath,
+        filters: [
+          { name: 'Images', extensions: ['png'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      });
 
-          if (canceled || !dialogPath) {
-            return { canceled: true };
-          }
-          filePath = dialogPath;
-          
-          // Save the directory for next time
-          store.set('lastExportPath', path.dirname(filePath));
+      if (canceled || !dialogPath) {
+        return { canceled: true };
       }
 
-      await writeBase64ImageFile(filePath, data);
-      return { canceled: false, filePath, ...(explicitDefaultPath ? { normalizedDir: path.dirname(filePath) } : {}) };
+      // The payload is always a PNG; keep the file extension consistent even when
+      // the user types another one into the save dialog.
+      const normalizedFilePath = normalizeSavedImageExtension(dialogPath);
+      await writeBase64ImageFile(normalizedFilePath, data);
+      store.set('lastExportPath', path.dirname(normalizedFilePath));
+      return { canceled: false, filePath: normalizedFilePath };
     } catch (error) {
       console.error('Failed to save image:', error);
       throw error;
@@ -738,6 +746,27 @@ if (acquiredSingleInstanceLock) {
           : 'application/octet-stream';
       };
 
+      // Export pipeline (html2canvas) reloads local media with crossOrigin='anonymous',
+      // so CORS-mode responses must carry an Access-Control-Allow-Origin header.
+      // Only echo the app's own origins: file:// pages send 'null', the Vite dev server
+      // is localhost/127.0.0.1. Never use '*' — that would let any website canvas-read
+      // files inside the authorized media roots.
+      const isAllowedCorsOrigin = (origin: string | null) => {
+        if (!origin) {
+          return false;
+        }
+        return origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+      };
+
+      const withCorsHeaders = (headers: Record<string, string>) => {
+        const origin = request.headers.get('origin');
+        if (isAllowedCorsOrigin(origin)) {
+          headers['Access-Control-Allow-Origin'] = origin as string;
+          headers['Vary'] = 'Origin';
+        }
+        return headers;
+      };
+
       const u = new URL(request.url);
       const resolved = resolveLifemanagerRequestPath(request.url);
       
@@ -748,7 +777,7 @@ if (acquiredSingleInstanceLock) {
 
       if (!isPathAllowedByRoots(resolved, allowedRoots)) {
         console.error('Access denied or file not found:', resolved);
-        return new Response('Access Denied', { status: 403 });
+        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
       }
 
       const thumb = u.searchParams.get('thumb');
@@ -759,7 +788,7 @@ if (acquiredSingleInstanceLock) {
         stat = await fs.promises.stat(resolved);
       } catch (e) {
         console.error('File stat failed:', resolved, e);
-        return new Response('Not Found', { status: 404 });
+        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
       }
 
       // Generate real thumbnail using nativeImage
@@ -781,11 +810,11 @@ if (acquiredSingleInstanceLock) {
             const cached = await fs.promises.readFile(cachePath);
             return new Response(cached, {
               status: 200,
-              headers: {
+              headers: withCorsHeaders({
                 'Content-Type': 'image/jpeg',
                 'Content-Length': String(cached.byteLength),
                 'Cache-Control': 'public, max-age=31536000, immutable',
-              },
+              }),
             });
           } catch {
             // Cache miss, continue.
@@ -826,11 +855,11 @@ if (acquiredSingleInstanceLock) {
             if (jpegBuf) {
               return new Response(jpegBuf, {
                 status: 200,
-                headers: {
+                headers: withCorsHeaders({
                   'Content-Type': 'image/jpeg',
                   'Content-Length': String(jpegBuf.byteLength),
                   'Cache-Control': 'public, max-age=31536000, immutable',
-                },
+                }),
               });
             }
           }
@@ -860,25 +889,25 @@ if (acquiredSingleInstanceLock) {
 
         return new Response(Readable.toWeb(stream) as any, {
           status: 206,
-          headers: {
+          headers: withCorsHeaders({
             'Content-Range': `bytes ${start}-${end}/${size}`,
             'Accept-Ranges': 'bytes',
             'Content-Length': String(chunksize),
             'Content-Type': contentType,
             'Cache-Control': 'no-cache', // Media often works better without aggressive caching during dev/debug
-          },
+          }),
         });
       } else {
         const stream = fs.createReadStream(resolved);
         const isImage = contentType.startsWith('image/');
         return new Response(Readable.toWeb(stream) as any, {
           status: 200,
-          headers: {
+          headers: withCorsHeaders({
             'Content-Length': String(size),
             'Content-Type': contentType,
             'Accept-Ranges': 'bytes',
             'Cache-Control': isImage ? 'public, max-age=86400' : 'public, max-age=3600',
-          },
+          }),
         });
       }
     } catch (e) {

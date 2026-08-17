@@ -9,6 +9,7 @@ const baseUrl = baseUrlIndex >= 0 && args[baseUrlIndex + 1]
   : 'http://127.0.0.1:5173';
 const exportsOnly = args.includes('--exports-only');
 const skipExports = args.includes('--skip-exports');
+const checkExportOnly = args.includes('--check-export');
 const targetIndex = args.indexOf('--target');
 const requestedTarget = targetIndex >= 0 && args[targetIndex + 1] ? args[targetIndex + 1] : null;
 
@@ -2651,10 +2652,16 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
   const oldDietTimelineRangeButton = document.querySelector('.health-diet-timeline-all');
   const waterTrackerCard = document.querySelector('.water-tracker-card');
   const healthGlassPanel = document.querySelector('.health-record-glass-panel');
+  const healthGlassPanelBeforeStyle = healthGlassPanel
+    ? window.getComputedStyle(healthGlassPanel, '::before')
+    : null;
   const waterIntakeScroll = document.querySelector('[data-testid="water-intake-scroll"]');
   const waterIntakeScrollStyle = waterIntakeScroll ? window.getComputedStyle(waterIntakeScroll) : null;
   const healthGlassPanelStyle = healthGlassPanel ? window.getComputedStyle(healthGlassPanel) : null;
   const waterTrackerCardStyle = waterTrackerCard ? window.getComputedStyle(waterTrackerCard) : null;
+  const waterTrackerCardBeforeStyle = waterTrackerCard
+    ? window.getComputedStyle(waterTrackerCard, '::before')
+    : null;
   const waterProgressBackdrop = document.querySelector(
     '.water-tracker-card__progress-backdrop, [data-asset-name="ms1ylwks-mjh0q0p.png"]',
   );
@@ -2686,6 +2693,10 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     sceneBackgroundSource: scene?.getAttribute('data-background-source') ?? null,
     sceneBackgroundAsset: scene?.getAttribute('data-background-asset') ?? null,
     healthSurfaceAsset: scene?.getAttribute('data-health-surface-asset') ?? null,
+    generatedUiAssets: scene?.getAttribute('data-generated-ui-assets') ?? null,
+    glassTextureOpacity: sceneStyle?.getPropertyValue('--health-record-glass-texture-opacity').trim() ?? '',
+    paperTextureOpacity: sceneStyle?.getPropertyValue('--health-record-paper-texture-opacity').trim() ?? '',
+    mistTextureOpacity: sceneStyle?.getPropertyValue('--health-record-mist-texture-opacity').trim() ?? '',
     sceneBackgroundImage: sceneStyle?.backgroundImage ?? '',
     hasWorkspace: Boolean(workspace),
     workspaceSurface: workspace?.getAttribute('data-workspace-surface') ?? null,
@@ -2775,9 +2786,13 @@ const collectHealthChecks = async (page, expectedSection) => page.evaluate(async
     sleepContentText: sleepContent?.textContent ?? '',
     healthGlassTextureBackground: healthGlassPanelStyle?.backgroundImage ?? '',
     healthGlassTextureSize: healthGlassPanelStyle?.backgroundSize ?? '',
+    healthGlassTextureLayerBackground: healthGlassPanelBeforeStyle?.backgroundImage ?? '',
+    healthGlassTextureLayerOpacity: healthGlassPanelBeforeStyle?.opacity ?? '',
     waterHydrated: waterTrackerCard?.getAttribute('data-water-hydrated') ?? null,
     waterPaperTextureBackground: waterTrackerCardStyle?.backgroundImage ?? '',
     waterPaperTextureSize: waterTrackerCardStyle?.backgroundSize ?? '',
+    waterTextureLayerBackground: waterTrackerCardBeforeStyle?.backgroundImage ?? '',
+    waterTextureLayerOpacity: waterTrackerCardBeforeStyle?.opacity ?? '',
     waterRawPercent: waterTrackerCard?.getAttribute('data-water-percent-raw') ?? null,
     hasWaterIntakeScroll: Boolean(waterIntakeScroll),
     waterIntakeScrollClassName: waterIntakeScroll?.className ?? '',
@@ -2861,6 +2876,18 @@ const assertHealthChecks = (checks, viewport) => {
   if (checks.healthSurfaceAsset !== checks.expectedBackgroundAsset) {
     failures.push(`health local surface asset is ${checks.healthSurfaceAsset}, expected ${checks.expectedBackgroundAsset}`);
   }
+  if (checks.generatedUiAssets !== 'health-material-pilot') {
+    failures.push(`health material pilot marker changed: ${checks.generatedUiAssets}`);
+  }
+  if (
+    checks.glassTextureOpacity !== '0.08'
+    || checks.paperTextureOpacity !== '0.06'
+    || checks.mistTextureOpacity !== '0.08'
+  ) {
+    failures.push(
+      `health texture opacity contract changed: glass=${checks.glassTextureOpacity}, paper=${checks.paperTextureOpacity}, mist=${checks.mistTextureOpacity}`,
+    );
+  }
   if (checks.heroAssetName !== checks.expectedHeroAsset) {
     failures.push(`health hero asset is ${checks.heroAssetName}, expected ${checks.expectedHeroAsset}`);
   }
@@ -2899,8 +2926,14 @@ const assertHealthChecks = (checks, viewport) => {
     );
   }
 
-  if (!String(checks.healthGlassTextureBackground ?? '').includes('texture-health-glass-condensation-soft')) {
-    failures.push(`health glass panel is missing the generated condensation texture: ${checks.healthGlassTextureBackground}`);
+  if (!String(checks.healthGlassTextureLayerBackground ?? '').includes('texture-health-glass-condensation-soft')) {
+    failures.push(`health glass panel layer is missing the generated condensation texture: ${checks.healthGlassTextureLayerBackground}`);
+  }
+  if (checks.healthGlassTextureBackground.includes('texture-health-glass-condensation-soft')) {
+    failures.push('health glass texture must not be painted directly in the content background stack');
+  }
+  if (checks.healthGlassTextureLayerOpacity !== '0.08') {
+    failures.push(`health glass texture layer opacity changed: ${checks.healthGlassTextureLayerOpacity}`);
   }
   if (String(checks.healthGlassTextureSize ?? '').startsWith('520px')) {
     failures.push(`health glass panel regressed to small repeated texture tiles: ${checks.healthGlassTextureSize}`);
@@ -3133,8 +3166,14 @@ const assertHealthChecks = (checks, viewport) => {
     if (checks.waterHydrated !== 'true') {
       failures.push(`health diet water tracker did not finish with a hydrated stable shell: ${checks.waterHydrated}`);
     }
-    if (!String(checks.waterPaperTextureBackground ?? '').includes('texture-health-paper-fiber-warm')) {
-      failures.push(`health diet water tracker is missing the generated paper texture: ${checks.waterPaperTextureBackground}`);
+    if (!String(checks.waterTextureLayerBackground ?? '').includes('texture-health-paper-fiber-warm')) {
+      failures.push(`health diet water tracker layer is missing the generated paper texture: ${checks.waterTextureLayerBackground}`);
+    }
+    if (checks.waterPaperTextureBackground.includes('texture-health-paper-fiber-warm')) {
+      failures.push('health diet water paper texture must not be painted directly in the content background stack');
+    }
+    if (checks.waterTextureLayerOpacity !== '0.06') {
+      failures.push(`health diet water texture layer opacity changed: ${checks.waterTextureLayerOpacity}`);
     }
     if (String(checks.waterPaperTextureSize ?? '').startsWith('520px')) {
       failures.push(`health diet water tracker regressed to small repeated texture tiles: ${checks.waterPaperTextureSize}`);
@@ -3175,6 +3214,51 @@ const assertHealthChecks = (checks, viewport) => {
 
   if (failures.length > 0) {
     throw new Error(`Health visual QA failed for ${checks.expectedSection} at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
+  }
+};
+
+const collectDailySummaryChecks = async (page) => page.evaluate(() => {
+  const scene = document.querySelector('[data-testid="daily-summary-garden"]');
+  const materials = [...document.querySelectorAll('[data-testid="daily-summary-card-material"]')];
+  const materialStyles = materials.map((node) => window.getComputedStyle(node));
+  const contentRows = [...document.querySelectorAll(
+    '.daily-summary-focus-card__list-item, .daily-summary-goals-card__task-row, .daily-summary-goals-card__habit-row, .daily-summary-tomorrow-card__item',
+  )];
+  return {
+    hasScene: Boolean(scene),
+    generatedUiAssets: scene?.getAttribute('data-generated-ui-assets') ?? null,
+    materialCount: materials.length,
+    materialParentCount: materials.filter((node) => node.parentElement?.classList.contains('daily-summary-garden-panel__inner')).length,
+    materialBackgroundImages: materialStyles.map((style) => style.backgroundImage),
+    materialOpacities: materialStyles.map((style) => style.opacity),
+    materialTextureOpacity: scene ? window.getComputedStyle(scene).getPropertyValue('--daily-summary-generated-card-texture-opacity').trim() : '',
+    contentRowBackgroundImages: contentRows.map((node) => window.getComputedStyle(node).backgroundImage),
+  };
+});
+
+const assertDailySummaryChecks = (checks, viewport) => {
+  const failures = [];
+  if (!checks.hasScene) failures.push('missing DailySummary garden scene');
+  if (checks.generatedUiAssets !== 'daily-summary-material-pilot') {
+    failures.push(`DailySummary material pilot marker changed: ${checks.generatedUiAssets}`);
+  }
+  if (checks.materialCount !== 6 || checks.materialParentCount !== 6) {
+    failures.push(`DailySummary primary card material layers are incomplete: count=${checks.materialCount}, parents=${checks.materialParentCount}`);
+  }
+  if (checks.materialTextureOpacity !== '0.08') {
+    failures.push(`DailySummary generated card texture opacity must be 0.08: ${checks.materialTextureOpacity}`);
+  }
+  if (checks.materialOpacities.some((opacity) => opacity !== '0.08')) {
+    failures.push(`DailySummary material layer computed opacity changed: ${JSON.stringify(checks.materialOpacities)}`);
+  }
+  if (checks.materialBackgroundImages.some((background) => !String(background).includes('texture-health-glass-condensation-soft'))) {
+    failures.push(`DailySummary material layer is missing the generated glass texture: ${JSON.stringify(checks.materialBackgroundImages)}`);
+  }
+  if (checks.contentRowBackgroundImages.some((background) => String(background).includes('texture-health-glass-condensation-soft'))) {
+    failures.push('DailySummary content rows must not use the generated primary-card texture');
+  }
+  if (failures.length > 0) {
+    throw new Error(`DailySummary visual QA failed at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
   }
 };
 
@@ -3407,6 +3491,12 @@ const captureViewport = async (page, target, viewport) => {
   if (statisticsChecks) {
     assertStatisticsChecks(statisticsChecks, viewport);
   }
+  const dailySummaryChecks = target.key === 'daily-summary'
+    ? await collectDailySummaryChecks(page)
+    : null;
+  if (dailySummaryChecks) {
+    assertDailySummaryChecks(dailySummaryChecks, viewport);
+  }
   const healthChecks = target.key === 'health-sleep' || target.key === 'health-diet'
     ? await collectHealthChecks(page, target.key === 'health-sleep' ? 'sleep' : 'diet')
     : null;
@@ -3431,6 +3521,7 @@ const captureViewport = async (page, target, viewport) => {
     ...(focusChecks ? { focusChecks } : {}),
     ...(taskManagerChecks ? { taskManagerChecks } : {}),
     ...(statisticsChecks ? { statisticsChecks } : {}),
+    ...(dailySummaryChecks ? { dailySummaryChecks } : {}),
     ...(healthChecks ? { healthChecks } : {}),
     ...(notesJournalChecks ? { notesJournalChecks } : {}),
   });
@@ -3768,37 +3859,111 @@ const captureExport = async (page, mode = 'normal') => {
   });
 };
 
+// Runs the real export pipeline (lazy component -> hidden host -> html2canvas ->
+// fallback <a download>) and verifies the actual PNG artifact, which the DOM-only
+// screenshots above never exercise.
+const captureExportPipeline = async (page) => {
+  await gotoPreview(page, 'lmVisualPage=daily-summary');
+
+  const exportButton = page.getByTestId('daily-summary-export-button');
+  await exportButton.waitFor({ state: 'visible', timeout: 30_000 });
+
+  const downloadPromise = page.waitForEvent('download', { timeout: 90_000 });
+  await exportButton.click();
+  const download = await downloadPromise;
+  const downloadPath = await download.path();
+  if (!downloadPath) {
+    throw new Error('Export pipeline produced no download file');
+  }
+
+  const pngBuffer = await readFile(downloadPath);
+  if (pngBuffer.length < 24 || pngBuffer.readUInt32BE(0) !== 0x89504e47) {
+    throw new Error('Exported file is not a PNG');
+  }
+  const headerWidth = pngBuffer.readUInt32BE(16);
+  const headerHeight = pngBuffer.readUInt32BE(20);
+
+  const dataUrl = `data:image/png;base64,${pngBuffer.toString('base64')}`;
+  const pixels = await page.evaluate(async (src) => {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('export png failed to decode'));
+      image.src = src;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = Math.min(image.height, 400);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let painted = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 0) painted += 1;
+    }
+    return { width: image.width, height: image.height, painted };
+  }, dataUrl);
+
+  if (pixels.width !== headerWidth || pixels.height !== headerHeight) {
+    throw new Error(
+      `Exported PNG header/sampled size mismatch: ${headerWidth}x${headerHeight} vs ${pixels.width}x${pixels.height}`,
+    );
+  }
+  if (headerWidth !== 3200) {
+    throw new Error(`Expected 1600px export at scale 2, got width ${headerWidth}`);
+  }
+  if (pixels.painted === 0) {
+    throw new Error('Exported PNG is blank (no painted pixels in the top sample)');
+  }
+
+  const outputPath = path.join(outputDir, 'export-daily-summary-real.png');
+  await writeFile(outputPath, pngBuffer);
+  metadata.push({
+    target: 'export-pipeline-real',
+    viewport: { width: 1680, height: 1200 },
+    width: headerWidth,
+    height: headerHeight,
+    paintedTopSample: pixels.painted,
+    screenshotPath: outputPath,
+  });
+  console.log(`Export pipeline check OK: ${headerWidth}x${headerHeight}, saved ${outputPath}`);
+};
+
 await mkdir(outputDir, { recursive: true });
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ deviceScaleFactor: 1 });
 
 try {
-  if (!exportsOnly) {
-    const activePageTargets = requestedTarget
-      ? pageTargets.filter((target) => target.key === requestedTarget)
-      : pageTargets;
-    if (requestedTarget && activePageTargets.length === 0) {
-      throw new Error(`Unknown visual QA target: ${requestedTarget}`);
-    }
+  if (checkExportOnly) {
+    await captureExportPipeline(page);
+  } else {
+    if (!exportsOnly) {
+      const activePageTargets = requestedTarget
+        ? pageTargets.filter((target) => target.key === requestedTarget)
+        : pageTargets;
+      if (requestedTarget && activePageTargets.length === 0) {
+        throw new Error(`Unknown visual QA target: ${requestedTarget}`);
+      }
 
-    for (const viewport of viewports) {
-      for (const target of activePageTargets) {
-        await captureViewport(page, target, viewport);
+      for (const viewport of viewports) {
+        for (const target of activePageTargets) {
+          await captureViewport(page, target, viewport);
+        }
+      }
+
+      if (!requestedTarget || requestedTarget.startsWith('focus')) {
+        for (const target of focusZoomEquivalentTargets) {
+          await captureViewport(page, target, target.viewport);
+        }
       }
     }
 
-    if (!requestedTarget || requestedTarget.startsWith('focus')) {
-      for (const target of focusZoomEquivalentTargets) {
-        await captureViewport(page, target, target.viewport);
-      }
+    if (!skipExports && (!requestedTarget || requestedTarget === 'daily-summary-export')) {
+      await captureExport(page, 'normal');
+      await captureExport(page, 'long');
+      await captureExport(page, 'ultra-long');
     }
-  }
-
-  if (!skipExports && (!requestedTarget || requestedTarget === 'daily-summary-export')) {
-    await captureExport(page, 'normal');
-    await captureExport(page, 'long');
-    await captureExport(page, 'ultra-long');
   }
 
   await writeFile(
