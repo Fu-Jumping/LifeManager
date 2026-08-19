@@ -17,7 +17,9 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
   }
 
   const inlinePromise = readInlineRawDbSnapshotPromise();
-  const snapshotPromise = inlinePromise ?? window.electronAPI.dbRead();
+  const snapshotPromise = Promise.resolve(
+    inlinePromise ?? window.electronAPI.dbRead(),
+  );
 
   inflightRawDbSnapshotPromise = snapshotPromise
     .then((snapshot) => snapshot as Partial<DBData> | undefined)
