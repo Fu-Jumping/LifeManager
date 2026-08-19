@@ -65,6 +65,19 @@ import type {
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
 installSafeMainProcessLogging();
 
+const isMainStartupTraceEnabled = process.env.LM_STARTUP_TRACE === '1';
+const markMainStartupTrace = (mark: string, detail?: string) => {
+  if (!isMainStartupTraceEnabled) return;
+
+  const timestamp = performance.now();
+  console.log(`[startup-trace] ${mark}`, Math.round(timestamp * 10) / 10, detail ?? '');
+  try {
+    performance.mark(mark);
+  } catch {
+    // Performance marks are best-effort telemetry only.
+  }
+};
+
 const store = new Store({ projectName: 'lifemanager' });
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -448,6 +461,7 @@ function createWindow () {
   resetZoom();
 
   win.webContents.on('did-finish-load', () => {
+    markMainStartupTrace('lm:main:did-finish-load');
     resetZoom();
   });
 
@@ -531,7 +545,9 @@ const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, revealMainWi
 
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
+  markMainStartupTrace('lm:main:app-ready');
   await setupDB();
+  markMainStartupTrace('lm:main:db-ready');
   await setupAuthSession();
   setupAiSecretStore();
   setupAIModelDiscovery();
@@ -918,7 +934,11 @@ if (acquiredSingleInstanceLock) {
 
   registerWindowIpc();
   registerFocusIpc();
-  createWindow();
+  const createdWindow = createWindow();
+  markMainStartupTrace('lm:main:window-created');
+  if (createdWindow) {
+    markMainStartupTrace('lm:main:renderer-load-start');
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

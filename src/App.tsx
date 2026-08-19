@@ -36,6 +36,7 @@ import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
+import { markStartupTrace } from './services/startupTrace';
 import type { AppSettings } from './types';
 import type {
   AIAssistantDailySummarySourceState,
@@ -394,6 +395,10 @@ const AppInner: React.FC = () => {
   const sfxVolumeRef = useRef(0.5);
   const renderedKeyRef = useRef(renderedKey);
   const sharedGreenhouseTransitionTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    markStartupTrace('lm:renderer:react-commit');
+  }, []);
 
   useEffect(() => {
     return registerGlobalToastHandler((payload) => {

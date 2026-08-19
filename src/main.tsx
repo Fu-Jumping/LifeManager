@@ -1,6 +1,9 @@
 import { StrictMode, Suspense, lazy, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import { markStartupTrace } from './services/startupTrace';
+
+markStartupTrace('lm:renderer:entry-start');
 
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
@@ -36,6 +39,8 @@ if (isNotesExportView) {
       </Suspense>,
   );
 } else {
+  markStartupTrace('lm:renderer:app-import-start');
   const { default: MainApp } = await import('./App.tsx');
+  markStartupTrace('lm:renderer:app-import-ready');
   renderRoot(<MainApp />);
 }
