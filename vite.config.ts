@@ -13,12 +13,27 @@ const toPosixPath = (value: string) => value.replace(/\\/g, '/')
 const resolveManualChunk = (id: string) => {
   const normalizedId = toPosixPath(id)
 
+  if (
+    normalizedId.includes('vite/modulepreload-polyfill')
+    || normalizedId.includes('vite/preload-helper')
+  ) {
+    return 'vendor-runtime'
+  }
+
   if (!normalizedId.includes('/node_modules/')) {
     return undefined
   }
 
   if (normalizedId.includes('/@mdxeditor/')) {
     return 'vendor-mdxeditor'
+  }
+
+  if (
+    normalizedId.includes('/react/') ||
+    normalizedId.includes('/react-dom/') ||
+    normalizedId.includes('/scheduler/')
+  ) {
+    return 'vendor-react'
   }
 
   if (
@@ -54,6 +69,15 @@ const rendererOnly = process.env.LM_RENDERER_ONLY === '1'
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'lm-remove-mdxeditor-entry-preload',
+      transformIndexHtml(html) {
+        return html.replace(
+          /<link rel="stylesheet"[^>]*vendor-mdxeditor-[^>]*>\s*/g,
+          '',
+        );
+      },
+    },
     ...(
       rendererOnly
         ? []
@@ -79,6 +103,12 @@ export default defineConfig({
     ),
   ],
   build: {
+    modulePreload: {
+      resolveDependencies: (filename, deps) => {
+        void filename;
+        return deps.filter((dependency) => !toPosixPath(dependency).includes('/vendor-mdxeditor-'));
+      },
+    },
     rollupOptions: {
       output: {
         manualChunks: resolveManualChunk,

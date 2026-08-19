@@ -41,10 +41,11 @@ import type {
   AIAssistantLaunchRequest,
 } from '../types/ai';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
+import PageLoadingState from '../components/PageLoadingState';
 
 dayjs.locale('zh-cn');
 
-import MarkdownEditor from '../components/MarkdownEditor';
+const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'));
 
 const { Text } = Typography;
 
@@ -1632,14 +1633,31 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         </style>
         <div className="daily-summary-journal-editor-shell">
           <div className="daily-summary-journal-editor">
-            <MarkdownEditor
-              value={data.journals[currentDate]?.lifeLog || ''}
-              onChange={(val) => handleLifeLogChange(val || '')}
-              placeholder="记录今天发生的趣事、感悟..."
-              height="100%"
-              preview="live"
-              focusToEndOnContainerClick
-            />
+            <Suspense
+              fallback={(
+                <div
+                  data-testid="daily-summary-markdown-editor-loading"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    minHeight: '100%',
+                    color: 'var(--daily-summary-garden-text-muted)',
+                  }}
+                >
+                  正在准备今日记录编辑器…
+                </div>
+              )}
+            >
+              <MarkdownEditor
+                value={data.journals[currentDate]?.lifeLog || ''}
+                onChange={(val) => handleLifeLogChange(val || '')}
+                placeholder="记录今天发生的趣事、感悟..."
+                height="100%"
+                preview="live"
+                focusToEndOnContainerClick
+              />
+            </Suspense>
           </div>
         </div>
       </div>
@@ -2098,13 +2116,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         </section>
         <section className="greenhouse-modal-section-card">
         <div className="greenhouse-modal-field-preview" style={{ overflow: 'hidden' }}>
-            <MarkdownEditor
-                value={templateContent}
-                onChange={(val) => setTemplateContent(val || '')}
-                placeholder="输入Markdown格式的模板内容..."
-                height={400}
-                preview="live"
-            />
+            <Suspense
+              fallback={(
+                <div
+                  data-testid="daily-summary-template-editor-loading"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    height: 400,
+                    color: 'var(--daily-summary-garden-text-muted)',
+                  }}
+                >
+                  <PageLoadingState size={32} />
+                </div>
+              )}
+            >
+              <MarkdownEditor
+                  value={templateContent}
+                  onChange={(val) => setTemplateContent(val || '')}
+                  placeholder="输入Markdown格式的模板内容..."
+                  height={400}
+                  preview="live"
+              />
+            </Suspense>
         </div>
         </section>
         </div>
