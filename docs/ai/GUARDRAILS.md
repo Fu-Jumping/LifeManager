@@ -1974,3 +1974,11 @@
 - 后续约束：不得恢复 `createWindow` 无 `show:false` / 无 `ready-to-show` 的启动顺序，也不得让入口静态引用 `vendor-mdxeditor`；`notes-export=1` / `focusFloating=1` 不得加载 startupWarmup 或发起启动 dbRead 预热；修改启动预热后必须跑启动定向测试、`scripts/verify-startup-build.mjs`，并在所有收尾命令后最后跑 `npm run dev`。
 - 防复犯检查项：启动定向测试必须覆盖 boot splash 合同、dbRead 只调用一次、失败重试、Splash min/max gate 与 onFinish 单次触发；构建产物必须检查 `dist/index.html` 无 `vendor-mdxeditor` 且包含 `lm-boot-splash` 与 raw dbRead 预发起逻辑。
 - 关联模块：electron/main / index.html / SplashScreen / dbSnapshot / startupWarmup / startupReadiness / startupPreload / DailySummary / vite.config / verify-startup-build
+
+- 日期：2026-08-19
+- 对话类型：关键错误 / 打包后白屏
+- 对话摘要：最新版覆盖安装后，用户打开应用只看到浅绿纯色背景，任何界面都未渲染，且窗口无法拖动。
+- 落地动作：通过安装版 `--enable-logging` 复现到 `vendor-antd` 内 `Cannot read properties of undefined (reading 'useLayoutEffect')`；根因是 `resolveManualChunk` 用 `/react/` 匹配时误把 `@lexical/react/*` 分进 vendor-antd，形成 `vendor-mdxeditor -> vendor-antd -> vendor-mdxeditor` 静态循环 chunk，导致运行时 React 绑定为 undefined；将规则收紧为 `/node_modules/react/`、`/node_modules/react-dom/`、`/node_modules/scheduler/`，循环消除后重新打包覆盖安装，并用 remote-debugging 验证 shell/titlebar/sidebar 已渲染。
+- 后续约束：manualChunks 任何按包名匹配的规则都必须限定到 `/node_modules/<package>/` 根路径，禁止用 `/react/` 这类会误伤 `@lexical/react`、`@radix-ui/react-*` 等作用域包的前缀；改 Vite 分包后必须启动 `release/2.3.0/win-unpacked/LifeManager.exe` 做真实运行检查，不能只跑 `vite build`。
+- 防复犯检查项：`scripts/verify-startup-build.mjs` 必须检测 App chunk 静态引用 `vendor-mdxeditor` 与静态 chunk 循环依赖；打包安装后至少用 `--enable-logging` 确认无 `Uncaught TypeError` / `Renderer process crashed`，并确认 DOM 中存在 `lm-app-shell` 与 `lm-shell-titlebar`。
+- 关联模块：vite.config / electron-builder / vendor chunks / verify-startup-build
