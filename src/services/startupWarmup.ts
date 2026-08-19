@@ -1,6 +1,8 @@
 import { prewarmDB } from './db';
 import { markStartupTrace } from './startupTrace';
 import { registerStartupReadiness } from '../startup/startupReadiness';
+import { CRITICAL_STARTUP_ASSETS } from '../startup/criticalAssets';
+import { preloadImage } from '../startup/startupPreload';
 
 let startupWarmupStarted = false;
 
@@ -20,4 +22,12 @@ export const beginStartupWarmup = (): void => {
     });
 
   registerStartupReadiness(dataReadyPromise);
+
+  CRITICAL_STARTUP_ASSETS.forEach((asset) => {
+    preloadImage(asset.url, {
+      priority: asset.priority,
+      delayMs: asset.priority === 'high' ? 0 : 160,
+      concurrency: 2,
+    });
+  });
 };

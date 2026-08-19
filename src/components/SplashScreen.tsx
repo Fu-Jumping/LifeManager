@@ -5,6 +5,7 @@ import { useCoreSpirit } from '../hooks/useAphorism';
 import appIconUrl from '../assets/logo.ico';
 import { markStartupTrace } from '../services/startupTrace';
 import { releaseBootSplash } from '../startup/bootSplashBridge';
+import { getStartupReadiness } from '../startup/startupReadiness';
 
 const { Title, Text } = Typography;
 
@@ -85,6 +86,10 @@ const textItemVariants: Variants = {
   },
 };
 
+const MIN_SPLASH_MS = 4500;
+const MAX_SPLASH_MS = 8000;
+const EXIT_MS = 1200;
+
 const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const coreSpirit = useCoreSpirit();
   const [isExiting, setIsExiting] = useState(false);
@@ -93,16 +98,54 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     releaseBootSplash();
     markStartupTrace('lm:renderer:splash-full-visible');
 
-    const timer = setTimeout(() => {
+    let exitTimer: number | undefined;
+    let minReached = false;
+    let readinessSettled = false;
+    let finished = false;
+
+    const beginExit = () => {
+      if (finished || exitTimer !== undefined) return;
+
       markStartupTrace('lm:renderer:splash-exit-start');
       setIsExiting(true);
-      setTimeout(() => {
+      exitTimer = window.setTimeout(() => {
+        if (finished) return;
+        finished = true;
         markStartupTrace('lm:renderer:splash-exit-end');
         onFinish();
-      }, 1200);
-    }, 4500);
+      }, EXIT_MS);
+    };
 
-    return () => clearTimeout(timer);
+    const minTimer = window.setTimeout(() => {
+      minReached = true;
+      if (readinessSettled) {
+        beginExit();
+      }
+    }, MIN_SPLASH_MS);
+
+    const maxTimer = window.setTimeout(() => {
+      beginExit();
+    }, MAX_SPLASH_MS);
+
+    void Promise.resolve(getStartupReadiness()).then(() => {
+      readinessSettled = true;
+      if (minReached) {
+        beginExit();
+      }
+    }, () => {
+      readinessSettled = true;
+      if (minReached) {
+        beginExit();
+      }
+    });
+
+    return () => {
+      window.clearTimeout(minTimer);
+      window.clearTimeout(maxTimer);
+      if (exitTimer !== undefined) {
+        window.clearTimeout(exitTimer);
+      }
+    };
   }, [onFinish]);
 
   return (

@@ -37,6 +37,7 @@ import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import { markStartupTrace } from './services/startupTrace';
+import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
 import type {
   AIAssistantDailySummarySourceState,
@@ -179,11 +180,21 @@ const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
 const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
 
 const preloadSharedGreenhousePages = () => {
-  void loadTaskManagerPage();
-  void loadFocusTimerPage();
-  void loadStatisticsPage();
-  void loadCalendarPage();
-  void loadNotesPage();
+  const pageLoaders = [
+    loadTaskManagerPage,
+    loadFocusTimerPage,
+    loadStatisticsPage,
+    loadCalendarPage,
+    loadNotesPage,
+  ];
+
+  pageLoaders.forEach((loadPage, index) => {
+    scheduleStartupPreload(loadPage, {
+      priority: 'background',
+      delayMs: index * 120,
+      concurrency: 2,
+    });
+  });
 };
 
 type SharedGreenhouseTransitionPhase = 'idle' | 'exiting' | 'entering';

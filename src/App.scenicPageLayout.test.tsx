@@ -695,10 +695,12 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
     expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
     expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
-    expect(appSource).toContain('void loadTaskManagerPage();');
-    expect(appSource).toContain('void loadFocusTimerPage();');
-    expect(appSource).toContain('void loadStatisticsPage();');
-    expect(appSource).toContain('void loadNotesPage();');
+    expect(appSource).toContain('scheduleStartupPreload(loadPage, {');
+    expect(appSource).toContain("priority: 'background',");
+    expect(appSource).toContain('delayMs: index * 120,');
+    expect(appSource).toContain('concurrency: 2,');
+    expect(appSource).not.toContain('void loadTaskManagerPage();');
+    expect(appSource).not.toContain('void loadFocusTimerPage();');
     expect(appSource).not.toContain('void loadProjectCompanionPage();');
   });
 
