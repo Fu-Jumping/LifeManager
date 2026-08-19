@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  prewarmRawDbSnapshot,
+  readRawDbSnapshot,
+  resetRawDbSnapshotForTests,
+} from './dbSnapshot';
+
+type DbReadMock = ReturnType<typeof vi.fn<() => Promise<Record<string, unknown>>>>;
+
+describe('dbSnapshot single-flight', () => {
+  beforeEach(() => {
+    resetRawDbSnapshotForTests();
+    delete window.__lmRawDbSnapshotPromise;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    delete window.__lmRawDbSnapshotPromise;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+  });
+
+  it('consumes the inline promise initiated by the boot script', async () => {
+    const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
+    window.__lmRawDbSnapshotPromise = dbRead();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    const snapshot = await readRawDbSnapshot();
+
+    expect(snapshot).toEqual({ settings: {} });
+    expect(dbRead).toHaveBeenCalledTimes(1);
+
+    await readRawDbSnapshot();
+    await readRawDbSnapshot();
+
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('single-flights concurrent calls when no inline promise exists', async () => {
+    const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    const [left, middle, right] = await Promise.all([
+      readRawDbSnapshot(),
+      readRawDbSnapshot(),
+      readRawDbSnapshot(),
+    ]);
+
+    expect(left).toEqual({ settings: {} });
+    expect(middle).toBe(left);
+    expect(right).toBe(left);
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the failed snapshot promise so the next call can retry', async () => {
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockRejectedValueOnce(new Error('first call failed'))
+      .mockResolvedValueOnce({ tasks: [] });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).rejects.toThrow('first call failed');
+    await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [] });
+
+    expect(dbRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('prewarms without surfacing the snapshot to callers', async () => {
+    const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(prewarmRawDbSnapshot()).resolves.toBeUndefined();
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+});

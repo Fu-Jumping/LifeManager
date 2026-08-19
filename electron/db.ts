@@ -17,10 +17,17 @@ const { app, BrowserWindow, ipcMain } = electron;
 
 const DB_UPDATED_CHANNEL = 'db:updated';
 
-const cloneDBData = (data: DBData): DBData => JSON.parse(JSON.stringify(data));
-const cloneDBValue = <T>(value: T): T => (
-  value === undefined ? value : JSON.parse(JSON.stringify(value)) as T
-);
+const cloneDBValue = <T>(value: T): T => {
+  if (value === undefined) return value;
+
+  try {
+    return structuredClone(value);
+  } catch {
+    return JSON.parse(JSON.stringify(value)) as T;
+  }
+};
+
+const cloneDBData = (data: DBData): DBData => cloneDBValue(data);
 
 const broadcastDBUpdated = <K extends keyof DBData>(
   sender: ElectronWebContents | null,

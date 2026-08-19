@@ -17,6 +17,7 @@ import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 import { migrateLegacyRecurringTaskInstances } from './recurringTasks';
 import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
+import { readRawDbSnapshot } from './dbSnapshot';
 
 export {
   DB_UPDATED_EVENT,
@@ -133,36 +134,39 @@ export const getDB = async (): Promise<DBData> => {
   const visualFixtureDb = await getVisualFixtureDb();
   if (visualFixtureDb) {
     data = visualFixtureDb;
-  } else if (window.electronAPI) {
-    data = await window.electronAPI.dbRead();
   } else {
-    // Fallback for development in browser (mock data)
-    console.warn('Electron API not found, using mock data');
-    data = {
-      tasks: [],
-      taskOccurrences: [],
-      habits: [],
-      habitRecords: [],
-      focusLogs: [],
-      progressRecords: [],
-      countdowns: [],
-      journals: {},
-      dailyStats: [],
-      courses: [],
-      courseExceptions: [],
-      semesters: [],
-      weeklyReviews: [],
-      sleepRecords: [],
-      dietRecords: [],
-      dietFavorites: [],
-      waterRecords: [],
-      aiChatSessions: [],
-      aiChatMessages: [],
-      aiActionProposals: [],
-      aiActionExecutions: [],
-      aiAssistantProfiles: [],
-      aiExternalToolConfigs: [],
-    };
+    const rawSnapshot = await readRawDbSnapshot();
+    if (rawSnapshot) {
+      data = rawSnapshot as DBData;
+    } else {
+      // Fallback for development in browser (mock data)
+      console.warn('Electron API not found, using mock data');
+      data = {
+        tasks: [],
+        taskOccurrences: [],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
+        sleepRecords: [],
+        dietRecords: [],
+        dietFavorites: [],
+        waterRecords: [],
+        aiChatSessions: [],
+        aiChatMessages: [],
+        aiActionProposals: [],
+        aiActionExecutions: [],
+        aiAssistantProfiles: [],
+        aiExternalToolConfigs: [],
+      };
+    }
   }
   const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate);
 
@@ -307,6 +311,8 @@ export const getDB = async (): Promise<DBData> => {
 
   return data;
 };
+
+export const prewarmDB = async (): Promise<DBData> => getDB();
 
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
   if (window.electronAPI?.dbUpdate) {

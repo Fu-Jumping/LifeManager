@@ -39,6 +39,10 @@ if (isNotesExportView) {
       </Suspense>,
   );
 } else {
+  void import('./services/startupWarmup').then(({ beginStartupWarmup }) => {
+    beginStartupWarmup();
+  });
+
   markStartupTrace('lm:renderer:app-import-start');
   const { default: MainApp } = await import('./App.tsx');
   markStartupTrace('lm:renderer:app-import-ready');

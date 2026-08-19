@@ -28,6 +28,11 @@ describe('main entry lazy export app loading', () => {
       default: () => null,
     }));
 
+    const beginStartupWarmup = vi.fn();
+    vi.doMock('./services/startupWarmup', () => ({
+      beginStartupWarmup,
+    }));
+
     vi.doMock('react-dom/client', () => ({
       createRoot: vi.fn(() => ({
         render: renderMock,
@@ -36,6 +41,9 @@ describe('main entry lazy export app loading', () => {
 
     await expect(import('./main.tsx')).resolves.toBeDefined();
     expect(renderMock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(beginStartupWarmup).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('renders NotesExportApp when the export view query flag is present', async () => {
@@ -56,6 +64,10 @@ describe('main entry lazy export app loading', () => {
 
     vi.doMock('./App.tsx', () => {
       throw new Error('App should not be imported during export-only startup');
+    });
+
+    vi.doMock('./services/startupWarmup', () => {
+      throw new Error('startupWarmup should not be imported during notes export startup');
     });
 
     vi.doMock('react-dom/client', () => ({
@@ -88,6 +100,10 @@ describe('main entry lazy export app loading', () => {
       throw new Error('App should not be imported during focus floating startup');
     });
 
+    vi.doMock('./services/startupWarmup', () => {
+      throw new Error('startupWarmup should not be imported during focus floating startup');
+    });
+
     vi.doMock('react-dom/client', () => ({
       createRoot: vi.fn(() => ({
         render: renderMock,
@@ -118,6 +134,10 @@ describe('main entry lazy export app loading', () => {
 
     vi.doMock('./App.tsx', () => {
       throw new Error('App should not be imported during export-only startup');
+    });
+
+    vi.doMock('./services/startupWarmup', () => {
+      throw new Error('startupWarmup should not be imported when notes export is active');
     });
 
     vi.doMock('react-dom/client', () => ({

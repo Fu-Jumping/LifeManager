@@ -1,11 +1,12 @@
 import { DEFAULT_SETTINGS, normalizeSettings } from '../shared/settings';
-import type { AppSettings, DBData } from '../types';
+import type { AppSettings } from '../types';
+import { readRawDbSnapshot } from './dbSnapshot';
 
 export const readSettingsSnapshot = async (): Promise<AppSettings> => {
-  if (!window.electronAPI?.dbRead) {
+  const data = await readRawDbSnapshot();
+  if (!data) {
     return DEFAULT_SETTINGS;
   }
 
-  const data = (await window.electronAPI.dbRead()) as Partial<DBData> | undefined;
-  return normalizeSettings(data?.settings).settings;
+  return normalizeSettings(data.settings).settings;
 };

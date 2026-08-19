@@ -1,5 +1,15 @@
 import '@testing-library/jest-dom'
-import { vi } from 'vitest'
+import { beforeEach, vi } from 'vitest'
+import { resetRawDbSnapshotForTests } from '../services/dbSnapshot'
+
+beforeEach(() => {
+  resetRawDbSnapshotForTests();
+  try {
+    delete window.__lmRawDbSnapshotPromise;
+  } catch {
+    // The inline boot promise may not exist in browser-only tests.
+  }
+});
 
 if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
   const original = window.getComputedStyle

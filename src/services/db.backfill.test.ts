@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeSettings } from '../shared/settings';
 import { getDB } from './db';
+import { resetRawDbSnapshotForTests } from './dbSnapshot';
 
 describe('db.getDB expanded sync backfill', () => {
   const baseDb = {
@@ -14,6 +15,8 @@ describe('db.getDB expanded sync backfill', () => {
   };
 
   beforeEach(() => {
+    resetRawDbSnapshotForTests();
+    delete window.__lmRawDbSnapshotPromise;
     (window as any).electronAPI = {
       dbRead: vi.fn(),
       dbUpdate: vi.fn(async () => ({})),
