@@ -1,0 +1,527 @@
+.countdown-timer-page {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.countdown-timer-scene {
+  --countdown-green: #206236;
+  --countdown-ink: #332d29;
+  --countdown-line: #d9dfc8;
+  --countdown-glass-mist: var(--greenhouse-glass-condensation-mist);
+  --countdown-glass-droplets: var(--greenhouse-glass-condensation-droplets);
+  --countdown-glass-streaks: var(--greenhouse-glass-condensation-streaks);
+  --countdown-glass-shell: rgba(253, 252, 244, 0.66);
+  --countdown-glass-base: rgba(249, 252, 243, 0.8);
+  --countdown-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --countdown-texture-opacity: 0.18;
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--countdown-ink);
+}
+
+.countdown-timer-scene__toolbar {
+  display: flex;
+  min-height: 52px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.countdown-timer-scene__filters {
+  flex: 1 1 760px;
+  max-width: 760px;
+  --greenhouse-segment-green: var(--countdown-green);
+}
+
+.countdown-timer-scene__filters .greenhouse-segmented-control__button {
+  min-height: 34px;
+  padding-inline: 9px;
+  font-size: 13px;
+}
+
+.countdown-timer-scene__new-button {
+  flex-shrink: 0;
+  border: 0;
+  background: linear-gradient(180deg, rgba(73, 146, 79, 0.98), rgba(36, 105, 52, 0.98));
+  color: #fff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 6px 13px rgba(32, 98, 54, 0.18);
+}
+
+.countdown-timer-scene__new-button:hover,
+.countdown-timer-scene__new-button:focus-visible {
+  background: linear-gradient(180deg, rgba(84, 157, 89, 1), rgba(40, 115, 57, 1));
+  color: #fff !important;
+}
+
+.countdown-timer-scene__layout {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.06fr) minmax(470px, 0.94fr);
+  gap: 12px;
+  overflow: hidden;
+}
+
+.countdown-timer-scene__left-column {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.countdown-timer-scene__feature-card,
+.countdown-timer-scene__empty-card,
+.countdown-timer-scene__records-panel {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid rgba(211, 216, 194, 0.92);
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.32) 18% 82%, rgba(255, 255, 255, 0.64)),
+    linear-gradient(180deg, rgba(255, 255, 252, 0.82), rgba(242, 248, 237, 0.58) 36%, rgba(227, 240, 224, 0.46)),
+    var(--countdown-glass-base);
+  background-repeat: no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%;
+  background-position: center;
+  box-shadow:
+    0 14px 28px rgba(92, 111, 72, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(140, 168, 119, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px) saturate(135%);
+  -webkit-backdrop-filter: blur(6px) saturate(135%);
+}
+
+.countdown-timer-scene__feature-card::after,
+.countdown-timer-scene__empty-card::after,
+.countdown-timer-scene__records-panel::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    var(--countdown-glass-mist),
+    var(--countdown-glass-droplets),
+    var(--countdown-glass-streaks);
+  background-repeat: repeat, repeat, repeat;
+  background-size: 520px 520px, 540px 540px, 620px 620px;
+  background-position: 172px -164px, -238px 118px, 314px 184px;
+  content: '';
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+.countdown-timer-scene__feature-card > :not(.countdown-timer-scene__feature-decor),
+.countdown-timer-scene__empty-card > :not(.countdown-timer-scene__empty-decor),
+.countdown-timer-scene__records-panel > * {
+  z-index: 2;
+}
+
+.countdown-timer-scene__feature-badge {
+  position: relative;
+  z-index: 2;
+}
+
+.countdown-timer-scene__feature-card {
+  min-height: 0;
+  flex: 1;
+  padding: 22px 28px;
+  background:
+    linear-gradient(145deg, rgba(255, 252, 225, 0.92), rgba(250, 247, 215, 0.82)),
+    var(--countdown-glass-base);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%;
+  background-position: center;
+  backdrop-filter: blur(4px) saturate(125%);
+  -webkit-backdrop-filter: blur(4px) saturate(125%);
+}
+
+.countdown-timer-scene__feature-card::before,
+.countdown-timer-scene__empty-card::before {
+  position: absolute;
+  inset: 7px;
+  border: 1px solid rgba(217, 223, 200, 0.8);
+  border-radius: 12px;
+  z-index: 3;
+  content: '';
+  pointer-events: none;
+}
+
+.countdown-timer-scene__feature-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 21px;
+  padding: 8px 17px;
+  background: rgba(255, 228, 180, 0.52);
+  color: #7d5d43;
+  font-size: 17px;
+}
+
+.countdown-timer-scene__feature-badge img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.countdown-timer-scene__feature-main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 26px;
+}
+
+.countdown-timer-scene__feature-icon {
+  display: grid;
+  width: 72px;
+  height: 72px;
+  place-items: center;
+  border-radius: 50%;
+  background: #d9e4f4;
+}
+
+.countdown-timer-scene__feature-icon img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.countdown-timer-scene__feature-copy h2 {
+  margin: 0;
+  color: #171817;
+  font-size: clamp(24px, 2vw, 32px);
+  font-weight: 600;
+}
+
+.countdown-timer-scene__feature-tags { margin-top: 8px; }
+.countdown-timer-scene__feature-tags .ant-tag {
+  margin: 0;
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  border-radius: 14px;
+  background: rgba(255, 255, 248, 0.7);
+  color: #395d44;
+}
+
+.countdown-timer-scene__feature-decor {
+  position: absolute;
+  z-index: 1;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.countdown-timer-scene__feature-decor--left-vine {
+  left: 0;
+  bottom: 0;
+  width: 82px;
+  height: 220px;
+  object-position: left bottom;
+}
+
+.countdown-timer-scene__feature-decor--bottom-plants {
+  left: 8px;
+  bottom: 0;
+  width: 132px;
+  height: auto;
+  aspect-ratio: 278 / 154;
+  object-position: left bottom;
+}
+
+.countdown-timer-scene__feature-decor--right-flowers {
+  right: 0;
+  bottom: 0;
+  width: 230px;
+  height: 205px;
+  object-position: right bottom;
+}
+
+.countdown-timer-scene__calendar-plaque {
+  position: absolute;
+  top: 74px;
+  right: 28px;
+  z-index: 1;
+  display: flex;
+  width: 200px;
+  min-height: 186px;
+  aspect-ratio: 454 / 424;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.countdown-timer-scene__calendar-plaque > img {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.countdown-timer-scene__calendar-plaque > span,
+.countdown-timer-scene__calendar-plaque > strong,
+.countdown-timer-scene__calendar-plaque > b {
+  position: relative;
+  z-index: 1;
+}
+
+.countdown-timer-scene__calendar-plaque span { color: #84644d; font-size: 16px; }
+.countdown-timer-scene__calendar-plaque strong { color: #141a12; font-size: 22px; }
+.countdown-timer-scene__calendar-plaque b { color: #141a12; font-size: 21px; }
+
+.countdown-timer-scene__feature-count {
+  position: absolute;
+  top: 206px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.countdown-timer-scene__feature-count span { position: absolute; top: -28px; left: 50%; transform: translateX(-50%); font-size: 16px; }
+.countdown-timer-scene__feature-count strong { color: #27630e; font-size: clamp(54px, 5.2vw, 88px); font-weight: 500; line-height: 1; }
+.countdown-timer-scene__feature-count em { color: #171817; font-size: 21px; font-style: normal; }
+
+.countdown-timer-scene__motto {
+  position: absolute;
+  bottom: 22px;
+  left: 46%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  transform: translateX(-50%);
+  color: #4f554a;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.countdown-timer-scene__motto img {
+  width: 24px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.countdown-timer-scene__empty-card {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 12px 18px;
+  background: rgba(253, 252, 247, 0.72);
+}
+
+.countdown-timer-scene__empty-decor {
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  z-index: 1;
+  width: 56px;
+  height: auto;
+  aspect-ratio: 112 / 368;
+  object-fit: contain;
+  opacity: 0.82;
+}
+
+.countdown-timer-scene__empty-state.generated-empty-state,
+.countdown-timer-scene__records-empty.generated-empty-state {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid rgba(203, 220, 186, 0.9);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 250, 0.72), rgba(242, 249, 232, 0.5)),
+    rgba(255, 255, 248, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+}
+
+.countdown-timer-scene__empty-state.generated-empty-state {
+  width: 100%;
+  min-height: 320px;
+}
+
+.countdown-timer-scene__records-empty.generated-empty-state {
+  min-height: 160px;
+}
+
+.countdown-timer-scene__empty-state .generated-empty-state__image,
+.countdown-timer-scene__records-empty .generated-empty-state__image {
+  width: clamp(90px, 9vw, 132px);
+  height: clamp(90px, 9vw, 132px);
+  object-fit: contain;
+  filter: drop-shadow(0 10px 16px rgba(72, 102, 67, 0.14));
+}
+
+.countdown-timer-scene__records-empty .generated-empty-state__image {
+  width: 72px;
+  height: 72px;
+}
+
+.countdown-timer-scene__empty-copy,
+.countdown-timer-scene__records-empty-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  max-width: 320px;
+  text-align: center;
+}
+
+.countdown-timer-scene__empty-copy strong,
+.countdown-timer-scene__records-empty-copy strong {
+  color: #355842;
+  font-size: 16px;
+}
+
+.countdown-timer-scene__empty-copy span,
+.countdown-timer-scene__records-empty-copy span {
+  color: #71796c;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.countdown-timer-scene__records-panel {
+  min-height: 0;
+  padding: 7px;
+}
+
+.countdown-timer-scene__records-inner {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--countdown-line);
+  border-radius: 12px;
+  padding: 23px 18px 16px;
+  background: rgba(253, 252, 247, 0.78);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.countdown-timer-scene__record-card {
+  position: relative;
+  display: grid;
+  min-height: 128px;
+  grid-template-columns: 72px minmax(0, 1fr) 108px 74px;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid rgba(213, 226, 195, 0.88);
+  border-radius: 16px;
+  padding: 12px 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 252, 0.9), rgba(246, 251, 237, 0.7)),
+    rgba(255, 255, 255, 0.86);
+  box-shadow:
+    0 8px 16px rgba(64, 94, 59, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+.countdown-timer-scene__record-icon { display: grid; width: 72px; height: 72px; place-items: center; border-radius: 50%; }
+.countdown-timer-scene__record-icon img { width: 51px; height: 51px; object-fit: contain; }
+.countdown-timer-scene__record-copy { min-width: 0; }
+.countdown-timer-scene__record-copy > div { display: flex; align-items: center; gap: 8px; }
+.countdown-timer-scene__record-copy h3 { overflow: hidden; margin: 0; color: #3c3938; font-size: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.countdown-timer-scene__record-copy .ant-tag { margin: 0; border: 0; border-radius: 12px; }
+.countdown-timer-scene__record-copy .ant-tag {
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  background: rgba(255, 255, 248, 0.72);
+  color: #395d44;
+}
+.countdown-timer-scene__record-copy p { margin: 13px 0 0; color: #333333; font-size: 14px; white-space: nowrap; }
+.countdown-timer-scene__record-value { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; color: #206236; white-space: nowrap; }
+.countdown-timer-scene__record-value span { align-self: flex-start; font-size: 14px; }
+.countdown-timer-scene__record-value strong { font-size: 48px; font-weight: 500; line-height: 1; }
+.countdown-timer-scene__record-value em { font-size: 16px; font-style: normal; }
+.countdown-timer-scene__record-value.is-past { color: #999; }
+.countdown-timer-scene__record-actions { display: flex; align-items: center; justify-content: flex-end; }
+.countdown-timer-scene__record-actions .ant-btn {
+  width: 29px;
+  min-width: 29px;
+  padding-inline: 0;
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(240, 248, 228, 0.74)),
+    rgba(248, 252, 238, 0.78);
+  color: #456f4f;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 3px 8px rgba(55, 78, 32, 0.07);
+}
+
+.countdown-timer-scene__record-actions .ant-btn:hover,
+.countdown-timer-scene__record-actions .ant-btn:focus-visible {
+  border-color: rgba(134, 173, 103, 0.92);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(232, 243, 220, 0.9)),
+    rgba(248, 252, 238, 0.84);
+  color: #295b3c;
+}
+
+@media (max-width: 1250px) {
+  .countdown-timer-scene__layout { grid-template-columns: minmax(0, 0.95fr) minmax(430px, 1.05fr); }
+  .countdown-timer-scene__calendar-plaque { top: 74px; right: 12px; width: 150px; min-height: 140px; }
+  .countdown-timer-scene__feature-decor--left-vine { width: 64px; height: 168px; }
+  .countdown-timer-scene__feature-decor--bottom-plants { left: 5px; width: 64px; height: auto; }
+  .countdown-timer-scene__feature-decor--right-flowers { width: 154px; height: 138px; }
+  .countdown-timer-scene__motto { left: 36%; bottom: 18px; max-width: 56%; font-size: 12px; }
+  .countdown-timer-scene__record-card { grid-template-columns: 58px minmax(0, 1fr) 90px 64px; gap: 8px; padding-inline: 10px; }
+  .countdown-timer-scene__record-icon { width: 58px; height: 58px; }
+  .countdown-timer-scene__record-icon img { width: 42px; height: 42px; }
+  .countdown-timer-scene__record-value strong { font-size: 38px; }
+}
+
+@media (max-width: 900px) {
+  .countdown-timer-scene { overflow: auto; }
+  .countdown-timer-scene__toolbar { align-items: stretch; flex-direction: column; }
+  .countdown-timer-scene__filters { width: 100%; max-width: none; }
+  .countdown-timer-scene__new-button { align-self: flex-end; }
+  .countdown-timer-scene__layout { grid-template-columns: 1fr; overflow: visible; }
+  .countdown-timer-scene__feature-card { min-height: 410px; }
+  .countdown-timer-scene__records-panel { min-height: 600px; }
+}
+
+@media (max-width: 580px) {
+  .countdown-timer-scene__filters .greenhouse-segmented-control__button { padding-inline: 6px; font-size: 12px; }
+  .countdown-timer-scene__feature-card { padding-inline: 16px; }
+  .countdown-timer-scene__calendar-plaque { top: 84px; right: 12px; width: 128px; min-height: 112px; }
+  .countdown-timer-scene__calendar-plaque strong { font-size: 16px; }
+  .countdown-timer-scene__feature-count { top: 234px; }
+  .countdown-timer-scene__feature-count strong { font-size: 56px; }
+  .countdown-timer-scene__feature-plant { width: 130px; height: 126px; }
+  .countdown-timer-scene__motto { font-size: 12px; }
+  .countdown-timer-scene__record-card { grid-template-columns: 54px minmax(0, 1fr) 74px; }
+  .countdown-timer-scene__record-actions { grid-column: 2 / -1; justify-content: flex-start; }
+  .countdown-timer-scene__record-value strong { font-size: 30px; }
+}

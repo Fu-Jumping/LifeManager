@@ -10,7 +10,7 @@
 
 - 普通任务 CRUD
 - 项目型任务（进度 / 状态）
-- 列表 / 看板 / 四象限 / 日历 / 甘特 / 进度视图
+- 列表 / 看板 / 四象限 / 日历 / 甘特
 
 核心入口：
 
@@ -132,14 +132,14 @@
 - `task-gantt-label-resize-handle`
 - `useTransientScrollbar`
 
-## 7. 项目陪跑过渡入口
+## 7. 项目陪跑统一入口
 
-当前新增的 `项目陪跑` 是兼容性过渡入口，导航稳定 key 为 `12`，默认展示进度任务。页面通过三段互斥切换进入：
+`项目陪跑` 是项目进度、习惯打卡和重要日子的统一入口，导航稳定 key 为 `12`，默认展示进度任务。页面通过三段互斥切换进入：
 
 - `src/pages/ProjectCompanion/index.tsx`
 - `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
 
-项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并复用 `TaskManagerProgressView`、`ProgressTaskItem`、`ProgressTaskInfoModal` 和 `TaskEditModal`。项目进度写入来源可选，旧任务管理默认使用 `daily`，项目陪跑传入已有的 `manager`，不增加同步协议值。
+项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并使用项目陪跑专属 `ProjectCompanionProgressView` 承载摘要、项目卡和记录流。项目进度写入来源沿用已有 `manager`，不增加同步协议值。
 
-任务管理旧入口和其中的进度视图继续保留；项目关联、六步创建向导、跨对象评分和历史迁移不属于当前阶段。项目陪跑不复制项目数据，也不建立新的关系表。
+任务管理顶部旧 `进度` 视图入口已移除；历史 `progress` activeView 会回退到列表视图。项目关联、六步创建向导、跨对象评分和历史迁移不属于当前阶段。项目陪跑不复制项目数据，也不建立新的关系表。

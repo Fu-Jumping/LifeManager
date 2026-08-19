@@ -58,19 +58,20 @@ describe('App project companion navigation', () => {
     document.body.innerHTML = '';
   });
 
-  it('navigates to key 12 with the shared greenhouse shell and keeps old countdown entry', async () => {
+  it('uses project companion as the only visible entry for progress habits and countdowns', async () => {
+    localStorage.setItem('sidebarOrder', JSON.stringify(['5', '12', '6', '1']));
+
     render(<App />);
 
     await waitFor(() => expect(screen.getByTestId('sidebar-nav-12')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('sidebar-nav-5'));
-    await screen.findByTestId('habit-page');
+    expect(screen.queryByTestId('sidebar-nav-5')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-nav-6')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('habit-page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('countdown-page')).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('sidebar-nav-12'));
 
-    expect(await screen.findByTestId('project-companion-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('project-companion-page', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.getByTestId('sidebar-nav-6')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('sidebar-nav-6'));
-    expect(await screen.findByTestId('countdown-page')).toBeInTheDocument();
   });
 });

@@ -478,9 +478,10 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(viewSwitch).toHaveAttribute('data-asset-name', 'mq4ok10i-z94853y.svg');
     expect(viewSwitch).toHaveClass('task-manager-view-switch');
     expect(screen.getByTestId('task-manager-top-boundary')).toHaveAttribute('data-boundary-source', 'unified-svg');
-    ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
+    ['列表', '看板', '四象限', '日历', '甘特图'].forEach((label) => {
       expect(within(viewSwitch).getByRole('tab', { name: label })).toBeInTheDocument();
     });
+    expect(within(viewSwitch).queryByRole('tab', { name: '进度' })).not.toBeInTheDocument();
     expect(viewSwitch.querySelector('.task-manager-view-switch__indicator')).toBeInTheDocument();
 
     const todayProgress = screen.getByTestId('task-manager-today-progress');
@@ -489,12 +490,13 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(todayProgress.querySelector('[data-asset-name="mq4ok10q-zg034dt.png"]')).toBeInTheDocument();
   });
 
-  it('shows the six planned view buttons without figma typo labels or visible AI entry', () => {
+  it('shows the planned view buttons without the legacy progress entry or visible AI entry', () => {
     renderScene();
 
-    ['列表', '看板', '四象限', '日历', '甘特图', '进度'].forEach((label) => {
+    ['列表', '看板', '四象限', '日历', '甘特图'].forEach((label) => {
       expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     });
+    expect(screen.queryByRole('tab', { name: '进度' })).not.toBeInTheDocument();
     expect(screen.queryByText('三列表')).not.toBeInTheDocument();
     expect(screen.queryByText('甘特图业')).not.toBeInTheDocument();
     expect(screen.queryByTestId('task-manager-ai-chat-entry')).not.toBeInTheDocument();
@@ -685,59 +687,13 @@ describe('TaskManagerScene figma greenhouse contract', () => {
     expect(screen.queryByTestId('task-gantt-empty-grid-note')).not.toBeInTheDocument();
   });
 
-  it('keeps progress fade inside each column and makes record flow heading sticky', () => {
-    const projectTask = buildTask({
-      id: 'project-1',
-      title: '项目任务',
-      dateMode: 'progress',
-      planDate: '2026-06-20',
-      progressConfig: {
-        type: 'count',
-        total: 10,
-        unit: '次',
-        currentCount: 3,
-      },
-      projectMeta: {
-        kind: 'stage',
-        status: 'in_progress',
-      },
-    });
+  it('falls legacy progress view state back to the table view', () => {
+    const { container } = renderSceneWithState([], { activeTab: 'progress' as never });
 
-    const { container } = renderSceneWithProps({
-      viewState: {
-        ...buildViewState(),
-        activeTab: 'progress',
-      },
-      hasProjectTasks: true,
-      progressRecords: [{
-        id: 'record-1',
-        taskId: 'project-1',
-        date: '2026-06-20',
-        unitType: 'count',
-        delta: 1,
-        createdAt: '2026-06-20T09:00:00.000Z',
-      }],
-    }, [projectTask]);
-
-    const progressView = container.querySelector('.task-manager-progress');
-    const projectsScroll = screen.getByTestId('task-manager-progress-scroll');
-    const recordsScroll = screen.getByTestId('task-manager-progress-record-scroll');
-    const recordHeading = container.querySelector('.task-manager-progress__record-heading');
-
-    expect(progressView).not.toHaveClass('task-manager-scroll-fade-y');
-    expect(projectsScroll).toHaveClass('task-manager-scroll-fade-y');
-    expect(recordsScroll).toHaveClass('task-manager-scroll-fade-y');
-    expect(recordHeading).toBeInTheDocument();
-    expect(recordHeading).toHaveTextContent('记录流');
-    expect(recordsScroll).not.toContainElement(recordHeading as HTMLElement);
-  });
-
-  it('renders the generated progress-board illustration for the empty progress view', () => {
-    const { container } = renderSceneWithState([], { activeTab: 'progress' });
-
-    expect(screen.getByText('暂无项目型任务或进度记录')).toBeInTheDocument();
-    expect(container.querySelector('img[data-generated-ui-asset-name="prop-task-progress-empty-board"]')).toBeInTheDocument();
-    expect(container.querySelector('.ant-empty')).not.toBeInTheDocument();
+    expect(screen.getByTestId('task-manager-table-view')).toBeInTheDocument();
+    expect(container.querySelector('.task-manager-progress')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-progress-scroll')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-manager-progress-record-scroll')).not.toBeInTheDocument();
   });
 
   it('opens the filter arrow downward from the controlled dropdown open state', async () => {

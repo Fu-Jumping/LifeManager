@@ -38,10 +38,13 @@ body.focus-floating-window-body #root {
 }
 
 :root {
-  --lm-passive-bubble-bg: #fff8d7;
-  --lm-passive-bubble-text: #225735;
-  --lm-passive-bubble-radius: 18px;
-  --lm-passive-bubble-shadow: 0 14px 30px rgba(78, 96, 45, 0.18), inset 0 0 0 1px rgba(222, 211, 143, 0.76);
+  --lm-passive-bubble-bg: #e6f4e2;
+  --lm-passive-bubble-surface: linear-gradient(135deg, rgba(244, 252, 239, 0.98), rgba(220, 240, 217, 0.96));
+  --lm-passive-bubble-text: #225438;
+  --lm-passive-bubble-border: rgba(91, 145, 96, 0.38);
+  --lm-passive-bubble-radius: 14px;
+  --lm-passive-bubble-shadow: 0 16px 34px rgba(35, 89, 56, 0.18), 0 3px 10px rgba(35, 89, 56, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --lm-passive-tooltip-filter: drop-shadow(0 15px 28px rgba(35, 89, 56, 0.2)) drop-shadow(0 3px 8px rgba(35, 89, 56, 0.1));
   --lm-floating-panel-bg: color-mix(in srgb, var(--color-bg-elevated), var(--color-bg-container) 20%);
   --lm-floating-panel-border: color-mix(in srgb, var(--color-border), #fff 12%);
   --lm-floating-panel-text: var(--color-text-main);
@@ -52,40 +55,173 @@ body.focus-floating-window-body #root {
 
 .ant-tooltip,
 .ant-popover:not(.ant-popconfirm) {
+  --ant-tooltip-arrow-background-color: var(--lm-passive-bubble-bg);
+  --ant-popover-arrow-background-color: var(--lm-passive-bubble-bg);
   --antd-arrow-background-color: var(--lm-passive-bubble-bg);
 }
 
-.ant-tooltip .ant-tooltip-inner,
-.ant-popover:not(.ant-popconfirm) .ant-popover-inner {
+.ant-tooltip {
+  filter: var(--lm-passive-tooltip-filter) !important;
+  isolation: isolate;
+}
+
+.ant-tooltip .ant-tooltip-container {
+  position: relative;
+  z-index: 1;
   background: var(--lm-passive-bubble-bg) !important;
+  background-image: none !important;
   color: var(--lm-passive-bubble-text) !important;
   border: none !important;
   border-radius: var(--lm-passive-bubble-radius) !important;
-  box-shadow: var(--lm-passive-bubble-shadow) !important;
+  box-shadow: none !important;
   outline: none !important;
 }
 
-.ant-tooltip .ant-tooltip-arrow::before,
-.ant-tooltip .ant-tooltip-arrow::after,
-.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before,
-.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::after {
-  background: var(--lm-passive-bubble-bg) !important;
-  background-image: none !important;
+.ant-tooltip .ant-tooltip-inner {
+  background: transparent !important;
+  border: none !important;
   box-shadow: none !important;
+  color: inherit !important;
+}
+
+.ant-tooltip .ant-tooltip-arrow {
+  display: none !important;
+}
+
+.ant-tooltip::after {
+  position: absolute;
+  z-index: 0;
+  display: block;
+  width: 18px;
+  height: 10px;
+  background: var(--lm-passive-bubble-bg);
+  content: '';
+  pointer-events: none;
+}
+
+.ant-tooltip-placement-top::after,
+.ant-tooltip-placement-topLeft::after,
+.ant-tooltip-placement-topRight::after {
+  bottom: -8px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.ant-tooltip-placement-top::after {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.ant-tooltip-placement-topLeft::after {
+  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+.ant-tooltip-placement-topRight::after {
+  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+.ant-tooltip-placement-bottom::after,
+.ant-tooltip-placement-bottomLeft::after,
+.ant-tooltip-placement-bottomRight::after {
+  top: -8px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.ant-tooltip-placement-bottom::after {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.ant-tooltip-placement-bottomLeft::after {
+  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+.ant-tooltip-placement-bottomRight::after {
+  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+.ant-tooltip-placement-left::after,
+.ant-tooltip-placement-leftTop::after,
+.ant-tooltip-placement-leftBottom::after {
+  right: -8px;
+  width: 10px;
+  height: 18px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.ant-tooltip-placement-left::after {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ant-tooltip-placement-leftTop::after {
+  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+.ant-tooltip-placement-leftBottom::after {
+  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+.ant-tooltip-placement-right::after,
+.ant-tooltip-placement-rightTop::after,
+.ant-tooltip-placement-rightBottom::after {
+  left: -8px;
+  width: 10px;
+  height: 18px;
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+}
+
+.ant-tooltip-placement-right::after {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.ant-tooltip-placement-rightTop::after {
+  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+.ant-tooltip-placement-rightBottom::after {
+  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+.ant-popover:not(.ant-popconfirm) .ant-popover-inner {
+  background: var(--lm-passive-bubble-surface) !important;
+  background-color: var(--lm-passive-bubble-bg) !important;
+  color: var(--lm-passive-bubble-text) !important;
+  border: 1px solid var(--lm-passive-bubble-border) !important;
+  border-radius: var(--lm-passive-bubble-radius) !important;
+  box-shadow: var(--lm-passive-bubble-shadow) !important;
+  outline: none !important;
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(14px) saturate(120%);
+}
+
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before {
+  background: var(--lm-passive-bubble-surface) !important;
+  background-color: var(--lm-passive-bubble-bg) !important;
+  background-image: var(--lm-passive-bubble-surface) !important;
   border: none !important;
 }
 
-.ant-tooltip .ant-tooltip-arrow,
+.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::after {
+  background: transparent !important;
+  box-shadow: 0 3px 8px rgba(35, 89, 56, 0.16) !important;
+  border: none !important;
+}
+
 .ant-popover:not(.ant-popconfirm) .ant-popover-arrow {
   filter: none !important;
 }
 
 .ant-popover:not(.ant-popconfirm) .ant-popover-title,
 .ant-popover:not(.ant-popconfirm) .ant-popover-inner-content,
+.ant-tooltip .ant-tooltip-container,
 .ant-tooltip .ant-tooltip-inner {
-  background: transparent !important;
   color: var(--lm-passive-bubble-text) !important;
   line-height: 1.4;
+}
+
+.ant-tooltip .ant-tooltip-inner {
+  border: none !important;
 }
 
 .ant-popover:not(.ant-popconfirm) .ant-popover-title {

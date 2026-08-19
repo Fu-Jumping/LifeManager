@@ -1,5 +1,6 @@
 import type {
   Course,
+  Countdown,
   DBData,
   DailyWater,
   DietFavorite,
@@ -140,6 +141,98 @@ export const buildFigmaGreenhouseCalendarDb = (): DBData => ({
   aiAssistantProfiles: [],
   aiExternalToolConfigs: [],
 });
+
+const addDaysToToday = (days: number): string => {
+  const date = new Date();
+  date.setHours(12, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return date.toISOString();
+};
+
+const dateAtOffset = (days: number): string => addDaysToToday(days).slice(0, 10);
+
+export const buildFigmaGreenhouseProjectCompanionDb = (): DBData => {
+  const today = new Date().toISOString().slice(0, 10);
+  const habits: Habit[] = [
+    { id: 'project-habit-reading', title: '晨间阅读', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, color: '#206236', createdAt: now, updatedAt: now },
+    { id: 'project-habit-meditation', title: '冥想放松', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, color: '#7c5ac7', createdAt: now, updatedAt: now },
+    { id: 'project-habit-exercise', title: '运动 30 分钟', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'weekly', days: [1, 3, 5] }, archived: false, color: '#e87521', createdAt: now, updatedAt: now },
+    { id: 'project-habit-writing', title: '写作练习', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, color: '#4f8c5b', createdAt: now, updatedAt: now },
+  ];
+  const countdowns: Countdown[] = [
+    { id: 'project-countdown-trip', title: '公司团建旅行', targetDate: addDaysToToday(6), category: 'Life', color: '#10b981', createdAt: now },
+    { id: 'project-countdown-birthday', title: '妈妈生日', targetDate: addDaysToToday(14), category: 'Birthday', color: '#f50', createdAt: now },
+    { id: 'project-countdown-project', title: '项目提案截止', targetDate: addDaysToToday(20), category: 'Work', color: '#108ee9', createdAt: now },
+    { id: 'project-countdown-graduation', title: '毕业旅行', targetDate: addDaysToToday(28), category: 'Trip', color: '#722ed1', createdAt: now },
+  ];
+  const projectTasks: Task[] = [
+    createDailyTask({
+      id: 'project-companion-speaking',
+      title: '英语口语提升路线',
+      description: '按周拆分口语练习，持续记录每次输出。',
+      isDailyPlan: false,
+      dateMode: 'progress',
+      startDate: dateAtOffset(-18),
+      endDate: dateAtOffset(22),
+      projectMeta: { kind: 'stage', status: 'in_progress' },
+      progressConfig: { type: 'count', total: 20, currentCount: 8, unit: '次' },
+      scene: 'study',
+      color: '#6f973f',
+    }),
+    createDailyTask({
+      id: 'project-companion-health',
+      title: '健康生活计划',
+      description: '用连续的时间记录换来更稳定的生活节奏。',
+      isDailyPlan: false,
+      dateMode: 'progress',
+      startDate: dateAtOffset(-35),
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+      progressConfig: { type: 'time', total: 24, currentCount: 9, unit: '小时' },
+      timeSpent: 9 * 60,
+      scene: 'life',
+      color: '#5e9fb4',
+    }),
+    createDailyTask({
+      id: 'project-companion-content',
+      title: '内容创作计划',
+      description: '完成一轮主题内容整理与发布。',
+      isDailyPlan: false,
+      dateMode: 'progress',
+      startDate: dateAtOffset(-42),
+      endDate: dateAtOffset(-2),
+      projectMeta: { kind: 'stage', status: 'completed', completedAt: dateAtOffset(-2), completionSource: 'auto' },
+      progressConfig: { type: 'count', total: 10, currentCount: 10, unit: '篇' },
+      status: 'completed',
+      scene: 'self_growth',
+      color: '#9b7bc4',
+    }),
+  ];
+  const projectProgressRecords: ProgressRecord[] = [
+    { id: 'project-record-speaking-today', taskId: 'project-companion-speaking', date: today, unitType: 'count', delta: 1, note: '完成跟读练习', source: 'daily', createdAt: addDaysToToday(0) },
+    { id: 'project-record-speaking-yesterday', taskId: 'project-companion-speaking', date: dateAtOffset(-1), unitType: 'count', delta: 2, note: '完成情景对话', source: 'manual', createdAt: addDaysToToday(-1) },
+    { id: 'project-record-health-today', taskId: 'project-companion-health', date: today, unitType: 'minute', delta: 45, note: '晚间散步', source: 'focus', createdAt: addDaysToToday(0) },
+    { id: 'project-record-health-week', taskId: 'project-companion-health', date: dateAtOffset(-3), unitType: 'minute', delta: 60, note: '完成力量训练', source: 'focus', createdAt: addDaysToToday(-3) },
+    { id: 'project-record-content-finished', taskId: 'project-companion-content', date: dateAtOffset(-2), unitType: 'count', delta: 3, note: '完成最后三篇', source: 'manager', createdAt: addDaysToToday(-2) },
+  ];
+  const calendarDb = buildFigmaGreenhouseCalendarDb();
+
+  return {
+    ...calendarDb,
+    tasks: [...calendarDb.tasks, ...projectTasks],
+    progressRecords: projectProgressRecords,
+    habits,
+    habitRecords: habits.map((habit, index) => ({
+      id: `project-habit-record-${index}`,
+      habitId: habit.id,
+      date: today,
+      value: 1,
+      completed: index !== 2,
+      createdAt: now,
+      updatedAt: now,
+    })),
+    countdowns,
+  };
+};
 
 export const buildFigmaGreenhouseTaskManagerDb = (): DBData => {
   const tasks: Task[] = [

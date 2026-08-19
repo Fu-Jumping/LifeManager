@@ -822,7 +822,6 @@
 .greenhouse-modal-floating-panel.ant-select-dropdown,
 .greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 .greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu,
-.greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-inner,
 .greenhouse-modal-floating-panel.ant-popover .ant-popover-inner {
   overflow: hidden;
   border: 1px solid rgba(126, 164, 102, 0.36) !important;
@@ -842,6 +841,38 @@
     border-color 120ms ease,
     box-shadow 120ms ease,
     background-color 120ms ease;
+}
+
+.greenhouse-modal-floating-panel.ant-tooltip {
+  --ant-tooltip-arrow-background-color: transparent;
+  --antd-arrow-background-color: transparent;
+  --lm-passive-tooltip-fill: rgba(238, 255, 218, 0.94);
+  filter: var(--lm-passive-tooltip-filter) !important;
+  isolation: isolate;
+}
+
+.greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-container {
+  position: relative;
+  z-index: 1;
+  background: var(--lm-passive-tooltip-fill) !important;
+  background-image: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-inner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: inherit !important;
+}
+
+.greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-arrow {
+  display: none !important;
+}
+
+.greenhouse-modal-floating-panel.ant-tooltip::after {
+  background: var(--lm-passive-tooltip-fill);
 }
 
 .greenhouse-modal-floating-panel.ant-select-dropdown {

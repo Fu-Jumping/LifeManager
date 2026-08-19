@@ -3,7 +3,7 @@ import dayjs from 'dayjs';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { AIAssistantTaskManagerSourceState } from '../../../types/ai';
 import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
-import type { TaskManagerViewKey } from '../taskManagerViewMeta';
+import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
 type UseTaskManagerViewStateOptions = {
   restoreState?: AIAssistantTaskManagerSourceState | null;
@@ -14,7 +14,9 @@ export function useTaskManagerViewState({
   restoreState,
   onRestoreStateApplied,
 }: UseTaskManagerViewStateOptions) {
-  const [activeTab, setActiveTab] = useState<TaskManagerViewKey>(() => restoreState?.activeView ?? 'table');
+  const [activeTab, setActiveTab] = useState<TaskManagerViewKey>(() => (
+    restoreState ? normalizeTaskManagerVisibleView(restoreState.activeView) : 'table'
+  ));
   const [sceneFilter, setSceneFilter] = useState<TaskScene | null>(null);
   const [quadrantFilter, setQuadrantFilter] = useState<TaskQuadrant | null>(null);
   const [regularStatusFilter, setRegularStatusFilter] = useState<TaskStatus | null>(null);
@@ -30,7 +32,7 @@ export function useTaskManagerViewState({
       return;
     }
 
-    setActiveTab(restoreState.activeView);
+    setActiveTab(normalizeTaskManagerVisibleView(restoreState.activeView));
     setLogicalDate(restoreState.activeDate);
     onRestoreStateApplied?.();
   }, [onRestoreStateApplied, restoreState]);

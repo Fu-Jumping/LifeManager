@@ -83,6 +83,9 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
     visualPage !== 'calendar'
     && visualPage !== 'journals'
     && visualPage !== 'task-manager'
+    && visualPage !== 'project-companion-progress'
+    && visualPage !== 'project-companion-habits'
+    && visualPage !== 'project-companion-countdowns'
     && visualPage !== 'health-sleep'
     && visualPage !== 'health-diet'
     && visualPreview !== 'daily-summary-export'
@@ -97,6 +100,12 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
     data = fixtures.buildFigmaGreenhouseHealthDb();
   } else if (visualPage === 'task-manager') {
     data = fixtures.buildFigmaGreenhouseTaskManagerDb();
+  } else if (
+    visualPage === 'project-companion-progress'
+    || visualPage === 'project-companion-habits'
+    || visualPage === 'project-companion-countdowns'
+  ) {
+    data = fixtures.buildFigmaGreenhouseProjectCompanionDb();
   } else {
     data = fixtures.buildFigmaGreenhouseCalendarDb();
   }

@@ -1,0 +1,802 @@
+.habit-tracker-page {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.habit-tracker-page__stats-empty.generated-empty-state {
+  display: flex;
+  width: 100%;
+  min-height: 126px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 12px;
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  border-radius: 14px;
+  padding: 14px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 250, 0.72), rgba(242, 249, 232, 0.5)),
+    rgba(255, 255, 248, 0.5);
+  color: #66765d;
+  text-align: center;
+}
+
+.habit-tracker-page__stats-empty .generated-empty-state__image {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 12px rgba(72, 102, 67, 0.12));
+}
+
+.habit-tracker-page__stats-empty .generated-empty-state__description {
+  color: #66765d;
+  font-size: 12px;
+}
+
+.habit-tracker-scene {
+  --habit-green: #206236;
+  --habit-ink: #2b332b;
+  --habit-line: #d9dfc8;
+  --habit-glass-mist: var(--greenhouse-glass-condensation-mist);
+  --habit-glass-droplets: var(--greenhouse-glass-condensation-droplets);
+  --habit-glass-streaks: var(--greenhouse-glass-condensation-streaks);
+  --habit-glass-shell: rgba(253, 252, 244, 0.66);
+  --habit-glass-tray: rgba(249, 252, 238, 0.58);
+  --habit-glass-base: rgba(249, 252, 243, 0.8);
+  --habit-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --habit-texture-opacity: 0.18;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.habit-tracker-scene__inner {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  padding: 12px 0 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.habit-tracker-scene__inner::before {
+  content: none;
+}
+
+.habit-tracker-scene__inner > * {
+  z-index: 1;
+}
+
+.habit-tracker-scene__tabs {
+  position: relative;
+  z-index: 2;
+}
+
+.habit-tracker-scene__date-toolbar {
+  position: absolute;
+  z-index: 2;
+}
+
+.habit-tracker-scene__tabs {
+  align-self: flex-end;
+  width: clamp(252px, 18vw, 312px);
+  margin-bottom: 7px;
+  --greenhouse-segment-green: var(--habit-green);
+}
+
+.habit-tracker-scene__tabs .greenhouse-segmented-control__button {
+  min-height: 34px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.habit-tracker-scene__date-toolbar {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(213, 226, 195, 0.88);
+  border-radius: 999px;
+  padding: 6px 8px 6px 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(249, 252, 238, 0.84)),
+    rgba(248, 252, 238, 0.72);
+  box-shadow:
+    0 6px 14px rgba(55, 78, 32, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.habit-tracker-scene__date-toolbar .ant-btn {
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(62, 133, 69, 0.96), rgba(39, 104, 49, 0.96));
+  color: #f7fbef;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 9px rgba(38, 67, 3, 0.12);
+}
+
+.habit-tracker-scene__date-toolbar .ant-btn:hover {
+  background: linear-gradient(180deg, rgba(71, 143, 77, 0.98), rgba(43, 114, 54, 0.98));
+  color: #fff;
+}
+
+.habit-tracker-scene__date-picker {
+  width: 158px;
+}
+
+.habit-tracker-scene__date-picker.ant-picker {
+  height: 34px;
+  border: 1px solid rgba(213, 226, 195, 0.92);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.74);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 6px rgba(55, 78, 32, 0.06);
+}
+
+.habit-tracker-scene__date-picker .ant-picker-input > input {
+  color: #2b332b;
+  font-size: 12px;
+}
+
+.habit-tracker-scene__date-picker .ant-picker-suffix {
+  color: #447a36;
+}
+
+.habit-tracker-scene__dashboard {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
+  gap: 12px;
+  overflow: hidden;
+}
+
+.habit-tracker-scene__main-panel,
+.habit-tracker-scene__side-panel,
+.habit-tracker-scene__manage {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  border: 1px solid rgba(211, 216, 194, 0.92);
+  border-radius: 12px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.32) 18% 82%, rgba(255, 255, 255, 0.64)),
+    linear-gradient(180deg, rgba(255, 255, 252, 0.82), rgba(242, 248, 237, 0.58) 36%, rgba(227, 240, 224, 0.46)),
+    var(--habit-glass-tray-base);
+  background-repeat: no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%;
+  background-position: center;
+  box-shadow:
+    0 14px 28px rgba(92, 111, 72, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(140, 168, 119, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px) saturate(135%);
+  -webkit-backdrop-filter: blur(6px) saturate(135%);
+}
+
+.habit-tracker-scene__main-panel::before,
+.habit-tracker-scene__side-panel::before,
+.habit-tracker-scene__manage::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    var(--habit-glass-mist),
+    var(--habit-glass-droplets),
+    var(--habit-glass-streaks);
+  background-repeat: repeat, repeat, repeat;
+  background-size: 520px 520px, 540px 540px, 620px 620px;
+  background-position: 172px -164px, -238px 118px, 314px 184px;
+  content: '';
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+.habit-tracker-scene__main-panel > *,
+.habit-tracker-scene__side-panel > *,
+.habit-tracker-scene__manage > * {
+  z-index: 1;
+}
+
+.habit-tracker-scene__main-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px 20px 12px;
+}
+
+.habit-tracker-scene__panel-heading,
+.habit-tracker-scene__manage-heading,
+.habit-tracker-scene__side-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.habit-tracker-scene__panel-heading h2,
+.habit-tracker-scene__side-panel h2,
+.habit-tracker-scene__manage h2 {
+  margin: 0;
+  color: var(--habit-green);
+  font-size: 21px;
+  font-weight: 600;
+}
+
+.habit-tracker-scene__panel-heading p,
+.habit-tracker-scene__manage-heading p {
+  margin: 5px 0 0 31px;
+  color: #8b8a8b;
+  font-size: 14px;
+}
+
+.habit-tracker-scene__heading-plant {
+  width: 24px;
+  height: 30px;
+  margin-right: 8px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+.habit-tracker-scene__side-heading-icon {
+  width: 21px;
+  height: 21px;
+  object-fit: contain;
+}
+
+.habit-tracker-scene__panel-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.habit-tracker-scene__panel-actions .ant-btn-primary,
+.habit-tracker-scene__manage-heading .ant-btn-primary {
+  border-radius: 12px;
+  background: #447a36;
+  box-shadow: 0 4px 6px rgba(38, 67, 3, 0.12);
+}
+
+.habit-tracker-scene__habit-list {
+  min-height: 0;
+  flex: 1;
+  margin-top: 10px;
+  overflow: auto;
+  padding: 0 2px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(32, 98, 54, 0.38) transparent;
+  scrollbar-gutter: stable;
+}
+
+.habit-tracker-scene__habit-card {
+  position: relative;
+  display: grid;
+  min-height: 112px;
+  grid-template-columns: minmax(76px, 88px) minmax(100px, 1.05fr) minmax(90px, 132px) minmax(130px, 1.15fr) minmax(96px, 118px);
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  border: 1px solid rgba(213, 226, 195, 0.86);
+  border-radius: 16px;
+  padding: 10px 14px 10px 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(247, 251, 239, 0.86)),
+    rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 8px 16px rgba(72, 102, 67, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76),
+    inset 0 -1px 0 rgba(127, 166, 113, 0.08);
+}
+
+.habit-tracker-scene__habit-art {
+  display: grid;
+  height: 90px;
+  place-items: center;
+}
+
+.habit-tracker-scene__habit-art img {
+  width: 94px;
+  height: 86px;
+  object-fit: contain;
+}
+
+.habit-tracker-scene__habit-copy {
+  min-width: 0;
+  cursor: pointer;
+}
+
+.habit-tracker-scene__habit-copy h3 {
+  overflow: hidden;
+  margin: 0;
+  color: #1a1614;
+  font-size: 18px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habit-tracker-scene__habit-copy > span {
+  display: block;
+  overflow: hidden;
+  margin-top: 6px;
+  color: #747374;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habit-tracker-scene__habit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.habit-tracker-scene__habit-meta .ant-tag {
+  margin: 0;
+  border: 1px solid rgba(213, 226, 195, 0.88);
+  border-radius: 999px;
+  background: rgba(255, 255, 248, 0.68);
+  color: #395d44;
+}
+
+.habit-tracker-scene__habit-meta .ant-tag {
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.habit-tracker-scene__streak {
+  justify-self: center;
+  border: 1px solid rgba(213, 226, 195, 0.78);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 248, 0.62);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.habit-tracker-scene__week {
+  min-width: 0;
+}
+
+.habit-tracker-scene__week-label {
+  display: block;
+  color: #747374;
+  font-size: 12px;
+}
+
+.habit-tracker-scene__week-dots {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px 2px;
+  margin-top: 8px;
+}
+
+.habit-tracker-scene__week-day {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: #676761;
+  font-size: 11px;
+  text-align: center;
+}
+
+.habit-tracker-scene__week-day time {
+  color: #839172;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.habit-tracker-scene__week-day small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: #6f746b;
+  font-size: 10px;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habit-tracker-scene__dot {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: #f2f0e8;
+  color: #fff;
+  font-size: 16px;
+}
+
+.habit-tracker-scene__dot.is-complete {
+  background: #206236;
+}
+
+.habit-tracker-scene__dot.is-partial {
+  background: #dfe8c9;
+  color: #5d7d45;
+}
+
+.habit-tracker-scene__week-day.is-partial {
+  color: #5d7d45;
+}
+
+.habit-tracker-scene__complete {
+  justify-self: end;
+  min-width: 112px;
+  height: 42px;
+  border-radius: 14px;
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  background: linear-gradient(180deg, rgba(248, 252, 238, 0.96), rgba(236, 244, 223, 0.96));
+  color: var(--habit-accent, #206236);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow:
+    0 4px 10px rgba(68, 86, 59, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.habit-tracker-scene__complete:hover,
+.habit-tracker-scene__complete.is-complete {
+  background: color-mix(in srgb, var(--habit-accent, #206236) 14%, white);
+  color: var(--habit-accent, #206236);
+}
+
+.habit-tracker-scene__focus {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  color: var(--habit-green);
+}
+
+.habit-tracker-scene__focus.ant-btn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  border-radius: 999px;
+  background: rgba(255, 255, 248, 0.86);
+  box-shadow: 0 3px 8px rgba(68, 86, 59, 0.08);
+}
+
+.habit-tracker-scene__manage-actions .ant-btn,
+.habit-tracker-scene__calendar-controls .ant-btn {
+  border: 1px solid rgba(213, 226, 195, 0.82);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.64), rgba(240, 248, 228, 0.74)),
+    rgba(248, 252, 238, 0.78);
+  color: #456f4f;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 3px 8px rgba(55, 78, 32, 0.07);
+}
+
+.habit-tracker-scene__manage-actions .ant-btn:hover,
+.habit-tracker-scene__calendar-controls .ant-btn:hover {
+  border-color: rgba(134, 173, 103, 0.92);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(232, 243, 220, 0.9)),
+    rgba(248, 252, 238, 0.84);
+  color: #295b3c;
+}
+
+.habit-tracker-scene__manage-actions .ant-btn-dangerous {
+  border-color: rgba(198, 133, 112, 0.48);
+  background:
+    linear-gradient(180deg, rgba(255, 250, 246, 0.74), rgba(250, 232, 225, 0.72)),
+    rgba(255, 248, 244, 0.76);
+  color: #a24d38;
+}
+
+.habit-tracker-scene__side-column {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.habit-tracker-scene__side-panel {
+  overflow: hidden;
+  padding: 14px 16px;
+}
+
+.habit-tracker-scene__side-heading h2,
+.habit-tracker-scene__side-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.habit-tracker-scene__calendar-panel {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.habit-tracker-scene__calendar-heading {
+  align-items: center;
+}
+
+.habit-tracker-scene__calendar-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--habit-green);
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.habit-tracker-scene__calendar-controls .ant-btn {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--habit-green);
+}
+
+.habit-tracker-scene__calendar-controls strong {
+  min-width: 92px;
+  text-align: center;
+}
+
+.habit-tracker-scene__calendar-grid {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: 20px repeat(6, minmax(24px, 1fr));
+  align-items: center;
+  gap: 2px 4px;
+  text-align: center;
+}
+
+.habit-tracker-scene__calendar-grid .weekday {
+  padding: 4px 0;
+  color: var(--habit-green);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.habit-tracker-scene__calendar-grid .day {
+  width: 28px;
+  height: 28px;
+  justify-self: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--habit-ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.habit-tracker-scene__calendar-grid .day.has-record {
+  box-shadow: inset 0 0 0 1px #c8dba9;
+}
+
+.habit-tracker-scene__calendar-grid .day.is-active {
+  background: #0a8046;
+  color: white;
+}
+
+.habit-tracker-scene__calendar-legend {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 8px;
+  margin-top: 0;
+  color: #6c6a64;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.habit-tracker-scene__overview-panel {
+  position: relative;
+  flex: 0 0 clamp(144px, 15vh, 164px);
+  padding-right: 92px;
+}
+
+.habit-tracker-scene__overview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 12px;
+}
+
+.habit-tracker-scene__overview-grid div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 12px;
+  border-right: 1px solid rgba(32, 98, 54, 0.16);
+}
+
+.habit-tracker-scene__overview-grid div:first-child { padding-left: 0; }
+.habit-tracker-scene__overview-grid div:last-child { border-right: 0; padding-right: 0; }
+.habit-tracker-scene__overview-grid span { color: #53876b; font-size: 12px; }
+.habit-tracker-scene__overview-grid strong { color: #0c361b; font-size: 20px; font-weight: 500; white-space: nowrap; }
+
+.habit-tracker-scene__empty-state {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+  padding: 8px 0 0;
+}
+
+.habit-tracker-scene__empty-state.generated-empty-state {
+  width: min(100%, 360px);
+}
+
+.habit-tracker-scene__empty-state .generated-empty-state__image {
+  width: clamp(86px, 8vw, 132px);
+  height: clamp(86px, 8vw, 132px);
+  object-fit: contain;
+  filter: drop-shadow(0 10px 16px rgba(72, 102, 67, 0.14));
+}
+
+.habit-tracker-scene__empty-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.habit-tracker-scene__empty-copy strong {
+  color: #355842;
+  font-size: 16px;
+}
+
+.habit-tracker-scene__empty-copy span {
+  color: #71796c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.habit-tracker-scene__empty-copy .ant-btn {
+  min-width: 132px;
+  height: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(62, 133, 69, 0.96), rgba(39, 104, 49, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 4px 10px rgba(38, 67, 3, 0.12);
+}
+
+.habit-tracker-scene__empty-copy .ant-btn:hover {
+  background: linear-gradient(180deg, rgba(71, 143, 77, 0.98), rgba(43, 114, 54, 0.98));
+}
+
+.habit-tracker-scene__overview-decor {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  z-index: 0;
+  display: block;
+  object-fit: contain;
+  object-position: right bottom;
+  pointer-events: none;
+  user-select: none;
+}
+
+.habit-tracker-scene__overview-decor {
+  width: 92px;
+  height: auto;
+  aspect-ratio: 202 / 252;
+  opacity: 0.74;
+}
+
+.habit-tracker-scene__overview-panel > :not(.habit-tracker-scene__overview-decor) {
+  position: relative;
+  z-index: 1;
+}
+
+.habit-tracker-scene__manage {
+  flex: 1;
+  overflow: auto;
+  padding: 20px;
+}
+
+.habit-tracker-scene__manage-heading {
+  margin-bottom: 16px;
+}
+
+.habit-tracker-scene__manage-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 82px;
+  margin-bottom: 10px;
+  border: 1px solid #edf0e7;
+  border-radius: 14px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.habit-tracker-scene__manage-row img {
+  width: 70px;
+  height: 64px;
+  object-fit: contain;
+}
+
+.habit-tracker-scene__manage-row > div:nth-child(2) {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.habit-tracker-scene__manage-row span { color: #747374; font-size: 13px; }
+.habit-tracker-scene__manage-actions { display: flex; gap: 2px; }
+
+.habit-tracker-scene__manage .generated-empty-state {
+  width: min(100%, 420px);
+}
+
+@media (max-width: 1280px) {
+  .habit-tracker-scene__dashboard { grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.9fr); }
+  .habit-tracker-scene__habit-card { gap: 5px; padding-right: 8px; }
+  .habit-tracker-scene__habit-art img { width: 72px; height: 70px; }
+  .habit-tracker-scene__streak { font-size: 15px; }
+  .habit-tracker-scene__complete { min-width: 96px; }
+  .habit-tracker-scene__calendar-panel { flex: 1 1 0; gap: 5px; padding-block: 10px; }
+  .habit-tracker-scene__calendar-controls { gap: 3px; font-size: 14px; }
+  .habit-tracker-scene__calendar-controls strong { min-width: 82px; }
+  .habit-tracker-scene__calendar-controls .ant-btn { width: 24px; min-width: 24px; height: 24px; }
+  .habit-tracker-scene__calendar-grid { grid-template-rows: 18px repeat(6, minmax(20px, 1fr)); gap-block: 1px; }
+  .habit-tracker-scene__calendar-grid .day { width: 23px; height: 23px; }
+  .habit-tracker-scene__calendar-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 6px; font-size: 10px; }
+  .habit-tracker-scene__overview-panel { flex: 0 0 112px; padding-block: 10px; }
+  .habit-tracker-scene__overview-grid { margin-top: 7px; }
+  .habit-tracker-scene__overview-decor { width: 72px; height: 82px; }
+}
+
+@media (max-width: 900px) {
+  .habit-tracker-scene { overflow: auto; }
+  .habit-tracker-scene__inner { height: auto; min-height: 100%; overflow: visible; }
+  .habit-tracker-scene__dashboard { grid-template-columns: 1fr; overflow: visible; }
+  .habit-tracker-scene__side-column { display: flex; }
+  .habit-tracker-scene__calendar-panel { min-height: 340px; }
+}
+
+@media (max-width: 620px) {
+  .habit-tracker-scene__inner { padding-inline: 0; }
+  .habit-tracker-scene__tabs { align-self: stretch; }
+  .habit-tracker-scene__tabs .greenhouse-segmented-control__button { padding-inline: 8px; font-size: 13px; }
+  .habit-tracker-scene__date-toolbar { position: static; margin-bottom: 8px; }
+  .habit-tracker-scene__date-picker { width: 100%; }
+  .habit-tracker-scene__panel-heading { flex-direction: column; }
+  .habit-tracker-scene__side-column { display: flex; }
+  .habit-tracker-scene__overview-grid strong { font-size: 16px; }
+}

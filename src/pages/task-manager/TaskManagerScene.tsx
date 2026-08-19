@@ -2,7 +2,7 @@ import React from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
-import type { TaskManagerViewKey } from './taskManagerViewMeta';
+import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from './taskManagerViewMeta';
 import type { useTaskManagerViewState } from './hooks/useTaskManagerViewState';
 import TaskManagerToolbar from './components/TaskManagerToolbar';
 import TaskManagerTodayProgress from './components/TaskManagerTodayProgress';
@@ -12,7 +12,6 @@ import TaskManagerKanbanView from './components/TaskManagerKanbanView';
 import TaskManagerQuadrantView from './components/TaskManagerQuadrantView';
 import TaskManagerCalendarView from './components/TaskManagerCalendarView';
 import TaskManagerGanttView from './components/TaskManagerGanttView';
-import TaskManagerProgressView from './components/TaskManagerProgressView';
 import './TaskManagerScene.css';
 
 type TaskManagerViewState = ReturnType<typeof useTaskManagerViewState>;
@@ -97,7 +96,6 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   activeTasks,
   calendarViewTasks,
   taskOccurrences,
-  progressRecords,
   settings,
   hasProjectTasks,
   aiContextSummary,
@@ -109,9 +107,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   onKanbanDragEnd,
   onQuadrantDragEnd,
   onOpenRecycleBin,
-  onTaskRefresh,
 }) => {
-  const activeView = viewState.activeTab;
+  const activeView = normalizeTaskManagerVisibleView(viewState.activeTab);
 
   const renderActiveView = () => {
     if (loading) {
@@ -182,11 +179,13 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     }
 
     return (
-      <TaskManagerProgressView
+      <TaskManagerTaskTableView
         tasks={filteredTasks}
-        progressRecords={progressRecords}
-        onTaskRefresh={onTaskRefresh}
+        settings={settings}
+        onEdit={onEditTask}
         onView={onViewTask}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={onDeleteTask}
       />
     );
   };

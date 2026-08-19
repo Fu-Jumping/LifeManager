@@ -222,7 +222,7 @@ describe('TaskManager Color and Recycle Bin', () => {
     expect(screen.getByRole('tab', { name: /四象限/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /日历/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /甘特图/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /进度/ })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /进度/ })).not.toBeInTheDocument();
 
     expect(screen.queryByTestId('task-manager-ai-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('task-manager-ai-overdue-entry')).not.toBeInTheDocument();

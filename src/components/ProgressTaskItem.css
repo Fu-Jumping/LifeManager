@@ -1,0 +1,43 @@
+.progress-task-item--compact {
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  margin-bottom: 0;
+  padding: 0;
+  opacity: 1;
+}
+
+.progress-task-item--compact .progress-task-item__actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.progress-task-item--compact .progress-task-item__time-actions,
+.progress-task-item--compact .progress-task-item__count-actions {
+  min-width: 0;
+}
+
+.progress-task-item--compact .ant-space {
+  gap: 5px !important;
+}
+
+.progress-task-item--compact .ant-btn {
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.progress-task-item--compact .ant-btn-icon {
+  font-size: 12px;
+}
+
+.progress-task-item--compact .ant-space-compact .ant-btn {
+  width: 26px;
+  min-width: 26px;
+  padding-inline: 0;
+}

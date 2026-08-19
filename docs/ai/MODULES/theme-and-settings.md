@@ -56,14 +56,16 @@
 - `focus` tab key 保持不变，仅显示名改为 `专注设置`
 - 历史 `notifications` tab 会归并映射到 `schedule`
 
-### 3.2 全局 tooltip / passive popover 黑色气泡基线
+### 3.2 全局 tooltip / passive popover 温室绿色气泡基线
 
 样式统一在 `src/index.css`：
 
 - `.ant-tooltip`
 - `.ant-popover:not(.ant-popconfirm)`
 
-`Popconfirm` 仍保持独立样式，不并入黑色 hover 气泡体系。
+`Popconfirm` 仍保持独立样式，不并入 Tooltip / passive popover 温室绿色体系。
+
+Tooltip 使用单一连续表面：主体取消独立阴影与描边，隐藏 AntD 独立箭头，由 Tooltip 根层生成同色延展箭头并统一投影；Popover 仍保留自己的主体/箭头结构。
 
 ### 3.3 transient scrollbar（滚动显隐）体系
 

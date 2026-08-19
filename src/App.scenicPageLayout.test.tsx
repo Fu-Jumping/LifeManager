@@ -690,6 +690,9 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("const loadStatisticsPage = () => import('./pages/Statistics')");
     expect(appSource).toContain("const loadNotesPage = () => import('./pages/Notes')");
     expect(appSource).toContain("const loadProjectCompanionPage = () => import('./pages/ProjectCompanion')");
+    expect(appSource).toContain("visualPage === 'project-companion-habits' || visualPage === 'project-companion-countdowns'");
+    expect(appSource).toContain("if (visualPage === 'project-companion-habits') return 'habits';");
+    expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
     expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
     expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
     expect(appSource).toContain('void loadTaskManagerPage();');
@@ -877,8 +880,8 @@ describe('App scenic page layout', () => {
   it('keeps ordinary spacing for non-scenic pages', async () => {
     render(<App />);
 
-    fireEvent.click(await screen.findByTestId('sidebar-nav-5'));
-    await screen.findByText('HabitTracker');
+    fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
+    await screen.findByText('AIAssistant');
 
     const content = screen.getByTestId('lm-app-content');
     const viewport = screen.getByTestId('lm-page-viewport');

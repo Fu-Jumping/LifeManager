@@ -9,6 +9,7 @@ export type GeneratedEmptyStateProps = {
   description: React.ReactNode;
   density?: GeneratedEmptyStateDensity;
   className?: string;
+  testId?: string;
 };
 
 export const GeneratedEmptyState: React.FC<GeneratedEmptyStateProps> = ({
@@ -16,6 +17,7 @@ export const GeneratedEmptyState: React.FC<GeneratedEmptyStateProps> = ({
   description,
   density = 'full',
   className,
+  testId,
 }) => (
   <div
     className={[
@@ -23,6 +25,7 @@ export const GeneratedEmptyState: React.FC<GeneratedEmptyStateProps> = ({
       `generated-empty-state--${density}`,
       className,
     ].filter(Boolean).join(' ')}
+    data-testid={testId}
   >
     <GeneratedUiAsset
       name={assetName}

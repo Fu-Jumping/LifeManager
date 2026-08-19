@@ -1,96 +1,746 @@
 .project-companion-page {
+  --project-green: #206236;
+  --project-ink: #243526;
+  --project-line: #d9dfc8;
+  --project-panel: rgba(253, 252, 247, 0.68);
+  --project-stage-width: 1500px;
+  --project-stone-top-offset: var(--greenhouse-stone-top-offset);
+  --project-glass-mist: var(--greenhouse-glass-condensation-mist);
+  --project-glass-droplets: var(--greenhouse-glass-condensation-droplets);
+  --project-glass-streaks: var(--greenhouse-glass-condensation-streaks);
+  --project-glass-shell: rgba(253, 252, 247, 0.66);
+  --project-glass-tray: rgba(249, 252, 238, 0.58);
+  --project-glass-border: rgba(213, 226, 195, 0.86);
+  --project-glass-shadow: rgba(72, 102, 67, 0.1);
+  --project-glass-base: rgba(249, 252, 243, 0.8);
+  --project-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --project-texture-opacity: 0.2;
   display: flex;
+  box-sizing: border-box;
+  min-height: 0;
+  height: 100%;
   flex-direction: column;
-  min-height: 100%;
-  padding: clamp(18px, 3vw, 34px);
-  color: var(--color-text-main);
+  overflow: hidden;
+  color: var(--project-ink);
+  background: transparent;
 }
 
-.project-companion-page__header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 18px;
-}
-
-.project-companion-page__eyebrow {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--color-text-tertiary);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-}
-
-.project-companion-page h1,
-.project-companion-panel__header h2 {
-  margin: 0;
-  color: var(--color-text-main);
-}
-
-.project-companion-page h1 {
-  font-size: 30px;
-}
-
-.project-companion-page__header p,
-.project-companion-panel__header p {
-  margin: 7px 0 0;
-  color: var(--color-text-secondary);
-}
-
-.project-companion-section-switch {
+.project-companion-scene-header {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(108px, 1fr));
-  width: min(480px, 100%);
-  padding: 4px;
-  border: 1px solid rgba(107, 145, 83, 0.25);
-  border-radius: 14px;
-  background: rgba(247, 250, 238, 0.76);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  isolation: isolate;
+  z-index: 2;
+  display: flex;
+  min-height: 104px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: min(calc(100% - (var(--greenhouse-page-inset) * 2)), var(--project-stage-width));
+  margin: 12px auto 0;
+  padding: 12px 20px 10px 18px;
+  overflow: hidden;
+  border: 1px solid var(--project-glass-border);
+  border-radius: 16px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.42) 18% 82%, rgba(255, 255, 255, 0.72)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(248, 252, 246, 0.66) 34%, rgba(232, 241, 228, 0.54)),
+    var(--project-glass-base);
+  background-repeat: no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%;
+  background-position: center;
+  box-shadow:
+    0 14px 28px var(--project-glass-shadow),
+    inset 0 2px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(127, 166, 113, 0.18),
+    inset 10px 0 18px rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(4px) saturate(125%);
+  -webkit-backdrop-filter: blur(4px) saturate(125%);
 }
 
-.project-companion-section-switch__indicator {
+.project-companion-scene-header::before {
   position: absolute;
-  inset: 4px auto 4px 4px;
-  width: calc((100% - 8px) / 3);
-  border-radius: 10px;
-  background: var(--color-bg-container);
-  box-shadow: 0 4px 10px rgba(77, 109, 56, 0.14);
-  transition: transform 180ms ease;
+  inset: 0;
+  z-index: 0;
+  background:
+    var(--project-glass-mist),
+    var(--project-glass-streaks);
+  background-repeat: repeat, repeat;
+  background-size: 520px 520px, 620px 620px;
+  background-position: -132px -92px, 216px -48px;
+  content: '';
+  opacity: var(--project-texture-opacity);
   pointer-events: none;
 }
 
-.project-companion-section-switch__button {
-  position: relative;
+.project-companion-scene-header::after {
+  position: absolute;
+  inset: 7px;
   z-index: 1;
-  min-height: 36px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  font-weight: 600;
+  border: 1px solid rgba(217, 223, 200, 0.88);
+  border-radius: 12px;
+  content: '';
+  pointer-events: none;
 }
 
-.project-companion-section-switch__button.is-active {
-  color: var(--color-primary);
+.project-companion-scene-header > * {
+  position: relative;
+  z-index: 2;
+}
+
+.project-companion-scene-header__copy {
+  position: relative;
+  min-width: 0;
+  padding-left: 142px;
+}
+
+.project-companion-scene-header__plant {
+  position: absolute;
+  bottom: -10px;
+  left: 0;
+  width: 142px;
+  height: 86px;
+  object-fit: contain;
+  object-position: left bottom;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.project-companion-scene-header__title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.project-companion-scene-header h1 {
+  margin: 0;
+  color: #295b3c;
+  font-size: clamp(25px, 2vw, 34px);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.project-companion-scene-header__title-row span {
+  color: #5e634e;
+  font-size: clamp(16px, 1.15vw, 20px);
+  white-space: nowrap;
+}
+
+.project-companion-scene-header p {
+  display: -webkit-box;
+  max-width: 560px;
+  min-height: 40px;
+  overflow: hidden;
+  margin: 6px 0 0;
+  color: #949886;
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.project-companion-section-switch {
+  flex: 0 1 510px;
+  min-width: 340px;
+  --greenhouse-segment-green: var(--project-green);
+}
+
+.project-companion-section-switch .greenhouse-segmented-control__button {
+  min-height: 38px;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .project-companion-page__content,
 .project-companion-progress-panel,
 .project-companion-embedded-panel {
+  position: relative;
+  isolation: isolate;
   min-height: 0;
   flex: 1;
 }
 
+.project-companion-page__content {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  flex-direction: column;
+  width: min(calc(100% - (var(--greenhouse-page-inset) * 2)), var(--project-stage-width));
+  margin-inline: auto;
+  padding: 12px 0 var(--project-stone-top-offset);
+}
+
+.project-companion-page__section-stack {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.project-companion-page__section-motion {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.project-companion-page__section-motion[hidden] {
+  display: none;
+}
+
+.project-companion-page__section-motion--active {
+  animation: project-companion-section-slide 260ms ease both;
+}
+
+.project-companion-page__section-motion--from-left {
+  --project-companion-section-enter-x: -18px;
+}
+
+.project-companion-page__section-motion--from-right {
+  --project-companion-section-enter-x: 18px;
+}
+
+@keyframes project-companion-section-slide {
+  from {
+    opacity: 0;
+    transform: translateX(var(--project-companion-section-enter-x, 18px));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .project-companion-progress-panel,
 .project-companion-embedded-panel {
-  border: 1px solid rgba(107, 145, 83, 0.22);
-  border-radius: 16px;
-  padding: 18px;
-  background: rgba(255, 254, 246, 0.48);
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.project-companion-progress-panel::before {
+  content: none;
+}
+
+.project-companion-progress-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+.project-companion-progress-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.project-companion-progress-view__overview {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 2px 4px 0;
+}
+
+.project-companion-progress-view__heading {
+  min-width: 0;
+}
+
+.project-companion-progress-view__eyebrow {
+  display: block;
+  color: #8a9476;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.project-companion-progress-view__heading h2 {
+  margin: 3px 0 0;
+  color: var(--project-green);
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.project-companion-progress-view__heading p {
+  margin: 5px 0 0;
+  color: #7b866f;
+  font-size: 13px;
+}
+
+.project-companion-progress-view__summary {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.8fr) minmax(260px, 1.7fr) repeat(2, minmax(120px, 0.7fr));
+  gap: 8px;
+}
+
+.project-companion-progress-view__summary-item {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(205, 222, 186, 0.92);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.58), rgba(246, 251, 237, 0.34)),
+    rgba(255, 255, 248, 0.42);
+  box-shadow:
+    0 6px 14px rgba(72, 102, 67, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+.project-companion-progress-view__summary-item > span {
+  display: block;
+  color: #7d876c;
+  font-size: 11px;
+}
+
+.project-companion-progress-view__summary-item > strong {
+  display: block;
+  margin-top: 3px;
+  color: #295b3c;
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.project-companion-progress-view__summary-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.project-companion-progress-view__summary-progress .ant-progress {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-companion-progress-view__summary-progress strong {
+  color: #295b3c;
+  font-size: 16px;
+}
+
+.project-companion-progress-view__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.75fr);
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.project-companion-progress-view__projects,
+.project-companion-progress-view__records {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(211, 216, 194, 0.92);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 252, 0.82), rgba(242, 248, 237, 0.56)),
+    var(--project-glass-tray-base);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%;
+  background-position: center;
+  box-shadow:
+    0 14px 28px rgba(92, 111, 72, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(140, 168, 119, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px) saturate(135%);
+  -webkit-backdrop-filter: blur(6px) saturate(135%);
+}
+
+.project-companion-progress-view__projects::before,
+.project-companion-progress-view__records::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    var(--project-glass-mist),
+    var(--project-glass-droplets),
+    var(--project-glass-streaks);
+  background-repeat: repeat, repeat, repeat;
+  background-size: 520px 520px, 460px 460px, 620px 620px;
+  background-position: -146px -104px, 126px -120px, 248px 154px;
+  content: '';
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+.project-companion-progress-view__projects > *,
+.project-companion-progress-view__records > * {
+  position: relative;
+  z-index: 1;
+}
+
+.project-companion-progress-view__projects {
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.project-companion-progress-view__records {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+
+.project-companion-progress-view__section-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #356642;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.project-companion-progress-view__section-label .ant-typography {
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.project-companion-progress-card {
+  position: relative;
+  overflow: hidden;
+  padding: 11px 13px 9px;
+  border: 1px solid rgba(211, 216, 194, 0.9);
+  border-radius: 12px;
+  background:
+    var(--project-glass-droplets),
+    linear-gradient(135deg, rgba(255, 255, 252, 0.9), rgba(242, 248, 237, 0.62)),
+    rgba(255, 255, 250, 0.72);
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 460px 460px, 100% 100%, 100% 100%;
+  background-position: -128px 86px, center, center;
+  box-shadow:
+    0 10px 22px rgba(92, 111, 72, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(140, 168, 119, 0.1),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+
+.project-companion-progress-card::before {
+  position: absolute;
+  inset: 1px 1px auto;
+  height: 34px;
+  border-radius: 13px 13px 999px 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.project-companion-progress-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.project-companion-progress-card + .project-companion-progress-card {
+  margin-top: 8px;
+}
+
+.project-companion-progress-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 9px;
+}
+
+.project-companion-progress-card__title-block {
+  min-width: 0;
+}
+
+.project-companion-progress-card__title {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #295b3c;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  text-align: left;
+}
+
+.project-companion-progress-card__title span {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.project-companion-progress-card__title:hover {
+  color: #206236;
+}
+
+.project-companion-progress-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.project-companion-progress-card__tags .ant-tag {
+  margin: 0;
+  font-size: 10px;
+  line-height: 18px;
+}
+
+.project-companion-progress-card__date {
+  flex-shrink: 0;
+  color: #899278;
+  font-size: 11px;
+}
+
+.project-companion-progress-card__metric {
+  margin-top: 10px;
+}
+
+.project-companion-progress-card__metric-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: #7c876e;
+  font-size: 11px;
+}
+
+.project-companion-progress-card__metric-label strong {
+  color: #3b6846;
+  font-size: 12px;
+}
+
+.project-companion-progress-card__metric .ant-progress {
+  margin-top: 3px;
+}
+
+.project-companion-progress-card__recent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin-top: 7px;
+  color: #889177;
+  font-size: 11px;
+}
+
+.project-companion-progress-card__recent-item b {
+  margin-left: 2px;
+  font-weight: 600;
+}
+
+.project-companion-progress-card__recent--empty {
+  color: #a2aa96;
+}
+
+.project-companion-progress-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(213, 226, 195, 0.72);
+}
+
+.project-companion-progress-card__actions .progress-task-item--compact {
+  flex: 0 1 auto;
+}
+
+.project-companion-progress-card__actions > .ant-btn {
+  color: #52755a;
+  font-size: 12px;
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: 8px;
+}
+
+.project-companion-progress-view__record-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.project-companion-progress-record {
+  display: block;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 1px solid rgba(213, 226, 195, 0.62);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.project-companion-progress-record:hover {
+  background: rgba(233, 243, 222, 0.5);
+}
+
+.project-companion-progress-record__date {
+  display: block;
+  color: #98a18b;
+  font-size: 10px;
+}
+
+.project-companion-progress-record__content {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.project-companion-progress-record__content strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #3c6246;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-companion-progress-record__content em {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.is-positive { color: #4f8c5b; }
+.is-negative { color: #b9533a; }
+
+.project-companion-progress-view__record-empty,
+.project-companion-progress-view__empty {
+  display: grid;
+  min-height: 160px;
+  place-items: center;
+  color: #8b9482;
+  font-size: 12px;
+  text-align: center;
+}
+
+.project-companion-progress-view__empty {
+  flex: 1;
+  min-height: 260px;
+}
+
+.project-companion-progress-view__empty .ant-empty {
+  margin: 0;
+}
+
+.project-companion-progress-panel .ant-btn {
+  border-color: rgba(205, 222, 186, 0.9);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(240, 248, 228, 0.72)),
+    rgba(248, 252, 238, 0.76);
+  color: #456f4f;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 4px 9px rgba(55, 78, 32, 0.08);
+}
+
+.project-companion-progress-panel .ant-btn:hover,
+.project-companion-progress-panel .ant-btn:focus-visible {
+  border-color: rgba(134, 173, 103, 0.95);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(232, 243, 220, 0.9)),
+    rgba(248, 252, 238, 0.82);
+  color: #295b3c;
+}
+
+.project-companion-progress-panel .ant-btn-primary {
+  border: 0;
+  background: linear-gradient(180deg, rgba(73, 146, 79, 0.98), rgba(36, 105, 52, 0.98));
+  color: #f8fbef;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 6px 13px rgba(32, 98, 54, 0.18);
+}
+
+.project-companion-progress-panel .ant-btn-primary:hover,
+.project-companion-progress-panel .ant-btn-primary:focus-visible {
+  background: linear-gradient(180deg, rgba(84, 157, 89, 1), rgba(40, 115, 57, 1));
+  color: #fff;
+}
+
+.project-companion-progress-view__empty.generated-empty-state,
+.project-companion-progress-view__record-empty.generated-empty-state {
+  box-sizing: border-box;
+  width: 100%;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  border: 1px solid rgba(203, 220, 186, 0.9);
+  border-radius: 14px;
+  padding: 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 250, 0.72), rgba(242, 249, 232, 0.48)),
+    rgba(255, 255, 248, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 8px 18px rgba(72, 102, 67, 0.08);
+}
+
+.project-companion-progress-view__empty.generated-empty-state {
+  flex: 1;
+  min-height: 260px;
+}
+
+.project-companion-progress-view__record-empty.generated-empty-state {
+  min-height: 180px;
+  margin: 8px 0;
+}
+
+.project-companion-progress-view__empty .generated-empty-state__image,
+.project-companion-progress-view__record-empty .generated-empty-state__image {
+  width: clamp(86px, 8vw, 130px);
+  height: clamp(86px, 8vw, 130px);
+  object-fit: contain;
+  filter: drop-shadow(0 10px 16px rgba(72, 102, 67, 0.14));
+}
+
+.project-companion-progress-view__record-empty .generated-empty-state__image {
+  width: 74px;
+  height: 74px;
+}
+
+.project-companion-progress-view__empty-copy,
+.project-companion-progress-view__record-empty-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  max-width: 320px;
+}
+
+.project-companion-progress-view__empty-copy strong,
+.project-companion-progress-view__record-empty-copy strong {
+  color: #355842;
+  font-size: 15px;
+}
+
+.project-companion-progress-view__empty-copy span,
+.project-companion-progress-view__record-empty-copy span {
+  color: #73806d;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.project-companion-embedded-panel--scene {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .project-companion-panel__header {
@@ -98,11 +748,19 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
+  margin: 0 0 12px;
+  padding: 4px 8px;
 }
 
 .project-companion-panel__header h2 {
-  font-size: 20px;
+  margin: 0;
+  color: var(--project-green);
+  font-size: 22px;
+}
+
+.project-companion-panel__header p {
+  margin: 7px 0 0;
+  color: #8b8a8b;
 }
 
 .project-companion-panel__loading,
@@ -110,12 +768,12 @@
   display: grid;
   min-height: 240px;
   place-items: center;
-  color: var(--color-text-secondary);
+  color: #8b8a8b;
 }
 
 .project-companion-progress-panel .task-manager-progress {
   min-height: 420px;
-  height: calc(100% - 76px);
+  height: calc(100% - 56px);
 }
 
 .project-companion-embedded-panel > .countdown-timer-page,
@@ -124,47 +782,106 @@
 }
 
 @media (max-width: 900px) {
-  .project-companion-page__header {
+  .project-companion-scene-header {
     align-items: stretch;
     flex-direction: column;
+    gap: 10px;
+  }
+
+  .project-companion-scene-header__copy {
+    min-height: 62px;
   }
 
   .project-companion-section-switch {
     width: 100%;
+    min-width: 0;
+    flex-basis: auto;
   }
 
-  .project-companion-progress-panel .task-manager-progress {
-    height: auto;
-    min-height: 0;
+  .project-companion-page__content {
+    width: calc(100% - 32px);
+  }
+
+  .project-companion-progress-view__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .project-companion-progress-view__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .project-companion-progress-view__records {
+    min-height: 190px;
   }
 }
 
 @media (max-width: 640px) {
-  .project-companion-page {
-    padding: 14px;
+  .project-companion-scene-header {
+    width: calc(100% - 24px);
+    margin-inline: auto;
+    padding-inline: 14px;
   }
 
-  .project-companion-page h1 {
-    font-size: 26px;
+  .project-companion-scene-header__copy {
+    padding-left: 92px;
   }
 
-  .project-companion-section-switch {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .project-companion-scene-header__plant {
+    width: 92px;
+    height: 64px;
   }
 
-  .project-companion-section-switch__button {
-    min-width: 0;
-    padding-inline: 5px;
+  .project-companion-scene-header__title-row {
+    gap: 9px;
+  }
+
+  .project-companion-scene-header h1 {
+    font-size: 28px;
+  }
+
+  .project-companion-scene-header__title-row span {
+    font-size: 17px;
+  }
+
+  .project-companion-scene-header p {
     font-size: 13px;
   }
 
-  .project-companion-progress-panel,
-  .project-companion-embedded-panel {
-    padding: 12px;
+  .project-companion-page__content {
+    width: calc(100% - 24px);
   }
 
-  .project-companion-panel__header {
+  .project-companion-section-switch .greenhouse-segmented-control__button {
+    min-height: 38px;
+    font-size: 14px;
+  }
+
+  .project-companion-progress-panel {
+    padding: 10px;
+  }
+
+  .project-companion-progress-view__overview {
     align-items: stretch;
     flex-direction: column;
+    gap: 8px;
+  }
+
+  .project-companion-progress-view__overview > .ant-btn {
+    align-self: flex-start;
+  }
+
+  .project-companion-progress-view__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .project-companion-progress-card__header {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-companion-page__section-motion--active {
+    animation: none;
   }
 }

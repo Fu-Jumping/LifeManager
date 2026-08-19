@@ -18,8 +18,6 @@ describe('TaskManager scroll contracts', () => {
       'task-manager-calendar-scroll',
       'task-manager-date-task-popup-scroll',
       'task-manager-gantt-scroll-container',
-      'task-manager-progress-scroll',
-      'task-manager-progress-record-scroll',
       'task-manager-filter-panel-scroll',
     ]);
     expect(TASK_MANAGER_ALLOWED_SCROLL_TEST_ID_PREFIXES).toEqual([
@@ -58,12 +56,5 @@ describe('TaskManager scroll contracts', () => {
       expect(TASK_MANAGER_SCROLL_TEST_IDS).not.toContain(testId);
       expect(TASK_MANAGER_ALLOWED_SCROLL_TEST_ID_PREFIXES.some((prefix) => testId.startsWith(prefix))).toBe(false);
     });
-  });
-
-  it('keeps progress projects and record flow as separate business scroll containers', () => {
-    expect(TASK_MANAGER_SCROLL_TEST_IDS).toContain('task-manager-progress-scroll');
-    expect(TASK_MANAGER_SCROLL_TEST_IDS).toContain('task-manager-progress-record-scroll');
-    expect(TASK_MANAGER_SCROLL_TEST_IDS.indexOf('task-manager-progress-scroll'))
-      .toBeLessThan(TASK_MANAGER_SCROLL_TEST_IDS.indexOf('task-manager-progress-record-scroll'));
   });
 });

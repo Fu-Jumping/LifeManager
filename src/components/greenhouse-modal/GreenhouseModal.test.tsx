@@ -504,6 +504,11 @@ describe('GreenhouseModal', () => {
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option[\s\S]*background:[\s\S]*rgba/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-select-item-option-selected[\s\S]*linear-gradient/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\s+\.ant-picker-header[\s\S]*background:\s*transparent/);
+    expect(css).toMatch(
+      /\.greenhouse-modal-floating-panel\.ant-tooltip\s+\.ant-tooltip-container\s*\{[\s\S]*border:\s*none\s*!important\s*;/,
+    );
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*display:\s*none\s*!important\s*;/);
+    expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-tooltip::after\s*\{[\s\S]*background:\s*var\(--lm-passive-tooltip-fill\)/);
     expect(css).toMatch(/\.greenhouse-modal__header-action--danger\.ant-btn:hover[\s\S]*rgba\(244,\s*158,\s*91/);
     expect(css).toMatch(/\.greenhouse-modal-floating-panel\.ant-select-dropdown[\s\S]*scrollbar-gutter:\s*auto/);
     expect(css).toContain('.greenhouse-modal-form-stack');

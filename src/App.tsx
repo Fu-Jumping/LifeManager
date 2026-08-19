@@ -15,8 +15,6 @@ import {
   CheckSquareOutlined,
   ClockCircleOutlined,
   BarChartOutlined,
-  ThunderboltOutlined,
-  HourglassOutlined,
   ScheduleOutlined,
   CoffeeOutlined,
   BookOutlined,
@@ -74,8 +72,6 @@ const loadProjectCompanionPage = () => import('./pages/ProjectCompanion');
 const TaskManager = React.lazy(loadTaskManagerPage);
 const FocusTimer = React.lazy(loadFocusTimerPage);
 const Statistics = React.lazy(loadStatisticsPage);
-const HabitTracker = React.lazy(() => import('./pages/HabitTracker'));
-const CountdownTimer = React.lazy(() => import('./pages/CountdownTimer'));
 const CalendarPage = React.lazy(loadCalendarPage);
 const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
 const NotesPage = React.lazy(loadNotesPage);
@@ -95,83 +91,6 @@ type MenuItem = {
   label: React.ReactNode;
   component: React.ReactNode;
 };
-
-/*
-const initialItems: MenuItem[] = [
-  {
-    key: '1',
-    icon: <CalendarOutlined />,
-    label: '每日总结',
-    component: <DailySummary />,
-  },
-  {
-    key: '7',
-    icon: <ScheduleOutlined />,
-    label: '周历面板',
-    component: <CalendarPage />,
-  },
-  {
-    key: '9',
-    icon: <BookOutlined />,
-    label: '笔记文档',
-    component: <NotesPage />,
-  },
-  {
-    key: '10',
-    icon: <ProfileOutlined />,
-    label: '日记库',
-    component: <JournalLibraryPage />,
-  },
-  {
-    key: '11',
-    icon: <RobotOutlined />,
-    label: 'AI 助手',
-    component: null,
-  },
-  {
-    key: '8',
-    icon: <CoffeeOutlined />,
-    label: '健康记录',
-    component: <DietRecordPage />,
-  },
-  {
-    key: '2',
-    icon: <CheckSquareOutlined />,
-    label: '任务管理',
-    component: <TaskManager />,
-  },
-  {
-    key: '12',
-    icon: <ProjectOutlined />,
-    label: '项目陪跑',
-    component: <ProjectCompanion />,
-  },
-  {
-    key: '5',
-    icon: <ThunderboltOutlined />,
-    label: '习惯打卡',
-    component: <HabitTracker />,
-  },
-  {
-    key: '6',
-    icon: <HourglassOutlined />,
-    label: '未来倒计时',
-    component: <CountdownTimer />,
-  },
-  {
-    key: '3',
-    icon: <ClockCircleOutlined />,
-    label: '专注时钟',
-    component: <FocusTimer />,
-  },
-  {
-    key: '4',
-    icon: <BarChartOutlined />,
-    label: '数据统计',
-    component: <Statistics />,
-  },
-];
-*/
 
 const initialItems: MenuItem[] = [
   {
@@ -223,18 +142,6 @@ const initialItems: MenuItem[] = [
     component: <ProjectCompanion />,
   },
   {
-    key: '5',
-    icon: <ThunderboltOutlined />,
-    label: '习惯打卡',
-    component: <HabitTracker />,
-  },
-  {
-    key: '6',
-    icon: <HourglassOutlined />,
-    label: '未来倒计时',
-    component: <CountdownTimer />,
-  },
-  {
     key: '3',
     icon: <ClockCircleOutlined />,
     label: '专注时钟',
@@ -251,6 +158,8 @@ const initialItems: MenuItem[] = [
 const sidebarItems: MenuItem[] = initialItems
   .filter((item) => item.key !== '10')
   .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
+
+const isVisibleSidebarKey = (key: string) => sidebarItems.some((item) => item.key === key);
 
 const pageLoadingFallback = <PageLoadingState size={48} />;
 const scenicPageLoadingFallback = <PageLoadingState size={48} />;
@@ -359,7 +268,23 @@ const resolveInitialPageKey = (visualPage: string | null): string => {
     return '8';
   }
 
+  if (visualPage === 'project-companion-progress') {
+    return '12';
+  }
+
+  if (visualPage === 'project-companion-habits' || visualPage === 'project-companion-countdowns') {
+    return '12';
+  }
+
   return '1';
+};
+
+const resolveInitialProjectCompanionSection = (
+  visualPage: string | null,
+): 'progress' | 'habits' | 'countdowns' => {
+  if (visualPage === 'project-companion-habits') return 'habits';
+  if (visualPage === 'project-companion-countdowns') return 'countdowns';
+  return 'progress';
 };
 
 const resolveInitialHealthRecordRestoreState = (
@@ -748,6 +673,10 @@ const AppInner: React.FC = () => {
       return;
     }
 
+    if (!isVisibleSidebarKey(key)) {
+      return;
+    }
+
     if (key === '9') {
       setNotesEntryMode(undefined);
     }
@@ -978,12 +907,11 @@ const AppInner: React.FC = () => {
       );
     }
     if (pageKey === '12') {
-      return <ProjectCompanion />;
+      return <ProjectCompanion initialSection={resolveInitialProjectCompanionSection(visualPage)} />;
     }
     if (pageKey === '3') {
       return <FocusTimer onFullscreenChange={setIsFocusFullscreen} />;
     }
-    if (pageKey === '5') return <HabitTracker onNavigate={handleNavigate} />;
     if (pageKey === '7') {
       return (
         <CalendarPage

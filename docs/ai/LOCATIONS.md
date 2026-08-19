@@ -69,7 +69,6 @@
 - `src/pages/task-manager/components/TaskManagerCalendarView.tsx`
 - `src/pages/task-manager/components/TaskManagerDateTaskPopup.tsx`
 - `src/pages/task-manager/components/TaskManagerGanttView.tsx`
-- `src/pages/task-manager/components/TaskManagerProgressView.tsx`
 - `src/pages/task-manager/taskManagerScrollContracts.ts`
 - `src/assets/figma-greenhouse/task-manager/*`
 - `src/assets/figma-greenhouse/figmaAssetManifest.ts`
@@ -93,7 +92,8 @@
 
 注意：
 
-- 2026-06-20 后任务管理已纳入沉浸式温室工作台；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、六视图和滚动合同拆到 `src/pages/task-manager/*`。
+- 2026-06-20 后任务管理已纳入沉浸式温室工作台；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、五个显式视图和滚动合同拆到 `src/pages/task-manager/*`。
+- 2026-08-18 后任务管理顶部旧 `进度` 视图入口已移除；项目进度的显式陪跑入口统一到 `项目陪跑`。
 - 运行时 Figma 素材在 `src/assets/figma-greenhouse/task-manager/*`，不得从运行时代码引用 `.figma/*`。
 - 业务滚动白名单以 `taskManagerScrollContracts.ts` 为准；页面根、场景壳、主舞台、主工作区外壳和工具栏不得作为业务滚动容器。
 
@@ -165,6 +165,53 @@
 - 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。
 - 表单和回收站使用固定底部操作区；详情页操作放在自定义温室标题栏图标按钮。
 - 覆盖式细滑块不得占内容宽高，不得出现底色轨道。
+
+## 4.0.3 我想改项目陪跑进度任务、习惯打卡或重要日子正式场景
+
+看：
+
+- 共享入口与切换：`src/pages/ProjectCompanion/index.tsx`、`src/pages/ProjectCompanion/ProjectCompanion.css`、`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`
+- 项目陪跑共享切换控件：`src/components/GreenhouseSegmentedControl.tsx`、`src/components/GreenhouseSegmentedControl.css`
+- 项目陪跑 section 配置：`src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
+- 进度任务：`src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`、`src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
+- 进度任务紧凑卡：`src/components/ProgressTaskItem.tsx`、`src/components/ProgressTaskItem.css`
+- 习惯数据壳：`src/pages/HabitTracker.tsx`
+- 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`、`src/pages/HabitTracker/HabitTrackerScene.css`
+- 倒计时数据壳：`src/pages/CountdownTimer.tsx`
+- 倒计时场景：`src/pages/CountdownTimer/CountdownTimerScene.tsx`、`src/pages/CountdownTimer/CountdownTimerScene.css`
+- 正式运行时素材：`src/assets/figma-greenhouse/project-companion/*`
+- 页面级生成空态：`src/assets/generated-ui-assets/props/prop-project-companion-*-empty.png`
+- 生成空态 manifest：`src/assets/generated-ui-assets/generatedUiAssetManifest.ts`
+- 生成空态组件：`src/components/generated-ui-assets/GeneratedEmptyState.tsx`
+- 资产语义清单：`src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- 共享背景与页面切换：`src/App.tsx`、`src/index.css`
+- 视觉 QA：`scripts/visual-qa/figma-greenhouse-parity.mjs`
+
+搜索：
+
+- `project-companion-habits`
+- `project-companion-countdowns`
+- `project-companion-progress`
+- `habit-tracker-figma-scene`
+- `countdown-timer-figma-scene`
+- `app-shared-greenhouse`
+- `prop-project-companion-progress-empty`
+- `prop-project-companion-habits-empty`
+- `prop-project-companion-countdowns-empty`
+- `greenhouseModalFloatingPanelClassNames.datePicker`
+
+注意：
+
+- App 只渲染一份 `daily-summary-garden/garden-ground.png`；项目陪跑和两个子场景不得重复铺整页背景。
+- `project-companion-page` 进入后必须同时挂载进度、习惯、倒计时三个子页；切换只改变可见性，不要恢复 lazy 首次挂载等待。
+- `project-companion-page`、嵌入面板和两个场景根都必须保持 `height: 100% / min-height: 0 / overflow: hidden`，业务滚动只留在进度项目列表/记录流、习惯列表和倒计时记录列表内部。
+- 倒计时页隐藏时通过 `CountdownTimer active={false}` 暂停秒级 tick；不要卸载倒计时页来省 tick。
+- 习惯页日期选择器必须继续走 greenhouse `DatePicker` 浮层，不要恢复原生日期输入。
+- 习惯卡近 7 天记录必须读取真实 `HabitRecord`；项目陪跑主界面不得显示固定占位记录点或固定数字。
+- 项目陪跑范围内空卡默认走 `GeneratedEmptyState` + 页面级生成贴图，不要回退 AntD 默认 `Empty`。
+- 进度任务、习惯、倒计时继续使用各自 command / repository / lowdb 边界，不要为了统一视觉合并数据模型。
+- 进度任务只在项目陪跑内使用摘要、项目卡和记录流；任务管理页不再暴露旧 `进度` 视图入口，历史 `progress` activeView 会回退到列表。
+- `.figma/98_240`、`.figma/98_684` 只作设计证据；运行时代码只能引用已迁移资产。
 
 ## 4.1 我想改数据统计温室工作台、横向分页或统计导出
 

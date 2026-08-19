@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { App, Button, Empty } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { App } from 'antd';
 import type { DBData, ProgressRecord, Task } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { isProjectTask } from '../../../services/projectRules';
 import TaskEditModal from '../../../components/TaskEditModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
-import TaskManagerProgressView from '../../task-manager/components/TaskManagerProgressView';
-import '../../task-manager/TaskManagerScene.css';
+import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
 const ProjectCompanionProgressPanel: React.FC = () => {
   const { message } = App.useApp();
@@ -52,8 +49,6 @@ const ProjectCompanionProgressPanel: React.FC = () => {
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
 
-  const projectTasks = tasks.filter(isProjectTask);
-
   const handleTaskRefresh = () => {
     void fetchData();
   };
@@ -68,36 +63,18 @@ const ProjectCompanionProgressPanel: React.FC = () => {
   }
 
   return (
-    <section id="project-companion-panel-progress" className="project-companion-progress-panel" role="tabpanel" aria-label="进度任务">
-      <div className="project-companion-panel__header">
-        <div>
-          <h2>进度任务</h2>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            setEditingTask(null);
-            setIsTaskEditModalVisible(true);
-          }}
-        >
-          新建项目
-        </Button>
-      </div>
-
-      {projectTasks.length === 0 ? (
-        <div className="project-companion-panel__empty">
-          <Empty description="暂无项目型任务，可先创建一个项目" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-        </div>
-      ) : (
-        <TaskManagerProgressView
-          tasks={tasks}
-          progressRecords={progressRecords}
-          onTaskRefresh={handleTaskRefresh}
-          onView={setViewingTask}
-          progressSource="manager"
-        />
-      )}
+    <>
+      <ProjectCompanionProgressView
+        tasks={tasks}
+        progressRecords={progressRecords}
+        onTaskRefresh={handleTaskRefresh}
+        onView={setViewingTask}
+        onCreateProject={() => {
+          setEditingTask(null);
+          setIsTaskEditModalVisible(true);
+        }}
+        progressSource="manager"
+      />
 
       {isTaskEditModalVisible ? (
         <TaskEditModal
@@ -124,7 +101,7 @@ const ProjectCompanionProgressPanel: React.FC = () => {
           onChanged={handleTaskRefresh}
         />
       ) : null}
-    </section>
+    </>
   );
 };
 

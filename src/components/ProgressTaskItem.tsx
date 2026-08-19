@@ -12,6 +12,7 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import './ProgressTaskItem.css';
 
 const { Text } = Typography;
 const TEXT = {
@@ -29,6 +30,7 @@ interface ProgressTaskItemProps {
   onUpdate: () => void;
   onStartFocus: (task: Task) => void;
   progressSource?: NonNullable<ProgressRecord['source']>;
+  compact?: boolean;
 }
 
 const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
@@ -36,6 +38,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   onUpdate,
   onStartFocus,
   progressSource = 'daily',
+  compact = false,
 }) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editValue, setEditValue] = useState<number>(0);
@@ -95,16 +98,17 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
 
   return (
     <div
-      style={{
-        padding: '12px 16px',
-        background: isCompleted ? 'rgba(255,255,255,0.04)' : 'var(--color-bg-elevated)',
-        borderRadius: 12,
-        marginBottom: 8,
-        border: isCompleted ? '1px solid rgba(255,255,255,0.1)' : '1px solid var(--color-border-light)',
+      className={`progress-task-item${compact ? ' progress-task-item--compact' : ''}`}
+      style={compact ? undefined : {
+        padding: compact ? 0 : '12px 16px',
+        background: compact ? 'transparent' : (isCompleted ? 'rgba(255,255,255,0.04)' : 'var(--color-bg-elevated)'),
+        borderRadius: compact ? 0 : 12,
+        marginBottom: compact ? 0 : 8,
+        border: compact ? '0' : (isCompleted ? '1px solid rgba(255,255,255,0.1)' : '1px solid var(--color-border-light)'),
         opacity: isCompleted ? 0.8 : 1,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+      {!compact ? <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
         <div style={{ position: 'relative', width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Progress type="circle" percent={percent} size={32} showInfo={false} strokeColor={isCompleted ? '#52c41a' : 'var(--color-primary)'} />
           <div style={{ position: 'absolute', fontSize: 10, fontWeight: 700 }}>{percent}%</div>
@@ -137,11 +141,11 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </div> : null}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div className="progress-task-item__actions" style={compact ? undefined : { display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         {metrics?.isTime ? (
-          <Space>
+          <Space className="progress-task-item__time-actions">
             <Button size="small" icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} onClick={() => onStartFocus(task)} disabled={isCompleted}>
               {TEXT.start}
             </Button>
@@ -186,8 +190,8 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
             </Popover>
           </Space>
         ) : (
-          <Space.Compact size="small">
-            <Button icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
+          <Space.Compact className="progress-task-item__count-actions" size="small">
+            <Button aria-label={`减少${task.title}进度`} icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
             <Popover
               classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
               content={
@@ -215,9 +219,9 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                 else setIsEditOpen(false);
               }}
             >
-              <Button icon={<EditOutlined />} />
+              <Button aria-label={`修改${task.title}进度`} icon={<EditOutlined />} />
             </Popover>
-            <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
+            <Button aria-label={`增加${task.title}进度`} icon={<PlusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
           </Space.Compact>
         )}
       </div>

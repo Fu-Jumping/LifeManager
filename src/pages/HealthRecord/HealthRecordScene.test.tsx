@@ -98,12 +98,21 @@ describe('HealthRecordScene', () => {
     );
     expect(healthRecordSceneCss).toContain('--generated-health-glass-texture-size');
     expect(healthRecordSceneCss).toContain('--generated-health-paper-texture-size');
+    expect(healthRecordSceneCss).toContain('--health-record-glass-texture-opacity: 0.08');
+    expect(healthRecordSceneCss).toContain('--health-record-paper-texture-opacity: 0.06');
+    expect(healthRecordSceneCss).toContain('.health-record-glass-panel::before');
+    expect(healthRecordSceneCss).toContain('.health-sleep-main-card--empty::before');
+    expect(healthRecordSceneCss).toContain('.health-diet-side-column .water-tracker-card.ant-card::before');
     expect(healthRecordSceneCss).toContain(
-      'background-size: var(--generated-health-glass-texture-size), 760px 760px, 100% 100%, 100% 100%',
+      'background-size: var(--generated-health-glass-texture-size)',
     );
     expect(healthRecordSceneCss).toContain(
-      'background-size: var(--generated-health-paper-texture-size), 100% 100%, 100% 100%',
+      'background-size: var(--generated-health-paper-texture-size)',
     );
+    const glassPanelBlock = healthRecordSceneCss.match(
+      /\.health-record-glass-panel\s*\{([\s\S]*?)\n\}/u,
+    )?.[1] ?? '';
+    expect(glassPanelBlock).not.toContain('var(--generated-health-glass-texture, none),');
     expect(container.innerHTML).not.toContain('.figma');
   });
 

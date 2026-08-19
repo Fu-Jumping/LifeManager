@@ -237,4 +237,26 @@ describe('ProgressTaskItem', () => {
       expect(mockedApplyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({ source: 'manager' }));
     });
   });
+
+  it('uses compact action styling without rendering the full project summary block', () => {
+    const task: any = {
+      id: 'pc-compact',
+      title: 'Compact Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    const { container } = render(<ProgressTaskItem task={task} compact onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    expect(container.querySelector('.progress-task-item--compact')).toBeInTheDocument();
+    expect(container.querySelector('.progress-task-item__count-actions')).toBeInTheDocument();
+    expect(screen.queryByText('Compact Project')).not.toBeInTheDocument();
+  });
 });

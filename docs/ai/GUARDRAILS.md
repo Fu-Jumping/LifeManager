@@ -102,7 +102,7 @@
 
 ### 2.8.1 任务管理 Figma 温室工作台 Gate
 
-- 触发条件：改动任务管理 `.figma/45_240` 高拟真 UI、任务管理 scenic 容器、六视图布局、滚动边界或视觉 QA。
+- 触发条件：改动任务管理 `.figma/45_240` 高拟真 UI、任务管理 scenic 容器、五个显式视图布局、滚动边界或视觉 QA。
 - 运行时素材必须位于 `src/assets/figma-greenhouse/task-manager/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。
 - 任务管理必须使用沉浸式内容容器。页面根、场景壳、主舞台、主工作区外壳和工具栏必须 `height/min-height` 明确、外层 `overflow: hidden`，不得退回普通内容页外边距、白边、AntD Card 换色或半透明卡片拼装。
 - 不得把业务滚动“一刀切禁掉”。允许滚动以 `src/pages/task-manager/taskManagerScrollContracts.ts` 为准，包括列表竖向、看板列内和必要横向、四象限内、日历小任务框、甘特双向、进度项目列表 / 记录流、筛选小框。
@@ -538,7 +538,7 @@
 - 正确做法：看板和四象限标题栏使用列表视图同款半透明材质；固定标题栏必须在羽化层外或 sticky 在独立 header 层；甘特 rows 为空只显示空网格不显示提示文案；进度视图只在左右栏业务滚动内部羽化，右栏“记录流”作为 sticky 标题；workspace gap 需要连续半透明模糊底层；四象限拖拽根节点、点击主区域和操作按钮区必须分层，拖拽 handle 不覆盖按钮区。
 - 触发条件：任务管理看板、四象限、日历、甘特、进度视图、主工作区背景或拖拽交互调整时。
 - 防复犯检查项：组件测试检查看板/四象限 header 使用 `task-manager-translucent-header` 且不含 `task-manager-material-header`；检查日历和进度 sticky header 不在 mask 顶部羽化内；检查 `task-gantt-empty-grid-note` 不存在；视觉 QA 检查 workspace gap 有连续模糊底、进度右栏标题 sticky、四象限拖拽结构中操作区不承担 drag handle。
-- 关联模块：TaskManager / TaskManagerKanbanView / TaskManagerQuadrantView / TaskManagerCalendarView / TaskManagerGanttView / TaskManagerProgressView / visual QA
+- 关联模块：TaskManager / TaskManagerKanbanView / TaskManagerQuadrantView / TaskManagerCalendarView / TaskManagerGanttView / ProjectCompanionProgressView / visual QA
 
 - 日期：2026-06-21
 - 错误现象：用户继续指出四象限卡片拖动非常卡顿且拖拽完全不可用。
@@ -826,6 +826,14 @@
 - 用户使用角度：六张主卡应读成统一的温室玻璃系统，但内容仍要清晰、按钮可点、滚动正常，不能因为推广材质让信息区变灰、变雾或变透明。
 - 产品经理设计角度：这是“两卡样例通过后推广到同页同级主卡”的收敛动作，不是开启新的跨页面设计系统重构；后续若推广到 Calendar / WeekView，需要重新确认页面密度、背景和条目层级。
 - 关联模块：DailySummary / DailySummaryGardenScene / primary cards / glass material hierarchy / click feedback
+
+- 日期：2026-08-15
+- 对话类型：关键纠偏 / 材质透明度约束 / 同页扩展试点
+- 对话摘要：用户指出健康记录界面的水雾和其它材质贴图过于显眼，已经影响卡片正文阅读，并要求先在每日总结做同页卡片材质扩展试点。
+- 落地动作：健康记录生成玻璃、纸张纤维和卡片水雾从内容背景栈拆为独立低透明度层；每日总结六张一级卡片新增共享生成玻璃贴图层，透明度固定为轻量试点值；内容行、编辑器、按钮和表单不接入生成贴图。
+- 后续约束：健康页优先保证正文、数字、图表和控件可读，不能通过直接背景栈叠加高对比 PNG；每日总结材质试点只属于一级卡片外壳，不能扩散到任务 / 习惯 / 计划条目或其它页面；如需调高强度，必须重新做宽屏、窄屏和密集内容视觉 QA。
+- 防复犯检查项：健康页检查生成贴图是否位于 `::before` 独立层、玻璃 / 纸张 / 水雾透明度变量是否保持低值；每日总结检查六个 `daily-summary-card-material` 节点、`data-generated-ui-assets="daily-summary-material-pilot"` 标记和内容行无生成贴图背景；视觉 QA 同时确认无文字遮挡、滚动宽度变化和中文乱码。
+- 关联模块：HealthRecord / HealthRecordScene / DailySummary / DailySummaryGardenScene / generated UI textures / visual QA
 
 - 日期：2026-05-13
 - 错误现象：DailySummary 的 `goals/tomorrow` 卡内滚动在滚动中宽度正常，但停止滚动约一秒后，滚动条占位宽度重新出现并挤压二三级卡片。
@@ -1117,7 +1125,7 @@
 - 日期：2026-06-20
 - 错误现象：任务管理 Figma 温室工作台被实现成通用大卡片、简单胶囊视图切换和 AntD 表格近似；设计稿中的绿色任务标题、任务行植物图标、列表卡藤蔓/右侧装饰、顶部今日任务进度框、顶部工具区与下方主卡分离关系没有完整落地；滚动条还出现占据横向空间导致列表右侧空隙的问题。
 - 错误方向：把 `.figma/45_240` 当作风格参考或可二次发挥的 UI moodboard，而不是逐元素还原规格；为了快速套现有组件，使用 AntD Card/Table、通用边框底色和自造页内 hero，且没有先建立 Figma 元素账本和截图对比闭环。
-- 正确做法：任务管理高拟真 UI 必须以 `.figma/45_240` 为唯一视觉规格；先统计并迁移所有运行时素材到 `src/assets/figma-greenhouse/task-manager/*`，保留原始文件名；按元素账本逐项落地背景、连片视图切换、今日进度、列表主卡、植物图标、藤蔓/装饰贴图、绿色标题和覆盖式 transient scrollbar；顶部工具区与内容主卡必须是分离层级，六视图共用设计稿列表主卡区域作为内容容器。
+- 正确做法：任务管理高拟真 UI 必须以 `.figma/45_240` 为唯一视觉规格；先统计并迁移所有运行时素材到 `src/assets/figma-greenhouse/task-manager/*`，保留原始文件名；按元素账本逐项落地背景、连片视图切换、今日进度、列表主卡、植物图标、藤蔓/装饰贴图、绿色标题和覆盖式 transient scrollbar；顶部工具区与内容主卡必须是分离层级，任务管理五个显式视图共用设计稿列表主卡区域作为内容容器，项目进度显式入口统一放在项目陪跑。
 - 触发条件：改动任务管理 Figma 高拟真 UI、任务管理 scenic 容器、列表 / 看板 / 四象限 / 日历 / 甘特 / 进度任一视图的视觉结构、滚动条或素材引用时。
 - 防复犯检查项：实施前必须有 Figma 元素账本和运行时素材清单；组件测试必须阻断页内 hero、状态横条、AntD Table、缺失今日进度、缺失列表装饰和缺失行植物图；visual QA 必须覆盖 `1180x860`、`1920x1080`、`2048x1216`，并检查视图切换整体贴图、标题颜色/字号、列表 overlay 滚动条不占宽、看板徽标非红底、截图与 `.figma/image/screenshot_45_240.png` 的差异清单。
 - 关联模块：TaskManager / TaskManagerScene / task-manager components / figma asset manifest / figma-greenhouse visual QA
@@ -1943,3 +1951,19 @@
 - 落地动作：健康页 workspace 改为透明布局容器，保留 scene / stage 的 full-bleed 与底部石墙对齐合同；睡眠/饮食局部卡片继续用独立温室玻璃材质。用户选项弹窗从互斥 Tabs 改为左侧导航 + 右侧单一连续滚动区，所有分区连续渲染，点击侧栏滚动到对应分区，滚动监听同步 active 状态。
 - 后续约束：后续不要恢复健康页外层可见大底板，也不要让 scene、stage、hero 或页面根成为业务滚动容器；用户选项不应退回互斥页签内容模型，侧栏必须固定可见、可点选并随右侧连续滚动同步高亮。
 - 关联模块：HealthRecord / HealthRecordScene / SleepHealthSection / DietHealthSection / UserOptionsModal / UserOptionsModalContent
+
+- 日期：2026-08-18
+- 对话类型：关键纠偏 / Figma 高拟真 / 防复犯
+- 对话摘要：用户指出项目陪跑习惯打卡和重要日子首轮换肤的石墙上边缘、整体缩放和一级卡材质仍与已合格页面不一致，并要求逐项排查此前换肤页出现过的问题。
+- 落地动作：项目陪跑共享头部与内容统一到最大 `1500px` 居中舞台，内容底部消费 `--greenhouse-stone-top-offset`；共享头部和一级面板统一使用凝露玻璃材质；进度页改为专属摘要、项目轨道和记录流，复用项目任务与进度命令但不复用 TaskManager 视图外壳；场景副标题接入 `useDailyQuote()` 每日格言；项目陪跑三子页、习惯页和倒计时页的互斥切换统一收敛到共享 `GreenhouseSegmentedControl`；修正习惯页错误头像、日历裁切和正式花植，将年月与月份切换放入打卡日历标题栏并移除占位按钮；按 Figma 源码重建倒计时台历、毕业帽、植物与记录图标语义，并移除无业务能力的提醒/更多/查看全部记录等占位控件；视觉 QA 增加三视口的底边、宽度、材质、滚动、卡片溢出、整月日期可见性及素材正反断言。
+- 后续约束：项目陪跑不得恢复固定左右边距的超宽舞台、平面 `rgba` 一级卡或页面根滚动；不得把 sidebar 头像当业务装饰，也不得把倒计时整页 Figma 背景替换 App 共享 `garden-ground.png`；习惯整月日期必须完整可见，进度页业务滚动只允许出现在项目列表和记录流，习惯/倒计时业务滚动仍只允许出现在各自内部列表；项目陪跑三个子页切换和倒计时分类滑块必须保留局部过渡动画，减少动态效果时应退化为即时切换而不是跳变。
+- 防复犯检查项：必须运行 `project-companion-progress`、`project-companion-habits` 与 `project-companion-countdowns` 专用视觉 QA，并人工查看 `1920x1080`、`2048x1216`、`1180x860` 九张截图；组件测试和视觉 metadata 必须同时验证进度摘要/项目卡/记录流、必需贴图存在、错误头像/整页背景不存在、头部与内容边缘一致、工作区贴石墙、凝露纹理与 blur 有效、标题栏年月控制不覆盖日期区、以及无效占位按钮已移除。
+- 关联模块：ProjectCompanion / HabitTrackerScene / CountdownTimerScene / figma asset manifest / figma-greenhouse visual QA / shared greenhouse background
+
+- 日期：2026-08-18
+- 对话类型：关键纠偏 / 预加载 / 空态资产
+- 对话摘要：用户要求项目陪跑进入后 3 个子页都先挂载并保活，习惯打卡的日期选择器切换成更贴合 greenhouse 风格的 DatePicker，进度/习惯卡片恢复真实业务流，并要求三个子界面的空态全部使用生成贴图。
+- 落地动作：项目陪跑入口改为进度、习惯、倒计时三页同时挂载，只通过可见性和局部过渡切换；倒计时页隐藏态用 `active={false}` 暂停 tick；习惯页将原生日期输入换成 `DatePicker` + greenhouse 浮层；进度/习惯/倒计时空态统一使用 `GeneratedEmptyState` 和 `prop-project-companion-progress-empty`、`prop-project-companion-habits-empty`、`prop-project-companion-countdowns-empty`；进度页把外层大卡、二级列表/记录流和三级项目卡重新拉开层级，并把按钮视觉收拢到 greenhouse 合同。
+- 后续约束：不要把项目陪跑回退成 lazy 三页、原生日期输入、默认 AntD `Empty` 或只在一处放空态按钮；倒计时记录流空态不再重复放“新建倒计时”；如果本地 `local_imagegen` MCP 进程仍然读取不到 key，不要改后端或换图片来源，继续沿用同名占位资产，等新任务/重启后再补真图。
+- 防复犯检查项：项目陪跑测试必须覆盖三页初次挂载、切换方向、倒计时 active 开关、生成空态图、真实习惯 7 天游标和 greenhouse DatePicker；视觉 QA 必须检查项目陪跑三页空态图、习惯卡真实记录点、倒计时主卡和记录流不再出现默认 Empty 或重复新建按钮。
+- 关联模块：ProjectCompanion / HabitTracker / CountdownTimer / generated-ui-assets / local_imagegen / greenhouse modal

@@ -1,12 +1,6 @@
 import React from 'react';
-
-export type ProjectCompanionSectionKey = 'progress' | 'habits' | 'countdowns';
-
-const SECTIONS: Array<{ key: ProjectCompanionSectionKey; label: string }> = [
-  { key: 'progress', label: '进度任务' },
-  { key: 'habits', label: '习惯打卡' },
-  { key: 'countdowns', label: '重要日子' },
-];
+import GreenhouseSegmentedControl, { type GreenhouseSegmentedOption } from '../../../components/GreenhouseSegmentedControl';
+import { PROJECT_COMPANION_SECTIONS, type ProjectCompanionSectionKey } from './ProjectCompanionSections';
 
 interface ProjectCompanionSectionSwitchProps {
   activeKey: ProjectCompanionSectionKey;
@@ -17,34 +11,21 @@ const ProjectCompanionSectionSwitch: React.FC<ProjectCompanionSectionSwitchProps
   activeKey,
   onChange,
 }) => {
-  const activeIndex = SECTIONS.findIndex((section) => section.key === activeKey);
+  const options: Array<GreenhouseSegmentedOption<ProjectCompanionSectionKey>> = PROJECT_COMPANION_SECTIONS.map((section) => ({
+    value: section.key,
+    label: section.label,
+    panelId: `project-companion-panel-${section.key}`,
+  }));
 
   return (
-    <div
+    <GreenhouseSegmentedControl
+      options={options}
+      value={activeKey}
+      onChange={onChange}
+      ariaLabel="项目陪跑子页面"
       className="project-companion-section-switch"
-      role="tablist"
-      aria-label="项目陪跑子页面"
-      data-testid="project-companion-section-switch"
-    >
-      <span
-        className="project-companion-section-switch__indicator"
-        aria-hidden="true"
-        style={{ transform: `translateX(${Math.max(0, activeIndex) * 100}%)` }}
-      />
-      {SECTIONS.map((section) => (
-        <button
-          key={section.key}
-          type="button"
-          role="tab"
-          aria-selected={activeKey === section.key}
-          aria-controls={`project-companion-panel-${section.key}`}
-          className={`project-companion-section-switch__button${activeKey === section.key ? ' is-active' : ''}`}
-          onClick={() => onChange(section.key)}
-        >
-          {section.label}
-        </button>
-      ))}
-    </div>
+      testId="project-companion-section-switch"
+    />
   );
 };
 

@@ -67,7 +67,6 @@
   - `src/pages/task-manager/components/TaskManagerCalendarView.tsx`
   - `src/pages/task-manager/components/TaskManagerDateTaskPopup.tsx`
   - `src/pages/task-manager/components/TaskManagerGanttView.tsx`
-  - `src/pages/task-manager/components/TaskManagerProgressView.tsx`
   - `src/pages/task-manager/hooks/useTaskManager*.ts`
   - `src/pages/task-manager/taskManagerScrollContracts.ts`
 - 任务大弹窗温室外壳：
@@ -91,7 +90,7 @@
   - `src/services/projectCollections.ts`
 - 近期收口点：
   - 2026-06-20 后任务管理已进入沉浸式温室工作台，使用 `.figma/45_240` 迁移后的运行时资产，背景和主工作区底边按 scenic 页面处理
-  - 六视图仍是列表、看板、四象限、日历、甘特图、进度；正式任务详情、编辑、回收站和进度详情弹窗内部视觉不重绘
+  - 顶部显式视图为列表、看板、四象限、日历、甘特图；旧任务管理 `进度` 视图入口已归并到 `项目陪跑`
   - 页面不显示任务管理 AI 助手入口，但保留 `task-manager-open-ai-assistant` 事件和上下文构建能力
   - 日历“更多”改为日期旁边的小任务框，任务项显示标题、状态、时间，点击任务打开现有详情弹窗
   - 甘特图保留前 30 天 / 今天 / 后 30 天、左列会话内拖拽、横向时间轴滚动、周末轻区分和今天轻标记
@@ -144,20 +143,54 @@
   - `greenhouseModalCompatClassNames`
   - `recycle-bin-greenhouse`
 
-### 项目陪跑过渡入口
+### 项目陪跑正式温室入口
 
 - 页面入口：
   - `src/pages/ProjectCompanion/index.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
   - `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`
   - `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
+  - `src/components/GreenhouseSegmentedControl.tsx`
+- 正式场景：
+  - 习惯：`src/pages/HabitTracker/HabitTrackerScene.tsx`、`src/pages/HabitTracker/HabitTrackerScene.css`
+  - 重要日子：`src/pages/CountdownTimer/CountdownTimerScene.tsx`、`src/pages/CountdownTimer/CountdownTimerScene.css`
+  - 运行时贴图：`src/assets/figma-greenhouse/project-companion/*`
+  - 资产语义：`figmaGreenhouseAssetGroups.projectCompanion`
+- 场景合同：
+  - App 页面键 `12` 属于 `SCENIC_PAGE_KEYS` 与 `SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS`
+  - 全页只使用 App 的 `daily-summary-garden/garden-ground.png`，项目陪跑不重复渲染背景
+  - 三段切换保留 `进度任务 / 习惯打卡 / 重要日子`，正常入口默认进度任务
+  - 场景副标题接入 `useDailyQuote()` 每日格言系统，三个子页共享当天同一句文案
+  - 项目陪跑、习惯页和倒计时页的互斥切换统一使用 `GreenhouseSegmentedControl`
+  - 三个子页之间切换采用局部横向滑入过渡，支持 `prefers-reduced-motion`
+  - 进入项目陪跑后进度、习惯、倒计时三个子页同时挂载并保活；倒计时隐藏态通过 `active={false}` 暂停秒级 tick
+  - 习惯页日期选择使用 Ant Design `DatePicker` + `greenhouseModalFloatingPanelClassNames.datePicker`，不得恢复原生 `input[type=date]`
+  - 习惯卡近 7 天记录必须来自真实 `HabitRecord`，无记录显示 `—`，不得写固定占位值
+  - 项目陪跑空态使用 `GeneratedEmptyState` 和 `generatedUiAssetManifest` 中的 `prop-project-companion-progress-empty`、`prop-project-companion-habits-empty`、`prop-project-companion-countdowns-empty`
+  - 进度任务使用项目陪跑专属摘要、项目轨道和记录流，不复用 TaskManager 通用进度外壳
+  - 进度任务外层大卡、二级列表/记录流和三级项目卡需要保持可见层级差异，按钮风格向 DailySummary / 温室页收敛
+  - 开发截图入口为 `lmVisualPage=project-companion-progress`、`lmVisualPage=project-companion-habits` 与 `lmVisualPage=project-companion-countdowns`
 - 数据边界：
   - 项目进度继续使用 `tasks` / `progressRecords`
   - 习惯继续使用 `habits` / `habitRecords`
   - 重要日子继续使用 `countdowns`
-- 兼容入口：
-  - 任务管理、习惯打卡、未来倒计时旧导航仍保留
+- 入口归并：
+  - 项目陪跑是进度任务、习惯打卡、重要日子的唯一显式主导航入口
+  - 侧边栏旧 `习惯打卡` / `未来倒计时` 入口已移除，历史 `sidebarOrder` 中的旧 key 不再恢复
+  - 任务管理顶部旧 `进度` 视图入口已移除；历史 `progress` activeView 会回退到列表视图
 - 典型测试：
   - `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
+  - `src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx`
+  - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
+  - `src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx`
+  - `src/components/ProgressTaskItem.test.tsx`
+  - `src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx`
+  - `src/assets/generated-ui-assets/generatedUiAssetManifest.test.ts`
+  - `src/components/generated-ui-assets/GeneratedUiAsset.test.tsx`
+  - `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+  - `src/App.scenicPageLayout.test.tsx`
   - `src/App.projectCompanionNavigation.test.tsx`
 
 ## 4. 专注计时 FocusTimer
@@ -249,19 +282,27 @@
 
 - 页面入口：
   - `src/pages/HabitTracker.tsx`
+- 正式场景：
+  - `src/pages/HabitTracker/HabitTrackerScene.tsx`
+  - `src/pages/HabitTracker/HabitTrackerScene.css`
 - 相关数据：
   - `Habit`
   - `HabitRecord`
 - 典型测试：
   - `src/pages/HabitTracker.Sync.test.tsx`
+  - `src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx`
 
 ## 6. 倒计时 CountdownTimer
 
 - 页面入口：
   - `src/pages/CountdownTimer.tsx`
+- 正式场景：
+  - `src/pages/CountdownTimer/CountdownTimerScene.tsx`
+  - `src/pages/CountdownTimer/CountdownTimerScene.css`
 - 典型测试：
   - `src/pages/CountdownTimer.test.tsx`
   - `src/pages/CountdownTimer.lazyTimeUtils.test.tsx`
+  - `src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx`
 - 适合搜索的关键词：
   - `targetDate`
   - `getTimeRemaining`

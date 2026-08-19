@@ -130,6 +130,43 @@ node scripts/visual-qa/greenhouse-modal-qa.mjs --base-url http://127.0.0.1:5180
 metadata 需要记录任务管理场景根、背景资产、主工作区 top / bottom / height、工具栏是否超宽、业务滚动白名单、异常外层滚动、列表固定表头与列宽对齐、甘特左列和时间轴表头材质。只做任务管理 Figma UI 时，不新增数据统计页验证。
 任务大弹窗 metadata 需要记录温室弹窗根、标题栏、固定底部操作区、覆盖式细滑块、小面板展开态、日期配置状态、日期配置模式切换时的高度变化采样、日期配置从高内容切回低内容后的高度回缩、进度卡片补录小面板、进度详情补录上层弹窗、只读详情是否隐藏编辑 / 删除 / 恢复入口。
 
+### 3.3.1 ProjectCompanion / 项目陪跑
+
+优先看：
+
+- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
+- `src/assets/generated-ui-assets/generatedUiAssetManifest.test.ts`
+- `src/components/generated-ui-assets/GeneratedUiAsset.test.tsx`
+- `src/App.scenicPageLayout.test.tsx`
+- `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
+- `src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
+- `src/App.projectCompanionNavigation.test.tsx`
+- `src/components/ProgressTaskItem.test.tsx`
+- `src/pages/HabitTracker.Sync.test.tsx`
+- `src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx`
+- `src/pages/CountdownTimer.test.tsx`
+- `src/pages/CountdownTimer.lazyTimeUtils.test.tsx`
+- `src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx`
+
+项目陪跑正式场景推荐定向命令：
+
+```powershell
+npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/assets/generated-ui-assets/generatedUiAssetManifest.test.ts src/components/generated-ui-assets/GeneratedUiAsset.test.tsx src/pages/ProjectCompanion/ProjectCompanion.test.tsx src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx src/App.projectCompanionNavigation.test.tsx src/components/ProgressTaskItem.test.tsx src/pages/HabitTracker.Sync.test.tsx src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx src/pages/CountdownTimer.test.tsx src/pages/CountdownTimer.lazyTimeUtils.test.tsx src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx src/App.scenicPageLayout.test.tsx --reporter=verbose
+```
+
+项目陪跑视觉 QA：
+
+```powershell
+$env:LM_RENDERER_ONLY='1'
+npx vite --host 127.0.0.1 --port 5180 --strictPort
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-habits --skip-exports
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-countdowns --skip-exports
+node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-progress --skip-exports
+```
+
+视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查 App 共享背景只出现一次、项目陪跑根和场景根无普通内容页白边、共享头部与内容使用同一条最大 `1500px` 居中轨道、主面板下边缘与共享 stone offset 一致、工作区外壳透明且每张业务卡具有每日总结式凝露纹理和有效 blur、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、进度页二级卡/项目卡层级清晰、习惯 DatePicker 弹层使用 greenhouse 浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、本周概览保持既有响应式高度、日历年份/月标题与切换按钮不挤占日期区、习惯页不再渲染“习惯构成”、页面级切换由 `lm-page-transition-layer` 承担、项目陪跑子页局部切换和分类滑块都具有过渡动画、项目陪跑空态均使用 `prop-project-companion-*-empty` 生成贴图、倒计时所有“新建倒计时”主按钮为白色文字与图标、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口、业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部。metadata 还必须验证习惯概览花植和倒计时星标/毕业帽/悬挂台历/主卡植物/四类记录图标均存在，同时阻断 sidebar 头像 `msx4i7d8-gwmuqt7.png` 与整页 Figma 背景 `msx4irt4-m3nxmx3.png` 进入运行态。运行时 `img` 与 CSS URL 均不得指向 `.figma/*`。
+
 ### 3.4 Statistics / 数据统计
 
 优先看：

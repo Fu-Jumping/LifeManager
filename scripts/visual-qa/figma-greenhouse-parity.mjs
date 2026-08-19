@@ -19,11 +19,15 @@ const viewports = [
   { width: 2048, height: 1216 },
   { width: 1180, height: 860 },
 ];
+const projectCompanionHabitIntermediateViewport = { width: 1407, height: 860 };
 
 const pageTargets = [
   { key: 'daily-summary', query: 'lmVisualPage=daily-summary', testId: 'daily-summary-garden' },
   { key: 'calendar', query: 'lmVisualPage=calendar', testId: 'calendar-figma-scene' },
   { key: 'task-manager', query: 'lmVisualPage=task-manager', testId: 'task-manager-figma-scene' },
+  { key: 'project-companion-progress', query: 'lmVisualPage=project-companion-progress', testId: 'project-companion-progress-view' },
+  { key: 'project-companion-habits', query: 'lmVisualPage=project-companion-habits', testId: 'habit-tracker-figma-scene' },
+  { key: 'project-companion-countdowns', query: 'lmVisualPage=project-companion-countdowns', testId: 'countdown-timer-figma-scene' },
   { key: 'statistics', query: 'lmVisualPage=statistics', testId: 'statistics-figma-scene' },
   { key: 'health-sleep', query: 'lmVisualPage=health-sleep', testId: 'health-record-figma-scene' },
   { key: 'health-diet', query: 'lmVisualPage=health-diet', testId: 'health-record-figma-scene' },
@@ -3464,6 +3468,483 @@ const assertNotesJournalChecks = (checks, viewport, key) => {
   }
 };
 
+const collectProjectCompanionChecks = async (page, key) => page.evaluate(async (targetKey) => {
+  const rectFor = (node) => {
+    const rect = node?.getBoundingClientRect();
+    return rect
+      ? {
+        top: Math.round(rect.top),
+        bottom: Math.round(rect.bottom),
+        left: Math.round(rect.left),
+        right: Math.round(rect.right),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      }
+      : null;
+  };
+  const overflowFor = (node) => {
+    if (!node) return null;
+    const style = window.getComputedStyle(node);
+    return {
+      testId: node.getAttribute('data-testid') ?? null,
+      className: typeof node.className === 'string' ? node.className : '',
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      scrollWidth: node.scrollWidth,
+      clientWidth: node.clientWidth,
+      scrollHeight: node.scrollHeight,
+      clientHeight: node.clientHeight,
+    };
+  };
+  const scene = document.querySelector('[data-testid="project-companion-page"]');
+  const header = document.querySelector('[data-testid="project-companion-scene-header"]');
+  const content = scene?.querySelector('.project-companion-page__content') ?? null;
+  const progressScene = document.querySelector('[data-testid="project-companion-progress-view"]');
+  const habitScene = document.querySelector('[data-testid="habit-tracker-figma-scene"]');
+  const countdownScene = document.querySelector('[data-testid="countdown-timer-figma-scene"]');
+  const activeScene = targetKey === 'project-companion-progress'
+    ? progressScene
+    : targetKey === 'project-companion-habits' ? habitScene : countdownScene;
+  const activeSectionShell = activeScene?.closest('.project-companion-page__section-motion') ?? null;
+  const habitInner = habitScene?.querySelector('.habit-tracker-scene__inner') ?? null;
+  const habitMain = habitScene?.querySelector('.habit-tracker-scene__main-panel') ?? null;
+  const habitSide = habitScene?.querySelector('.habit-tracker-scene__side-column') ?? null;
+  const habitCalendarPanel = habitScene?.querySelector('.habit-tracker-scene__calendar-panel') ?? null;
+  const habitOverviewPanel = habitScene?.querySelector('.habit-tracker-scene__overview-panel') ?? null;
+  const habitCalendarDays = [...(habitScene?.querySelectorAll('.habit-tracker-scene__calendar-grid .day') ?? [])];
+  const habitButtons = [...(habitScene?.querySelectorAll('button') ?? [])];
+  const countdownFeature = countdownScene?.querySelector('.countdown-timer-scene__feature-card, .countdown-timer-scene__empty-card') ?? null;
+  const countdownRecords = countdownScene?.querySelector('.countdown-timer-scene__records-panel') ?? null;
+  const countdownButtons = [...(countdownScene?.querySelectorAll('button') ?? [])];
+  const countdownNewButton = countdownScene?.querySelector('.countdown-timer-scene__new-button') ?? null;
+  const progressProjects = progressScene?.querySelector('[data-testid="project-companion-progress-projects"]') ?? null;
+  const progressRecords = progressScene?.querySelector('[data-testid="project-companion-progress-record-flow"]') ?? null;
+  const workspaceNodes = targetKey === 'project-companion-progress'
+    ? [progressScene]
+    : targetKey === 'project-companion-habits'
+    ? [habitMain, habitSide]
+    : [countdownFeature, countdownRecords];
+  const workspaceRects = workspaceNodes.map(rectFor).filter(Boolean);
+  const workspaceBottom = workspaceRects.length > 0 ? Math.max(...workspaceRects.map((rect) => rect.bottom)) : null;
+  const sceneStyle = scene ? window.getComputedStyle(scene) : null;
+  const contentStyle = content ? window.getComputedStyle(content) : null;
+  const headerStyle = header ? window.getComputedStyle(header) : null;
+  const activeStyle = activeScene ? window.getComputedStyle(activeScene) : null;
+  const activeSectionShellStyle = activeSectionShell ? window.getComputedStyle(activeSectionShell) : null;
+  const innerStyle = habitInner ? window.getComputedStyle(habitInner) : null;
+  const primaryShell = targetKey === 'project-companion-progress'
+    ? progressProjects
+    : targetKey === 'project-companion-habits' ? habitMain : countdownFeature;
+  const primaryShellStyle = primaryShell ? window.getComputedStyle(primaryShell) : null;
+  const recordsShell = targetKey === 'project-companion-progress' ? progressRecords : countdownRecords;
+  const recordsShellStyle = recordsShell ? window.getComputedStyle(recordsShell) : null;
+  const headerTextureStyle = header ? window.getComputedStyle(header, '::before') : null;
+  const innerTextureStyle = habitInner ? window.getComputedStyle(habitInner, '::before') : null;
+  const primaryTextureStyle = primaryShell
+    ? window.getComputedStyle(primaryShell, targetKey === 'project-companion-countdowns' ? '::after' : '::before')
+    : null;
+  const recordsTextureStyle = recordsShell
+    ? window.getComputedStyle(recordsShell, targetKey === 'project-companion-countdowns' ? '::before' : '::before')
+    : null;
+  const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
+  const root = document.getElementById('root');
+  const scrollCandidates = [
+    root,
+    viewport,
+    scene,
+    content,
+    activeScene,
+    habitInner,
+    habitMain,
+    habitSide,
+    countdownFeature,
+    countdownRecords,
+    progressProjects,
+    progressRecords,
+  ].map(overflowFor).filter(Boolean);
+  const allowedScrollSelectors = [
+    '.project-companion-progress-view__projects',
+    '.project-companion-progress-view__record-list',
+    '.habit-tracker-scene__habit-list',
+    '.habit-tracker-scene__manage',
+    '.countdown-timer-scene__records-inner',
+  ];
+  const allowedScrollNodes = allowedScrollSelectors
+    .map((selector) => activeScene?.querySelector(selector))
+    .filter(Boolean)
+    .map(overflowFor)
+    .filter(Boolean);
+  const unexpectedScrollNodes = scrollCandidates.filter((item) => {
+    const vertical = item.scrollHeight > item.clientHeight + 2;
+    const horizontal = item.scrollWidth > item.clientWidth + 2;
+    const allowsScroll = /(auto|scroll)/.test(`${item.overflowX} ${item.overflowY}`);
+    return allowsScroll && (vertical || horizontal) && !allowedScrollSelectors.some((selector) => item.className.includes(selector.slice(1)));
+  });
+  const cards = targetKey === 'project-companion-progress'
+    ? [...(progressScene?.querySelectorAll('.project-companion-progress-card') ?? [])]
+    : targetKey === 'project-companion-habits'
+    ? [...(habitScene?.querySelectorAll('.habit-tracker-scene__habit-card') ?? [])]
+    : [...(countdownScene?.querySelectorAll('.countdown-timer-scene__record-card, .countdown-timer-scene__feature-card') ?? [])];
+  const firstHabitCard = targetKey === 'project-companion-habits' ? cards[0] ?? null : null;
+  const firstHabitCardStyle = firstHabitCard ? window.getComputedStyle(firstHabitCard) : null;
+  const habitCardRegionSelectors = {
+    art: '.habit-tracker-scene__habit-art',
+    copy: '.habit-tracker-scene__habit-copy',
+    streak: '.habit-tracker-scene__streak',
+    week: '.habit-tracker-scene__week',
+    complete: '.habit-tracker-scene__complete',
+  };
+  const firstHabitCardRegions = Object.fromEntries(Object.entries(habitCardRegionSelectors).map(([key, selector]) => (
+    [key, rectFor(firstHabitCard?.querySelector(selector) ?? null)]
+  )));
+  const habitCardRegionCenters = Object.values(firstHabitCardRegions)
+    .filter(Boolean)
+    .map((rect) => (rect.top + rect.bottom) / 2);
+  const habitCardCenterDelta = habitCardRegionCenters.length > 0
+    ? Math.round(Math.max(...habitCardRegionCenters) - Math.min(...habitCardRegionCenters))
+    : null;
+  const habitCardColumnCount = firstHabitCardStyle
+    ? firstHabitCardStyle.gridTemplateColumns.split(/\s+/).filter(Boolean).length
+    : 0;
+  const habitCardActionOverflow = cards.map((card) => {
+    const action = card.querySelector('.habit-tracker-scene__complete');
+    const cardRect = card.getBoundingClientRect();
+    const actionRect = action?.getBoundingClientRect();
+    return actionRect ? {
+      cardRight: Math.round(cardRect.right),
+      actionRight: Math.round(actionRect.right),
+      rightOverflow: Math.round(actionRect.right - cardRect.right),
+    } : null;
+  }).filter((item) => item && item.rightOverflow > -1);
+  const cardOverflow = cards.map((card) => {
+    const parent = card.parentElement;
+    const cardRect = card.getBoundingClientRect();
+    const parentRect = parent?.getBoundingClientRect();
+    return {
+      className: typeof card.className === 'string' ? card.className : '',
+      rightOverflow: parentRect ? Math.round(cardRect.right - parentRect.right) : null,
+      leftOverflow: parentRect ? Math.round(parentRect.left - cardRect.left) : null,
+    };
+  }).filter((item) => (item.rightOverflow ?? 0) > 2 || (item.leftOverflow ?? 0) > 2);
+  const styleBackground = (style) => style?.backgroundImage ?? style?.background ?? '';
+  const styleBlur = (style) => style?.backdropFilter || style?.webkitBackdropFilter || '';
+  const habitCalendarPanelRect = habitCalendarPanel?.getBoundingClientRect() ?? null;
+  const visibleHabitCalendarDayCount = habitCalendarPanelRect
+    ? habitCalendarDays.filter((day) => {
+      const rect = day.getBoundingClientRect();
+      return rect.width > 0
+        && rect.height > 0
+        && rect.top >= habitCalendarPanelRect.top - 1
+        && rect.bottom <= habitCalendarPanelRect.bottom + 1;
+    }).length
+    : 0;
+  const assetNames = [...(activeScene?.querySelectorAll('[data-figma-asset-name]') ?? [])]
+    .map((node) => node.getAttribute('data-figma-asset-name'))
+    .filter(Boolean);
+  const headerAssetNames = [...(header?.querySelectorAll('[data-figma-asset-name]') ?? [])]
+    .map((node) => node.getAttribute('data-figma-asset-name'))
+    .filter(Boolean);
+  const assetMetrics = [...(activeScene?.querySelectorAll('img[data-figma-asset-name]') ?? [])].map((node) => {
+    const rect = node.getBoundingClientRect();
+    const owner = node.closest(
+      '.habit-tracker-scene__habit-card, .habit-tracker-scene__main-panel, .habit-tracker-scene__side-panel, .countdown-timer-scene__record-card, .countdown-timer-scene__feature-card, .countdown-timer-scene__empty-card, .countdown-timer-scene__records-panel, .project-companion-progress-card, .project-companion-progress-view__projects, .project-companion-progress-view__records',
+    ) ?? activeScene;
+    const ownerRect = owner?.getBoundingClientRect();
+    const style = window.getComputedStyle(node);
+    const naturalWidth = node instanceof HTMLImageElement ? node.naturalWidth : 0;
+    const naturalHeight = node instanceof HTMLImageElement ? node.naturalHeight : 0;
+    const isDecorative = typeof node.className === 'string'
+      && /feature-decor|calendar-plaque|empty-decor|overview-decor|projects-decor/.test(node.className);
+    return {
+      assetName: node.getAttribute('data-figma-asset-name'),
+      testId: node.getAttribute('data-testid'),
+      objectFit: style.objectFit,
+      rect: rectFor(node),
+      naturalWidth,
+      naturalHeight,
+      ownerRect: rectFor(owner),
+      contained: Boolean(ownerRect)
+        && rect.left >= ownerRect.left - 2
+        && rect.right <= ownerRect.right + 2
+        && rect.top >= ownerRect.top - 2
+        && rect.bottom <= ownerRect.bottom + 2,
+      aspectDelta: isDecorative && naturalWidth > 0 && naturalHeight > 0 && rect.width > 0 && rect.height > 0
+        ? Math.abs((rect.width / rect.height) - (naturalWidth / naturalHeight))
+        : null,
+    };
+  });
+  const countdownDecorators = countdownFeature
+    ? [...countdownFeature.querySelectorAll('[data-testid^="countdown-feature-"]')]
+      .filter((node) => !node.matches('[data-testid="countdown-feature-card"], [data-testid="countdown-feature-calendar-plaque"]'))
+    : [];
+  const countdownContentAnchors = countdownFeature
+    ? [...countdownFeature.querySelectorAll('.countdown-timer-scene__feature-copy, .countdown-timer-scene__calendar-plaque, .countdown-timer-scene__motto')]
+    : [];
+  const intersects = (left, right) => {
+    const a = left.getBoundingClientRect();
+    const b = right.getBoundingClientRect();
+    return a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
+      && a.left < b.right - 2
+      && a.right > b.left + 2
+      && a.top < b.bottom - 2
+      && a.bottom > b.top + 2;
+  };
+  const countdownDecorationCollisions = countdownDecorators.flatMap((decor) => countdownContentAnchors
+    .filter((anchor) => intersects(decor, anchor))
+    .map((anchor) => ({
+      decor: decor.getAttribute('data-testid'),
+      content: anchor.className,
+    })));
+
+  return {
+    targetKey,
+    hasScene: Boolean(scene),
+    hasHeader: Boolean(header),
+    hasContent: Boolean(content),
+    hasActiveScene: Boolean(activeScene),
+    headerBox: rectFor(header),
+    contentBox: rectFor(content),
+    activeSceneBox: rectFor(activeScene),
+    activeSectionShellBackgroundImage: activeSectionShellStyle?.backgroundImage ?? '',
+    activeSectionShellBorderTopWidth: activeSectionShellStyle?.borderTopWidth ?? '',
+    activeSectionShellBoxShadow: activeSectionShellStyle?.boxShadow ?? '',
+    activeSectionShellBackdropFilter: styleBlur(activeSectionShellStyle),
+    workspaceRects,
+    workspaceBottom,
+    workspaceBottomGap: workspaceBottom === null ? null : Math.round(window.innerHeight - workspaceBottom),
+    computedStoneOffset: contentStyle ? Number.parseFloat(contentStyle.paddingBottom) || null : null,
+    headerBackgroundImage: styleBackground(headerStyle),
+    headerBackdropFilter: styleBlur(headerStyle),
+    headerTextureBackgroundImage: styleBackground(headerTextureStyle),
+    headerTextureOpacity: headerTextureStyle?.opacity ?? '',
+    innerBackgroundImage: styleBackground(innerStyle),
+    innerBackdropFilter: styleBlur(innerStyle),
+    innerTextureBackgroundImage: styleBackground(innerTextureStyle),
+    innerTextureOpacity: innerTextureStyle?.opacity ?? '',
+    primaryShellBackgroundImage: styleBackground(primaryShellStyle),
+    primaryShellBackdropFilter: styleBlur(primaryShellStyle),
+    primaryTextureBackgroundImage: styleBackground(primaryTextureStyle),
+    primaryTextureOpacity: primaryTextureStyle?.opacity ?? '',
+    recordsShellBackgroundImage: styleBackground(recordsShellStyle),
+    recordsShellBackdropFilter: styleBlur(recordsShellStyle),
+    recordsTextureBackgroundImage: styleBackground(recordsTextureStyle),
+    recordsTextureOpacity: recordsTextureStyle?.opacity ?? '',
+    sceneOverflow: overflowFor(scene),
+    contentOverflow: overflowFor(content),
+    viewportOverflow: overflowFor(viewport),
+    rootOverflow: overflowFor(root),
+    unexpectedScrollNodes,
+    allowedScrollNodes,
+    cardOverflow,
+    habitCardLayout: firstHabitCard ? {
+      cardBox: rectFor(firstHabitCard),
+      regions: firstHabitCardRegions,
+      gridTemplateAreas: firstHabitCardStyle?.gridTemplateAreas ?? '',
+      gridTemplateColumns: firstHabitCardStyle?.gridTemplateColumns ?? '',
+      gridTemplateRows: firstHabitCardStyle?.gridTemplateRows ?? '',
+      columnCount: habitCardColumnCount,
+      centerDelta: habitCardCenterDelta,
+      actionOverflow: habitCardActionOverflow,
+    } : null,
+    activeSceneBackgroundImage: activeStyle?.backgroundImage ?? '',
+    assetNames,
+    headerAssetNames,
+    assetMetrics,
+    countdownDecorationCollisions,
+    habitCalendarBox: rectFor(habitCalendarPanel),
+    habitOverviewBox: rectFor(habitOverviewPanel),
+    habitCalendarDayCount: habitCalendarDays.length,
+    visibleHabitCalendarDayCount,
+    hasProjectCompanionSegmentThumb: Boolean(document.querySelector('[data-testid="project-companion-section-switch-thumb"]')),
+    hasHabitSegmentThumb: Boolean(habitScene?.querySelector('[data-testid="habit-tracker-view-tabs-thumb"]')),
+    hasCountdownSegmentThumb: Boolean(countdownScene?.querySelector('[data-testid="countdown-timer-category-tabs-thumb"]')),
+    hasHabitTipText: Boolean(habitScene?.textContent?.includes('小贴士')),
+    hasHabitExpandButton: habitButtons.some((button) => button.textContent?.includes('全部展开')),
+    hasHabitLegacyCalendarTitle: Boolean(habitScene?.querySelector('.habit-tracker-scene__calendar-title')),
+    hasHabitCalendarControls: Boolean(habitScene?.querySelector('.habit-tracker-scene__calendar-controls')),
+    hasCountdownExpectationStrip: Boolean(countdownScene?.textContent?.includes('每一个重要日子')),
+    hasCountdownAllRecordsButton: countdownButtons.some((button) => button.textContent?.includes('查看全部记录')),
+    countdownDeadActionLabels: countdownButtons
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '')
+      .filter((label) => /^提醒|^更多/.test(label)),
+    countdownNewButtonColor: countdownNewButton ? window.getComputedStyle(countdownNewButton).color : '',
+  };
+}, key);
+
+const assertProjectCompanionChecks = (checks, viewport, key) => {
+  const failures = [];
+  const expectedStoneGap = viewport.height <= 900
+    ? Math.min(134, Math.max(112, viewport.height * 0.13))
+    : Math.min(168, Math.max(124, viewport.height * 0.145));
+  if (!checks.hasScene || !checks.hasHeader || !checks.hasContent || !checks.hasActiveScene) {
+    failures.push(`${key} is missing the shared scene/header/content/active scene`);
+  }
+  if (checks.workspaceBottomGap === null || Math.abs(checks.workspaceBottomGap - expectedStoneGap) > 8) {
+    failures.push(`${key} workspace bottom gap is ${checks.workspaceBottomGap}, expected ${Math.round(expectedStoneGap)}`);
+  }
+  if (checks.headerBox && checks.contentBox) {
+    if (checks.headerBox.width > 1500 || checks.contentBox.width > 1500) {
+      failures.push(`${key} stage is wider than 1500px: header=${checks.headerBox.width}, content=${checks.contentBox.width}`);
+    }
+    if (Math.abs(checks.headerBox.left - checks.contentBox.left) > 2 || Math.abs(checks.headerBox.right - checks.contentBox.right) > 2) {
+      failures.push(`${key} header/content edges are not aligned: header=${JSON.stringify(checks.headerBox)}, content=${JSON.stringify(checks.contentBox)}`);
+    }
+  }
+  const glassFields = [
+    'headerTextureBackgroundImage',
+    'primaryTextureBackgroundImage',
+  ];
+  for (const field of glassFields) {
+    const value = String(checks[field] ?? '');
+    if (!value.includes('condensation-mist') || !value.includes('condensation-streaks')) {
+      failures.push(`${key} ${field} lacks shared condensation textures: ${value}`);
+    }
+  }
+  const textureOpacityFields = [
+    'headerTextureOpacity',
+    'primaryTextureOpacity',
+  ];
+  for (const field of textureOpacityFields) {
+    const opacity = Number.parseFloat(checks[field]);
+    if (!Number.isFinite(opacity) || opacity <= 0 || opacity > 0.3) {
+      failures.push(`${key} ${field} must keep condensation texture opacity between 0 and 0.3: ${checks[field]}`);
+    }
+  }
+  if (String(checks.primaryShellBackgroundImage ?? '').includes('condensation-')) {
+    failures.push(`${key} primary shell must separate condensation textures from its base background`);
+  }
+  const blurFields = [
+    'headerBackdropFilter',
+    'primaryShellBackdropFilter',
+  ];
+  for (const field of blurFields) {
+    if (!String(checks[field] ?? '').includes('blur')) failures.push(`${key} ${field} lacks glass blur`);
+  }
+  if (String(checks.activeSectionShellBackgroundImage ?? '') !== 'none'
+    || String(checks.activeSectionShellBorderTopWidth ?? '') !== '0px'
+    || String(checks.activeSectionShellBoxShadow ?? '') !== 'none'
+    || !['', 'none'].includes(String(checks.activeSectionShellBackdropFilter ?? ''))) {
+    failures.push(`${key} active section shell must remain transparent: ${JSON.stringify({
+      backgroundImage: checks.activeSectionShellBackgroundImage,
+      borderTopWidth: checks.activeSectionShellBorderTopWidth,
+      boxShadow: checks.activeSectionShellBoxShadow,
+      backdropFilter: checks.activeSectionShellBackdropFilter,
+    })}`);
+  }
+  if (key === 'project-companion-habits') {
+    if (String(checks.innerBackgroundImage ?? '') !== 'none'
+      || String(checks.innerTextureBackgroundImage ?? '').includes('condensation-')
+      || !['', 'none'].includes(String(checks.innerBackdropFilter ?? ''))) {
+      failures.push(`${key} inner layout shell must not render a glass card: ${JSON.stringify({
+        backgroundImage: checks.innerBackgroundImage,
+        textureBackgroundImage: checks.innerTextureBackgroundImage,
+        backdropFilter: checks.innerBackdropFilter,
+      })}`);
+    }
+    const calendarHeight = checks.habitCalendarBox?.height ?? 0;
+    const overviewHeight = checks.habitOverviewBox?.height ?? 0;
+    const overviewBounds = viewport.height <= 900 && viewport.width <= 1280 ? [100, 128] : [140, 190];
+    if (calendarHeight <= overviewHeight + 64) {
+      failures.push(`${key} calendar must be materially taller than weekly overview: calendar=${calendarHeight}, overview=${overviewHeight}`);
+    }
+    if (overviewHeight < overviewBounds[0] || overviewHeight > overviewBounds[1]) {
+      failures.push(`${key} weekly overview height ${overviewHeight} is outside its stable range ${overviewBounds.join('-')}`);
+    }
+  }
+  if ((checks.unexpectedScrollNodes ?? []).length > 0) {
+    failures.push(`${key} has unexpected outer scroll nodes: ${JSON.stringify(checks.unexpectedScrollNodes)}`);
+  }
+  if ((checks.cardOverflow ?? []).length > 0) {
+    failures.push(`${key} has card overflow: ${JSON.stringify(checks.cardOverflow)}`);
+  }
+  const invalidAssetMetrics = (checks.assetMetrics ?? []).filter((item) => item.objectFit === 'fill' || !item.contained || (item.aspectDelta ?? 0) > 0.08);
+  if (invalidAssetMetrics.length > 0) {
+    failures.push(`${key} has stretched or out-of-bounds runtime artwork: ${JSON.stringify(invalidAssetMetrics)}`);
+  }
+  if ((checks.countdownDecorationCollisions ?? []).length > 0) {
+    failures.push(`${key} feature artwork overlaps primary content: ${JSON.stringify(checks.countdownDecorationCollisions)}`);
+  }
+  if (key === 'project-companion-habits' && checks.visibleHabitCalendarDayCount !== checks.habitCalendarDayCount) {
+    failures.push(`${key} clips calendar days: visible=${checks.visibleHabitCalendarDayCount}, total=${checks.habitCalendarDayCount}`);
+  }
+  if (!checks.hasProjectCompanionSegmentThumb) {
+    failures.push(`${key} is missing the shared Project Companion segmented control thumb`);
+  }
+  if (key === 'project-companion-habits') {
+    if (
+      !checks.habitCardLayout
+      || checks.habitCardLayout.columnCount !== 5
+      || checks.habitCardLayout.gridTemplateAreas !== 'none'
+      || checks.habitCardLayout.centerDelta === null
+      || checks.habitCardLayout.centerDelta > 16
+      || checks.habitCardLayout.actionOverflow.length > 0
+    ) {
+      failures.push(`${key} first habit card must keep its five regions on one aligned row: ${JSON.stringify(checks.habitCardLayout)}`);
+    }
+    if (!checks.hasHabitSegmentThumb) failures.push(`${key} is missing the habit segmented control thumb`);
+    if (checks.hasHabitTipText) failures.push(`${key} should not render the habit tip strip`);
+    if (checks.hasHabitExpandButton) failures.push(`${key} should not render the non-functional expand button`);
+    if (checks.hasHabitLegacyCalendarTitle) failures.push(`${key} should move the month controls into the calendar heading`);
+    if (!checks.hasHabitCalendarControls) failures.push(`${key} is missing real calendar heading controls`);
+  }
+  if (key === 'project-companion-countdowns') {
+    if (!checks.hasCountdownSegmentThumb) failures.push(`${key} is missing the countdown segmented control thumb`);
+    if (checks.hasCountdownExpectationStrip) failures.push(`${key} should not render the expectation placeholder strip`);
+    if (checks.hasCountdownAllRecordsButton) failures.push(`${key} should not render the non-functional all-records button`);
+    if ((checks.countdownDeadActionLabels ?? []).length > 0) {
+      failures.push(`${key} should not render dead countdown action buttons: ${checks.countdownDeadActionLabels.join(', ')}`);
+    }
+    const countdownNewButtonColor = String(checks.countdownNewButtonColor ?? '').replace(/\s+/g, '');
+    if (!['rgb(255,255,255)', 'rgba(255,255,255,1)', 'white'].includes(countdownNewButtonColor)) {
+      failures.push(`${key} new countdown button text must be white: ${checks.countdownNewButtonColor}`);
+    }
+  }
+  const requiredAssets = key === 'project-companion-progress'
+    ? []
+    : key === 'project-companion-habits'
+    ? [
+      'msx4i7d8-gn87uui.png',
+      'msx4i7d8-xcfat1g.png',
+      'msx4i7cs-q7kpwxx.svg',
+    ]
+    : [
+      'msx4irt4-zrdkh69.svg',
+      'msx4irtb-ypuarj6.png',
+      'msx4irtb-z7dtq61.png',
+      'msx4irtb-zh3qhst.png',
+      'msx4irtb-ometmxz.png',
+      'msx4irtb-5olkm5v.png',
+      'msx4irtb-n7crii1.png',
+      'msx4irtb-pbj86xe.png',
+      'msx4irtb-9j8oz4c.png',
+      'msx4irtb-s8rrevy.png',
+      'msx4irtb-sgrhhp5.png',
+    ];
+  for (const assetName of requiredAssets) {
+    if (!(checks.assetNames ?? []).includes(assetName)) failures.push(`${key} is missing Figma asset ${assetName}`);
+  }
+  const requiredHeaderAsset = key === 'project-companion-progress' || key === 'project-companion-habits'
+    ? 'msx4i7d8-axxvsx2.png'
+    : 'msx4irtb-veb0014.png';
+  if (!(checks.headerAssetNames ?? []).includes(requiredHeaderAsset)) {
+    failures.push(`${key} header is missing Figma asset ${requiredHeaderAsset}`);
+  }
+  const forbiddenAssets = key === 'project-companion-progress'
+    ? []
+    : key === 'project-companion-habits'
+    ? ['msx4i7d8-gwmuqt7.png']
+    : ['msx4irt4-m3nxmx3.png'];
+  for (const assetName of forbiddenAssets) {
+    if ((checks.assetNames ?? []).includes(assetName)) failures.push(`${key} must not render Figma asset ${assetName}`);
+  }
+  if (String(checks.activeSceneBackgroundImage ?? '').includes('msx4irt4-m3nxmx3')) {
+    failures.push(`${key} must keep the shared App greenhouse background instead of the Figma full-page background`);
+  }
+  if (failures.length > 0) {
+    throw new Error(`Project Companion visual QA failed at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
+  }
+};
+
 const captureViewport = async (page, target, viewport) => {
   await page.setViewportSize(viewport);
   await gotoPreview(page, target.query);
@@ -3509,6 +3990,14 @@ const captureViewport = async (page, target, viewport) => {
   if (notesJournalChecks) {
     assertNotesJournalChecks(notesJournalChecks, viewport, target.key);
   }
+  const projectCompanionChecks = target.key === 'project-companion-progress'
+    || target.key === 'project-companion-habits'
+    || target.key === 'project-companion-countdowns'
+    ? await collectProjectCompanionChecks(page, target.key)
+    : null;
+  if (projectCompanionChecks) {
+    assertProjectCompanionChecks(projectCompanionChecks, viewport, target.key);
+  }
 
   metadata.push({
     target: target.key,
@@ -3524,6 +4013,7 @@ const captureViewport = async (page, target, viewport) => {
     ...(dailySummaryChecks ? { dailySummaryChecks } : {}),
     ...(healthChecks ? { healthChecks } : {}),
     ...(notesJournalChecks ? { notesJournalChecks } : {}),
+    ...(projectCompanionChecks ? { projectCompanionChecks } : {}),
   });
 };
 
@@ -3946,8 +4436,11 @@ try {
         throw new Error(`Unknown visual QA target: ${requestedTarget}`);
       }
 
-      for (const viewport of viewports) {
-        for (const target of activePageTargets) {
+      for (const target of activePageTargets) {
+        const targetViewports = target.key === 'project-companion-habits'
+          ? [...viewports, projectCompanionHabitIntermediateViewport]
+          : viewports;
+        for (const viewport of targetViewports) {
           await captureViewport(page, target, viewport);
         }
       }

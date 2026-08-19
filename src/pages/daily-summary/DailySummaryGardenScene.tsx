@@ -12,6 +12,7 @@ import vineFlowerTrail from '../../assets/daily-summary-garden/vine-flower-trail
 import vineLeftSprig from '../../assets/daily-summary-garden/vine-left-sprig.png';
 import journalCornerVine from '../../assets/daily-summary-garden/woodleaf/vine-curl-thin.png';
 import tomorrowCornerVine from '../../assets/daily-summary-garden/woodleaf/vine-slim.png';
+import { getGeneratedUiAssetUrl } from '../../assets/generated-ui-assets/generatedUiAssetManifest';
 import type { DailySummaryGardenCardKey, DailySummaryGardenLayoutColumn, DailySummaryGardenLayoutItem } from './gardenLayout';
 import './DailySummaryGardenScene.css';
 
@@ -150,12 +151,14 @@ const DailySummaryGardenScene: React.FC<DailySummaryGardenSceneProps> = ({
   const stageBaseStyle = { backgroundImage: `url(${stageBase})` } satisfies React.CSSProperties;
   const stageStyle = {
     '--daily-summary-stage-column-count': Math.max(columns.length, 1),
+    '--daily-summary-generated-card-texture': `url(${getGeneratedUiAssetUrl('texture-health-glass-condensation-soft')})`,
   } as React.CSSProperties;
 
   return (
     <div
       data-testid="daily-summary-garden"
       data-stage-column-count={columns.length}
+      data-generated-ui-assets="daily-summary-material-pilot"
       className="daily-summary-garden"
     >
       <div className="daily-summary-garden__backdrop" />

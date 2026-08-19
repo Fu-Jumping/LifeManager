@@ -2,9 +2,10 @@ import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/
 import type { AIAssistantTaskManagerView } from '../../types/ai';
 
 export type TaskManagerViewKey = AIAssistantTaskManagerView;
+export type TaskManagerVisibleViewKey = Exclude<TaskManagerViewKey, 'progress'>;
 
 export type TaskManagerViewMeta = {
-  key: TaskManagerViewKey;
+  key: TaskManagerVisibleViewKey;
   label: string;
   shortLabel: string;
   testId: string;
@@ -50,13 +51,6 @@ export const TASK_MANAGER_VIEW_META: TaskManagerViewMeta[] = [
     testId: 'task-manager-view-gantt',
     iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.gantt],
   },
-  {
-    key: 'progress',
-    label: '进度',
-    shortLabel: '进度',
-    testId: 'task-manager-view-progress',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.progress],
-  },
 ];
 
 export const TASK_MANAGER_VIEW_LABELS: Record<TaskManagerViewKey, string> = {
@@ -68,7 +62,11 @@ export const TASK_MANAGER_VIEW_LABELS: Record<TaskManagerViewKey, string> = {
   progress: '进度视图',
 };
 
-export const TASK_MANAGER_VIEW_KEYS = TASK_MANAGER_VIEW_META.map((item) => item.key) as readonly TaskManagerViewKey[];
+export const TASK_MANAGER_VIEW_KEYS = TASK_MANAGER_VIEW_META.map((item) => item.key) as readonly TaskManagerVisibleViewKey[];
 
-export const isTaskManagerViewKey = (value: string): value is TaskManagerViewKey =>
-  TASK_MANAGER_VIEW_KEYS.includes(value as TaskManagerViewKey);
+export const normalizeTaskManagerVisibleView = (view: TaskManagerViewKey): TaskManagerVisibleViewKey => (
+  view === 'progress' ? 'table' : view
+);
+
+export const isTaskManagerViewKey = (value: string): value is TaskManagerVisibleViewKey =>
+  TASK_MANAGER_VIEW_KEYS.includes(value as TaskManagerVisibleViewKey);

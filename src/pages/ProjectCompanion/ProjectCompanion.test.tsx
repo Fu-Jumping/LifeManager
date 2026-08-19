@@ -23,8 +23,14 @@ vi.mock('../HabitTracker', () => ({
 }));
 
 vi.mock('../CountdownTimer', () => ({
-  default: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="project-companion-countdown-panel" data-embedded={String(embedded)}>CountdownTimer</div>
+  default: ({ embedded, active }: { embedded?: boolean; active?: boolean }) => (
+    <div
+      data-testid="project-companion-countdown-panel"
+      data-embedded={String(embedded)}
+      data-active={String(active)}
+    >
+      CountdownTimer
+    </div>
   ),
 }));
 
@@ -72,12 +78,29 @@ describe('ProjectCompanion', () => {
 
     expect(screen.getByRole('tab', { name: '进度任务' })).toHaveAttribute('aria-selected', 'true');
     expect((await screen.findAllByText('整理作品集', {}, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('project-companion-habit-panel')).toHaveAttribute('data-embedded', 'true');
+    expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-embedded', 'true');
+    expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-active', 'false');
 
     fireEvent.click(screen.getByRole('tab', { name: '习惯打卡' }));
     expect(await screen.findByTestId('project-companion-habit-panel')).toHaveAttribute('data-embedded', 'true');
 
     fireEvent.click(screen.getByRole('tab', { name: '重要日子' }));
     expect(await screen.findByTestId('project-companion-countdown-panel')).toHaveAttribute('data-embedded', 'true');
+    expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-active', 'true');
+  });
+
+  it.each([
+    ['habits', 'project-companion-habit-panel'],
+    ['countdowns', 'project-companion-countdown-panel'],
+  ] as const)('supports the %s visual QA entry without changing the default flow', async (initialSection, testId) => {
+    render(
+      <AntdApp>
+        <ProjectCompanion initialSection={initialSection} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByTestId(testId)).toHaveAttribute('data-embedded', 'true');
   });
 
   it('refreshes project tasks from DB_UPDATED_EVENT without copying another data model', async () => {

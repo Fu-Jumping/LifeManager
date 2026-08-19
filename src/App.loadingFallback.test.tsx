@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import indexCssSnapshot from './index.css.snapshot.txt?raw';
 
-const mockAppDependencies = (options?: { suspendCountdownTimer?: boolean }) => {
+const mockAppDependencies = () => {
   vi.doMock('./pages/DailySummary', () => ({
     default: () => <div data-testid="daily-summary-page">DailySummary</div>,
   }));
@@ -12,14 +12,7 @@ const mockAppDependencies = (options?: { suspendCountdownTimer?: boolean }) => {
   vi.doMock('./pages/FocusTimer', () => ({ default: () => <div>FocusTimer</div> }));
   vi.doMock('./pages/Statistics', () => ({ default: () => <div>Statistics</div> }));
   vi.doMock('./pages/HabitTracker', () => ({ default: () => <div>HabitTracker</div> }));
-  if (options?.suspendCountdownTimer) {
-    vi.doMock('./pages/CountdownTimer', async () => {
-      await new Promise(() => {});
-      return { default: () => <div>CountdownTimer</div> };
-    });
-  } else {
-    vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
-  }
+  vi.doMock('./pages/CountdownTimer', () => ({ default: () => <div>CountdownTimer</div> }));
   vi.doMock('./pages/Calendar', () => ({ default: () => <div>Calendar</div> }));
   vi.doMock('./pages/DietRecord', () => ({ default: () => <div>DietRecord</div> }));
   vi.doMock('./pages/Notes', () => ({ default: () => <div>Notes</div> }));
@@ -119,8 +112,8 @@ describe('App page loading fallback', () => {
     (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
   });
 
-  it('uses the shared custom loading indicator for page-level suspense fallback', async () => {
-    mockAppDependencies({ suspendCountdownTimer: true });
+  it('does not expose the removed legacy countdown entry as a loading target', async () => {
+    mockAppDependencies();
 
     const { default: App } = await import('./App');
 
@@ -128,21 +121,22 @@ describe('App page loading fallback', () => {
 
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByTestId('sidebar-nav-6').tagName).toBe('BUTTON');
+      expect(screen.getByTestId('sidebar-nav-12').tagName).toBe('BUTTON');
     });
-    fireEvent.click(screen.getByTestId('sidebar-nav-6'));
-
-    expect(await screen.findByTestId('custom-loading')).toBeInTheDocument();
-    expect(screen.getByTestId('page-loading-state')).toHaveStyle({
-      display: 'grid',
-      placeItems: 'center',
-    });
+    expect(screen.queryByTestId('sidebar-nav-6')).not.toBeInTheDocument();
   });
 
   it('defines unified passive bubble and transient scrollbar global styles', () => {
-    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-bg:\s*#fff8d7/i);
-    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-text:\s*#225735/i);
+    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-bg:\s*#e6f4e2/i);
+    expect(indexCssSnapshot).toMatch(/--lm-passive-bubble-text:\s*#225438/i);
     expect(indexCssSnapshot).toMatch(/\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{/);
+    expect(indexCssSnapshot).toMatch(/\.ant-tooltip\s+\.ant-tooltip-container\s*\{/);
+    expect(indexCssSnapshot).toMatch(/--ant-tooltip-arrow-background-color:\s*var\(--lm-passive-bubble-bg\)/);
+    expect(indexCssSnapshot).toMatch(
+      /\.ant-tooltip\s*\{[\s\S]*filter:\s*var\(--lm-passive-tooltip-filter\)\s*!important\s*;/,
+    );
+    expect(indexCssSnapshot).toMatch(/\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*display:\s*none\s*!important\s*;/);
+    expect(indexCssSnapshot).toMatch(/\.ant-tooltip-placement-top::after[\s\S]*clip-path:\s*polygon/);
     expect(indexCssSnapshot).toMatch(/\.ant-message\s+\.ant-message-notice-content\s*\{/);
     expect(indexCssSnapshot).toMatch(/border:\s*none\s*!important\s*;/);
     expect(indexCssSnapshot).toMatch(/\.transient-scrollbars\s*\{/);

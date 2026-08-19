@@ -32,7 +32,7 @@ describe('saveImageToDefaultPath', () => {
       }),
     ).resolves.toEqual({
       canceled: true,
-      error: '导出路径不存在，请在用户选项中重新设置',
+      error: '导出路径不存在，请重新设置后重试',
       normalizedDir: path.resolve(missingDir),
     });
   });

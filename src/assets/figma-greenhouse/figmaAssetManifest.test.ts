@@ -16,6 +16,7 @@ const expectedCounts: Record<AssetModule, number> = {
   statistics: 60,
   focus: 24,
   health: 65,
+  projectCompanion: 76,
 };
 
 const expectedReferenceCounts: Record<AssetModule, number> = {
@@ -26,6 +27,7 @@ const expectedReferenceCounts: Record<AssetModule, number> = {
   statistics: 60,
   focus: 45,
   health: 95,
+  projectCompanion: 76,
 };
 
 const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
@@ -387,6 +389,7 @@ const figmaReferencedAssetNames: Record<AssetModule, string[]> = {
     'ms1ylwl2-l6lb7of.png',
     'ms1ylwl2-ndvbxcz.png',
   ],
+  projectCompanion: [...figmaGreenhouseAssetNames.projectCompanion],
 };
 
 const runtimeAssetGlobs = {
@@ -401,6 +404,11 @@ const runtimeAssetGlobs = {
   statistics: import.meta.glob('./statistics/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
   focus: import.meta.glob('./focus/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
   health: import.meta.glob('./health/*.{png,svg}', { eager: true, query: '?url', import: 'default' }),
+  projectCompanion: import.meta.glob('./project-companion/*.{png,svg}', {
+    eager: true,
+    query: '?url',
+    import: 'default',
+  }),
 } satisfies Record<AssetModule, Record<string, unknown>>;
 
 const flattenGroupAssetNames = (value: unknown): string[] => {
@@ -587,6 +595,34 @@ describe('figma greenhouse asset manifest', () => {
       ]),
     );
     expect(healthManifestSource).not.toContain('.figma');
+  });
+
+  it('keeps Project Companion habit and countdown assets in the runtime manifest', () => {
+    const groups = figmaGreenhouseAssetGroups.projectCompanion;
+    const assets = figmaGreenhouseAssetNames.projectCompanion;
+    const manifestSource = JSON.stringify(groups);
+
+    expect(groups.sceneBackground).toBe('msx4i7cr-k9hzbmf.png');
+    expect(groups.headerPlant).toBe('msx4i7d8-axxvsx2.png');
+    expect(groups.habits.completeIcon).toBe('msx4i7cs-m5bzhmv.svg');
+    expect(groups.habits.overviewDecor).toBe('msx4i7d8-xcfat1g.png');
+    expect(groups.habits.projectsDecor).toBe('msx4i7d8-qkx2udp.png');
+    expect(groups.countdowns.headerPlant).toBe('msx4irtb-veb0014.png');
+    expect(groups.countdowns.featureIcon).toBe('msx4irtb-ypuarj6.png');
+    expect(groups.countdowns.calendarPlaque).toBe('msx4irtb-z7dtq61.png');
+    expect(groups.countdowns.featureBottomPlants).toBe('msx4irtb-ometmxz.png');
+    expect(groups.countdowns.featureLeftVine).toBe('msx4irtb-5olkm5v.png');
+    expect(groups.countdowns.featureRightFlowers).toBe('msx4irtb-n7crii1.png');
+    expect(groups.countdowns.cardIcons).toEqual([
+      'msx4irtb-pbj86xe.png',
+      'msx4irtb-9j8oz4c.png',
+      'msx4irtb-s8rrevy.png',
+      'msx4irtb-sgrhhp5.png',
+    ]);
+    expect(groups.countdowns.figmaSceneBackground).toBe('msx4irt4-m3nxmx3.png');
+    expect(assets).toHaveLength(76);
+    expect(figmaGreenhouseExcludedAssetNames.projectCompanion).toEqual([]);
+    expect(manifestSource).not.toContain('.figma');
   });
 
   it('does not leave placeholder markers in the manifest', () => {

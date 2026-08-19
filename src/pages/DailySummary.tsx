@@ -1036,38 +1036,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const hasTomorrowCard = sectionVisibility.tomorrowTasks;
 
   const dateControlIndex = viewMode === 'today' ? 0 : viewMode === 'yesterday' ? 1 : 2;
-  const dateControlButtonStyle = (selected: boolean): React.CSSProperties => ({
-    appearance: 'none',
-    position: 'relative',
-    zIndex: 1,
-    flex: '1 1 0',
-    width: '100%',
-    minWidth: 0,
-    height: 36,
-    padding: '0 14px',
-    border: 'none',
-    borderRadius: 999,
-    background: 'transparent',
-    color: 'var(--daily-summary-garden-accent-ink)',
-    fontWeight: selected ? 600 : 500,
-    textShadow: '0 1px 0 rgba(255, 255, 255, 0.78), 0 2px 6px rgba(15, 77, 39, 0.24)',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    textAlign: 'center',
-    fontSize: 14,
-    lineHeight: '36px',
-    whiteSpace: 'nowrap',
-    cursor: 'pointer',
-    transition: 'color 180ms ease',
-  });
-
-  const dateControlItemStyle = {
-    flex: '1 1 0',
-    minWidth: 0,
-    display: 'flex',
-  } satisfies React.CSSProperties;
-
   const greetingMeta = getGreetingMessage(data.settings?.general.username, data.settings, {
     plannedCount: displayRegularTasks.length,
     focusMinutes: totalFocusTime,
@@ -1077,111 +1045,84 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const dateControlNode = (
     <div
       data-testid="daily-summary-date-controls"
+      className="daily-summary-date-tabs"
       style={{
-        background: 'var(--daily-summary-garden-pill-bg)',
-        borderRadius: 999,
-        padding: 5,
-        border: '1px solid var(--daily-summary-garden-pill-border)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 0,
-        position: 'relative',
-        minWidth: 0,
-        width: 252,
-        maxWidth: '100%',
-      }}
+        '--daily-summary-date-index': dateControlIndex,
+        '--daily-summary-date-count': 3,
+      } as React.CSSProperties}
     >
-      <div
+      <span
         data-testid="daily-summary-date-slider"
+        className="daily-summary-date-tabs__thumb"
         aria-hidden="true"
-        style={{
-          position: 'absolute',
-          top: 5,
-          left: 5,
-          width: 'calc((100% - 10px) / 3)',
-          height: 'calc(100% - 10px)',
-          borderRadius: 999,
-          background: 'var(--daily-summary-garden-pill-active-bg)',
-          boxShadow: '0 10px 18px rgba(81, 92, 62, 0.12)',
-          transform: `translateX(${dateControlIndex * 100}%)`,
-          transition: 'transform 220ms ease',
-        }}
       />
-      <div style={dateControlItemStyle}>
-        <button
-          type="button"
-          aria-pressed={viewMode === 'today'}
-          data-testid="daily-summary-view-today"
-          onClick={() => {
-            setIsPastPickerOpen(false);
-            setViewMode('today');
-          }}
-          style={dateControlButtonStyle(viewMode === 'today')}
-        >
-          今日
-        </button>
-      </div>
-      <div style={dateControlItemStyle}>
-        <button
-          type="button"
-          aria-pressed={viewMode === 'yesterday'}
-          data-testid="daily-summary-view-yesterday"
-          onClick={() => {
-            setIsPastPickerOpen(false);
-            setViewMode('yesterday');
-          }}
-          style={dateControlButtonStyle(viewMode === 'yesterday')}
-        >
-          昨日
-        </button>
-      </div>
-      <div style={dateControlItemStyle}>
-        <Popover
-          open={isPastPickerOpen}
-          onOpenChange={(open) => setIsPastPickerOpen(open)}
-          trigger="click"
-          placement="bottomRight"
-          classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-          content={(
-            <div style={{ width: 320 }}>
-              <Calendar
-                fullscreen={false}
-                value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
-                onSelect={(d) => {
-                  const selected = d;
-                  const today = dayjs();
-                  const yesterday = dayjs().subtract(1, 'day');
+      <button
+        type="button"
+        aria-pressed={viewMode === 'today'}
+        data-testid="daily-summary-view-today"
+        className={`daily-summary-date-tabs__button${viewMode === 'today' ? ' is-active' : ''}`}
+        onClick={() => {
+          setIsPastPickerOpen(false);
+          setViewMode('today');
+        }}
+      >
+        今日
+      </button>
+      <button
+        type="button"
+        aria-pressed={viewMode === 'yesterday'}
+        data-testid="daily-summary-view-yesterday"
+        className={`daily-summary-date-tabs__button${viewMode === 'yesterday' ? ' is-active' : ''}`}
+        onClick={() => {
+          setIsPastPickerOpen(false);
+          setViewMode('yesterday');
+        }}
+      >
+        昨日
+      </button>
+      <Popover
+        open={isPastPickerOpen}
+        onOpenChange={(open) => setIsPastPickerOpen(open)}
+        trigger="click"
+        placement="bottomRight"
+        classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
+        content={(
+          <div style={{ width: 320 }}>
+            <Calendar
+              fullscreen={false}
+              value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
+              onSelect={(d) => {
+                const selected = d;
+                const today = dayjs();
+                const yesterday = dayjs().subtract(1, 'day');
 
-                  if (selected.isSame(today, 'day')) {
-                    setViewMode('today');
-                  } else if (selected.isSame(yesterday, 'day')) {
-                    setViewMode('yesterday');
-                  } else {
-                    setPastDate(selected.format('YYYY-MM-DD'));
-                    setViewMode('past');
-                  }
-                  setIsPastPickerOpen(false);
-                }}
-              />
-            </div>
-          )}
-        >
-          <span style={{ display: 'flex', width: '100%', minWidth: 0 }}>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'past'}
-              aria-expanded={isPastPickerOpen}
-              data-testid="daily-summary-view-past"
-              onClick={() => {
-                setIsPastPickerOpen(true);
+                if (selected.isSame(today, 'day')) {
+                  setViewMode('today');
+                } else if (selected.isSame(yesterday, 'day')) {
+                  setViewMode('yesterday');
+                } else {
+                  setPastDate(selected.format('YYYY-MM-DD'));
+                  setViewMode('past');
+                }
+                setIsPastPickerOpen(false);
               }}
-              style={dateControlButtonStyle(viewMode === 'past')}
-            >
-              自选
-            </button>
-          </span>
-        </Popover>
-      </div>
+            />
+          </div>
+        )}
+      >
+        <button
+          type="button"
+          aria-pressed={viewMode === 'past'}
+          aria-expanded={isPastPickerOpen}
+          data-testid="daily-summary-view-past"
+          className={`daily-summary-date-tabs__button${viewMode === 'past' ? ' is-active' : ''}`}
+          onClick={() => {
+            setIsPastPickerOpen(true);
+          }}
+        >
+          自选
+        </button>
+      </Popover>
     </div>
   );
 

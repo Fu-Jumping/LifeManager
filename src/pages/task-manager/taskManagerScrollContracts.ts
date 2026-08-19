@@ -9,8 +9,6 @@ export const TASK_MANAGER_SCROLL_TEST_IDS = [
   'task-manager-calendar-scroll',
   'task-manager-date-task-popup-scroll',
   'task-manager-gantt-scroll-container',
-  'task-manager-progress-scroll',
-  'task-manager-progress-record-scroll',
   'task-manager-filter-panel-scroll',
 ] as const;
 
