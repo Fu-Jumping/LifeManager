@@ -17,7 +17,7 @@ import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 import { migrateLegacyRecurringTaskInstances } from './recurringTasks';
 import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
-import { readRawDbSnapshot } from './dbSnapshot';
+import { invalidateRawDbSnapshot, readRawDbSnapshot } from './dbSnapshot';
 
 export {
   DB_UPDATED_EVENT,
@@ -317,6 +317,7 @@ export const prewarmDB = async (): Promise<DBData> => getDB();
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
   if (window.electronAPI?.dbUpdate) {
     const result = await window.electronAPI.dbUpdate(key, value);
+    invalidateRawDbSnapshot();
     dispatchDBUpdated(key, value);
     return result;
   }
@@ -330,6 +331,7 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
   }
 
   const result = await window.electronAPI.dbReplaceAll(snapshot);
+  invalidateRawDbSnapshot();
   dispatchAllDBUpdated(result);
   return result;
 };
@@ -343,6 +345,7 @@ export const applySyncRecords = async (
 
   const result = await window.electronAPI.dbApplySyncRecords(records);
   if (result.appliedCount > 0) {
+    invalidateRawDbSnapshot();
     dispatchAllDBUpdated(result.snapshot);
   }
   return result;
@@ -353,6 +356,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
 
   if (window.electronAPI?.dbClearAll) {
     const result = await window.electronAPI.dbClearAll({ keepSettings });
+    invalidateRawDbSnapshot();
     dispatchAllDBUpdated(result);
     return result;
   }

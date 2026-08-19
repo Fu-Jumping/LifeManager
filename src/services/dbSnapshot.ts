@@ -1,4 +1,5 @@
 import type { DBData } from '../types';
+import { DB_UPDATED_EVENT } from './dbEvents';
 
 let inflightRawDbSnapshotPromise: Promise<Partial<DBData> | undefined> | null = null;
 
@@ -35,6 +36,22 @@ export const prewarmRawDbSnapshot = async (): Promise<void> => {
   await readRawDbSnapshot();
 };
 
-export const resetRawDbSnapshotForTests = (): void => {
+export const invalidateRawDbSnapshot = (): void => {
   inflightRawDbSnapshotPromise = null;
+
+  if (typeof window !== 'undefined') {
+    try {
+      delete window.__lmRawDbSnapshotPromise;
+    } catch {
+      // The inline boot promise may already be non-configurable in some test setups.
+    }
+  }
 };
+
+export const resetRawDbSnapshotForTests = (): void => {
+  invalidateRawDbSnapshot();
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(DB_UPDATED_EVENT, invalidateRawDbSnapshot);
+}

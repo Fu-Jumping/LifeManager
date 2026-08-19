@@ -1982,3 +1982,11 @@
 - 后续约束：manualChunks 任何按包名匹配的规则都必须限定到 `/node_modules/<package>/` 根路径，禁止用 `/react/` 这类会误伤 `@lexical/react`、`@radix-ui/react-*` 等作用域包的前缀；改 Vite 分包后必须启动 `release/2.3.0/win-unpacked/LifeManager.exe` 做真实运行检查，不能只跑 `vite build`。
 - 防复犯检查项：`scripts/verify-startup-build.mjs` 必须检测 App chunk 静态引用 `vendor-mdxeditor` 与静态 chunk 循环依赖；打包安装后至少用 `--enable-logging` 确认无 `Uncaught TypeError` / `Renderer process crashed`，并确认 DOM 中存在 `lm-app-shell` 与 `lm-shell-titlebar`。
 - 关联模块：vite.config / electron-builder / vendor chunks / verify-startup-build
+
+- 日期：2026-08-19
+- 对话类型：关键错误 / 设置保存后界面回读过期
+- 对话摘要：用户在用户选项中把开屏动画从关闭改为开启并保存，再次打开用户选项仍显示关闭；退出并重启后新值才出现，且开屏动画恢复正常。
+- 落地动作：确认根因是启动预热引入的 raw db snapshot single-flight 缓存未在写操作后失效；`saveSettings -> appRepository.writeCollection -> updateDB` 已把新值写入主进程，但同一会话内 `getDB()` 仍复用启动时的旧 `window.__lmRawDbSnapshotPromise`。为 `dbSnapshot` 增加 `invalidateRawDbSnapshot`，在 `updateDB / replaceAllData / applySyncRecords / clearAllData` 写入成功后清空 inflight promise 与 inline 预发起 promise；同时监听 renderer `DB_UPDATED_EVENT`，其他入口广播更新后也让主窗口缓存失效。
+- 后续约束：任何新增的 DB 写入口都必须同步触发 raw snapshot 失效，不能只依赖重启读取新值；single-flight 只应覆盖“同一次读取窗口”，写入成功后必须允许下一次 `getDB()` 重新向主进程读取。
+- 防复犯检查项：必须保留 `src/services/db.snapshotInvalidation.test.ts` 覆盖“getDB -> updateDB -> getDB 重新读取”和“收到 DB_UPDATED_EVENT 后重新读取”；用户选项保存类回归必须覆盖关闭后重开弹窗仍显示新值。
+- 关联模块：dbSnapshot / services/db / settingsRepository / UserOptionsModal / DB_UPDATED_EVENT
