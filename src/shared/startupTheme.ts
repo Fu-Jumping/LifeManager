@@ -1,4 +1,4 @@
-import type { AppSettings, ResolvedThemeMode, StartupThemeSnapshot } from '../types';
+import type { AppSettings, ResolvedThemeMode, StartupSnapshot, StartupThemeSnapshot } from '../types';
 
 export interface ThemePalette {
   primary: string;
@@ -68,3 +68,12 @@ export const buildStartupThemeSnapshot = (
     colorScheme: FIXED_COLOR_SCHEME,
   };
 };
+
+export const buildStartupSnapshot = (
+  value: AppSettings['general']['theme'] | null | undefined,
+  showSplashScreen: boolean,
+  now = new Date(),
+): StartupSnapshot => ({
+  ...buildStartupThemeSnapshot(value, now),
+  showSplashScreen,
+});

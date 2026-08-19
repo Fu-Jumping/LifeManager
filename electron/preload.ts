@@ -25,6 +25,7 @@ import type {
   FocusFloatingDisplaySettings,
   FocusFloatingWindowDelta,
   FocusFloatingWindowResizeDelta,
+  StartupSnapshot,
   StartupThemeSnapshot,
 } from '../src/types';
 import type {
@@ -38,6 +39,8 @@ const { contextBridge, ipcRenderer, webUtils } = electron;
 contextBridge.exposeInMainWorld('electronAPI', {
   getStartupThemeSnapshot: (): StartupThemeSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
+  getStartupSnapshot: (): StartupSnapshot | null =>
+    ipcRenderer.sendSync('app:get-startup-snapshot'),
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),

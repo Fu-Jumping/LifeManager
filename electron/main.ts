@@ -49,8 +49,8 @@ import {
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
-import { buildStartupThemeSnapshot } from '../src/shared/startupTheme';
-import type { StartupThemeSnapshot } from '../src/types';
+import { buildStartupSnapshot, buildStartupThemeSnapshot } from '../src/shared/startupTheme';
+import type { StartupSnapshot, StartupThemeSnapshot } from '../src/types';
 import type {
   FocusSessionSnapshot,
   FocusSessionStartInput,
@@ -404,6 +404,32 @@ const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
   return buildStartupThemeSnapshot(settingsTheme);
 };
 
+const getStartupSnapshot = (): StartupSnapshot => {
+  const dbData = getMainDB().data;
+  return buildStartupSnapshot(
+    dbData.settings?.general.theme,
+    dbData.settings?.interface?.showSplashScreen !== false,
+  );
+};
+
+function registerStartupSnapshotIpc () {
+  ipcMain.on('app:get-startup-theme-snapshot', (event) => {
+    try {
+      event.returnValue = getStartupThemeSnapshot();
+    } catch {
+      event.returnValue = null;
+    }
+  });
+
+  ipcMain.on('app:get-startup-snapshot', (event) => {
+    try {
+      event.returnValue = getStartupSnapshot();
+    } catch {
+      event.returnValue = null;
+    }
+  });
+}
+
 function createWindow () {
   const icon = getAppIconPath();
   const startupThemeSnapshot = getStartupThemeSnapshot();
@@ -418,6 +444,7 @@ function createWindow () {
     height: 800,
     minWidth: 1180,
     minHeight: 860,
+    show: false,
     backgroundColor: startupThemeSnapshot.backgroundColor,
     hasShadow: true,
     roundedCorners: true,
@@ -436,6 +463,21 @@ function createWindow () {
   });
 
   win.setMenuBarVisibility(false);
+
+  const fallbackShowTimer = setTimeout(() => {
+    if (!win.isDestroyed() && !win.isVisible()) {
+      win.show();
+    }
+  }, 3000);
+  (fallbackShowTimer as unknown as { unref?: () => void }).unref?.();
+
+  win.once('ready-to-show', () => {
+    markMainStartupTrace('lm:main:ready-to-show');
+    clearTimeout(fallbackShowTimer);
+    if (!win.isDestroyed()) {
+      win.show();
+    }
+  });
 
   win.on('maximize', () => {
     win.webContents.send('window-maximized-state', true);
@@ -514,6 +556,8 @@ function createWindow () {
     });
   }
 
+  markMainStartupTrace('lm:main:renderer-load-start');
+
   if (process.env.VITE_DEV_SERVER_URL) {
     void win.loadURL(process.env.VITE_DEV_SERVER_URL).catch((e) => {
       console.error('Failed to load VITE_DEV_SERVER_URL', e);
@@ -527,6 +571,7 @@ function createWindow () {
   }
 
   win.on('closed', () => {
+    clearTimeout(fallbackShowTimer);
     if (mainWindow?.id === win.id) {
       mainWindow = null;
     }
@@ -548,22 +593,28 @@ if (acquiredSingleInstanceLock) {
   markMainStartupTrace('lm:main:app-ready');
   await setupDB();
   markMainStartupTrace('lm:main:db-ready');
-  await setupAuthSession();
+
+  const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
+  const readExtraRoots = () => readAuthorizedMediaRoots(mediaRootsPath);
+  const addExtraRoots = (roots: string[]) => addAuthorizedMediaRoots(mediaRootsPath, roots);
+
+  registerStartupSnapshotIpc();
+  setupLifemanagerFileProtocol(readExtraRoots);
+  registerWindowIpc();
+  registerFocusIpc();
+  const createdWindow = createWindow();
+  markMainStartupTrace('lm:main:window-created');
+
+  await Promise.all([
+    setupAuthSession(),
+    setupSyncState(),
+  ]);
   setupAiSecretStore();
   setupAIModelDiscovery();
   setupAIProviderValidation();
   setupAIInputParsing();
   setupAICoach();
-  await setupSyncState();
   app.setAppUserModelId('com.lifemanager.app');
-
-  ipcMain.on('app:get-startup-theme-snapshot', (event) => {
-    try {
-      event.returnValue = getStartupThemeSnapshot();
-    } catch {
-      event.returnValue = null;
-    }
-  });
 
   notificationManager = createNotificationManager({
     getSettings: () => getMainDB().data.settings,
@@ -611,13 +662,14 @@ if (acquiredSingleInstanceLock) {
     iconPath: getAppIconPath(),
   });
 
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    trayManager.attachWindow(mainWindow);
+  }
+
   setupJournalLibraryHandlers();
   setupNotesHandlers();
   setupFocusSessionRuntime();
   setupFocusFloatingWindowManager();
-  const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
-  const readExtraRoots = () => readAuthorizedMediaRoots(mediaRootsPath);
-  const addExtraRoots = (roots: string[]) => addAuthorizedMediaRoots(mediaRootsPath, roots);
 
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
@@ -743,6 +795,7 @@ if (acquiredSingleInstanceLock) {
     notificationManager?.syncFocusReminderState(payload);
   });
 
+  function setupLifemanagerFileProtocol (readExtraRootsForProtocol: () => string[]) {
   protocol.handle('lifemanager-file', async (request) => {
     try {
       const contentTypeForExt = (ext: string) => {
@@ -788,7 +841,7 @@ if (acquiredSingleInstanceLock) {
       
       const allowedRoots = [
         ...getFixedMediaRoots({ userData: app.getPath('userData') }),
-        ...readExtraRoots(),
+        ...readExtraRootsForProtocol(),
       ];
 
       if (!isPathAllowedByRoots(resolved, allowedRoots)) {
@@ -931,13 +984,6 @@ if (acquiredSingleInstanceLock) {
       return new Response('Internal Server Error', { status: 500 });
     }
   });
-
-  registerWindowIpc();
-  registerFocusIpc();
-  const createdWindow = createWindow();
-  markMainStartupTrace('lm:main:window-created');
-  if (createdWindow) {
-    markMainStartupTrace('lm:main:renderer-load-start');
   }
 
   app.on('activate', () => {

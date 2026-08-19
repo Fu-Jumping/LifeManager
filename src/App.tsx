@@ -206,6 +206,15 @@ const readVisualPreviewKind = (): string | null => {
   return new URLSearchParams(window.location.search).get('lmVisualPreview');
 };
 
+const readStartupSnapshotSplashPreference = (): boolean => {
+  try {
+    const snapshot = window.electronAPI?.getStartupSnapshot?.() ?? null;
+    return snapshot?.showSplashScreen !== false;
+  } catch {
+    return true;
+  }
+};
+
 const DailySummaryExportVisualPreview: React.FC = () => {
   const [previewNode, setPreviewNode] = useState<React.ReactNode>(null);
 
@@ -338,8 +347,9 @@ const AppInner: React.FC = () => {
       if (visualPage || visualPreview) {
         return false;
       }
-      // Show only once per session
-      return !sessionStorage.getItem('splashShown');
+      // Show only once per session and honour the startup snapshot preference.
+      return readStartupSnapshotSplashPreference()
+        && !sessionStorage.getItem('splashShown');
   });
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));

@@ -12,9 +12,89 @@
         background: #F0FDF4;
         color-scheme: light;
       }
+
+      html[data-lm-boot-hidden] #lm-boot-splash {
+        display: none !important;
+      }
+
+      #lm-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #F0FDF4;
+        color: #225438;
+        transition: opacity 250ms ease;
+      }
+
+      #lm-boot-splash.lm-boot-splash--hiding {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .lm-boot-splash__inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .lm-boot-splash__logo {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        box-shadow: 0 12px 26px rgba(35, 89, 56, 0.18);
+      }
+
+      .lm-boot-splash__title {
+        font-family: Nunito, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 1px;
+      }
+
+      .lm-boot-splash__dots {
+        display: flex;
+        gap: 8px;
+        height: 8px;
+      }
+
+      .lm-boot-splash__dots span {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #10B981;
+        animation: lm-boot-splash-dot 1.2s ease-in-out infinite;
+      }
+
+      .lm-boot-splash__dots span:nth-child(2) {
+        animation-delay: 150ms;
+      }
+
+      .lm-boot-splash__dots span:nth-child(3) {
+        animation-delay: 300ms;
+      }
+
+      @keyframes lm-boot-splash-dot {
+        0%, 70%, 100% {
+          opacity: 0.35;
+          transform: translateY(0);
+        }
+        35% {
+          opacity: 1;
+          transform: translateY(-4px);
+        }
+      }
     </style>
     <script>
       (() => {
+        const params = new URLSearchParams(window.location.search);
+        const isNotesExportView = params.get('notes-export') === '1';
+        const isFocusFloatingView = params.get('focusFloating') === '1';
+        const isStandaloneRendererEntry = isNotesExportView || isFocusFloatingView;
+
         const applySnapshot = (snapshot) => {
           if (!snapshot) return;
           const root = document.documentElement;
@@ -37,10 +117,24 @@
         };
 
         try {
-          const snapshot = window.electronAPI?.getStartupThemeSnapshot?.() ?? null;
+          const snapshot = window.electronAPI?.getStartupSnapshot?.()
+            ?? window.electronAPI?.getStartupThemeSnapshot?.()
+            ?? null;
           applySnapshot(snapshot);
+
+          if (
+            !snapshot
+            || snapshot.showSplashScreen === false
+            || isStandaloneRendererEntry
+          ) {
+            document.documentElement.setAttribute('data-lm-boot-hidden', 'true');
+          }
         } catch {
-          // Ignore startup theme bootstrap failures and keep the static fallback colors.
+          document.documentElement.setAttribute('data-lm-boot-hidden', 'true');
+        }
+
+        if (!isStandaloneRendererEntry && typeof window.electronAPI?.dbRead === 'function') {
+          window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead();
         }
       })();
     </script>
@@ -50,6 +144,17 @@
     <title>lifemanager</title>
   </head>
   <body>
+    <div id="lm-boot-splash" role="status" aria-label="LifeManager 正在启动">
+      <div class="lm-boot-splash__inner">
+        <img class="lm-boot-splash__logo" src="/logo.ico" alt="" />
+        <div class="lm-boot-splash__title">LifeManager</div>
+        <div class="lm-boot-splash__dots" aria-hidden="true">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

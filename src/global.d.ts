@@ -31,7 +31,7 @@ import type {
   AIAssistantParseInput,
   AIAssistantParseResult,
 } from './types/ai';
-import type { StartupThemeSnapshot } from './types';
+import type { StartupSnapshot, StartupThemeSnapshot } from './types';
 import type {
   FocusSessionSnapshot,
   FocusSessionStartInput,
@@ -164,6 +164,7 @@ declare global {
         input: AIAssistantCoachInput,
       ) => Promise<AIAssistantCoachResponse>;
       getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
+      getStartupSnapshot?: () => StartupSnapshot | null;
       syncStateRead?: () => Promise<SyncStateSnapshot>;
       syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;
@@ -226,5 +227,7 @@ declare global {
     notesExportInternal?: {
       notifyReady: () => void;
     };
+    __lmRawDbSnapshotPromise?: Promise<DBData>;
+    __LM_STARTUP_TRACE__?: boolean;
   }
 }

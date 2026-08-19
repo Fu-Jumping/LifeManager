@@ -4,6 +4,7 @@ import { motion, type Variants } from 'framer-motion';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import appIconUrl from '../assets/logo.ico';
 import { markStartupTrace } from '../services/startupTrace';
+import { releaseBootSplash } from '../startup/bootSplashBridge';
 
 const { Title, Text } = Typography;
 
@@ -89,6 +90,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const [isExiting, setIsExiting] = useState(false);
 
   useEffect(() => {
+    releaseBootSplash();
     markStartupTrace('lm:renderer:splash-full-visible');
 
     const timer = setTimeout(() => {

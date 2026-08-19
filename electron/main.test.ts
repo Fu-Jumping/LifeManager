@@ -94,6 +94,7 @@ class BrowserWindowMock {
     openDevTools: vi.fn(),
   };
   on = vi.fn();
+  once = vi.fn();
   loadURL = vi.fn(async () => {});
   loadFile = vi.fn(async () => {});
   setMenuBarVisibility = vi.fn();
@@ -271,6 +272,10 @@ vi.mock('../src/shared/startupTheme', () => ({
   buildStartupThemeSnapshot: vi.fn(() => ({
     backgroundColor: '#ffffff',
   })),
+  buildStartupSnapshot: vi.fn((_value: unknown, showSplashScreen: boolean) => ({
+    backgroundColor: '#ffffff',
+    showSplashScreen,
+  })),
 }));
 
 vi.mock('./mediaAccess', () => ({
@@ -313,6 +318,7 @@ describe('main window bootstrap', () => {
       height: 800,
       minWidth: 1180,
       minHeight: 860,
+      show: false,
       hasShadow: true,
       roundedCorners: true,
       thickFrame: true,
@@ -321,6 +327,47 @@ describe('main window bootstrap', () => {
     }));
     expect(browserWindowInstances[0]?.options).not.toHaveProperty('transparent', true);
     expect(browserWindowInstances[0]?.options).not.toHaveProperty('backgroundMaterial', 'acrylic');
+  });
+
+  it('reveals the hidden main window when ready-to-show fires', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    expect(win?.options).toHaveProperty('show', false);
+
+    const readyToShowListener = win?.once.mock.calls.find(([eventName]) => eventName === 'ready-to-show')?.[1] as
+      | (() => void)
+      | undefined;
+    expect(readyToShowListener).toBeTruthy();
+
+    readyToShowListener?.();
+
+    expect(win?.show).toHaveBeenCalledTimes(1);
+  });
+
+  it('registers the startup snapshot and theme IPC channels before window creation', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ipcMainMock.on).toHaveBeenCalledWith('app:get-startup-theme-snapshot', expect.any(Function));
+    expect(ipcMainMock.on).toHaveBeenCalledWith('app:get-startup-snapshot', expect.any(Function));
+    expect(protocolMock.handle).toHaveBeenCalledWith('lifemanager-file', expect.any(Function));
+
+    const snapshotHandler = ipcMainMock.on.mock.calls.find(
+      ([channel]) => channel === 'app:get-startup-snapshot',
+    )?.[1] as
+      | ((event: { returnValue: unknown }) => void)
+      | undefined;
+    const event = { returnValue: undefined } as { returnValue: unknown };
+
+    snapshotHandler?.(event);
+
+    expect(event.returnValue).toEqual(expect.objectContaining({
+      showSplashScreen: true,
+    }));
   });
 
   it('attaches the created window to the tray manager and delegates window close handling', async () => {

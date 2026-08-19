@@ -487,6 +487,10 @@ export interface StartupThemeSnapshot {
   colorScheme: 'light' | 'dark';
 }
 
+export interface StartupSnapshot extends StartupThemeSnapshot {
+  showSplashScreen: boolean;
+}
+
 export interface AppSettings {
   general: {
     username: string;

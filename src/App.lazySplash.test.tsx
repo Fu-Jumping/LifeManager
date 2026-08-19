@@ -103,6 +103,39 @@ describe('App lazy splash loading', () => {
     expect(await screen.findByTestId('daily-summary-page', {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
+  it('does not import SplashScreen when the startup snapshot disables splash', async () => {
+    mockAppDependencies(true);
+
+    vi.doMock('./components/SplashScreen', () => {
+      throw new Error('SplashScreen should not be imported when the startup snapshot disabled it');
+    });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      minimize: vi.fn(),
+      toggleMaximize: vi.fn(),
+      close: vi.fn(),
+      onUpdateAvailable: vi.fn(() => () => {}),
+      onUpdateDownloaded: vi.fn(() => () => {}),
+      onUpdateError: vi.fn(() => () => {}),
+      onMaximizedChange: vi.fn(() => () => {}),
+      onZoomChanged: vi.fn(() => () => {}),
+      onOpenPage: vi.fn(() => () => {}),
+      getStartupSnapshot: vi.fn(() => ({
+        userTheme: 'emerald',
+        theme: 'emerald',
+        backgroundColor: '#F0FDF4',
+        colorScheme: 'light',
+        showSplashScreen: false,
+      })),
+    };
+
+    const { default: App } = await import('./App');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('daily-summary-page', {}, { timeout: 5000 })).toBeInTheDocument();
+  });
+
   it('imports SplashScreen when the session has not shown it yet', async () => {
     mockAppDependencies(true);
 
