@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-06-20
+最后更新时间：2026-08-19
 
 ## 1. 常用命令
 
@@ -166,6 +166,58 @@ node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5
 ```
 
 视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查 App 共享背景只出现一次、项目陪跑根和场景根无普通内容页白边、共享头部与内容使用同一条最大 `1500px` 居中轨道、主面板下边缘与共享 stone offset 一致、工作区外壳透明且每张业务卡具有每日总结式凝露纹理和有效 blur、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、进度页二级卡/项目卡层级清晰、习惯 DatePicker 弹层使用 greenhouse 浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、本周概览保持既有响应式高度、日历年份/月标题与切换按钮不挤占日期区、习惯页不再渲染“习惯构成”、页面级切换由 `lm-page-transition-layer` 承担、项目陪跑子页局部切换和分类滑块都具有过渡动画、项目陪跑空态均使用 `prop-project-companion-*-empty` 生成贴图、倒计时所有“新建倒计时”主按钮为白色文字与图标、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口、业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部。metadata 还必须验证习惯概览花植和倒计时星标/毕业帽/悬挂台历/主卡植物/四类记录图标均存在，同时阻断 sidebar 头像 `msx4i7d8-gwmuqt7.png` 与整页 Figma 背景 `msx4irt4-m3nxmx3.png` 进入运行态。运行时 `img` 与 CSS URL 均不得指向 `.figma/*`。
+
+### 3.3.2 Startup / Splash / 启动预热
+
+优先看：
+
+- `src/services/startupTrace.test.ts`
+- `src/services/dbSnapshot.test.ts`
+- `src/services/startupWarmup.test.ts`
+- `src/startup/startupReadiness.test.ts`
+- `src/startup/startupPreload.test.ts`
+- `src/startup/bootSplash.test.ts`
+- `src/components/SplashScreen.startupGate.test.tsx`
+- `src/main.lazy.test.tsx`
+- `src/App.lazySplash.test.tsx`
+- `src/App.lazySettingsSnapshot.test.tsx`
+- `electron/main.test.ts`
+- `electron/db.handlers.test.ts`
+- `src/pages/DailySummary.GardenLayout.test.tsx`
+- `src/components/MarkdownEditor.theme.test.tsx`
+
+启动入口与 splash 定向命令：
+
+```powershell
+npx vitest run src/main.lazy.test.tsx src/App.lazySplash.test.tsx src/App.lazySettingsSnapshot.test.tsx src/components/SplashScreen.startupGate.test.tsx src/startup/bootSplash.test.ts --reporter=verbose
+```
+
+数据 single-flight 与预热定向命令：
+
+```powershell
+npx vitest run src/services/dbSnapshot.test.ts src/services/startupWarmup.test.ts src/services/db.backfill.test.ts --reporter=verbose
+```
+
+调度与 readiness 定向命令：
+
+```powershell
+npx vitest run src/startup/startupReadiness.test.ts src/startup/startupPreload.test.ts --reporter=verbose
+```
+
+主进程启动顺序定向命令：
+
+```powershell
+npx vitest run --config vitest.electron.config.ts electron/main.test.ts electron/db.handlers.test.ts electron/db.syncApply.test.ts --reporter=verbose
+```
+
+构建产物检查：
+
+```powershell
+npm run build
+node scripts/verify-startup-build.mjs
+```
+
+`scripts/verify-startup-build.mjs` 会检查 `dist/index.html` 是否包含原生 boot splash、是否保留 raw dbRead 预发起，并阻断可避免的 `vendor-mdxeditor` 入口预加载；同时把最大 chunk 与入口预加载清单写入 `artifacts/startup/build-summary.json`。
 
 ### 3.4 Statistics / 数据统计
 

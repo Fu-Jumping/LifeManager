@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-06-21
+最后更新时间：2026-08-19
 
 ## 1. 规则优先级与目标
 
@@ -1967,3 +1967,10 @@
 - 后续约束：不要把项目陪跑回退成 lazy 三页、原生日期输入、默认 AntD `Empty` 或只在一处放空态按钮；倒计时记录流空态不再重复放“新建倒计时”；如果本地 `local_imagegen` MCP 进程仍然读取不到 key，不要改后端或换图片来源，继续沿用同名占位资产，等新任务/重启后再补真图。
 - 防复犯检查项：项目陪跑测试必须覆盖三页初次挂载、切换方向、倒计时 active 开关、生成空态图、真实习惯 7 天游标和 greenhouse DatePicker；视觉 QA 必须检查项目陪跑三页空态图、习惯卡真实记录点、倒计时主卡和记录流不再出现默认 Empty 或重复新建按钮。
 - 关联模块：ProjectCompanion / HabitTracker / CountdownTimer / generated-ui-assets / local_imagegen / greenhouse modal
+- 日期：2026-08-19
+- 对话类型：关键修改 / 启动预热架构约束
+- 对话摘要：按开屏启动预热实施计划落地主进程提前建窗、原生 boot splash、启动单次全量读库、Splash 就绪门控、后台页面/图片预取，并把 MarkdownEditor 移出首屏入口。
+- 落地动作：主进程 DB 就绪后先注册 startup snapshot 与 lifemanager-file 协议，再以 `show:false` 建窗并由 `ready-to-show` 显示；`index.html` 静态 boot splash 在 React Splash 挂载后释放；`dbSnapshot` single-flight 统一 ThemeProvider / App / DailySummary 读库；`startupReadiness` + `startupPreload` 提供最短 4.5s / 最长 8s 门控和后台调度；`vendor-mdxeditor` 不再进入入口 preload，NotesExport 仍保持运行时动态加载；新增 `verify-startup-build.mjs` 产物检查。
+- 后续约束：不得恢复 `createWindow` 无 `show:false` / 无 `ready-to-show` 的启动顺序，也不得让入口静态引用 `vendor-mdxeditor`；`notes-export=1` / `focusFloating=1` 不得加载 startupWarmup 或发起启动 dbRead 预热；修改启动预热后必须跑启动定向测试、`scripts/verify-startup-build.mjs`，并在所有收尾命令后最后跑 `npm run dev`。
+- 防复犯检查项：启动定向测试必须覆盖 boot splash 合同、dbRead 只调用一次、失败重试、Splash min/max gate 与 onFinish 单次触发；构建产物必须检查 `dist/index.html` 无 `vendor-mdxeditor` 且包含 `lm-boot-splash` 与 raw dbRead 预发起逻辑。
+- 关联模块：electron/main / index.html / SplashScreen / dbSnapshot / startupWarmup / startupReadiness / startupPreload / DailySummary / vite.config / verify-startup-build

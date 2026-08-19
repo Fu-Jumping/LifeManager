@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-06-20
+最后更新时间：2026-08-19
 
 ## 1. 我想改导航或页面入口
 
@@ -631,3 +631,38 @@
 - `resolveManualChunk`
 - `vendor-antd`
 - `npm run dev`
+
+## 18. 我想改启动预热、原生 boot splash、开屏门控或启动产物检查
+
+看：
+
+- 主进程启动顺序：`electron/main.ts`
+- 原生启动层与预发起 dbRead：`index.html`
+- React 开屏与最短/最长门控：`src/components/SplashScreen.tsx`
+- boot splash 接管：`src/startup/bootSplashBridge.ts`
+- 启动数据 single-flight：`src/services/dbSnapshot.ts`
+- 数据预热与图片预热：`src/services/startupWarmup.ts`
+- 就绪门控：`src/startup/startupReadiness.ts`
+- 后台预载调度：`src/startup/startupPreload.ts`
+- 关键图片清单：`src/startup/criticalAssets.ts`
+- 启动埋点：`src/services/startupTrace.ts`
+- 产物检查：`scripts/verify-startup-build.mjs`
+
+搜索：
+
+- `show: false`
+- `ready-to-show`
+- `lm-boot-splash`
+- `__lmRawDbSnapshotPromise`
+- `app:get-startup-snapshot`
+- `beginStartupWarmup`
+- `getStartupReadiness`
+- `scheduleStartupPreload`
+- `MIN_SPLASH_MS`
+- `vendor-mdxeditor`
+
+注意：
+
+- `notes-export=1` 与 `focusFloating=1` 入口不加载 startupWarmup，也不发起启动 dbRead 预热。
+- 修改 vite 分包时必须保持 NotesExportApp 仍能运行时加载 mdxeditor；`vendor-runtime` 承载 Vite preload-helper，不得删掉后让 App 重新静态引用 vendor-mdxeditor。
+- 改动启动预热后必须跑 `scripts/verify-startup-build.mjs`，并最后补一次 `npm run dev`。

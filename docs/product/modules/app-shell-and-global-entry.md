@@ -157,6 +157,28 @@ flowchart LR
 - 用户卡片作为设置入口，比单独放齿轮更有人格感
 - AI 浮窗让“随时叫出 AI”成为默认能力
 
+## 启动与开屏
+
+### 启动顺序
+
+1. 主进程完成数据库初始化后，先注册启动快照、本地文件协议与窗口 IPC。
+2. 主窗口以隐藏状态创建并开始加载 renderer，`ready-to-show` 后显示，避免空白窗口。
+3. renderer 先显示不依赖 React 的原生 boot splash。
+4. React `SplashScreen` 挂载后接管视觉并释放 boot splash。
+
+### 开屏节奏
+
+- 开屏页仍只在会话内首次显示，并受 `interface.showSplashScreen` 设置控制。
+- 最短显示约 4.5s；数据预热未完成时最多等待约 8s 后强制进入退出动画。
+- 退出动画保持约 1.2s。
+
+### 开屏期间的预热
+
+- 启动阶段全量 `db:read` 收敛为一次 single-flight，设置读取、每日总结和主题初始化复用同一快照链路。
+- 共享温室页面 chunk 通过后台调度器按优先级、延迟和并发上限预载。
+- 每日总结关键图片在开屏期间预取，`garden-ground.png` 使用高优先级。
+- 每日总结 MarkdownEditor 已改为 lazy，mdxeditor 资源不再出现在应用入口预加载列表。
+
 ## 状态与反馈
 
 - 开屏页只在会话内首次显示
@@ -181,5 +203,11 @@ flowchart LR
 
 - `src/App.tsx`
 - `src/components/SplashScreen.tsx`
+- `index.html`
+- `src/services/startupWarmup.ts`
+- `src/services/dbSnapshot.ts`
+- `src/startup/startupReadiness.ts`
+- `src/startup/startupPreload.ts`
+- `src/startup/criticalAssets.ts`
 - `src/components/UpdateNotification.tsx`
 - `src/components/UserOptionsModal.tsx`
