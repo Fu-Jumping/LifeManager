@@ -120,3 +120,20 @@
 - [x] 主要页面玻璃变量已接入统一材质 token。
 - [x] 已保护用户确认的滑动互斥按钮与主操作按钮基线。
 - [x] 已完成 lint、tsc、vite build 和 npm run dev 验证。
+
+## 遗留项补充
+
+本轮实际完成的是 L0-L4 基础设施、L2 控制带/工具栏、按钮体系和分段控件统一；L1 主内容卡片的逐卡重绘尚未完成。
+
+仍未迁移到统一 token 的典型卡片：
+
+- Statistics：指标卡、图表卡、明细卡、进度 KPI
+- TaskManager：任务卡、看板/四象限单元、日历任务块、甘特条、进度卡
+- DailySummary：睡眠/饮食/专注/日记/目标/明日计划六卡的内层材质
+- HealthRecord：睡眠/饮食主卡、饮水卡
+- HabitTracker / CountdownTimer：习惯卡、倒计时记录卡
+- Notes / JournalLibrary：文件行、编辑器内容块
+- ProjectCompanion：项目进度卡与记录流
+- UserOptions / AI：设置分区卡与候选卡
+
+后续应按页面逐个完成 L1 卡片迁移，再宣称全量完成。

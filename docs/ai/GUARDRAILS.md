@@ -236,6 +236,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-08-20
+- 错误现象：把“材质 token 建立 + 顶部控制带/按钮/分段控件统一”表述成“所有界面材质全部统一”，用户实际检查后仍看到大量主内容卡片保持原样式。
+- 错误方向：没有区分“基础设施和壳层接入 token”与“具体卡片 L1 材质重绘”；用 token 变量映射代替了逐卡片迁移，并把部分完成误报为全量完成。
+- 正确做法：全局材质统一必须按 L0-L4 分层逐项报告完成度；交付说明应明确列出已影响和未影响范围；卡片级 L1 未迁移时不得称“所有界面都做完”。
+- 触发条件：全局材质、按钮、视觉体系统一这类跨页面大范围任务。
+- 防复犯检查项：交付前 grep `--lm-material` 只能证明 token 被引用，不能证明卡片已重绘；必须抽查 Statistics 指标卡、TaskManager 任务卡、DailySummary 六卡、HealthRecord 睡眠/饮食卡、Notes 内容块等 L1 选择器；未完成项单独列出。
+- 关联模块：material-layering-spec / button system / all pages
+
 - 日期：2026-07-27
 - 错误现象：健康记录睡眠/饮食温室重构和细节打磨后，两个子界面的文字、图标、卡片、按钮比例相对任务管理、数据统计等已完成温室页面整体偏大；睡眠/饮食仍使用各自 Figma 图作为整页背景，导致从其他温室页切换到健康页时背景世界观断开，睡眠/饮食内部切换也有整页背景跳变感。
 - 错误方向：把健康页作为 shared greenhouse 背景体系之外的长期例外；把 Figma 背景图直接作为整页 scene background，而不是区分 App 统一整页背景与页面局部材质；细节打磨时只修装饰错位和按钮行为，没有重新核对页面比例与已完成温室页的密度基线。
@@ -2011,3 +2019,10 @@
 - 后续约束：任何新增的 DB 写入口都必须同步触发 raw snapshot 失效，不能只依赖重启读取新值；single-flight 只应覆盖“同一次读取窗口”，写入成功后必须允许下一次 `getDB()` 重新向主进程读取。
 - 防复犯检查项：必须保留 `src/services/db.snapshotInvalidation.test.ts` 覆盖“getDB -> updateDB -> getDB 重新读取”和“收到 DB_UPDATED_EVENT 后重新读取”；用户选项保存类回归必须覆盖关闭后重开弹窗仍显示新值。
 - 关联模块：dbSnapshot / services/db / settingsRepository / UserOptionsModal / DB_UPDATED_EVENT
+
+- 日期：2026-08-21
+- 对话类型：关键修改 / 交互重构
+- 对话摘要：用户要求重构笔记日记界面：删除顶部搜索/动作标题栏卡片，两个主卡直接顶到内容区顶部；原顶栏操作迁入左侧边卡片标题栏；去除旧“笔记工作区 / 工作区 basename / 工作区三点按钮”；把原右上三点菜单替换过来；新建笔记与新建文件夹提炼为单个新建按钮，搜索按钮只保留放大镜图标；点击搜索后左侧卡片变成搜索框加搜索结果区；笔记与日记改为滑动互斥切换。
+- 落地动作：新增 `NotesLibrarySidebarHeader` 共享组件，Notes 与 JournalLibrary 均删除 `NotesTopBar` 运行时渲染；场景根顶部 padding 归零；笔记更多菜单合并分享项、导出、刷新、复制工作区路径、打开/切换根目录；日记更多菜单承载分享、刷新和打开根目录；搜索改为显式 `isSearchOpen` 界面态，搜索期间隐藏笔记导入区；切换复用 `GreenhouseSegmentedControl`；同步更新 Notes/Journal 组件测试、`figma-greenhouse-parity.mjs` 检查、AI 模块文档与产品文档。
+- 后续约束：Notes / JournalLibrary 不得恢复顶部 `.notes-topbar` 运行时渲染；左侧标题栏不得重新显示 `笔记工作区`、工作区 basename 或旧的“工作区详情”三点按钮；搜索按钮必须保持仅放大镜图标，搜索打开后标题栏必须替换为搜索框且内容区必须切换为搜索结果；笔记/日记切换必须继续使用滑动互斥按钮，不能退回文字按钮或独立导航入口；数据边界仍保持 Notes 文件系统与 JournalLibrary lowdb `journals` 镜像分离。
+- 关联模块：Notes / JournalLibrary / NotesLibrarySidebarHeader / GreenhouseSegmentedControl / notes.css
