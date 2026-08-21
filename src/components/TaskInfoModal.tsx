@@ -7,7 +7,6 @@ import {
   InputNumber,
   Popconfirm,
   Progress,
-  Radio,
   Space,
   Tag,
   Typography,
@@ -27,6 +26,7 @@ import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import {
   GreenhouseModal,
   greenhouseModalFloatingPanelClassNames,
@@ -498,10 +498,17 @@ const TaskInfoModal: React.FC<Props> = ({
               destroyOnHidden
             >
               <div className="greenhouse-modal-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <Radio.Group value={supplementMode} onChange={(event) => setSupplementMode(event.target.value)}>
-                  <Radio value="absolute">{TEXT.editAbsolute}</Radio>
-                  <Radio value="delta">{TEXT.editDelta}</Radio>
-                </Radio.Group>
+                <GreenhouseSegmentedControl
+                  options={[
+                    { value: 'absolute', label: TEXT.editAbsolute },
+                    { value: 'delta', label: TEXT.editDelta },
+                  ]}
+                  value={supplementMode}
+                  onChange={setSupplementMode}
+                  ariaLabel="补录方式"
+                  className="task-info-modal__supplement-mode"
+                  testId="task-info-supplement-mode-switch"
+                />
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <div style={{ width: 88, color: 'var(--color-text-secondary)' }}>
                     {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}

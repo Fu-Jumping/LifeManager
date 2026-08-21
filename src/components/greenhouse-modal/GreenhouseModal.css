@@ -767,17 +767,27 @@
 
 .greenhouse-modal__footer .ant-btn-primary {
   overflow: hidden;
-  border-color: rgba(68, 139, 71, 0.72);
-  background: linear-gradient(135deg, #5da66a, #357f49);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
   background-repeat: no-repeat;
-  box-shadow: 0 10px 20px rgba(53, 127, 73, 0.24);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .greenhouse-modal__footer .ant-btn-primary:hover,
 .greenhouse-modal__footer .ant-btn-primary:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(230, 255, 206, 0.28), transparent 54%),
-    linear-gradient(135deg, #6ab575, #3c8d51);
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  background-repeat: no-repeat;
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .greenhouse-modal__footer .ant-btn-default {
@@ -1004,8 +1014,13 @@
 }
 
 .greenhouse-modal-floating-panel .ant-picker-ok .ant-btn-primary {
-  border-color: rgba(68, 139, 71, 0.68);
-  background: linear-gradient(135deg, #5da66a, #357f49);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .greenhouse-modal-floating-panel.ant-popconfirm .ant-popover-inner {
@@ -1244,8 +1259,13 @@
 
 .greenhouse-modal-compat.ant-modal .ant-modal-footer .ant-btn-primary,
 .greenhouse-modal-drawer .ant-btn-primary {
-  border-color: rgba(68, 139, 71, 0.7);
-  background: linear-gradient(135deg, #5da66a, #357f49);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .greenhouse-modal-compat--confirm.ant-modal-confirm .ant-modal-confirm-body,
@@ -1293,12 +1313,13 @@
 }
 
 .progress-task-inline-editor-greenhouse__modes {
-  display: grid;
-  gap: 6px;
+  width: 100%;
+  min-width: 220px;
 }
 
-.progress-task-inline-editor-greenhouse__modes .ant-radio-wrapper {
-  color: rgba(36, 70, 44, 0.86);
+.progress-task-inline-editor-greenhouse__modes .greenhouse-segmented-control__button {
+  min-height: 30px;
+  font-size: 13px;
 }
 
 .progress-task-inline-editor-greenhouse__row {
@@ -1653,6 +1674,94 @@
   background-color: rgba(91, 139, 83, 0.28);
 }
 
+.greenhouse-modal__shell .greenhouse-segmented-control {
+  --greenhouse-segment-green: #1f6b37;
+  border-color: rgba(91, 139, 83, 0.32);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    var(--greenhouse-modal-condensation-mist),
+    var(--greenhouse-modal-condensation-droplets),
+    var(--greenhouse-modal-condensation-streaks),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(248, 252, 236, 0.16)),
+    var(--greenhouse-modal-panel);
+  background-repeat: no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 640px 640px, 560px 560px, 760px 760px, 100% 100%, 100% 100%;
+  background-position: center, 82px 206px, 236px -142px, -284px 132px, center, center;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 0 rgba(124, 161, 108, 0.12),
+    0 6px 14px rgba(55, 78, 32, 0.1);
+}
+
+.greenhouse-modal__shell .greenhouse-segmented-control__thumb {
+  border-color: rgba(226, 238, 214, 0.68);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
+    linear-gradient(135deg, #2b7b45, var(--greenhouse-segment-green));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(0, 42, 22, 0.18),
+    0 6px 12px rgba(32, 98, 54, 0.18);
+}
+
+.greenhouse-modal__shell .greenhouse-segmented-control__button {
+  color: #285334;
+  min-height: 34px;
+}
+
+.greenhouse-modal__shell .greenhouse-segmented-control__button.is-active {
+  color: #fbfbf5;
+  text-shadow: 0 1px 8px rgba(0, 45, 25, 0.24);
+}
+
+.habit-form__time-of-day {
+  width: 100%;
+}
+
+.task-edit-greenhouse-form__time-mode {
+  width: 100%;
+  max-width: 360px;
+}
+
+.diet-entry-modal__feeling {
+  width: 100%;
+}
+
+.diet-entry-modal__feeling .greenhouse-segmented-control__button {
+  min-height: 52px;
+  padding-inline: 4px;
+}
+
+.diet-entry-modal__feeling-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  line-height: 1.2;
+  font-size: 12px;
+}
+
+.course-edit-modal__week-type {
+  width: 150px;
+}
+
+.course-edit-modal__week-type .greenhouse-segmented-control__button {
+  min-height: 28px;
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.task-info-modal__supplement-mode {
+  width: 100%;
+  min-width: 220px;
+}
+
+.task-info-modal__supplement-mode .greenhouse-segmented-control__button {
+  min-height: 30px;
+  font-size: 13px;
+}
+
 .greenhouse-modal__shell .ant-input:hover,
 .greenhouse-modal__shell .ant-picker:hover,
 .greenhouse-modal__shell .ant-input-number:hover,
@@ -1711,6 +1820,15 @@
 
 .task-date-config-greenhouse__mode .ant-radio-button-wrapper {
   text-align: center;
+}
+
+.task-date-config-greenhouse__mode-switch {
+  width: 100%;
+}
+
+.task-date-config-greenhouse__progress-type-switch {
+  width: 100%;
+  max-width: 240px;
 }
 
 .task-date-config-greenhouse__section {
@@ -2373,13 +2491,13 @@
 }
 
 .progress-task-supplement-greenhouse__modes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
+  width: 100%;
+  min-width: 220px;
 }
 
-.progress-task-supplement-greenhouse__modes .ant-radio-wrapper {
-  color: rgba(36, 70, 44, 0.86);
+.progress-task-supplement-greenhouse__modes .greenhouse-segmented-control__button {
+  min-height: 30px;
+  font-size: 13px;
 }
 
 .progress-task-supplement-greenhouse__row {

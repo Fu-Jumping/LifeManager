@@ -1,5 +1,5 @@
 import React from 'react';
-import { InputNumber, Radio, Select, Slider, Switch } from 'antd';
+import { InputNumber, Select, Slider, Switch } from 'antd';
 import { SettingOutlined } from '@ant-design/icons';
 import type {
   FocusClockDisplayMode,
@@ -7,6 +7,7 @@ import type {
   FocusFloatingLayoutPreset,
   FocusTimeSize,
 } from '../../types';
+import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { FOCUS_FLOATING_SIZE_LIMITS } from '../../focus-floating/focusFloatingDisplaySettings';
 
@@ -215,39 +216,33 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>显示内容</div>
-      <Radio.Group
+      <GreenhouseSegmentedControl
+        options={[
+          { value: 'timer', label: '计时器' },
+          { value: 'clock', label: '时钟' },
+          { value: 'both', label: '全部' },
+        ]}
         value={clockMode}
-        onChange={(event) => onClockModeChange(event.target.value as FocusClockDisplayMode)}
-        size="small"
-        style={{ width: '100%' }}
-      >
-        <Radio.Button value="timer" style={{ width: '33%', textAlign: 'center' }}>
-          计时器
-        </Radio.Button>
-        <Radio.Button value="clock" style={{ width: '33%', textAlign: 'center' }}>
-          时钟
-        </Radio.Button>
-        <Radio.Button value="both" style={{ width: '33%', textAlign: 'center' }}>
-          全部
-        </Radio.Button>
-      </Radio.Group>
+        onChange={(value) => onClockModeChange(value as FocusClockDisplayMode)}
+        ariaLabel="显示内容"
+        className="focus-settings-panel__segmented focus-display-panel__clock-mode"
+        testId="focus-display-clock-mode-switch"
+      />
     </div>
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时钟制式</div>
-      <Radio.Group
+      <GreenhouseSegmentedControl
+        options={[
+          { value: '24h', label: '24 小时制' },
+          { value: '12h', label: '12 小时制' },
+        ]}
         value={clockHourCycle}
-        onChange={(event) => onClockHourCycleChange(event.target.value as FocusClockHourCycle)}
-        size="small"
-        style={{ width: '100%' }}
-      >
-        <Radio.Button value="24h" style={{ width: '50%', textAlign: 'center' }}>
-          24 小时制
-        </Radio.Button>
-        <Radio.Button value="12h" style={{ width: '50%', textAlign: 'center' }}>
-          12 小时制
-        </Radio.Button>
-      </Radio.Group>
+        onChange={(value) => onClockHourCycleChange(value as FocusClockHourCycle)}
+        ariaLabel="时钟制式"
+        className="focus-settings-panel__segmented focus-display-panel__hour-cycle"
+        testId="focus-display-hour-cycle-switch"
+      />
     </div>
 
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
@@ -257,22 +252,18 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时间字号</div>
-      <Radio.Group
+      <GreenhouseSegmentedControl
+        options={[
+          { value: 'compact', label: '紧凑' },
+          { value: 'normal', label: '标准' },
+          { value: 'large', label: '放大' },
+        ]}
         value={timeSize}
-        onChange={(event) => onTimeSizeChange(event.target.value as FocusTimeSize)}
-        size="small"
-        style={{ width: '100%' }}
-      >
-        <Radio.Button value="compact" style={{ width: '33%', textAlign: 'center' }}>
-          紧凑
-        </Radio.Button>
-        <Radio.Button value="normal" style={{ width: '34%', textAlign: 'center' }}>
-          标准
-        </Radio.Button>
-        <Radio.Button value="large" style={{ width: '33%', textAlign: 'center' }}>
-          放大
-        </Radio.Button>
-      </Radio.Group>
+        onChange={(value) => onTimeSizeChange(value as FocusTimeSize)}
+        ariaLabel="时间字号"
+        className="focus-settings-panel__segmented focus-display-panel__time-size"
+        testId="focus-display-time-size-switch"
+      />
     </div>
 
     <div style={{ marginBottom: 16 }}>
@@ -293,22 +284,18 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>悬浮窗版式</div>
-      <Radio.Group
+      <GreenhouseSegmentedControl
+        options={[
+          { value: 'compact', label: '紧凑' },
+          { value: 'standard', label: '标准' },
+          { value: 'bar', label: '横条' },
+        ]}
         value={floatingLayoutPreset}
-        onChange={(event) => onFloatingLayoutPresetChange(event.target.value as FocusFloatingLayoutPreset)}
-        size="small"
-        style={{ width: '100%' }}
-      >
-        <Radio.Button value="compact" style={{ width: '33%', textAlign: 'center' }}>
-          紧凑
-        </Radio.Button>
-        <Radio.Button value="standard" style={{ width: '34%', textAlign: 'center' }}>
-          标准
-        </Radio.Button>
-        <Radio.Button value="bar" style={{ width: '33%', textAlign: 'center' }}>
-          横条
-        </Radio.Button>
-      </Radio.Group>
+        onChange={(value) => onFloatingLayoutPresetChange(value as FocusFloatingLayoutPreset)}
+        ariaLabel="悬浮窗版式"
+        className="focus-settings-panel__segmented focus-display-panel__layout"
+        testId="focus-display-layout-switch"
+      />
     </div>
 
     <SizeControl

@@ -9,7 +9,6 @@ import {
   Image,
   Input,
   InputNumber,
-  Radio,
   Select,
   Space,
   Tag,
@@ -44,6 +43,7 @@ import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
@@ -588,37 +588,25 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           </div>
 
           <Form.Item name="feeling" label="吃完感觉" style={{ marginBottom: 12 }}>
-            <Radio.Group style={{ width: '100%' }}>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-                  gap: 6,
-                }}
-              >
-                {FEELING_OPTIONS.map((option) => (
-                  <Radio.Button
-                    key={option.value}
-                    value={option.value}
-                    style={{
-                      height: 'auto',
-                      borderRadius: 12,
-                      textAlign: 'center',
-                      padding: '8px 4px',
-                    }}
-                  >
+            <GreenhouseSegmentedControl
+              options={FEELING_OPTIONS.map((option) => ({
+                value: option.value,
+                label: (
+                  <span className="diet-quick-entry-card__feeling-label">
                     <GeneratedIcon
                       name={option.iconName}
                       size={18}
                       label={option.label}
                       decorative
-                      style={{ marginBottom: 2 }}
                     />
-                    <div style={{ fontSize: 11, lineHeight: 1.1 }}>{option.label}</div>
-                  </Radio.Button>
-                ))}
-              </div>
-            </Radio.Group>
+                    <span>{option.label}</span>
+                  </span>
+                ),
+              }))}
+              ariaLabel="吃完感觉"
+              className="diet-quick-entry-card__feeling"
+              testId="diet-quick-entry-feeling-switch"
+            />
           </Form.Item>
 
           <Collapse

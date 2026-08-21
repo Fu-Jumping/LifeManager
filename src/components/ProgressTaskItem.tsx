@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, InputNumber, Popover, Progress, Radio, Space, Tag, Typography, message } from 'antd';
+import { Button, InputNumber, Popover, Progress, Space, Tag, Typography, message } from 'antd';
 import { ClockCircleOutlined, EditOutlined, MinusOutlined, PlayCircleFilled, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { ProgressRecord, Task } from '../types';
@@ -11,6 +11,7 @@ import {
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 import './ProgressTaskItem.css';
 
@@ -153,14 +154,17 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
               content={
                 <div className="progress-task-inline-editor-greenhouse progress-task-inline-editor-greenhouse--time">
-                  <Radio.Group
-                    className="progress-task-inline-editor-greenhouse__modes"
+                  <GreenhouseSegmentedControl
+                    options={[
+                      { value: 'absolute', label: TEXT.editAbsolute },
+                      { value: 'delta', label: TEXT.editDelta },
+                    ]}
                     value={editMode}
-                    onChange={(event) => setEditMode(event.target.value)}
-                  >
-                    <Radio value="absolute">{TEXT.editAbsolute}</Radio>
-                    <Radio value="delta">{TEXT.editDelta}</Radio>
-                  </Radio.Group>
+                    onChange={setEditMode}
+                    ariaLabel="补录方式"
+                    className="progress-task-inline-editor-greenhouse__modes"
+                    testId="progress-task-inline-edit-mode-switch"
+                  />
                   <div className="progress-task-inline-editor-greenhouse__row">
                     <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
                   </div>

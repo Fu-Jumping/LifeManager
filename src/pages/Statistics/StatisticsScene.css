@@ -8,13 +8,13 @@
   --statistics-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
   --statistics-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
   --statistics-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
-  --statistics-glass-blur: 7px;
-  --statistics-glass-saturate: 148%;
-  --statistics-glass-shell: rgba(253, 252, 244, 0.66);
-  --statistics-glass-tray: rgba(249, 252, 238, 0.6);
+  --statistics-glass-blur: var(--lm-material-blur);
+  --statistics-glass-saturate: var(--lm-material-saturate);
+  --statistics-glass-shell: var(--lm-material-float);
+  --statistics-glass-tray: var(--lm-material-float-strong);
   --statistics-glass-card: rgba(255, 253, 238, 0.72);
-  --statistics-glass-control: rgba(255, 254, 244, 0.74);
-  --statistics-glass-border: rgba(213, 226, 195, 0.86);
+  --statistics-glass-control: var(--lm-material-control-strong);
+  --statistics-glass-border: var(--lm-material-border);
   --statistics-glass-top-highlight: rgba(255, 255, 255, 0.84);
   --statistics-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --statistics-glass-bottom-edge: rgba(127, 166, 113, 0.18);
@@ -172,72 +172,19 @@
 }
 
 .statistics-range-tabs {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: center;
   flex: 0 0 clamp(214px, 15.2vw, 252px);
-  gap: 0;
-  padding: 4px;
-  white-space: nowrap;
-  overflow: hidden;
+  width: clamp(214px, 15.2vw, 252px);
+  min-width: 0;
 }
 
-.statistics-range-tabs__thumb {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  z-index: 0;
-  width: calc((100% - 8px) / var(--statistics-range-count, 4));
-  border: 1px solid rgba(226, 238, 214, 0.68);
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
-    linear-gradient(135deg, #2b7b45, var(--statistics-green));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(0, 42, 22, 0.18),
-    0 6px 12px rgba(32, 98, 54, 0.18);
-  transform: translateX(calc(var(--statistics-range-index, 0) * 100%));
-  transition: transform 220ms ease;
-  pointer-events: none;
-}
-
-.statistics-range-tabs button,
-.statistics-category-nav button,
-.statistics-section-pager button,
-.statistics-stage__arrow {
-  border: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  cursor: pointer;
-}
-
-.statistics-range-tabs button {
-  position: relative;
-  z-index: 1;
-  border-radius: 22px;
+.statistics-range-tabs .greenhouse-segmented-control__button {
   padding: 6px 7px;
   line-height: 18px;
   font-size: clamp(12px, 0.78vw, 14px);
   white-space: nowrap;
-  transition: color 180ms ease, transform 180ms ease, text-shadow 180ms ease;
 }
 
-.statistics-range-tabs button.is-active {
-  color: #fbfbf5;
-  font-weight: 600;
-}
-
-.statistics-range-tabs button:not(.is-active):hover {
-  color: var(--statistics-green-dark);
-  transform: translateY(-1px);
-}
-
-.statistics-range-tabs button:active,
-.statistics-category-nav button:active,
+.statistics-range-tabs .greenhouse-segmented-control__button:active,
 .statistics-export-button:active {
   transform: translateY(1px) scale(0.98);
 }
@@ -333,15 +280,10 @@
 .statistics-category-nav {
   position: relative;
   justify-self: stretch;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(62px, 1fr));
-  align-items: center;
-  justify-content: center;
-  gap: 0;
   max-width: 100%;
   min-height: 42px;
   border: 1px solid rgba(213, 226, 195, 0.82);
-  border-radius: 34px;
+  border-radius: 999px;
   background:
     linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
     var(--statistics-glass-condensation-mist),
@@ -362,63 +304,32 @@
   overflow: hidden;
 }
 
-.statistics-category-nav__thumb {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  z-index: 0;
-  width: calc((100% - 8px) / var(--statistics-category-count, 5));
-  border: 1px solid rgba(226, 238, 214, 0.68);
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
-    linear-gradient(135deg, #2b7b45, var(--statistics-green));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(0, 42, 22, 0.18),
-    0 6px 12px rgba(32, 98, 54, 0.18);
-  transform: translateX(calc(var(--statistics-category-index, 0) * 100%));
-  transition: transform 220ms ease;
-  pointer-events: none;
-}
-
-.statistics-category-nav button {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
+.statistics-category-nav .greenhouse-segmented-control__button {
   height: 34px;
-  border-radius: 22px;
   padding: 0 8px;
   font-size: clamp(13px, 0.9vw, 16px);
   white-space: nowrap;
-  transition: color 180ms ease, transform 180ms ease, text-shadow 180ms ease;
 }
 
-.statistics-category-nav button img {
+.statistics-category-nav .greenhouse-segmented-control__button img {
   width: 16px;
   height: 16px;
   object-fit: contain;
   transition: filter 160ms ease, opacity 160ms ease;
 }
 
-.statistics-category-nav button:not(.is-active) img {
+.statistics-category-nav .greenhouse-segmented-control__button:not(.is-active) img {
   opacity: 0.92;
   filter: sepia(0.2) saturate(1.2) hue-rotate(42deg) brightness(0.72);
 }
 
-.statistics-category-nav button.is-active {
+.statistics-category-nav .greenhouse-segmented-control__button.is-active {
   color: #f5f5eb;
   font-weight: 600;
   text-shadow: 0 1px 8px rgba(0, 45, 25, 0.24);
 }
 
-.statistics-category-nav button.is-active img {
+.statistics-category-nav .greenhouse-segmented-control__button.is-active img {
   filter: brightness(0) invert(1);
   opacity: 0.96;
 }
@@ -1149,6 +1060,13 @@
   font-weight: 700;
 }
 
+.statistics-section-pager button,
+.statistics-stage__arrow {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
 .statistics-section-pager div {
   display: inline-flex;
   align-items: center;
@@ -1245,7 +1163,7 @@
     flex-basis: 208px;
   }
 
-  .statistics-range-tabs button {
+  .statistics-range-tabs .greenhouse-segmented-control__button {
     padding-inline: 6px;
   }
 
@@ -1253,8 +1171,7 @@
     padding-inline: 12px;
   }
 
-  .statistics-category-nav button {
-    min-width: 72px;
+  .statistics-category-nav .greenhouse-segmented-control__button {
     gap: 5px;
   }
 
@@ -1295,8 +1212,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .statistics-stage__track,
-  .statistics-category-nav__thumb,
-  .statistics-range-tabs__thumb {
+  .statistics-category-nav .greenhouse-segmented-control__thumb,
+  .statistics-range-tabs .greenhouse-segmented-control__thumb {
     transition: none;
   }
 }

@@ -1,8 +1,9 @@
 import React from 'react';
-import { Radio, Select, Tooltip } from 'antd';
+import { Select, Tooltip } from 'antd';
 import { PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
@@ -72,32 +73,32 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
       >
         <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
           <span>完成任务</span>
-          <Radio.Group
+          <GreenhouseSegmentedControl
             className="task-manager-filter-panel__radio"
-            optionType="button"
-            buttonStyle="solid"
-            value={showCompleted}
-            disabled={!showCompletedApplies}
-            onChange={(event) => onShowCompletedChange(event.target.value)}
             options={[
-              { label: '隐藏已完成', value: false },
-              { label: '显示全部', value: true },
+              { value: 'false', label: '隐藏已完成' },
+              { value: 'true', label: '显示全部' },
             ]}
+            value={String(showCompleted)}
+            onChange={(value) => onShowCompletedChange(value === 'true')}
+            ariaLabel="完成任务显示"
+            disabled={!showCompletedApplies}
+            testId="task-manager-filter-show-completed-switch"
           />
         </label>
         {activeView === 'kanban' ? (
           <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
             <span>看板分组</span>
-            <Radio.Group
+            <GreenhouseSegmentedControl
               className="task-manager-filter-panel__radio"
-              optionType="button"
-              buttonStyle="solid"
-              value={kanbanGroupBy}
-              onChange={(event) => onKanbanGroupByChange(event.target.value)}
               options={[
-                { label: '按状态', value: 'status' },
-                { label: '按场景', value: 'scene' },
+                { value: 'status', label: '按状态' },
+                { value: 'scene', label: '按场景' },
               ]}
+              value={kanbanGroupBy}
+              onChange={onKanbanGroupByChange}
+              ariaLabel="看板分组"
+              testId="task-manager-filter-kanban-group-switch"
             />
           </label>
         ) : null}

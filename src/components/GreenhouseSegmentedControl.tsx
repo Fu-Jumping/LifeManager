@@ -6,15 +6,17 @@ export interface GreenhouseSegmentedOption<T extends string = string> {
   label: React.ReactNode;
   icon?: React.ReactNode;
   panelId?: string;
+  ariaLabel?: string;
 }
 
 interface GreenhouseSegmentedControlProps<T extends string = string> {
   options: GreenhouseSegmentedOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
+  value?: T;
+  onChange?: (value: T) => void;
   ariaLabel: string;
   className?: string;
   testId?: string;
+  disabled?: boolean;
 }
 
 function GreenhouseSegmentedControl<T extends string>({
@@ -24,15 +26,17 @@ function GreenhouseSegmentedControl<T extends string>({
   ariaLabel,
   className = '',
   testId,
+  disabled = false,
 }: GreenhouseSegmentedControlProps<T>) {
-  const activeIndex = Math.max(0, options.findIndex((option) => option.value === value));
-  const rootClassName = ['greenhouse-segmented-control', className].filter(Boolean).join(' ');
+  const activeIndex = value == null ? 0 : Math.max(0, options.findIndex((option) => option.value === value));
+  const rootClassName = ['greenhouse-segmented-control', disabled ? 'is-disabled' : '', className].filter(Boolean).join(' ');
 
   return (
     <div
       className={rootClassName}
       role="tablist"
       aria-label={ariaLabel}
+      aria-disabled={disabled}
       data-testid={testId}
       style={{
         '--segment-count': options.length,
@@ -52,9 +56,12 @@ function GreenhouseSegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={selected}
+            aria-label={option.ariaLabel}
             aria-controls={option.panelId}
             className={`greenhouse-segmented-control__button${selected ? ' is-active' : ''}`}
-            onClick={() => onChange(option.value)}
+            disabled={disabled}
+            aria-disabled={disabled}
+            onClick={() => onChange?.(option.value)}
           >
             {option.icon ? <span className="greenhouse-segmented-control__icon" aria-hidden="true">{option.icon}</span> : null}
             <span className="greenhouse-segmented-control__label">{option.label}</span>

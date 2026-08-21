@@ -43,10 +43,10 @@
   --habit-glass-mist: var(--greenhouse-glass-condensation-mist);
   --habit-glass-droplets: var(--greenhouse-glass-condensation-droplets);
   --habit-glass-streaks: var(--greenhouse-glass-condensation-streaks);
-  --habit-glass-shell: rgba(253, 252, 244, 0.66);
-  --habit-glass-tray: rgba(249, 252, 238, 0.58);
-  --habit-glass-base: rgba(249, 252, 243, 0.8);
-  --habit-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --habit-glass-shell: var(--lm-material-float);
+  --habit-glass-tray: var(--lm-material-float-strong);
+  --habit-glass-base: var(--lm-material-control-strong);
+  --habit-glass-tray-base: var(--lm-material-control-strong);
   --habit-texture-opacity: 0.18;
   min-height: 0;
   height: 100%;
@@ -269,9 +269,27 @@
 
 .habit-tracker-scene__panel-actions .ant-btn-primary,
 .habit-tracker-scene__manage-heading .ant-btn-primary {
-  border-radius: 12px;
-  background: #447a36;
-  box-shadow: 0 4px 6px rgba(38, 67, 3, 0.12);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
+}
+
+.habit-tracker-scene__panel-actions .ant-btn-primary:hover,
+.habit-tracker-scene__manage-heading .ant-btn-primary:hover,
+.habit-tracker-scene__panel-actions .ant-btn-primary:focus-visible,
+.habit-tracker-scene__manage-heading .ant-btn-primary:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .habit-tracker-scene__habit-list {
@@ -685,16 +703,25 @@
 .habit-tracker-scene__empty-copy .ant-btn {
   min-width: 132px;
   height: 36px;
-  border: 0;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(62, 133, 69, 0.96), rgba(39, 104, 49, 0.96));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 4px 10px rgba(38, 67, 3, 0.12);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
-.habit-tracker-scene__empty-copy .ant-btn:hover {
-  background: linear-gradient(180deg, rgba(71, 143, 77, 0.98), rgba(43, 114, 54, 0.98));
+.habit-tracker-scene__empty-copy .ant-btn:hover,
+.habit-tracker-scene__empty-copy .ant-btn:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .habit-tracker-scene__overview-decor {

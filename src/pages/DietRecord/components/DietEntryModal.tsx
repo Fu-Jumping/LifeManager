@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Form, Input, Radio, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
+import { Form, Input, TimePicker, Button, Select, Space, Typography, App, theme, InputNumber } from 'antd';
 import { CameraOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -15,6 +15,7 @@ import {
   TAG_LABELS,
 } from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
@@ -370,28 +371,20 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
 
         <section className="greenhouse-modal-section-card">
         <Form.Item name="feeling" label="吃完感觉如何" style={{ marginBottom: 0 }}>
-          <Radio.Group style={{ width: '100%', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-            {FEELING_OPTIONS.map(opt => (
-              <Radio.Button 
-                key={opt.value} 
-                value={opt.value} 
-                style={{ 
-                  flex: 1, 
-                  textAlign: 'center', 
-                  padding: '8px 4px', 
-                  height: 'auto',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  lineHeight: 1.2
-                }}
-              >
-                <GeneratedIcon name={opt.iconName} size={24} label={opt.label} decorative style={{ marginBottom: 4 }} />
-                <div style={{ fontSize: 12 }}>{opt.label}</div>
-              </Radio.Button>
-            ))}
-          </Radio.Group>
+          <GreenhouseSegmentedControl
+            options={FEELING_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: (
+                <span className="diet-entry-modal__feeling-label">
+                  <GeneratedIcon name={opt.iconName} size={24} label={opt.label} decorative />
+                  <span>{opt.label}</span>
+                </span>
+              ),
+            }))}
+            ariaLabel="吃完感觉"
+            className="diet-entry-modal__feeling"
+            testId="diet-entry-feeling-switch"
+          />
         </Form.Item>
         </section>
       </Form>

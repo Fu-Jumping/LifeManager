@@ -111,10 +111,10 @@ describe('TaskDatePicker project input', () => {
     expect(screen.getByTestId('task-date-config-greenhouse-modal')).toBeInTheDocument();
     expect(document.querySelector('.greenhouse-modal--form')).toBeInTheDocument();
     expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '重复' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '项目' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '单日' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '范围' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '重复' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '项目' })).toBeInTheDocument();
   });
 
   it('切换为时长型时，保存结果应强制回落到预设单位', async () => {
@@ -138,12 +138,7 @@ describe('TaskDatePicker project input', () => {
     );
 
     const dialog = await openConfigDialog();
-    fireEvent.click(
-      (within(dialog)
-        .getAllByRole('radio')
-        .find((radio) => (radio as HTMLInputElement).value === 'time')
-        ?.closest('label') || within(dialog).getAllByRole('radio').find((radio) => (radio as HTMLInputElement).value === 'time')) as HTMLElement,
-    );
+    fireEvent.click(within(dialog).getByRole('tab', { name: '时长' }));
 
     await clickProjectConfigSave();
 

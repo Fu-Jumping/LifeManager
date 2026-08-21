@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag, Radio } from 'antd';
+import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -12,6 +12,7 @@ import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 import { IconLabel } from './generated-icons/IconLabel';
 
@@ -331,10 +332,17 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </Form.Item>
 
               <Form.Item label="时间安排" className="task-edit-greenhouse-form__time">
-                <Radio.Group value={timeMode} onChange={(event) => setTimeMode(event.target.value)} buttonStyle="solid">
-                  <Radio.Button value="all_day">全天任务</Radio.Button>
-                  <Radio.Button value="time">指定时间</Radio.Button>
-                </Radio.Group>
+                <GreenhouseSegmentedControl
+                  options={[
+                    { value: 'all_day', label: '全天任务' },
+                    { value: 'time', label: '指定时间' },
+                  ]}
+                  value={timeMode}
+                  onChange={setTimeMode}
+                  ariaLabel="时间安排"
+                  className="task-edit-greenhouse-form__time-mode"
+                  testId="task-edit-time-mode-switch"
+                />
 
                 {timeMode === 'time' && (
                   <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>

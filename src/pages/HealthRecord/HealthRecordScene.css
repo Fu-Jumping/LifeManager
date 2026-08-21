@@ -14,7 +14,7 @@
   --health-record-border-strong: rgba(181, 200, 158, 0.88);
   --health-record-glass: rgba(253, 252, 247, 0.78);
   --health-record-glass-strong: rgba(255, 255, 250, 0.9);
-  --health-record-glass-shell: rgba(253, 252, 244, 0.66);
+  --health-record-glass-shell: var(--lm-material-float);
   --health-record-glass-border: rgba(213, 226, 195, 0.86);
   --health-record-glass-shadow: rgba(72, 102, 67, 0.1);
   --health-record-glass-blur: 7px;
@@ -1106,20 +1106,27 @@
   z-index: 1;
   height: 36px;
   padding-inline: 16px;
-  border: 1px solid #d8e1ca;
-  border-radius: 12px;
-  color: #206236;
-  background: #e5ecd6;
-  box-shadow: none;
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  color: var(--lm-primary-action-text);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  box-shadow: var(--lm-primary-action-shadow);
   font-size: 14px;
   font-weight: 650;
 }
 
 .health-sleep-import-confirm.ant-btn:hover,
 .health-sleep-import-confirm.ant-btn:focus-visible {
-  border-color: #c4d4ae;
-  color: #084b2a;
-  background: #dce8c8;
+  border-color: var(--lm-primary-action-border-hover);
+  color: var(--lm-primary-action-text);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .health-sleep-import-confirm.ant-btn:disabled,
@@ -1430,24 +1437,25 @@
 }
 
 .health-diet-entry-column .ant-btn-primary {
-  border-color: rgba(86, 157, 102, 0.88);
+  border-color: var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.02)),
-    #65a77b;
-  box-shadow:
-    0 9px 18px rgba(32, 98, 54, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .health-diet-entry-column .ant-btn-primary:hover,
 .health-diet-entry-column .ant-btn-primary:focus-visible {
-  border-color: rgba(63, 136, 80, 0.9);
+  border-color: var(--lm-primary-action-border-hover);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.04)),
-    #5f9d74;
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
   box-shadow:
-    0 12px 24px rgba(32, 98, 54, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .health-diet-entry-column .ant-btn:active {
@@ -1792,9 +1800,25 @@
 }
 
 .health-record-card-button.ant-btn-primary {
-  border-color: rgba(95, 159, 105, 0.86);
-  background: #65a77b;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
+}
+
+.health-record-card-button.ant-btn-primary:hover,
+.health-record-card-button.ant-btn-primary:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .health-record-card-button.ant-btn {

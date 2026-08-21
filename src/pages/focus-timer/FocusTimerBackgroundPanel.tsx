@@ -1,7 +1,8 @@
 import React from 'react';
-import { Button, InputNumber, Popconfirm, Radio, Select } from 'antd';
+import { Button, InputNumber, Popconfirm, Select } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
+import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
@@ -172,19 +173,17 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
 
       <div style={{ marginBottom: 12 }}>
         <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
-        <Radio.Group
+        <GreenhouseSegmentedControl
+          options={[
+            { value: 'static', label: '固定' },
+            { value: 'random_timer', label: '定时随机' },
+          ]}
           value={bgMode}
-          onChange={(event) => onBgModeChange(event.target.value as 'static' | 'random_timer')}
-          size="small"
-          style={{ width: '100%' }}
-        >
-          <Radio.Button value="static" style={{ width: '50%', textAlign: 'center' }}>
-            固定
-          </Radio.Button>
-          <Radio.Button value="random_timer" style={{ width: '50%', textAlign: 'center' }}>
-            定时随机
-          </Radio.Button>
-        </Radio.Group>
+          onChange={(value) => onBgModeChange(value as 'static' | 'random_timer')}
+          ariaLabel="背景切换模式"
+          className="focus-settings-panel__segmented focus-background-panel__mode"
+          testId="focus-background-mode-switch"
+        />
       </div>
 
       {bgMode === 'random_timer' ? (

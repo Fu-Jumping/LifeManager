@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 
 import type { DBData } from '../../types';
+import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import type { StatisticsExportTemplate, StatisticsRangeType } from '../Statistics/exportLogic';
 import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
@@ -478,9 +479,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     ['custom', '自定义'],
   ];
   const activeCategory = getStatisticsCategory(activeCategoryKey);
-  const activeCategoryIndex = Math.max(0, STATISTICS_CATEGORIES.findIndex((category) => category.key === activeCategoryKey));
   const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const activeRangeIndex = Math.max(0, rangeTypes.findIndex(([value]) => value === rangeType));
   const activeScreens = activeCategory.screens;
   const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
@@ -575,33 +574,14 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       <section className="statistics-workspace" data-testid="statistics-workspace">
         <header className="statistics-topbar" data-testid="statistics-topbar">
           <div className="statistics-topbar__range">
-            <div
+            <GreenhouseSegmentedControl
               className="statistics-range-tabs"
-              role="radiogroup"
-              aria-label="统计区间"
-              style={{
-                '--statistics-range-index': activeRangeIndex,
-                '--statistics-range-count': rangeTypes.length,
-              } as React.CSSProperties}
-            >
-              <span
-                className="statistics-range-tabs__thumb"
-                data-testid="statistics-range-tabs-thumb"
-                aria-hidden="true"
-              />
-              {rangeTypes.map(([value, label]) => (
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={rangeType === value}
-                  className={rangeType === value ? 'is-active' : ''}
-                  key={value}
-                  onClick={() => onRangeTypeChange(value as StatisticsRangeType)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+              options={rangeTypes.map(([value, label]) => ({ value, label }))}
+              value={rangeType}
+              onChange={(value) => onRangeTypeChange(value as StatisticsRangeType)}
+              ariaLabel="统计区间"
+              testId="statistics-range-tabs"
+            />
             <div
               className={`statistics-range-picker statistics-range-picker--${rangeType}`}
               data-testid="statistics-range-picker"
@@ -609,35 +589,28 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               {renderRangePicker()}
             </div>
           </div>
-          <nav
+          <GreenhouseSegmentedControl
             className="statistics-category-nav"
-            data-testid="statistics-category-nav"
-            aria-label="统计分类"
-            style={{
-              '--statistics-category-index': activeCategoryIndex,
-              '--statistics-category-count': STATISTICS_CATEGORIES.length,
-            } as React.CSSProperties}
-          >
-            <span className="statistics-category-nav__thumb" aria-hidden="true" />
-            {STATISTICS_CATEGORIES.map((category) => {
+            options={STATISTICS_CATEGORIES.map((category) => {
               const iconAsset = statisticsGroups.categoryNav[category.iconKey];
-              return (
-                <React.Fragment key={category.key}>
+              return {
+                value: category.key,
+                label: (
                   <Tooltip title={category.fullLabel}>
-                    <button
-                      type="button"
-                      className={activeCategoryKey === category.key ? 'is-active' : ''}
-                      aria-label={category.fullLabel}
-                      onClick={() => switchCategory(category.key)}
-                    >
-                      <img src={getAssetUrl(iconAsset)} data-asset-name={iconAsset} alt="" />
-                      <span>{category.shortLabel}</span>
-                    </button>
+                    <span>{category.shortLabel}</span>
                   </Tooltip>
-                </React.Fragment>
-              );
+                ),
+                icon: (
+                  <img src={getAssetUrl(iconAsset)} data-asset-name={iconAsset} alt="" />
+                ),
+                ariaLabel: category.fullLabel,
+              };
             })}
-          </nav>
+            value={activeCategoryKey}
+            onChange={switchCategory}
+            ariaLabel="统计分类"
+            testId="statistics-category-nav"
+          />
           <button
             type="button"
             className="statistics-export-button"

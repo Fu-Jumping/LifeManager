@@ -33,6 +33,7 @@
 2. 再读 [技术架构](./technical-architecture.md)
 3. 然后根据模块跳到对应分册
 4. 若想理解产品原则，再读 [设计理念](./design-philosophy.md) 与 [用户体验](./user-experience.md)
+5. 若需要统一主界面、弹窗、浮层与按钮的视觉材质，先读 [界面材质分层规范](./material-layering-spec.md)
 
 ## 文档地图
 
@@ -43,6 +44,7 @@ graph TD
     A --> C[technical-architecture.md]
     A --> D[design-philosophy.md]
     A --> E[user-experience.md]
+    A --> E2[material-layering-spec.md]
     A --> F[modules/app-shell-and-global-entry.md]
     A --> G[modules/daily-summary.md]
     A --> H[modules/task-manager.md]
@@ -58,6 +60,7 @@ graph TD
 
 ## 模块目录
 
+- [界面材质分层规范](./material-layering-spec.md)
 - [应用外壳与全局入口](./modules/app-shell-and-global-entry.md)
 - [每日总结](./modules/daily-summary.md)
 - [任务管理](./modules/task-manager.md)

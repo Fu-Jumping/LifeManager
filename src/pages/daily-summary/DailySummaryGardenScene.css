@@ -597,9 +597,25 @@
 }
 
 .daily-summary-garden .ant-btn-primary {
-  border-color: var(--daily-summary-garden-button-solid) !important;
-  background: var(--daily-summary-garden-button-solid) !important;
-  color: var(--daily-summary-garden-button-solid-text) !important;
+  border: 1px solid var(--lm-primary-action-border) !important;
+  border-radius: var(--lm-primary-action-radius) !important;
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg) !important;
+  color: var(--lm-primary-action-text) !important;
+  box-shadow: var(--lm-primary-action-shadow) !important;
+}
+
+.daily-summary-garden .ant-btn-primary:hover,
+.daily-summary-garden .ant-btn-primary:focus-visible {
+  border-color: var(--lm-primary-action-border-hover) !important;
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover) !important;
+  color: var(--lm-primary-action-text) !important;
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13) !important;
 }
 
 .daily-summary-garden .ant-tag {
@@ -1739,8 +1755,8 @@
   --daily-summary-glass-condensation-mist: url('../../assets/greenhouse-modal/condensation-mist.png');
   --daily-summary-glass-condensation-droplets: url('../../assets/greenhouse-modal/condensation-droplets.png');
   --daily-summary-glass-condensation-streaks: url('../../assets/greenhouse-modal/condensation-streaks.png');
-  --daily-summary-glass-blur: 7px;
-  --daily-summary-glass-saturate: 148%;
+  --daily-summary-glass-blur: var(--lm-material-blur);
+  --daily-summary-glass-saturate: var(--lm-material-saturate);
   --daily-summary-glass-mist-opacity: 0.2;
   --daily-summary-glass-droplet-opacity: 0.34;
   --daily-summary-glass-green-tint: 0.12;
@@ -1748,7 +1764,7 @@
   --daily-summary-glass-corner-strength: 0.44;
   --daily-summary-glass-control-opacity: 0.6;
   --daily-summary-glass-border-color: rgba(206, 224, 192, 0.9);
-  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
@@ -1784,8 +1800,8 @@
 
 .daily-summary-garden-panel--sleep,
 .daily-summary-garden-panel--diet {
-  --daily-summary-glass-blur: 5px;
-  --daily-summary-glass-saturate: 138%;
+  --daily-summary-glass-blur: var(--lm-material-blur);
+  --daily-summary-glass-saturate: var(--lm-material-saturate);
   --daily-summary-glass-mist-opacity: 0.16;
   --daily-summary-glass-droplet-opacity: 0.24;
   --daily-summary-glass-green-tint: 0.08;
@@ -1796,7 +1812,7 @@
   --daily-summary-glass-corner-strength: 0.38;
   --daily-summary-glass-control-opacity: 0.56;
   --daily-summary-glass-border-color: rgba(210, 226, 196, 0.86);
-  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.76);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.84);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.13);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.1);
@@ -1814,7 +1830,7 @@
   --daily-summary-glass-corner-strength: 0.46;
   --daily-summary-glass-control-opacity: 0.62;
   --daily-summary-glass-border-color: rgba(206, 224, 192, 0.92);
-  --daily-summary-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
@@ -1830,8 +1846,8 @@
 .daily-summary-garden-panel--focus,
 .daily-summary-garden-panel--journal,
 .daily-summary-garden-panel--tomorrow {
-  --daily-summary-glass-blur: 7px;
-  --daily-summary-glass-saturate: 148%;
+  --daily-summary-glass-blur: var(--lm-material-blur);
+  --daily-summary-glass-saturate: var(--lm-material-saturate);
   --daily-summary-glass-mist-opacity: 0.22;
   --daily-summary-glass-droplet-opacity: 0.34;
   --daily-summary-glass-green-tint: 0.12;
@@ -1842,7 +1858,7 @@
   --daily-summary-glass-corner-strength: 0.44;
   --daily-summary-glass-control-opacity: 0.6;
   --daily-summary-glass-border-color: rgba(202, 222, 190, 0.9);
-  --daily-summary-glass-shell-surface: rgba(250, 253, 246, 0.72);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.87);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.15);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
@@ -1860,7 +1876,7 @@
   --daily-summary-glass-corner-strength: 0.45;
   --daily-summary-glass-control-opacity: 0.61;
   --daily-summary-glass-border-color: rgba(203, 223, 190, 0.9);
-  --daily-summary-glass-shell-surface: rgba(252, 252, 246, 0.72);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
@@ -1878,7 +1894,7 @@
   --daily-summary-glass-corner-strength: 0.45;
   --daily-summary-glass-control-opacity: 0.61;
   --daily-summary-glass-border-color: rgba(201, 222, 189, 0.9);
-  --daily-summary-glass-shell-surface: rgba(250, 253, 246, 0.72);
+  --daily-summary-glass-shell-surface: var(--lm-material-float);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);

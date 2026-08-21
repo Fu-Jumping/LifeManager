@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Badge, Calendar, Radio, Select } from 'antd';
+import { Badge, Calendar, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
+import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
@@ -167,10 +168,17 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     ))}
                   </Select>
                 </div>
-                <Radio.Group value={type} onChange={(event) => onTypeChange(event.target.value)}>
-                  <Radio.Button value="month">月</Radio.Button>
-                  <Radio.Button value="year">年</Radio.Button>
-                </Radio.Group>
+                <GreenhouseSegmentedControl
+                  options={[
+                    { value: 'month', label: '月' },
+                    { value: 'year', label: '年' },
+                  ]}
+                  value={type}
+                  onChange={(value) => onTypeChange(value as 'month' | 'year')}
+                  ariaLabel="日历视图切换"
+                  className="task-manager-calendar__view-switch"
+                  testId="task-manager-calendar-view-switch"
+                />
               </div>
             );
           }}

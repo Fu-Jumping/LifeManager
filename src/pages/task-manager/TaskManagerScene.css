@@ -8,19 +8,19 @@
   --task-manager-text: #174b2c;
   --task-manager-text-soft: #54704b;
   --task-manager-border: rgba(187, 200, 160, 0.72);
-  --task-manager-card: rgba(255, 253, 238, 0.78);
-  --task-manager-card-strong: rgba(255, 255, 248, 0.92);
+  --task-manager-card: var(--lm-material-surface);
+  --task-manager-card-strong: var(--lm-material-surface-strong);
   --task-manager-green: #6f973f;
   --task-manager-scrollbar-thumb: rgba(32, 98, 54, 0.52);
   --task-manager-scroll-feather: 18px;
   --task-manager-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
   --task-manager-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
   --task-manager-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
-  --task-manager-glass-blur: 7px;
-  --task-manager-glass-saturate: 150%;
-  --task-manager-glass-shell: rgba(253, 252, 244, 0.66);
-  --task-manager-glass-tray: rgba(249, 252, 238, 0.58);
-  --task-manager-glass-border: rgba(213, 226, 195, 0.86);
+  --task-manager-glass-blur: var(--lm-material-blur);
+  --task-manager-glass-saturate: var(--lm-material-saturate);
+  --task-manager-glass-shell: var(--lm-material-float);
+  --task-manager-glass-tray: var(--lm-material-float-strong);
+  --task-manager-glass-border: var(--lm-material-border);
   --task-manager-glass-top-highlight: rgba(255, 255, 255, 0.84);
   --task-manager-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --task-manager-glass-bottom-edge: rgba(127, 166, 113, 0.18);
@@ -265,12 +265,9 @@
   border-radius: 22px;
   background:
     linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 232, 0.58) 52%, rgba(223, 239, 213, 0.38)),
-    rgba(255, 253, 237, 0.66);
-  color: #235f35;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    inset 0 -1px 0 rgba(119, 158, 106, 0.13),
-    0 6px 14px rgba(70, 95, 44, 0.1);
+    var(--lm-material-control-strong);
+  color: var(--lm-action-secondary-text);
+  box-shadow: var(--lm-action-icon-shadow);
   backdrop-filter: blur(10px) saturate(165%);
   -webkit-backdrop-filter: blur(10px) saturate(165%);
   white-space: nowrap;
@@ -329,11 +326,13 @@
   gap: 7px;
   min-width: 132px;
   padding: 0 18px;
-  border-color: rgba(84, 132, 56, 0.84);
+  border-radius: var(--lm-primary-action-radius);
+  border-color: var(--lm-primary-action-border);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04) 34%, rgba(42, 103, 49, 0.18)),
+    var(--lm-primary-action-glow),
     var(--task-manager-green);
-  color: #fff;
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
   font-size: 16px;
   font-weight: 700;
 }
@@ -351,11 +350,14 @@
 
 .task-manager-toolbar__create.ant-btn:hover,
 .task-manager-toolbar__create.ant-btn:focus-visible {
-  border-color: rgba(65, 113, 45, 0.86);
+  border-color: var(--lm-primary-action-border-hover);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05) 34%, rgba(22, 78, 32, 0.2)),
+    var(--lm-primary-action-glow-hover),
     #648d38;
   color: #fff;
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .task-manager-toolbar__icon-button.ant-btn::after,
@@ -1477,6 +1479,16 @@
   gap: 8px;
 }
 
+.task-manager-calendar__view-switch {
+  flex: 0 0 auto;
+  width: 132px;
+}
+
+.task-manager-calendar__view-switch .greenhouse-segmented-control__button {
+  min-height: 32px;
+  font-size: 13px;
+}
+
 .task-manager-calendar .ant-picker-calendar,
 .task-manager-calendar .ant-picker-panel,
 .task-manager-calendar .ant-picker-body,
@@ -2026,28 +2038,13 @@
 }
 
 .task-manager-filter-panel__radio {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  width: 100%;
 }
 
-.task-manager-filter-panel__radio .ant-radio-button-wrapper {
-  display: inline-flex;
-  justify-content: center;
-  border: 1px solid #dde1d2 !important;
-  border-radius: 999px !important;
-  background: rgba(251, 251, 245, 0.92) !important;
-  color: #206236 !important;
-}
-
-.task-manager-filter-panel__radio .ant-radio-button-wrapper::before {
-  display: none !important;
-}
-
-.task-manager-filter-panel__radio .ant-radio-button-wrapper-checked {
-  border-color: #206236 !important;
-  background: #206236 !important;
-  color: #fff !important;
+.task-manager-filter-panel__radio .greenhouse-segmented-control__button {
+  min-height: 30px;
+  padding-inline: 6px;
+  font-size: 12px;
 }
 
 .task-manager-filter-badge--idle .ant-badge-count {

@@ -12,9 +12,9 @@
   --countdown-glass-mist: var(--greenhouse-glass-condensation-mist);
   --countdown-glass-droplets: var(--greenhouse-glass-condensation-droplets);
   --countdown-glass-streaks: var(--greenhouse-glass-condensation-streaks);
-  --countdown-glass-shell: rgba(253, 252, 244, 0.66);
-  --countdown-glass-base: rgba(249, 252, 243, 0.8);
-  --countdown-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --countdown-glass-shell: var(--lm-material-float);
+  --countdown-glass-base: var(--lm-material-control-strong);
+  --countdown-glass-tray-base: var(--lm-material-control-strong);
   --countdown-texture-opacity: 0.18;
   display: flex;
   min-height: 0;
@@ -48,18 +48,25 @@
 
 .countdown-timer-scene__new-button {
   flex-shrink: 0;
-  border: 0;
-  background: linear-gradient(180deg, rgba(73, 146, 79, 0.98), rgba(36, 105, 52, 0.98));
-  color: #fff !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 6px 13px rgba(32, 98, 54, 0.18);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text) !important;
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .countdown-timer-scene__new-button:hover,
 .countdown-timer-scene__new-button:focus-visible {
-  background: linear-gradient(180deg, rgba(84, 157, 89, 1), rgba(40, 115, 57, 1));
-  color: #fff !important;
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text) !important;
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .countdown-timer-scene__layout {

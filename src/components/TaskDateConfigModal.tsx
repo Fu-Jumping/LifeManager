@@ -3,6 +3,7 @@ import { Button, DatePicker, Form, Input, InputNumber, Radio, Select } from 'ant
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 const { Option } = Select;
@@ -268,6 +269,13 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             return;
           }
 
+          if (changedValues.progressType !== undefined) {
+            form.setFieldValue(
+              'progressUnit',
+              changedValues.progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT,
+            );
+          }
+
           if (allValues.dateMode !== 'progress' || allValues.projectStatusLocked) {
             return;
           }
@@ -285,12 +293,17 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
         }}
       >
         <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-greenhouse__mode">
-          <Radio.Group buttonStyle="solid" name="task-date-mode">
-            <Radio.Button value="single">单日</Radio.Button>
-            <Radio.Button value="range">范围</Radio.Button>
-            <Radio.Button value="recurring">重复</Radio.Button>
-            <Radio.Button value="progress">项目</Radio.Button>
-          </Radio.Group>
+          <GreenhouseSegmentedControl
+            options={[
+              { value: 'single', label: '单日' },
+              { value: 'range', label: '范围' },
+              { value: 'recurring', label: '重复' },
+              { value: 'progress', label: '项目' },
+            ]}
+            ariaLabel="日期类型"
+            className="task-date-config-greenhouse__mode-switch"
+            testId="task-date-config-mode-switch"
+          />
         </Form.Item>
 
         <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType || prev.recurringFrequency !== curr.recurringFrequency}>
@@ -416,23 +429,15 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
                   <div>
                     <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
-                      <Radio.Group
-                        aria-label="project-progress-type-select"
-                        name="project-progress-type"
-                        optionType="button"
-                        buttonStyle="solid"
-                        onChange={(event) => {
-                          const nextType = event.target.value;
-                          if (nextType === 'time') {
-                            setFieldValue('progressUnit', MINUTE_UNIT);
-                          } else {
-                            setFieldValue('progressUnit', DEFAULT_COUNT_UNIT);
-                          }
-                        }}
-                      >
-                        <Radio.Button value="count">计数</Radio.Button>
-                        <Radio.Button value="time">时长</Radio.Button>
-                      </Radio.Group>
+                      <GreenhouseSegmentedControl
+                        options={[
+                          { value: 'count', label: '计数' },
+                          { value: 'time', label: '时长' },
+                        ]}
+                        ariaLabel="进度类型"
+                        className="task-date-config-greenhouse__progress-type-switch"
+                        testId="task-date-config-progress-type-switch"
+                      />
                     </Form.Item>
 
                     <div className="task-date-config-greenhouse__field-row">

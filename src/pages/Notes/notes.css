@@ -91,15 +91,25 @@
 }
 
 .notes-topbar-action--primary.ant-btn {
-  border-color: color-mix(in srgb, var(--color-primary), transparent 56%);
-  background: color-mix(in srgb, var(--color-primary), transparent 90%);
-  color: var(--color-primary);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .notes-topbar-action--primary.ant-btn:hover,
 .notes-topbar-action--primary.ant-btn:focus-visible {
-  background: color-mix(in srgb, var(--color-primary), transparent 86%);
-  color: var(--color-primary);
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .notes-shell {
@@ -1814,10 +1824,10 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   --notes-glass-condensation-mist: var(--greenhouse-glass-condensation-mist);
   --notes-glass-condensation-droplets: var(--greenhouse-glass-condensation-droplets);
   --notes-glass-condensation-streaks: var(--greenhouse-glass-condensation-streaks);
-  --notes-glass-blur: 7px;
-  --notes-glass-saturate: 148%;
-  --notes-glass-shell: rgba(253, 252, 244, 0.68);
-  --notes-glass-tray: rgba(249, 252, 238, 0.58);
+  --notes-glass-blur: var(--lm-material-blur);
+  --notes-glass-saturate: var(--lm-material-saturate);
+  --notes-glass-shell: var(--lm-material-float);
+  --notes-glass-tray: var(--lm-material-float-strong);
   --notes-glass-border: rgba(213, 226, 195, 0.86);
   --notes-glass-top-highlight: rgba(255, 255, 255, 0.84);
   --notes-glass-side-highlight: rgba(255, 255, 255, 0.16);
@@ -2214,11 +2224,24 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 }
 
 .notes-greenhouse .notes-topbar-action--primary.ant-btn {
-  border-color: #6f9b42;
+  border-color: var(--lm-primary-action-border);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02) 34%, rgba(42, 103, 49, 0.18)),
-    #6e9a3e;
-  color: #fff;
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
+}
+
+.notes-greenhouse .notes-topbar-action--primary.ant-btn:hover,
+.notes-greenhouse .notes-topbar-action--primary.ant-btn:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .notes-greenhouse .notes-topbar-btn.ant-btn,

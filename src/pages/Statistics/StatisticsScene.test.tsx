@@ -111,16 +111,16 @@ describe('StatisticsScene Figma contracts', () => {
     expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
     expect(screen.getByTestId('statistics-workspace')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出统计图');
-    expect(screen.getByRole('button', { name: '全部总览' })).toHaveTextContent('全部');
-    expect(screen.getByRole('button', { name: '专注与习惯' })).toHaveTextContent('专注');
-    expect(screen.getByRole('button', { name: '进度追踪' })).toHaveTextContent('项目');
-    expect(screen.getByTestId('statistics-category-nav').querySelector('.statistics-category-nav__thumb')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '全部总览' })).toHaveTextContent('全部');
+    expect(screen.getByRole('tab', { name: '专注与习惯' })).toHaveTextContent('专注');
+    expect(screen.getByRole('tab', { name: '进度追踪' })).toHaveTextContent('项目');
+    expect(screen.getByTestId('statistics-category-nav').querySelector('.greenhouse-segmented-control__thumb')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-range-tabs-thumb')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '全部总览' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-yivdz8r.svg');
-    expect(screen.getByRole('button', { name: '专注与习惯' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-1njztdi.svg');
-    expect(screen.getByRole('button', { name: '进度追踪' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-88h1hkm.svg');
-    expect(screen.getByRole('button', { name: '睡眠分析' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-79zr3a9.svg');
-    expect(screen.getByRole('button', { name: '饮食健康' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-c2lsbt5.svg');
+    expect(screen.getByRole('tab', { name: '全部总览' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-yivdz8r.svg');
+    expect(screen.getByRole('tab', { name: '专注与习惯' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-1njztdi.svg');
+    expect(screen.getByRole('tab', { name: '进度追踪' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-88h1hkm.svg');
+    expect(screen.getByRole('tab', { name: '睡眠分析' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-79zr3a9.svg');
+    expect(screen.getByRole('tab', { name: '饮食健康' }).querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-c2lsbt5.svg');
     expect(screen.getByTestId('statistics-export-button').querySelector('img')).toHaveAttribute('data-asset-name', 'mq4ojjmp-h3u2yq2.svg');
     expect(document.querySelector('[data-summary-floor-asset="mq4ojjn5-zqx2td3.png"]')).toBeInTheDocument();
     expect(document.querySelector('[data-chart-title="专注趋势"]')).toBeInTheDocument();
@@ -196,9 +196,9 @@ describe('StatisticsScene Figma contracts', () => {
   it('pages horizontally with arrows and keyboard without cycling', () => {
     renderScene();
 
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
     expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目摘要');
-    expect(screen.getByTestId('statistics-category-nav')).toHaveStyle('--statistics-category-index: 2');
+    expect(screen.getByTestId('statistics-category-nav').getAttribute('style') || '').toContain('--segment-index: 2');
 
     fireEvent.click(screen.getByRole('button', { name: '下一屏' }));
     expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目明细');
@@ -216,7 +216,7 @@ describe('StatisticsScene Figma contracts', () => {
   it('does not intercept arrow keys while the date picker input is focused', () => {
     renderScene();
 
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
     const weekInput = screen.getByPlaceholderText('Select week');
     act(() => {
       weekInput.focus();
@@ -288,7 +288,7 @@ describe('StatisticsScene Figma contracts', () => {
     expect(isAllowedStatisticsScrollTestId('statistics-scroll-container')).toBe(false);
 
     renderScene();
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
     fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
 
     expect(screen.getByTestId('statistics-project-list-scroll')).toHaveClass('transient-scrollbars');
@@ -298,7 +298,7 @@ describe('StatisticsScene Figma contracts', () => {
   it('keeps category and pager button accessible names distinct', () => {
     renderScene();
 
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
 
     expect(screen.getByTestId('statistics-category-nav').querySelector('[aria-label="进度追踪"]')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '分页：进度追踪第 1 屏' })).toBeInTheDocument();

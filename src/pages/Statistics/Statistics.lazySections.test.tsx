@@ -175,7 +175,7 @@ describe('Statistics Figma scene sections', () => {
 
     await screen.findByTestId('statistics-figma-scene');
 
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('进度追踪');
@@ -196,7 +196,7 @@ describe('Statistics Figma scene sections', () => {
     );
 
     await screen.findByTestId('statistics-figma-scene');
-    fireEvent.click(screen.getByRole('button', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
     fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
 
     const scrollContainer = await screen.findByTestId('statistics-project-list-scroll');

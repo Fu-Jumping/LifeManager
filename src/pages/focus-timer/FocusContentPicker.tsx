@@ -1,5 +1,6 @@
 import React from 'react';
 import type { FocusSelection } from './types';
+import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
 
 export interface FocusContentPickerProps {
   selection: FocusSelection;
@@ -43,19 +44,15 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
   return (
     <section className="focus-content-picker" aria-label="选择专注内容">
       <div className="focus-content-picker__title">选择专注内容</div>
-      <div className="focus-content-picker__modes" role="tablist" aria-label="专注内容类型">
-        {modeButtons.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            className={`focus-content-picker__mode${mode === item.key ? ' is-active' : ''}`}
-            disabled={disabled}
-            onClick={() => setMode(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <GreenhouseSegmentedControl
+        className="focus-content-picker__modes"
+        options={modeButtons.map((item) => ({ value: item.key, label: item.label }))}
+        value={mode}
+        onChange={(value) => setMode(value as PickerMode)}
+        ariaLabel="专注内容类型"
+        disabled={disabled}
+        testId="focus-content-picker-mode-switch"
+      />
 
       {mode === 'task' && (
         <div className="focus-content-picker__list transient-scrollbars" role="list">

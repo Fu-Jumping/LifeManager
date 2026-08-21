@@ -10,15 +10,31 @@
   --greenhouse-border-strong: rgba(190, 202, 164, 0.96);
   --greenhouse-shadow: 0 18px 42px rgba(88, 105, 65, 0.12);
   --greenhouse-stone-top-offset: clamp(124px, 14.5vh, 168px);
+  --lm-material-surface: rgba(253, 252, 247, 0.86);
+  --lm-material-surface-strong: rgba(255, 254, 249, 0.94);
+  --lm-material-control: rgba(248, 252, 238, 0.72);
+  --lm-material-control-strong: rgba(255, 254, 244, 0.82);
+  --lm-material-float: rgba(253, 252, 244, 0.66);
+  --lm-material-float-strong: rgba(249, 252, 238, 0.6);
+  --lm-material-mist-opacity: 0.14;
+  --lm-material-blur: 6px;
+  --lm-material-saturate: 145%;
+  --lm-material-highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --lm-material-highlight-bottom: inset 0 -1px 0 rgba(255, 255, 255, 0.36);
+  --lm-material-border: rgba(213, 226, 195, 0.82);
+  --lm-material-border-strong: rgba(190, 202, 164, 0.96);
+  --lm-material-shadow-sm: 0 4px 10px rgba(77, 111, 51, 0.08);
+  --lm-material-shadow-md: 0 8px 18px rgba(55, 78, 32, 0.1);
+  --lm-material-shadow-lg: 0 18px 42px rgba(88, 105, 65, 0.12);
   --calendar-greenhouse-stone-top-offset: var(--greenhouse-stone-top-offset);
   --greenhouse-page-inset: clamp(16px, 1.65vw, 30px);
   --greenhouse-glass-condensation-mist: url('../assets/greenhouse-modal/condensation-mist.png');
   --greenhouse-glass-condensation-droplets: url('../assets/greenhouse-modal/condensation-droplets.png');
   --greenhouse-glass-condensation-streaks: url('../assets/greenhouse-modal/condensation-streaks.png');
-  --calendar-glass-blur: 7px;
-  --calendar-glass-saturate: 142%;
+  --calendar-glass-blur: var(--lm-material-blur);
+  --calendar-glass-saturate: var(--lm-material-saturate);
   --calendar-glass-border-color: rgba(205, 223, 190, 0.9);
-  --calendar-glass-shell-surface: rgba(253, 252, 247, 0.72);
+  --calendar-glass-shell-surface: var(--lm-material-float);
   --calendar-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --calendar-glass-bottom-edge: rgba(132, 170, 124, 0.18);
   --calendar-glass-side-highlight: rgba(255, 255, 255, 0.16);
@@ -783,9 +799,13 @@
 }
 
 .greenhouse-action.ant-btn-primary {
-  border-color: #6f9b42;
-  background: #6e9a3e;
-  color: #fff;
+  border-color: var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .greenhouse-action.ant-btn:hover,
@@ -796,8 +816,14 @@
 
 .greenhouse-action.ant-btn-primary:hover,
 .greenhouse-action.ant-btn-primary:focus-visible {
-  background: #5f8f34;
-  color: #fff;
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .calendar-greenhouse__frame {
@@ -1204,14 +1230,26 @@
   transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1), filter 320ms ease, box-shadow 320ms ease, background-color 240ms ease;
 }
 
-.calendar-figma-action--primary.ant-btn,
+.calendar-figma-action--primary.ant-btn {
+  border-color: var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
+}
+
 .calendar-figma-action--primary.ant-btn:hover,
 .calendar-figma-action--primary.ant-btn:focus-visible {
-  border-color: #6f973f;
+  border-color: var(--lm-primary-action-border-hover);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.02) 34%, rgba(42, 103, 49, 0.18)),
-    #6f973f;
-  color: #fff;
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .calendar-figma-action--ghost.ant-btn {

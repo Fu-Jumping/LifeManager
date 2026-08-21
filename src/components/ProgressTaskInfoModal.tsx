@@ -8,7 +8,6 @@ import {
   InputNumber,
   Popconfirm,
   Progress,
-  Radio,
   Space,
   Tag,
   Typography,
@@ -28,6 +27,7 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import MarkdownEditor from './MarkdownEditor';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import {
   GreenhouseModal,
   greenhouseModalFloatingPanelClassNames,
@@ -471,14 +471,17 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             destroyOnHidden
           >
             <div className="progress-task-supplement-greenhouse">
-              <Radio.Group
-                className="progress-task-supplement-greenhouse__modes"
+              <GreenhouseSegmentedControl
+                options={[
+                  { value: 'absolute', label: TEXT.editAbsolute },
+                  { value: 'delta', label: TEXT.editDelta },
+                ]}
                 value={supplementMode}
-                onChange={(event) => setSupplementMode(event.target.value)}
-              >
-                <Radio value="absolute">{TEXT.editAbsolute}</Radio>
-                <Radio value="delta">{TEXT.editDelta}</Radio>
-              </Radio.Group>
+                onChange={setSupplementMode}
+                ariaLabel="补录方式"
+                className="progress-task-supplement-greenhouse__modes"
+                testId="progress-task-supplement-mode-switch"
+              />
               <div className="progress-task-supplement-greenhouse__row">
                 <div className="progress-task-supplement-greenhouse__label">
                   {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}

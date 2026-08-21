@@ -176,10 +176,10 @@ describe('Statistics export media authorization', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole('radio', { name: /今日/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /今日/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {
@@ -212,10 +212,10 @@ describe('Statistics export media authorization', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole('radio', { name: /今日/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /今日/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {

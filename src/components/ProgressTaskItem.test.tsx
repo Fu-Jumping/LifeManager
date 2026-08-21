@@ -50,12 +50,12 @@ describe('ProgressTaskItem', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
     await waitFor(() => {
-      expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
+      expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     });
     expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
     expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
-    expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'absolute')).toBe(true);
-    expect(screen.getAllByRole('radio').some((radio) => (radio as HTMLInputElement).value === 'delta')).toBe(true);
+    expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
   });
 
   it('计数型项目编辑小面板使用温室样式', async () => {

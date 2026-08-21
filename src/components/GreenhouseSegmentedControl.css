@@ -103,6 +103,23 @@
   text-overflow: ellipsis;
 }
 
+.greenhouse-segmented-control.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.greenhouse-segmented-control.is-disabled .greenhouse-segmented-control__button {
+  cursor: not-allowed;
+}
+
+.greenhouse-segmented-control.is-disabled .greenhouse-segmented-control__button:hover {
+  transform: none;
+}
+
+.greenhouse-segmented-control.is-disabled .greenhouse-segmented-control__thumb {
+  transition: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .greenhouse-segmented-control__thumb,
   .greenhouse-segmented-control__button {

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
-import { Button, Form, Input, InputNumber, Radio, Select } from 'antd';
+import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
+import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
 
 interface HabitFormProps {
@@ -213,12 +214,17 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 </div>
 
                 <Form.Item name="timeOfDay" label="建议时段">
-                    <Radio.Group>
-                        <Radio.Button value="any">任意</Radio.Button>
-                        <Radio.Button value="morning">上午</Radio.Button>
-                        <Radio.Button value="afternoon">下午</Radio.Button>
-                        <Radio.Button value="evening">晚上</Radio.Button>
-                    </Radio.Group>
+                    <GreenhouseSegmentedControl
+                        options={[
+                            { value: 'any', label: '任意' },
+                            { value: 'morning', label: '上午' },
+                            { value: 'afternoon', label: '下午' },
+                            { value: 'evening', label: '晚上' },
+                        ]}
+                        ariaLabel="建议时段"
+                        className="habit-form__time-of-day"
+                        testId="habit-form-time-of-day-switch"
+                    />
                 </Form.Item>
             </Form>
         </GreenhouseModal>

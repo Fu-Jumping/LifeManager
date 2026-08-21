@@ -8,12 +8,12 @@
   --project-glass-mist: var(--greenhouse-glass-condensation-mist);
   --project-glass-droplets: var(--greenhouse-glass-condensation-droplets);
   --project-glass-streaks: var(--greenhouse-glass-condensation-streaks);
-  --project-glass-shell: rgba(253, 252, 247, 0.66);
-  --project-glass-tray: rgba(249, 252, 238, 0.58);
+  --project-glass-shell: var(--lm-material-float);
+  --project-glass-tray: var(--lm-material-float-strong);
   --project-glass-border: rgba(213, 226, 195, 0.86);
   --project-glass-shadow: rgba(72, 102, 67, 0.1);
-  --project-glass-base: rgba(249, 252, 243, 0.8);
-  --project-glass-tray-base: rgba(247, 251, 238, 0.78);
+  --project-glass-base: var(--lm-material-control-strong);
+  --project-glass-tray-base: var(--lm-material-control-strong);
   --project-texture-opacity: 0.2;
   display: flex;
   box-sizing: border-box;
@@ -658,18 +658,25 @@
 }
 
 .project-companion-progress-panel .ant-btn-primary {
-  border: 0;
-  background: linear-gradient(180deg, rgba(73, 146, 79, 0.98), rgba(36, 105, 52, 0.98));
-  color: #f8fbef;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 6px 13px rgba(32, 98, 54, 0.18);
+  border: 1px solid var(--lm-primary-action-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
 }
 
 .project-companion-progress-panel .ant-btn-primary:hover,
 .project-companion-progress-panel .ant-btn-primary:focus-visible {
-  background: linear-gradient(180deg, rgba(84, 157, 89, 1), rgba(40, 115, 57, 1));
-  color: #fff;
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
 }
 
 .project-companion-progress-view__empty.generated-empty-state,

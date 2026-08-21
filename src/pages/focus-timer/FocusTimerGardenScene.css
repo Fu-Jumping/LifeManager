@@ -972,12 +972,16 @@
 }
 
 .focus-content-picker__modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  width: 100%;
 }
 
-.focus-content-picker__mode,
+.focus-content-picker__modes .greenhouse-segmented-control__button {
+  min-height: 28px;
+  padding-inline: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .focus-content-picker__option {
   border: 1px solid rgba(64, 122, 68, 0.2);
   background: rgba(255, 255, 255, 0.62);
@@ -986,15 +990,6 @@
   cursor: pointer;
 }
 
-.focus-content-picker__mode {
-  height: 28px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  text-shadow: 0 1px 2px rgba(255, 255, 238, 0.76);
-}
-
-.focus-content-picker__mode.is-active,
 .focus-content-picker__option.is-selected {
   border-color: rgba(73, 137, 68, 0.52);
   background: #dfeec8;
@@ -1200,11 +1195,7 @@
     width: 86px;
   }
 
-  .focus-content-picker__modes {
-    gap: 4px;
-  }
-
-  .focus-content-picker__mode {
+  .focus-content-picker__modes .greenhouse-segmented-control__button {
     font-size: 11px;
   }
 }
@@ -1261,8 +1252,8 @@
     gap: 8px;
   }
 
-  .focus-content-picker__modes {
-    gap: 5px;
+  .focus-content-picker__modes .greenhouse-segmented-control__button {
+    padding-inline: 4px;
   }
 
   .focus-content-picker__list {
@@ -1774,4 +1765,16 @@
   bottom: clamp(-260px, -24vh, -220px);
   z-index: 1;
   width: clamp(188px, 13vw, 225px);
+}
+
+/* 专注设置面板内的滑动互斥按钮统一使用温室分段控件 */
+.focus-settings-panel__segmented {
+  width: 100%;
+  --greenhouse-segment-green: var(--focus-green, #206236);
+}
+
+.focus-settings-panel__segmented .greenhouse-segmented-control__button {
+  min-height: 30px;
+  padding-inline: 6px;
+  font-size: 12px;
 }

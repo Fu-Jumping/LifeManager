@@ -1,6 +1,7 @@
 import React from 'react';
-import { Button, Popconfirm, Radio, Slider, Space, Switch, Tooltip } from 'antd';
+import { Button, Popconfirm, Slider, Space, Switch, Tooltip } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
+import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
@@ -73,39 +74,46 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
 
     <div style={{ marginBottom: 12 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
-      <Radio.Group
+      <GreenhouseSegmentedControl
+        options={[
+          {
+            value: 'sequence',
+            label: (
+              <Tooltip title="顺序播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+                <Space><SwapOutlined /> 顺序</Space>
+              </Tooltip>
+            ),
+          },
+          {
+            value: 'random',
+            label: (
+              <Tooltip title="随机播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+                <Space><RetweetOutlined /> 随机</Space>
+              </Tooltip>
+            ),
+          },
+          {
+            value: 'single',
+            label: (
+              <Tooltip title="单曲循环" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+                <Space>
+                  <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
+                    <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
+                      <path d="M7,7H17V10L21,6L17,2V5H5V11H7V7M17,17H7V14L3,18L7,22V19H19V13H17V17M13,15V9H12L10,10V11.5L11.5,10.5H12V15H13Z" />
+                    </svg>
+                  </span>
+                  单曲循环
+                </Space>
+              </Tooltip>
+            ),
+          },
+        ]}
         value={audioMode}
-        onChange={(event) => onAudioModeChange(event.target.value as 'sequence' | 'random' | 'single')}
-        size="small"
-        style={{ width: '100%' }}
-      >
-        <Radio.Button value="sequence" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="顺序播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
-            <Space>
-              <SwapOutlined /> 顺序
-            </Space>
-          </Tooltip>
-        </Radio.Button>
-        <Radio.Button value="random" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="随机播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
-            <Space>
-              <RetweetOutlined /> 随机
-            </Space>
-          </Tooltip>
-        </Radio.Button>
-        <Radio.Button value="single" style={{ width: '33%', textAlign: 'center' }}>
-          <Tooltip title="单曲循环" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
-            <Space>
-              <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
-                <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
-                  <path d="M7,7H17V10L21,6L17,2V5H5V11H7V7M17,17H7V14L3,18L7,22V19H19V13H17V17M13,15V9H12L10,10V11.5L11.5,10.5H12V15H13Z" />
-                </svg>
-              </span>
-              单曲循环
-            </Space>
-          </Tooltip>
-        </Radio.Button>
-      </Radio.Group>
+        onChange={(value) => onAudioModeChange(value as 'sequence' | 'random' | 'single')}
+        ariaLabel="播放模式"
+        className="focus-settings-panel__segmented focus-audio-panel__mode"
+        testId="focus-audio-mode-switch"
+      />
     </div>
 
     <div style={{ marginBottom: 16 }}>

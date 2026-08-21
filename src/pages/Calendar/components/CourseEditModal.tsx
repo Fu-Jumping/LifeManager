@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/CourseEditModal.tsx
 import React, { useEffect, useState } from 'react';
-import { Button, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, TimePicker, message } from 'antd';
+import { Button, Form, Input, InputNumber, Popconfirm, Select, Space, TimePicker, message } from 'antd';
 import { DeleteOutlined, MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,6 +10,7 @@ import {
   softDeleteCourse,
 } from '../../../commands/calendar';
 import type { Course, CourseSchedule } from '../../../types';
+import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
 import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 
 const { Option } = Select;
@@ -356,11 +357,16 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         initialValue="all"
                         style={{ marginBottom: 0, marginLeft: 8 }}
                       >
-                        <Radio.Group size="small">
-                          <Radio.Button value="all">每周</Radio.Button>
-                          <Radio.Button value="odd">单周</Radio.Button>
-                          <Radio.Button value="even">双周</Radio.Button>
-                        </Radio.Group>
+                        <GreenhouseSegmentedControl
+                          options={[
+                            { value: 'all', label: '每周' },
+                            { value: 'odd', label: '单周' },
+                            { value: 'even', label: '双周' },
+                          ]}
+                          ariaLabel="周类型"
+                          className="course-edit-modal__week-type"
+                          testId="course-edit-week-type-switch"
+                        />
                       </Form.Item>
                     </Space>
 

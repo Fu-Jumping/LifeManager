@@ -51,6 +51,28 @@ body.focus-floating-window-body #root {
   --lm-floating-panel-radius: 20px;
   --lm-floating-panel-shadow: 0 18px 42px color-mix(in srgb, #000, transparent 84%);
   --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-floating-panel-border);
+  --lm-primary-action-bg: #6f973f;
+  --lm-primary-action-bg-hover: #648d38;
+  --lm-primary-action-border: rgba(84, 132, 56, 0.84);
+  --lm-primary-action-border-hover: rgba(65, 113, 45, 0.86);
+  --lm-primary-action-text: #fff;
+  --lm-primary-action-radius: 999px;
+  --lm-primary-action-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.32), 0 6px 14px rgba(70, 95, 44, 0.1);
+  --lm-primary-action-glow: linear-gradient(180deg, rgba(42, 103, 49, 0.18), rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.24));
+  --lm-primary-action-glow-hover: linear-gradient(180deg, rgba(22, 78, 32, 0.2), rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.28));
+  --lm-action-secondary-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 232, 0.58));
+  --lm-action-secondary-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(226, 255, 204, 0.62));
+  --lm-action-secondary-border: rgba(207, 226, 194, 0.88);
+  --lm-action-secondary-border-hover: rgba(111, 151, 63, 0.76);
+  --lm-action-secondary-text: #235f35;
+  --lm-action-danger-bg: rgba(255, 238, 210, 0.66);
+  --lm-action-danger-bg-hover: rgba(255, 224, 190, 0.74);
+  --lm-action-danger-border: rgba(205, 114, 65, 0.58);
+  --lm-action-danger-text: #b94d2f;
+  --lm-action-icon-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 227, 0.58));
+  --lm-action-icon-bg-hover: linear-gradient(145deg, rgba(255, 255, 255, 0.84), rgba(233, 246, 218, 0.68));
+  --lm-action-icon-border: rgba(205, 226, 190, 0.9);
+  --lm-action-icon-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 8px 16px rgba(37, 87, 49, 0.12);
 }
 
 .ant-tooltip,
@@ -1179,6 +1201,11 @@ body.focus-floating-window-body #root {
   background: linear-gradient(135deg, #5da66a, #357f49) !important;
 }
 
+.user-options-greenhouse__focus-duration {
+  width: 100%;
+  max-width: 360px;
+}
+
 .user-options-greenhouse .ant-slider-track {
   background: linear-gradient(90deg, #5da66a, #92c56c) !important;
 }
@@ -1280,4 +1307,108 @@ svg:focus-visible {
 .ant-btn .anticon {
   overflow: visible;
   flex-shrink: 0;
+}
+
+/* 饮食快捷录入/弹窗中的滑动互斥按钮 */
+.diet-quick-entry-card__feeling {
+  width: 100%;
+}
+
+.diet-quick-entry-card__feeling .greenhouse-segmented-control__button {
+  min-height: 48px;
+  padding-inline: 4px;
+}
+
+.diet-quick-entry-card__feeling-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.1;
+  font-size: 11px;
+}
+
+/* 统一主操作按钮：以任务管理“新建任务”为基准，高光放在按钮下方 */
+.ant-btn-primary {
+  border-radius: var(--lm-primary-action-radius);
+  border-color: var(--lm-primary-action-border);
+  background:
+    var(--lm-primary-action-glow),
+    var(--lm-primary-action-bg);
+  color: var(--lm-primary-action-text);
+  box-shadow: var(--lm-primary-action-shadow);
+}
+
+.ant-btn-primary:hover,
+.ant-btn-primary:focus-visible {
+  border-color: var(--lm-primary-action-border-hover);
+  background:
+    var(--lm-primary-action-glow-hover),
+    var(--lm-primary-action-bg-hover);
+  color: var(--lm-primary-action-text);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 18px rgba(70, 95, 44, 0.13);
+}
+
+/* 统一次操作按钮 */
+.ant-btn-default {
+  border-color: var(--lm-action-secondary-border);
+  border-radius: var(--lm-primary-action-radius);
+  background:
+    var(--lm-action-secondary-bg),
+    rgba(255, 253, 237, 0.66);
+  color: var(--lm-action-secondary-text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 6px 14px rgba(70, 95, 44, 0.1);
+}
+
+.ant-btn-default:hover,
+.ant-btn-default:focus-visible {
+  border-color: var(--lm-action-secondary-border-hover);
+  background:
+    var(--lm-action-secondary-bg-hover),
+    rgba(255, 255, 241, 0.66);
+  color: var(--lm-action-secondary-text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 8px 18px rgba(70, 95, 44, 0.13);
+}
+
+/* 统一危险按钮 */
+.ant-btn-dangerous:not(.ant-btn-primary) {
+  border-color: var(--lm-action-danger-border);
+  border-radius: var(--lm-primary-action-radius);
+  background: var(--lm-action-danger-bg);
+  color: var(--lm-action-danger-text);
+}
+
+.ant-btn-dangerous:not(.ant-btn-primary):hover,
+.ant-btn-dangerous:not(.ant-btn-primary):focus-visible {
+  border-color: var(--lm-action-danger-border);
+  background: var(--lm-action-danger-bg-hover);
+  color: var(--lm-action-danger-text);
+}
+
+/* 统一纯图标按钮 */
+.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous) {
+  border-color: var(--lm-action-icon-border);
+  border-radius: 999px;
+  background: var(--lm-action-icon-bg);
+  color: var(--lm-action-secondary-text);
+  box-shadow: var(--lm-action-icon-shadow);
+}
+
+.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):hover,
+.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):focus-visible {
+  border-color: var(--lm-action-secondary-border-hover);
+  background: var(--lm-action-icon-bg-hover);
+  color: var(--lm-action-secondary-text);
+  transform: translateY(-1px);
+}
+
+.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):active {
+  transform: translateY(1px) scale(0.98);
 }

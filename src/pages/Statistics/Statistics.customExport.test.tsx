@@ -152,10 +152,10 @@ describe('Statistics custom export', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole('radio', { name: /自定义/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /自定义/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
 
     await waitFor(() => {
