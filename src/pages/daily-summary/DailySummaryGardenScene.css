@@ -1764,7 +1764,7 @@
   --daily-summary-glass-corner-strength: 0.44;
   --daily-summary-glass-control-opacity: 0.6;
   --daily-summary-glass-border-color: rgba(206, 224, 192, 0.9);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
@@ -1802,9 +1802,9 @@
 .daily-summary-garden-panel--diet {
   --daily-summary-glass-blur: var(--lm-material-blur);
   --daily-summary-glass-saturate: var(--lm-material-saturate);
-  --daily-summary-glass-mist-opacity: 0.16;
-  --daily-summary-glass-droplet-opacity: 0.24;
-  --daily-summary-glass-green-tint: 0.08;
+  --daily-summary-glass-mist-opacity: 0.08;
+  --daily-summary-glass-droplet-opacity: 0.1;
+  --daily-summary-glass-green-tint: 0.05;
 }
 
 .daily-summary-garden-panel--sleep {
@@ -1812,7 +1812,7 @@
   --daily-summary-glass-corner-strength: 0.38;
   --daily-summary-glass-control-opacity: 0.56;
   --daily-summary-glass-border-color: rgba(210, 226, 196, 0.86);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.84);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.13);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.1);
@@ -1830,7 +1830,7 @@
   --daily-summary-glass-corner-strength: 0.46;
   --daily-summary-glass-control-opacity: 0.62;
   --daily-summary-glass-border-color: rgba(206, 224, 192, 0.92);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.13);
@@ -1848,9 +1848,9 @@
 .daily-summary-garden-panel--tomorrow {
   --daily-summary-glass-blur: var(--lm-material-blur);
   --daily-summary-glass-saturate: var(--lm-material-saturate);
-  --daily-summary-glass-mist-opacity: 0.22;
-  --daily-summary-glass-droplet-opacity: 0.34;
-  --daily-summary-glass-green-tint: 0.12;
+  --daily-summary-glass-mist-opacity: 0.1;
+  --daily-summary-glass-droplet-opacity: 0.14;
+  --daily-summary-glass-green-tint: 0.06;
 }
 
 .daily-summary-garden-panel--focus {
@@ -1858,7 +1858,7 @@
   --daily-summary-glass-corner-strength: 0.44;
   --daily-summary-glass-control-opacity: 0.6;
   --daily-summary-glass-border-color: rgba(202, 222, 190, 0.9);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.87);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.15);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
@@ -1876,7 +1876,7 @@
   --daily-summary-glass-corner-strength: 0.45;
   --daily-summary-glass-control-opacity: 0.61;
   --daily-summary-glass-border-color: rgba(203, 223, 190, 0.9);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
@@ -1894,7 +1894,7 @@
   --daily-summary-glass-corner-strength: 0.45;
   --daily-summary-glass-control-opacity: 0.61;
   --daily-summary-glass-border-color: rgba(201, 222, 189, 0.9);
-  --daily-summary-glass-shell-surface: var(--lm-material-float);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface);
   --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.88);
   --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.16);
   --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.12);
@@ -1908,23 +1908,23 @@
 }
 
 .daily-summary-garden-panel--goals {
-  --daily-summary-glass-blur: 9px;
-  --daily-summary-glass-saturate: 152%;
-  --daily-summary-glass-mist-opacity: 0.3;
-  --daily-summary-glass-droplet-opacity: 0.46;
-  --daily-summary-glass-green-tint: 0.16;
-  --daily-summary-glass-edge-strength: 0.86;
-  --daily-summary-glass-corner-strength: 0.58;
-  --daily-summary-glass-control-opacity: 0.68;
+  --daily-summary-glass-blur: var(--lm-material-blur);
+  --daily-summary-glass-saturate: var(--lm-material-saturate);
+  --daily-summary-glass-mist-opacity: 0.12;
+  --daily-summary-glass-droplet-opacity: 0.18;
+  --daily-summary-glass-green-tint: 0.08;
+  --daily-summary-glass-edge-strength: 0.5;
+  --daily-summary-glass-corner-strength: 0.32;
+  --daily-summary-glass-control-opacity: 0.5;
   --daily-summary-glass-border-color: rgba(190, 214, 184, 0.92);
-  --daily-summary-glass-shell-surface: rgba(246, 252, 240, 0.7);
-  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.92);
-  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.21);
-  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.17);
-  --daily-summary-glass-bottom-edge: rgba(124, 164, 115, 0.14);
-  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.29);
-  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.23);
-  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.12);
+  --daily-summary-glass-shell-surface: var(--lm-material-surface-strong);
+  --daily-summary-glass-top-highlight: rgba(255, 255, 255, 0.82);
+  --daily-summary-glass-side-highlight: rgba(255, 255, 255, 0.14);
+  --daily-summary-glass-side-highlight-soft: rgba(255, 255, 255, 0.11);
+  --daily-summary-glass-bottom-edge: rgba(124, 164, 115, 0.12);
+  --daily-summary-glass-corner-highlight: rgba(255, 255, 255, 0.16);
+  --daily-summary-glass-corner-highlight-soft: rgba(255, 255, 255, 0.12);
+  --daily-summary-glass-shell-shadow: rgba(72, 102, 67, 0.08);
   --daily-summary-glass-mist-position: -172px -236px;
   --daily-summary-glass-streak-position: 310px -42px;
   --daily-summary-glass-droplet-position: 136px 228px;
