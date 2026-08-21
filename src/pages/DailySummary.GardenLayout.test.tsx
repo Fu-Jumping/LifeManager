@@ -343,8 +343,8 @@ describe('DailySummary garden stage', () => {
       /\.daily-summary-garden-panel--goals\s+\.daily-summary-goals-card__section\s*\{([\s\S]*?)\n\}/,
     );
     expect(goalsSectionBlock).toContain('var(--daily-summary-glass-condensation-mist)');
-    expect(goalsSectionBlock).toMatch(/backdrop-filter:\s*blur\(15px\)\s*saturate\(154%\)/);
-    expect(goalsSectionBlock).toContain('inset 0 0 0 1px rgba(255, 255, 255, 0.26)');
+    expect(goalsSectionBlock).toMatch(/backdrop-filter:\s*blur\(4px\)\s*saturate\(132%\)/);
+    expect(goalsSectionBlock).toContain('inset 0 1px 0 rgba(255, 255, 255, 0.7)');
 
     const goalsSectionMistBlock = getCssBlock(
       gardenSceneCss,
@@ -358,7 +358,7 @@ describe('DailySummary garden stage', () => {
       /\.daily-summary-garden-panel--goals\s+\.daily-summary-goals-card__section::after\s*\{([\s\S]*?)\n\}/,
     );
     expect(goalsSectionEdgeBlock).toContain('linear-gradient(104deg');
-    expect(goalsSectionEdgeBlock).toContain('inset 5px 0 10px rgba(255, 255, 255, 0.08)');
+    expect(goalsSectionEdgeBlock).toContain('inset 0 1px 0 rgba(255, 255, 255, 0.24)');
 
     const taskRowBlock = getCssBlock(
       gardenSceneCss,
