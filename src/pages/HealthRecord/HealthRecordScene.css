@@ -1734,36 +1734,78 @@
   position: relative;
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--health-record-border);
+  border: 1px solid var(--health-record-glass-border);
   border-radius: 16px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.54), rgba(255, 255, 255, 0.14)),
-    var(--health-record-glass);
-  background-repeat: no-repeat, no-repeat;
-  background-size: 100% 100%, 100% 100%;
-  background-position: center, center;
+    linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.08) calc(100% - 1px)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.104) 0 2px, transparent 2px calc(100% - 2px), rgba(130, 166, 123, 0.12) calc(100% - 2px)),
+    var(--greenhouse-glass-condensation-mist),
+    var(--greenhouse-glass-condensation-droplets),
+    var(--greenhouse-glass-condensation-streaks),
+    radial-gradient(circle at 10% 8%, rgba(255, 255, 255, 0.14), transparent 18%),
+    radial-gradient(circle at 92% 7%, rgba(255, 255, 255, 0.1), transparent 16%),
+    radial-gradient(ellipse at 88% 90%, rgba(181, 224, 145, 0.06), transparent 34%),
+    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, 0.108) 20%, rgba(255, 255, 255, 0.05) 27%, transparent 36% 74%, rgba(255, 247, 215, 0.11) 80%, transparent 88%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(248, 252, 246, 0.14) 38%, rgba(232, 241, 228, 0.06)),
+    var(--lm-material-surface);
+  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%, 560px 560px, 480px 480px, 680px 680px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: center, center, -96px 112px, 188px -134px, -224px 76px, center, center, center, center, center, center;
+  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal, normal;
   box-shadow:
-    var(--health-record-panel-shadow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    inset 0 -1px 0 rgba(137, 170, 118, 0.16);
-  backdrop-filter: blur(4px) saturate(138%);
-  -webkit-backdrop-filter: blur(4px) saturate(138%);
+    0 14px 26px rgba(72, 102, 67, 0.07),
+    inset 0 2px 0 rgba(255, 255, 255, 0.8),
+    inset 0 -1px 0 rgba(130, 166, 123, 0.12),
+    inset 10px 0 18px rgba(255, 255, 255, 0.1),
+    inset -10px 0 18px rgba(102, 148, 90, 0.05),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(var(--lm-material-blur)) saturate(var(--lm-material-saturate)) contrast(103%);
+  -webkit-backdrop-filter: blur(var(--lm-material-blur)) saturate(var(--lm-material-saturate)) contrast(103%);
   overflow: hidden;
 }
 
 .health-record-glass-panel::before {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: 7px;
   z-index: 0;
-  border-radius: inherit;
+  border-radius: 12px;
   background:
     var(--generated-health-glass-texture, none),
-    var(--greenhouse-glass-condensation-mist, none);
-  background-repeat: repeat, repeat;
-  background-size: var(--generated-health-glass-texture-size), 760px 760px;
-  background-position: 44% 38%, -164px -226px;
+    var(--greenhouse-glass-condensation-mist, none),
+    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.42), transparent 42%),
+    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.16), transparent 36%),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.16)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 32% 74%, rgba(206, 230, 210, 0.1));
+  background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-size: var(--generated-health-glass-texture-size), 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 44% 38%, -164px -226px, center, center, center, center;
   opacity: var(--health-record-glass-texture-opacity);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.84),
+    inset 0 -1px 0 rgba(154, 190, 157, 0.14),
+    inset 0 0 24px rgba(255, 255, 255, 0.16),
+    inset 6px 0 14px rgba(255, 255, 255, 0.1),
+    inset -6px 0 14px rgba(98, 143, 88, 0.05);
+  pointer-events: none;
+}
+
+.health-record-glass-panel::after {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  z-index: 1;
+  border-radius: 13px;
+  background:
+    var(--greenhouse-glass-condensation-droplets, none),
+    var(--greenhouse-glass-condensation-streaks, none),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.16) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 24% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 480px 480px, 640px 640px, 100% 100%, 100% 100%;
+  background-position: 188px -134px, -224px 76px, center, center;
+  opacity: 0.14;
+  mix-blend-mode: screen;
   pointer-events: none;
 }
 
