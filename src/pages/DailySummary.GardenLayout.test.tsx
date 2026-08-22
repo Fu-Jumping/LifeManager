@@ -372,7 +372,7 @@ describe('DailySummary garden stage', () => {
       gardenSceneCss,
       /\.daily-summary-focus-card__list-item,\s*\.daily-summary-goals-card__task-row,\s*\.daily-summary-goals-card__habit-row,\s*\.daily-summary-tomorrow-card__item\s*\{([\s\S]*?)\n\}/,
     );
-    expect(terracottaItemBlock).toContain('rgba(236, 221, 198, 0.96)');
+    expect(terracottaItemBlock).toContain('rgba(236, 221, 198, 0.84)');
     expect(terracottaItemBlock).not.toContain('backdrop-filter');
     expect(terracottaItemBlock).not.toContain('--daily-summary-glass-condensation');
     expect(gardenSceneCss).toMatch(/\.daily-summary-tomorrow-card__item\s*\{[\s\S]*?display:\s*flex/);

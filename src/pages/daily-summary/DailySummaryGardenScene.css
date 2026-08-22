@@ -1271,7 +1271,7 @@
   border: 1px solid rgba(191, 153, 110, 0.7);
   border-radius: 8px;
   background:
-    linear-gradient(180deg, rgba(255, 252, 246, 0.96), rgba(236, 221, 198, 0.96));
+    linear-gradient(180deg, rgba(255, 252, 246, 0.88), rgba(236, 221, 198, 0.84));
   color: var(--daily-summary-garden-text);
   padding: 12px 14px 14px;
   box-shadow:
@@ -3246,4 +3246,44 @@
     inset 0 18px 32px rgba(255, 255, 255, 0.16);
   backdrop-filter: blur(8px) saturate(140%);
   -webkit-backdrop-filter: blur(8px) saturate(140%);
+}
+
+/* 让玻璃纹理直接浮在内容上方，避免被列表项背景完全遮住 */
+.daily-summary-garden-panel--focus .daily-summary-focus-card__list::before,
+.daily-summary-garden-panel--tomorrow .daily-summary-tomorrow-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.22) 24%, rgba(255, 255, 255, 0.05) 31%, transparent 38% 72%, rgba(255, 248, 208, 0.12) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 26% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 480px 480px, 640px 640px, 100% 100%, 100% 100%;
+  background-position: 188px -134px, -224px 76px, center, center;
+  opacity: 0.3;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.daily-summary-garden-panel--journal .daily-summary-journal-editor-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background:
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.2) 24%, rgba(255, 255, 255, 0.05) 31%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.26), transparent 26% 74%, rgba(110, 156, 95, 0.08));
+  background-repeat: repeat, repeat, no-repeat, no-repeat;
+  background-size: 480px 480px, 640px 640px, 100% 100%, 100% 100%;
+  background-position: -228px -104px, 268px 86px, center, center;
+  opacity: 0.24;
+  mix-blend-mode: screen;
+  pointer-events: none;
 }
