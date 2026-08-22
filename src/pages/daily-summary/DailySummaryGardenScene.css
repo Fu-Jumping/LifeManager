@@ -3201,3 +3201,49 @@
     inset 0 -1px 0 rgba(181, 206, 183, 0.1),
     0 8px 16px rgba(93, 118, 84, 0.08);
 }
+
+/* 让专注、日记、明日计划三卡拥有与今日目标一致的轻玻璃内托盘 */
+.daily-summary-garden-panel--focus .daily-summary-focus-card__list,
+.daily-summary-garden-panel--tomorrow .daily-summary-tomorrow-card {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(214, 229, 219, 0.74);
+  border-radius: 10px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
+    var(--daily-summary-glass-condensation-mist),
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(236, 245, 239, 0.16) 52%, rgba(226, 239, 224, 0.08)),
+    rgba(249, 252, 247, 0.34);
+  background-repeat: no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 520px 520px, 480px 480px, 640px 640px, 100% 100%, 100% 100%;
+  background-position: center, -96px 112px, 188px -134px, -224px 76px, center, center;
+  box-shadow:
+    0 12px 22px rgba(97, 122, 101, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(162, 192, 169, 0.14);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+}
+
+.daily-summary-garden-panel--journal .daily-summary-journal-editor-shell {
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.08) calc(100% - 1px)),
+    var(--daily-summary-glass-condensation-mist),
+    var(--daily-summary-glass-condensation-droplets),
+    var(--daily-summary-glass-condensation-streaks),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(236, 245, 239, 0.16) 52%, rgba(226, 239, 224, 0.08)),
+    rgba(255, 251, 243, 0.44);
+  background-repeat: no-repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+  background-size: 100% 100%, 520px 520px, 480px 480px, 640px 640px, 100% 100%, 100% 100%;
+  background-position: center, 124px 202px, -228px -104px, 268px 86px, center, center;
+  box-shadow:
+    0 12px 22px rgba(97, 122, 101, 0.12),
+    inset 0 0 0 1px rgba(214, 229, 219, 0.54),
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    inset 0 -1px 0 rgba(162, 192, 169, 0.14),
+    inset 0 18px 32px rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+}
