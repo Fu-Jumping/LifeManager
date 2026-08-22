@@ -413,7 +413,7 @@
   background:
     var(--project-glass-droplets),
     linear-gradient(135deg, rgba(255, 255, 252, 0.9), rgba(242, 248, 237, 0.62)),
-    rgba(255, 255, 250, 0.72);
+    var(--lm-material-surface);
   background-repeat: repeat, no-repeat, no-repeat;
   background-size: 460px 460px, 100% 100%, 100% 100%;
   background-position: -128px 86px, center, center;

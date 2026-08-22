@@ -12,7 +12,7 @@
   --statistics-glass-saturate: var(--lm-material-saturate);
   --statistics-glass-shell: var(--lm-material-float);
   --statistics-glass-tray: var(--lm-material-float-strong);
-  --statistics-glass-card: rgba(255, 253, 238, 0.72);
+  --statistics-glass-card: var(--lm-material-surface);
   --statistics-glass-control: var(--lm-material-control-strong);
   --statistics-glass-border: var(--lm-material-border);
   --statistics-glass-top-highlight: rgba(255, 255, 255, 0.84);

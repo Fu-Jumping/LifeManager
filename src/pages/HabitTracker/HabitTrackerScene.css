@@ -767,7 +767,7 @@
   border: 1px solid #edf0e7;
   border-radius: 14px;
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.78);
+  background: var(--lm-material-surface);
 }
 
 .habit-tracker-scene__manage-row img {
