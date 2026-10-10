@@ -21,6 +21,7 @@ import {
   ProfileOutlined,
   ProjectOutlined,
   RobotOutlined,
+  MailOutlined,
   SettingOutlined,
   CloseOutlined,
   EllipsisOutlined,
@@ -79,6 +80,7 @@ const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
 const NotesPage = React.lazy(loadNotesPage);
 const ProjectCompanion = React.lazy(loadProjectCompanionPage);
 const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
+const WeeklyReflectionPage = React.lazy(() => import('./pages/WeeklyReflection'));
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
 const UpdateNotification = React.lazy(() => import('./components/UpdateNotification'));
@@ -123,6 +125,12 @@ const initialItems: MenuItem[] = [
     key: '11',
     icon: <RobotOutlined />,
     label: 'AI 助手',
+    component: null,
+  },
+  {
+    key: '13',
+    icon: <MailOutlined />,
+    label: '周反思信',
     component: null,
   },
   {
@@ -173,8 +181,8 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeView: 'table',
   activeDate: '',
 };
-const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12']);
-const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12']);
+const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12', '13']);
+const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12', '13']);
 const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7', '8']);
 const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
 const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
@@ -966,6 +974,9 @@ const AppInner: React.FC = () => {
           onReturnToSource={handleReturnFromAIAssistant}
         />
       );
+    }
+    if (pageKey === '13') {
+      return <WeeklyReflectionPage onOpenSettings={() => openUserOptions('ai')} />;
     }
     if (pageKey === '9') {
       return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;

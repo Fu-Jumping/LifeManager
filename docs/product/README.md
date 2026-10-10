@@ -68,6 +68,7 @@ graph TD
 - [周历与周回顾](./modules/calendar-and-weekly-review.md)
 - [笔记与日记库](./modules/notes-and-journal-library.md)
 - [AI 助手](./modules/ai-assistant.md)
+- [周反思信](./modules/weekly-reflection.md)
 - [数据统计](./modules/statistics.md)
 - [健康记录](./modules/health-records.md)
 - [习惯打卡与未来倒计时](./modules/habit-tracker-and-countdown.md)

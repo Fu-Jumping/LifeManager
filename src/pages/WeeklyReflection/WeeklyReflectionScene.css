@@ -1,0 +1,178 @@
+.weekly-reflection-page-root {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px clamp(16px, 3vw, 48px) 32px;
+}
+
+.weekly-reflection-toolbar {
+  margin-bottom: 16px;
+}
+
+.weekly-reflection-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 72px 24px;
+  text-align: center;
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.weekly-reflection-letter {
+  --weekly-reflection-paper: rgba(255, 254, 249, 0.94);
+  --weekly-reflection-paper-border: rgba(213, 226, 195, 0.9);
+  --weekly-reflection-ink: #33422f;
+  --weekly-reflection-ink-soft: #55694c;
+  --weekly-reflection-accent: #206236;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(20px, 3vw, 40px);
+  background: var(--weekly-reflection-paper);
+  border: 1px solid var(--weekly-reflection-paper-border);
+  border-radius: 14px;
+  box-shadow: 0 16px 30px rgba(72, 102, 67, 0.12);
+  color: var(--weekly-reflection-ink);
+}
+
+.weekly-reflection-letter-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--weekly-reflection-paper-border);
+  margin-bottom: 16px;
+}
+
+.weekly-reflection-letter-section {
+  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weekly-reflection-observation-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.weekly-reflection-observation {
+  padding: 12px 14px;
+  background: rgba(248, 250, 240, 0.72);
+  border: 1px solid rgba(228, 236, 210, 0.9);
+  border-radius: 10px;
+}
+
+.weekly-reflection-observation-meta {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.weekly-reflection-observation-text {
+  margin: 0;
+  color: var(--weekly-reflection-ink);
+  line-height: 1.7;
+}
+
+.weekly-reflection-observation-note {
+  margin: 0;
+  color: var(--weekly-reflection-ink-soft);
+  font-size: 13px;
+}
+
+.weekly-reflection-evidence-list {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  color: var(--weekly-reflection-ink-soft);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.weekly-reflection-lastweek {
+  padding: 12px 14px;
+  background: rgba(240, 246, 232, 0.6);
+  border-radius: 10px;
+}
+
+.weekly-reflection-action {
+  padding: 14px;
+  background: rgba(236, 244, 228, 0.75);
+  border: 1px solid rgba(210, 226, 188, 0.9);
+  border-radius: 10px;
+}
+
+.weekly-reflection-letter-footer {
+  padding-top: 12px;
+  border-top: 1px dashed var(--weekly-reflection-paper-border);
+}
+
+.weekly-reflection-encouragement {
+  margin: 0;
+  font-size: 14px;
+  color: var(--weekly-reflection-accent);
+  line-height: 1.8;
+}
+
+.weekly-reflection-footnote {
+  max-width: 760px;
+  margin: 12px auto 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.weekly-reflection-preview,
+.weekly-reflection-action-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.weekly-reflection-preview-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #55694c;
+  line-height: 1.9;
+}
+
+.weekly-reflection-preview-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  cursor: pointer;
+  color: #33422f;
+  font-size: 13px;
+}
+
+.weekly-reflection-preview-check input {
+  margin-top: 3px;
+}
+
+.weekly-reflection-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.weekly-reflection-action-input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(181, 200, 158, 0.9);
+  border-radius: 8px;
+  font-size: 14px;
+  color: #33422f;
+  background: rgba(255, 254, 249, 0.9);
+  resize: vertical;
+}
+
+.weekly-reflection-action-input:focus {
+  outline: 2px solid rgba(32, 98, 54, 0.35);
+  outline-offset: 1px;
+}

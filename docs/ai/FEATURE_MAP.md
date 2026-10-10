@@ -486,6 +486,30 @@
   - `applyAIAssistantTaskPlanDateResolution`
   - `applyAIAssistantCandidateDateResolution`
 
+### 11.1 周反思信 WeeklyReflection（2026-10-10 新增）
+
+- 定位：方案 A 合并主线「阶段一切片 1」——AI 基于本周行为数据生成带证据引用的反思信（S1 本地数据，永不进同步），信内可确认一个行动写回任务域，下次生成自动回顾上周行动。产品定义见 `docs/plans/2026-10-10-personal-ai-product-definition-and-data-classification.md`，实施计划见 `docs/plans/2026-10-10-weekly-reflection-letter-mvp-implementation-plan.md`。
+- 页面与组件：
+  - `src/pages/WeeklyReflection/index.tsx`（App.tsx 导航 key='13'，共享温室背景页）
+  - `src/pages/WeeklyReflection/components/ReflectionLetterView.tsx`
+  - `src/pages/WeeklyReflection/WeeklyReflectionScene.css`（信笺纸质感，BEM 前缀 `weekly-reflection-*`）
+- 数据与命令（S1 本地域，不在 SYNC_DOMAINS 白名单内，有合同测试锁死）：
+  - 类型：`ReflectionLetter` 系列在 `src/types/index.ts`；`reflectionLetters` 实体经 `createEmptyData`/`normalizeSnapshot` 兜底
+  - 仓库/命令：`src/repositories/reflectionLetterRepository.ts`、`src/commands/reflectionLetters.ts`
+- 聚合与 AI 链路：
+  - `src/services/weeklyReflectionPack.ts`：周聚合器（复用 wellnessTrends 三个 summarize 以 weekEnd 锚定 7 天窗 + buildTaskRangeSummary；日记正文默认不外发，excerpt 需显式开关）
+  - `src/shared/ai/prompts.ts`：`buildReflectionSystemPrompt/buildReflectionUserPrompt`（温和教练人设）
+  - `src/shared/ai/schemas.ts`：`AI_REFLECTION_JSON_SCHEMA` + `normalizeAIReflectionLetterResult`（本地 coverage<0.6 强制把 AI 自报的 sufficient 降级为 limited）
+  - `electron/ai/reflection.ts`：IPC `ai:generate-reflection-letter`；preload 暴露 `aiGenerateReflectionLetter`；渲染层 `src/services/aiClient.ts` 的 `runReflection`
+- 隐私硬约束（产品定义 §3.6 落地）：
+  - 同步域合同测试：`src/types/sync.contract.test.ts` 断言 reflectionLetters 与 ai* 本地域永不进白名单
+  - 外发默认最小化：日记正文不出聚合器，外发前有预览确认弹窗；任务写回仅行为语义
+- 典型测试：
+  - `src/commands/reflectionLetters.test.ts`
+  - `src/services/weeklyReflectionPack.test.ts`（含日记正文默认不外发断言）
+  - `electron/ai/reflection.test.ts`（含降级与外发内容断言）
+  - `src/pages/WeeklyReflection/index.test.tsx`
+
 ## 12. DB 与跨页面公共入口
 
 - DB 入口：
