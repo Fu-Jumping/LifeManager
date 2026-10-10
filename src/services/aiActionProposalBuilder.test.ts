@@ -188,6 +188,23 @@ describe('buildAIActionProposalsFromUserText', () => {
     });
   });
 
+  it('resolves weekday phrases like 改到周五 to the nearest matching date', () => {
+    const [proposal] = build({ text: '把统计页导出改到周五' });
+
+    // 2026-05-24 是周日；最近的周五是 2026-05-29。
+    expect(proposal).toMatchObject({
+      toolName: 'task.updateFields',
+      riskLevel: 'low',
+      executionMode: 'auto',
+      arguments: {
+        taskId: 'task-export-1',
+        changes: {
+          planDate: '2026-05-29',
+        },
+      },
+    });
+  });
+
   it('creates a confirm proposal with multiple refs when the task target is ambiguous', () => {
     const { ambiguousExportTasks } = createAIChatTaskFixtures();
     const [proposal] = build({

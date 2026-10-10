@@ -510,6 +510,23 @@
   - `electron/ai/reflection.test.ts`（含降级与外发内容断言）
   - `src/pages/WeeklyReflection/index.test.tsx`
 
+### 11.2 智能体全功能操作层（2026-10-10 新增）
+
+- 定位：AI 助手对各功能数据的读/建/改/删统一走「注册表 → 提案 → 风险裁决 → 执行 → 撤销」动作总线。实施计划见 `docs/plans/2026-10-10-agent-full-operation-layer-implementation-plan.md`。
+- 动作框架四件套：
+  - 注册表：`src/shared/ai/actionRegistry.ts`（33 项；`riskDefault` 声明风险；`validateArguments` 承载本地工具合同校验）
+  - 提案生成：`src/services/aiActionProposalBuilder.ts`（正则+实体匹配，覆盖任务/睡眠/饮食/饮水/习惯/专注/日记/周回顾/课程/学期/倒计时/进度的修改与删除措辞；新建类仍走 parse 候选卡）
+  - 执行器：`src/services/aiActionExecutor.ts`（经 commands 层落库；undoPayload 分 `task.updateFields` / `journal.appendDailySummary` / `weeklyReview.append` / `snapshot-restore` / `create-rollback` 五类）
+  - 风险策略：`src/services/aiActionRiskPolicy.ts`（显式注册制：未注册或 `riskDefault:'blocked'` 或命中 harddelete/permanently/clear/bulk/sync/account/apikey/setting 关键词即阻断；low+confidence≥0.85 且可撤销才自动执行）
+- 聊天确认闭环：`src/pages/AIAssistant/index.tsx` 的 `onConfirmProposal/onRejectProposal/onUndoExecution` 接入执行器与撤销器，并经 `src/repositories/aiChatRepository.ts` 持久化提案状态与执行记录。
+- 只读查询：`src/services/aiAssistantQuery.ts`（`resolveAIAssistantQuery`，承接“今天有什么任务/昨天睡了多久/今天吃了什么/喝了多少水”类事实型问句，只回文本不写库，advice/recall 问句主动让路）。
+- 本轮新增撤销支撑命令：`wellness.restoreWaterIntake`、`habits.softDeleteHabitRecord`、`focus.restoreFocusSessions`、`calendar.softDeleteSemester`、`taskProgress.softDeleteProgressRecord`。
+- 硬边界（测试锁死）：硬删/批量/同步/账号/Key/设置关键词永久阻断；心理域数据（反思信/AI 记忆卡正文/聊天会话）无任何 AI 删除修改动作；倒计时因无软删字段不提供 AI 删除。
+- 典型测试：
+  - `src/services/aiActionSafety.test.ts`、`aiActionRiskPolicy.test.ts`、`aiActionExecutor.test.ts`、`aiActionProposalBuilder.test.ts`
+  - `src/services/aiAssistantQuery.test.ts`、`src/services/aiChatOrchestrator.test.ts`
+  - `src/pages/AIAssistant/index.test.tsx`（确认→撤销→拒绝链路持久化断言）
+
 ## 12. DB 与跨页面公共入口
 
 - DB 入口：

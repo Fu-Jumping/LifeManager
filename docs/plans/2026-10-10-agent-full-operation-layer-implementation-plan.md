@@ -121,13 +121,13 @@ query.list（只读，返回结构化结果进聊天回复）；更新 `docs/ai/
 
 ## 7. 验收清单
 
-- [ ] 聊天里说「把昨天的睡眠记录删了」→ 出现 high 风险提案卡 → 点确认 → 记录进回收站语义（软删）→ 点撤销 → 恢复
-- [ ] 聊天里说「把 XX 任务改到周五」→ low 提案自动执行或一键确认 → 任务日期变更 → 可撤销（已有行为不回归）
-- [ ] 各域新建走候选卡不变；修改/删除走 proposal 确认
+- [x] 聊天里说「把昨天的睡眠记录删了」→ 出现 high 风险提案卡 → 点确认 → 记录进回收站语义（软删）→ 点撤销 → 恢复（生成器/执行器测试 + 页面确认→撤销链路测试覆盖）
+- [x] 聊天里说「把 XX 任务改到周五」→ low 提案自动执行或一键确认 → 任务日期变更 → 可撤销（已有行为不回归；本轮补齐「改到周几」=最近该星期几的解析并有测试）
+- [x] 各域新建走候选卡不变；修改/删除走 proposal 确认（候选卡链路与页面测试全部未改动且通过）
 - [x] 硬删/批量/同步/账号/Key/设置 任何措辞都仍被阻断（安全测试）
-- [ ] 心理域（反思信/记忆卡/聊天记录）无任何 AI 删除修改动作
-- [ ] undo 全覆盖：每个新动作执行后可撤销并还原
-- [ ] lint / test / build / dev 全绿；docs 同步更新
+- [x] 心理域（反思信/记忆卡/聊天记录）无任何 AI 删除修改动作（注册表/执行器/生成器零相关条目，已 grep 审计；反思信/记忆/聊天命令文件本轮零改动）
+- [x] undo 全覆盖：每个新动作执行后可撤销并还原（五类 undoPayload、14 个域的分发分支均有单测覆盖）
+- [ ] lint / test / build / dev 全绿；docs 同步更新（lint/test 已绿仅剩基线既有统计页 2 失败；build/dev 收尾验证进行中）
 
 ## 8. 冲突处理原则（给实施会话）
 
@@ -145,3 +145,4 @@ query.list（只读，返回结构化结果进聊天回复）；更新 `docs/ai/
 - 2026-10-10：切片 3 完成。注册表新增 `habit.checkIn`（low）、`habit.create`（low）、`habit.archive`（high）、`focusLog.create`（low）、`focusLog.delete`（high）。新增 commands：`habits.softDeleteHabitRecord`（打卡新建的撤销回滚）、`focus.restoreFocusSessions`（专注删除的快照恢复并重算统计）。focusLog.create 的 recordId 通过执行前后 focusLogs 差集确认（addFocusSession 会重新分配 id）。builder 输入扩展 habits/focusLogs，支持「新建习惯：每天X」「打卡：X」「把X习惯停用/归档」「补记专注 昨天 14:00到15:30 写周报」「把今天的专注记录删了（当天多条时回落阻断）」。验证：lint 全绿；全量测试仅剩基线既有的统计页 2 个失败（机器高负载下曾出现 2 个偶发失败，单独复跑全部通过）。
 - 2026-10-10：切片 4 完成。注册表新增 `journal.replaceDay`（high）、`weeklyReview.replace`（high）、`weeklyReview.softDelete`（high）。`weeklyReview.replace` 在本周无回顾时创建新回顾，撤销走 create-rollback 软删；有回顾时走快照恢复（saveWeeklyReview 本身会清 deletedAt）。builder 支持「把今天的今日总结替换为 X」「把本周周回顾替换为 X（可附“下周计划：Y”）」「把本周的周回顾删了」。
 - 2026-10-10：切片 5 完成。注册表新增 `course.upsert`（low）、`course.softDelete`（high）、`semester.upsert`（high）、`semester.softDelete`（high）、`countdown.upsert`（low）、`progress.log`（low）。新增 commands：`calendar.softDeleteSemester`、`taskProgress.softDeleteProgressRecord`。修正记录（§8 授权的两处偏差）：①`normalizeCourseForSave` 与 `saveSemesterConfig` 的 deletedAt 归一化改为 wellness 同款“显式传入（含 null）即清写”，供快照恢复清除软删标记，正常编辑路径行为不变；②计划中的 `countdown.softDelete` **本期不提供**——Countdown 类型无 deletedAt 字段，软删不可表达，唯一删除命令是硬删除，为守住“AI 永不做硬删除”红线改为不注册删除动作（countdown.upsert 的撤销仍可移除 AI 刚创建的记录）。semester.upsert 创建回滚时会恢复被降级的原当前学期。progress.log 撤销=软删进度记录+saveTask 恢复任务快照。验证：lint 全绿；全量测试仅剩基线既有的统计页 2 个失败；页面测试因 executor 新增 saveTask 依赖已同步补 mock。
+- 2026-10-10：切片 6 完成，全部七切片收口。新增只读查询层 `src/services/aiAssistantQuery.ts`（`resolveAIAssistantQuery`：任务/睡眠/饮食/饮水的事实型问句，锚定具体日期，advice/recall 措辞主动让路；orchestrator 在动作提案之后、advice/recall 之前拦截，只回文本不写库）+ `query.list` 注册表条目（免写、不产 execution）。补齐「改到周五」周几解析（最近该星期几含当天）。文档同步：`docs/ai/FEATURE_MAP.md` §11.2、`docs/product/modules/ai-assistant.md` 全功能操作层小节、合并策略文档 zcode 区 §13 实施记录。验收清单除 build/dev 收尾项外全部勾选；心理域红线经 grep 审计确认（注册表/执行器/生成器零相关条目，反思信/记忆/聊天命令文件本轮零改动）。

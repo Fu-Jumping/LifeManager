@@ -105,6 +105,8 @@ const validators = {
     hasNonEmptyString(args, 'taskId')
     && typeof args.value === 'number'
     && Number.isFinite(args.value),
+  queryList: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'topic'),
   journalAppendDailySummary: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'appendText'),
   weeklyReviewAppend: (args: Record<string, unknown>): boolean =>
@@ -450,6 +452,17 @@ const ACTION_REGISTRY_ENTRIES = {
       note: { type: 'string' },
     }),
     validateArguments: validators.progressLog,
+  },
+  'query.list': {
+    toolName: 'query.list',
+    label: '只读查询本地记录',
+    riskDefault: 'low',
+    requiresUndoForAuto: false,
+    argumentSchema: createObjectSchema(['topic'], {
+      topic: { type: 'string' },
+      date: { type: 'string' },
+    }),
+    validateArguments: validators.queryList,
   },
   'blocked.sync': {
     toolName: 'blocked.sync',

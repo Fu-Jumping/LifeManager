@@ -59,6 +59,37 @@ const addDays = (date: string, days: number): string => {
   return value.toISOString().slice(0, 10);
 };
 
+const WEEKDAY_NAME_MAP: Record<string, number> = {
+  周一: 1,
+  周二: 2,
+  周三: 3,
+  周四: 4,
+  周五: 5,
+  周六: 6,
+  周日: 0,
+  周天: 0,
+  星期一: 1,
+  星期二: 2,
+  星期三: 3,
+  星期四: 4,
+  星期五: 5,
+  星期六: 6,
+  星期日: 0,
+  星期天: 0,
+};
+
+// “改到周五”一类周几表达：从 activeDate 起找最近的该星期几（含当天）。
+const resolveWeekdayDate = (value: string, activeDate: string): string | null => {
+  const targetDow = WEEKDAY_NAME_MAP[value];
+  if (targetDow === undefined) {
+    return null;
+  }
+
+  const base = new Date(`${activeDate}T00:00:00.000Z`);
+  const offset = (targetDow - base.getUTCDay() + 7) % 7;
+  return addDays(activeDate, offset);
+};
+
 const resolveDateWord = (
   value: string,
   activeDate: string,
@@ -87,7 +118,7 @@ const resolveDateWord = (
     return `${activeDate.slice(0, 4)}-${value}`;
   }
 
-  return null;
+  return resolveWeekdayDate(value, activeDate);
 };
 
 const normalizeClockTime = (value: string): string | null => {
@@ -610,7 +641,7 @@ const extractPlanDateChange = (
   activeDate: string,
 ): { targetHint: string; planDate: string } | null => {
   const match = text.match(
-    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|后天|\d{4}-\d{2}-\d{2})$/u,
+    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|后天|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2})$/u,
   );
   const targetHint = match?.groups?.target;
   const dateWord = match?.groups?.date;

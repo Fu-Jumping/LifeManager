@@ -5,6 +5,7 @@ import {
 } from './aiAssistantContextPack';
 import { buildAIActionProposalsFromUserText } from './aiActionProposalBuilder';
 import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
+import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
 import { buildAIClarificationStates } from './aiClarificationFlow';
 import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
 import type {
@@ -63,6 +64,7 @@ export interface AIChatOrchestratorDeps {
   searchContextPack?: typeof searchAIAssistantContextPack;
   buildActionProposals?: typeof buildAIActionProposalsFromUserText;
   executeAIActionProposal?: typeof defaultExecuteAIActionProposal;
+  resolveQuery?: typeof defaultResolveAIAssistantQuery;
   buildClarificationStates?: typeof buildAIClarificationStates;
   runAIWebSearch?: (input: {
     query: string;
@@ -237,6 +239,7 @@ export const createAIChatOrchestrator = (
     deps.buildActionProposals ?? buildAIActionProposalsFromUserText;
   const executeAIActionProposal =
     deps.executeAIActionProposal ?? defaultExecuteAIActionProposal;
+  const resolveQuery = deps.resolveQuery ?? defaultResolveAIAssistantQuery;
   const buildClarifications =
     deps.buildClarificationStates ?? buildAIClarificationStates;
   const createId = deps.createId ?? createDefaultId;
@@ -504,6 +507,20 @@ export const createAIChatOrchestrator = (
       const actionResult = await handleActionProposals(input);
       if (actionResult) {
         return actionResult;
+      }
+
+      const queryResult = resolveQuery({
+        text: input.text,
+        snapshot: input.snapshot,
+        activeDate: input.activeDate,
+      });
+      if (queryResult) {
+        return complete(input, [
+          {
+            kind: 'text',
+            text: queryResult.answer,
+          },
+        ]);
       }
 
       if (isAdviceQuestion(input.text)) {

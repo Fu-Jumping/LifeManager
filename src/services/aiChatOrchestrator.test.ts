@@ -243,6 +243,17 @@ describe('aiChatOrchestrator', () => {
     expect(harness.searchContextPack).toHaveBeenCalled();
   });
 
+  it('answers factual local-record questions through the read-only query layer', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '今天有什么任务？');
+
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.assistantMessage.text).toContain('任务');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.executeAIActionProposal).not.toHaveBeenCalled();
+  });
+
   it('calls parse client and returns candidate-set for capture input', async () => {
     const harness = createHarness();
 
