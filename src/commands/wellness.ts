@@ -494,6 +494,7 @@ export const createWellnessCommands = (
     addWaterIntake,
     setWaterGoal,
     softDeleteWaterIntake,
+    restoreWaterIntake,
   };
 };
 

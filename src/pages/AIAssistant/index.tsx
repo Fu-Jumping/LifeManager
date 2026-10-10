@@ -217,6 +217,11 @@ const EVIDENCE_SOURCE_TYPE_LABELS = {
   dietRecord: '饮食记录',
   waterRecord: '饮水记录',
   course: '课程',
+  wellness: '健康记录',
+  habit: '习惯',
+  focus: '专注',
+  semester: '学期',
+  countdown: '倒计时',
   systemSummary: '系统摘要',
 } satisfies Record<AIAssistantRecallResult['matchedEvidence'][number]['sourceType'], string>;
 

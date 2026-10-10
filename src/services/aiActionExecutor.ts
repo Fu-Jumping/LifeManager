@@ -75,6 +75,7 @@ import type {
   Habit,
   HabitRecord,
   ProgressRecord,
+  Semester,
   SleepRecord,
   Task,
   WaterIntake,

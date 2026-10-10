@@ -217,6 +217,11 @@ export type AIMemoryEvidenceSourceType =
   | 'dietRecord'
   | 'waterRecord'
   | 'course'
+  | 'wellness'
+  | 'habit'
+  | 'focus'
+  | 'semester'
+  | 'countdown'
   | 'systemSummary';
 
 export interface AIMemoryEvidenceRef {

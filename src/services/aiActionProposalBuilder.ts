@@ -362,7 +362,7 @@ const extractHabitCreateIntent = (
     /^(?:新建|添加|创建)(?:一个|个)?习惯[：:，,、\s]\s*(?:(每天|每日|每周|每月)\s*)?(?<title>.+)$/u,
   );
   const title = match?.groups?.title?.trim();
-  if (!title) {
+  if (!match || !title) {
     return null;
   }
 
@@ -380,7 +380,7 @@ const extractHabitCheckInIntent = (
     /^(?:打卡|习惯打卡|记录打卡|记录一下打卡)[：:]?\s*(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?$/u,
   );
   const prefixTitle = prefixMatch?.groups?.title?.trim();
-  if (prefixTitle) {
+  if (prefixMatch && prefixTitle) {
     const valueText = prefixMatch.groups?.value;
     return {
       title: prefixTitle,
@@ -390,7 +390,7 @@ const extractHabitCheckInIntent = (
 
   const suffixMatch = text.match(/^(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?打卡$/u);
   const suffixTitle = suffixMatch?.groups?.title?.trim();
-  if (suffixTitle) {
+  if (suffixMatch && suffixTitle) {
     const valueText = suffixMatch.groups?.value;
     return {
       title: suffixTitle,
