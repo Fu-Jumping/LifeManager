@@ -1,9 +1,17 @@
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
-import type { Task } from '../types';
+import type {
+  DailyWater,
+  DietRecord,
+  FocusLog,
+  Habit,
+  SleepRecord,
+  Task,
+} from '../types';
 import type {
   AIActionPreview,
   AIActionProposal,
+  AIAssistantDietCandidate,
   AIMemoryEvidenceRef,
 } from '../types/ai';
 
@@ -13,6 +21,11 @@ export interface BuildAIActionProposalsFromUserTextInput {
   messageId: string;
   activeDate: string;
   tasks: Task[];
+  sleepRecords?: SleepRecord[];
+  dietRecords?: DietRecord[];
+  waterRecords?: DailyWater[];
+  habits?: Habit[];
+  focusLogs?: FocusLog[];
   nowIso: string;
   createId?: () => string;
 }
@@ -59,8 +72,34 @@ const resolveDateWord = (
     return addDays(activeDate, 2);
   }
 
+  if (value === '昨天' || value === '昨晚' || value === '昨夜') {
+    return addDays(activeDate, -1);
+  }
+
+  if (/^\d{2}-\d{2}$/u.test(value)) {
+    return `${activeDate.slice(0, 4)}-${value}`;
+  }
+
   return null;
 };
+
+const normalizeClockTime = (value: string): string | null => {
+  const normalized = value.replace('：', ':');
+  const match = normalized.match(/^(\d{1,2}):(\d{2})$/u);
+  if (!match) {
+    return null;
+  }
+
+  const hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  if (hour > 23 || minute > 59) {
+    return null;
+  }
+
+  return `${String(hour).padStart(2, '0')}:${match[2]}`;
+};
+
+const WELLNESS_DATE_PATTERN = '今天|昨天|昨晚|昨夜|\\d{2}-\\d{2}|\\d{4}-\\d{2}-\\d{2}';
 
 const getWeekStartDate = (date: string): string => {
   const value = new Date(`${date}T00:00:00.000Z`);
@@ -119,6 +158,271 @@ const extractTaskSoftDeleteTarget = (text: string): string | null => {
   );
   const title = commandMatch?.groups?.title?.trim();
   return title || null;
+};
+
+const resolveWellnessTargetDate = (
+  rawDate: string | undefined,
+  activeDate: string,
+): string | null => {
+  const resolved = resolveDateWord(rawDate?.trim() || '今天', activeDate);
+  return resolved;
+};
+
+const extractSleepSoftDeleteIntent = (
+  text: string,
+): { dateWord?: string } | null => {
+  const baMatch = text.match(
+    new RegExp(`^(?:把)?(?<date>${WELLNESS_DATE_PATTERN})的睡眠记录(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$`, 'u'),
+  );
+  if (baMatch?.groups?.date) {
+    return { dateWord: baMatch.groups.date };
+  }
+
+  const commandMatch = text.match(
+    new RegExp(`^(?:删除|删掉)睡眠记录[：:，,、\\s]\\s*(?<date>${WELLNESS_DATE_PATTERN})$`, 'u'),
+  );
+  return commandMatch?.groups?.date
+    ? { dateWord: commandMatch.groups.date }
+    : null;
+};
+
+const extractSleepUpsertIntent = (
+  text: string,
+): { dateWord?: string; bedtime: string; wakeTime: string } | null => {
+  const match = text.match(
+    new RegExp(
+      `^(?:记录|补记|记一下)(?:一下)?睡眠[：:]?\\s*(?:(?<date>${WELLNESS_DATE_PATTERN})\\s+)?(?<bed>\\d{1,2}[：:]\\d{2})\\s*(?:到|至|-|~|—|～)\\s*(?<wake>\\d{1,2}[：:]\\d{2})$`,
+      'u',
+    ),
+  );
+  if (!match?.groups?.bed || !match.groups.wake) {
+    return null;
+  }
+
+  const bedtime = normalizeClockTime(match.groups.bed);
+  const wakeTime = normalizeClockTime(match.groups.wake);
+  if (!bedtime || !wakeTime) {
+    return null;
+  }
+
+  return {
+    dateWord: match.groups.date,
+    bedtime,
+    wakeTime,
+  };
+};
+
+const extractDietSoftDeleteIntent = (
+  text: string,
+): { dateWord?: string; time?: string } | null => {
+  const baMatch = text.match(
+    new RegExp(
+      `^(?:把)?(?<date>${WELLNESS_DATE_PATTERN})(?:\\s*(?<time>\\d{1,2}[：:]\\d{2}))?的饮食记录(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$`,
+      'u',
+    ),
+  );
+  if (baMatch?.groups?.date) {
+    const time = baMatch.groups.time ? normalizeClockTime(baMatch.groups.time) : undefined;
+    return {
+      dateWord: baMatch.groups.date,
+      ...(time ? { time } : {}),
+    };
+  }
+
+  const commandMatch = text.match(
+    new RegExp(
+      `^(?:删除|删掉)饮食记录[：:，,、\\s]\\s*(?<date>${WELLNESS_DATE_PATTERN})(?:\\s+(?<time>\\d{1,2}[：:]\\d{2}))?$`,
+      'u',
+    ),
+  );
+  if (commandMatch?.groups?.date) {
+    const time = commandMatch.groups.time ? normalizeClockTime(commandMatch.groups.time) : undefined;
+    return {
+      dateWord: commandMatch.groups.date,
+      ...(time ? { time } : {}),
+    };
+  }
+
+  return null;
+};
+
+const DIET_MEAL_WORD_MAP: Record<string, AIAssistantDietCandidate['mealType']> = {
+  早餐: 'breakfast',
+  早点: 'breakfast',
+  午餐: 'lunch',
+  午饭: 'lunch',
+  晚餐: 'dinner',
+  晚饭: 'dinner',
+  加餐: 'snack',
+  夜宵: 'snack',
+  宵夜: 'snack',
+};
+
+const extractDietCreateIntent = (
+  text: string,
+): { mealType?: AIAssistantDietCandidate['mealType']; name: string } | null => {
+  const match = text.match(
+    /^(?:记录|记一下|补记)(?:一下)?饮食[：:]?\s*(?:(早餐|早点|午餐|午饭|晚餐|晚饭|加餐|夜宵|宵夜)\s*)?(?<name>.+)$/u,
+  );
+  const name = match?.groups?.name?.trim();
+  if (!name) {
+    return null;
+  }
+
+  const mealWord = match?.[1];
+  return {
+    ...(mealWord && DIET_MEAL_WORD_MAP[mealWord] ? { mealType: DIET_MEAL_WORD_MAP[mealWord] } : {}),
+    name,
+  };
+};
+
+const extractWaterSetIntent = (text: string): { amount: number } | null => {
+  const explicitMatch = text.match(
+    /^(?:记录|补充|记一下)(?:一下)?饮水\s*(?<amount>\d{1,4})\s*(?:ml|毫升|ML|mL)?$/u,
+  );
+  const drankMatch = explicitMatch
+    ? null
+    : text.match(/^喝(?:了)?\s*(?<amount>\d{1,4})\s*(?:ml|毫升|ML|mL)?(?:的)?水?$/u);
+  const amountText = explicitMatch?.groups?.amount ?? drankMatch?.groups?.amount;
+  if (!amountText) {
+    return null;
+  }
+
+  const amount = Number.parseInt(amountText, 10);
+  return amount > 0 ? { amount } : null;
+};
+
+const extractWaterSoftDeleteIntent = (
+  text: string,
+): { dateWord?: string } | null => {
+  const baMatch = text.match(
+    new RegExp(`^(?:把)?(?<date>${WELLNESS_DATE_PATTERN})的饮水记录(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$`, 'u'),
+  );
+  if (baMatch?.groups?.date) {
+    return { dateWord: baMatch.groups.date };
+  }
+
+  const commandMatch = text.match(
+    new RegExp(`^(?:删除|删掉)饮水记录[：:，,、\\s]\\s*(?<date>${WELLNESS_DATE_PATTERN})$`, 'u'),
+  );
+  return commandMatch?.groups?.date
+    ? { dateWord: commandMatch.groups.date }
+    : null;
+};
+
+const HABIT_FREQUENCY_WORD_MAP: Record<string, { type: 'daily' | 'weekly' | 'monthly' }> = {
+  每天: { type: 'daily' },
+  每日: { type: 'daily' },
+  每周: { type: 'weekly' },
+  每月: { type: 'monthly' },
+};
+
+const extractHabitCreateIntent = (
+  text: string,
+): { frequency: { type: 'daily' | 'weekly' | 'monthly' }; title: string } | null => {
+  const match = text.match(
+    /^(?:新建|添加|创建)(?:一个|个)?习惯[：:，,、\s]\s*(?:(每天|每日|每周|每月)\s*)?(?<title>.+)$/u,
+  );
+  const title = match?.groups?.title?.trim();
+  if (!title) {
+    return null;
+  }
+
+  const frequencyWord = match[1];
+  return {
+    frequency: (frequencyWord && HABIT_FREQUENCY_WORD_MAP[frequencyWord]) || { type: 'daily' },
+    title,
+  };
+};
+
+const extractHabitCheckInIntent = (
+  text: string,
+): { title: string; value?: number } | null => {
+  const prefixMatch = text.match(
+    /^(?:打卡|习惯打卡|记录打卡|记录一下打卡)[：:]?\s*(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?$/u,
+  );
+  const prefixTitle = prefixMatch?.groups?.title?.trim();
+  if (prefixTitle) {
+    const valueText = prefixMatch.groups?.value;
+    return {
+      title: prefixTitle,
+      ...(valueText !== undefined ? { value: Number.parseFloat(valueText) } : {}),
+    };
+  }
+
+  const suffixMatch = text.match(/^(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?打卡$/u);
+  const suffixTitle = suffixMatch?.groups?.title?.trim();
+  if (suffixTitle) {
+    const valueText = suffixMatch.groups?.value;
+    return {
+      title: suffixTitle,
+      ...(valueText !== undefined ? { value: Number.parseFloat(valueText) } : {}),
+    };
+  }
+
+  return null;
+};
+
+const extractHabitArchiveIntent = (
+  text: string,
+): { title: string } | null => {
+  const baMatch = text.match(/^(?:把)?(?<title>.+?)习惯(?:归档|停用|暂停|收起)$/u);
+  const baTitle = baMatch?.groups?.title?.trim();
+  if (baTitle) {
+    return { title: stripLeadingBa(baTitle) };
+  }
+
+  const commandMatch = text.match(
+    /^(?:归档|停用|暂停)(?:一个)?习惯[：:，,、\s]\s*(?<title>.+)$/u,
+  );
+  const commandTitle = commandMatch?.groups?.title?.trim();
+  return commandTitle ? { title: commandTitle } : null;
+};
+
+const extractFocusLogCreateIntent = (
+  text: string,
+): { dateWord?: string; startTime: string; endTime: string; tag?: string } | null => {
+  const match = text.match(
+    new RegExp(
+      `^(?:补记|记录)(?:一下)?专注[：:]?\\s*(?:(?<date>${WELLNESS_DATE_PATTERN})\\s+)?(?<start>\\d{1,2}[：:]\\d{2})\\s*(?:到|至|-|~|—|～)\\s*(?<end>\\d{1,2}[：:]\\d{2})\\s*(?<tag>.*)$`,
+      'u',
+    ),
+  );
+  if (!match?.groups?.start || !match.groups.end) {
+    return null;
+  }
+
+  const startTime = normalizeClockTime(match.groups.start);
+  const endTime = normalizeClockTime(match.groups.end);
+  if (!startTime || !endTime) {
+    return null;
+  }
+
+  const tag = match.groups.tag?.trim();
+  return {
+    ...(match.groups.date ? { dateWord: match.groups.date } : {}),
+    startTime,
+    endTime,
+    ...(tag ? { tag } : {}),
+  };
+};
+
+const extractFocusLogDeleteIntent = (
+  text: string,
+): { dateWord?: string } | null => {
+  const baMatch = text.match(
+    new RegExp(`^(?:把)?(?<date>${WELLNESS_DATE_PATTERN})的专注记录(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$`, 'u'),
+  );
+  if (baMatch?.groups?.date) {
+    return { dateWord: baMatch.groups.date };
+  }
+
+  const commandMatch = text.match(
+    new RegExp(`^(?:删除|删掉)专注记录[：:，,、\\s]\\s*(?<date>${WELLNESS_DATE_PATTERN})$`, 'u'),
+  );
+  return commandMatch?.groups?.date
+    ? { dateWord: commandMatch.groups.date }
+    : null;
 };
 
 const extractPlanDateChange = (
@@ -400,6 +704,260 @@ const buildTaskSoftDeleteProposal = (
   return [finalizeProposal(proposal)];
 };
 
+const buildSleepUpsertProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { date?: string; bedtime: string; wakeTime: string },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'sleep.upsert',
+    title: '记录睡眠',
+    summary: `记录 ${intent.date} 的睡眠 ${intent.bedtime} - ${intent.wakeTime}`,
+    arguments: {
+      date: intent.date,
+      bedtime: intent.bedtime,
+      wakeTime: intent.wakeTime,
+    },
+    preview: {
+      targetLabel: `睡眠记录 ${intent.date}`,
+      fieldChanges: [
+        { field: 'bedTime', label: '入睡时间', before: null, after: intent.bedtime },
+        { field: 'wakeTime', label: '起床时间', before: null, after: intent.wakeTime },
+      ],
+      impactSummary: '写入或覆盖该日期的睡眠记录，可通过撤销恢复',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: `sleep:${intent.date}`,
+        label: `睡眠记录 ${intent.date}`,
+        date: intent.date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildSleepSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  date: string,
+  record: SleepRecord,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'sleep.softDelete',
+    title: '删除睡眠记录',
+    summary: `删除 ${date} 的睡眠记录（${record.bedTime} - ${record.wakeTime}）`,
+    arguments: {
+      recordId: record.id,
+      date,
+    },
+    preview: {
+      targetLabel: `睡眠记录 ${date}`,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '睡眠记录进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: record.id,
+        label: `睡眠记录 ${date}`,
+        date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildDietCreateProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { mealType?: AIAssistantDietCandidate['mealType']; name: string },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'diet.create',
+    title: '记录饮食',
+    summary: `记录饮食「${intent.name}」到 ${input.activeDate}`,
+    arguments: {
+      date: input.activeDate,
+      ...(intent.mealType ? { mealType: intent.mealType } : {}),
+      name: intent.name,
+    },
+    preview: {
+      targetLabel: `饮食记录 ${input.activeDate}`,
+      fieldChanges: [
+        { field: 'name', label: '饮食名称', before: null, after: intent.name },
+        ...(intent.mealType
+          ? [{ field: 'mealType', label: '餐次', before: null, after: intent.mealType }]
+          : []),
+      ],
+      impactSummary: '新增一条饮食记录，可通过撤销移入回收站',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: `diet:new:${intent.name}`,
+        label: intent.name,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildDietSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  record: DietRecord,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'diet.softDelete',
+    title: '删除饮食记录',
+    summary: `删除 ${record.date} ${record.time} 的饮食记录「${record.name}」`,
+    arguments: {
+      recordId: record.id,
+    },
+    preview: {
+      targetLabel: `饮食记录 ${record.date} ${record.time}`,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '饮食记录进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: record.id,
+        label: record.name,
+        date: record.date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildWaterSetAmountProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  amount: number,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'water.setAmount',
+    title: '记录饮水',
+    summary: `记录 ${input.activeDate} 饮水 ${amount}ml`,
+    arguments: {
+      date: input.activeDate,
+      amount,
+    },
+    preview: {
+      targetLabel: `饮水记录 ${input.activeDate}`,
+      fieldChanges: [
+        { field: 'amount', label: '饮水量', before: null, after: `${amount}ml` },
+      ],
+      impactSummary: '新增一条饮水记录，可通过撤销移入回收站',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: `water:${input.activeDate}`,
+        label: `饮水记录 ${input.activeDate}`,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildWaterSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  date: string,
+  intakeId: string,
+  amount: number,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'water.softDeleteIntake',
+    title: '删除饮水记录',
+    summary: `删除 ${date} 的饮水记录（${amount}ml）`,
+    arguments: {
+      date,
+      intakeId,
+    },
+    preview: {
+      targetLabel: `饮水记录 ${date}`,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '饮水记录进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'wellness',
+        sourceId: intakeId,
+        label: `饮水记录 ${date}`,
+        date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
 const extractAppendText = (
   text: string,
   phrases: string[],
@@ -507,6 +1065,387 @@ const buildWeeklyReviewAppendProposal = (
   return [finalizeProposal(proposal)];
 };
 
+const resolveHabitTargets = (
+  title: string,
+  habits: Habit[],
+): Habit[] => {
+  const normalized = title.trim().toLocaleLowerCase();
+  if (!normalized) {
+    return [];
+  }
+
+  const activeHabits = habits.filter((habit) => !habit.deletedAt && !habit.archived);
+  const exact = activeHabits.filter(
+    (habit) => habit.title.trim().toLocaleLowerCase() === normalized,
+  );
+  if (exact.length > 0) {
+    return exact;
+  }
+
+  const partial = activeHabits.filter((habit) => {
+    const habitTitle = habit.title.trim().toLocaleLowerCase();
+    return habitTitle.includes(normalized) || normalized.includes(habitTitle);
+  });
+  return partial;
+};
+
+const buildHabitCheckInProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { title: string; value?: number },
+  habit: Habit,
+  index: number,
+): AIActionProposal[] => {
+  const value = intent.value !== undefined && Number.isFinite(intent.value) && intent.value > 0
+    ? intent.value
+    : 1;
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'habit.checkIn',
+    title: '习惯打卡',
+    summary: `为习惯「${habit.title}」打卡（${input.activeDate}，${value}${habit.unit}）`,
+    arguments: {
+      habitId: habit.id,
+      date: input.activeDate,
+      value,
+    },
+    preview: {
+      targetLabel: habit.title,
+      fieldChanges: [
+        { field: 'value', label: '打卡数值', before: null, after: `${value}${habit.unit}` },
+      ],
+      impactSummary: '写入或更新今日习惯打卡，可通过撤销恢复',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'habit',
+        sourceId: habit.id,
+        label: habit.title,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildHabitCreateProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { frequency: { type: 'daily' | 'weekly' | 'monthly' }; title: string },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'habit.create',
+    title: '新建习惯',
+    summary: `新建习惯「${intent.title}」（每日 1 次）`,
+    arguments: {
+      title: intent.title,
+      goal: 1,
+      unit: '次',
+    },
+    preview: {
+      targetLabel: intent.title,
+      fieldChanges: [
+        { field: 'title', label: '习惯名称', before: null, after: intent.title },
+        { field: 'frequency', label: '频率', before: null, after: '每天' },
+      ],
+      impactSummary: '新建一个每日打卡习惯，可通过撤销归档',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.85,
+    targetRefs: [
+      {
+        sourceType: 'habit',
+        sourceId: `new-habit:${intent.title}`,
+        label: intent.title,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildHabitArchiveProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  habit: Habit,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'habit.archive',
+    title: '归档习惯',
+    summary: `归档习惯「${habit.title}」`,
+    arguments: {
+      habitId: habit.id,
+    },
+    preview: {
+      targetLabel: habit.title,
+      fieldChanges: [
+        { field: 'archived', label: '状态', before: '进行中', after: '已归档' },
+      ],
+      impactSummary: '习惯进入归档态（保留历史），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'habit',
+        sourceId: habit.id,
+        label: habit.title,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildFocusLogCreateProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { date: string; startTime: string; endTime: string; tag?: string },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'focusLog.create',
+    title: '补记专注',
+    summary: `补记 ${intent.date} ${intent.startTime}-${intent.endTime} 的专注${intent.tag ? `（${intent.tag}）` : ''}`,
+    arguments: {
+      date: intent.date,
+      startTime: intent.startTime,
+      endTime: intent.endTime,
+      ...(intent.tag ? { tag: intent.tag } : {}),
+    },
+    preview: {
+      targetLabel: `专注记录 ${intent.date}`,
+      fieldChanges: [
+        { field: 'startTime', label: '开始时间', before: null, after: intent.startTime },
+        { field: 'endTime', label: '结束时间', before: null, after: intent.endTime },
+      ],
+      impactSummary: '写入专注补记并重算统计，可通过撤销恢复',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'focus',
+        sourceId: `focus:${intent.date}:${intent.startTime}`,
+        label: intent.tag || '专注补记',
+        date: intent.date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildFocusLogDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  date: string,
+  log: FocusLog,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'focusLog.delete',
+    title: '删除专注记录',
+    summary: `删除 ${date} ${log.startTime}-${log.endTime} 的专注记录（${log.tag}）`,
+    arguments: {
+      date,
+      recordId: log.id,
+    },
+    preview: {
+      targetLabel: `专注记录 ${date}`,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '专注记录进入回收站语义（软删除）并重算统计，可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'focus',
+        sourceId: log.id,
+        label: log.tag,
+        date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildWellnessActionProposals = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  text: string,
+): AIActionProposal[] => {
+  const sleepUpsertIntent = extractSleepUpsertIntent(text);
+  if (sleepUpsertIntent) {
+    const date = resolveWellnessTargetDate(sleepUpsertIntent.dateWord, input.activeDate);
+    if (date) {
+      return buildSleepUpsertProposal(
+        input,
+        { date, bedtime: sleepUpsertIntent.bedtime, wakeTime: sleepUpsertIntent.wakeTime },
+        1,
+      );
+    }
+  }
+
+  const sleepDeleteIntent = extractSleepSoftDeleteIntent(text);
+  if (sleepDeleteIntent) {
+    const date = resolveWellnessTargetDate(sleepDeleteIntent.dateWord, input.activeDate);
+    const record = date
+      ? (input.sleepRecords ?? []).find(
+          (item) => item.date === date && !item.deletedAt,
+        )
+      : undefined;
+    if (date && record) {
+      return buildSleepSoftDeleteProposal(input, date, record, 1);
+    }
+    if (sleepDeleteIntent.dateWord) {
+      // 明确的删除意图但目标不存在：不生成软删提案，交给兜底阻断提示。
+      return [];
+    }
+  }
+
+  const dietDeleteIntent = extractDietSoftDeleteIntent(text);
+  if (dietDeleteIntent) {
+    const date = resolveWellnessTargetDate(dietDeleteIntent.dateWord, input.activeDate);
+    const candidates = date
+      ? (input.dietRecords ?? []).filter(
+          (item) => item.date === date && !item.deletedAt
+            && (!dietDeleteIntent.time || item.time === dietDeleteIntent.time),
+        )
+      : [];
+    if (date && candidates.length === 1) {
+      return buildDietSoftDeleteProposal(input, candidates[0], 1);
+    }
+    if (dietDeleteIntent.dateWord) {
+      return [];
+    }
+  }
+
+  const waterDeleteIntent = extractWaterSoftDeleteIntent(text);
+  if (waterDeleteIntent) {
+    const date = resolveWellnessTargetDate(waterDeleteIntent.dateWord, input.activeDate);
+    const dayRecord = date
+      ? (input.waterRecords ?? []).find((item) => item.date === date)
+      : undefined;
+    const activeIntakes = (dayRecord?.intakes ?? []).filter((intake) => !intake.deletedAt);
+    if (date && activeIntakes.length === 1) {
+      return buildWaterSoftDeleteProposal(
+        input,
+        date,
+        activeIntakes[0].intakeId,
+        activeIntakes[0].amount,
+        1,
+      );
+    }
+    if (waterDeleteIntent.dateWord) {
+      return [];
+    }
+  }
+
+  const dietCreateIntent = extractDietCreateIntent(text);
+  if (dietCreateIntent) {
+    return buildDietCreateProposal(input, dietCreateIntent, 1);
+  }
+
+  const waterSetIntent = extractWaterSetIntent(text);
+  if (waterSetIntent) {
+    return buildWaterSetAmountProposal(input, waterSetIntent.amount, 1);
+  }
+
+  const habitCreateIntent = extractHabitCreateIntent(text);
+  if (habitCreateIntent) {
+    return buildHabitCreateProposal(input, habitCreateIntent, 1);
+  }
+
+  const habitArchiveIntent = extractHabitArchiveIntent(text);
+  if (habitArchiveIntent) {
+    const habits = resolveHabitTargets(habitArchiveIntent.title, input.habits ?? []);
+    if (habits.length === 1) {
+      return buildHabitArchiveProposal(input, habits[0], 1);
+    }
+    if (habitArchiveIntent.title) {
+      return [];
+    }
+  }
+
+  const habitCheckInIntent = extractHabitCheckInIntent(text);
+  if (habitCheckInIntent) {
+    const habits = resolveHabitTargets(habitCheckInIntent.title, input.habits ?? []);
+    if (habits.length === 1) {
+      return buildHabitCheckInProposal(input, habitCheckInIntent, habits[0], 1);
+    }
+    if (habitCheckInIntent.title) {
+      return [];
+    }
+  }
+
+  const focusCreateIntent = extractFocusLogCreateIntent(text);
+  if (focusCreateIntent) {
+    const date = resolveWellnessTargetDate(focusCreateIntent.dateWord, input.activeDate);
+    if (date) {
+      return buildFocusLogCreateProposal(
+        input,
+        {
+          date,
+          startTime: focusCreateIntent.startTime,
+          endTime: focusCreateIntent.endTime,
+          tag: focusCreateIntent.tag,
+        },
+        1,
+      );
+    }
+  }
+
+  const focusDeleteIntent = extractFocusLogDeleteIntent(text);
+  if (focusDeleteIntent) {
+    const date = resolveWellnessTargetDate(focusDeleteIntent.dateWord, input.activeDate);
+    const activeLogs = date
+      ? (input.focusLogs ?? []).filter((log) => log.date === date && !log.deletedAt)
+      : [];
+    if (date && activeLogs.length === 1) {
+      return buildFocusLogDeleteProposal(input, date, activeLogs[0], 1);
+    }
+    if (focusDeleteIntent.dateWord) {
+      return [];
+    }
+  }
+
+  return [];
+};
+
 const getBlockedToolName = (text: string): string | null => {
   const normalized = text.toLocaleLowerCase();
   if (/api\s*-?\s*key/u.test(normalized)) {
@@ -588,6 +1527,11 @@ export const buildAIActionProposalsFromUserText = (
   const taskCreateTitle = extractTaskCreateTitle(text);
   if (taskCreateTitle) {
     return buildTaskCreateProposal(input, taskCreateTitle, 1);
+  }
+
+  const wellnessIntents = buildWellnessActionProposals(input, text);
+  if (wellnessIntents.length > 0) {
+    return wellnessIntents;
   }
 
   const blockedToolName = getBlockedToolName(text);

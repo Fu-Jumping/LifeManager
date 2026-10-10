@@ -453,3 +453,80 @@ export const softDeleteWaterIntakeFromRecords = (
     intake: deletedIntake,
   };
 };
+
+export const restoreWaterIntakeToRecords = (
+  records: DailyWater[],
+  input: { date: string; intake: WaterIntake },
+  options?: { defaultGoal?: number; nowIso?: string },
+): {
+  changed: boolean;
+  records: DailyWater[];
+  record: DailyWater;
+  intake?: WaterIntake;
+} => {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const defaultGoal = options?.defaultGoal ?? 2000;
+  const existing = records.find((record) => record.date === input.date);
+  const base = existing
+    ? normalizeDailyWaterRecord(existing, defaultGoal)
+    : normalizeDailyWaterRecord(
+        {
+          date: input.date,
+          goal: defaultGoal,
+          goalUpdatedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          intakes: [],
+        },
+        defaultGoal,
+      );
+
+  let changed = false;
+  let restoredIntake: WaterIntake | undefined;
+
+  const nextIntakes = base.intakes.map((intake) => {
+    if (intake.intakeId !== input.intake.intakeId) {
+      return intake;
+    }
+
+    if (!intake.deletedAt) {
+      restoredIntake = intake;
+      return intake;
+    }
+
+    changed = true;
+    restoredIntake = {
+      ...input.intake,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    return restoredIntake;
+  });
+
+  if (!restoredIntake) {
+    changed = true;
+    restoredIntake = {
+      ...input.intake,
+      createdAt: input.intake.createdAt ?? nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    nextIntakes.push(restoredIntake);
+  }
+
+  const record = normalizeDailyWaterRecord(
+    {
+      ...base,
+      updatedAt: changed ? nowIso : base.updatedAt,
+      intakes: nextIntakes,
+    },
+    defaultGoal,
+  );
+
+  return {
+    changed,
+    record,
+    records: changed ? replaceWaterRecord(records, record) : records,
+    intake: restoredIntake,
+  };
+};

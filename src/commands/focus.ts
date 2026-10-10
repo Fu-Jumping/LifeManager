@@ -22,6 +22,7 @@ export interface FocusCommands {
   addFocusSession: (log: Omit<FocusLog, 'id'>) => Promise<void>;
   replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>) => Promise<void>;
   deleteFocusSession: (recordId: string) => Promise<void>;
+  restoreFocusSessions: (logs: FocusLog[]) => Promise<void>;
 }
 
 interface FocusCommandDeps {
@@ -386,6 +387,35 @@ export const createFocusCommands = (
       const updatedLogs = removeFocusSession(snapshot.focusLogs, existingRecord, recordId, now());
       await persistFocusMutation(updatedLogs, snapshot.focusLogs);
     },
+    restoreFocusSessions: async (logs) => {
+      if (logs.length === 0) {
+        return;
+      }
+
+      const snapshot = await appRepo.readSnapshot();
+      const snapshotById = new Map(logs.map((item) => [item.id, item]));
+      const restoredAt = now();
+      let changed = false;
+      const updatedLogs = snapshot.focusLogs.map((item) => {
+        const snapshotLog = snapshotById.get(item.id);
+        if (!snapshotLog || (!item.deletedAt && snapshotLog.deletedAt === item.deletedAt)) {
+          return item;
+        }
+
+        changed = true;
+        return {
+          ...snapshotLog,
+          updatedAt: restoredAt,
+          deletedAt: null,
+        };
+      });
+
+      if (!changed) {
+        return;
+      }
+
+      await persistFocusMutation(updatedLogs, snapshot.focusLogs);
+    },
   };
 };
 
@@ -394,3 +424,4 @@ const defaultFocusCommands = createFocusCommands();
 export const addFocusSession = defaultFocusCommands.addFocusSession;
 export const replaceFocusSession = defaultFocusCommands.replaceFocusSession;
 export const deleteFocusSession = defaultFocusCommands.deleteFocusSession;
+export const restoreFocusSessions = defaultFocusCommands.restoreFocusSessions;

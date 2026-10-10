@@ -7,7 +7,16 @@ import {
   AI_CHAT_FIXTURE_TOMORROW,
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
-import type { Task, WeeklyReview } from '../types';
+import type {
+  DailyWater,
+  DietRecord,
+  FocusLog,
+  Habit,
+  HabitRecord,
+  SleepRecord,
+  Task,
+  WeeklyReview,
+} from '../types';
 import type { AIActionProposal } from '../types/ai';
 
 const WEEK_RANGE = {
@@ -62,6 +71,96 @@ const createHarness = () => {
       endDate: WEEK_RANGE.end,
       content: '旧周回顾',
       nextWeekPlan: '旧计划',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+  const sleepRecords: SleepRecord[] = [
+    {
+      id: 'sleep-record-1',
+      date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 3,
+      tags: [],
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+  const dietRecords: DietRecord[] = [
+    {
+      id: 'diet-record-1',
+      date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      time: '12:00',
+      type: 'lunch',
+      name: '鸡胸肉沙拉',
+      tags: [],
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+  const waterRecords: DailyWater[] = [
+    {
+      id: 'water-record-1',
+      date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      amount: 300,
+      goal: 2000,
+      goalUpdatedAt: AI_CHAT_FIXTURE_NOW,
+      intakes: [
+        {
+          intakeId: 'intake-1',
+          time: '09:00',
+          amount: 300,
+          createdAt: AI_CHAT_FIXTURE_NOW,
+          updatedAt: AI_CHAT_FIXTURE_NOW,
+          deletedAt: null,
+        },
+      ],
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+
+  const habits: Habit[] = [
+    {
+      id: 'habit-1',
+      title: '睡前复盘',
+      type: 'count',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+  const habitRecords: HabitRecord[] = [
+    {
+      id: 'habit-record-1',
+      habitId: 'habit-1',
+      date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      value: 1,
+      completed: true,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    },
+  ];
+  const focusLogs: FocusLog[] = [
+    {
+      id: 'focus-log-1',
+      date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      startTime: '09:00',
+      endTime: '10:00',
+      duration: 60,
+      tag: '专注计时',
+      sessionId: 'focus-session-1',
       createdAt: AI_CHAT_FIXTURE_NOW,
       updatedAt: AI_CHAT_FIXTURE_NOW,
       deletedAt: null,
@@ -140,6 +239,120 @@ const createHarness = () => {
         created: true,
       };
     }),
+    confirmSleepCandidate: vi.fn(async (
+      candidate: { date: string; bedtime: string; wakeTime: string },
+      _options?: unknown,
+    ) => {
+      const record: SleepRecord = {
+        id: 'sleep-created-1',
+        date: candidate.date,
+        bedTime: candidate.bedtime,
+        wakeTime: candidate.wakeTime,
+        duration: 480,
+        quality: 3,
+        tags: [],
+        source: 'manual',
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      sleepRecords.push(record);
+      return {
+        record,
+        records: sleepRecords,
+        created: true,
+      };
+    }),
+    confirmDietCandidate: vi.fn(async (
+      candidate: { name: string },
+      _options?: unknown,
+    ) => {
+      const record: DietRecord = {
+        id: 'diet-created-1',
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        time: '12:00',
+        type: 'lunch',
+        name: candidate.name,
+        tags: [],
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      dietRecords.push(record);
+      return {
+        record,
+        records: dietRecords,
+        created: true,
+      };
+    }),
+    confirmHabitRecordCandidate: vi.fn(async (
+      candidate: { selectedHabitId?: string; date?: string; value?: number },
+      _options?: unknown,
+    ) => {
+      const record: HabitRecord = {
+        id: 'habit-record-created-1',
+        habitId: candidate.selectedHabitId ?? 'habit-1',
+        date: candidate.date ?? AI_CHAT_FIXTURE_ACTIVE_DATE,
+        value: candidate.value ?? 1,
+        completed: (candidate.value ?? 1) >= 1,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      habitRecords.push(record);
+      return {
+        record,
+        records: habitRecords,
+      };
+    }),
+    confirmHabitCandidate: vi.fn(async (
+      candidate: { title: string },
+      _options?: unknown,
+    ) => {
+      const habit: Habit = {
+        id: 'habit-created-1',
+        title: candidate.title,
+        type: 'count',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      habits.push(habit);
+      return {
+        habitResult: { habit, habits, created: true },
+        habitRecordResult: undefined,
+        habits,
+      };
+    }),
+    confirmFocusCandidate: vi.fn(async (
+      candidate: { date?: string; startTime?: string; endTime?: string; tag?: string },
+      _options?: unknown,
+    ) => {
+      const createdLog: FocusLog = {
+        id: 'focus-log-created-1',
+        date: candidate.date ?? AI_CHAT_FIXTURE_ACTIVE_DATE,
+        startTime: candidate.startTime ?? '14:00',
+        endTime: candidate.endTime ?? '15:00',
+        duration: 60,
+        tag: candidate.tag ?? '专注补记',
+        sessionId: 'focus-session-created-1',
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      focusLogs.push(createdLog);
+      return {
+        focusLog: { ...createdLog, id: undefined },
+        focusLogs,
+        tasks,
+        habits,
+        habitRecords,
+      };
+    }),
     appendDailySummaryDraft: vi.fn(async (input: {
       date: string;
       appendText: string;
@@ -211,6 +424,147 @@ const createHarness = () => {
     }),
     softDeleteWeeklyReview: vi.fn(),
   };
+  const wellnessRepo = {
+    readSleepRecords: vi.fn(async () => sleepRecords),
+    readDietRecords: vi.fn(async () => dietRecords),
+    readWaterRecords: vi.fn(async () => waterRecords),
+  };
+  const wellnessCommands = {
+    saveSleepRecord: vi.fn(async (record: SleepRecord) => {
+      const index = sleepRecords.findIndex((item) => item.id === record.id);
+      if (index >= 0) {
+        sleepRecords[index] = record;
+      } else {
+        sleepRecords.push(record);
+      }
+      return { record, records: sleepRecords, created: index < 0 };
+    }),
+    softDeleteSleepRecord: vi.fn(async (recordId: string) => ({
+      changed: true,
+      record: sleepRecords.find((item) => item.id === recordId),
+      records: sleepRecords,
+    })),
+    saveDietRecord: vi.fn(async (record: DietRecord) => {
+      const index = dietRecords.findIndex((item) => item.id === record.id);
+      if (index >= 0) {
+        dietRecords[index] = record;
+      } else {
+        dietRecords.push(record);
+      }
+      return { record, records: dietRecords, created: index < 0 };
+    }),
+    softDeleteDietRecord: vi.fn(async (recordId: string) => ({
+      changed: true,
+      record: dietRecords.find((item) => item.id === recordId),
+      records: dietRecords,
+    })),
+    addWaterIntake: vi.fn(async (input: {
+      date: string;
+      amount: number;
+      time?: string;
+      intakeId?: string;
+    }) => {
+      const intake = {
+        intakeId: input.intakeId ?? 'intake-created-1',
+        time: input.time ?? '12:00',
+        amount: input.amount,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      let dayRecord = waterRecords.find((item) => item.date === input.date);
+      if (!dayRecord) {
+        dayRecord = {
+          id: 'water-created-1',
+          date: input.date,
+          amount: input.amount,
+          goal: 2000,
+          goalUpdatedAt: AI_CHAT_FIXTURE_NOW,
+          intakes: [intake],
+          createdAt: AI_CHAT_FIXTURE_NOW,
+          updatedAt: AI_CHAT_FIXTURE_NOW,
+          deletedAt: null,
+        };
+        waterRecords.push(dayRecord);
+      } else {
+        dayRecord.intakes.push(intake);
+      }
+      return { intake, record: dayRecord, records: waterRecords };
+    }),
+    softDeleteWaterIntake: vi.fn(async (input: { date: string; intakeId: string }) => {
+      const dayRecord = waterRecords.find((item) => item.date === input.date);
+      const intake = dayRecord?.intakes.find((item) => item.intakeId === input.intakeId);
+      return {
+        changed: Boolean(intake),
+        intake,
+        record: dayRecord,
+        records: waterRecords,
+      };
+    }),
+    restoreWaterIntake: vi.fn(async (input: { date: string; intake: { intakeId: string } }) => {
+      const dayRecord = waterRecords.find((item) => item.date === input.date);
+      const intake = dayRecord?.intakes.find((item) => item.intakeId === input.intake.intakeId);
+      return {
+        changed: Boolean(intake),
+        intake,
+        record: dayRecord,
+        records: waterRecords,
+      };
+    }),
+  };
+  const habitRepo = {
+    readHabits: vi.fn(async () => habits),
+    readHabitRecords: vi.fn(async () => habitRecords),
+  };
+  const habitCommands = {
+    upsertHabitRecord: vi.fn(async (input: {
+      habitId: string;
+      date: string;
+      value: number;
+      note?: string;
+    }) => {
+      const record: HabitRecord = {
+        id: 'habit-record-created-1',
+        habitId: input.habitId,
+        date: input.date,
+        value: input.value,
+        completed: input.value >= 1,
+        note: input.note,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      habitRecords.push(record);
+      return { record, records: habitRecords };
+    }),
+    softDeleteHabitRecord: vi.fn(async (recordId: string) => ({
+      changed: true,
+      record: habitRecords.find((item) => item.id === recordId),
+      records: habitRecords,
+    })),
+    saveHabit: vi.fn(async (habit: Habit) => {
+      const index = habits.findIndex((item) => item.id === habit.id);
+      if (index >= 0) {
+        habits[index] = habit;
+      } else {
+        habits.push(habit);
+      }
+      return { habit, habits, created: index < 0 };
+    }),
+    archiveHabit: vi.fn(async (habitId: string) => ({
+      changed: true,
+      habit: habits.find((item) => item.id === habitId),
+      habits,
+    })),
+  };
+  const focusRepo = {
+    readAll: vi.fn(async () => focusLogs),
+  };
+  const focusCommands = {
+    addFocusSession: vi.fn(async () => undefined),
+    deleteFocusSession: vi.fn(async () => undefined),
+    restoreFocusSessions: vi.fn(async () => undefined),
+  };
   const executor = createAIActionExecutor({
     taskRepo: {
       findById: vi.fn(async (taskId: string) => tasks.find((task) => task.id === taskId)),
@@ -225,6 +579,12 @@ const createHarness = () => {
     },
     weeklyReviewCommands,
     aiAssistantCommands,
+    wellnessRepo,
+    wellnessCommands,
+    habitRepo,
+    habitCommands,
+    focusRepo,
+    focusCommands,
     createId: () => 'execution-1',
   });
 
@@ -233,10 +593,22 @@ const createHarness = () => {
     tasks,
     journals,
     weeklyReviews,
+    sleepRecords,
+    dietRecords,
+    waterRecords,
+    habits,
+    habitRecords,
+    focusLogs,
     taskCommands,
     journalCommands,
     aiAssistantCommands,
     weeklyReviewCommands,
+    wellnessRepo,
+    wellnessCommands,
+    habitRepo,
+    habitCommands,
+    focusRepo,
+    focusCommands,
   };
 };
 
@@ -433,10 +805,10 @@ describe('aiActionExecutor', () => {
       undoAvailable: true,
       undoPayload: {
         kind: 'snapshot-restore',
-        domain: 'sleep',
+        domain: 'unknown-domain' as never,
         record: { id: 'sleep-1' },
       },
-    })).rejects.toThrow('Snapshot restore is not supported for domain: sleep');
+    })).rejects.toThrow('Snapshot restore is not supported for domain: unknown-domain');
   });
 
   it('creates a task via task.create and rolls it back into the recycle bin on undo', async () => {
@@ -546,6 +918,438 @@ describe('aiActionExecutor', () => {
     })).rejects.toThrow('Task not found for AI action');
 
     expect(taskCommands.softDeleteTask).not.toHaveBeenCalled();
+  });
+
+  it('updates an existing sleep record via sleep.upsert and restores the snapshot on undo', async () => {
+    const { executor, aiAssistantCommands, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'sleep.upsert',
+        title: '记录睡眠',
+        summary: '记录睡眠 23:30 - 07:00',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          bedtime: '23:30',
+          wakeTime: '07:00',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmSleepCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        bedtime: '23:30',
+        wakeTime: '07:00',
+      }),
+      expect.objectContaining({ defaultDate: AI_CHAT_FIXTURE_ACTIVE_DATE }),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'sleep',
+      record: { id: 'sleep-record-1' },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(wellnessCommands.saveSleepRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sleep-record-1', deletedAt: null }),
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('soft-deletes a sleep record by date and restores it on undo', async () => {
+    const { executor, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'sleep.softDelete',
+        title: '删除睡眠记录',
+        summary: '删除昨天的睡眠记录',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(wellnessCommands.softDeleteSleepRecord).toHaveBeenCalledWith(
+      'sleep-record-1',
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'sleep',
+      record: { id: 'sleep-record-1' },
+    });
+  });
+
+  it('creates a diet record via diet.create and rolls it back on undo', async () => {
+    const { executor, aiAssistantCommands, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'diet.create',
+        title: '记录饮食',
+        summary: '记录饮食「鸡肉沙拉」',
+        arguments: {
+          name: '鸡肉沙拉',
+          mealType: 'lunch',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmDietCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '鸡肉沙拉', mealType: 'lunch' }),
+      expect.anything(),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'diet',
+      recordId: 'diet-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(wellnessCommands.softDeleteDietRecord).toHaveBeenCalledWith(
+      'diet-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('soft-deletes a diet record and restores the snapshot on undo', async () => {
+    const { executor, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'diet.softDelete',
+        title: '删除饮食记录',
+        summary: '删除饮食记录',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          recordId: 'diet-record-1',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(wellnessCommands.softDeleteDietRecord).toHaveBeenCalledWith(
+      'diet-record-1',
+      AI_CHAT_FIXTURE_NOW,
+    );
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(wellnessCommands.saveDietRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'diet-record-1', deletedAt: null }),
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('records water via water.setAmount and rolls the intake back on undo', async () => {
+    const { executor, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'water.setAmount',
+        title: '记录饮水',
+        summary: '记录饮水 500ml',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          amount: 500,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(wellnessCommands.addWaterIntake).toHaveBeenCalledWith(
+      expect.objectContaining({ date: AI_CHAT_FIXTURE_ACTIVE_DATE, amount: 500 }),
+      expect.anything(),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'water',
+      recordId: 'intake-created-1',
+      context: { date: AI_CHAT_FIXTURE_ACTIVE_DATE },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(wellnessCommands.softDeleteWaterIntake).toHaveBeenCalledWith(
+      { date: AI_CHAT_FIXTURE_ACTIVE_DATE, intakeId: 'intake-created-1' },
+      { nowIso: '2026-05-24T10:00:00.000Z' },
+    );
+  });
+
+  it('soft-deletes a water intake and restores it on undo', async () => {
+    const { executor, wellnessCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'water.softDeleteIntake',
+        title: '删除饮水记录',
+        summary: '删除饮水记录',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(wellnessCommands.softDeleteWaterIntake).toHaveBeenCalledWith(
+      { date: AI_CHAT_FIXTURE_ACTIVE_DATE, intakeId: 'intake-1' },
+      { nowIso: AI_CHAT_FIXTURE_NOW },
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'water',
+      record: {
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        intake: { intakeId: 'intake-1' },
+      },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(wellnessCommands.restoreWaterIntake).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        intake: expect.objectContaining({ intakeId: 'intake-1' }),
+      }),
+      { nowIso: '2026-05-24T10:00:00.000Z' },
+    );
+  });
+
+  it('checks in a habit via habit.checkIn and rolls the record back on undo', async () => {
+    const { executor, aiAssistantCommands, habitCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'habit.checkIn',
+        title: '习惯打卡',
+        summary: '为习惯「睡前复盘」打卡',
+        arguments: {
+          habitId: 'habit-1',
+          value: 1,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmHabitRecordCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selectedHabitId: 'habit-1',
+        value: 1,
+      }),
+      expect.anything(),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'habitRecord',
+      record: { id: 'habit-record-1', value: 1 },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(habitCommands.upsertHabitRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ habitId: 'habit-1', value: 1 }),
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('creates a habit via habit.create and archives it on undo', async () => {
+    const { executor, aiAssistantCommands, habitCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'habit.create',
+        title: '新建习惯',
+        summary: '新建习惯「读书」',
+        arguments: {
+          title: '读书',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmHabitCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '读书' }),
+      expect.anything(),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'habit',
+      recordId: 'habit-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(habitCommands.archiveHabit).toHaveBeenCalledWith(
+      'habit-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('archives a habit via habit.archive and restores it on undo', async () => {
+    const { executor, habitCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'habit.archive',
+        title: '归档习惯',
+        summary: '归档习惯「睡前复盘」',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          habitId: 'habit-1',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(habitCommands.archiveHabit).toHaveBeenCalledWith('habit-1', AI_CHAT_FIXTURE_NOW);
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'habit',
+      record: { id: 'habit-1', archived: false },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(habitCommands.saveHabit).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'habit-1', archived: false }),
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('creates a focus log via focusLog.create and deletes it on undo', async () => {
+    const { executor, aiAssistantCommands, focusCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'focusLog.create',
+        title: '补记专注',
+        summary: '补记专注 14:00-15:00',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          startTime: '14:00',
+          endTime: '15:00',
+          tag: '写周报',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmFocusCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startTime: '14:00',
+        endTime: '15:00',
+        tag: '写周报',
+      }),
+      expect.anything(),
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'focusLog',
+      recordId: 'focus-log-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(focusCommands.deleteFocusSession).toHaveBeenCalledWith('focus-log-created-1');
+  });
+
+  it('deletes a focus log via focusLog.delete and restores the snapshot on undo', async () => {
+    const { executor, focusCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'focusLog.delete',
+        title: '删除专注记录',
+        summary: '删除专注记录',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(focusCommands.deleteFocusSession).toHaveBeenCalledWith('focus-log-1');
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'focusLog',
+      record: {
+        logs: [{ id: 'focus-log-1' }],
+      },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(focusCommands.restoreFocusSessions).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: 'focus-log-1', deletedAt: null })],
+    );
   });
 
   it('rejects unknown and blocked proposals', async () => {

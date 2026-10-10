@@ -59,6 +59,30 @@ const validators = {
     hasNonEmptyString(args, 'title'),
   taskSoftDelete: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'taskId'),
+  sleepUpsert: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'bedtime') && hasNonEmptyString(args, 'wakeTime'),
+  sleepSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'recordId') || hasNonEmptyString(args, 'date'),
+  dietCreate: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'name'),
+  dietSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'recordId'),
+  waterSetAmount: (args: Record<string, unknown>): boolean => {
+    const amount = args.amount;
+    return typeof amount === 'number' && Number.isFinite(amount) && amount > 0;
+  },
+  waterSoftDeleteIntake: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'intakeId') || hasNonEmptyString(args, 'date'),
+  habitCheckIn: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'habitId'),
+  habitCreate: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'title'),
+  habitArchive: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'habitId'),
+  focusLogCreate: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'startTime') && hasNonEmptyString(args, 'endTime'),
+  focusLogDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'recordId') || hasNonEmptyString(args, 'date'),
   journalAppendDailySummary: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'appendText'),
   weeklyReviewAppend: (args: Record<string, unknown>): boolean =>
@@ -128,6 +152,138 @@ const ACTION_REGISTRY_ENTRIES = {
       taskId: { type: 'string' },
     }),
     validateArguments: validators.taskSoftDelete,
+  },
+  'sleep.upsert': {
+    toolName: 'sleep.upsert',
+    label: '记录/更新睡眠',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['bedtime', 'wakeTime'], {
+      date: { type: 'string' },
+      bedtime: { type: 'string' },
+      wakeTime: { type: 'string' },
+      quality: { type: 'number' },
+      note: { type: 'string' },
+    }),
+    validateArguments: validators.sleepUpsert,
+  },
+  'sleep.softDelete': {
+    toolName: 'sleep.softDelete',
+    label: '删除睡眠记录',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema([], {
+      date: { type: 'string' },
+      recordId: { type: 'string' },
+    }),
+    validateArguments: validators.sleepSoftDelete,
+  },
+  'diet.create': {
+    toolName: 'diet.create',
+    label: '记录饮食',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['name'], {
+      date: { type: 'string' },
+      time: { type: 'string' },
+      mealType: { type: 'string' },
+      name: { type: 'string' },
+      cost: { type: 'number' },
+    }),
+    validateArguments: validators.dietCreate,
+  },
+  'diet.softDelete': {
+    toolName: 'diet.softDelete',
+    label: '删除饮食记录',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['recordId'], {
+      recordId: { type: 'string' },
+    }),
+    validateArguments: validators.dietSoftDelete,
+  },
+  'water.setAmount': {
+    toolName: 'water.setAmount',
+    label: '记录饮水',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['amount'], {
+      date: { type: 'string' },
+      amount: { type: 'number' },
+      time: { type: 'string' },
+    }),
+    validateArguments: validators.waterSetAmount,
+  },
+  'water.softDeleteIntake': {
+    toolName: 'water.softDeleteIntake',
+    label: '删除饮水记录',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema([], {
+      date: { type: 'string' },
+      intakeId: { type: 'string' },
+    }),
+    validateArguments: validators.waterSoftDeleteIntake,
+  },
+  'habit.checkIn': {
+    toolName: 'habit.checkIn',
+    label: '习惯打卡',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['habitId'], {
+      habitId: { type: 'string' },
+      date: { type: 'string' },
+      value: { type: 'number' },
+      note: { type: 'string' },
+    }),
+    validateArguments: validators.habitCheckIn,
+  },
+  'habit.create': {
+    toolName: 'habit.create',
+    label: '新建习惯',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['title'], {
+      title: { type: 'string' },
+      goal: { type: 'number' },
+      unit: { type: 'string' },
+    }),
+    validateArguments: validators.habitCreate,
+  },
+  'habit.archive': {
+    toolName: 'habit.archive',
+    label: '归档习惯',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['habitId'], {
+      habitId: { type: 'string' },
+    }),
+    validateArguments: validators.habitArchive,
+  },
+  'focusLog.create': {
+    toolName: 'focusLog.create',
+    label: '补记专注',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['startTime', 'endTime'], {
+      date: { type: 'string' },
+      startTime: { type: 'string' },
+      endTime: { type: 'string' },
+      duration: { type: 'number' },
+      tag: { type: 'string' },
+    }),
+    validateArguments: validators.focusLogCreate,
+  },
+  'focusLog.delete': {
+    toolName: 'focusLog.delete',
+    label: '删除专注记录',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema([], {
+      date: { type: 'string' },
+      recordId: { type: 'string' },
+    }),
+    validateArguments: validators.focusLogDelete,
   },
   'journal.appendDailySummary': {
     toolName: 'journal.appendDailySummary',

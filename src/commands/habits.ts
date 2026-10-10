@@ -30,8 +30,15 @@ export interface ArchiveHabitResult {
 
 export interface HabitCommands {
   upsertHabitRecord: (input: UpsertHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
+  softDeleteHabitRecord: (recordId: string, nowIso?: string) => Promise<SoftDeleteHabitRecordResult>;
   saveHabit: (habit: Habit, nowIso?: string) => Promise<SaveHabitResult>;
   archiveHabit: (habitId: string, nowIso?: string) => Promise<ArchiveHabitResult>;
+}
+
+export interface SoftDeleteHabitRecordResult {
+  changed: boolean;
+  record?: HabitRecord;
+  records: HabitRecord[];
 }
 
 export const createHabitCommands = (
@@ -105,6 +112,35 @@ export const createHabitCommands = (
         records: nextRecords,
       };
     },
+    softDeleteHabitRecord: async (recordId, nowIso = new Date().toISOString()) => {
+      const records = await repository.readHabitRecords();
+      let changed = false;
+      let deletedRecord: HabitRecord | undefined;
+
+      const nextRecords = records.map((record) => {
+        if (record.id !== recordId || record.deletedAt) {
+          return record;
+        }
+
+        changed = true;
+        deletedRecord = {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+        return deletedRecord;
+      });
+
+      if (changed) {
+        await repository.writeHabitRecords(nextRecords);
+      }
+
+      return {
+        changed,
+        record: deletedRecord,
+        records: changed ? nextRecords : records,
+      };
+    },
     saveHabit: async (habit, nowIso = new Date().toISOString()) => {
       const habits = await repository.readHabits();
       const existingHabit = habits.find((item) => item.id === habit.id);
@@ -162,5 +198,6 @@ export const createHabitCommands = (
 const defaultHabitCommands = createHabitCommands();
 
 export const upsertHabitRecord = defaultHabitCommands.upsertHabitRecord;
+export const softDeleteHabitRecord = defaultHabitCommands.softDeleteHabitRecord;
 export const saveHabit = defaultHabitCommands.saveHabit;
 export const archiveHabit = defaultHabitCommands.archiveHabit;

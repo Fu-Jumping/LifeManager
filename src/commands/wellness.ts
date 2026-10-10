@@ -1,5 +1,6 @@
 import {
   addWaterIntakeToRecords,
+  restoreWaterIntakeToRecords,
   softDeleteWaterIntakeFromRecords,
   setWaterGoalOnRecords,
 } from './waterModel';
@@ -91,6 +92,10 @@ export interface WellnessCommands {
   ) => Promise<SetWaterGoalResult>;
   softDeleteWaterIntake: (
     input: { date: string; intakeId: string },
+    options?: { defaultGoal?: number; nowIso?: string },
+  ) => Promise<SoftDeleteWaterIntakeResult>;
+  restoreWaterIntake: (
+    input: { date: string; intake: WaterIntake },
     options?: { defaultGoal?: number; nowIso?: string },
   ) => Promise<SoftDeleteWaterIntakeResult>;
 }
@@ -465,6 +470,19 @@ export const createWellnessCommands = (
     return result;
   };
 
+  const restoreWaterIntake = async (
+    input: { date: string; intake: WaterIntake },
+    options?: { defaultGoal?: number; nowIso?: string },
+  ): Promise<SoftDeleteWaterIntakeResult> => {
+    const records = await wellnessRepo.readWaterRecords();
+    const result = restoreWaterIntakeToRecords(records, input, options);
+    if (result.changed) {
+      await wellnessRepo.writeWaterRecords(result.records);
+    }
+
+    return result;
+  };
+
   return {
     saveSleepRecord,
     softDeleteSleepRecord,
@@ -491,3 +509,4 @@ export const softDeleteDietRecord = defaultWellnessCommands.softDeleteDietRecord
 export const addWaterIntake = defaultWellnessCommands.addWaterIntake;
 export const setWaterGoal = defaultWellnessCommands.setWaterGoal;
 export const softDeleteWaterIntake = defaultWellnessCommands.softDeleteWaterIntake;
+export const restoreWaterIntake = defaultWellnessCommands.restoreWaterIntake;

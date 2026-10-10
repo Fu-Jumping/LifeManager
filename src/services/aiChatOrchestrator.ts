@@ -312,6 +312,11 @@ export const createAIChatOrchestrator = (
       messageId: 'assistant-message-pending',
       activeDate: input.activeDate,
       tasks: input.snapshot.tasks,
+      sleepRecords: input.snapshot.sleepRecords,
+      dietRecords: input.snapshot.dietRecords,
+      waterRecords: input.snapshot.waterRecords,
+      habits: input.snapshot.habits,
+      focusLogs: input.snapshot.focusLogs,
       nowIso: getNowIso(input),
       createId,
     });
