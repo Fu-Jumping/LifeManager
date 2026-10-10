@@ -124,7 +124,7 @@ query.list（只读，返回结构化结果进聊天回复）；更新 `docs/ai/
 - [ ] 聊天里说「把昨天的睡眠记录删了」→ 出现 high 风险提案卡 → 点确认 → 记录进回收站语义（软删）→ 点撤销 → 恢复
 - [ ] 聊天里说「把 XX 任务改到周五」→ low 提案自动执行或一键确认 → 任务日期变更 → 可撤销（已有行为不回归）
 - [ ] 各域新建走候选卡不变；修改/删除走 proposal 确认
-- [ ] 硬删/批量/同步/账号/Key/设置 任何措辞都仍被阻断（安全测试）
+- [x] 硬删/批量/同步/账号/Key/设置 任何措辞都仍被阻断（安全测试）
 - [ ] 心理域（反思信/记忆卡/聊天记录）无任何 AI 删除修改动作
 - [ ] undo 全覆盖：每个新动作执行后可撤销并还原
 - [ ] lint / test / build / dev 全绿；docs 同步更新
@@ -139,3 +139,5 @@ query.list（只读，返回结构化结果进聊天回复）；更新 `docs/ai/
 
 - 2026-10-10：计划创建（调查会话），未实施。
 - 2026-10-10：合并策略文档 zcode 区 §12 记录本次拍板；决策链完整。
+- 2026-10-10：切片 0 完成。聊天确认断点已修复：`AIAssistant/index.tsx` 的 `onConfirmProposal / onRejectProposal / onUndoExecution` 已接入 `executeAIActionProposal / undoAIActionExecution` 并持久化 proposal 状态与 execution（页面测试覆盖确认→撤销、拒绝两条链路）。riskPolicy 改为显式注册制：关键词表只保留 harddelete/permanently/clear/bulk/sync/account/apikey/setting(s)，参数合同校验器从 riskPolicy 迁入注册表 `validateArguments` 字段。executor 新增 `snapshot-restore` / `create-rollback` 两类通用 undoPayload，task/weeklyReview 域的快照恢复已接通。验证：lint 全绿；全量测试除 `Statistics.exportPath.test.tsx` 的 2 个既有失败（已用 git stash 在干净基线 a93a6fa 复现，与本次改动无关）外全部通过。
+- 2026-10-10：切片 1 完成。注册表新增 `task.create`（low，undo=软删新建任务）、`task.softDelete`（high，undo=restoreDeletedTask 快照恢复）。executor 新增两分支：create 走 `confirmTaskCandidate` 聚合命令、softDelete 执行前快照；`create-rollback` 任务域分发已接通。builder 新增「新建/添加/创建任务：…」「把…删了/删除掉/移到回收站」「删除任务：…」解析；软删目标要求唯一且评分 ≥220（防止评分器 15 分保底分误配），无法唯一确认时回落 blocked.delete 兜底卡。验证：相关测试 97 例全绿。

@@ -90,6 +90,16 @@ const createHarness = () => {
         tasks,
       };
     }),
+    restoreDeletedTask: vi.fn(async (taskId: string) => ({
+      changed: true,
+      task: tasks.find((task) => task.id === taskId),
+      tasks,
+    })),
+    softDeleteTask: vi.fn(async (taskId: string) => ({
+      changed: true,
+      task: tasks.find((task) => task.id === taskId),
+      tasks,
+    })),
   };
   const journalCommands = {
     upsertJournalEntry: vi.fn(async (payload: {
@@ -110,6 +120,26 @@ const createHarness = () => {
     }),
   };
   const aiAssistantCommands = {
+    confirmTaskCandidate: vi.fn(async (
+      candidate: { title: string },
+      _options?: unknown,
+    ) => {
+      const createdTask: Task = {
+        id: 'task-created-1',
+        title: candidate.title,
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+      };
+      tasks.push(createdTask);
+      return {
+        task: createdTask,
+        tasks,
+        created: true,
+      };
+    }),
     appendDailySummaryDraft: vi.fn(async (input: {
       date: string;
       appendText: string;
@@ -325,6 +355,197 @@ describe('aiActionExecutor', () => {
       AI_CHAT_FIXTURE_NOW,
     );
     expect(weeklyReviews[0]?.content).toContain('新周回顾');
+  });
+
+  it('undo restores a snapshot-restore payload through the task restore command', async () => {
+    const { executor, taskCommands } = createHarness();
+
+    const undone = await executor.undoAIActionExecution({
+      id: 'execution-snapshot-task',
+      proposalId: 'proposal-1',
+      executedAt: AI_CHAT_FIXTURE_NOW,
+      executor: 'user-confirmed',
+      commandName: 'task.softDelete',
+      resultSummary: '已将任务移入回收站',
+      undoAvailable: true,
+      undoPayload: {
+        kind: 'snapshot-restore',
+        domain: 'task',
+        record: { id: 'task-export-1' },
+      },
+    }, { nowIso: '2026-05-24T10:00:00.000Z' });
+
+    expect(taskCommands.restoreDeletedTask).toHaveBeenCalledWith(
+      'task-export-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+    expect(undone.undoneAt).toBe('2026-05-24T10:00:00.000Z');
+  });
+
+  it('undo restores a snapshot-restore payload through weekly review save command', async () => {
+    const { executor, weeklyReviews, weeklyReviewCommands } = createHarness();
+
+    await executor.undoAIActionExecution({
+      id: 'execution-snapshot-review',
+      proposalId: 'proposal-1',
+      executedAt: AI_CHAT_FIXTURE_NOW,
+      executor: 'user-confirmed',
+      commandName: 'weeklyReview.softDelete',
+      resultSummary: '已删除周回顾',
+      undoAvailable: true,
+      undoPayload: {
+        kind: 'snapshot-restore',
+        domain: 'weeklyReview',
+        record: {
+          id: 'weekly-review-1',
+          startDate: WEEK_RANGE.start,
+          endDate: WEEK_RANGE.end,
+          content: '旧周回顾',
+          nextWeekPlan: '旧计划',
+        },
+      },
+    }, { nowIso: '2026-05-24T10:00:00.000Z' });
+
+    expect(weeklyReviewCommands.saveWeeklyReview).toHaveBeenCalledWith(
+      {
+        id: 'weekly-review-1',
+        startDate: WEEK_RANGE.start,
+        endDate: WEEK_RANGE.end,
+        content: '旧周回顾',
+        nextWeekPlan: '旧计划',
+        statsSnapshot: undefined,
+      },
+      '2026-05-24T10:00:00.000Z',
+    );
+    expect(weeklyReviews[0]?.content).toBe('旧周回顾');
+  });
+
+  it('rejects snapshot restore for domains without a registered undo command', async () => {
+    const { executor } = createHarness();
+
+    await expect(executor.undoAIActionExecution({
+      id: 'execution-snapshot-unknown',
+      proposalId: 'proposal-1',
+      executedAt: AI_CHAT_FIXTURE_NOW,
+      executor: 'user-confirmed',
+      commandName: 'sleep.softDelete',
+      resultSummary: '已删除睡眠记录',
+      undoAvailable: true,
+      undoPayload: {
+        kind: 'snapshot-restore',
+        domain: 'sleep',
+        record: { id: 'sleep-1' },
+      },
+    })).rejects.toThrow('Snapshot restore is not supported for domain: sleep');
+  });
+
+  it('creates a task via task.create and rolls it back into the recycle bin on undo', async () => {
+    const { executor, tasks, aiAssistantCommands, taskCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建任务',
+        summary: '新建任务「写周报」',
+        arguments: {
+          title: '写周报',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmTaskCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '写周报',
+        isDailyPlan: false,
+      }),
+      expect.objectContaining({
+        defaultPlanDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      }),
+    );
+    expect(tasks.some((task) => task.id === 'task-created-1')).toBe(true);
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'task',
+      recordId: 'task-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(taskCommands.softDeleteTask).toHaveBeenCalledWith(
+      'task-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('soft-deletes a task via task.softDelete and restores the snapshot on undo', async () => {
+    const { executor, taskCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.softDelete',
+        title: '删除任务',
+        summary: '将“统计页导出”移入回收站',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          taskId: 'task-export-1',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(taskCommands.softDeleteTask).toHaveBeenCalledWith(
+      'task-export-1',
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'task',
+      record: {
+        id: 'task-export-1',
+      },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(taskCommands.restoreDeletedTask).toHaveBeenCalledWith(
+      'task-export-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('rejects soft-deleting a task that does not exist', async () => {
+    const { executor, taskCommands } = createHarness();
+
+    await expect(executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.softDelete',
+        title: '删除任务',
+        summary: '将“统计页导出”移入回收站',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          taskId: 'task-missing-1',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    })).rejects.toThrow('Task not found for AI action');
+
+    expect(taskCommands.softDeleteTask).not.toHaveBeenCalled();
   });
 
   it('rejects unknown and blocked proposals', async () => {

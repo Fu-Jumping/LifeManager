@@ -24,6 +24,9 @@ interface TaskTargetResolution {
 
 const AMBIGUOUS_SCORE_GAP = 120;
 
+// 软删目标相关性下限：至少要有一条 220 分级的关键词命中（或等价更强匹配）。
+const MIN_SOFT_DELETE_TARGET_SCORE = 220;
+
 const normalizeUserText = (text: string): string =>
   text.trim().replace(/[。！？!?.\s]+$/u, '').trim();
 
@@ -92,6 +95,30 @@ const extractCompletedTaskTarget = (text: string): string | null => {
   return suffixMatch?.groups?.target
     ? stripLeadingBa(suffixMatch.groups.target)
     : null;
+};
+
+const extractTaskCreateTitle = (text: string): string | null => {
+  const match = text.match(
+    /^(?:新建|添加|创建)(?:一个|个)?任务[：:，,、\s]\s*(?<title>.+)$/u,
+  );
+  const title = match?.groups?.title?.trim();
+  return title ? title : null;
+};
+
+const extractTaskSoftDeleteTarget = (text: string): string | null => {
+  const baMatch = text.match(
+    /^把(?<target>.+?)(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$/u,
+  );
+  if (baMatch?.groups?.target) {
+    const target = stripLeadingBa(baMatch.groups.target).trim();
+    return target || null;
+  }
+
+  const commandMatch = text.match(
+    /^(?:删除|删掉)(?:任务|一个任务)[：:，,、\s]\s*(?<title>.+)$/u,
+  );
+  const title = commandMatch?.groups?.title?.trim();
+  return title || null;
 };
 
 const extractPlanDateChange = (
@@ -267,6 +294,112 @@ const buildTaskPlanDateProposal = (
   return [finalizeProposal(proposal)];
 };
 
+const buildTaskCreateProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  title: string,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'task.create',
+    title: '新建任务',
+    summary: `新建任务「${title}」，计划日期 ${input.activeDate}`,
+    arguments: {
+      title,
+    },
+    preview: {
+      targetLabel: title,
+      fieldChanges: [
+        {
+          field: 'title',
+          label: '任务标题',
+          before: null,
+          after: title,
+        },
+        {
+          field: 'planDate',
+          label: '计划日期',
+          before: null,
+          after: input.activeDate,
+        },
+      ],
+      impactSummary: '在任务管理中新建一条任务，可通过撤销移入回收站',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'task',
+        sourceId: `new-task:${title}`,
+        label: title,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildTaskSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  targetHint: string,
+  index: number,
+): AIActionProposal[] => {
+  // 删除是高风险动作：除唯一目标外，还要求提示词与任务标题有真实关键词命中
+  // （评分器会给未完成任务 +15 保底分，弱相关目标不能进入删除提案）。
+  const ranked = rankTaskUpdateTargets({ targetHint }, input.tasks)
+    .filter((item) => item.score >= MIN_SOFT_DELETE_TARGET_SCORE);
+  if (ranked.length === 0) {
+    return [];
+  }
+
+  const topScore = ranked[0].score;
+  const targets = ranked
+    .filter((item) => topScore - item.score <= AMBIGUOUS_SCORE_GAP)
+    .map((item) => item.task);
+  if (targets.length !== 1) {
+    return [];
+  }
+
+  const task = targets[0];
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'task.softDelete',
+    title: '删除任务',
+    summary: `将“${task.title}”移入回收站`,
+    arguments: {
+      taskId: task.id,
+    },
+    preview: {
+      targetLabel: task.title,
+      fieldChanges: [
+        {
+          field: 'deletedAt',
+          label: '状态',
+          before: '正常',
+          after: '回收站',
+        },
+      ],
+      impactSummary: '任务进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [createTaskRef(task)],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
 const extractAppendText = (
   text: string,
   phrases: string[],
@@ -380,7 +513,13 @@ const getBlockedToolName = (text: string): string | null => {
     return 'blocked.apiKey';
   }
 
-  if (text.includes('删除') || text.includes('清空')) {
+  // 「删了/删掉」兜底承接未被结构化软删命中的删除措辞（目标缺失或不唯一）。
+  if (
+    text.includes('删除')
+    || text.includes('删了')
+    || text.includes('删掉')
+    || text.includes('清空')
+  ) {
     return 'blocked.delete';
   }
 
@@ -435,6 +574,22 @@ export const buildAIActionProposalsFromUserText = (
   input: BuildAIActionProposalsFromUserTextInput,
 ): AIActionProposal[] => {
   const text = normalizeUserText(input.text);
+
+  // 结构化软删意图必须先于文本级敏感词兜底，否则「把…删了」会命中 blocked.delete。
+  // 目标无法唯一确认时不出提案，继续落到兜底阻断，避免误删。
+  const taskDeleteTarget = extractTaskSoftDeleteTarget(text);
+  if (taskDeleteTarget) {
+    const deleteProposals = buildTaskSoftDeleteProposal(input, taskDeleteTarget, 1);
+    if (deleteProposals.length > 0) {
+      return deleteProposals;
+    }
+  }
+
+  const taskCreateTitle = extractTaskCreateTitle(text);
+  if (taskCreateTitle) {
+    return buildTaskCreateProposal(input, taskCreateTitle, 1);
+  }
+
   const blockedToolName = getBlockedToolName(text);
   if (blockedToolName) {
     return buildBlockedProposal(input, blockedToolName, 1);

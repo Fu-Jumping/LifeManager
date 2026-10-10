@@ -49,6 +49,10 @@ import {
 } from '../../services/aiAssistantAutoActions';
 import { aiClientService } from '../../services/aiClient';
 import { runAIChatTurn } from '../../services/aiChatOrchestrator';
+import {
+  executeAIActionProposal,
+  undoAIActionExecution,
+} from '../../services/aiActionExecutor';
 import { resolveAIToolCapabilityBadges } from '../../services/aiToolCapabilityState';
 import {
   buildRecentWellnessDigest,
@@ -1192,9 +1196,92 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ));
       setWriteFeedback(null);
     },
-    onConfirmProposal: async () => undefined,
-    onRejectProposal: async () => undefined,
-    onUndoExecution: async () => undefined,
+    onConfirmProposal: async (proposalId) => {
+      const proposal = chatController.proposals.find((item) => item.id === proposalId);
+      if (
+        !proposal
+        || proposal.status === 'executed'
+        || proposal.status === 'rejected'
+        || proposal.executionMode === 'blocked'
+        || proposal.riskLevel === 'blocked'
+      ) {
+        return;
+      }
+
+      try {
+        const result = await executeAIActionProposal({
+          proposal,
+          activeDate: effectiveActiveDate,
+          weekRange: effectiveWeekRange,
+          executor: 'user-confirmed',
+          nowIso: new Date().toISOString(),
+        });
+        await aiChatRepository.saveProposals([result.proposal]);
+        await aiChatRepository.saveExecution(result.execution);
+        chatController.hydrate({
+          proposals: chatController.proposals.map((item) => (
+            item.id === proposalId ? result.proposal : item)),
+          executions: [...chatController.executions, result.execution],
+        });
+        setWriteFeedback({
+          type: 'success',
+          text: result.execution.resultSummary,
+        });
+      } catch (error) {
+        const failureText = error instanceof Error ? error.message : '动作执行失败';
+        await aiChatRepository.updateProposalStatus(proposalId, {
+          status: 'failed',
+          failureMessage: failureText,
+        });
+        chatController.hydrate({
+          proposals: chatController.proposals.map((item) => (
+            item.id === proposalId
+              ? { ...item, status: 'failed', failureMessage: failureText }
+              : item)),
+        });
+        setWriteFeedback({ type: 'error', text: failureText });
+      }
+    },
+    onRejectProposal: async (proposalId) => {
+      const proposal = chatController.proposals.find((item) => item.id === proposalId);
+      if (!proposal || proposal.status === 'executed' || proposal.status === 'rejected') {
+        return;
+      }
+
+      await aiChatRepository.updateProposalStatus(proposalId, { status: 'rejected' });
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId
+            ? { ...item, status: 'rejected' }
+            : item)),
+      });
+    },
+    onUndoExecution: async (executionId) => {
+      const execution = chatController.executions.find((item) => item.id === executionId);
+      if (!execution || execution.undoneAt) {
+        return;
+      }
+
+      try {
+        const undone = await undoAIActionExecution(execution);
+        await aiChatRepository.saveExecution(undone);
+        await aiChatRepository.updateProposalStatus(execution.proposalId, {
+          status: 'undone',
+        });
+        chatController.hydrate({
+          proposals: chatController.proposals.map((item) => (
+            item.id === execution.proposalId
+              ? { ...item, status: 'undone' }
+              : item)),
+          executions: chatController.executions.map((item) => (
+            item.id === executionId ? undone : item)),
+        });
+        setWriteFeedback({ type: 'success', text: '已撤销该动作' });
+      } catch (error) {
+        const failureText = error instanceof Error ? error.message : '撤销失败';
+        setWriteFeedback({ type: 'error', text: failureText });
+      }
+    },
     onAnswerClarification: async () => undefined,
   });
 

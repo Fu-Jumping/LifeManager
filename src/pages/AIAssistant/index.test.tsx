@@ -11,11 +11,14 @@ const {
   readSettingsSnapshotMock,
   readStatusMock,
   readAllTasksMock,
+  findByIdTaskMock,
   readAllJournalsMock,
   readAllWeeklyReviewsMock,
   parseInputMock,
   runCoachMock,
   updateTaskFieldsMock,
+  softDeleteTaskMock,
+  restoreDeletedTaskMock,
   upsertJournalEntryMock,
   saveWeeklyReviewMock,
   softDeleteWeeklyReviewMock,
@@ -43,11 +46,14 @@ const {
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
   readAllTasksMock: vi.fn(),
+  findByIdTaskMock: vi.fn(async () => undefined),
   readAllJournalsMock: vi.fn(async () => ({})),
   readAllWeeklyReviewsMock: vi.fn(async () => []),
   parseInputMock: vi.fn(),
   runCoachMock: vi.fn(),
   updateTaskFieldsMock: vi.fn(async () => ({ changed: true, task: undefined, tasks: [] })),
+  softDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
+  restoreDeletedTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
   saveWeeklyReviewMock: vi.fn(async () => ({ review: { id: 'review-1' }, reviews: [], created: false })),
   softDeleteWeeklyReviewMock: vi.fn(async () => ({ changed: true })),
@@ -94,6 +100,7 @@ vi.mock('../../services/aiClient', () => ({
 vi.mock('../../repositories/taskRepository', () => ({
   taskRepository: {
     readAll: readAllTasksMock,
+    findById: findByIdTaskMock,
   },
 }));
 
@@ -111,6 +118,8 @@ vi.mock('../../repositories/weeklyReviewRepository', () => ({
 
 vi.mock('../../commands/tasks', () => ({
   updateTaskFields: updateTaskFieldsMock,
+  softDeleteTask: softDeleteTaskMock,
+  restoreDeletedTask: restoreDeletedTaskMock,
 }));
 
 vi.mock('../../commands/journals', () => ({
@@ -495,7 +504,9 @@ const createPersistedActionProposal = (overrides: Record<string, unknown> = {}) 
   summary: '把统计页导出改到明天',
   arguments: {
     taskId: 'task-export-1',
-    planDate: '2026-05-25',
+    changes: {
+      planDate: '2026-05-25',
+    },
   },
   preview: {
     targetLabel: '统计页导出',
@@ -554,6 +565,7 @@ describe('AIAssistantPage', () => {
     readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
     readStatusMock.mockResolvedValue(createSecretStatus());
     readAllTasksMock.mockResolvedValue([]);
+    findByIdTaskMock.mockResolvedValue(undefined);
     readAllJournalsMock.mockResolvedValue({});
     readAllWeeklyReviewsMock.mockResolvedValue([]);
     readAllMemoryCardsMock.mockResolvedValue([]);
@@ -685,6 +697,156 @@ describe('AIAssistantPage', () => {
     expect(screen.getByText('模型失败')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
     expect(screen.getByText('已改到明天')).toBeInTheDocument();
+  });
+
+  it('confirms a pending chat proposal, persists the execution, and undoes it', async () => {
+    const session = createPersistedChatSession();
+    findByIdTaskMock.mockResolvedValue({
+      id: 'task-export-1',
+      title: '统计页导出',
+      status: 'todo',
+      planDate: '2026-05-24',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-24T08:00:00.000Z',
+      updatedAt: '2026-05-24T08:00:00.000Z',
+    });
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-action',
+          role: 'assistant',
+          text: '我整理出一个动作。',
+          blocks: [
+            { kind: 'text', text: '我整理出一个动作。' },
+            { kind: 'action-proposal', proposalIds: ['persisted-proposal-1'] },
+          ],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal({ status: 'pending' })],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(
+      await screen.findByRole('group', { name: '动作摘要 调整任务日期' }),
+    ).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '确认' }));
+
+    await waitFor(() => {
+      expect(updateTaskFieldsMock).toHaveBeenCalledWith(
+        'task-export-1',
+        { planDate: '2026-05-25' },
+        expect.any(String),
+      );
+    });
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiActionProposals',
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'persisted-proposal-1',
+            status: 'executed',
+          }),
+        ]),
+      );
+    });
+    expect(dbUpdateMock).toHaveBeenCalledWith(
+      'aiActionExecutions',
+      expect.arrayContaining([
+        expect.objectContaining({
+          proposalId: 'persisted-proposal-1',
+          executor: 'user-confirmed',
+          undoAvailable: true,
+        }),
+      ]),
+    );
+
+    await clickWithAct(await screen.findByRole('button', { name: '撤销' }));
+
+    await waitFor(() => {
+      expect(updateTaskFieldsMock).toHaveBeenCalledTimes(2);
+    });
+    expect(updateTaskFieldsMock).toHaveBeenLastCalledWith(
+      'task-export-1',
+      { planDate: '2026-05-24' },
+      expect.any(String),
+    );
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiActionProposals',
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'persisted-proposal-1',
+            status: 'undone',
+          }),
+        ]),
+      );
+    });
+  });
+
+  it('rejects a pending chat proposal without executing any write command', async () => {
+    const session = createPersistedChatSession();
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-action',
+          role: 'assistant',
+          text: '我整理出一个动作。',
+          blocks: [
+            { kind: 'text', text: '我整理出一个动作。' },
+            { kind: 'action-proposal', proposalIds: ['persisted-proposal-1'] },
+          ],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal({ status: 'pending' })],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(
+      await screen.findByRole('group', { name: '动作摘要 调整任务日期' }),
+    ).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '拒绝' }));
+
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiActionProposals',
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'persisted-proposal-1',
+            status: 'rejected',
+          }),
+        ]),
+      );
+    });
+    expect(updateTaskFieldsMock).not.toHaveBeenCalled();
   });
 
   it('persists clear context as a context boundary without hiding visible messages', async () => {

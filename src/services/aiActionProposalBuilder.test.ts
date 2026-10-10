@@ -163,4 +163,80 @@ describe('buildAIActionProposalsFromUserText', () => {
       status: 'blocked',
     });
   });
+
+  it('creates a task.create proposal for explicit create requests', () => {
+    const [proposal] = build({ text: '新建任务：写周报' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'task.create',
+      title: '新建任务',
+      riskLevel: 'low',
+      executionMode: 'auto',
+      arguments: {
+        title: '写周报',
+      },
+      preview: {
+        fieldChanges: [
+          {
+            field: 'title',
+            label: '任务标题',
+            before: null,
+            after: '写周报',
+          },
+          {
+            field: 'planDate',
+            label: '计划日期',
+            before: null,
+            after: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          },
+        ],
+      },
+    });
+  });
+
+  it('creates a task.softDelete proposal with high risk for a unique delete target', () => {
+    const [proposal] = build({ text: '把统计页导出删了' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'task.softDelete',
+      title: '删除任务',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      status: 'pending',
+      arguments: {
+        taskId: 'task-export-1',
+      },
+      preview: {
+        targetLabel: '统计页导出',
+        fieldChanges: [
+          {
+            field: 'deletedAt',
+            label: '状态',
+            before: '正常',
+            after: '回收站',
+          },
+        ],
+      },
+    });
+  });
+
+  it('keeps recycle-bin phrasing on the soft-delete path', () => {
+    const [proposal] = build({ text: '把统计页导出移到回收站' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'task.softDelete',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+  });
+
+  it('falls back to a blocked proposal when a delete target cannot be resolved', () => {
+    const [proposal] = build({ text: '把不存在的任务删了' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'blocked.delete',
+      riskLevel: 'blocked',
+      executionMode: 'blocked',
+    });
+  });
 });

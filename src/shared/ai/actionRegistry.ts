@@ -1,11 +1,21 @@
 import type { AIActionRiskLevel } from '../../types/ai';
 
+export interface AIActionArgumentValidationContext {
+  targetRefs: unknown[];
+}
+
+export type AIActionArgumentValidator = (
+  args: Record<string, unknown>,
+  context: AIActionArgumentValidationContext,
+) => boolean;
+
 export interface AIActionDefinition {
   toolName: string;
   label: string;
   riskDefault: AIActionRiskLevel;
   requiresUndoForAuto: boolean;
   argumentSchema: Record<string, unknown>;
+  validateArguments?: AIActionArgumentValidator;
 }
 
 const createObjectSchema = (
@@ -17,6 +27,44 @@ const createObjectSchema = (
   properties,
 });
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const hasNonEmptyString = (
+  value: unknown,
+  key: string,
+): boolean => {
+  const property = isRecord(value) ? value[key] : undefined;
+  return typeof property === 'string' && property.trim().length > 0;
+};
+
+const validators = {
+  taskMarkStatus: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'taskId') && hasNonEmptyString(args, 'status'),
+  taskUpdateFields: (
+    args: Record<string, unknown>,
+    context: AIActionArgumentValidationContext,
+  ): boolean => {
+    if (!isRecord(args.changes)) {
+      return false;
+    }
+
+    if (hasNonEmptyString(args, 'taskId')) {
+      return true;
+    }
+
+    return hasNonEmptyString(args, 'targetHint') && context.targetRefs.length > 1;
+  },
+  taskCreate: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'title'),
+  taskSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'taskId'),
+  journalAppendDailySummary: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'appendText'),
+  weeklyReviewAppend: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'appendText'),
+} satisfies Record<string, AIActionArgumentValidator>;
+
 const ACTION_REGISTRY_ENTRIES = {
   'task.markStatus': {
     toolName: 'task.markStatus',
@@ -27,6 +75,7 @@ const ACTION_REGISTRY_ENTRIES = {
       taskId: { type: 'string' },
       status: { type: 'string' },
     }),
+    validateArguments: validators.taskMarkStatus,
   },
   'task.updateFields': {
     toolName: 'task.updateFields',
@@ -51,6 +100,34 @@ const ACTION_REGISTRY_ENTRIES = {
         },
       },
     }),
+    validateArguments: validators.taskUpdateFields,
+  },
+  'task.create': {
+    toolName: 'task.create',
+    label: '新建任务',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['title'], {
+      title: { type: 'string' },
+      description: { type: 'string' },
+      planDate: { type: 'string' },
+      estimatedMinutes: { type: 'number' },
+      startTime: { type: 'string' },
+      endTime: { type: 'string' },
+      quadrant: { type: 'string' },
+      scene: { type: 'string' },
+    }),
+    validateArguments: validators.taskCreate,
+  },
+  'task.softDelete': {
+    toolName: 'task.softDelete',
+    label: '删除任务（移入回收站）',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['taskId'], {
+      taskId: { type: 'string' },
+    }),
+    validateArguments: validators.taskSoftDelete,
   },
   'journal.appendDailySummary': {
     toolName: 'journal.appendDailySummary',
@@ -62,6 +139,7 @@ const ACTION_REGISTRY_ENTRIES = {
       appendText: { type: 'string' },
       showInLibrary: { type: 'boolean' },
     }),
+    validateArguments: validators.journalAppendDailySummary,
   },
   'weeklyReview.append': {
     toolName: 'weeklyReview.append',
@@ -73,6 +151,7 @@ const ACTION_REGISTRY_ENTRIES = {
       appendText: { type: 'string' },
       targetSection: { type: 'string' },
     }),
+    validateArguments: validators.weeklyReviewAppend,
   },
   'blocked.sync': {
     toolName: 'blocked.sync',

@@ -1,10 +1,13 @@
 import {
   updateTaskFields as defaultUpdateTaskFields,
+  restoreDeletedTask as defaultRestoreDeletedTask,
+  softDeleteTask as defaultSoftDeleteTask,
   type UpdateTaskFieldsPatch,
 } from '../commands/tasks';
 import {
   appendDailySummaryDraft as defaultAppendDailySummaryDraft,
   confirmWeeklyReviewDraft as defaultConfirmWeeklyReviewDraft,
+  confirmTaskCandidate as defaultConfirmTaskCandidate,
 } from '../commands/aiAssistant';
 import { upsertJournalEntry as defaultUpsertJournalEntry } from '../commands/journals';
 import {
@@ -16,7 +19,11 @@ import { taskRepository } from '../repositories/taskRepository';
 import { journalRepository } from '../repositories/journalRepository';
 import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
 import type { Task, WeeklyReview } from '../types';
-import type { AIActionExecution, AIActionProposal } from '../types/ai';
+import type {
+  AIActionExecution,
+  AIActionProposal,
+  AIAssistantTaskCandidate,
+} from '../types/ai';
 
 export interface ExecuteAIActionProposalInput {
   proposal: AIActionProposal;
@@ -58,15 +65,46 @@ interface WeeklyReviewUndoPayload {
   createdReviewId: string;
 }
 
+export type AIActionDomain =
+  | 'task'
+  | 'focusLog'
+  | 'habit'
+  | 'habitRecord'
+  | 'sleep'
+  | 'diet'
+  | 'water'
+  | 'journal'
+  | 'weeklyReview'
+  | 'course'
+  | 'semester'
+  | 'countdown'
+  | 'progress';
+
+export interface SnapshotRestoreUndoPayload {
+  kind: 'snapshot-restore';
+  domain: AIActionDomain;
+  record: Record<string, unknown>;
+}
+
+export interface CreateRollbackUndoPayload {
+  kind: 'create-rollback';
+  domain: AIActionDomain;
+  recordId: string;
+}
+
 type AIActionUndoPayload =
   | TaskUndoPayload
   | DailySummaryUndoPayload
-  | WeeklyReviewUndoPayload;
+  | WeeklyReviewUndoPayload
+  | SnapshotRestoreUndoPayload
+  | CreateRollbackUndoPayload;
 
 export interface AIActionExecutorDeps {
   taskRepo?: Pick<typeof taskRepository, 'findById'>;
   taskCommands?: {
     updateTaskFields: typeof defaultUpdateTaskFields;
+    restoreDeletedTask: typeof defaultRestoreDeletedTask;
+    softDeleteTask: typeof defaultSoftDeleteTask;
   };
   journalRepo?: Pick<typeof journalRepository, 'readAll'>;
   journalCommands?: {
@@ -80,6 +118,7 @@ export interface AIActionExecutorDeps {
   aiAssistantCommands?: {
     appendDailySummaryDraft: typeof defaultAppendDailySummaryDraft;
     confirmWeeklyReviewDraft: typeof defaultConfirmWeeklyReviewDraft;
+    confirmTaskCandidate: typeof defaultConfirmTaskCandidate;
   };
   createId?: () => string;
 }
@@ -134,6 +173,16 @@ const readOptionalString = (
   const value = record[key];
   return typeof value === 'string' && value.trim()
     ? value.trim()
+    : undefined;
+};
+
+const readOptionalNumber = (
+  record: Record<string, unknown>,
+  key: string,
+): number | undefined => {
+  const value = record[key];
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
     : undefined;
 };
 
@@ -228,6 +277,8 @@ export const createAIActionExecutor = (
   const taskRepo = deps.taskRepo ?? taskRepository;
   const taskCommands = deps.taskCommands ?? {
     updateTaskFields: defaultUpdateTaskFields,
+    restoreDeletedTask: defaultRestoreDeletedTask,
+    softDeleteTask: defaultSoftDeleteTask,
   };
   const journalRepo = deps.journalRepo ?? journalRepository;
   const journalCommands = deps.journalCommands ?? {
@@ -241,6 +292,7 @@ export const createAIActionExecutor = (
   const aiAssistantCommands = deps.aiAssistantCommands ?? {
     appendDailySummaryDraft: defaultAppendDailySummaryDraft,
     confirmWeeklyReviewDraft: defaultConfirmWeeklyReviewDraft,
+    confirmTaskCandidate: defaultConfirmTaskCandidate,
   };
   const createId = deps.createId ?? (() =>
     `execution:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`);
@@ -295,6 +347,73 @@ export const createAIActionExecutor = (
       const changes = asRecord(args.changes);
       const patch = extractTaskPatch(changes);
       return executeTaskPatch(input, taskId, patch, '已更新任务字段');
+    }
+
+    if (input.proposal.toolName === 'task.create') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const candidate: AIAssistantTaskCandidate = {
+        title: readRequiredString(args, 'title'),
+        description: readOptionalString(args, 'description'),
+        planDate: readOptionalString(args, 'planDate'),
+        estimatedMinutes: readOptionalNumber(args, 'estimatedMinutes'),
+        startTime: readOptionalString(args, 'startTime'),
+        endTime: readOptionalString(args, 'endTime'),
+        quadrant: readOptionalString(args, 'quadrant') as Task['quadrant'] | undefined,
+        scene: readOptionalString(args, 'scene') as Task['scene'] | undefined,
+        isDailyPlan: false,
+      };
+      const result = await aiAssistantCommands.confirmTaskCandidate(
+        candidate,
+        {
+          defaultPlanDate: input.activeDate,
+          nowIso,
+        },
+      );
+
+      const execution = createExecution(input, createId, `已创建任务「${result.task.title}」`, {
+        kind: 'create-rollback',
+        domain: 'task',
+        recordId: result.task.id,
+      });
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'task.softDelete') {
+      const taskId = readRequiredString(args, 'taskId');
+      const previousTask = await taskRepo.findById(taskId);
+      if (!previousTask) {
+        throw new Error(`Task not found for AI action: ${taskId}`);
+      }
+      if (previousTask.deletedAt) {
+        throw new Error(`Task is already in the recycle bin: ${taskId}`);
+      }
+
+      await taskCommands.softDeleteTask(taskId, input.nowIso);
+      const execution = createExecution(
+        input,
+        createId,
+        `已将任务「${previousTask.title}」移入回收站`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'task',
+          record: { ...previousTask } as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
     }
 
     if (input.proposal.toolName === 'journal.appendDailySummary') {
@@ -362,6 +481,48 @@ export const createAIActionExecutor = (
     throw new Error(`Unsupported AI action tool: ${input.proposal.toolName}`);
   };
 
+  const undoSnapshotRestore = async (
+    payload: SnapshotRestoreUndoPayload,
+    nowIso: string,
+  ): Promise<void> => {
+    const record = payload.record;
+    const recordId = typeof record.id === 'string' ? record.id : '';
+
+    if (payload.domain === 'task') {
+      if (!recordId) {
+        throw new Error('Snapshot restore payload is missing task id');
+      }
+      await taskCommands.restoreDeletedTask(recordId, nowIso);
+      return;
+    }
+
+    if (payload.domain === 'weeklyReview') {
+      await weeklyReviewCommands.saveWeeklyReview({
+        id: recordId || undefined,
+        startDate: typeof record.startDate === 'string' ? record.startDate : '',
+        endDate: typeof record.endDate === 'string' ? record.endDate : '',
+        content: typeof record.content === 'string' ? record.content : '',
+        nextWeekPlan: typeof record.nextWeekPlan === 'string' ? record.nextWeekPlan : undefined,
+        statsSnapshot: record.statsSnapshot as WeeklyReview['statsSnapshot'] | undefined,
+      }, nowIso);
+      return;
+    }
+
+    throw new Error(`Snapshot restore is not supported for domain: ${payload.domain}`);
+  };
+
+  const undoCreateRollback = async (
+    payload: CreateRollbackUndoPayload,
+    nowIso: string,
+  ): Promise<void> => {
+    if (payload.domain === 'task') {
+      await taskCommands.softDeleteTask(payload.recordId, nowIso);
+      return;
+    }
+
+    throw new Error(`Create rollback is not supported for domain: ${payload.domain}`);
+  };
+
   const undoAIActionExecution = async (
     execution: AIActionExecution,
     options: UndoAIActionExecutionOptions = {},
@@ -385,6 +546,10 @@ export const createAIActionExecutor = (
         lifeLog: undoPayload.previousLifeLog,
         showInLibrary: undoPayload.previousShowInLibrary,
       });
+    } else if (undoPayload.kind === 'snapshot-restore') {
+      await undoSnapshotRestore(undoPayload, nowIso);
+    } else if (undoPayload.kind === 'create-rollback') {
+      await undoCreateRollback(undoPayload, nowIso);
     } else if (undoPayload.previousReview) {
       await weeklyReviewCommands.saveWeeklyReview({
         id: undoPayload.previousReview.id,

@@ -12,15 +12,17 @@ const TARGET_REF = {
 const createProposal = (
   overrides: Partial<Pick<
     AIActionProposal,
-    'toolName' | 'riskLevel' | 'confidence' | 'targetRefs'
+    'toolName' | 'riskLevel' | 'confidence' | 'targetRefs' | 'arguments'
   >> = {},
-): Pick<AIActionProposal, 'toolName' | 'riskLevel' | 'confidence' | 'targetRefs'> => ({
+): Pick<AIActionProposal, 'toolName' | 'riskLevel' | 'confidence' | 'targetRefs'>
+  & { arguments?: unknown } => ({
   toolName: 'task.markStatus',
   riskLevel: 'low',
   confidence: 0.9,
   targetRefs: [TARGET_REF],
   ...overrides,
 });
+
 
 describe('decideAIActionExecutionMode', () => {
   it('auto-executes a confident low-risk single task status action with undo', () => {
@@ -87,6 +89,37 @@ describe('decideAIActionExecutionMode', () => {
         executionMode: 'blocked',
       });
     }
+  });
+
+  it('blocks hard-delete, permanent, and clear action families by keyword', () => {
+    for (const toolName of [
+      'task.hardDelete',
+      'task.permanentlyDelete',
+      'journal.clearDay',
+    ]) {
+      expect(decideAIActionExecutionMode(
+        createProposal({ toolName }),
+        { undoAvailable: true },
+      )).toMatchObject({
+        riskLevel: 'blocked',
+        executionMode: 'blocked',
+      });
+    }
+  });
+
+  it('routes registered soft-delete tools to confirmation instead of keyword blocking', () => {
+    expect(decideAIActionExecutionMode(
+      createProposal({
+        toolName: 'task.softDelete',
+        arguments: {
+          taskId: 'task-export-1',
+        },
+      }),
+      { undoAvailable: true },
+    )).toMatchObject({
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
   });
 
   it('downgrades multiple target actions to confirmation', () => {

@@ -51,6 +51,38 @@ describe('AI action safety regression suite', () => {
     }
   });
 
+  it('keeps hard-delete keyword families blocked even when a tool name looks registered', () => {
+    for (const toolName of [
+      'task.hardDeleteTask',
+      'journal.permanentlyDeleteDay',
+      'records.clearAllDays',
+    ]) {
+      expect(decideAIActionExecutionMode(
+        createProposal({ toolName }),
+        { undoAvailable: true },
+      )).toMatchObject({
+        riskLevel: 'blocked',
+        executionMode: 'blocked',
+      });
+    }
+  });
+
+  it('no longer keyword-blocks registered soft-delete tools with explicit high risk', () => {
+    expect(decideAIActionExecutionMode(
+      createProposal({
+        toolName: 'task.softDelete',
+        riskLevel: 'high',
+        arguments: {
+          taskId: 'task-export-1',
+        },
+      }),
+      { undoAvailable: true },
+    )).toMatchObject({
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+  });
+
   it('blocks registered task updates when arguments try to update multiple task ids', () => {
     expect(decideAIActionExecutionMode(
       createProposal({

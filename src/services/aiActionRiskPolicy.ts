@@ -26,9 +26,12 @@ const RISK_ORDER: Record<RiskOrderedLevel, number> = {
 
 const HIGH_CONFIDENCE_THRESHOLD = 0.85;
 
+// 永久阻断关键词只覆盖硬边界动作族（硬删/清空/批量/同步/账号/Key/设置）。
+// 软删除等已显式注册的动作不再按 delete 关键词一刀切，风险由注册表 riskDefault 决定。
 const BLOCKED_TOOL_KEYWORDS = [
-  'delete',
-  'remove',
+  'harddelete',
+  'permanently',
+  'clear',
   'bulk',
   'sync',
   'account',
@@ -44,19 +47,6 @@ const hasBlockedToolKeyword = (toolName: string): boolean => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const readRecordProperty = (
-  value: unknown,
-  key: string,
-): unknown => (isRecord(value) ? value[key] : undefined);
-
-const hasNonEmptyString = (
-  value: unknown,
-  key: string,
-): boolean => {
-  const property = readRecordProperty(value, key);
-  return typeof property === 'string' && property.trim().length > 0;
-};
 
 const isMultiTargetArray = (value: unknown): boolean =>
   Array.isArray(value) && value.length > 1;
@@ -86,42 +76,6 @@ const hasOverwriteShape = (args: unknown): boolean => {
   const changes = args.changes;
   return isRecord(changes)
     && (changes.overwrite === true || changes.mode === 'overwrite');
-};
-
-const hasValidArgumentsForTool = (
-  toolName: string,
-  args: unknown,
-  targetRefs: Pick<AIActionProposal, 'targetRefs'>['targetRefs'],
-): boolean => {
-  if (!isRecord(args)) {
-    return false;
-  }
-
-  if (toolName === 'task.markStatus') {
-    return hasNonEmptyString(args, 'taskId') && hasNonEmptyString(args, 'status');
-  }
-
-  if (toolName === 'task.updateFields') {
-    if (!isRecord(args.changes)) {
-      return false;
-    }
-
-    if (hasNonEmptyString(args, 'taskId')) {
-      return true;
-    }
-
-    return hasNonEmptyString(args, 'targetHint') && targetRefs.length > 1;
-  }
-
-  if (toolName === 'journal.appendDailySummary') {
-    return hasNonEmptyString(args, 'appendText');
-  }
-
-  if (toolName === 'weeklyReview.append') {
-    return hasNonEmptyString(args, 'appendText');
-  }
-
-  return true;
 };
 
 const maxRiskLevel = (
@@ -167,7 +121,13 @@ export const decideAIActionExecutionMode = (
 
   if (
     'arguments' in proposal
-    && !hasValidArgumentsForTool(proposal.toolName, proposal.arguments, proposal.targetRefs)
+    && (!isRecord(proposal.arguments)
+      || (
+        definition.validateArguments
+        && !definition.validateArguments(proposal.arguments, {
+          targetRefs: proposal.targetRefs,
+        }))
+    )
   ) {
     return createDecision('blocked', 'blocked', '动作参数不符合本地工具合同');
   }
