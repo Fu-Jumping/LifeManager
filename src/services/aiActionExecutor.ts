@@ -2,8 +2,25 @@ import {
   updateTaskFields as defaultUpdateTaskFields,
   restoreDeletedTask as defaultRestoreDeletedTask,
   softDeleteTask as defaultSoftDeleteTask,
+  saveTask as defaultSaveTask,
   type UpdateTaskFieldsPatch,
 } from '../commands/tasks';
+import {
+  applyTaskProgress as defaultApplyTaskProgress,
+  softDeleteProgressRecord as defaultSoftDeleteProgressRecord,
+} from '../commands/taskProgress';
+import {
+  saveCourse as defaultSaveCourse,
+  softDeleteCourse as defaultSoftDeleteCourse,
+  saveSemesterConfig as defaultSaveSemesterConfig,
+  softDeleteSemester as defaultSoftDeleteSemester,
+  getCurrentSemester as defaultGetCurrentSemester,
+} from '../commands/calendar';
+import {
+  saveCountdown as defaultSaveCountdown,
+  deleteCountdown as defaultDeleteCountdown,
+} from '../commands/countdowns';
+import { v4 as uuidv4 } from 'uuid';
 import {
   appendDailySummaryDraft as defaultAppendDailySummaryDraft,
   confirmWeeklyReviewDraft as defaultConfirmWeeklyReviewDraft,
@@ -46,11 +63,18 @@ import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
 import { wellnessRepository } from '../repositories/wellnessRepository';
 import { habitRepository } from '../repositories/habitRepository';
 import { focusRepository } from '../repositories/focusRepository';
+import { calendarRepository } from '../repositories/calendarRepository';
+import { countdownRepository } from '../repositories/countdownRepository';
+import { progressRepository } from '../repositories/progressRepository';
 import type {
+  Countdown,
+  Course,
+  CourseSchedule,
   DietRecord,
   FocusLog,
   Habit,
   HabitRecord,
+  ProgressRecord,
   SleepRecord,
   Task,
   WaterIntake,
@@ -147,6 +171,24 @@ export interface AIActionExecutorDeps {
     updateTaskFields: typeof defaultUpdateTaskFields;
     restoreDeletedTask: typeof defaultRestoreDeletedTask;
     softDeleteTask: typeof defaultSoftDeleteTask;
+    saveTask: typeof defaultSaveTask;
+  };
+  progressCommands?: {
+    applyTaskProgress: typeof defaultApplyTaskProgress;
+    softDeleteProgressRecord: typeof defaultSoftDeleteProgressRecord;
+  };
+  calendarRepo?: Pick<typeof calendarRepository, 'readCourses' | 'readSemesters'>;
+  calendarCommands?: {
+    saveCourse: typeof defaultSaveCourse;
+    softDeleteCourse: typeof defaultSoftDeleteCourse;
+    saveSemesterConfig: typeof defaultSaveSemesterConfig;
+    softDeleteSemester: typeof defaultSoftDeleteSemester;
+    getCurrentSemester: typeof defaultGetCurrentSemester;
+  };
+  countdownRepo?: Pick<typeof countdownRepository, 'readAll'>;
+  countdownCommands?: {
+    saveCountdown: typeof defaultSaveCountdown;
+    deleteCountdown: typeof defaultDeleteCountdown;
   };
   journalRepo?: Pick<typeof journalRepository, 'readAll'>;
   journalCommands?: {
@@ -193,6 +235,7 @@ export interface AIActionExecutorDeps {
     softDeleteWaterIntake: typeof defaultSoftDeleteWaterIntake;
     restoreWaterIntake: typeof defaultRestoreWaterIntake;
   };
+  createRecordId?: () => string;
   createId?: () => string;
 }
 
@@ -352,7 +395,26 @@ export const createAIActionExecutor = (
     updateTaskFields: defaultUpdateTaskFields,
     restoreDeletedTask: defaultRestoreDeletedTask,
     softDeleteTask: defaultSoftDeleteTask,
+    saveTask: defaultSaveTask,
   };
+  const progressCommands = deps.progressCommands ?? {
+    applyTaskProgress: defaultApplyTaskProgress,
+    softDeleteProgressRecord: defaultSoftDeleteProgressRecord,
+  };
+  const calendarRepo = deps.calendarRepo ?? calendarRepository;
+  const calendarCommands = deps.calendarCommands ?? {
+    saveCourse: defaultSaveCourse,
+    softDeleteCourse: defaultSoftDeleteCourse,
+    saveSemesterConfig: defaultSaveSemesterConfig,
+    softDeleteSemester: defaultSoftDeleteSemester,
+    getCurrentSemester: defaultGetCurrentSemester,
+  };
+  const countdownRepo = deps.countdownRepo ?? countdownRepository;
+  const countdownCommands = deps.countdownCommands ?? {
+    saveCountdown: defaultSaveCountdown,
+    deleteCountdown: defaultDeleteCountdown,
+  };
+  const createRecordId = deps.createRecordId ?? uuidv4;
   const journalRepo = deps.journalRepo ?? journalRepository;
   const journalCommands = deps.journalCommands ?? {
     upsertJournalEntry: defaultUpsertJournalEntry,
@@ -929,6 +991,116 @@ export const createAIActionExecutor = (
       };
     }
 
+    if (input.proposal.toolName === 'journal.replaceDay') {
+      const date = readOptionalString(args, 'date') ?? input.activeDate;
+      const content = readRequiredString(args, 'content');
+      const journals = await journalRepo.readAll();
+      const previousJournal = journals[date];
+
+      await journalCommands.upsertJournalEntry({
+        date,
+        lifeLog: content,
+        showInLibrary: previousJournal?.showInLibrary,
+      });
+
+      const execution = createExecution(
+        input,
+        createId,
+        `已覆写 ${date} 的今日总结`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'journal',
+          record: {
+            date,
+            lifeLog: previousJournal?.lifeLog ?? '',
+            showInLibrary: previousJournal?.showInLibrary,
+          } as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'weeklyReview.replace') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const content = readRequiredString(args, 'content');
+      const nextWeekPlan = readOptionalString(args, 'nextWeekPlan');
+      const reviews = await weeklyReviewRepo.readAll();
+      const previousReview = getActiveWeeklyReview(reviews, input.weekRange);
+      const result = await weeklyReviewCommands.saveWeeklyReview({
+        startDate: input.weekRange.start,
+        endDate: input.weekRange.end,
+        content,
+        nextWeekPlan: nextWeekPlan ?? previousReview?.nextWeekPlan,
+        statsSnapshot: previousReview?.statsSnapshot,
+      }, nowIso);
+
+      const execution = createExecution(
+        input,
+        createId,
+        previousReview
+          ? `已覆写 ${input.weekRange.start} 的周回顾`
+          : `已创建 ${input.weekRange.start} 的周回顾`,
+        previousReview
+          ? {
+              kind: 'snapshot-restore',
+              domain: 'weeklyReview',
+              record: previousReview as unknown as Record<string, unknown>,
+            }
+          : {
+              kind: 'create-rollback',
+              domain: 'weeklyReview',
+              recordId: result.review.id,
+            },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'weeklyReview.softDelete') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const recordId = readOptionalString(args, 'recordId');
+      const reviews = await weeklyReviewRepo.readAll();
+      const target = recordId
+        ? reviews.find((review) => review.id === recordId && !review.deletedAt)
+        : getActiveWeeklyReview(reviews, input.weekRange);
+      if (!target) {
+        throw new Error(`Weekly review not found for AI action: ${recordId ?? input.weekRange.start}`);
+      }
+
+      await weeklyReviewCommands.softDeleteWeeklyReview(target.id, nowIso);
+      const execution = createExecution(
+        input,
+        createId,
+        `已删除 ${target.startDate} 的周回顾`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'weeklyReview',
+          record: target as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
     if (input.proposal.toolName === 'journal.appendDailySummary') {
       const date = readOptionalString(args, 'date') ?? input.activeDate;
       const appendText = readRequiredString(args, 'appendText');
@@ -981,6 +1153,285 @@ export const createAIActionExecutor = (
         previousReview,
         createdReviewId: result.review.id,
       });
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'course.upsert') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const courses = await calendarRepo.readCourses();
+      const courseId = readOptionalString(args, 'courseId');
+      const name = readRequiredString(args, 'name');
+      const existing = courseId
+        ? courses.find((course) => course.id === courseId && !course.deletedAt)
+        : courses.find(
+            (course) => !course.deletedAt && course.name.trim() === name.trim(),
+          );
+
+      const scheduleInput = Array.isArray(args.schedule) ? args.schedule : [];
+      const currentSemester = await calendarCommands.getCurrentSemester();
+      const schedule: CourseSchedule[] = scheduleInput.map((slot) => {
+        const record = slot as Record<string, unknown>;
+        return {
+          id: createRecordId(),
+          dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
+          startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
+          endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
+          location: readOptionalString(record, 'location'),
+          weekType: 'all',
+          startWeek: 1,
+          endWeek: currentSemester?.totalWeeks ?? 16,
+        };
+      });
+
+      const result = await calendarCommands.saveCourse({
+        id: existing?.id ?? createRecordId(),
+        name,
+        teacher: readOptionalString(args, 'teacher'),
+        color: readOptionalString(args, 'color') ?? existing?.color ?? '#10B981',
+        defaultLocation: readOptionalString(args, 'location'),
+        schedule,
+        semesterId: existing?.semesterId ?? currentSemester?.id ?? 'default',
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+        deletedAt: existing?.deletedAt ?? null,
+      }, nowIso);
+
+      const execution = createExecution(
+        input,
+        createId,
+        existing
+          ? `已更新课程「${result.course.name}」`
+          : `已创建课程「${result.course.name}」`,
+        existing
+          ? {
+              kind: 'snapshot-restore',
+              domain: 'course',
+              record: existing as unknown as Record<string, unknown>,
+            }
+          : {
+              kind: 'create-rollback',
+              domain: 'course',
+              recordId: result.course.id,
+            },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'course.softDelete') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const courseId = readRequiredString(args, 'courseId');
+      const courses = await calendarRepo.readCourses();
+      const target = courses.find((course) => course.id === courseId && !course.deletedAt);
+      if (!target) {
+        throw new Error(`Course not found for AI action: ${courseId}`);
+      }
+
+      await calendarCommands.softDeleteCourse(target.id, nowIso);
+      const execution = createExecution(
+        input,
+        createId,
+        `已删除课程「${target.name}」`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'course',
+          record: target as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'semester.upsert') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const semesters = await calendarRepo.readSemesters();
+      const semesterId = readOptionalString(args, 'semesterId');
+      const name = readRequiredString(args, 'name');
+      const existing = semesterId
+        ? semesters.find((semester) => semester.id === semesterId && !semester.deletedAt)
+        : semesters.find(
+            (semester) => !semester.deletedAt && semester.name.trim() === name.trim(),
+          );
+      const previousCurrent = existing
+        ? undefined
+        : semesters.find((semester) => semester.isCurrent && !semester.deletedAt);
+
+      const result = await calendarCommands.saveSemesterConfig({
+        id: existing?.id,
+        name,
+        startDate: readRequiredString(args, 'startDate'),
+        totalWeeks: readOptionalNumber(args, 'totalWeeks') ?? 16,
+        isCurrent: args.isCurrent === undefined ? true : args.isCurrent === true,
+        ...(existing ? { deletedAt: existing.deletedAt ?? null } : {}),
+      }, nowIso);
+
+      const execution = createExecution(
+        input,
+        createId,
+        existing
+          ? `已更新学期「${result.semester.name}」`
+          : `已创建学期「${result.semester.name}」`,
+        existing
+          ? {
+              kind: 'snapshot-restore',
+              domain: 'semester',
+              record: existing as unknown as Record<string, unknown>,
+            }
+          : {
+              kind: 'create-rollback',
+              domain: 'semester',
+              recordId: result.semester.id,
+              context: previousCurrent
+                ? { previousCurrent: previousCurrent as unknown as Record<string, unknown> }
+                : undefined,
+            },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'semester.softDelete') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const semesterId = readRequiredString(args, 'semesterId');
+      const semesters = await calendarRepo.readSemesters();
+      const target = semesters.find((semester) => semester.id === semesterId && !semester.deletedAt);
+      if (!target) {
+        throw new Error(`Semester not found for AI action: ${semesterId}`);
+      }
+
+      await calendarCommands.softDeleteSemester(target.id, nowIso);
+      const execution = createExecution(
+        input,
+        createId,
+        `已删除学期「${target.name}」`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'semester',
+          record: target as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'countdown.upsert') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const countdowns = await countdownRepo.readAll();
+      const countdownId = readOptionalString(args, 'countdownId');
+      const title = readRequiredString(args, 'title');
+      const existing = countdownId
+        ? countdowns.find((countdown) => countdown.id === countdownId)
+        : countdowns.find(
+            (countdown) => countdown.title.trim() === title.trim(),
+          );
+
+      const result = await countdownCommands.saveCountdown({
+        ...(existing ? { id: existing.id } : {}),
+        title,
+        targetDate: readRequiredString(args, 'targetDate'),
+        category: readOptionalString(args, 'category') ?? existing?.category ?? 'custom',
+        color: readOptionalString(args, 'color') ?? existing?.color,
+        createdAt: existing?.createdAt ?? nowIso,
+      }, nowIso);
+
+      const execution = createExecution(
+        input,
+        createId,
+        existing
+          ? `已更新倒计时「${result.countdown.title}」`
+          : `已创建倒计时「${result.countdown.title}」`,
+        existing
+          ? {
+              kind: 'snapshot-restore',
+              domain: 'countdown',
+              record: existing as unknown as Record<string, unknown>,
+            }
+          : {
+              kind: 'create-rollback',
+              domain: 'countdown',
+              recordId: result.countdown.id,
+            },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'progress.log') {
+      const nowIso = input.nowIso ?? new Date().toISOString();
+      const taskId = readRequiredString(args, 'taskId');
+      const value = readOptionalNumber(args, 'value');
+      if (value === undefined) {
+        throw new Error('AI progress action requires a numeric value');
+      }
+      const previousTask = await taskRepo.findById(taskId);
+      if (!previousTask) {
+        throw new Error(`Task not found for AI action: ${taskId}`);
+      }
+
+      const result = await progressCommands.applyTaskProgress({
+        taskId,
+        date: readOptionalString(args, 'date') ?? input.activeDate,
+        mode: readOptionalString(args, 'mode') === 'absolute' ? 'absolute' : 'delta',
+        value,
+        source: 'manual',
+        deltaNote: readOptionalString(args, 'note'),
+        absoluteNote: readOptionalString(args, 'note'),
+      }, nowIso);
+
+      if (!result.changed || !result.record) {
+        throw new Error('Progress action did not change any record');
+      }
+
+      const execution = createExecution(
+        input,
+        createId,
+        `已记录「${previousTask.title}」的进度（${value}）`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'progress',
+          record: {
+            recordId: result.record.id,
+            task: previousTask,
+          } as unknown as Record<string, unknown>,
+        },
+      );
 
       return {
         proposal: {
@@ -1074,6 +1525,17 @@ export const createAIActionExecutor = (
       return;
     }
 
+    if (payload.domain === 'journal') {
+      await journalCommands.upsertJournalEntry({
+        date: typeof record.date === 'string' ? record.date : '',
+        lifeLog: typeof record.lifeLog === 'string' ? record.lifeLog : '',
+        showInLibrary: typeof record.showInLibrary === 'boolean'
+          ? record.showInLibrary
+          : undefined,
+      });
+      return;
+    }
+
     if (payload.domain === 'focusLog') {
       const logs = Array.isArray(record.logs)
         ? (record.logs as FocusLog[])
@@ -1082,6 +1544,51 @@ export const createAIActionExecutor = (
         throw new Error('Focus log snapshot restore payload is missing logs');
       }
       await focusCommands.restoreFocusSessions(logs);
+      return;
+    }
+
+    if (payload.domain === 'course') {
+      await calendarCommands.saveCourse(
+        {
+          ...(record as unknown as Course),
+          deletedAt: null,
+        },
+        nowIso,
+      );
+      return;
+    }
+
+    if (payload.domain === 'semester') {
+      await calendarCommands.saveSemesterConfig(
+        {
+          id: typeof record.id === 'string' ? record.id : undefined,
+          name: typeof record.name === 'string' ? record.name : '',
+          startDate: typeof record.startDate === 'string' ? record.startDate : '',
+          totalWeeks: typeof record.totalWeeks === 'number' ? record.totalWeeks : 16,
+          isCurrent: record.isCurrent === true,
+          deletedAt: null,
+        },
+        nowIso,
+      );
+      return;
+    }
+
+    if (payload.domain === 'countdown') {
+      await countdownCommands.saveCountdown(
+        record as unknown as Parameters<typeof countdownCommands.saveCountdown>[0],
+        nowIso,
+      );
+      return;
+    }
+
+    if (payload.domain === 'progress') {
+      const recordId = typeof record.recordId === 'string' ? record.recordId : '';
+      const previousTask = record.task as Task | undefined;
+      if (!recordId || !previousTask) {
+        throw new Error('Progress snapshot restore payload is missing recordId or task');
+      }
+      await progressCommands.softDeleteProgressRecord(recordId, nowIso);
+      await taskCommands.saveTask(previousTask, nowIso);
       return;
     }
 
@@ -1131,6 +1638,37 @@ export const createAIActionExecutor = (
 
     if (payload.domain === 'focusLog') {
       await focusCommands.deleteFocusSession(payload.recordId);
+      return;
+    }
+
+    if (payload.domain === 'weeklyReview') {
+      await weeklyReviewCommands.softDeleteWeeklyReview(payload.recordId, nowIso);
+      return;
+    }
+
+    if (payload.domain === 'course') {
+      await calendarCommands.softDeleteCourse(payload.recordId, nowIso);
+      return;
+    }
+
+    if (payload.domain === 'semester') {
+      await calendarCommands.softDeleteSemester(payload.recordId, nowIso);
+      const previousCurrent = payload.context?.previousCurrent as Semester | undefined;
+      if (previousCurrent) {
+        await calendarCommands.saveSemesterConfig({
+          id: previousCurrent.id,
+          name: previousCurrent.name,
+          startDate: previousCurrent.startDate,
+          totalWeeks: previousCurrent.totalWeeks,
+          isCurrent: true,
+          deletedAt: previousCurrent.deletedAt ?? null,
+        }, nowIso);
+      }
+      return;
+    }
+
+    if (payload.domain === 'countdown') {
+      await countdownCommands.deleteCountdown(payload.recordId);
       return;
     }
 

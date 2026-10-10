@@ -194,6 +194,15 @@ const createHarness = () => {
       task: tasks.find((task) => task.id === taskId),
       tasks,
     })),
+    saveTask: vi.fn(async (task: Task) => {
+      const index = tasks.findIndex((item) => item.id === task.id);
+      if (index >= 0) {
+        tasks[index] = task;
+      } else {
+        tasks.push(task);
+      }
+      return { task, tasks, created: index < 0 };
+    }),
     softDeleteTask: vi.fn(async (taskId: string) => ({
       changed: true,
       task: tasks.find((task) => task.id === taskId),
@@ -565,6 +574,117 @@ const createHarness = () => {
     deleteFocusSession: vi.fn(async () => undefined),
     restoreFocusSessions: vi.fn(async () => undefined),
   };
+  const calendarRepo = {
+    readCourses: vi.fn(async () => []),
+    readSemesters: vi.fn(async () => [
+      {
+        id: 'semester-current',
+        name: '当前学期',
+        startDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      },
+    ]),
+  };
+  const calendarCommands = {
+    saveCourse: vi.fn(async (course: {
+      id: string;
+      name: string;
+      createdAt?: string;
+      deletedAt?: string | null;
+    }) => ({
+      course: {
+        color: '#10B981',
+        schedule: [],
+        semesterId: 'default',
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        ...course,
+      } as Record<string, unknown>,
+      courses: [],
+      created: true,
+    })),
+    softDeleteCourse: vi.fn(async () => ({ changed: true })),
+    saveSemesterConfig: vi.fn(async (input: {
+      id?: string;
+      name: string;
+      startDate: string;
+      totalWeeks: number;
+      isCurrent?: boolean;
+    }) => ({
+      semester: {
+        id: input.id ?? 'semester-created-1',
+        name: input.name,
+        startDate: input.startDate,
+        totalWeeks: input.totalWeeks,
+        isCurrent: input.isCurrent ?? true,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      },
+      semesters: [],
+      created: !input.id,
+    })),
+    softDeleteSemester: vi.fn(async () => ({ changed: true })),
+    getCurrentSemester: vi.fn(async () => ({
+      id: 'semester-current',
+      name: '当前学期',
+      startDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    })),
+  };
+  const countdownRepo = {
+    readAll: vi.fn(async () => []),
+  };
+  const countdownCommands = {
+    saveCountdown: vi.fn(async (input: {
+      id?: string;
+      title: string;
+      targetDate: string;
+      category?: string;
+      createdAt?: string;
+    }) => ({
+      countdown: {
+        title: input.title,
+        targetDate: input.targetDate,
+        category: input.category ?? 'custom',
+        color: undefined,
+        createdAt: input.createdAt ?? AI_CHAT_FIXTURE_NOW,
+        ...(input.id ? { id: input.id } : { id: 'countdown-created-1' }),
+      },
+      countdowns: [],
+      created: !input.id,
+    })),
+    deleteCountdown: vi.fn(async () => ({ changed: true, countdowns: [] })),
+  };
+  const progressCommands = {
+    applyTaskProgress: vi.fn(async () => ({
+      changed: true,
+      task: undefined,
+      tasks,
+      progressRecords: [],
+      record: {
+        id: 'progress-record-created-1',
+        taskId: 'task-export-1',
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        unitType: 'count',
+        delta: 2,
+        source: 'manual',
+        createdAt: AI_CHAT_FIXTURE_NOW,
+      },
+      reopened: false,
+    })),
+    softDeleteProgressRecord: vi.fn(async () => ({
+      changed: true,
+      progressRecords: [],
+    })),
+  };
   const executor = createAIActionExecutor({
     taskRepo: {
       findById: vi.fn(async (taskId: string) => tasks.find((task) => task.id === taskId)),
@@ -585,6 +705,11 @@ const createHarness = () => {
     habitCommands,
     focusRepo,
     focusCommands,
+    calendarRepo,
+    calendarCommands,
+    countdownRepo,
+    countdownCommands,
+    progressCommands,
     createId: () => 'execution-1',
   });
 
@@ -609,6 +734,11 @@ const createHarness = () => {
     habitCommands,
     focusRepo,
     focusCommands,
+    calendarRepo,
+    calendarCommands,
+    countdownRepo,
+    countdownCommands,
+    progressCommands,
   };
 };
 
@@ -1349,6 +1479,299 @@ describe('aiActionExecutor', () => {
 
     expect(focusCommands.restoreFocusSessions).toHaveBeenCalledWith(
       [expect.objectContaining({ id: 'focus-log-1', deletedAt: null })],
+    );
+  });
+
+  it('replaces a journal day via journal.replaceDay and restores the previous text on undo', async () => {
+    const { executor, journals, journalCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'journal.replaceDay',
+        title: '覆写今日总结',
+        summary: '覆写今日总结',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          content: '全新的一天记录',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(journalCommands.upsertJournalEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        lifeLog: '全新的一天记录',
+      }),
+    );
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('全新的一天记录');
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'journal',
+      record: { date: AI_CHAT_FIXTURE_ACTIVE_DATE, lifeLog: '旧记录' },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('旧记录');
+  });
+
+  it('replaces the weekly review via weeklyReview.replace and restores it on undo', async () => {
+    const { executor, weeklyReviews, weeklyReviewCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'weeklyReview.replace',
+        title: '覆写周回顾',
+        summary: '覆写周回顾',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          content: '全新周回顾',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(weeklyReviewCommands.saveWeeklyReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: WEEK_RANGE.start,
+        endDate: WEEK_RANGE.end,
+        content: '全新周回顾',
+        nextWeekPlan: '旧计划',
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'weeklyReview',
+      record: { id: 'weekly-review-1', content: '旧周回顾' },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(weeklyReviews[0]?.content).toBe('旧周回顾');
+  });
+
+  it('soft-deletes the weekly review via weeklyReview.softDelete and restores it on undo', async () => {
+    const { executor, weeklyReviewCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'weeklyReview.softDelete',
+        title: '删除周回顾',
+        summary: '删除周回顾',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {},
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(weeklyReviewCommands.softDeleteWeeklyReview).toHaveBeenCalledWith(
+      'weekly-review-1',
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'weeklyReview',
+      record: { id: 'weekly-review-1' },
+    });
+  });
+
+  it('creates a countdown via countdown.upsert and removes it on undo', async () => {
+    const { executor, countdownCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'countdown.upsert',
+        title: '新建倒计时',
+        summary: '新建倒计时「考研」',
+        arguments: {
+          title: '考研',
+          targetDate: '2026-12-20',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(countdownCommands.saveCountdown).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '考研', targetDate: '2026-12-20' }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'countdown',
+      recordId: 'countdown-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(countdownCommands.deleteCountdown).toHaveBeenCalledWith('countdown-created-1');
+  });
+
+  it('creates a semester via semester.upsert and rolls back with the previous current semester', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'semester.upsert',
+        title: '设置学期',
+        summary: '设置学期',
+        riskLevel: 'high',
+        executionMode: 'confirm',
+        arguments: {
+          name: '2026春季学期',
+          startDate: '2026-02-23',
+          totalWeeks: 18,
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(calendarCommands.saveSemesterConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: '2026春季学期',
+        startDate: '2026-02-23',
+        totalWeeks: 18,
+        isCurrent: true,
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'semester',
+      recordId: 'semester-created-1',
+      context: {
+        previousCurrent: { id: 'semester-current' },
+      },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(calendarCommands.softDeleteSemester).toHaveBeenCalledWith(
+      'semester-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+    expect(calendarCommands.saveSemesterConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'semester-current', isCurrent: true }),
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('creates a course via course.upsert and soft-deletes it on undo', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '新建课程',
+        summary: '新建课程「高等数学」',
+        arguments: {
+          name: '高等数学',
+          schedule: [
+            { dayOfWeek: 1, startTime: '08:00', endTime: '09:40' },
+          ],
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(calendarCommands.saveCourse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: '高等数学',
+        semesterId: 'semester-current',
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'course',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(calendarCommands.softDeleteCourse).toHaveBeenCalled();
+  });
+
+  it('logs progress via progress.log and reverts task and record on undo', async () => {
+    const { executor, progressCommands, taskCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'progress.log',
+        title: '记录项目进度',
+        summary: '记录进度',
+        arguments: {
+          taskId: 'task-export-1',
+          value: 2,
+          mode: 'delta',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(progressCommands.applyTaskProgress).toHaveBeenCalledWith(
+      expect.objectContaining({
+        taskId: 'task-export-1',
+        value: 2,
+        mode: 'delta',
+        source: 'manual',
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'progress',
+      record: {
+        recordId: 'progress-record-created-1',
+      },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(progressCommands.softDeleteProgressRecord).toHaveBeenCalledWith(
+      'progress-record-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+    expect(taskCommands.saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'task-export-1' }),
+      '2026-05-24T10:00:00.000Z',
     );
   });
 

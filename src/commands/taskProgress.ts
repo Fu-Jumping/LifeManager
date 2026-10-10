@@ -46,6 +46,12 @@ export interface SetProjectTaskStatusResult {
   tasks: Task[];
 }
 
+export interface SoftDeleteProgressRecordResult {
+  changed: boolean;
+  record?: ProgressRecord;
+  progressRecords: ProgressRecord[];
+}
+
 export interface TaskProgressCommands {
   applyTaskProgress: (
     input: ApplyTaskProgressInput,
@@ -55,6 +61,10 @@ export interface TaskProgressCommands {
     input: SetProjectTaskStatusInput,
     nowIso?: string,
   ) => Promise<SetProjectTaskStatusResult>;
+  softDeleteProgressRecord: (
+    recordId: string,
+    nowIso?: string,
+  ) => Promise<SoftDeleteProgressRecordResult>;
 }
 
 type TaskProgressSnapshot = {
@@ -309,6 +319,35 @@ export const createTaskProgressCommands = (
         tasks: nextTasks,
       };
     },
+    softDeleteProgressRecord: async (recordId, nowIso = new Date().toISOString()) => {
+      const progressRecords = await progressRepo.readAll();
+      let changed = false;
+      let deletedRecord: ProgressRecord | undefined;
+
+      const nextProgressRecords = progressRecords.map((record) => {
+        if (record.id !== recordId || record.deletedAt) {
+          return record;
+        }
+
+        changed = true;
+        deletedRecord = {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+        return deletedRecord;
+      });
+
+      if (changed) {
+        await progressRepo.writeAll(nextProgressRecords);
+      }
+
+      return {
+        changed,
+        record: deletedRecord,
+        progressRecords: changed ? nextProgressRecords : progressRecords,
+      };
+    },
   };
 };
 
@@ -316,3 +355,4 @@ const defaultTaskProgressCommands = createTaskProgressCommands();
 
 export const applyTaskProgress = defaultTaskProgressCommands.applyTaskProgress;
 export const setProjectTaskStatus = defaultTaskProgressCommands.setProjectTaskStatus;
+export const softDeleteProgressRecord = defaultTaskProgressCommands.softDeleteProgressRecord;

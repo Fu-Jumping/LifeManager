@@ -38,6 +38,12 @@ export interface SoftDeleteCourseResult {
   courses?: Course[];
 }
 
+export interface SoftDeleteSemesterResult {
+  changed: boolean;
+  semester?: Semester;
+  semesters?: Semester[];
+}
+
 export interface SoftDeleteCourseExceptionResult {
   changed: boolean;
   courseException?: CourseException;
@@ -48,6 +54,7 @@ export interface CalendarCommands {
   getCurrentSemester: () => Promise<Semester | undefined>;
   saveCourse: (course: Course, nowIso?: string) => Promise<SaveCourseResult>;
   softDeleteCourse: (courseId: string, nowIso?: string) => Promise<SoftDeleteCourseResult>;
+  softDeleteSemester: (semesterId: string, nowIso?: string) => Promise<SoftDeleteSemesterResult>;
   saveCourseException: (
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
       Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
@@ -77,7 +84,11 @@ const normalizeCourseForSave = (
   ...course,
   createdAt: course.createdAt ?? existingCourse?.createdAt ?? nowIso,
   updatedAt: nowIso,
-  deletedAt: course.deletedAt ?? existingCourse?.deletedAt ?? null,
+  // 与 wellness 保存命令同一约定：显式传入 deletedAt（含 null）时按传入值清写，
+  // 供“快照恢复”类撤销路径清除软删标记。
+  deletedAt: course.deletedAt !== undefined
+    ? course.deletedAt
+    : existingCourse?.deletedAt ?? null,
 });
 
 const normalizeCourseExceptionForSave = (
@@ -252,7 +263,10 @@ export const createCalendarCommands = (
       isCurrent: shouldBeCurrent,
       createdAt: existingSemester?.createdAt ?? nowIso,
       updatedAt: nowIso,
-      deletedAt: input.deletedAt ?? existingSemester?.deletedAt ?? null,
+      // 与 wellness 保存命令同一约定：显式传入 deletedAt（含 null）时按传入值清写。
+      deletedAt: input.deletedAt !== undefined
+        ? input.deletedAt
+        : existingSemester?.deletedAt ?? null,
     };
 
     const nextSemesters = semesters.map((semester) => {
@@ -298,6 +312,40 @@ export const createCalendarCommands = (
     };
   };
 
+  const softDeleteSemester = async (
+    semesterId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<SoftDeleteSemesterResult> => {
+    const semesters = await repository.readSemesters();
+    let changed = false;
+    let updatedSemester: Semester | undefined;
+
+    const nextSemesters = semesters.map((semester) => {
+      if (semester.id !== semesterId || semester.deletedAt) {
+        return semester;
+      }
+
+      changed = true;
+      updatedSemester = {
+        ...semester,
+        isCurrent: false,
+        updatedAt: nowIso,
+        deletedAt: nowIso,
+      };
+      return updatedSemester;
+    });
+
+    if (changed) {
+      await repository.writeSemesters(nextSemesters);
+    }
+
+    return {
+      changed,
+      semester: updatedSemester,
+      semesters: changed ? nextSemesters : semesters,
+    };
+  };
+
   return {
     getCurrentSemester: async () => {
       const semesters = await repository.readSemesters();
@@ -305,6 +353,7 @@ export const createCalendarCommands = (
     },
     saveCourse,
     softDeleteCourse,
+    softDeleteSemester,
     saveCourseException,
     softDeleteCourseException,
     saveSemesterConfig,
@@ -316,6 +365,7 @@ const defaultCalendarCommands = createCalendarCommands();
 export const getCurrentSemester = defaultCalendarCommands.getCurrentSemester;
 export const saveCourse = defaultCalendarCommands.saveCourse;
 export const softDeleteCourse = defaultCalendarCommands.softDeleteCourse;
+export const softDeleteSemester = defaultCalendarCommands.softDeleteSemester;
 export const saveCourseException = defaultCalendarCommands.saveCourseException;
 export const softDeleteCourseException =
   defaultCalendarCommands.softDeleteCourseException;

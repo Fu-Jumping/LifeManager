@@ -26,19 +26,25 @@ const createId = (() => {
 const build = (input: {
   text: string;
   tasks?: Task[];
+  journals?: Record<string, { date: string; lifeLog: string; showInLibrary?: boolean; updatedAt: string }>;
+  weeklyReviews?: Array<{ id: string; startDate: string; endDate: string; content: string; createdAt: string; updatedAt: string; deletedAt: string | null }>;
   sleepRecords?: SleepRecord[];
   dietRecords?: DietRecord[];
   waterRecords?: DailyWater[];
   habits?: Habit[];
   focusLogs?: FocusLog[];
+  courses?: Array<{ id: string; name: string; color: string; schedule: unknown[]; semesterId: string; createdAt: string; updatedAt: string; deletedAt: string | null }>;
 }) => buildAIActionProposalsFromUserText({
   ...BASE_INPUT,
   tasks: input.tasks ?? [createAIChatTaskFixtures().uniqueExportTask],
+  journals: input.journals,
+  weeklyReviews: input.weeklyReviews,
   sleepRecords: input.sleepRecords,
   dietRecords: input.dietRecords,
   waterRecords: input.waterRecords,
   habits: input.habits,
   focusLogs: input.focusLogs,
+  courses: input.courses,
   text: input.text,
   createId,
 });
@@ -552,6 +558,186 @@ describe('buildAIActionProposalsFromUserText', () => {
     expect(multiple).toMatchObject({
       toolName: 'blocked.delete',
       executionMode: 'blocked',
+    });
+  });
+
+  it('creates a journal.replaceDay proposal with the previous content as before value', () => {
+    const [proposal] = build({
+      text: '把今天的今日总结替换为 全新的一天记录',
+      journals: {
+        [AI_CHAT_FIXTURE_ACTIVE_DATE]: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          lifeLog: '旧内容',
+          showInLibrary: true,
+          updatedAt: AI_CHAT_FIXTURE_NOW,
+        },
+      },
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'journal.replaceDay',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      arguments: {
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        content: '全新的一天记录',
+      },
+      preview: {
+        fieldChanges: [
+          {
+            field: 'lifeLog',
+            label: '总结正文',
+            before: '旧内容',
+            after: '全新的一天记录',
+          },
+        ],
+      },
+    });
+  });
+
+  it('creates a weeklyReview.replace proposal for the current week', () => {
+    const [proposal] = build({
+      text: '把本周周回顾替换为 本周聚焦在收尾',
+      weeklyReviews: [],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'weeklyReview.replace',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      arguments: {
+        content: '本周聚焦在收尾',
+      },
+    });
+  });
+
+  it('creates a weeklyReview.softDelete proposal when the current week review exists', () => {
+    const [proposal] = build({
+      text: '把本周的周回顾删了',
+      weeklyReviews: [{
+        id: 'weekly-review-1',
+        startDate: '2026-05-18',
+        endDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        content: '旧周回顾',
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      }],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'weeklyReview.softDelete',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      arguments: {
+        recordId: 'weekly-review-1',
+      },
+    });
+  });
+
+  it('creates a countdown.upsert proposal with the target date', () => {
+    const [proposal] = build({ text: '新建倒计时：考研 2026-12-20' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'countdown.upsert',
+      riskLevel: 'low',
+      executionMode: 'auto',
+      arguments: {
+        title: '考研',
+        targetDate: '2026-12-20',
+      },
+    });
+  });
+
+  it('creates a semester.upsert proposal with high risk', () => {
+    const [proposal] = build({ text: '新建学期：2026春季学期 2026-02-23 18周' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'semester.upsert',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      arguments: {
+        name: '2026春季学期',
+        startDate: '2026-02-23',
+        totalWeeks: 18,
+      },
+    });
+  });
+
+  it('creates a course.upsert proposal with parsed schedule slot', () => {
+    const [proposal] = build({ text: '新建课程：高等数学 周一 08:00-09:40 教三401' });
+
+    expect(proposal).toMatchObject({
+      toolName: 'course.upsert',
+      riskLevel: 'low',
+      arguments: {
+        name: '高等数学',
+        schedule: [
+          { dayOfWeek: 1, startTime: '08:00', endTime: '09:40' },
+        ],
+        location: '教三401',
+      },
+    });
+  });
+
+  it('creates a course.softDelete proposal when the course name matches uniquely', () => {
+    const courseFixture = {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#10B981',
+      schedule: [],
+      semesterId: 'default',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    };
+    const [proposal] = build({
+      text: '把课程 高等数学 删了',
+      courses: [courseFixture],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'course.softDelete',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      arguments: {
+        courseId: 'course-1',
+      },
+    });
+  });
+
+  it('creates a progress.log proposal for a unique progress task', () => {
+    const { uniqueExportTask } = createAIChatTaskFixtures();
+    const [proposal] = build({
+      text: '记录进度：统计页导出 +2',
+      tasks: [{
+        ...uniqueExportTask,
+        progressConfig: {
+          type: 'count' as const,
+          unit: '次' as const,
+          total: 10,
+          currentCount: 3,
+        },
+      }],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'progress.log',
+      riskLevel: 'low',
+      executionMode: 'auto',
+      arguments: {
+        value: 2,
+        mode: 'delta',
+      },
+      preview: {
+        fieldChanges: [
+          {
+            field: 'currentCount',
+            before: '3',
+            after: '5',
+          },
+        ],
+      },
     });
   });
 });

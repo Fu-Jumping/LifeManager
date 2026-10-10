@@ -17,6 +17,7 @@ const {
   parseInputMock,
   runCoachMock,
   updateTaskFieldsMock,
+  saveTaskMock,
   softDeleteTaskMock,
   restoreDeletedTaskMock,
   upsertJournalEntryMock,
@@ -52,6 +53,7 @@ const {
   parseInputMock: vi.fn(),
   runCoachMock: vi.fn(),
   updateTaskFieldsMock: vi.fn(async () => ({ changed: true, task: undefined, tasks: [] })),
+  saveTaskMock: vi.fn(async () => ({ task: undefined, tasks: [], created: false })),
   softDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   restoreDeletedTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
@@ -118,6 +120,7 @@ vi.mock('../../repositories/weeklyReviewRepository', () => ({
 
 vi.mock('../../commands/tasks', () => ({
   updateTaskFields: updateTaskFieldsMock,
+  saveTask: saveTaskMock,
   softDeleteTask: softDeleteTaskMock,
   restoreDeletedTask: restoreDeletedTaskMock,
 }));

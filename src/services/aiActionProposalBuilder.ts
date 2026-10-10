@@ -1,12 +1,15 @@
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import type {
+  Course,
+  DailyJournal,
   DailyWater,
   DietRecord,
   FocusLog,
   Habit,
   SleepRecord,
   Task,
+  WeeklyReview,
 } from '../types';
 import type {
   AIActionPreview,
@@ -20,12 +23,16 @@ export interface BuildAIActionProposalsFromUserTextInput {
   sessionId: string;
   messageId: string;
   activeDate: string;
+  weekRange?: { start: string; end: string };
   tasks: Task[];
+  journals?: Record<string, DailyJournal>;
+  weeklyReviews?: WeeklyReview[];
   sleepRecords?: SleepRecord[];
   dietRecords?: DietRecord[];
   waterRecords?: DailyWater[];
   habits?: Habit[];
   focusLogs?: FocusLog[];
+  courses?: Course[];
   nowIso: string;
   createId?: () => string;
 }
@@ -423,6 +430,179 @@ const extractFocusLogDeleteIntent = (
   return commandMatch?.groups?.date
     ? { dateWord: commandMatch.groups.date }
     : null;
+};
+
+const WEEK_REVIEW_SCOPE_PATTERN = '(?:本周|这周)';
+
+const WEEKDAY_WORD_MAP: Record<string, number> = {
+  周一: 1,
+  周二: 2,
+  周三: 3,
+  周四: 4,
+  周五: 5,
+  周六: 6,
+  周日: 7,
+  周天: 7,
+};
+
+const extractCountdownUpsertIntent = (
+  text: string,
+): { title: string; targetDate: string } | null => {
+  const match = text.match(
+    /^(?:新建|添加|创建)(?:一个)?倒计时[：:]\s*(?<title>.+?)\s+(?<date>\d{4}-\d{2}-\d{2})$/u,
+  );
+  const title = match?.groups?.title?.trim();
+  const targetDate = match?.groups?.date;
+  return title && targetDate ? { title, targetDate } : null;
+};
+
+const extractSemesterUpsertIntent = (
+  text: string,
+): { name: string; startDate: string; totalWeeks: number } | null => {
+  const match = text.match(
+    /^(?:新建|添加|创建)(?:一个)?学期[：:]\s*(?<name>.+?)\s+(?<date>\d{4}-\d{2}-\d{2})\s+(?<weeks>\d{1,2})\s*周$/u,
+  );
+  const name = match?.groups?.name?.trim();
+  const startDate = match?.groups?.date;
+  const weeks = match?.groups?.weeks ? Number.parseInt(match.groups.weeks, 10) : NaN;
+  if (!name || !startDate || !Number.isFinite(weeks) || weeks <= 0) {
+    return null;
+  }
+
+  return { name, startDate, totalWeeks: weeks };
+};
+
+const extractCourseUpsertIntent = (
+  text: string,
+): {
+  name: string;
+  schedule: { dayOfWeek: number; startTime: string; endTime: string };
+  location?: string;
+} | null => {
+  const match = text.match(
+    /^(?:新建|添加|创建)(?:一个)?课程[：:]\s*(?<name>.+?)\s+(?<day>周[一二三四五六日天])\s+(?<start>\d{1,2}[：:]\d{2})\s*(?:到|至|-|~|—|～)\s*(?<end>\d{1,2}[：:]\d{2})(?:\s+(?<location>\S+))?$/u,
+  );
+  const name = match?.groups?.name?.trim();
+  const dayWord = match?.groups?.day;
+  const startTime = match?.groups?.start ? normalizeClockTime(match.groups.start) : null;
+  const endTime = match?.groups?.end ? normalizeClockTime(match.groups.end) : null;
+  if (!name || !dayWord || !startTime || !endTime) {
+    return null;
+  }
+
+  const location = match.groups?.location?.trim();
+  return {
+    name,
+    schedule: { dayOfWeek: WEEKDAY_WORD_MAP[dayWord], startTime, endTime },
+    ...(location ? { location } : {}),
+  };
+};
+
+const extractCourseSoftDeleteIntent = (
+  text: string,
+): { name: string } | null => {
+  const baMatch = text.match(/^把课程\s*(?<name>.+?)\s*(?:删了|删除掉|删除|删掉|移到回收站)$/u);
+  const baName = baMatch?.groups?.name?.trim();
+  if (baName) {
+    return { name: baName };
+  }
+
+  const commandMatch = text.match(/^(?:删除|删掉)课程[：:，,、\s]\s*(?<name>.+)$/u);
+  const commandName = commandMatch?.groups?.name?.trim();
+  return commandName ? { name: commandName } : null;
+};
+
+const extractProgressLogIntent = (
+  text: string,
+): { targetHint: string; value: number } | null => {
+  const match = text.match(
+    /^(?:项目进度|记录进度|进度记录)[：:]?\s*(?<target>.+?)\s*(?:[+＋加]|推进|加上)?\s*=?\s*(?<value>\d+(?:\.\d+)?)$/u,
+  );
+  const targetHint = match?.groups?.target?.trim();
+  const valueText = match?.groups?.value;
+  if (!targetHint || !valueText) {
+    return null;
+  }
+
+  const value = Number.parseFloat(valueText);
+  return Number.isFinite(value) ? { targetHint, value } : null;
+};
+
+const extractJournalReplaceIntent = (
+  text: string,
+): { dateWord?: string; content: string } | null => {
+  const dateFirst = text.match(
+    new RegExp(
+      `^(?:把)?(?<date>${WELLNESS_DATE_PATTERN})?的?(?:今日总结|日记)(?:内容)?(?:替换|覆写|重写)(?:为|成)(?<content>.+)$`,
+      'u',
+    ),
+  );
+  const verbFirst = dateFirst
+    ? null
+    : text.match(
+        new RegExp(
+          `^(?:替换|覆写|重写)(?:到)?(?<date>${WELLNESS_DATE_PATTERN})?的?(?:今日总结|日记)(?:内容)?(?:为|成)?(?<content>.+)$`,
+          'u',
+        ),
+      );
+  const content = (dateFirst?.groups?.content ?? verbFirst?.groups?.content)?.trim();
+  if (!content) {
+    return null;
+  }
+
+  const dateWord = dateFirst?.groups?.date ?? verbFirst?.groups?.date;
+  return {
+    ...(dateWord ? { dateWord } : {}),
+    content,
+  };
+};
+
+const extractWeeklyReviewReplaceIntent = (
+  text: string,
+): { content: string; nextWeekPlan?: string } | null => {
+  const dateFirst = text.match(
+    new RegExp(
+      `^(?:把)?${WEEK_REVIEW_SCOPE_PATTERN}?的?周回顾(?:内容)?(?:替换|覆写|重写)(?:为|成)(?<content>.+)$`,
+      'u',
+    ),
+  );
+  const verbFirst = dateFirst
+    ? null
+    : text.match(
+        new RegExp(
+          `^(?:替换|覆写|重写)(?:到)?${WEEK_REVIEW_SCOPE_PATTERN}?的?周回顾(?:内容)?(?:为|成)?(?<content>.+)$`,
+          'u',
+        ),
+      );
+  const rawContent = (dateFirst?.groups?.content ?? verbFirst?.groups?.content)?.trim();
+  if (!rawContent) {
+    return null;
+  }
+
+  const planSeparator = rawContent.match(/^(?<content>.*?)下周计划[：:]\s*(?<plan>.+)$/u);
+  if (planSeparator?.groups?.plan) {
+    const contentPart = planSeparator.groups.content.trim();
+    const planPart = planSeparator.groups.plan.trim();
+    if (!contentPart) {
+      return null;
+    }
+    return {
+      content: contentPart,
+      nextWeekPlan: planPart,
+    };
+  }
+
+  return { content: rawContent };
+};
+
+const extractWeeklyReviewDeleteIntent = (text: string): boolean => {
+  if (
+    new RegExp(`^(?:把)?${WEEK_REVIEW_SCOPE_PATTERN}?的?周回顾(?:删了|删除掉|删除|删掉|移到回收站|放进回收站)$`, 'u').test(text)
+  ) {
+    return true;
+  }
+
+  return /^(?:删除|删掉)周回顾\s*(?:本周|这周)?$/u.test(text);
 };
 
 const extractPlanDateChange = (
@@ -1304,6 +1484,388 @@ const buildFocusLogDeleteProposal = (
   return [finalizeProposal(proposal)];
 };
 
+const buildJournalReplaceDayProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { date: string; content: string },
+  index: number,
+): AIActionProposal[] => {
+  const previousJournal = input.journals?.[intent.date];
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'journal.replaceDay',
+    title: '覆写今日总结',
+    summary: `用新内容覆写 ${intent.date} 的今日总结`,
+    arguments: {
+      date: intent.date,
+      content: intent.content,
+    },
+    preview: {
+      targetLabel: `今日总结 ${intent.date}`,
+      fieldChanges: [
+        {
+          field: 'lifeLog',
+          label: '总结正文',
+          before: previousJournal?.lifeLog?.trim() || null,
+          after: intent.content,
+        },
+      ],
+      impactSummary: '整日总结正文将被替换（保留日记库可见性设置），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'journal',
+        sourceId: intent.date,
+        label: `今日总结 ${intent.date}`,
+        date: intent.date,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildWeeklyReviewReplaceProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { content: string; nextWeekPlan?: string },
+  index: number,
+): AIActionProposal[] => {
+  const weekStartDate = getWeekStartDate(input.activeDate);
+  const previousReview = (input.weeklyReviews ?? []).find((review) => (
+    !review.deletedAt
+    && review.startDate === weekStartDate
+  ));
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'weeklyReview.replace',
+    title: '覆写周回顾',
+    summary: `用新内容覆写 ${weekStartDate} 的周回顾`,
+    arguments: {
+      content: intent.content,
+      ...(intent.nextWeekPlan ? { nextWeekPlan: intent.nextWeekPlan } : {}),
+    },
+    preview: {
+      targetLabel: `周回顾 ${weekStartDate}`,
+      fieldChanges: [
+        {
+          field: 'content',
+          label: '周回顾正文',
+          before: previousReview?.content?.trim() || null,
+          after: intent.content,
+        },
+      ],
+      impactSummary: '本周周回顾正文将被替换，可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'weeklyReview',
+        sourceId: weekStartDate,
+        label: `周回顾 ${weekStartDate}`,
+        date: weekStartDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildWeeklyReviewSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  index: number,
+): AIActionProposal[] => {
+  const weekStartDate = getWeekStartDate(input.activeDate);
+  const review = (input.weeklyReviews ?? []).find((item) => (
+    !item.deletedAt && item.startDate === weekStartDate
+  ));
+  if (!review) {
+    return [];
+  }
+
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'weeklyReview.softDelete',
+    title: '删除周回顾',
+    summary: `删除 ${weekStartDate} 的周回顾`,
+    arguments: {
+      recordId: review.id,
+    },
+    preview: {
+      targetLabel: `周回顾 ${weekStartDate}`,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '周回顾进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'weeklyReview',
+        sourceId: review.id,
+        label: `周回顾 ${weekStartDate}`,
+        date: weekStartDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildCountdownUpsertProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { title: string; targetDate: string },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'countdown.upsert',
+    title: '新建倒计时',
+    summary: `新建倒计时「${intent.title}」，目标日 ${intent.targetDate}`,
+    arguments: {
+      title: intent.title,
+      targetDate: intent.targetDate,
+    },
+    preview: {
+      targetLabel: intent.title,
+      fieldChanges: [
+        { field: 'title', label: '倒计时名称', before: null, after: intent.title },
+        { field: 'targetDate', label: '目标日期', before: null, after: intent.targetDate },
+      ],
+      impactSummary: '新增一条倒计时，可通过撤销移除',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'countdown',
+        sourceId: `countdown:new:${intent.title}`,
+        label: intent.title,
+        date: intent.targetDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildSemesterUpsertProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { name: string; startDate: string; totalWeeks: number },
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'semester.upsert',
+    title: '设置学期',
+    summary: `设置学期「${intent.name}」（${intent.startDate} 起，${intent.totalWeeks} 周）`,
+    arguments: {
+      name: intent.name,
+      startDate: intent.startDate,
+      totalWeeks: intent.totalWeeks,
+    },
+    preview: {
+      targetLabel: intent.name,
+      fieldChanges: [
+        { field: 'name', label: '学期名称', before: null, after: intent.name },
+        { field: 'startDate', label: '开始日期', before: null, after: intent.startDate },
+        { field: 'totalWeeks', label: '总周数', before: null, after: `${intent.totalWeeks}` },
+      ],
+      impactSummary: '学期会设为当前学期并影响周课表联动，需确认后执行，可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'semester',
+        sourceId: `semester:new:${intent.name}`,
+        label: intent.name,
+        date: intent.startDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildCourseUpsertProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: {
+    name: string;
+    schedule: { dayOfWeek: number; startTime: string; endTime: string };
+    location?: string;
+  },
+  index: number,
+): AIActionProposal[] => {
+  const existing = (input.courses ?? []).find(
+    (course) => !course.deletedAt && course.name.trim() === intent.name.trim(),
+  );
+  const dayLabel = `周${'一二三四五六日'[intent.schedule.dayOfWeek - 1] ?? intent.schedule.dayOfWeek}`;
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'course.upsert',
+    title: existing ? '更新课程' : '新建课程',
+    summary: existing
+      ? `更新课程「${intent.name}」的上课时间（${dayLabel} ${intent.schedule.startTime}-${intent.schedule.endTime}）`
+      : `新建课程「${intent.name}」（${dayLabel} ${intent.schedule.startTime}-${intent.schedule.endTime}）`,
+    arguments: {
+      ...(existing ? { courseId: existing.id } : {}),
+      name: intent.name,
+      schedule: [intent.schedule],
+      ...(intent.location ? { location: intent.location } : {}),
+    },
+    preview: {
+      targetLabel: intent.name,
+      fieldChanges: [
+        { field: 'name', label: '课程名称', before: existing?.name ?? null, after: intent.name },
+        {
+          field: 'schedule',
+          label: '上课时间',
+          before: existing?.schedule?.[0]
+            ? `周${existing.schedule[0].dayOfWeek} ${existing.schedule[0].startTime}-${existing.schedule[0].endTime}`
+            : null,
+          after: `${dayLabel} ${intent.schedule.startTime}-${intent.schedule.endTime}`,
+        },
+      ],
+      impactSummary: '写入课程并挂到当前学期，可通过撤销恢复',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'course',
+        sourceId: existing?.id ?? `course:new:${intent.name}`,
+        label: intent.name,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildCourseSoftDeleteProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  course: Course,
+  index: number,
+): AIActionProposal[] => {
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'course.softDelete',
+    title: '删除课程',
+    summary: `删除课程「${course.name}」`,
+    arguments: {
+      courseId: course.id,
+    },
+    preview: {
+      targetLabel: course.name,
+      fieldChanges: [
+        { field: 'deletedAt', label: '状态', before: '正常', after: '回收站' },
+      ],
+      impactSummary: '课程进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'course',
+        sourceId: course.id,
+        label: course.name,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
+const buildProgressLogProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: { targetHint: string; value: number },
+  task: Task,
+  index: number,
+): AIActionProposal[] => {
+  const current = task.progressConfig?.currentCount ?? null;
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'progress.log',
+    title: '记录项目进度',
+    summary: `为「${task.title}」记录进度 +${intent.value}`,
+    arguments: {
+      taskId: task.id,
+      value: intent.value,
+      date: input.activeDate,
+      mode: 'delta',
+    },
+    preview: {
+      targetLabel: task.title,
+      fieldChanges: [
+        {
+          field: 'currentCount',
+          label: '进度',
+          before: current === null ? null : `${current}`,
+          after: current === null ? null : `${current + intent.value}`,
+        },
+      ],
+      impactSummary: '在当前进度上累加并同步项目任务状态，可通过撤销恢复',
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'task',
+        sourceId: task.id,
+        label: task.title,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
 const buildWellnessActionProposals = (
   input: BuildAIActionProposalsFromUserTextInput,
   text: string,
@@ -1441,6 +2003,65 @@ const buildWellnessActionProposals = (
     if (focusDeleteIntent.dateWord) {
       return [];
     }
+  }
+
+  const journalReplaceIntent = extractJournalReplaceIntent(text);
+  if (journalReplaceIntent) {
+    const date = resolveWellnessTargetDate(journalReplaceIntent.dateWord, input.activeDate)
+      ?? input.activeDate;
+    return buildJournalReplaceDayProposal(input, { date, content: journalReplaceIntent.content }, 1);
+  }
+
+  const weeklyReviewReplaceIntent = extractWeeklyReviewReplaceIntent(text);
+  if (weeklyReviewReplaceIntent) {
+    return buildWeeklyReviewReplaceProposal(input, weeklyReviewReplaceIntent, 1);
+  }
+
+  if (extractWeeklyReviewDeleteIntent(text)) {
+    const deleteProposals = buildWeeklyReviewSoftDeleteProposal(input, 1);
+    if (deleteProposals.length > 0) {
+      return deleteProposals;
+    }
+    return [];
+  }
+
+  const countdownUpsertIntent = extractCountdownUpsertIntent(text);
+  if (countdownUpsertIntent) {
+    return buildCountdownUpsertProposal(input, countdownUpsertIntent, 1);
+  }
+
+  const semesterUpsertIntent = extractSemesterUpsertIntent(text);
+  if (semesterUpsertIntent) {
+    return buildSemesterUpsertProposal(input, semesterUpsertIntent, 1);
+  }
+
+  const courseUpsertIntent = extractCourseUpsertIntent(text);
+  if (courseUpsertIntent) {
+    return buildCourseUpsertProposal(input, courseUpsertIntent, 1);
+  }
+
+  const courseSoftDeleteIntent = extractCourseSoftDeleteIntent(text);
+  if (courseSoftDeleteIntent) {
+    const matches = (input.courses ?? []).filter(
+      (course) => !course.deletedAt && course.name.trim() === courseSoftDeleteIntent.name.trim(),
+    );
+    if (matches.length === 1) {
+      return buildCourseSoftDeleteProposal(input, matches[0], 1);
+    }
+    return [];
+  }
+
+  const progressLogIntent = extractProgressLogIntent(text);
+  if (progressLogIntent) {
+    const progressTasks = input.tasks.filter((task) => !task.deletedAt && task.progressConfig);
+    const ranked = rankTaskUpdateTargets(
+      { targetHint: progressLogIntent.targetHint },
+      progressTasks,
+    ).filter((item) => item.score >= MIN_SOFT_DELETE_TARGET_SCORE);
+    if (ranked.length === 1) {
+      return buildProgressLogProposal(input, progressLogIntent, ranked[0].task, 1);
+    }
+    return [];
   }
 
   return [];

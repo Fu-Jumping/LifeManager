@@ -83,6 +83,28 @@ const validators = {
     hasNonEmptyString(args, 'startTime') && hasNonEmptyString(args, 'endTime'),
   focusLogDelete: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'recordId') || hasNonEmptyString(args, 'date'),
+  journalReplaceDay: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'content'),
+  weeklyReviewReplace: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'content'),
+  weeklyReviewSoftDelete: (): boolean => true,
+  courseUpsert: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'name'),
+  courseSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'courseId'),
+  semesterUpsert: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'name')
+    && hasNonEmptyString(args, 'startDate')
+    && typeof args.totalWeeks === 'number'
+    && args.totalWeeks > 0,
+  semesterSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'semesterId'),
+  countdownUpsert: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'title') && hasNonEmptyString(args, 'targetDate'),
+  progressLog: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'taskId')
+    && typeof args.value === 'number'
+    && Number.isFinite(args.value),
   journalAppendDailySummary: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'appendText'),
   weeklyReviewAppend: (args: Record<string, unknown>): boolean =>
@@ -308,6 +330,126 @@ const ACTION_REGISTRY_ENTRIES = {
       targetSection: { type: 'string' },
     }),
     validateArguments: validators.weeklyReviewAppend,
+  },
+  'journal.replaceDay': {
+    toolName: 'journal.replaceDay',
+    label: '覆写当日总结',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['content'], {
+      date: { type: 'string' },
+      content: { type: 'string' },
+      showInLibrary: { type: 'boolean' },
+    }),
+    validateArguments: validators.journalReplaceDay,
+  },
+  'weeklyReview.replace': {
+    toolName: 'weeklyReview.replace',
+    label: '覆写周回顾',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['content'], {
+      content: { type: 'string' },
+      nextWeekPlan: { type: 'string' },
+    }),
+    validateArguments: validators.weeklyReviewReplace,
+  },
+  'weeklyReview.softDelete': {
+    toolName: 'weeklyReview.softDelete',
+    label: '删除周回顾',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema([], {
+      recordId: { type: 'string' },
+    }),
+    validateArguments: validators.weeklyReviewSoftDelete,
+  },
+  'course.upsert': {
+    toolName: 'course.upsert',
+    label: '新建/更新课程',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['name'], {
+      courseId: { type: 'string' },
+      name: { type: 'string' },
+      teacher: { type: 'string' },
+      location: { type: 'string' },
+      color: { type: 'string' },
+      schedule: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            dayOfWeek: { type: 'number' },
+            startTime: { type: 'string' },
+            endTime: { type: 'string' },
+          },
+        },
+      },
+    }),
+    validateArguments: validators.courseUpsert,
+  },
+  'course.softDelete': {
+    toolName: 'course.softDelete',
+    label: '删除课程',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['courseId'], {
+      courseId: { type: 'string' },
+    }),
+    validateArguments: validators.courseSoftDelete,
+  },
+  'semester.upsert': {
+    toolName: 'semester.upsert',
+    label: '新建/更新学期',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['name', 'startDate', 'totalWeeks'], {
+      semesterId: { type: 'string' },
+      name: { type: 'string' },
+      startDate: { type: 'string' },
+      totalWeeks: { type: 'number' },
+      isCurrent: { type: 'boolean' },
+    }),
+    validateArguments: validators.semesterUpsert,
+  },
+  'semester.softDelete': {
+    toolName: 'semester.softDelete',
+    label: '删除学期',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['semesterId'], {
+      semesterId: { type: 'string' },
+    }),
+    validateArguments: validators.semesterSoftDelete,
+  },
+  'countdown.upsert': {
+    toolName: 'countdown.upsert',
+    label: '新建/更新倒计时',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['title', 'targetDate'], {
+      countdownId: { type: 'string' },
+      title: { type: 'string' },
+      targetDate: { type: 'string' },
+      category: { type: 'string' },
+      color: { type: 'string' },
+    }),
+    validateArguments: validators.countdownUpsert,
+  },
+  'progress.log': {
+    toolName: 'progress.log',
+    label: '记录项目进度',
+    riskDefault: 'low',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['taskId', 'value'], {
+      taskId: { type: 'string' },
+      value: { type: 'number' },
+      date: { type: 'string' },
+      mode: { type: 'string' },
+      note: { type: 'string' },
+    }),
+    validateArguments: validators.progressLog,
   },
   'blocked.sync': {
     toolName: 'blocked.sync',
