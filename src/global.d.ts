@@ -30,6 +30,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIReflectionLetterInput,
+  AIReflectionLetterResponse,
 } from './types/ai';
 import type { StartupSnapshot, StartupThemeSnapshot } from './types';
 import type {
@@ -163,6 +165,9 @@ declare global {
       aiCoach?: (
         input: AIAssistantCoachInput,
       ) => Promise<AIAssistantCoachResponse>;
+      aiGenerateReflectionLetter?: (
+        input: AIReflectionLetterInput,
+      ) => Promise<AIReflectionLetterResponse>;
       getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
       getStartupSnapshot?: () => StartupSnapshot | null;
       syncStateRead?: () => Promise<SyncStateSnapshot>;

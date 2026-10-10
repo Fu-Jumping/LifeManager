@@ -13,6 +13,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIReflectionLetterInput,
+  AIReflectionLetterResponse,
 } from '../src/types/ai';
 import type {
   SyncApplyResult,
@@ -82,6 +84,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     input: AIAssistantCoachInput,
   ): Promise<AIAssistantCoachResponse> =>
     ipcRenderer.invoke('ai:coach', input),
+  aiGenerateReflectionLetter: (
+    input: AIReflectionLetterInput,
+  ): Promise<AIReflectionLetterResponse> =>
+    ipcRenderer.invoke('ai:generate-reflection-letter', input),
   syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
   syncStateUpdate: (patch: SyncStatePatch) =>
     ipcRenderer.invoke('sync-state:update', patch),

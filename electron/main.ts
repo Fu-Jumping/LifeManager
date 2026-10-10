@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
 import { setupAICoach } from './ai/coach';
+import { setupAIReflection } from './ai/reflection';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
@@ -614,6 +615,7 @@ if (acquiredSingleInstanceLock) {
   setupAIProviderValidation();
   setupAIInputParsing();
   setupAICoach();
+  setupAIReflection();
   app.setAppUserModelId('com.lifemanager.app');
 
   notificationManager = createNotificationManager({

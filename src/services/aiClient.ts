@@ -3,6 +3,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIReflectionLetterInput,
+  AIReflectionLetterResponse,
 } from '../types/ai';
 
 export interface AIClientService {
@@ -12,6 +14,9 @@ export interface AIClientService {
   runCoach: (
     input: AIAssistantCoachInput,
   ) => Promise<AIAssistantCoachResponse>;
+  runReflection: (
+    input: AIReflectionLetterInput,
+  ) => Promise<AIReflectionLetterResponse>;
 }
 
 export const createAIClientService = (): AIClientService => ({
@@ -28,6 +33,13 @@ export const createAIClientService = (): AIClientService => ({
     }
 
     return window.electronAPI.aiCoach(input);
+  },
+  runReflection: async (input) => {
+    if (!window.electronAPI?.aiGenerateReflectionLetter) {
+      throw new Error('aiGenerateReflectionLetter is unavailable');
+    }
+
+    return window.electronAPI.aiGenerateReflectionLetter(input);
   },
 });
 

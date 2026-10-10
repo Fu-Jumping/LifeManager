@@ -126,6 +126,25 @@ describe('sync contract shared types', () => {
     });
   });
 
+  it('keeps local-only S1/S2 collections out of the sync domain allowlist', async () => {
+    const sync = await import('./sync');
+
+    const localOnlyCollections = [
+      'reflectionLetters',
+      'aiChatSessions',
+      'aiChatMessages',
+      'aiMemoryCards',
+      'aiActionProposals',
+      'aiActionExecutions',
+      'aiAssistantProfiles',
+      'aiExternalToolConfigs',
+    ] as const;
+
+    for (const collection of localOnlyCollections) {
+      expect(sync.SYNC_DOMAINS).not.toContain(collection);
+    }
+  });
+
   it('builds the documented fallback idempotency key format', async () => {
     const sync = await import('./sync');
 

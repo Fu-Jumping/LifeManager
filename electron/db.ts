@@ -157,6 +157,7 @@ const createEmptyData = (): DBData => ({
   aiActionExecutions: [],
   aiAssistantProfiles: [],
   aiExternalToolConfigs: [],
+  reflectionLetters: [],
   settings: mergeSettings(),
 });
 
@@ -248,6 +249,7 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
     aiActionExecutions: Array.isArray(snapshot.aiActionExecutions) ? snapshot.aiActionExecutions : [],
     aiAssistantProfiles: Array.isArray(snapshot.aiAssistantProfiles) ? snapshot.aiAssistantProfiles : [],
     aiExternalToolConfigs: Array.isArray(snapshot.aiExternalToolConfigs) ? snapshot.aiExternalToolConfigs : [],
+    reflectionLetters: Array.isArray(snapshot.reflectionLetters) ? snapshot.reflectionLetters : [],
     settings,
   };
 };

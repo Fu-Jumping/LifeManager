@@ -260,6 +260,63 @@ export interface WeeklyReview {
   deletedAt?: string | null;
 }
 
+export type ReflectionLetterDimension =
+  | 'task'
+  | 'focus'
+  | 'sleep'
+  | 'diet'
+  | 'water'
+  | 'habit'
+  | 'journal'
+  | 'overall';
+
+export type ReflectionDataStatus = 'sufficient' | 'limited';
+
+export interface ReflectionLetterObservation {
+  dimension: ReflectionLetterDimension;
+  text: string;
+  dataStatus: ReflectionDataStatus;
+  evidence: string[];
+}
+
+export type ReflectionLetterActionStatus =
+  | 'suggested'
+  | 'confirmed'
+  | 'rejected'
+  | 'rewritten';
+
+export interface ReflectionLetterAction {
+  title: string;
+  note?: string;
+  status: ReflectionLetterActionStatus;
+  confirmedTaskId?: string;
+  rewrittenTitle?: string;
+}
+
+export interface ReflectionLetterLastWeekReview {
+  lastLetterId: string;
+  actionTitle: string;
+  taskStatus: 'completed' | 'partial' | 'open' | 'missing';
+  comment: string;
+}
+
+export interface ReflectionLetter {
+  id: string;
+  weekStart: string;
+  weekEnd: string;
+  generatedAt: string;
+  providerModel?: string;
+  observations: ReflectionLetterObservation[];
+  suggestedAction: ReflectionLetterAction;
+  lastWeekReview?: ReflectionLetterLastWeekReview;
+  encouragement: string;
+  privacyLevel: 'S1-local';
+  derivedFrom: string[];
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
 export type SleepQuality = 1 | 2 | 3 | 4 | 5;
 
 export type SleepRecordSource =
@@ -323,6 +380,7 @@ export interface DBData {
   aiActionExecutions?: AIActionExecution[];
   aiAssistantProfiles?: AIAssistantProfile[];
   aiExternalToolConfigs?: AIExternalToolConfig[];
+  reflectionLetters?: ReflectionLetter[];
   settings?: AppSettings;
 }
 

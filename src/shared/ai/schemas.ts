@@ -21,12 +21,17 @@ import type {
   AIAssistantWaterCandidate,
   AIAssistantWaterIntakeCandidate,
   AIAssistantWeeklyReviewDraft,
+  AIReflectionCoverage,
+  AIReflectionLetterResult,
+  AIReflectionObservationResult,
 } from '../../types/ai';
 import type {
   TaskQuadrant,
   TaskStatus,
   DietFeeling,
   FoodSource,
+  ReflectionDataStatus,
+  ReflectionLetterDimension,
   SleepQuality,
 } from '../../types';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
@@ -2151,5 +2156,155 @@ export const normalizeAIAssistantCoachResult = (
         .map((item) => normalizeAIMemoryDraft(item))
         .filter((item): item is AIMemoryDraft => Boolean(item))
       : [],
+  };
+};
+
+export const AI_REFLECTION_SCHEMA_NAME = 'life_manager_weekly_reflection_letter';
+
+export const AI_REFLECTION_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'observations',
+    'suggestedAction',
+    'lastWeekReviewComment',
+    'encouragement',
+  ],
+  properties: {
+    observations: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 4,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['dimension', 'text', 'dataStatus', 'evidence'],
+        properties: {
+          dimension: {
+            type: 'string',
+            enum: ['task', 'focus', 'sleep', 'diet', 'water', 'habit', 'journal', 'overall'],
+          },
+          text: { type: 'string' },
+          dataStatus: { type: 'string', enum: ['sufficient', 'limited'] },
+          evidence: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+      },
+    },
+    suggestedAction: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['title'],
+      properties: {
+        title: { type: 'string' },
+        note: { type: 'string' },
+      },
+    },
+    lastWeekReviewComment: { type: 'string' },
+    encouragement: { type: 'string' },
+  },
+} as const;
+
+const REFLECTION_DIMENSION_WHITELIST = [
+  'task',
+  'focus',
+  'sleep',
+  'diet',
+  'water',
+  'habit',
+  'journal',
+  'overall',
+] as const;
+
+export const REFLECTION_DATA_SUFFICIENT_COVERAGE_THRESHOLD = 0.6;
+
+export const createEmptyAIReflectionLetterResult = (): AIReflectionLetterResult => ({
+  observations: [],
+  suggestedAction: { title: '' },
+  lastWeekReviewComment: '',
+  encouragement: '',
+});
+
+const normalizeReflectionDimension = (value: unknown): ReflectionLetterDimension => {
+  const normalized = normalizeEnumToken(value);
+  return REFLECTION_DIMENSION_WHITELIST.includes(
+    normalized as (typeof REFLECTION_DIMENSION_WHITELIST)[number],
+  )
+    ? (normalized as ReflectionLetterDimension)
+    : 'overall';
+};
+
+const normalizeReflectionObservation = (
+  value: unknown,
+  coverage?: AIReflectionCoverage,
+): AIReflectionObservationResult | null => {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+
+  const text = normalizeString(value.text);
+  if (!text) {
+    return null;
+  }
+
+  const dimension = normalizeReflectionDimension(value.dimension);
+  let dataStatus: ReflectionDataStatus = normalizeEnumToken(value.dataStatus) === 'sufficient'
+    ? 'sufficient'
+    : 'limited';
+
+  // 本地数据覆盖不足的维度强制降级为线索级，不信任模型自报的充分度。
+  if (dataStatus === 'sufficient' && coverage) {
+    const dimensionCoverage = dimension === 'overall' ? 1 : coverage[dimension];
+    if (
+      typeof dimensionCoverage === 'number'
+      && dimensionCoverage < REFLECTION_DATA_SUFFICIENT_COVERAGE_THRESHOLD
+    ) {
+      dataStatus = 'limited';
+    }
+  }
+
+  const evidence = Array.isArray(value.evidence)
+    ? value.evidence.map(normalizeString).filter(Boolean)
+    : [];
+
+  return {
+    dimension,
+    text,
+    dataStatus,
+    evidence,
+  };
+};
+
+export const normalizeAIReflectionLetterResult = (
+  value: unknown,
+  coverage?: AIReflectionCoverage,
+): AIReflectionLetterResult => {
+  if (!isPlainObject(value)) {
+    return createEmptyAIReflectionLetterResult();
+  }
+
+  const observations = Array.isArray(value.observations)
+    ? value.observations
+      .map((item) => normalizeReflectionObservation(item, coverage))
+      .filter((item): item is AIReflectionObservationResult => Boolean(item))
+      .slice(0, 4)
+    : [];
+
+  const suggestedActionRaw = isPlainObject(value.suggestedAction)
+    ? value.suggestedAction
+    : {};
+  const suggestedActionTitle = normalizeString(suggestedActionRaw.title);
+  const suggestedActionNote = normalizeOptionalString(suggestedActionRaw.note);
+
+  return {
+    observations,
+    suggestedAction: {
+      title: suggestedActionTitle,
+      ...(suggestedActionNote ? { note: suggestedActionNote } : {}),
+    },
+    lastWeekReviewComment: normalizeString(value.lastWeekReviewComment),
+    encouragement: normalizeString(value.encouragement),
   };
 };

@@ -1,0 +1,222 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ReflectionLetter } from '../types';
+import { createReflectionLetterCommands } from './reflectionLetters';
+
+const baseObservation = {
+  dimension: 'sleep' as const,
+  text: '本周入睡时间整体比上周提前。',
+  dataStatus: 'sufficient' as const,
+  evidence: ['睡眠记录 03-09 至 03-15：7 天中 6 天有记录'],
+};
+
+describe('reflection letter commands', () => {
+  it('saves a new letter with S1-local privacy level and suggested action status', async () => {
+    const writeAll = vi.fn();
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [],
+        writeAll: async (letters) => {
+          writeAll(letters);
+          return letters;
+        },
+      },
+      createId: () => 'letter-new',
+    });
+
+    const result = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        providerModel: 'demo-model',
+        observations: [baseObservation],
+        suggestedAction: { title: '下周尝试 23:30 前入睡', note: '只调前 15 分钟' },
+        encouragement: '你已经连续记录了 6 天睡眠，这本身就很了不起。',
+        derivedFrom: ['sleepRecords', 'tasks', 'journals'],
+      },
+      '2026-03-15T12:00:00.000Z',
+    );
+
+    expect(result.created).toBe(true);
+    expect(result.letter).toMatchObject({
+      id: 'letter-new',
+      weekStart: '2026-03-09',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleepRecords', 'tasks', 'journals'],
+      suggestedAction: {
+        title: '下周尝试 23:30 前入睡',
+        status: 'suggested',
+      },
+    });
+    expect(writeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('overwrites the active letter of the same week instead of duplicating', async () => {
+    const existing: ReflectionLetter = {
+      id: 'letter-existing',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-14T12:00:00.000Z',
+      observations: [baseObservation],
+      suggestedAction: { title: '旧建议', status: 'confirmed', confirmedTaskId: 'task-1' },
+      encouragement: '旧鼓励',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleepRecords'],
+      createdAt: '2026-03-14T12:00:00.000Z',
+      updatedAt: '2026-03-14T12:00:00.000Z',
+      deletedAt: null,
+    };
+    const writeAll = vi.fn();
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [existing],
+        writeAll: async (letters) => {
+          writeAll(letters);
+          return letters;
+        },
+      },
+      createId: () => 'letter-new',
+    });
+
+    const result = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '新建议' },
+        encouragement: '新鼓励',
+        derivedFrom: ['sleepRecords'],
+      },
+      '2026-03-15T12:00:00.000Z',
+    );
+
+    expect(result.created).toBe(false);
+    expect(result.letter.id).toBe('letter-existing');
+    expect(result.letter.suggestedAction.status).toBe('suggested');
+    expect(writeAll).toHaveBeenCalledWith([result.letter]);
+  });
+
+  it('finds the active letter by week and lists active letters newest first', async () => {
+    const older: ReflectionLetter = {
+      id: 'letter-old',
+      weekStart: '2026-03-02',
+      weekEnd: '2026-03-08',
+      generatedAt: '2026-03-08T12:00:00.000Z',
+      observations: [],
+      suggestedAction: { title: '旧周建议', status: 'rejected' },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-08T12:00:00.000Z',
+      updatedAt: '2026-03-08T12:00:00.000Z',
+      deletedAt: null,
+    };
+    const current: ReflectionLetter = {
+      ...older,
+      id: 'letter-current',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+    };
+    const deleted: ReflectionLetter = {
+      ...older,
+      id: 'letter-deleted',
+      deletedAt: '2026-03-09T00:00:00.000Z',
+    };
+
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [older, current, deleted],
+        writeAll: async () => [],
+      },
+    });
+
+    await expect(commands.getReflectionLetterByWeek('2026-03-09')).resolves.toMatchObject({
+      id: 'letter-current',
+    });
+    await expect(commands.getReflectionLetterByWeek('2026-02-30' as string)).resolves.toBeUndefined();
+    await expect(commands.listActiveReflectionLetters()).resolves.toEqual([current, older]);
+  });
+
+  it('updates the action status without touching other letter content', async () => {
+    const letter: ReflectionLetter = {
+      id: 'letter-1',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      observations: [baseObservation],
+      suggestedAction: { title: '下周尝试 23:30 前入睡', status: 'suggested' },
+      encouragement: '继续加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleepRecords'],
+      createdAt: '2026-03-15T12:00:00.000Z',
+      updatedAt: '2026-03-15T12:00:00.000Z',
+      deletedAt: null,
+    };
+    const writeAll = vi.fn();
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [letter],
+        writeAll: async (letters) => {
+          writeAll(letters);
+          return letters;
+        },
+      },
+    });
+
+    const result = await commands.updateReflectionLetterAction(
+      'letter-1',
+      { status: 'confirmed', confirmedTaskId: 'task-42' },
+      '2026-03-16T09:00:00.000Z',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.letter?.suggestedAction).toEqual({
+      title: '下周尝试 23:30 前入睡',
+      status: 'confirmed',
+      confirmedTaskId: 'task-42',
+    });
+    expect(result.letter?.observations).toEqual(letter.observations);
+    expect(result.letter?.encouragement).toBe('继续加油');
+  });
+
+  it('soft-deletes a letter and reports no change for unknown ids', async () => {
+    const letter: ReflectionLetter = {
+      id: 'letter-1',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      observations: [],
+      suggestedAction: { title: '建议', status: 'suggested' },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-15T12:00:00.000Z',
+      updatedAt: '2026-03-15T12:00:00.000Z',
+      deletedAt: null,
+    };
+    let storedLetters: ReflectionLetter[] = [letter];
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => storedLetters,
+        writeAll: async (letters) => {
+          storedLetters = letters;
+          return letters;
+        },
+      },
+    });
+
+    const deleted = await commands.softDeleteReflectionLetter(
+      'letter-1',
+      '2026-03-17T09:00:00.000Z',
+    );
+    expect(deleted.changed).toBe(true);
+    expect(deleted.letter?.deletedAt).toBe('2026-03-17T09:00:00.000Z');
+
+    const again = await commands.softDeleteReflectionLetter('letter-1');
+    expect(again.changed).toBe(false);
+
+    const unknown = await commands.softDeleteReflectionLetter('letter-missing');
+    expect(unknown.changed).toBe(false);
+  });
+});

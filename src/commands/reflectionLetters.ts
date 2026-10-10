@@ -1,0 +1,177 @@
+import { v4 as uuidv4 } from 'uuid';
+import type { ReflectionLetter, ReflectionLetterAction } from '../types';
+import {
+  reflectionLetterRepository,
+  type ReflectionLetterRepository,
+} from '../repositories/reflectionLetterRepository';
+
+export interface SaveReflectionLetterInput {
+  weekStart: string;
+  weekEnd: string;
+  generatedAt: string;
+  providerModel?: string;
+  observations: ReflectionLetter['observations'];
+  suggestedAction: Pick<ReflectionLetterAction, 'title' | 'note'>;
+  lastWeekReview?: ReflectionLetter['lastWeekReview'];
+  encouragement: string;
+  derivedFrom: string[];
+}
+
+export interface SaveReflectionLetterResult {
+  letter: ReflectionLetter;
+  letters: ReflectionLetter[];
+  created: boolean;
+}
+
+export interface UpdateReflectionLetterActionResult {
+  changed: boolean;
+  letter?: ReflectionLetter;
+}
+
+export interface ReflectionLetterCommands {
+  saveReflectionLetter: (
+    input: SaveReflectionLetterInput,
+    nowIso?: string,
+  ) => Promise<SaveReflectionLetterResult>;
+  getReflectionLetterByWeek: (
+    weekStart: string,
+  ) => Promise<ReflectionLetter | undefined>;
+  listActiveReflectionLetters: () => Promise<ReflectionLetter[]>;
+  updateReflectionLetterAction: (
+    letterId: string,
+    patch: Partial<Pick<ReflectionLetterAction, 'status' | 'confirmedTaskId' | 'rewrittenTitle'>>,
+    nowIso?: string,
+  ) => Promise<UpdateReflectionLetterActionResult>;
+  softDeleteReflectionLetter: (
+    letterId: string,
+    nowIso?: string,
+  ) => Promise<{ changed: boolean; letter?: ReflectionLetter }>;
+}
+
+interface ReflectionLetterCommandDeps {
+  repository?: ReflectionLetterRepository;
+  createId?: () => string;
+}
+
+const isActiveLetter = (letter: ReflectionLetter): boolean => !letter.deletedAt;
+
+const isSameWeek = (
+  letter: Pick<ReflectionLetter, 'weekStart'>,
+  weekStart: string,
+) => letter.weekStart === weekStart;
+
+export const createReflectionLetterCommands = (
+  deps: ReflectionLetterCommandDeps = {},
+): ReflectionLetterCommands => {
+  const repository = deps.repository ?? reflectionLetterRepository;
+  const createId = deps.createId ?? uuidv4;
+
+  return {
+    saveReflectionLetter: async (input, nowIso = new Date().toISOString()) => {
+      const letters = await repository.readAll();
+      const targetLetter = letters.find(
+        (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
+      );
+
+      const nextLetter: ReflectionLetter = {
+        id: targetLetter?.id ?? createId(),
+        weekStart: input.weekStart,
+        weekEnd: input.weekEnd,
+        generatedAt: input.generatedAt,
+        providerModel: input.providerModel,
+        observations: input.observations,
+        suggestedAction: {
+          title: input.suggestedAction.title,
+          note: input.suggestedAction.note,
+          status: 'suggested',
+        },
+        lastWeekReview: input.lastWeekReview,
+        encouragement: input.encouragement,
+        privacyLevel: 'S1-local',
+        derivedFrom: input.derivedFrom,
+        createdAt: targetLetter?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+
+      const nextLetters = targetLetter
+        ? letters.map((letter) => (letter.id === nextLetter.id ? nextLetter : letter))
+        : [...letters, nextLetter];
+
+      await repository.writeAll(nextLetters);
+
+      return {
+        letter: nextLetter,
+        letters: nextLetters,
+        created: !targetLetter,
+      };
+    },
+    getReflectionLetterByWeek: async (weekStart) => {
+      const letters = await repository.readAll();
+      return letters.find((letter) => isActiveLetter(letter) && isSameWeek(letter, weekStart));
+    },
+    listActiveReflectionLetters: async () => {
+      const letters = await repository.readAll();
+      return letters
+        .filter(isActiveLetter)
+        .sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1));
+    },
+    updateReflectionLetterAction: async (letterId, patch, nowIso = new Date().toISOString()) => {
+      const letters = await repository.readAll();
+      let updatedLetter: ReflectionLetter | undefined;
+
+      const nextLetters = letters.map((letter) => {
+        if (letter.id !== letterId) {
+          return letter;
+        }
+
+        updatedLetter = {
+          ...letter,
+          suggestedAction: { ...letter.suggestedAction, ...patch },
+          updatedAt: nowIso,
+        };
+        return updatedLetter;
+      });
+
+      if (updatedLetter) {
+        await repository.writeAll(nextLetters);
+      }
+
+      return { changed: Boolean(updatedLetter), letter: updatedLetter };
+    },
+    softDeleteReflectionLetter: async (letterId, nowIso = new Date().toISOString()) => {
+      const letters = await repository.readAll();
+      let changed = false;
+      let deletedLetter: ReflectionLetter | undefined;
+
+      const nextLetters = letters.map((letter) => {
+        if (letter.id !== letterId) {
+          return letter;
+        }
+
+        deletedLetter = letter.deletedAt
+          ? letter
+          : { ...letter, updatedAt: nowIso, deletedAt: nowIso };
+        changed = !letter.deletedAt;
+        return deletedLetter;
+      });
+
+      if (changed) {
+        await repository.writeAll(nextLetters);
+      }
+
+      return { changed, letter: deletedLetter };
+    },
+  };
+};
+
+const defaultReflectionLetterCommands = createReflectionLetterCommands();
+
+export const saveReflectionLetter = defaultReflectionLetterCommands.saveReflectionLetter;
+export const getReflectionLetterByWeek = defaultReflectionLetterCommands.getReflectionLetterByWeek;
+export const listActiveReflectionLetters =
+  defaultReflectionLetterCommands.listActiveReflectionLetters;
+export const updateReflectionLetterAction =
+  defaultReflectionLetterCommands.updateReflectionLetterAction;
+export const softDeleteReflectionLetter =
+  defaultReflectionLetterCommands.softDeleteReflectionLetter;

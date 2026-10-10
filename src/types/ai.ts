@@ -8,6 +8,9 @@ import type {
 import type {
   DietFeeling,
   FoodSource,
+  ReflectionDataStatus,
+  ReflectionLetter,
+  ReflectionLetterDimension,
   SleepQuality,
   TaskQuadrant,
   TaskScene,
@@ -541,6 +544,119 @@ export type AIAssistantParseRequest = AIAssistantParseInput;
 export type AIAssistantParseResponse = AIAssistantParseResult;
 export type AIAssistantCoachRequest = AIAssistantCoachInput;
 export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;
+
+export interface AIReflectionCoverage {
+  task: number;
+  focus: number;
+  sleep: number;
+  diet: number;
+  water: number;
+  habit: number;
+  journal: number;
+}
+
+export interface AIReflectionJournalEntry {
+  date: string;
+  length: number;
+  excerpt?: string;
+}
+
+export interface AIReflectionLastWeek {
+  letterId: string;
+  actionTitle: string;
+  actionStatus: ReflectionLetter['suggestedAction']['status'];
+  confirmedTaskId?: string;
+  taskStatus: 'completed' | 'open' | 'missing';
+}
+
+export interface WeeklyReflectionPack {
+  weekStart: string;
+  weekEnd: string;
+  coverage: AIReflectionCoverage;
+  derivedFrom: string[];
+  taskSummary: string;
+  focusSummary: string;
+  sleepSummary: string;
+  dietSummary: string;
+  waterSummary: string;
+  habitSummary: string;
+  journalMeta: {
+    count: number;
+    entries: AIReflectionJournalEntry[];
+  };
+  memoryCardTitles: string[];
+  lastWeek: AIReflectionLastWeek | null;
+}
+
+export interface WeeklyReflectionPackOptions {
+  weekStart: string;
+  weekEnd: string;
+  includeJournalExcerpts?: boolean;
+}
+
+export interface AIReflectionObservationResult {
+  dimension: ReflectionLetterDimension;
+  text: string;
+  dataStatus: ReflectionDataStatus;
+  evidence: string[];
+}
+
+export interface AIReflectionLetterResult {
+  observations: AIReflectionObservationResult[];
+  suggestedAction: {
+    title: string;
+    note?: string;
+  };
+  lastWeekReviewComment: string;
+  encouragement: string;
+}
+
+export interface AIReflectionLetterInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  currentDate: string;
+  timezone: string;
+  weekPack: WeeklyReflectionPack;
+}
+
+export type AIReflectionLetterErrorCode = AIAssistantParseErrorCode;
+
+export interface AIReflectionLetterError {
+  code: AIReflectionLetterErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export interface AIReflectionLetterResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  generatedAt: string;
+  latencyMs: number;
+  message: string;
+  warnings: string[];
+  letter: AIReflectionLetterResult;
+}
+
+export interface AIReflectionLetterSuccessResult extends AIReflectionLetterResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIReflectionLetterFailureResult extends AIReflectionLetterResultBase {
+  ok: false;
+  error: AIReflectionLetterError;
+}
+
+export type AIReflectionLetterResponse =
+  | AIReflectionLetterSuccessResult
+  | AIReflectionLetterFailureResult;
 
 export type AIChatMessageRole = 'user' | 'assistant' | 'system';
 export type AIChatMessageStatus = 'complete' | 'streaming' | 'failed';

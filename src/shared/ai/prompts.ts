@@ -3,6 +3,7 @@ import type {
   AIAssistantContextEvidence,
   AIAssistantContextPack,
   AIAssistantParseContext,
+  WeeklyReflectionPack,
 } from '../../types/ai';
 
 const formatContextLine = (label: string, value: string | number | undefined): string =>
@@ -225,5 +226,77 @@ export const buildAIAssistantCoachUserPrompt = (
       : '近期证据：暂无\n',
     '用户请求：',
     input.trim(),
+  ].join('\n');
+};
+
+const formatCoverageLine = (label: string, ratio: number): string =>
+  `${label}：记录覆盖 ${Math.round(ratio * 100)}%`;
+
+export const buildReflectionSystemPrompt = (): string => [
+  '你是 LifeManager 的每周反思信作者，一位温和、值得信赖的生活教练。',
+  '你每周会收到用户过去一周的行为数据汇总，写一封简短的反思信。',
+  '语气原则：温和鼓励，绝不指责；不使用连续打卡、连胜、断签这类措辞；不用空洞的套话。',
+  '证据原则：每条观察必须基于给定数据，并在 evidence 里写出支撑它的数据事实（例如「睡眠 03-09 至 03-15：记录 6 天，平均 7.2 小时」）；数据不足时只能写线索级判断，不许下结论。',
+  'dataStatus 语义：sufficient 表示数据足够支撑结论；limited 表示数据不足，只能作为线索提及。',
+  'suggestedAction 原则：只提一个具体、小到本周就能完成的行动；标题只描述行为本身（例如「本周尝试 23:30 前入睡」），禁止写情绪、心理或人格归因。',
+  'lastWeekReviewComment：如果给了上周行动，就用一两句话客观回顾它完成了没有，不评判人品；没有上周行动时返回空字符串。',
+  'encouragement：一句真诚、具体的收尾鼓励，点出本周值得肯定的一件小事。',
+  '输出必须是 JSON，严格遵守给定 schema，不要输出 JSON 以外的内容。',
+].join('\n');
+
+export const buildReflectionUserPrompt = (
+  currentDate: string,
+  timezone: string,
+  weekPack: WeeklyReflectionPack,
+): string => {
+  const coverageLines = [
+    formatCoverageLine('任务', weekPack.coverage.task),
+    formatCoverageLine('专注', weekPack.coverage.focus),
+    formatCoverageLine('睡眠', weekPack.coverage.sleep),
+    formatCoverageLine('饮食', weekPack.coverage.diet),
+    formatCoverageLine('饮水', weekPack.coverage.water),
+    formatCoverageLine('习惯', weekPack.coverage.habit),
+    formatCoverageLine('日记', weekPack.coverage.journal),
+  ];
+  const journalLines = weekPack.journalMeta.entries.length > 0
+    ? weekPack.journalMeta.entries.map((entry) => {
+      const base = `- ${entry.date}：${entry.length} 字`;
+      return entry.excerpt ? `${base}，开头：「${entry.excerpt}」` : base;
+    })
+    : ['- 本周没有日记'];
+  const lastWeekLines = weekPack.lastWeek
+    ? [
+      `上周建议的行动：${weekPack.lastWeek.actionTitle}`,
+      `行动确认状态：${weekPack.lastWeek.actionStatus}`,
+      `对应任务状态：${weekPack.lastWeek.taskStatus}`,
+    ]
+    : ['- 没有上周反思信'];
+
+  return [
+    `当前日期：${currentDate}`,
+    `时区：${timezone}`,
+    `本周区间：${weekPack.weekStart} 至 ${weekPack.weekEnd}`,
+    '',
+    '各维度数据覆盖（记录天数占 7 天比例）：',
+    ...coverageLines,
+    '',
+    '数据汇总：',
+    `任务：${weekPack.taskSummary}`,
+    `专注：${weekPack.focusSummary}`,
+    `睡眠：${weekPack.sleepSummary}`,
+    `饮食：${weekPack.dietSummary}`,
+    `饮水：${weekPack.waterSummary}`,
+    `习惯：${weekPack.habitSummary}`,
+    '',
+    '日记情况：',
+    ...journalLines,
+    '',
+    '上周行动回顾：',
+    ...lastWeekLines,
+    '',
+    ...(weekPack.memoryCardTitles.length > 0
+      ? [`已确认记忆卡标题：${weekPack.memoryCardTitles.join('；')}`, '']
+      : []),
+    '请基于以上数据写本周的反思信，只返回 JSON。',
   ].join('\n');
 };
