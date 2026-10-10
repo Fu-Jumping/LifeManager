@@ -276,9 +276,9 @@
 2. **已落地能力**（LifeManager 内，未动知宁任何代码）：新一级页「周反思信」（key='13'）；`reflectionLetters` 本地实体（命令/仓库/软删）；周聚合器 `weeklyReflectionPack`（复用 wellnessTrends/buildTaskRangeSummary；日记正文默认不外发）；主进程 AI 服务 `electron/ai/reflection.ts` + IPC `ai:generate-reflection-letter`；外发预览确认弹窗（覆盖率清单 + 日记摘要显式开关）；行动确认/改写/婉拒 → `saveTask` 写回（仅行为语义）+ 信内状态更新；下周生成自动回顾上周行动。
 3. **隐私硬约束落地**（产品定义 §3.6-1/3/4）：`sync.contract.test.ts` 新增断言 reflectionLetters 与 ai* 域永不在同步白名单；聚合器测试断言日记正文默认不在外发内容中；页面测试断言写回任务不含观察文本。§3.6-2（S2 外发拦截）按计划顺延至阶段四前。
 4. **诚实度机制**：AI 自报 dataStatus 不可信——本地 coverage<0.6 的维度在 normalize 阶段强制降级为 limited（阈值常量 `REFLECTION_DATA_SUFFICIENT_COVERAGE_THRESHOLD`）。
-5. **验证**：lint 0 错误；全量测试与构建见本节末状态行；`npm run dev` 启动验证完成后更新本节。修复过程中同步更新了 `App.scenicPageLayout.test.tsx` 的页面键集合断言（加 '13'）。UserOptionsModal.aiSettings 测试在全量并行跑时偶发失败、单跑全绿，判定为既有 flaky，与本次改动无关。
+5. **验证**：lint 0 错误；tsc + vite + electron-builder 构建通过；新增测试 21 项全绿（命令 5 + 聚合器 5 + 主进程 5 + 页面 5 + 同步合同 1）；全量测试中 `Statistics.exportPath` 2 项失败经干净工作树对照实验确认为**仓库既有失败**（与本次改动无关，stash 前后同样失败）；`npm run dev` 启动验证通过（Vite/主进程/preload 构建正常、数据库正常加载、无运行时报错）。修复过程中同步更新了 `App.scenicPageLayout.test.tsx` 的页面键集合断言（加 '13'）。
 6. **文档同步**：`docs/ai/FEATURE_MAP.md` 新增 §11.1；`docs/product/modules/weekly-reflection.md` 新建并挂入产品 README 索引。
-7. **下一步**：用户本人真实数据试用 2~4 周（观察指标：生成频率、行动确认率、下周回顾回访）；之后启动种子用户招募与阶段二（记忆治理，届时先盘点知宁 memory-core 包耦合）。
+7. **下一步**：用户本人真实数据试用 2~4 周（观察指标：生成频率、行动确认率、下周回顾回访）；之后启动种子用户招募与阶段二（记忆治理，届时先盘点知宁 memory-core 包耦合）。已按实施计划分两次提交（`feat: 新增 AI 周反思信数据层与生成服务`、`feat: 新增周反思信页面与行动确认闭环`），四份决策文档已强制入库（docs 默认被 .gitignore 忽略，沿用历史 plans 文档 add -f 惯例）。
 
 <!-- ZONE:ZCODE:END -->
 
