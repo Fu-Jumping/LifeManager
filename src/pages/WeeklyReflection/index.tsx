@@ -3,7 +3,6 @@ import { Alert, Button, Select, Space, Spin, Tag, Typography } from 'antd';
 import { MailOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
-import { v4 as uuidv4 } from 'uuid';
 import { GreenhouseModal } from '../../components/greenhouse-modal';
 import { getDB } from '../../services/db';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
@@ -15,15 +14,67 @@ import {
   saveReflectionLetter,
   updateReflectionLetterAction,
 } from '../../commands/reflectionLetters';
-import { saveTask } from '../../commands/tasks';
+import {
+  executeAIActionProposal,
+  undoAIActionExecution,
+} from '../../services/aiActionExecutor';
+import { decideAIActionExecutionMode } from '../../services/aiActionRiskPolicy';
+import { aiChatRepository } from '../../repositories/aiChatRepository';
 import { COVERAGE_ROWS } from './coverageRows';
-import type { ReflectionLetter, Task } from '../../types';
-import type { WeeklyReflectionPack } from '../../types/ai';
+import type { ReflectionLetter } from '../../types';
+import type { AIActionProposal, WeeklyReflectionPack } from '../../types/ai';
 import type { AIProviderPreset } from '../../shared/ai/providerTypes';
 import ReflectionLetterView from './components/ReflectionLetterView';
 import './WeeklyReflectionScene.css';
 
 dayjs.extend(isoWeek);
+
+const REFLECTION_ACTION_SESSION_ID = 'reflection-letter';
+
+const readTaskCreateRollbackTaskId = (undoPayload: unknown): string | undefined => {
+  if (!undoPayload || typeof undoPayload !== 'object' || Array.isArray(undoPayload)) {
+    return undefined;
+  }
+  const payload = undoPayload as Record<string, unknown>;
+  return payload.kind === 'create-rollback'
+    && payload.domain === 'task'
+    && typeof payload.recordId === 'string'
+    ? payload.recordId
+    : undefined;
+};
+
+const buildReflectionActionProposal = (
+  letter: ReflectionLetter,
+  finalTitle: string,
+  planDate: string,
+  nowIso: string,
+): AIActionProposal => ({
+  id: `reflection-action:${letter.id}`,
+  sessionId: REFLECTION_ACTION_SESSION_ID,
+  messageId: letter.id,
+  toolName: 'task.create',
+  title: '把本周行动写入任务管理',
+  summary: `创建任务「${finalTitle}」，计划日期 ${planDate}`,
+  arguments: {
+    title: finalTitle,
+    ...(letter.suggestedAction.note ? { description: letter.suggestedAction.note } : {}),
+    planDate,
+  },
+  preview: {
+    targetLabel: '任务管理',
+    fieldChanges: [
+      { field: 'title', label: '任务标题', before: null, after: finalTitle },
+      { field: 'planDate', label: '计划日期', before: null, after: planDate },
+    ],
+    impactSummary: '写入后可在任务管理查看；撤销会把任务移入回收站',
+  },
+  riskLevel: 'low',
+  executionMode: 'confirm',
+  confidence: 1,
+  targetRefs: [],
+  createdAt: nowIso,
+  status: 'pending',
+});
 
 interface WeeklyReflectionPageProps {
   onOpenSettings?: () => void;
@@ -49,6 +100,7 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
   const [actionModalOpen, setActionModalOpen] = useState(false);
   const [actionDraftTitle, setActionDraftTitle] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const currentLetter = useMemo(
     () => letters.find((letter) => letter.weekStart === selectedWeekStart),
@@ -180,6 +232,7 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
     if (!currentLetter) {
       return;
     }
+    setActionError(null);
     setActionDraftTitle(
       currentLetter.suggestedAction.rewrittenTitle ?? currentLetter.suggestedAction.title,
     );
@@ -208,38 +261,83 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
       return;
     }
     setActionBusy(true);
+    setActionError(null);
     try {
       const nowIso = new Date().toISOString();
-      const nextMonday = dayjs(currentLetter.weekEnd).add(1, 'day').format('YYYY-MM-DD');
+      const planDate = dayjs(currentLetter.weekEnd).add(1, 'day').format('YYYY-MM-DD');
       const originalTitle = currentLetter.suggestedAction.title;
-      const newTask: Task = {
-        id: uuidv4(),
-        title: finalTitle,
-        ...(currentLetter.suggestedAction.note
-          ? { description: currentLetter.suggestedAction.note }
-          : {}),
-        status: 'todo',
-        dateMode: 'single',
-        startDate: nextMonday,
-        isDailyPlan: false,
-        timeSpent: 0,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      const saved = await saveTask(newTask, nowIso);
+      const isRewritten = finalTitle !== originalTitle;
+      const proposal = buildReflectionActionProposal(currentLetter, finalTitle, planDate, nowIso);
+      const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
+      if (decision.executionMode === 'blocked') {
+        setActionError(`这个动作没有通过本地安全校验：${decision.reason}`);
+        return;
+      }
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: planDate,
+        weekRange: { start: currentLetter.weekStart, end: currentLetter.weekEnd },
+        executor: 'user-confirmed',
+        nowIso,
+      });
+      await aiChatRepository.saveProposals([result.proposal]);
+      await aiChatRepository.saveExecution(result.execution);
+      const confirmedTaskId = readTaskCreateRollbackTaskId(result.execution.undoPayload);
       await updateReflectionLetterAction(
         currentLetter.id,
-        finalTitle === originalTitle
-          ? { status: 'confirmed', confirmedTaskId: saved.task.id }
-          : {
-            status: 'rewritten',
-            confirmedTaskId: saved.task.id,
-            rewrittenTitle: finalTitle,
-          },
+        {
+          status: isRewritten ? 'rewritten' : 'confirmed',
+          confirmedTaskId,
+          ...(isRewritten ? { rewrittenTitle: finalTitle } : {}),
+          actionExecutionId: result.execution.id,
+        },
         nowIso,
       );
       setActionModalOpen(false);
       await refreshLetters();
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim() ? error.message : '写入任务失败',
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUndoAction = async () => {
+    if (!currentLetter || actionBusy) {
+      return;
+    }
+    const executionId = currentLetter.suggestedAction.actionExecutionId;
+    if (!executionId) {
+      return;
+    }
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const executions = await aiChatRepository.readAllExecutions();
+      const execution = executions.find((item) => item.id === executionId);
+      if (!execution || execution.undoneAt) {
+        setActionError('没有找到可撤销的写入记录');
+        return;
+      }
+      const undone = await undoAIActionExecution(execution);
+      await aiChatRepository.saveExecution(undone);
+      await aiChatRepository.updateProposalStatus(execution.proposalId, { status: 'undone' });
+      await updateReflectionLetterAction(
+        currentLetter.id,
+        {
+          status: 'suggested',
+          confirmedTaskId: undefined,
+          actionExecutionId: undefined,
+        },
+        new Date().toISOString(),
+      );
+      await refreshLetters();
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.trim() ? error.message : '撤销失败',
+      );
     } finally {
       setActionBusy(false);
     }
@@ -316,10 +414,24 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
             data-testid="weekly-reflection-generate-error"
           />
         )}
+        {!actionModalOpen && actionError && (
+          <Alert
+            type="error"
+            title="操作未完成"
+            description={actionError}
+            showIcon
+            style={{ marginTop: 12 }}
+            data-testid="weekly-reflection-action-error-inline"
+          />
+        )}
       </div>
 
       {currentLetter ? (
-        <ReflectionLetterView letter={currentLetter} onOpenActionModal={openActionModal} />
+        <ReflectionLetterView
+          letter={currentLetter}
+          onOpenActionModal={openActionModal}
+          onUndoAction={() => void handleUndoAction()}
+        />
       ) : (
         <div className="weekly-reflection-empty" data-testid="weekly-reflection-empty">
           <MailOutlined style={{ fontSize: 36, opacity: 0.4 }} />
@@ -392,8 +504,8 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
       >
         <div className="weekly-reflection-action-form">
           <Typography.Paragraph>
-            确认后会以任务形式写入任务管理（计划日期为下周一），只保存行动本身，不携带反思内容。
-            你也可以先改写成一个更适合自己的版本。
+            确认后会通过统一的 AI 动作通道创建任务（计划日期为下周一），只保存行动本身，不携带反思内容。
+            你也可以先改写成一个更适合自己的版本；写入后可随时撤销（任务会移入回收站）。
           </Typography.Paragraph>
           <textarea
             className="weekly-reflection-action-input"
@@ -402,6 +514,16 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
             rows={2}
             data-testid="weekly-reflection-action-title-input"
           />
+          {actionError && (
+            <Alert
+              type="error"
+              showIcon
+              title="操作未完成"
+              description={actionError}
+              style={{ marginTop: 12 }}
+              data-testid="weekly-reflection-action-error"
+            />
+          )}
           <div className="weekly-reflection-preview-actions">
             <Button
               danger

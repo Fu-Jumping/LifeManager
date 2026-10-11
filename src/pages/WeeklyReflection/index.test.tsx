@@ -3,20 +3,26 @@ import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSettings, ReflectionLetter, Task } from '../../types';
-import type { AIReflectionLetterResponse } from '../../types/ai';
+import type { AppSettings, ReflectionLetter } from '../../types';
+import type { AIActionExecution, AIActionProposal, AIReflectionLetterResponse } from '../../types/ai';
 
 dayjs.extend(isoWeek);
 
 const CURRENT_WEEK_START = dayjs().startOf('isoWeek').format('YYYY-MM-DD');
 const CURRENT_WEEK_END = dayjs().endOf('isoWeek').format('YYYY-MM-DD');
 const CURRENT_WEEK_MONDAY_PLUS_ONE = dayjs().startOf('isoWeek').add(1, 'day').format('YYYY-MM-DD');
+const NEXT_WEEK_MONDAY = dayjs().endOf('isoWeek').add(1, 'day').format('YYYY-MM-DD');
 
 const runReflectionMock = vi.hoisted(() => vi.fn());
 const saveReflectionLetterMock = vi.hoisted(() => vi.fn());
 const listActiveReflectionLettersMock = vi.hoisted(() => vi.fn());
 const updateReflectionLetterActionMock = vi.hoisted(() => vi.fn());
-const saveTaskMock = vi.hoisted(() => vi.fn());
+const executeAIActionProposalMock = vi.hoisted(() => vi.fn());
+const undoAIActionExecutionMock = vi.hoisted(() => vi.fn());
+const saveProposalsMock = vi.hoisted(() => vi.fn());
+const saveExecutionMock = vi.hoisted(() => vi.fn());
+const readAllExecutionsMock = vi.hoisted(() => vi.fn());
+const updateProposalStatusMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../services/aiClient', () => ({
   aiClientService: {
@@ -66,8 +72,18 @@ vi.mock('../../commands/reflectionLetters', () => ({
   getReflectionLetterByWeek: vi.fn(async () => undefined),
 }));
 
-vi.mock('../../commands/tasks', () => ({
-  saveTask: saveTaskMock,
+vi.mock('../../services/aiActionExecutor', () => ({
+  executeAIActionProposal: executeAIActionProposalMock,
+  undoAIActionExecution: undoAIActionExecutionMock,
+}));
+
+vi.mock('../../repositories/aiChatRepository', () => ({
+  aiChatRepository: {
+    saveProposals: saveProposalsMock,
+    saveExecution: saveExecutionMock,
+    readAllExecutions: readAllExecutionsMock,
+    updateProposalStatus: updateProposalStatusMock,
+  },
 }));
 
 import WeeklyReflectionPage from './index';
@@ -100,6 +116,19 @@ const createLetter = (
   updatedAt: '2026-03-15T20:00:00.000Z',
   deletedAt: null,
   ...overrides,
+});
+
+const createExecution = (
+  proposal: AIActionProposal,
+): AIActionExecution => ({
+  id: 'execution-1',
+  proposalId: proposal.id,
+  executedAt: '2026-03-15T20:30:00.000Z',
+  executor: 'user-confirmed',
+  commandName: 'task.create',
+  resultSummary: '已创建任务「下周固定 23:30 放下手机」',
+  undoAvailable: true,
+  undoPayload: { kind: 'create-rollback', domain: 'task', recordId: 'task-ai-1' },
 });
 
 const createSuccessResponse = (): AIReflectionLetterResponse => ({
@@ -140,6 +169,10 @@ describe('weekly reflection page', () => {
       aiSecretReadStatus: async () => ({ hasKey: true }),
     };
     listActiveReflectionLettersMock.mockResolvedValue([]);
+    saveProposalsMock.mockResolvedValue([]);
+    saveExecutionMock.mockResolvedValue([]);
+    readAllExecutionsMock.mockResolvedValue([]);
+    updateProposalStatusMock.mockResolvedValue([]);
   });
 
   it('shows the unconfigured guide when no API key is saved', async () => {
@@ -203,14 +236,20 @@ describe('weekly reflection page', () => {
     expect(screen.getByTestId('weekly-reflection-encouragement')).toHaveTextContent(
       '坚持记录',
     );
+    expect(screen.getByTestId('weekly-reflection-action-proposal-summary')).toHaveTextContent(
+      '将创建任务',
+    );
     expect(screen.getByText('仅保存在本机')).toBeInTheDocument();
   });
 
-  it('confirms an action by creating a task with behavioral wording only', async () => {
+  it('confirms an action through the unified action bus with an undo handle', async () => {
     const letter = createLetter();
     listActiveReflectionLettersMock.mockResolvedValue([letter]);
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true, letter });
-    saveTaskMock.mockImplementation(async (task: Task) => ({ task, tasks: [task], created: true }));
+    executeAIActionProposalMock.mockImplementation(async (input: { proposal: AIActionProposal }) => ({
+      proposal: { ...input.proposal, status: 'executed' as const },
+      execution: createExecution(input.proposal),
+    }));
 
     renderPage();
 
@@ -222,14 +261,26 @@ describe('weekly reflection page', () => {
     fireEvent.click(screen.getByTestId('weekly-reflection-confirm-action'));
 
     await waitFor(() => {
-      expect(saveTaskMock).toHaveBeenCalledTimes(1);
+      expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
     });
 
-    const createdTask = saveTaskMock.mock.calls[0][0] as Task;
-    expect(createdTask.title).toBe('下周固定 23:30 放下手机');
-    expect(createdTask.title).not.toContain('入睡时间整体提前');
-    expect(createdTask.description ?? '').not.toContain('观察');
-    expect(createdTask.status).toBe('todo');
+    const executeInput = executeAIActionProposalMock.mock.calls[0][0] as {
+      proposal: AIActionProposal;
+      executor: string;
+      activeDate: string;
+    };
+    expect(executeInput.proposal.toolName).toBe('task.create');
+    expect(executeInput.proposal.arguments).toMatchObject({
+      title: '下周固定 23:30 放下手机',
+      planDate: NEXT_WEEK_MONDAY,
+    });
+    expect(executeInput.executor).toBe('user-confirmed');
+    expect(executeInput.activeDate).toBe(NEXT_WEEK_MONDAY);
+
+    await waitFor(() => {
+      expect(saveProposalsMock).toHaveBeenCalledTimes(1);
+      expect(saveExecutionMock).toHaveBeenCalledTimes(1);
+    });
 
     await waitFor(() => {
       expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
@@ -237,13 +288,91 @@ describe('weekly reflection page', () => {
         expect.objectContaining({
           status: 'rewritten',
           rewrittenTitle: '下周固定 23:30 放下手机',
+          confirmedTaskId: 'task-ai-1',
+          actionExecutionId: 'execution-1',
         }),
         expect.any(String),
       );
     });
   });
 
-  it('rejects an action without creating any task', async () => {
+  it('undoes the committed action and restores the suggested status', async () => {
+    const letter = createLetter({
+      suggestedAction: {
+        title: '下周尝试 23:30 前入睡',
+        status: 'confirmed',
+        confirmedTaskId: 'task-ai-1',
+        actionExecutionId: 'execution-1',
+      },
+    });
+    const execution = createExecution({
+      id: 'reflection-action:letter-1',
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      toolName: 'task.create',
+      title: '把本周行动写入任务管理',
+      summary: '创建任务「下周尝试 23:30 前入睡」',
+      arguments: { title: '下周尝试 23:30 前入睡' },
+      preview: undefined,
+      riskLevel: 'low',
+      executionMode: 'confirm',
+      confidence: 1,
+      targetRefs: [],
+      createdAt: '2026-03-15T20:30:00.000Z',
+      status: 'executed',
+    });
+    listActiveReflectionLettersMock.mockResolvedValue([letter]);
+    readAllExecutionsMock.mockResolvedValue([execution]);
+    undoAIActionExecutionMock.mockResolvedValue({ ...execution, undoneAt: '2026-03-16T09:00:00.000Z' });
+    updateReflectionLetterActionMock.mockResolvedValue({ changed: true, letter });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-undo-action'));
+
+    await waitFor(() => {
+      expect(undoAIActionExecutionMock).toHaveBeenCalledWith(execution);
+    });
+    await waitFor(() => {
+      expect(saveExecutionMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'execution-1', undoneAt: '2026-03-16T09:00:00.000Z' }),
+      );
+      expect(updateProposalStatusMock).toHaveBeenCalledWith(
+        'reflection-action:letter-1',
+        { status: 'undone' },
+      );
+    });
+    await waitFor(() => {
+      expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
+        'letter-1',
+        {
+          status: 'suggested',
+          confirmedTaskId: undefined,
+          actionExecutionId: undefined,
+        },
+        expect.any(String),
+      );
+    });
+  });
+
+  it('shows an error and keeps the letter unchanged when the action execution fails', async () => {
+    const letter = createLetter();
+    listActiveReflectionLettersMock.mockResolvedValue([letter]);
+    updateReflectionLetterActionMock.mockResolvedValue({ changed: true, letter });
+    executeAIActionProposalMock.mockRejectedValue(new Error('任务写入失败'));
+
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-open-action-modal'));
+    fireEvent.click(await screen.findByTestId('weekly-reflection-confirm-action'));
+
+    expect(await screen.findByTestId('weekly-reflection-action-error')).toHaveTextContent(
+      '任务写入失败',
+    );
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an action without executing any AI action', async () => {
     const letter = createLetter();
     listActiveReflectionLettersMock.mockResolvedValue([letter]);
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true, letter });
@@ -259,6 +388,6 @@ describe('weekly reflection page', () => {
         { status: 'rejected' },
       );
     });
-    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(executeAIActionProposalMock).not.toHaveBeenCalled();
   });
 });

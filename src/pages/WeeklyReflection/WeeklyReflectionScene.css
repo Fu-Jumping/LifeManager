@@ -176,3 +176,20 @@
   outline: 2px solid rgba(32, 98, 54, 0.35);
   outline-offset: 1px;
 }
+
+.weekly-reflection-action-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: rgba(255, 254, 249, 0.9);
+  border: 1px dashed rgba(181, 200, 158, 0.9);
+  border-radius: 8px;
+}
+
+.weekly-reflection-action-committed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

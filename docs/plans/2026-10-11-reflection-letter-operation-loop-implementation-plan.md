@@ -242,6 +242,8 @@ const proposal: AIActionProposal = {
 ## 7. 实施记录（实施会话逐片追加）
 
 - 2026-10-11：计划创建（实施前调查），未实施。
+- 2026-10-11：切片 0 完成。类型扩展（`ReflectionLetterAction.actionExecutionId`、`ReflectionLetter.aiOperationDigest`、`AIReflectionLastWeekAudit`）；命令层 digest 透传与 patch 扩展；新建 `src/services/aiOperationDigest.ts`（按周过滤 + clearedAt 过滤 + 注册表 label 回退 + 中文摘要）；`weeklyReflectionPack` 新增 `resolveLastWeekAudit`（AI 撤销归因按 undone create-rollback 载荷精确匹配 recordId）；prompts 注入对账行并要求不问责措辞。新增/扩展 4 个测试文件共 10 个用例。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。一次编辑事故（追加命令层测试时误吞上一用例结尾括号导致解析错误）已当场修复。
+- 2026-10-11：切片 1 完成。`handleConfirmAction` 重写为：构造 `task.create` 提案（稳定 id `reflection-action:{letterId}`、虚拟会话 `reflection-letter`）→ `decideAIActionExecutionMode` 本地裁决（blocked 即弹窗内报错不落库）→ `executeAIActionProposal(executor:'user-confirmed')` → `saveProposals + saveExecution` 持久化 → 从 undoPayload 窄化读 recordId 回写 `confirmedTaskId/actionExecutionId`。新增 `handleUndoAction`（`readAllExecutions` 按 id 定位 → undo → proposal 置 undone → 信状态回 suggested 并清除句柄）。`ReflectionLetterView` suggested 态新增提案摘要行（计划日期/低风险/可撤销标注），confirmed/rewritten 态新增「撤销写入」按钮；弹窗文案升级并新增错误 Alert（弹窗内 `weekly-reflection-action-error`，非弹窗场景 `weekly-reflection-action-error-inline`）。页面测试从 mock `saveTask` 改为 mock `executeAIActionProposal/undoAIActionExecution/aiChatRepository`（风险裁决不 mock 真实跑，顺带守护参数合同），确认/撤销/失败/拒绝 4 条链路全覆盖。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。
 
 ## 8. 验收清单
 
