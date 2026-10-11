@@ -23,6 +23,7 @@ const saveProposalsMock = vi.hoisted(() => vi.fn());
 const saveExecutionMock = vi.hoisted(() => vi.fn());
 const readAllExecutionsMock = vi.hoisted(() => vi.fn());
 const updateProposalStatusMock = vi.hoisted(() => vi.fn());
+const dbExtraState = vi.hoisted(() => ({ extra: {} as Record<string, unknown> }));
 
 vi.mock('../../services/aiClient', () => ({
   aiClientService: {
@@ -62,6 +63,7 @@ vi.mock('../../services/db', () => ({
     dietRecords: [],
     waterRecords: [],
     reflectionLetters: [],
+    ...dbExtraState.extra,
   }),
 }));
 
@@ -165,6 +167,7 @@ const renderPage = (props: { onOpenSettings?: () => void } = {}) =>
 describe('weekly reflection page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    dbExtraState.extra = {};
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       aiSecretReadStatus: async () => ({ hasKey: true }),
     };
@@ -220,8 +223,124 @@ describe('weekly reflection page', () => {
     await waitFor(() => {
       expect(saveReflectionLetterMock).toHaveBeenCalledTimes(1);
     });
-    const savedInput = saveReflectionLetterMock.mock.calls[0][0] as { derivedFrom: string[] };
+    const savedInput = saveReflectionLetterMock.mock.calls[0][0] as {
+      derivedFrom: string[];
+      aiOperationDigest: { summary: string; items: unknown[] };
+    };
     expect(savedInput.derivedFrom).toContain('journals');
+    expect(savedInput.aiOperationDigest.summary).toBe('本周 AI 没有执行过任何操作');
+    expect(savedInput.derivedFrom).not.toContain('aiActionExecutions');
+  });
+
+  it('snapshots the AI operation digest into the saved letter and derives from executions', async () => {
+    dbExtraState.extra = {
+      aiActionExecutions: [
+        {
+          id: 'execution-1',
+          proposalId: 'proposal-1',
+          executedAt: `${CURRENT_WEEK_START}T09:00:00.000Z`,
+          executor: 'user-confirmed',
+          commandName: 'task.create',
+          resultSummary: '已创建任务「早睡」',
+          undoAvailable: true,
+          undoPayload: { kind: 'create-rollback', domain: 'task', recordId: 'task-ai-1' },
+        },
+        {
+          id: 'execution-2',
+          proposalId: 'proposal-2',
+          executedAt: `${CURRENT_WEEK_START}T15:00:00.000Z`,
+          executor: 'auto',
+          commandName: 'water.setAmount',
+          resultSummary: '已记录饮水 300ml',
+          undoAvailable: true,
+          undoPayload: { kind: 'create-rollback', domain: 'water', recordId: 'intake-1' },
+          undoneAt: `${CURRENT_WEEK_START}T16:00:00.000Z`,
+        },
+      ],
+    };
+    runReflectionMock.mockResolvedValue(createSuccessResponse());
+    saveReflectionLetterMock.mockImplementation(async (input: { weekStart: string }) => ({
+      letter: createLetter({ weekStart: input.weekStart }),
+      letters: [],
+      created: true,
+    }));
+
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-generate-button'));
+    fireEvent.click(await screen.findByTestId('weekly-reflection-confirm-generate'));
+
+    await waitFor(() => {
+      expect(saveReflectionLetterMock).toHaveBeenCalledTimes(1);
+    });
+    const savedInput = saveReflectionLetterMock.mock.calls[0][0] as {
+      derivedFrom: string[];
+      aiOperationDigest: { summary: string; items: { commandLabel: string; undone: boolean }[] };
+    };
+    expect(savedInput.aiOperationDigest.summary).toBe(
+      '本周 AI 共执行 2 项操作（自动 1 项 / 需确认 1 项），其中 1 项已撤销',
+    );
+    expect(savedInput.aiOperationDigest.items.map((item) => item.commandLabel)).toEqual([
+      '新建任务',
+      '记录饮水',
+    ]);
+    expect(savedInput.derivedFrom).toContain('aiActionExecutions');
+  });
+
+  it('renders the AI operation digest section with undo flags and the local-only note', async () => {
+    listActiveReflectionLettersMock.mockResolvedValue([
+      createLetter({
+        aiOperationDigest: {
+          weekStart: CURRENT_WEEK_START,
+          weekEnd: CURRENT_WEEK_END,
+          summary: '本周 AI 共执行 2 项操作（自动 0 项 / 需确认 2 项），其中 1 项已撤销',
+          items: [
+            {
+              commandLabel: '新建任务',
+              resultSummary: '已创建任务「早睡」',
+              executedAt: `${CURRENT_WEEK_START}T09:00:00.000Z`,
+              executor: 'user-confirmed',
+              undone: false,
+            },
+            {
+              commandLabel: '记录饮水',
+              resultSummary: '已记录饮水 300ml',
+              executedAt: `${CURRENT_WEEK_START}T15:00:00.000Z`,
+              executor: 'auto',
+              undone: true,
+            },
+          ],
+        },
+      }),
+    ]);
+
+    renderPage();
+
+    const digest = await screen.findByTestId('weekly-reflection-operation-digest');
+    expect(digest).toHaveTextContent('AI 操作周记');
+    expect(digest).toHaveTextContent('本周 AI 共执行 2 项操作');
+    expect(digest).toHaveTextContent('新建任务：已创建任务「早睡」');
+    expect(screen.getByTestId('weekly-reflection-digest-item-1-undone')).toHaveTextContent('已撤销');
+    expect(digest).toHaveTextContent('不会上传或同步');
+  });
+
+  it('renders the empty digest note when AI performed no operation this week', async () => {
+    listActiveReflectionLettersMock.mockResolvedValue([
+      createLetter({
+        aiOperationDigest: {
+          weekStart: CURRENT_WEEK_START,
+          weekEnd: CURRENT_WEEK_END,
+          summary: '本周 AI 没有执行过任何操作',
+          items: [],
+        },
+      }),
+    ]);
+
+    renderPage();
+
+    const digest = await screen.findByTestId('weekly-reflection-operation-digest');
+    expect(digest).toHaveTextContent('本周 AI 没有执行过任何操作');
+    expect(screen.queryByTestId('weekly-reflection-digest-item-0-undone')).not.toBeInTheDocument();
   });
 
   it('renders a saved letter with data status labels and the local-only footnote', async () => {

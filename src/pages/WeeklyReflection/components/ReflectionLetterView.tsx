@@ -90,6 +90,35 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
       </section>
     )}
 
+    {letter.aiOperationDigest && (
+      <section
+        className="weekly-reflection-letter-section weekly-reflection-digest"
+        data-testid="weekly-reflection-operation-digest"
+      >
+        <Typography.Text strong>AI 操作周记</Typography.Text>
+        <p className="weekly-reflection-observation-text">
+          {letter.aiOperationDigest.summary}
+        </p>
+        {letter.aiOperationDigest.items.length > 0 && (
+          <ul className="weekly-reflection-evidence-list">
+            {letter.aiOperationDigest.items.map((item, index) => (
+              <li key={`${item.executedAt}-${index}`}>
+                {item.commandLabel}：{item.resultSummary}
+                {item.undone && (
+                  <Tag style={{ marginLeft: 8 }} data-testid={`weekly-reflection-digest-item-${index}-undone`}>
+                    已撤销
+                  </Tag>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          来自本机 AI 执行记录，截至生成时刻；只在本机展示，不会上传或同步。
+        </Typography.Text>
+      </section>
+    )}
+
     <section
       className="weekly-reflection-letter-section weekly-reflection-action"
       data-testid="weekly-reflection-action-section"

@@ -8,6 +8,7 @@ import { getDB } from '../../services/db';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import { aiClientService } from '../../services/aiClient';
 import { buildWeeklyReflectionPack } from '../../services/weeklyReflectionPack';
+import { buildAIOperationDigest } from '../../services/aiOperationDigest';
 import { getWeekRange } from '../Calendar/utils';
 import {
   listActiveReflectionLetters,
@@ -195,6 +196,10 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
         setGenerateError(result.message || '反思信生成失败');
         return;
       }
+      const digest = buildAIOperationDigest(snapshot, {
+        weekStart: pack.weekStart,
+        weekEnd: pack.weekEnd,
+      });
       await saveReflectionLetter({
         weekStart: pack.weekStart,
         weekEnd: pack.weekEnd,
@@ -213,7 +218,10 @@ const WeeklyReflectionPage: React.FC<WeeklyReflectionPageProps> = ({ onOpenSetti
           }
           : {}),
         encouragement: result.letter.encouragement,
-        derivedFrom: pack.derivedFrom,
+        derivedFrom: digest.items.length > 0
+          ? [...pack.derivedFrom, 'aiActionExecutions']
+          : pack.derivedFrom,
+        aiOperationDigest: digest,
       });
       setPreviewOpen(false);
       await refreshLetters(pack.weekStart);
