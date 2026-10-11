@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { AIAssistantDefaultToolState } from '../../types/ai';
 import {
@@ -23,6 +23,8 @@ export interface ComposerBarProps {
   quickPhrases: string[];
   busy: boolean;
   placeholder?: string;
+  /** 聚焦信号：数值递增时把焦点移回输入框（快捷入口预填 / 引用回填后触发）。 */
+  focusSignal?: number;
   onChange: (value: string) => void;
   onSend: () => void;
   onModelChange: (model: string) => void;
@@ -56,6 +58,7 @@ export const ComposerBar = ({
   quickPhrases,
   busy,
   placeholder,
+  focusSignal,
   onChange,
   onSend,
   onModelChange,
@@ -73,6 +76,13 @@ export const ComposerBar = ({
     node.style.height = 'auto';
     node.style.height = `${Math.min(node.scrollHeight, COMPOSER_INPUT_MAX_HEIGHT)}px`;
   }, [value]);
+
+  useEffect(() => {
+    if (!focusSignal) {
+      return;
+    }
+    textareaRef.current?.focus();
+  }, [focusSignal]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey) {

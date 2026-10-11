@@ -218,7 +218,7 @@
   display: inline-flex;
   max-width: 480px;
   border: 1px solid #e3ede0;
-  border-radius: 16px;
+  border-radius: 16px 16px 6px 16px;
   background: #f0f6ed;
   padding: 10px 16px;
   color: #33462f;
@@ -244,7 +244,92 @@
   align-items: flex-start;
   min-width: 0;
   max-width: var(--awb-column-max);
-  row-gap: 16px;
+  row-gap: 12px;
+}
+
+/* AI 正文 markdown-lite 排版（chatMarkdown.tsx 产出，纯文本输入退化为单段落） */
+
+.aiwb-msg__rich {
+  display: flex;
+  flex-direction: column;
+  row-gap: 8px;
+  width: 100%;
+}
+
+.aiwb-msg__rich .aiwb-msg__text {
+  margin: 0;
+}
+
+.aiwb-md__h1,
+.aiwb-md__h2,
+.aiwb-md__h3,
+.aiwb-md__h4 {
+  margin: 0;
+  color: var(--awb-text-title);
+  font-weight: 700;
+  line-height: 22px;
+}
+
+.aiwb-md__h1 {
+  font-size: 15px;
+}
+
+.aiwb-md__h2 {
+  font-size: 14px;
+}
+
+.aiwb-md__h3,
+.aiwb-md__h4 {
+  font-size: 13px;
+}
+
+.aiwb-md__list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+}
+
+.aiwb-md__list li {
+  color: var(--awb-text-body);
+}
+
+.aiwb-md__list li::marker {
+  color: #8aa981;
+}
+
+.aiwb-md__icode {
+  border: 1px solid var(--awb-border-strong);
+  border-radius: 5px;
+  background: var(--awb-field);
+  padding: 0 5px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  color: #4c7133;
+}
+
+.aiwb-md__code {
+  margin: 0;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-panel);
+  background: #f7faf5;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 18px;
+  color: #3d5339;
+}
+
+.aiwb-msg__rich a {
+  color: var(--awb-primary-deep);
+  text-decoration: none;
+  border-bottom: 1px solid #b7d4ae;
+}
+
+.aiwb-msg__rich a:hover {
+  color: var(--awb-primary-strong);
 }
 
 .aiwb-msg__text {
@@ -297,7 +382,24 @@
   line-height: 17px;
 }
 
-/* 消息底部操作（复制 / 重试）：默认弱化，悬停或键盘聚焦时浮现语义 */
+/* 消息底部操作（复制 / 重试 / 引用）：默认弱化隐藏，悬停或键盘聚焦时浮现 */
+
+.aiwb-msg__actions {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 8px;
+  opacity: 0;
+  transition: opacity var(--awb-motion-fast) ease;
+}
+
+.aiwb-msg:hover .aiwb-msg__actions,
+.aiwb-msg__actions:focus-within {
+  opacity: 1;
+}
+
+.aiwb-msg__actions--user {
+  padding: 2px 4px 0 0;
+}
 
 .aiwb-msg__action {
   display: inline-flex;
@@ -401,6 +503,26 @@
 
 .aiwb-trace__toggle svg {
   display: block;
+}
+
+/* 展开过渡：grid-template-rows 0fr→1fr，收起态顺带移出可聚焦范围 */
+.aiwb-trace__reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows var(--awb-motion-enter) ease,
+    visibility 0s linear var(--awb-motion-enter);
+}
+
+.aiwb-trace__reveal[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition: grid-template-rows var(--awb-motion-enter) ease, visibility 0s;
+}
+
+.aiwb-trace__reveal .aiwb-trace__steps {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .aiwb-trace__steps {
@@ -1208,15 +1330,18 @@
   min-width: 0;
 }
 
-.aiwb-aside[data-open="false"] .aiwb-panel__detail {
-  display: none;
-}
-
 .aiwb-panel {
   display: flex;
   align-items: stretch;
-  width: var(--awb-panel-width);
+  width: var(--awb-rail-width);
   min-width: 0;
+  overflow: hidden;
+  /* 关闭态收窄为页签轨宽度，展开时过渡到完整面板宽度（不再留 374px 空白） */
+  transition: width var(--awb-motion-enter) ease;
+}
+
+.aiwb-panel[data-open="true"] {
+  width: var(--awb-panel-width);
 }
 
 .aiwb-rail {
@@ -1270,10 +1395,17 @@
 
 .aiwb-panel__detail {
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
+  width: calc(var(--awb-panel-width) - var(--awb-rail-width));
   min-width: 0;
   background: var(--awb-surface);
+}
+
+/* 关闭态：动画结束后移出可交互范围（期间内容随宽度裁剪滑出） */
+.aiwb-panel[data-open="false"] .aiwb-panel__detail {
+  visibility: hidden;
+  transition: visibility 0s linear var(--awb-motion-enter);
 }
 
 .aiwb-panel__head {
@@ -1501,13 +1633,24 @@
   .aiwb-pending__dots span {
     animation: none;
   }
+
+  .aiwb-panel,
+  .aiwb-panel__detail,
+  .aiwb-trace__reveal,
+  .aiwb-msg__actions {
+    transition: none;
+  }
 }
 
 /* ---------- 窄内容区兜底（规格 R8：不设中间断点，仅防极端挤压） ---------- */
 
 @media (max-width: 1080px) {
-  .aiwb-panel {
+  .aiwb-panel[data-open="true"] {
     width: 372px;
+  }
+
+  .aiwb-panel__detail {
+    width: calc(372px - var(--awb-rail-width));
   }
 
   .aiwb-stream,

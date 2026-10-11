@@ -41,6 +41,18 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 启动态：问候升为 20px 主标题，快捷入口扩为 4 张带图标卡（本周复盘 / 学业陪跑 / 快速记录 / 本地回看），后两者仅预填 composer 不自动发送
 - 比例与动效：正文 13px / 行高 21px，消息间距 28px，消息进场 200ms 上浮动画（`prefers-reduced-motion` 下禁用）；动效与聚焦令牌入 `ai-workbench-tokens.css`（`--awb-motion-*` / `--awb-focus-ring`）
 
+#### 2.1.1 2026-10-12 第二轮打磨（乐观上屏 + Markdown + 交互补全）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-mainstream-agent-ux-polish-round-2-plan.md`（已完成）。仍只动 renderer 层与 headless controller 的 UI 状态编排，消息 / 动作 / 编排 / 持久化合同未动：
+
+- 乐观上屏：`useAIChatController.sendMessage` 发送瞬间即把用户消息（临时 id `ai-chat-optimistic:*`）追加进流并清空输入框；轮次完成后用编排器返回的正式 user/assistant 消息替换乐观消息；`onSendMessage` 抛错时回滚乐观消息并还原输入内容；带 overrideText（重试 / 澄清 / 引用）时不动输入框
+- Markdown-lite 正文：新增 `chatMarkdown.tsx` 纯函数渲染器（标题 `#{1-4}` / 无序与有序列表 / 围栏代码块 / `**加粗**` / 行内代码 / 链接 / 段内换行），构建 React 元素不经 innerHTML；仅 assistant 的 text 块启用，用户气泡维持纯文本 pre-wrap；纯文本输入退化为单段落
+- 进行时阶段感知：`ChatMessageList` 新增可选 `pendingPhases`，页面按 `chatToolState` 注入「检索本地知识库 / 联网检索」阶段；缺省仍为通用三段
+- 用户消息操作：悬停浮现「复制消息」与「引用到输入框」（`onEditUserMessage` 回填 composer 并经 `focusSignal` 聚焦）；assistant 复制/重试同样改为悬停/聚焦浮现
+- Composer 聚焦信号：`ComposerBar` 新增 `focusSignal`，快捷入口预填与引用回填后自动聚焦 textarea
+- 详情栏宽度过渡：修复关闭态右栏仍占 430px 留白的缺陷——`.aiwb-panel` 关闭收窄为页签轨 56px、展开过渡到 430px；detail 固定内容宽防动画挤压；关闭态在动画结束后 `visibility: hidden`（不可聚焦）；1080px 媒体查询与 `prefers-reduced-motion` 同步适配
+- 细节比例：assistant 内容块间距 16→12px、用户气泡右下角 6px 小圆角、工作过程时间线展开改为 `grid-template-rows 0fr→1fr` 过渡（收起态不可聚焦）
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -99,6 +111,7 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `src/components/AIAssistant/useAIChatController.ts`
 - `src/components/AIAssistant/ChatShell.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`
+- `src/components/AIAssistant/chatMarkdown.tsx`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
 - `src/components/AIAssistant/ModelCapabilityBar.tsx`

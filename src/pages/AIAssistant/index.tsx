@@ -743,6 +743,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [chatModel, setChatModel] = useState('');
   const [chatToolState, setChatToolState] =
     useState<AIAssistantDefaultToolState>(DEFAULT_CHAT_TOOL_STATE);
+  // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activeChatSession, setActiveChatSession] = useState<AIChatSession | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
@@ -1101,6 +1103,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       label: '深度模式',
     },
   ];
+  // 进行时阶段文案随已开启工具轮换（联网 / 本地知识库各占一个阶段）。
+  const chatPendingPhases = useMemo(() => {
+    const phases = ['正在理解你的请求…', '正在检索本地记录…'];
+    if (chatToolState.knowledgeBase) {
+      phases.push('正在检索本地知识库…');
+    }
+    if (chatToolState.webSearch) {
+      phases.push('正在联网检索…');
+    }
+    phases.push('正在整理结果…');
+    return phases;
+  }, [chatToolState.knowledgeBase, chatToolState.webSearch]);
 
   useEffect(() => {
     if (!chatModel && normalizedModel) {
@@ -1533,27 +1547,36 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   const handleQuickPhrase = (phrase: string) => {
+    const prefillComposer = (text: string) => {
+      chatController.setComposerText(text);
+      setInput(text);
+      // 预填后聚焦输入框，减少一次点击。
+      setComposerFocusSignal((current) => current + 1);
+    };
     if (phrase === '本周复盘') {
       void startWeeklyReflectionConversation();
       return;
     }
     if (phrase === '学业陪跑') {
-      chatController.setComposerText('帮我拆解学习任务：');
-      setInput('帮我拆解学习任务：');
+      prefillComposer('帮我拆解学习任务：');
       return;
     }
     if (phrase === '快速记录') {
-      chatController.setComposerText('记录一下今天：');
-      setInput('记录一下今天：');
+      prefillComposer('记录一下今天：');
       return;
     }
     if (phrase === '本地回看') {
-      chatController.setComposerText('我上周的任务完成得怎么样？');
-      setInput('我上周的任务完成得怎么样？');
+      prefillComposer('我上周的任务完成得怎么样？');
       return;
     }
-    chatController.setComposerText(phrase);
-    setInput(phrase);
+    prefillComposer(phrase);
+  };
+
+  /** 引用用户消息回填输入框并聚焦（不自动发送，保留编辑余地）。 */
+  const handleEditUserMessage = (text: string) => {
+    chatController.setComposerText(text);
+    setInput(text);
+    setComposerFocusSignal((current) => current + 1);
   };
 
   /** 候选组批量确认：只覆盖低风险新建类（当前为任务候选），逐条复用既有确认命令边界。 */
@@ -3969,6 +3992,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             reflectionLetters={reflectionLetters}
             runtimeMode={chatRuntimeSettings.mode}
             busy={chatController.chatBusy}
+            pendingPhases={chatPendingPhases}
             onConfirmAllCandidates={handleConfirmAllCandidates}
             onIgnoreAllCandidates={handleIgnoreAllCandidates}
             onInspect={chatController.openInspector}
@@ -3979,6 +4003,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRetry={(text) => {
               void chatController.sendMessage(text);
             }}
+            onEditUserMessage={handleEditUserMessage}
           />
         )}
         inspector={(
@@ -4007,11 +4032,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             toolState={chatToolState}
             quickPhrases={['本周复盘', '学业陪跑']}
             busy={chatController.chatBusy}
+            focusSignal={composerFocusSignal}
             placeholder={activeEntryContext
               ? `请结合当前${sourceLabel ?? '页面'}上下文，帮我记录、回看或调整今天和明天的安排：`
               : '继续追问，或输入指令（如：把周五的任务移到上午）...'}
             onChange={handleChatComposerChange}
-            onSend={chatController.sendMessage}
+            onSend={() => {
+              // 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。
+              setInput('');
+              void chatController.sendMessage();
+            }}
             onModelChange={handleChatModelChange}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}

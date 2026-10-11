@@ -304,4 +304,94 @@ describe('ChatMessageList agent working-process affordances', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(onRetry).toHaveBeenCalledWith('原始输入');
   });
+
+  it('renders markdown in assistant text blocks while keeping user bubbles as plain text', () => {
+    const userMessage: AIChatMessage = {
+      id: 'message-md-user',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T08:00:00.000Z',
+      status: 'complete',
+      text: '- 不是列表\n**不是加粗**',
+      blocks: [{ kind: 'text', text: '- 不是列表\n**不是加粗**' }],
+    };
+    const assistantMessage: AIChatMessage = {
+      ...message,
+      blocks: [
+        {
+          kind: 'text',
+          text: '## 小结\n- 第一项\n- 第二项\n这是 **重点** 和 `关键词`。',
+        },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMessage, assistantMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // assistant 正文按 markdown-lite 排版。
+    expect(screen.getByText('小结').className).toContain('aiwb-md__h2');
+    expect(container.querySelectorAll('.aiwb-md__list li')).toHaveLength(2);
+    expect(screen.getByText('重点').tagName).toBe('STRONG');
+    expect(screen.getByText('关键词').className).toContain('aiwb-md__icode');
+
+    // 用户气泡维持纯文本（不解析 markdown 符号）。
+    const userBubbleText = container.querySelector(
+      '.aiwb-msg--user .aiwb-msg__text',
+    );
+    expect(userBubbleText).toHaveTextContent('- 不是列表');
+    expect(userBubbleText).toHaveTextContent('**不是加粗**');
+    expect(container.querySelector('.aiwb-msg--user .aiwb-md__list')).toBeNull();
+    expect(container.querySelector('.aiwb-msg--user strong')).toBeNull();
+  });
+
+  it('offers copy and quote-edit actions on user messages', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const onEditUserMessage = vi.fn();
+    const userMessage: AIChatMessage = {
+      id: 'message-user-quote',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T08:00:00.000Z',
+      status: 'complete',
+      text: '帮我整理任务',
+      blocks: [{ kind: 'text', text: '帮我整理任务' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMessage]}
+        onInspect={vi.fn()}
+        onEditUserMessage={onEditUserMessage}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '复制消息' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('帮我整理任务'));
+
+    fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+    expect(onEditUserMessage).toHaveBeenCalledWith('帮我整理任务');
+  });
+
+  it('cycles tool-aware pending phases when provided', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        busy
+        pendingPhases={['正在理解你的请求…', '正在联网检索…']}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
+    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+    expect(screen.queryByText('正在检索本地记录…')).not.toBeInTheDocument();
+  });
 });

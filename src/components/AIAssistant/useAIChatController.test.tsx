@@ -240,4 +240,132 @@ describe('useAIChatController', () => {
       }),
     ]);
   });
+
+  it('shows the user message immediately and clears the composer while the turn is in flight', async () => {
+    let resolveTurn: ((value: {
+      userMessage: AIChatMessage;
+      assistantMessage: AIChatMessage;
+    }) => void) | undefined;
+    const onSendMessage = vi.fn(
+      () => new Promise<{ userMessage: AIChatMessage; assistantMessage: AIChatMessage }>(
+        (resolve) => {
+          resolveTurn = resolve;
+        },
+      ),
+    );
+    const { result } = renderHook(() => useAIChatController({
+      initialSession: session,
+      runtimeSettings,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      onSendMessage,
+    }));
+
+    act(() => result.current.setComposerText('马上发送'));
+    let sendPromise: Promise<void> | undefined;
+    act(() => {
+      sendPromise = result.current.sendMessage();
+    });
+
+    // 编排未返回前：乐观用户消息已上屏，输入框已清空，busy 置位。
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0]).toMatchObject({
+      role: 'user',
+      text: '马上发送',
+      sessionId: session.id,
+    });
+    expect(result.current.messages[0].id).toMatch(/^ai-chat-optimistic:/);
+    expect(result.current.composerText).toBe('');
+    expect(result.current.chatBusy).toBe(true);
+
+    await act(async () => {
+      resolveTurn?.({
+        userMessage: {
+          ...message,
+          id: 'canonical-user',
+          role: 'user',
+          text: '马上发送',
+          blocks: [{ kind: 'text', text: '马上发送' }],
+        },
+        assistantMessage: message,
+      });
+      await sendPromise;
+    });
+
+    // 完成后乐观消息被正式消息替换，不重复、不留临时 id。
+    expect(result.current.messages.map((item) => item.id)).toEqual([
+      'canonical-user',
+      message.id,
+    ]);
+    expect(result.current.chatBusy).toBe(false);
+  });
+
+  it('rolls back the optimistic message and restores the composer when the turn throws', async () => {
+    const onSendMessage = vi.fn(async () => {
+      throw new Error('provider down');
+    });
+    const { result } = renderHook(() => useAIChatController({
+      initialSession: session,
+      runtimeSettings,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      onSendMessage,
+    }));
+
+    act(() => result.current.setComposerText('会失败'));
+    let caught: unknown = null;
+    await act(async () => {
+      try {
+        await result.current.sendMessage();
+      } catch (error) {
+        caught = error;
+      }
+    });
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(result.current.messages).toHaveLength(0);
+    expect(result.current.composerText).toBe('会失败');
+    expect(result.current.chatBusy).toBe(false);
+  });
+
+  it('keeps the composer untouched when sending with an override text (retry path)', async () => {
+    const onSendMessage = vi.fn(async () => ({
+      userMessage: {
+        ...message,
+        id: 'retry-user',
+        role: 'user' as const,
+        text: '重试内容',
+        blocks: [{ kind: 'text' as const, text: '重试内容' }],
+      },
+      assistantMessage: message,
+    }));
+    const { result } = renderHook(() => useAIChatController({
+      initialSession: session,
+      runtimeSettings,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      onSendMessage,
+    }));
+
+    act(() => result.current.setComposerText('输入框里的其他草稿'));
+    await act(async () => result.current.sendMessage('重试内容'));
+
+    expect(result.current.messages.map((item) => item.id)).toEqual([
+      'retry-user',
+      message.id,
+    ]);
+    expect(result.current.composerText).toBe('输入框里的其他草稿');
+  });
 });

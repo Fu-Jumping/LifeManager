@@ -12,11 +12,13 @@ import {
   MoonIcon,
   RetryIcon,
   CopyIcon,
+  PenLineIcon,
   UserIcon,
   WrenchIcon,
   ChevronDownIcon,
 } from './aiWorkbenchIcons';
 import { ActionProposalCards } from './ActionProposalCards';
+import { renderChatMarkdown } from './chatMarkdown';
 import {
   CandidateGroupCard,
   ClarificationCard,
@@ -47,6 +49,8 @@ export interface ChatMessageListProps {
   runtimeMode: AIModelRuntimeMode;
   /** 本轮是否正在生成：为 true 时在消息流末尾渲染进行时指示行。 */
   busy?: boolean;
+  /** 进行时阶段文案（按已开启工具定制），缺省为通用三段。 */
+  pendingPhases?: string[];
   /** 候选组批量确认/忽略：由页面按现有命令边界编排（批量仅覆盖低风险新建类）。 */
   onConfirmAllCandidates: (payload: AIAssistantParsePayload) => void;
   onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
@@ -57,6 +61,8 @@ export interface ChatMessageListProps {
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 失败重试：页面把上一条用户消息文本原样重发。 */
   onRetry?: (text: string) => void;
+  /** 引用用户消息：把原文回填输入框，由页面负责聚焦。 */
+  onEditUserMessage?: (text: string) => void;
 }
 
 const formatTime = (iso: string): string => {
@@ -88,15 +94,16 @@ const PENDING_PHASES = [
   '正在整理结果…',
 ] as const;
 
-const PendingIndicator = () => {
+const PendingIndicator = ({ phases }: { phases: string[] }) => {
+  const cycle = phases.length > 0 ? phases : [...PENDING_PHASES];
   const [phase, setPhase] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setPhase((current) => (current + 1) % PENDING_PHASES.length);
+      setPhase((current) => (current + 1) % cycle.length);
     }, 1800);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [cycle.length]);
 
   return (
     <article
@@ -113,7 +120,7 @@ const PendingIndicator = () => {
             <span />
             <span />
           </span>
-          <span className="aiwb-pending__text">{PENDING_PHASES[phase]}</span>
+          <span className="aiwb-pending__text">{cycle[phase]}</span>
         </div>
       </div>
     </article>
@@ -225,7 +232,7 @@ const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
           style={open ? undefined : { transform: 'rotate(180deg)' }}
         />
       </button>
-      {open ? (
+      <div className="aiwb-trace__reveal" data-open={open || undefined}>
         <ol className="aiwb-trace__steps">
           {steps.map((step) => {
             const StepIcon = step.icon;
@@ -249,14 +256,20 @@ const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
             );
           })}
         </ol>
-      ) : null}
+      </div>
     </section>
   );
 };
 
-/* ---------- 消息操作：复制 / 重试 ---------- */
+/* ---------- 消息操作：复制 / 重试 / 引用 ---------- */
 
-const CopyButton = ({ text }: { text: string }) => {
+const CopyButton = ({
+  text,
+  label = '复制回复',
+}: {
+  text: string;
+  label?: string;
+}) => {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -294,7 +307,7 @@ const CopyButton = ({ text }: { text: string }) => {
     <button
       type="button"
       className="aiwb-msg__action"
-      aria-label="复制回复"
+      aria-label={label}
       data-copied={copied || undefined}
       onClick={() => void handleCopy()}
     >
@@ -310,8 +323,19 @@ const renderBlock = (
   props: ChatMessageListProps,
 ) => {
   if (block.kind === 'text') {
+    // 仅 AI 正文按 markdown-lite 排版；用户气泡维持纯文本 pre-wrap。
+    if (message.role !== 'assistant') {
+      return (
+        <p key={`${message.id}-text`} className="aiwb-msg__text">{block.text}</p>
+      );
+    }
     return (
-      <p key={`${message.id}-text`} className="aiwb-msg__text">{block.text}</p>
+      <div
+        key={`${message.id}-text`}
+        className="aiwb-msg__rich"
+      >
+        {renderChatMarkdown(block.text)}
+      </div>
     );
   }
 
@@ -509,6 +533,20 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
               <UserIcon size={13} strokeWidth={2.1} />
             </span>
           </div>
+          <span className="aiwb-msg__actions aiwb-msg__actions--user">
+            <CopyButton text={message.text ?? ''} label="复制消息" />
+            {props.onEditUserMessage ? (
+              <button
+                type="button"
+                className="aiwb-msg__action"
+                aria-label="引用到输入框"
+                onClick={() => props.onEditUserMessage?.(message.text ?? '')}
+              >
+                <PenLineIcon size={11} strokeWidth={2.1} />
+                <span>引用</span>
+              </button>
+            ) : null}
+          </span>
           {message.errorMessage ? (
             <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
           ) : (
@@ -552,23 +590,25 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
               >
                 {getStatusMetaText(message.status, props.runtimeMode)}
               </span>
-              <CopyButton text={message.text ?? ''} />
-              {message.status === 'failed' && props.onRetry ? (
-                <button
-                  type="button"
-                  className="aiwb-msg__action"
-                  aria-label="重试"
-                  onClick={() => {
-                    const retryText = findPrecedingUserText(props.messages, index);
-                    if (retryText) {
-                      props.onRetry?.(retryText);
-                    }
-                  }}
-                >
-                  <RetryIcon size={11} strokeWidth={2.1} />
-                  <span>重试</span>
-                </button>
-              ) : null}
+              <span className="aiwb-msg__actions">
+                <CopyButton text={message.text ?? ''} />
+                {message.status === 'failed' && props.onRetry ? (
+                  <button
+                    type="button"
+                    className="aiwb-msg__action"
+                    aria-label="重试"
+                    onClick={() => {
+                      const retryText = findPrecedingUserText(props.messages, index);
+                      if (retryText) {
+                        props.onRetry?.(retryText);
+                      }
+                    }}
+                  >
+                    <RetryIcon size={11} strokeWidth={2.1} />
+                    <span>重试</span>
+                  </button>
+                ) : null}
+              </span>
             </span>
             {message.errorMessage ? (
               <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
@@ -577,6 +617,8 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
         </article>
       )
     ))}
-    {props.busy ? <PendingIndicator key="ai-chat-pending-row" /> : null}
+    {props.busy ? (
+      <PendingIndicator key="ai-chat-pending-row" phases={props.pendingPhases ?? [...PENDING_PHASES]} />
+    ) : null}
   </div>
 );

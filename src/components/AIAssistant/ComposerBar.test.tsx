@@ -121,4 +121,33 @@ describe('ComposerBar', () => {
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
     expect(handlers.onSend).toHaveBeenCalledTimes(1);
   });
+
+  it('returns focus to the input when focusSignal increments', () => {
+    const baseProps = {
+      value: '',
+      model: 'gpt-test',
+      models: [{ value: 'gpt-test', label: 'GPT Test' }],
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      quickPhrases: [],
+      busy: false,
+      onChange: vi.fn(),
+      onSend: vi.fn(),
+      onModelChange: vi.fn(),
+      onToolStateChange: vi.fn(),
+      onQuickPhrase: vi.fn(),
+      onClearContext: vi.fn(),
+    };
+
+    const { rerender } = render(<ComposerBar {...baseProps} focusSignal={0} />);
+    const input = screen.getByRole('textbox', { name: 'AI 输入' });
+    expect(input).not.toHaveFocus();
+
+    rerender(<ComposerBar {...baseProps} focusSignal={1} />);
+    expect(input).toHaveFocus();
+  });
 });

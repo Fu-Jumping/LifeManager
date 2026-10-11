@@ -140,12 +140,30 @@ export const useAIChatController = (
       return;
     }
 
+    // 乐观上屏（2026-10-12 主流智能体第二轮）：发送瞬间用户气泡进流、输入框立即清空，
+    // 完成后用编排器返回的正式消息替换乐观消息；抛错时回滚并还原输入内容。
+    const optimisticId = `ai-chat-optimistic:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const optimisticMessage: AIChatMessage = {
+      id: optimisticId,
+      sessionId: activeSession?.id ?? 'session-pending',
+      role: 'user',
+      createdAt: new Date().toISOString(),
+      text,
+      status: 'complete',
+      blocks: [{ kind: 'text', text }],
+    };
+
     setChatBusy(true);
+    setMessages((current) => [...current, optimisticMessage]);
+    if (typeof overrideText !== 'string') {
+      setComposerText('');
+    }
+
     try {
       const result = await options.onSendMessage?.(text);
       if (result) {
         setMessages((current) => [
-          ...current,
+          ...current.filter((message) => message.id !== optimisticId),
           result.userMessage,
           result.assistantMessage,
         ]);
@@ -156,11 +174,16 @@ export const useAIChatController = (
           setExecutions((current) => [...current, ...result.executions!]);
         }
       }
-      setComposerText('');
+    } catch (error) {
+      setMessages((current) => current.filter((message) => message.id !== optimisticId));
+      if (typeof overrideText !== 'string') {
+        setComposerText(text);
+      }
+      throw error;
     } finally {
       setChatBusy(false);
     }
-  }, [chatBusy, composerText, options]);
+  }, [activeSession?.id, chatBusy, composerText, options]);
 
   const clearMessages = useCallback(async () => {
     await options.onClearMessages?.();
