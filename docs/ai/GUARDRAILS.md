@@ -2026,3 +2026,18 @@
 - 落地动作：新增 `NotesLibrarySidebarHeader` 共享组件，Notes 与 JournalLibrary 均删除 `NotesTopBar` 运行时渲染；场景根顶部 padding 归零；笔记更多菜单合并分享项、导出、刷新、复制工作区路径、打开/切换根目录；日记更多菜单承载分享、刷新和打开根目录；搜索改为显式 `isSearchOpen` 界面态，搜索期间隐藏笔记导入区；切换复用 `GreenhouseSegmentedControl`；同步更新 Notes/Journal 组件测试、`figma-greenhouse-parity.mjs` 检查、AI 模块文档与产品文档。
 - 后续约束：Notes / JournalLibrary 不得恢复顶部 `.notes-topbar` 运行时渲染；左侧标题栏不得重新显示 `笔记工作区`、工作区 basename 或旧的“工作区详情”三点按钮；搜索按钮必须保持仅放大镜图标，搜索打开后标题栏必须替换为搜索框且内容区必须切换为搜索结果；笔记/日记切换必须继续使用滑动互斥按钮，不能退回文字按钮或独立导航入口；数据边界仍保持 Notes 文件系统与 JournalLibrary lowdb `journals` 镜像分离。
 - 关联模块：Notes / JournalLibrary / NotesLibrarySidebarHeader / GreenhouseSegmentedControl / notes.css
+
+- 日期：2026-10-11
+- 对话类型：关键修改 / AI 助手界面正式版
+- 对话摘要：AI 助手页从 AntD 功能原型升级为正式版界面。经 9 轮拍板确认：旧功能区块（整理今日内容/执行记录/学业陪跑/记忆中心/回看）全部收敛进对话流+详情栏；输入区收缩为 6 胶囊并保留「本周复盘」「学业陪跑」快捷指令；候选组级「确认全部」仅对低风险新建类生效；确认键统一绿色胶囊基线，中高风险用琥珀徽章+描边警示；调参滑条删除改只读对比；复盘信在对话流只出轻摘要卡、全文移详情栏；传感器/心率/防破防机制等设计稿臆造功能全部不实施。
+- 落地动作：重写 ChatShell/ChatMessageList/InspectorPanel/ComposerBar/ActionProposalCards 与 index.css；新增 ChatInfoBar/chatCards/chatCardUtils/useInspectorResize；页面移除旧区块并把记忆中心+回看迁入详情栏「依据」页签、执行记录迁入「历史」页签；handleCapture 补齐澄清块产出、澄清回答接入对话消息链路；同步 docs/ai/MODULES/ai-assistant.md、docs/product/modules/ai-assistant.md。
+- 后续约束：不得为被移除的旧区块恢复页面直下渲染（能力已在详情栏承载，后续按「预制对话选项」规划回归）；输入区不得重新加入附件/语音/MCP/翻译/清消息等已拍板移除的入口；候选批量确认范围不得扩大到任务更新/睡眠等中高风险类型；「本周复盘」快捷指令是周复盘双入口合同的一半，不得随输入区收缩而移除。
+- 关联模块：AIAssistant / ChatShell / chatCards / InspectorPanel / ComposerBar / aiChatOrchestrator / weekly-reflection
+
+- 日期：2026-10-11
+- 对话类型：关键修改 / 连接状态改判
+- 对话摘要：原约束「连接状态区分成功/警告/失败/未验证」需在界面常驻显示；AI 助手正式版拍板时用户两次明确选择「连接状态不显示了」。
+- 落地动作：AI 助手界面不渲染常驻连接状态指示（无四态圆点）；aiConnectionValidation 判定逻辑保留，模型未配置或请求失败时通过对话内错误反馈与配置引导呈现。
+- 后续约束：AI 助手页不得恢复常驻连接状态指示；其他页面如需连接状态展示不受本条限制；若未来要恢复常驻显示必须先与用户二次确认。
+- 关联模块：AIAssistant / aiConnectionValidation / aiToolCapabilityState
+

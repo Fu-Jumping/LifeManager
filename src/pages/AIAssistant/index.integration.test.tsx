@@ -221,15 +221,21 @@ describe('AIAssistantPage integration', () => {
 
     renderPage();
 
-    await screen.findByRole('button', { name: '开始解析' });
-
-    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+    // 正式版：解析输入走对话 composer，候选完整编辑在详情栏候选页签。
+    fireEvent.change(await screen.findByRole('textbox', { name: 'AI 输入' }), {
       target: {
         value: '今天把统计页导出问题处理掉。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '今天把统计页导出问题处理掉。',
+      }));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '展开详情' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
@@ -273,15 +279,21 @@ describe('AIAssistantPage integration', () => {
 
     renderPage();
 
-    await screen.findByRole('button', { name: '开始解析' });
-
-    fireEvent.change(screen.getByPlaceholderText(/今天把统计页导出问题处理掉/), {
+    // 正式版：解析输入走对话 composer，候选完整编辑在详情栏候选页签。
+    fireEvent.change(await screen.findByRole('textbox', { name: 'AI 输入' }), {
       target: {
         value: '今天把统计页导出问题处理掉。',
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: '开始解析' }));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '今天把统计页导出问题处理掉。',
+      }));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '展开详情' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '创建任务' }));

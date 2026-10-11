@@ -4,9 +4,8 @@ import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
-import { ModelCapabilityBar } from '../../components/AIAssistant/ModelCapabilityBar';
+import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
 import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
-import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
 import {
@@ -111,6 +110,7 @@ import type {
   AIAssistantSurfaceMode,
   AIActionExecution,
   AIActionProposal,
+  AIChatBlock,
   AIChatMessage,
   AIChatSession,
   AIModelRuntimeSettings,
@@ -764,6 +764,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [recoverableDraft, setRecoverableDraft] = useState<AIAssistantLocalDraftSnapshot | null>(
     () => readMeaningfulRecoverableDraft(entryContext),
   );
+  // 正式版对话形态：未发送的对话草稿与详情栏状态在进入页面时自动恢复（旧版经手动恢复按钮）。
+  const chatDraftRestoreAppliedRef = useRef(false);
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [memoryEdits, setMemoryEdits] = useState<Record<string, {
     title: string;
@@ -1099,6 +1101,24 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [chatModel, normalizedModel]);
 
+  // 自动恢复未发送的对话草稿与详情栏状态（仅执行一次；旧解析字段不经此恢复）。
+  useEffect(() => {
+    if (chatDraftRestoreAppliedRef.current) {
+      return;
+    }
+    const draft = recoverableDraft;
+    if (!draft || (!draft.chatComposerText?.trim() && !draft.chatInspectorOpen)) {
+      return;
+    }
+    chatDraftRestoreAppliedRef.current = true;
+    chatController.hydrate({
+      composerText: draft.chatComposerText?.trim() ? draft.chatComposerText : '',
+      inspectorOpen: Boolean(draft.chatInspectorOpen),
+      inspectorSelection: draft.chatInspectorSelection ?? null,
+    });
+    // 仅在挂载时恢复一次。
+  }, []);
+
   const persistChatSessionPatch = async (patch: Partial<AIChatSession>): Promise<AIChatSession> => {
     const nowIso = new Date().toISOString();
     const baseSession = activeChatSession ?? chatSession;
@@ -1370,12 +1390,35 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         setWriteFeedback({ type: 'error', text: failureText });
       }
     },
-    onAnswerClarification: async () => undefined,
+    onAnswerClarification: async (input) => {
+      // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
+      if (input.text && input.text.trim()) {
+        await chatController.sendMessage(input.text.trim());
+        return;
+      }
+      if (input.optionId) {
+        const clarificationBlocks = [...chatController.messages]
+          .reverse()
+          .flatMap((message) => message.blocks)
+          .filter((block): block is Extract<AIChatBlock, { kind: 'clarification' }> => block.kind === 'clarification');
+        const optionLabel = clarificationBlocks
+          .flatMap((block) => block.questions)
+          .flatMap((question) => question.options)
+          .find((option) => option.id === input.optionId)?.label;
+        await chatController.sendMessage(optionLabel ?? input.optionId);
+      }
+    },
   });
 
   // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
   const startWeeklyReflectionConversation = React.useCallback(async () => {
     if (reflectionBusy) {
+      return;
+    }
+
+    // 未配置模型时不弹外发确认，直接发送让对话链路给出配置引导提示。
+    if (!parseReady) {
+      chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
       return;
     }
 
@@ -1397,7 +1440,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     } finally {
       setReflectionBusy(false);
     }
-  }, [chatController, effectiveActiveDate, reflectionBusy, reflectionConsent?.confirmed]);
+  }, [chatController, effectiveActiveDate, parseReady, reflectionBusy, reflectionConsent?.confirmed]);
 
   const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
     setReflectionConsent({ confirmed: true, includeJournalExcerpts });
@@ -1487,8 +1530,81 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       void startWeeklyReflectionConversation();
       return;
     }
+    if (phrase === '学业陪跑') {
+      chatController.setComposerText('帮我拆解学习任务：');
+      setInput('帮我拆解学习任务：');
+      return;
+    }
     chatController.setComposerText(phrase);
     setInput(phrase);
+  };
+
+  /** 候选组批量确认：只覆盖低风险新建类（当前为任务候选），逐条复用既有确认命令边界。 */
+  const handleConfirmAllCandidates = async (payload: AIAssistantParsePayload) => {
+    if (!parseResult || payload.tasks.length === 0) {
+      return;
+    }
+    if (!beginConfirmAction('chat-confirm-all')) {
+      return;
+    }
+    let confirmedCount = 0;
+    try {
+      for (const candidate of payload.tasks) {
+        if (!candidate.title.trim()) {
+          continue;
+        }
+        const result = await confirmTaskCandidate(candidate, {
+          defaultPlanDate: effectiveActiveDate,
+        });
+        confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
+        applyAvailableTasks(result.tasks);
+        confirmedCount += 1;
+      }
+      if (confirmedCount > 0) {
+        updateParsedPayload((current) => ({
+          ...current,
+          tasks: current.tasks.filter(
+            (candidate) => !confirmedTaskFingerprintsRef.current.has(
+              createTaskCandidateFingerprint(candidate),
+            ),
+          ),
+        }), (current) => ({
+          ...current,
+          taskIds: current.taskIds.filter(
+            (taskId) => !confirmedTaskFingerprintsRef.current.has(taskId),
+          ),
+        }));
+        showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
+      }
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text: error instanceof Error && error.message.trim()
+          ? error.message
+          : '批量确认写入失败',
+      });
+    } finally {
+      finishConfirmAction();
+    }
+  };
+
+  /** 候选组批量忽略：纯 UI 状态操作，按指纹移除任务候选，不动任何已写入数据。 */
+  const handleIgnoreAllCandidates = (payload: AIAssistantParsePayload) => {
+    if (!parseResult || payload.tasks.length === 0) {
+      return;
+    }
+    const ignoredFingerprints = new Set(
+      payload.tasks.map((candidate) => createTaskCandidateFingerprint(candidate)),
+    );
+    updateParsedPayload((current) => ({
+      ...current,
+      tasks: current.tasks.filter(
+        (candidate) => !ignoredFingerprints.has(createTaskCandidateFingerprint(candidate)),
+      ),
+    }), (current) => ({
+      ...current,
+      taskIds: current.taskIds.filter((taskId) => !ignoredFingerprints.has(taskId)),
+    }));
   };
 
   const upsertMemoryCard = (nextCard: AIMemoryCard) => {
@@ -3250,6 +3366,459 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }));
   };
 
+  const candidateInspectorContent = parseResult ? (
+  <CandidateCards
+    result={parseResult}
+    entrySource={activeEntryContext?.source}
+    availableTasks={availableTasks}
+    availableHabits={availableHabits}
+    activeDate={effectiveActiveDate}
+    taskIds={candidateUiMeta.taskIds}
+    taskUpdateIds={candidateUiMeta.taskUpdateIds}
+    projectProgressIds={candidateUiMeta.projectProgressIds}
+    focusIds={candidateUiMeta.focusIds}
+    dietIds={candidateUiMeta.dietIds}
+    habitRecordIds={candidateUiMeta.habitRecordIds}
+    habitIds={candidateUiMeta.habitIds}
+    waterIntakeIds={candidateUiMeta.waterIntakeIds}
+    busy={interactionBusy}
+    parsing={isParsing}
+    wellnessWriteEnabled={allowWellnessWrites}
+    pendingActionKey={pendingActionKey}
+    clarificationSelections={clarificationSelections}
+    followUpValue={followUpInput}
+    followUpSubmitDisabled={!canSubmitClarification}
+    onFollowUpChange={setFollowUpInput}
+    onFollowUpSubmit={handleClarificationParse}
+    onRetryParse={handleRetryParse}
+    onClarificationSelectionChange={handleClarificationSelectionChange}
+    onConfirmTask={handleConfirmTask}
+    onTaskChange={handleTaskChange}
+    onDismissTask={handleDismissTask}
+    onConfirmTaskUpdate={handleConfirmTaskUpdate}
+    onTaskUpdateChange={handleTaskUpdateChange}
+    onDismissTaskUpdate={handleDismissTaskUpdate}
+    onConfirmProjectProgress={handleConfirmProjectProgress}
+    onProjectProgressChange={handleProjectProgressChange}
+    onDismissProjectProgress={handleDismissProjectProgress}
+    onConfirmDailySummary={handleConfirmDailySummary}
+    onDailySummaryChange={handleDailySummaryChange}
+    onDismissDailySummary={handleDismissDailySummary}
+    onConfirmWeeklyReview={handleConfirmWeeklyReview}
+    onWeeklyReviewChange={handleWeeklyReviewChange}
+    onDismissWeeklyReview={handleDismissWeeklyReview}
+    onSaveMemoryDraftAsPending={handleSaveMemoryDraftAsPending}
+    onConfirmMemoryDraft={handleConfirmMemoryDraft}
+    onDismissMemoryDraft={handleDismissMemoryDraft}
+    onConfirmFocus={handleConfirmFocus}
+    onFocusChange={handleFocusChange}
+    onDismissFocus={handleDismissFocus}
+    onConfirmSleep={handleConfirmSleep}
+    onSleepChange={handleSleepChange}
+    onDismissSleep={handleDismissSleep}
+    onConfirmDiet={handleConfirmDiet}
+    onDietChange={handleDietChange}
+    onDismissDiet={handleDismissDiet}
+    onConfirmHabitRecord={handleConfirmHabitRecord}
+    onHabitRecordChange={handleHabitRecordChange}
+    onDismissHabitRecord={handleDismissHabitRecord}
+    onConfirmHabit={handleConfirmHabit}
+    onHabitChange={handleHabitChange}
+    onHabitInitialRecordChange={handleHabitInitialRecordChange}
+    onDismissHabit={handleDismissHabit}
+    onConfirmWater={handleConfirmWater}
+    onWaterChange={handleWaterChange}
+    onWaterIntakeChange={handleWaterIntakeChange}
+    onAddWaterIntake={handleAddWaterIntake}
+    onRemoveWaterIntake={handleRemoveWaterIntake}
+    onDismissWater={handleDismissWater}
+  />
+  ) : (
+    <p className="ai-inspector-empty">暂无待确认候选，先在对话里描述要整理的内容。</p>
+  );
+
+  const historyInspectorContent = autoActionHistory.length > 0 ? (
+          <Card title="执行记录" size="small">
+  <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+    {autoActionHistory.map((item) => (
+      <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
+        <Text>{item.label}</Text>
+        <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
+      </Space>
+    ))}
+  </Space>
+          </Card>
+  ) : (
+    <p className="ai-inspector-empty">暂无执行记录</p>
+  );
+
+  const evidenceInspectorContent = (
+    <>
+  <Card
+    title="记忆中心"
+    extra={(
+      <Space size={8}>
+        <Tag color={MEMORY_STATUS_META.active.color}>
+          已确认 {activeMemoryCards.length}
+        </Tag>
+        <Tag color={MEMORY_STATUS_META.pending.color}>
+          待确认 {pendingMemoryCards.length}
+        </Tag>
+        <Tag color={MEMORY_STATUS_META.archived.color}>
+          已归档 {archivedMemoryCards.length}
+        </Tag>
+      </Space>
+    )}
+  >
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+      {visibleMemoryCards.length === 0 ? (
+        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          这里会显示已确认和待确认的长期记忆。
+        </Paragraph>
+      ) : null}
+  
+      {pendingMemoryCards.length > 0 ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={PENDING_MEMORY_HINT}
+          description="待确认内容只参与提醒，确认后才进入正式回看。"
+        />
+      ) : null}
+  
+      {visibleMemoryCards.length > 0 ? (
+        <Space wrap>
+          <Button
+            type={memoryFilter === 'all' ? 'primary' : 'default'}
+            onClick={() => setMemoryFilter('all')}
+            disabled={interactionBusy}
+          >
+            查看全部
+          </Button>
+          <Button
+            type={memoryFilter === 'pending' ? 'primary' : 'default'}
+            onClick={() => setMemoryFilter('pending')}
+            disabled={interactionBusy}
+          >
+            只看待确认
+          </Button>
+          <Button
+            type={memoryFilter === 'active' ? 'primary' : 'default'}
+            onClick={() => setMemoryFilter('active')}
+            disabled={interactionBusy}
+          >
+            只看已确认
+          </Button>
+          <Button
+            type={memoryFilter === 'archived' ? 'primary' : 'default'}
+            onClick={() => setMemoryFilter('archived')}
+            disabled={interactionBusy}
+          >
+            只看已归档
+          </Button>
+        </Space>
+      ) : null}
+  
+      {!hasVisibleMemoryCards && visibleMemoryCards.length > 0 ? (
+        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          当前筛选下没有可显示的记忆卡片。
+        </Paragraph>
+      ) : null}
+  
+      {visibleMemorySections.map((section) => (
+        section.cards.length > 0 ? (
+          <div key={section.title}>
+            <Text strong>{section.title}</Text>
+            <Space
+              orientation="vertical"
+              size={12}
+              style={{ width: '100%', marginTop: 8 }}
+            >
+              {section.cards.map((card) => (
+                <Card key={card.id} size="small">
+                  <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                    <Space wrap>
+                      <Text strong>{card.title}</Text>
+                      <Tag color={MEMORY_STATUS_META[card.status].color}>
+                        {MEMORY_STATUS_META[card.status].label}
+                      </Tag>
+                      <Tag color="blue">{MEMORY_KIND_LABELS[card.kind]}</Tag>
+                      <Tag color={MEMORY_RISK_META[card.riskLevel].color}>
+                        {MEMORY_RISK_META[card.riskLevel].label}
+                      </Tag>
+                      <Tag>{Math.round(card.confidence * 100)}%</Tag>
+                      <Tag>{`来源 ${card.sourceRefs.length} 条`}</Tag>
+                      {card.lastConfirmedAt ? (
+                        <Tag>{`确认于 ${formatDateTimeLabel(card.lastConfirmedAt)}`}</Tag>
+                      ) : null}
+                      {card.lastUsedAt ? (
+                        <Tag>{`最近用于回看 ${formatDateTimeLabel(card.lastUsedAt)}`}</Tag>
+                      ) : null}
+                    </Space>
+                    {memoryEdits[card.id] ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        <Input
+                          data-testid={`ai-memory-title-${card.id}`}
+                          value={memoryEdits[card.id].title}
+                          onChange={(event) => handleMemoryEditChange(card.id, { title: event.target.value })}
+                          disabled={interactionBusy}
+                          placeholder="记忆标题"
+                        />
+                        <Input.TextArea
+                          data-testid={`ai-memory-summary-${card.id}`}
+                          value={memoryEdits[card.id].summary}
+                          onChange={(event) => handleMemoryEditChange(card.id, { summary: event.target.value })}
+                          disabled={interactionBusy}
+                          rows={4}
+                          placeholder="记忆说明"
+                        />
+                      </Space>
+                    ) : (
+                      <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                        {card.summary}
+                      </Paragraph>
+                    )}
+                    {card.sourceRefs.length > 0 ? (
+                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                        {card.sourceRefs.map((item, index) => (
+                          <div key={`${card.id}:${item.sourceType}:${item.sourceId}:${index}`}>
+                            <Space wrap>
+                              <Text type="secondary">{item.label}</Text>
+                              <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                              {item.date ? <Tag>{item.date}</Tag> : null}
+                            </Space>
+                            {item.excerpt ? (
+                              <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                                片段：{item.excerpt}
+                              </Paragraph>
+                            ) : null}
+                          </div>
+                        ))}
+                      </Space>
+                    ) : null}
+                    <Space wrap>
+                      {memoryEdits[card.id] ? (
+                        <>
+                          <Button
+                            type="primary"
+                            onClick={() => handleUpdateMemoryCard(card.id)}
+                            disabled={
+                              interactionBusy
+                              || !memoryEdits[card.id].title.trim()
+                              || !memoryEdits[card.id].summary.trim()
+                            }
+                            loading={pendingActionKey === `memory-card:update:${card.id}`}
+                          >
+                            保存记忆
+                          </Button>
+                          <Button
+                            onClick={() => removeMemoryEdit(card.id)}
+                            disabled={interactionBusy}
+                          >
+                            取消编辑
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            aria-label="编辑记忆"
+                            onClick={() => handleStartMemoryEdit(card)}
+                            disabled={interactionBusy}
+                          >
+                            编辑记忆
+                          </Button>
+                          {card.status !== 'active' ? (
+                            <Button
+                              type="primary"
+                              aria-label="确认为已记住"
+                              onClick={() => handleActivateMemoryCard(card.id)}
+                              disabled={interactionBusy}
+                              loading={pendingActionKey === `memory-card:activate:${card.id}`}
+                            >
+                              确认为已记住
+                            </Button>
+                          ) : null}
+                          {card.status !== 'archived' ? (
+                            <Button
+                              aria-label="归档"
+                              onClick={() => handleArchiveMemoryCard(card.id)}
+                              disabled={interactionBusy}
+                              loading={pendingActionKey === `memory-card:archive:${card.id}`}
+                            >
+                              归档
+                            </Button>
+                          ) : null}
+                          <Button
+                            danger
+                            aria-label="删除"
+                            onClick={() => handleDeleteMemoryCard(card.id)}
+                            disabled={interactionBusy}
+                            loading={pendingActionKey === `memory-card:delete:${card.id}`}
+                          >
+                            删除
+                          </Button>
+                        </>
+                      )}
+                    </Space>
+                  </Space>
+                </Card>
+              ))}
+            </Space>
+          </div>
+        ) : null
+      ))}
+    </Space>
+  </Card>
+
+  <Card title="回看">
+    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+      <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        基于已确认记忆和近期记录做本地回看。
+      </Paragraph>
+      <Space.Compact style={{ width: '100%' }}>
+        <Input
+          aria-label="本地回看输入"
+          value={recallQuery}
+          onChange={(event) => setRecallQuery(event.target.value)}
+          placeholder={RECALL_INPUT_PLACEHOLDER}
+          disabled={interactionBusy || isRecalling}
+        />
+        <Button
+          type="primary"
+          onClick={handleRecallSearch}
+          disabled={!recallQuery.trim() || interactionBusy}
+          loading={isRecalling}
+        >
+          开始回看
+        </Button>
+      </Space.Compact>
+  
+      {recallError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="本地回看失败"
+          description={recallError}
+        />
+      ) : null}
+  
+      {recallResult ? (
+        <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+          {recallSummary ? (
+            <Card size="small" title="回看可信度">
+              <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+                <Space wrap>
+                  <Tag color={RECALL_CONFIDENCE_META[recallSummary.confidence].color}>
+                    {RECALL_CONFIDENCE_META[recallSummary.confidence].label}
+                  </Tag>
+                  <Tag>{recallSummary.dominantSourceLabel}</Tag>
+                  <Tag>{`已确认记忆 ${recallSummary.confirmedMemoryCount} 条`}</Tag>
+                  <Tag>{`历史记录 ${recallSummary.historyEvidenceCount} 条`}</Tag>
+                  <Tag>{`来源引用 ${recallSummary.citationCount} 条`}</Tag>
+                </Space>
+                <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                  {recallSummary.rationale}
+                </Paragraph>
+                <Alert
+                  type={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].type}
+                  showIcon
+                  title={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].message}
+                  description={recallSummary.boundaryHint}
+                />
+              </Space>
+            </Card>
+          ) : null}
+          <Card size="small">
+            <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+              {recallResult.answer}
+            </Paragraph>
+          </Card>
+  
+          {recallResult.matchedEvidence.length > 0 ? (
+            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+              {recallMemoryEvidence.length > 0 ? (
+                <div>
+                  <Text strong>回看中的已确认记忆</Text>
+                  <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
+                    {recallMemoryEvidence.map((item) => (
+                      <Card key={item.id} size="small">
+                        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                          <Space wrap>
+                            <Text strong>{item.title}</Text>
+                            <Tag color="green">{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                            {item.date ? <Tag>{item.date}</Tag> : null}
+                          </Space>
+                          <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                            {item.summary}
+                          </Paragraph>
+                          {item.excerpt ? (
+                            <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                              依据片段：{item.excerpt}
+                            </Paragraph>
+                          ) : null}
+                        </Space>
+                      </Card>
+                    ))}
+                  </Space>
+                </div>
+              ) : null}
+  
+              {recallHistoryEvidence.length > 0 ? (
+                <div>
+                  <Text strong>历史记录摘要</Text>
+                  <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
+                    {recallHistoryEvidence.map((item) => (
+                      <Card key={item.id} size="small">
+                        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                          <Space wrap>
+                            <Text strong>{`来源条目：${item.title}`}</Text>
+                            <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
+                            {item.date ? <Tag>{item.date}</Tag> : null}
+                          </Space>
+                          <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                            {item.summary}
+                          </Paragraph>
+                          {item.excerpt ? (
+                            <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                              依据片段：{item.excerpt}
+                            </Paragraph>
+                          ) : null}
+                        </Space>
+                      </Card>
+                    ))}
+                  </Space>
+                </div>
+              ) : null}
+  
+              {recallResult.citations.length > 0 ? (
+                <Card size="small" title="来源引用">
+                  <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {recallResult.citations.map((citation, index) => (
+                      <div key={citation.evidenceId}>
+                        <Space wrap>
+                          <Text strong>{`${index + 1}. ${citation.label}`}</Text>
+                          <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[citation.sourceType]}</Tag>
+                          {citation.date ? <Tag>{citation.date}</Tag> : null}
+                        </Space>
+                        {citation.excerpt ? (
+                          <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                            {citation.excerpt}
+                          </Paragraph>
+                        ) : null}
+                      </div>
+                    ))}
+                  </Space>
+                </Card>
+              ) : null}
+            </Space>
+          ) : null}
+        </Space>
+      ) : null}
+    </Space>
+  </Card>
+    </>
+  );
+
   return (
     <Space orientation="vertical" size={20} style={{ width: '100%' }}>
       <div>
@@ -3299,6 +3868,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
       <ChatShell
         inspectorOpen={chatController.inspectorOpen}
+        isEmpty={chatController.messages.length === 0}
         onToggleInspector={(open) => {
           if (open) {
             chatController.openInspector({ tab: 'history' });
@@ -3307,14 +3877,32 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           chatController.closeInspector();
         }}
         header={(
-          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-            <Space wrap>
-              <Title level={4} style={{ margin: 0 }}>AI 对话助手</Title>
-              <Tag>{sourceLabel ?? 'LifeManager'}</Tag>
-              <Tag>{chatRuntimeSettings.mode}</Tag>
-            </Space>
-            <ModelCapabilityBar badges={capabilityBadges} />
-          </Space>
+          <ChatInfoBar
+            sourceLabel={sourceLabel}
+            activeDate={effectiveActiveDate}
+            mode={chatRuntimeSettings.mode}
+          />
+        )}
+        startup={(
+          <div className="ai-chat-startup" data-testid="ai-chat-startup">
+            <p className="ai-chat-startup__greeting">今天想让我帮你做点什么？</p>
+            <p className="ai-chat-startup__hint">
+              {sourceLabel
+                ? `已结合「${sourceLabel}」的当前上下文，可以直接记录、提问或发起整理。`
+                : '可以直接记录、提问、发起整理，或从下面的入口开始。'}
+            </p>
+            <div className="ai-chat-startup__cards">
+              <button
+                type="button"
+                className="ai-startup-card"
+                aria-label="发起本周复盘"
+                onClick={() => handleQuickPhrase('本周复盘')}
+              >
+                <span className="ai-startup-card__title">本周复盘</span>
+                <span className="ai-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
+              </button>
+            </div>
+          </div>
         )}
         stream={(
           <ChatMessageList
@@ -3322,6 +3910,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             proposals={chatController.proposals}
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
+            runtimeMode={chatRuntimeSettings.mode}
+            onConfirmAllCandidates={handleConfirmAllCandidates}
+            onIgnoreAllCandidates={handleIgnoreAllCandidates}
             onInspect={chatController.openInspector}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
@@ -3336,6 +3927,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             messages={chatController.messages}
             proposals={chatController.proposals}
             executions={chatController.executions}
+            reflectionLetters={reflectionLetters}
+            candidatesContent={candidateInspectorContent}
+            evidenceContent={evidenceInspectorContent}
+            historyContent={historyInspectorContent}
+            onTabSelect={(tab) => chatController.openInspector({ tab })}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
@@ -3347,611 +3943,20 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             model={activeChatModel}
             models={chatModelOptions}
             toolState={chatToolState}
-            quickPhrases={['总结今天', '规划明天', '回看最近记录', '本周复盘']}
-            estimatedTokens={estimateTextTokens(chatController.composerText || input)}
+            quickPhrases={['本周复盘', '学业陪跑']}
             busy={chatController.chatBusy}
+            placeholder={activeEntryContext
+              ? `请结合当前${sourceLabel ?? '页面'}上下文，帮我记录、回看或调整今天和明天的安排：`
+              : '继续追问，或输入指令（如：把周五的任务移到上午）...'}
             onChange={handleChatComposerChange}
             onSend={chatController.sendMessage}
             onModelChange={handleChatModelChange}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}
-            onClearMessages={chatController.clearMessages}
             onClearContext={chatController.clearContext}
-            onExpand={() => chatController.openInspector({ tab: 'history' })}
-            onTranslate={() => undefined}
           />
         )}
       />
-
-      <Row gutter={[16, 16]} align="stretch">
-        <Col xs={24} lg={isDrawerSurface ? 24 : 10}>
-          <AssistantInputPanel
-            value={input}
-            title={sourceUi.inputTitle}
-            intro={sourceUi.intro}
-            placeholder={sourceUi.placeholder}
-            submitLabel={sourceUi.submitLabel}
-            inputDisabled={!configured || inputPanelBusy}
-            submitDisabled={!parseReady || inputPanelBusy}
-            loading={isParsing}
-            helperText={parseGateHint}
-            canRestoreLastDraft={Boolean(recoverableDraft)}
-            lastDraftSavedAt={recoverableDraft?.savedAt ?? null}
-            clearDisabled={interactionBusy || !hasMeaningfulWorkingDraftContent(
-              createWorkingDraftSnapshot(),
-              activeEntryContext,
-            )}
-            restoreDisabled={interactionBusy}
-            onChange={setInput}
-            onSubmit={handleParse}
-            onClear={handleClearParseWorkspace}
-            onRestoreLastDraft={handleRestoreDraft}
-          />
-        </Col>
-        <Col xs={24} lg={isDrawerSurface ? 24 : 14}>
-          <CandidateCards
-            result={parseResult}
-            entrySource={activeEntryContext?.source}
-            availableTasks={availableTasks}
-            availableHabits={availableHabits}
-            activeDate={effectiveActiveDate}
-            taskIds={candidateUiMeta.taskIds}
-            taskUpdateIds={candidateUiMeta.taskUpdateIds}
-            projectProgressIds={candidateUiMeta.projectProgressIds}
-            focusIds={candidateUiMeta.focusIds}
-            dietIds={candidateUiMeta.dietIds}
-            habitRecordIds={candidateUiMeta.habitRecordIds}
-            habitIds={candidateUiMeta.habitIds}
-            waterIntakeIds={candidateUiMeta.waterIntakeIds}
-            busy={interactionBusy}
-            parsing={isParsing}
-            wellnessWriteEnabled={allowWellnessWrites}
-            pendingActionKey={pendingActionKey}
-            clarificationSelections={clarificationSelections}
-            followUpValue={followUpInput}
-            followUpSubmitDisabled={!canSubmitClarification}
-            onFollowUpChange={setFollowUpInput}
-            onFollowUpSubmit={handleClarificationParse}
-            onRetryParse={handleRetryParse}
-            onClarificationSelectionChange={handleClarificationSelectionChange}
-            onConfirmTask={handleConfirmTask}
-            onTaskChange={handleTaskChange}
-            onDismissTask={handleDismissTask}
-            onConfirmTaskUpdate={handleConfirmTaskUpdate}
-            onTaskUpdateChange={handleTaskUpdateChange}
-            onDismissTaskUpdate={handleDismissTaskUpdate}
-            onConfirmProjectProgress={handleConfirmProjectProgress}
-            onProjectProgressChange={handleProjectProgressChange}
-            onDismissProjectProgress={handleDismissProjectProgress}
-            onConfirmDailySummary={handleConfirmDailySummary}
-            onDailySummaryChange={handleDailySummaryChange}
-            onDismissDailySummary={handleDismissDailySummary}
-            onConfirmWeeklyReview={handleConfirmWeeklyReview}
-            onWeeklyReviewChange={handleWeeklyReviewChange}
-            onDismissWeeklyReview={handleDismissWeeklyReview}
-            onSaveMemoryDraftAsPending={handleSaveMemoryDraftAsPending}
-            onConfirmMemoryDraft={handleConfirmMemoryDraft}
-            onDismissMemoryDraft={handleDismissMemoryDraft}
-            onConfirmFocus={handleConfirmFocus}
-            onFocusChange={handleFocusChange}
-            onDismissFocus={handleDismissFocus}
-            onConfirmSleep={handleConfirmSleep}
-            onSleepChange={handleSleepChange}
-            onDismissSleep={handleDismissSleep}
-            onConfirmDiet={handleConfirmDiet}
-            onDietChange={handleDietChange}
-            onDismissDiet={handleDismissDiet}
-            onConfirmHabitRecord={handleConfirmHabitRecord}
-            onHabitRecordChange={handleHabitRecordChange}
-            onDismissHabitRecord={handleDismissHabitRecord}
-            onConfirmHabit={handleConfirmHabit}
-            onHabitChange={handleHabitChange}
-            onHabitInitialRecordChange={handleHabitInitialRecordChange}
-            onDismissHabit={handleDismissHabit}
-            onConfirmWater={handleConfirmWater}
-            onWaterChange={handleWaterChange}
-            onWaterIntakeChange={handleWaterIntakeChange}
-            onAddWaterIntake={handleAddWaterIntake}
-            onRemoveWaterIntake={handleRemoveWaterIntake}
-            onDismissWater={handleDismissWater}
-          />
-        </Col>
-      </Row>
-
-      {showWorkbenchPanels && autoActionHistory.length > 0 ? (
-        <Card title="执行记录" size="small">
-          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-            {autoActionHistory.map((item) => (
-              <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
-                <Text>{item.label}</Text>
-                <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
-              </Space>
-            ))}
-          </Space>
-        </Card>
-      ) : null}
-
-      {showLegacyWorkbenchPanels ? (
-        <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
-          <Card
-            title="学业陪跑"
-            extra={coachResult?.ok ? (
-              <Space size={8}>
-                <Tag color="blue">{`建议 ${coachResult.coached.suggestions.length}`}</Tag>
-                <Tag color="green">{`任务候选 ${coachResult.coached.taskCandidates.length}`}</Tag>
-                <Tag color="orange">{`记忆草稿 ${coachResult.coached.memoryDrafts.length}`}</Tag>
-              </Space>
-            ) : null}
-          >
-            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                结合课程、任务、周回顾和已确认记忆生成建议。
-              </Paragraph>
-              {settings && secretStatus ? (
-                <>
-                  <Input.TextArea
-                    data-testid="ai-coach-input"
-                    aria-label="学业陪跑输入"
-                    value={coachInput}
-                    onChange={(event) => setCoachInput(event.target.value)}
-                    placeholder={COACH_INPUT_PLACEHOLDER}
-                    rows={4}
-                    disabled={!configured || interactionBusy}
-                  />
-                  <Space wrap>
-                    <Button
-                      data-testid="ai-coach-submit"
-                      type="primary"
-                      onClick={handleRunCoach}
-                      disabled={!parseReady || interactionBusy || !coachInput.trim()}
-                      loading={isCoaching}
-                    >
-                      生成学业建议
-                    </Button>
-                  </Space>
-                </>
-              ) : (
-                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  正在读取 AI 配置，稍后即可输入。
-                </Paragraph>
-              )}
-
-              {coachError ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title="学业陪跑失败"
-                  description={coachError}
-                />
-              ) : null}
-
-              {coachResult && !coachResult.ok ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title={coachResult.message}
-                  description={coachResult.error.message}
-                />
-              ) : null}
-
-              {coachResult?.ok ? (
-                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-                  {coachResult.warnings.map((warning) => (
-                    <Alert key={warning} type="warning" showIcon title={warning} />
-                  ))}
-                  <Card size="small" title="本轮判断">
-                    <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                      {coachResult.coached.summary}
-                    </Paragraph>
-                  </Card>
-                  {coachResult.coached.suggestions.length > 0 ? (
-                    <Card size="small" title="下一步建议">
-                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                        {coachResult.coached.suggestions.map((item) => (
-                          <Text key={item}>{`• ${item}`}</Text>
-                        ))}
-                      </Space>
-                    </Card>
-                  ) : null}
-                  {coachResult.coached.clarifications.length > 0 ? (
-                    <Alert
-                      type="info"
-                      showIcon
-                      title="还需要补充的信息"
-                      description={coachResult.coached.clarifications.join('；')}
-                    />
-                  ) : null}
-                  <Space wrap>
-                    <Button
-                      data-testid="ai-coach-import"
-                      type="primary"
-                      onClick={handleImportCoachCandidates}
-                      disabled={interactionBusy || coachImportedCandidateCount === 0}
-                    >
-                      把候选带到候选区
-                    </Button>
-                    <Text type="secondary">
-                      {coachImportedCandidateCount > 0
-                        ? `本轮可导入 ${coachImportedCandidateCount} 条任务/记忆候选`
-                        : '本轮没有可导入的任务或记忆候选'}
-                    </Text>
-                  </Space>
-                </Space>
-              ) : null}
-            </Space>
-          </Card>
-        </Col>
-
-        <Col xs={24} lg={12}>
-          <Card
-            title="记忆中心"
-            extra={(
-              <Space size={8}>
-                <Tag color={MEMORY_STATUS_META.active.color}>
-                  已确认 {activeMemoryCards.length}
-                </Tag>
-                <Tag color={MEMORY_STATUS_META.pending.color}>
-                  待确认 {pendingMemoryCards.length}
-                </Tag>
-                <Tag color={MEMORY_STATUS_META.archived.color}>
-                  已归档 {archivedMemoryCards.length}
-                </Tag>
-              </Space>
-            )}
-          >
-            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-              {visibleMemoryCards.length === 0 ? (
-                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  这里会显示已确认和待确认的长期记忆。
-                </Paragraph>
-              ) : null}
-
-              {pendingMemoryCards.length > 0 ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title={PENDING_MEMORY_HINT}
-                  description="待确认内容只参与提醒，确认后才进入正式回看。"
-                />
-              ) : null}
-
-              {visibleMemoryCards.length > 0 ? (
-                <Space wrap>
-                  <Button
-                    type={memoryFilter === 'all' ? 'primary' : 'default'}
-                    onClick={() => setMemoryFilter('all')}
-                    disabled={interactionBusy}
-                  >
-                    查看全部
-                  </Button>
-                  <Button
-                    type={memoryFilter === 'pending' ? 'primary' : 'default'}
-                    onClick={() => setMemoryFilter('pending')}
-                    disabled={interactionBusy}
-                  >
-                    只看待确认
-                  </Button>
-                  <Button
-                    type={memoryFilter === 'active' ? 'primary' : 'default'}
-                    onClick={() => setMemoryFilter('active')}
-                    disabled={interactionBusy}
-                  >
-                    只看已确认
-                  </Button>
-                  <Button
-                    type={memoryFilter === 'archived' ? 'primary' : 'default'}
-                    onClick={() => setMemoryFilter('archived')}
-                    disabled={interactionBusy}
-                  >
-                    只看已归档
-                  </Button>
-                </Space>
-              ) : null}
-
-              {!hasVisibleMemoryCards && visibleMemoryCards.length > 0 ? (
-                <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                  当前筛选下没有可显示的记忆卡片。
-                </Paragraph>
-              ) : null}
-
-              {visibleMemorySections.map((section) => (
-                section.cards.length > 0 ? (
-                  <div key={section.title}>
-                    <Text strong>{section.title}</Text>
-                    <Space
-                      orientation="vertical"
-                      size={12}
-                      style={{ width: '100%', marginTop: 8 }}
-                    >
-                      {section.cards.map((card) => (
-                        <Card key={card.id} size="small">
-                          <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                            <Space wrap>
-                              <Text strong>{card.title}</Text>
-                              <Tag color={MEMORY_STATUS_META[card.status].color}>
-                                {MEMORY_STATUS_META[card.status].label}
-                              </Tag>
-                              <Tag color="blue">{MEMORY_KIND_LABELS[card.kind]}</Tag>
-                              <Tag color={MEMORY_RISK_META[card.riskLevel].color}>
-                                {MEMORY_RISK_META[card.riskLevel].label}
-                              </Tag>
-                              <Tag>{Math.round(card.confidence * 100)}%</Tag>
-                              <Tag>{`来源 ${card.sourceRefs.length} 条`}</Tag>
-                              {card.lastConfirmedAt ? (
-                                <Tag>{`确认于 ${formatDateTimeLabel(card.lastConfirmedAt)}`}</Tag>
-                              ) : null}
-                              {card.lastUsedAt ? (
-                                <Tag>{`最近用于回看 ${formatDateTimeLabel(card.lastUsedAt)}`}</Tag>
-                              ) : null}
-                            </Space>
-                            {memoryEdits[card.id] ? (
-                              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                                <Input
-                                  data-testid={`ai-memory-title-${card.id}`}
-                                  value={memoryEdits[card.id].title}
-                                  onChange={(event) => handleMemoryEditChange(card.id, { title: event.target.value })}
-                                  disabled={interactionBusy}
-                                  placeholder="记忆标题"
-                                />
-                                <Input.TextArea
-                                  data-testid={`ai-memory-summary-${card.id}`}
-                                  value={memoryEdits[card.id].summary}
-                                  onChange={(event) => handleMemoryEditChange(card.id, { summary: event.target.value })}
-                                  disabled={interactionBusy}
-                                  rows={4}
-                                  placeholder="记忆说明"
-                                />
-                              </Space>
-                            ) : (
-                              <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                {card.summary}
-                              </Paragraph>
-                            )}
-                            {card.sourceRefs.length > 0 ? (
-                              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                                {card.sourceRefs.map((item, index) => (
-                                  <div key={`${card.id}:${item.sourceType}:${item.sourceId}:${index}`}>
-                                    <Space wrap>
-                                      <Text type="secondary">{item.label}</Text>
-                                      <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
-                                      {item.date ? <Tag>{item.date}</Tag> : null}
-                                    </Space>
-                                    {item.excerpt ? (
-                                      <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                        片段：{item.excerpt}
-                                      </Paragraph>
-                                    ) : null}
-                                  </div>
-                                ))}
-                              </Space>
-                            ) : null}
-                            <Space wrap>
-                              {memoryEdits[card.id] ? (
-                                <>
-                                  <Button
-                                    type="primary"
-                                    onClick={() => handleUpdateMemoryCard(card.id)}
-                                    disabled={
-                                      interactionBusy
-                                      || !memoryEdits[card.id].title.trim()
-                                      || !memoryEdits[card.id].summary.trim()
-                                    }
-                                    loading={pendingActionKey === `memory-card:update:${card.id}`}
-                                  >
-                                    保存记忆
-                                  </Button>
-                                  <Button
-                                    onClick={() => removeMemoryEdit(card.id)}
-                                    disabled={interactionBusy}
-                                  >
-                                    取消编辑
-                                  </Button>
-                                </>
-                              ) : (
-                                <>
-                                  <Button
-                                    aria-label="编辑记忆"
-                                    onClick={() => handleStartMemoryEdit(card)}
-                                    disabled={interactionBusy}
-                                  >
-                                    编辑记忆
-                                  </Button>
-                                  {card.status !== 'active' ? (
-                                    <Button
-                                      type="primary"
-                                      aria-label="确认为已记住"
-                                      onClick={() => handleActivateMemoryCard(card.id)}
-                                      disabled={interactionBusy}
-                                      loading={pendingActionKey === `memory-card:activate:${card.id}`}
-                                    >
-                                      确认为已记住
-                                    </Button>
-                                  ) : null}
-                                  {card.status !== 'archived' ? (
-                                    <Button
-                                      aria-label="归档"
-                                      onClick={() => handleArchiveMemoryCard(card.id)}
-                                      disabled={interactionBusy}
-                                      loading={pendingActionKey === `memory-card:archive:${card.id}`}
-                                    >
-                                      归档
-                                    </Button>
-                                  ) : null}
-                                  <Button
-                                    danger
-                                    aria-label="删除"
-                                    onClick={() => handleDeleteMemoryCard(card.id)}
-                                    disabled={interactionBusy}
-                                    loading={pendingActionKey === `memory-card:delete:${card.id}`}
-                                  >
-                                    删除
-                                  </Button>
-                                </>
-                              )}
-                            </Space>
-                          </Space>
-                        </Card>
-                      ))}
-                    </Space>
-                  </div>
-                ) : null
-              ))}
-            </Space>
-          </Card>
-        </Col>
-
-        <Col xs={24} lg={12}>
-          <Card title="回看">
-            <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                基于已确认记忆和近期记录做本地回看。
-              </Paragraph>
-              <Space.Compact style={{ width: '100%' }}>
-                <Input
-                  aria-label="本地回看输入"
-                  value={recallQuery}
-                  onChange={(event) => setRecallQuery(event.target.value)}
-                  placeholder={RECALL_INPUT_PLACEHOLDER}
-                  disabled={interactionBusy || isRecalling}
-                />
-                <Button
-                  type="primary"
-                  onClick={handleRecallSearch}
-                  disabled={!recallQuery.trim() || interactionBusy}
-                  loading={isRecalling}
-                >
-                  开始回看
-                </Button>
-              </Space.Compact>
-
-              {recallError ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title="本地回看失败"
-                  description={recallError}
-                />
-              ) : null}
-
-              {recallResult ? (
-                <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-                  {recallSummary ? (
-                    <Card size="small" title="回看可信度">
-                      <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                        <Space wrap>
-                          <Tag color={RECALL_CONFIDENCE_META[recallSummary.confidence].color}>
-                            {RECALL_CONFIDENCE_META[recallSummary.confidence].label}
-                          </Tag>
-                          <Tag>{recallSummary.dominantSourceLabel}</Tag>
-                          <Tag>{`已确认记忆 ${recallSummary.confirmedMemoryCount} 条`}</Tag>
-                          <Tag>{`历史记录 ${recallSummary.historyEvidenceCount} 条`}</Tag>
-                          <Tag>{`来源引用 ${recallSummary.citationCount} 条`}</Tag>
-                        </Space>
-                        <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                          {recallSummary.rationale}
-                        </Paragraph>
-                        <Alert
-                          type={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].type}
-                          showIcon
-                          title={RECALL_DOMINANT_SOURCE_ALERT_META[recallSummary.dominantSource].message}
-                          description={recallSummary.boundaryHint}
-                        />
-                      </Space>
-                    </Card>
-                  ) : null}
-                  <Card size="small">
-                    <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                      {recallResult.answer}
-                    </Paragraph>
-                  </Card>
-
-                  {recallResult.matchedEvidence.length > 0 ? (
-                    <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                      {recallMemoryEvidence.length > 0 ? (
-                        <div>
-                          <Text strong>回看中的已确认记忆</Text>
-                          <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
-                            {recallMemoryEvidence.map((item) => (
-                              <Card key={item.id} size="small">
-                                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                                  <Space wrap>
-                                    <Text strong>{item.title}</Text>
-                                    <Tag color="green">{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
-                                    {item.date ? <Tag>{item.date}</Tag> : null}
-                                  </Space>
-                                  <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                    {item.summary}
-                                  </Paragraph>
-                                  {item.excerpt ? (
-                                    <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                      依据片段：{item.excerpt}
-                                    </Paragraph>
-                                  ) : null}
-                                </Space>
-                              </Card>
-                            ))}
-                          </Space>
-                        </div>
-                      ) : null}
-
-                      {recallHistoryEvidence.length > 0 ? (
-                        <div>
-                          <Text strong>历史记录摘要</Text>
-                          <Space orientation="vertical" size={10} style={{ width: '100%', marginTop: 8 }}>
-                            {recallHistoryEvidence.map((item) => (
-                              <Card key={item.id} size="small">
-                                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                                  <Space wrap>
-                                    <Text strong>{`来源条目：${item.title}`}</Text>
-                                    <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[item.sourceType]}</Tag>
-                                    {item.date ? <Tag>{item.date}</Tag> : null}
-                                  </Space>
-                                  <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                    {item.summary}
-                                  </Paragraph>
-                                  {item.excerpt ? (
-                                    <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                      依据片段：{item.excerpt}
-                                    </Paragraph>
-                                  ) : null}
-                                </Space>
-                              </Card>
-                            ))}
-                          </Space>
-                        </div>
-                      ) : null}
-
-                      {recallResult.citations.length > 0 ? (
-                        <Card size="small" title="来源引用">
-                          <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                            {recallResult.citations.map((citation, index) => (
-                              <div key={citation.evidenceId}>
-                                <Space wrap>
-                                  <Text strong>{`${index + 1}. ${citation.label}`}</Text>
-                                  <Tag>{EVIDENCE_SOURCE_TYPE_LABELS[citation.sourceType]}</Tag>
-                                  {citation.date ? <Tag>{citation.date}</Tag> : null}
-                                </Space>
-                                {citation.excerpt ? (
-                                  <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
-                                    {citation.excerpt}
-                                  </Paragraph>
-                                ) : null}
-                              </div>
-                            ))}
-                          </Space>
-                        </Card>
-                      ) : null}
-                    </Space>
-                  ) : null}
-                </Space>
-              ) : null}
-            </Space>
-          </Card>
-        </Col>
-        </Row>
-      ) : null}
-
       <ReflectionConsentModal
         open={reflectionConsentOpen}
         pack={reflectionConsentPack}

@@ -397,8 +397,9 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('[data-testid^="ai-chat-reflection-letter-"]').length).toBe(1);
     });
-    expect(container.querySelector('[data-testid^="ai-chat-reflection-letter-"]')?.textContent)
-      .toContain('本周任务推进整体稳定');
+    // 正式版信息架构：对话流内是轻摘要卡，信全文在右侧详情栏查看。
+    await fireEvent.click(screen.getByRole('button', { name: '在详情栏查看全文' }));
+    expect(await screen.findByText('本周任务推进整体稳定。')).toBeInTheDocument();
     expect(container.textContent).toContain('确认后才会写入任务');
 
     // 同会话二次触发：不再弹确认，直接发送。
@@ -417,7 +418,7 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     fireEvent.click(await screen.findByRole('button', { name: '本周复盘' }));
 
     await waitFor(() => {
-      expect(screen.getByText('先配置 provider、Base URL、模型和 API Key。')).toBeInTheDocument();
+      expect(screen.getAllByText('先配置 provider、Base URL、模型和 API Key。').length).toBeGreaterThan(0);
     });
     expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
     expect(runReflectionMock).not.toHaveBeenCalled();
@@ -430,7 +431,7 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     fireEvent.click(await screen.findByTestId('reflection-consent-confirm'));
 
     const confirmButton = await waitFor(() => {
-      const button = screen.getByRole('button', { name: '确认' });
+      const button = screen.getByRole('button', { name: '确认行动' });
       expect(button).toBeInTheDocument();
       return button;
     });

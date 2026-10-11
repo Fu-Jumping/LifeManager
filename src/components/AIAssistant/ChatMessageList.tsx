@@ -1,14 +1,23 @@
-import { Button, Card, Space, Tag, Typography } from 'antd';
+import { Button, Tag } from 'antd';
 import { ActionProposalCards } from './ActionProposalCards';
-import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
+import {
+  CandidateGroupCard,
+  ClarificationCard,
+  ExecutionCard,
+  ReflectionLetterSummaryCard,
+} from './chatCards';
+import { getModelModeLabel } from './chatCardUtils';
+import { isReflectionProposalId } from '../../services/reflectionActionBridge';
 import type { ReflectionLetter } from '../../types';
 import type { AIInspectorSelection } from './useAIChatController';
+import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
-  AIAssistantParsePayload,
   AIActionExecution,
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIModelRuntimeMode,
+  AIAssistantParsePayload,
 } from '../../types/ai';
 
 export interface ChatMessageListProps {
@@ -17,30 +26,25 @@ export interface ChatMessageListProps {
   executions: AIActionExecution[];
   /** 复盘信件数据源：reflection-letter 块按 letterId 查找渲染。 */
   reflectionLetters?: ReflectionLetter[];
+  /** 消息头模式徽章（只展示，不可切换）。 */
+  runtimeMode: AIModelRuntimeMode;
+  /** 候选组批量确认/忽略：由页面按现有命令边界编排（批量仅覆盖低风险新建类）。 */
+  onConfirmAllCandidates: (payload: AIAssistantParsePayload) => void;
+  onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
   onInspect: (selection: AIInspectorSelection) => void;
   onConfirmProposal: (proposalId: string) => void;
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
-  onAnswerClarification: (input: {
-    questionId: string;
-    optionId?: string;
-    text?: string;
-  }) => void;
+  onAnswerClarification: (input: AIClarificationAnswerInput) => void;
 }
 
-const countCandidates = (payload: AIAssistantParsePayload): number =>
-  payload.tasks.length
-  + payload.taskUpdates.length
-  + (payload.projectProgressCandidates?.length ?? 0)
-  + (payload.dailySummaryDraft ? 1 : 0)
-  + (payload.weeklyReviewDraft ? 1 : 0)
-  + (payload.sleepCandidate ? 1 : 0)
-  + payload.focusCandidates.length
-  + payload.dietCandidates.length
-  + payload.habitRecordCandidates.length
-  + payload.habitCandidates.length
-  + (payload.waterCandidate ? 1 : 0)
-  + (payload.memoryDrafts?.length ?? 0);
+const formatTime = (iso: string): string => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+};
 
 const renderBlock = (
   block: AIChatBlock,
@@ -48,116 +52,122 @@ const renderBlock = (
   props: ChatMessageListProps,
 ) => {
   if (block.kind === 'text') {
-    return <Typography.Paragraph>{block.text}</Typography.Paragraph>;
+    return (
+      <p key={`${message.id}-text`} className="ai-chat-message__text">{block.text}</p>
+    );
   }
 
   if (block.kind === 'analysis-summary') {
     return (
-      <Card
-        size="small"
-        title={block.title}
+      <section
+        key={`${message.id}-analysis`}
+        className="ai-card ai-card--analysis"
         role="region"
         aria-label={`分析摘要 ${block.title}`}
       >
-        <Typography.Text>{block.summary}</Typography.Text>
-      </Card>
+        <div className="ai-card__header">
+          <span className="ai-card__title">{block.title}</span>
+        </div>
+        <p className="ai-card__meta">{block.summary}</p>
+        {block.metrics?.length ? (
+          <ul className="ai-card__metrics">
+            {block.metrics.map((metric) => (
+              <li key={metric.label}>
+                <span>{metric.label}</span>
+                <strong>{metric.value}</strong>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
     );
   }
 
   if (block.kind === 'citations') {
     return (
-      <Space wrap>
+      <div key={`${message.id}-citations`} className="ai-chat-citations">
+        <span className="ai-chat-citations__label">依据：</span>
         {block.citations.map((citation) => (
-          <Tag key={citation.evidenceId}>{citation.label}</Tag>
+          <Button
+            key={citation.evidenceId}
+            size="small"
+            type="text"
+            className="ai-chip"
+            aria-label={`查看依据 ${citation.label}`}
+            onClick={() => props.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
+          >
+            {citation.label}
+          </Button>
         ))}
-      </Space>
+      </div>
     );
   }
 
   if (block.kind === 'warning') {
     return (
-      <Space orientation="vertical">
+      <div key={`${message.id}-warning`} className="ai-chat-warnings" role="alert">
         {block.warnings.map((warning) => (
           <Tag key={warning} color="warning">{warning}</Tag>
         ))}
-      </Space>
+      </div>
     );
   }
 
   if (block.kind === 'candidate-set') {
-    const count = countCandidates(block.payload);
     return (
-      <Button onClick={() => props.onInspect({
-        tab: 'candidates',
-        blockId: message.id,
-      })}
-      aria-label={`候选摘要 ${count}`}
-      >
-        {`候选 ${count}`}
-      </Button>
+      <CandidateGroupCard
+        key={`${message.id}-candidates`}
+        payload={block.payload}
+        onConfirmAll={() => props.onConfirmAllCandidates(block.payload)}
+        onIgnoreAll={() => props.onIgnoreAllCandidates(block.payload)}
+        onInspect={() => props.onInspect({ tab: 'candidates', blockId: message.id })}
+      />
     );
   }
 
   if (block.kind === 'action-proposal') {
     const selected = props.proposals.filter((proposal) =>
       block.proposalIds.includes(proposal.id));
+    const reflectionVariant = block.proposalIds.length > 0
+      && block.proposalIds.every((proposalId) => isReflectionProposalId(proposalId));
+
     return (
       <ActionProposalCards
+        key={`${message.id}-actions`}
         proposals={selected}
         executions={props.executions}
+        variant={reflectionVariant ? 'reflection' : 'default'}
         onConfirm={props.onConfirmProposal}
         onReject={props.onRejectProposal}
         onUndo={props.onUndoExecution}
-        onInspect={(proposalId) => props.onInspect({
-          tab: 'actions',
-          proposalId,
-        })}
+        onInspect={(proposalId) => props.onInspect({ tab: 'actions', proposalId })}
       />
     );
   }
 
   if (block.kind === 'execution-status') {
     return (
-      <Space orientation="vertical" role="status" aria-label="执行状态">
+      <div key={`${message.id}-executions`} className="ai-card-stack">
         {props.executions
           .filter((execution) => block.executionIds.includes(execution.id))
           .map((execution) => (
-            <Tag key={execution.id} color="success">
-              {execution.resultSummary}
-            </Tag>
+            <ExecutionCard
+              key={execution.id}
+              execution={execution}
+              onUndo={props.onUndoExecution}
+            />
           ))}
-      </Space>
+      </div>
     );
   }
 
   if (block.kind === 'clarification') {
     return (
-      <Space orientation="vertical">
-        {block.questions.map((question) => (
-          <Card
-            key={question.id}
-            size="small"
-            title={question.question}
-            role="group"
-            aria-label={`澄清 ${question.question}`}
-          >
-            <Space wrap>
-              {question.options.map((option) => (
-                <Button
-                  key={option.id}
-                  size="small"
-                  onClick={() => props.onAnswerClarification({
-                    questionId: question.id,
-                    optionId: option.id,
-                  })}
-                >
-                  {option.label}
-                </Button>
-              ))}
-            </Space>
-          </Card>
-        ))}
-      </Space>
+      <ClarificationCard
+        key={`${message.id}-clarification`}
+        questions={block.questions}
+        onAnswer={props.onAnswerClarification}
+      />
     );
   }
 
@@ -168,43 +178,33 @@ const renderBlock = (
     }
 
     return (
-      <article
-        className="weekly-reflection-letter ai-chat-reflection-letter"
-        data-testid={`ai-chat-reflection-letter-${block.letterId}`}
-      >
-        <header className="weekly-reflection-letter-header">
-          <Typography.Title level={5} style={{ margin: 0 }}>
-            本周复盘
-          </Typography.Title>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {letter.weekStart} 至 {letter.weekEnd}
-            {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
-          </Typography.Text>
-        </header>
-        <ReflectionLetterBody letter={letter} testIdPrefix={`ai-chat-reflection-${block.letterId}`} />
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          复盘内容只保存在本机（数据分级 S1），不会进入云同步。
-        </Typography.Text>
-      </article>
+      <ReflectionLetterSummaryCard
+        key={`${message.id}-letter`}
+        letter={letter}
+        onInspect={(letterId) => props.onInspect({
+          tab: 'evidence',
+          citationId: letterId,
+        })}
+      />
     );
   }
 
   if (block.kind === 'tool-call') {
     return (
-      <Space wrap>
+      <div key={`${message.id}-tools`} className="ai-chat-citations">
         {block.toolCalls.map((toolCall) => (
           <Button
             key={toolCall.id}
-            aria-label={`工具调用 ${toolCall.toolName}`}
-            onClick={() => props.onInspect({
-              tab: 'tools',
-              toolCallId: toolCall.id,
-            })}
+            size="small"
+            type="text"
+            className="ai-chip"
+            aria-label={`查看工具调用 ${toolCall.toolName}`}
+            onClick={() => props.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
           >
             {toolCall.toolName}
           </Button>
         ))}
-      </Space>
+      </div>
     );
   }
 
@@ -217,13 +217,35 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
       <article
         key={message.id}
         className={`ai-chat-message ai-chat-message--${message.role}`}
-        aria-label={`${message.role} 消息`}
+        aria-label={`${message.role === 'user' ? '我' : 'AI 助手'} 消息`}
       >
-        {message.blocks.map((block, index) => (
-          <div key={`${message.id}-${block.kind}-${index}`}>
-            {renderBlock(block, message, props)}
-          </div>
-        ))}
+        {message.role === 'assistant' ? (
+          <header className="ai-chat-message__head">
+            <span className="ai-chat-avatar ai-chat-avatar--assistant" aria-hidden="true">苗</span>
+            <span className="ai-chat-message__author">AI 助手</span>
+            <span className="ai-chat-message__time">{formatTime(message.createdAt)}</span>
+            <span
+              className="ai-chat-message__mode"
+              data-status={message.status}
+            >
+              {message.status === 'streaming'
+                ? `${getModelModeLabel(props.runtimeMode)} · 生成中`
+                : message.status === 'failed'
+                  ? '发送失败'
+                  : `${getModelModeLabel(props.runtimeMode)} · 已完成`}
+            </span>
+          </header>
+        ) : null}
+        <div className="ai-chat-message__body">
+          {message.blocks.map((block, index) => (
+            <div key={`${message.id}-${block.kind}-${index}`}>
+              {renderBlock(block, message, props)}
+            </div>
+          ))}
+          {message.errorMessage ? (
+            <p className="ai-chat-message__error" role="alert">{message.errorMessage}</p>
+          ) : null}
+        </div>
       </article>
     ))}
   </div>

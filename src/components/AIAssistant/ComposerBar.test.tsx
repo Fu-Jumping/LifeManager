@@ -10,10 +10,7 @@ const renderComposer = () => {
     onModelChange: vi.fn(),
     onToolStateChange: vi.fn(),
     onQuickPhrase: vi.fn(),
-    onClearMessages: vi.fn(),
     onClearContext: vi.fn(),
-    onExpand: vi.fn(),
-    onTranslate: vi.fn(),
   };
 
   render(
@@ -30,9 +27,9 @@ const renderComposer = () => {
         knowledgeBase: false,
         mcp: false,
       }}
-      quickPhrases={['总结今天', '规划明天']}
-      estimatedTokens={42}
+      quickPhrases={['本周复盘', '学业陪跑']}
       busy={false}
+      placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
       {...handlers}
     />,
   );
@@ -41,28 +38,43 @@ const renderComposer = () => {
 };
 
 describe('ComposerBar', () => {
-  it('renders the single chat composer and model selector', () => {
+  it('renders the single chat composer, model selector, and placeholder', () => {
     renderComposer();
 
     expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('帮我整理今天');
+    expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveAttribute(
+      'placeholder',
+      '继续追问，或输入指令（如：把周五的任务移到上午）...',
+    );
     expect(screen.getByLabelText('模型')).toHaveValue('gpt-test');
   });
 
-  it('routes model, tool, quick phrase, and command actions', () => {
+  it('exposes exactly the six capability pills and no legacy entries', () => {
+    renderComposer();
+
+    expect(screen.getByRole('button', { name: '联网增强' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本地知识库与日志' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本周复盘' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '学业陪跑' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清空上下文' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '本地记录' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '翻译' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
+  });
+
+  it('routes model, tool toggle, quick phrase, and clear-context actions', () => {
     const handlers = renderComposer();
 
     fireEvent.change(screen.getByLabelText('模型'), {
       target: { value: 'deep-test' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '联网' }));
-    fireEvent.click(screen.getByRole('button', { name: '知识库' }));
-    fireEvent.click(screen.getByRole('button', { name: 'MCP' }));
-    fireEvent.click(screen.getByRole('button', { name: '本地记录' }));
-    fireEvent.click(screen.getByRole('button', { name: '总结今天' }));
-    fireEvent.click(screen.getByRole('button', { name: '清消息' }));
-    fireEvent.click(screen.getByRole('button', { name: '清上下文' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开输入' }));
-    fireEvent.click(screen.getByRole('button', { name: '翻译' }));
+    fireEvent.click(screen.getByRole('button', { name: '联网增强' }));
+    fireEvent.click(screen.getByRole('button', { name: '本地知识库与日志' }));
+    fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
+    fireEvent.click(screen.getByRole('button', { name: '学业陪跑' }));
+    fireEvent.click(screen.getByRole('button', { name: '清空上下文' }));
 
     expect(handlers.onModelChange).toHaveBeenCalledWith('deep-test');
     expect(handlers.onToolStateChange).toHaveBeenCalledWith({
@@ -77,17 +89,18 @@ describe('ComposerBar', () => {
       knowledgeBase: true,
       mcp: false,
     });
-    expect(handlers.onQuickPhrase).toHaveBeenCalledWith('总结今天');
-    expect(handlers.onClearMessages).toHaveBeenCalled();
+    expect(handlers.onQuickPhrase).toHaveBeenCalledWith('本周复盘');
+    expect(handlers.onQuickPhrase).toHaveBeenCalledWith('学业陪跑');
     expect(handlers.onClearContext).toHaveBeenCalled();
-    expect(handlers.onExpand).toHaveBeenCalled();
-    expect(handlers.onTranslate).toHaveBeenCalled();
   });
 
-  it('shows estimated token count and sends the message', () => {
+  it('marks enabled tool pills and sends the message', () => {
     const handlers = renderComposer();
 
-    expect(screen.getByText('42 tokens')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 

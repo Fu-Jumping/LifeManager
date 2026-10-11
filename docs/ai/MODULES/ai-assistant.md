@@ -2,11 +2,11 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-05-24
+最后更新时间：2026-10-11
 
 ## 1. 模块边界
 
-AI 助手当前已有四层，其中聊天 UI 仍是第一版功能原型：
+AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11）：
 
 - 渲染层：`src/pages/AIAssistant/*` + `src/components/AIAssistant/*`
 - 共享解析层：`src/shared/ai/*`
@@ -19,8 +19,25 @@ AI 助手当前已有四层，其中聊天 UI 仍是第一版功能原型：
 - 真正落库走 commands / repositories 边界
 - 结构化输出必须匹配 schema，再进入候选卡编辑和确认
 - parse 结果现在会保留规范化报告警告，命令确认前会走共享候选校验，不再把字段级问题静默吞掉
-- 下一阶段聊天助手仍必须让模型只提出候选或动作 proposal，实际写入继续走 commands / repositories
+- 聊天助手仍必须让模型只提出候选或动作 proposal，实际写入继续走 commands / repositories
 - 低风险动作可以自动执行，但必须可撤销；中高风险动作必须确认；删除、批量、同步、账号、设备、API key 类动作默认阻断
+
+## 2. 正式版壳层（2026-10-11 重绘）
+
+聊天 UI 已从 AntD 功能原型升级为正式版壳层。只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器未变：
+
+- `ChatShell.tsx`：三段式工作台（信息条/对话流/输入区）+ 右侧详情栏；空会话为启动态（composer 居中 + 引导卡，首条消息后沉底）；详情栏宽度可拖拽（`useInspectorResize.ts`，会话内记忆）；启动态与对话态均提供「展开/收起详情」
+- `ChatInfoBar.tsx`：顶部信息条（来源 | 日期 | 模式徽章）；无来源页显示「全局对话」；连接状态不做常驻显示（用户拍板，判定逻辑保留）
+- `ChatMessageList.tsx`：气泡布局 + block 分发；assistant 消息头带运行模式徽章（如「标准 · 已完成」，只展示不可切换）；失败消息显示 errorMessage
+- `chatCards.tsx` + `chatCardUtils.ts`：流内卡片 renderer——候选摘要组（`CandidateGroupCard`，组级「确认全部」仅对低风险新建类开放，含任务更新/睡眠修改时退化为「去确认」；可流内展开摘要行）、澄清卡（选项 + 自由补充输入）、执行状态卡（撤销/已撤销/失败）、复盘信轻摘要卡（标题+周期+数据充分度标注，全文在详情栏）
+- `ActionProposalCards.tsx`：换皮为正式卡（确认/拒绝/撤销、只读 before/after diff、风险徽章）；`variant='reflection'` 用于周复盘行动提案（确认行动/婉拒）
+- `InspectorPanel.tsx`：顶部横排五 tab（候选/动作/依据/工具/历史）+ slot props（candidatesContent/evidenceContent/toolsContent/historyContent 由页面注入）；`selection.citationId` 命中信件 id 时在依据页显示复盘信全文（ReflectionLetterBody）
+- `ComposerBar.tsx`：两行结构（能力胶囊行 + 输入行）；胶囊=模型选择/联网增强/本地知识库与日志/清空上下文/本周复盘/学业陪跑；占位文案分场景（有来源页用上下文句式，无来源用通用指令句式）；MCP/翻译/清消息/展开输入/字数估算入口已移除（能力保留在代码层）
+- 页面集成：`src/pages/AIAssistant/index.tsx`——旧功能区块（整理今日内容/执行记录/学业陪跑/记忆中心/回看）已从页面移除，能力迁入详情栏 slots（依据=记忆中心+回看；历史=执行记录；候选=完整编辑）；对话流澄清回答经 `onAnswerClarification` 转为追加对话消息；批量确认经 `handleConfirmAllCandidates` 逐条复用 `confirmTaskCandidate` 命令边界
+- `App.tsx` 将 AI 助手页（key `'11'`）加入共享温室背景页面集合
+- 样式：`src/pages/AIAssistant/index.css` 按 `docs/product/material-layering-spec.md` L1/L2/L3 分层实现，绿色胶囊主按钮基线沿用 `--lm-primary-action-*`
+
+「本周复盘」快捷指令（双入口合同的一半）与「学业陪跑」快捷指令保留在输入区；本周复盘另有启动态引导卡入口。
 
 ## 2. 关键文件
 
@@ -312,9 +329,12 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/shared/ai/entrySourceUi.ts`
 - `src/components/AIAssistant/useAIChatController.ts`
 - `src/components/AIAssistant/ChatShell.tsx`
+- `src/components/AIAssistant/ChatInfoBar.tsx`
+- `src/components/AIAssistant/chatCards.tsx`
+- `src/components/AIAssistant/chatCardUtils.ts`
+- `src/components/AIAssistant/useInspectorResize.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
-- `src/components/AIAssistant/ModelCapabilityBar.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/ActionProposalCards.tsx`
 - `src/services/aiChatOrchestrator.ts`
@@ -330,7 +350,7 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/commands/aiChat.ts`
 - `src/services/aiActionSafety.test.ts`
 
-设计文档中的 `ChatStream / InlineSummaryCard / CandidateSummaryGroup / ActionDiffCard / EvidenceSummaryCard / ClarificationCard` 是长期 renderer 拆分方向；当前第一版可由 `ChatMessageList / ActionProposalCards / InspectorPanel / CandidateCards` 临时承载，不要把同名文件是否存在当成完成度判断。
+设计文档中的 `ChatStream / InlineSummaryCard / CandidateSummaryGroup / ActionDiffCard / EvidenceSummaryCard / ClarificationCard` renderer 拆分方向已在正式版壳层落地（`ChatMessageList` + `chatCards.tsx` + `ActionProposalCards`）；`CandidateCards` 仍是详情栏候选页签的完整编辑 renderer。
 
 UI 实现注意：
 

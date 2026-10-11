@@ -508,18 +508,26 @@ export const createAIChatOrchestrator = (
   ): Promise<RunAIChatTurnResult> => {
     const result = await parseInput(createParseInput(input));
 
-    return complete(input, [
+    const blocks: AIChatBlock[] = [
       {
         kind: 'text',
         text: result.ok
           ? '我已把这段内容整理成候选项，你可以继续确认或编辑。'
           : result.message,
       },
-      {
-        kind: 'candidate-set',
-        payload: result.parsed,
-      },
-    ]);
+    ];
+    if (result.ok && result.parsed.clarificationQuestions.length > 0) {
+      blocks.push({
+        kind: 'clarification',
+        questions: result.parsed.clarificationQuestions,
+      });
+    }
+    blocks.push({
+      kind: 'candidate-set',
+      payload: result.parsed,
+    });
+
+    return complete(input, blocks);
   };
 
   const handleWeeklyReflection = async (

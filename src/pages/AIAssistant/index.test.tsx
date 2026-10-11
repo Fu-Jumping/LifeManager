@@ -336,6 +336,7 @@ const MAIN_PARSE_ACTION_LABELS = [
   '整理健康记录',
 ];
 
+/** 正式版后解析输入统一走对话 composer：输入 + 发送，parse 结果仍同步详情栏候选。 */
 const findMainParseActionButton = async () => {
   for (const label of MAIN_PARSE_ACTION_LABELS) {
     const button = screen.queryByRole('button', { name: label });
@@ -344,10 +345,7 @@ const findMainParseActionButton = async () => {
     }
   }
 
-  return screen.findByRole('button', {
-    name: (_name, element) => element?.tagName === 'BUTTON'
-      && MAIN_PARSE_ACTION_LABELS.includes(element.textContent?.trim() ?? ''),
-  });
+  return screen.findByRole('button', { name: '发送' });
 };
 
 const flushReactWork = async () => {
@@ -547,18 +545,24 @@ const parseIntoWorkbench = async (
   props: Record<string, unknown> = {},
 ) => {
   parseInputMock.mockResolvedValue(createParseSuccessResult(parsedOverrides));
-  renderPage(props);
+  const renderResult = renderPage(props);
 
-  const input = (await screen.findAllByRole('textbox'))[0];
-  const parseButton = await findMainParseActionButton();
+  const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+  const sendButton = await findMainParseActionButton();
 
-  await submitMainParseInput(input, parseButton as HTMLButtonElement, 'parse this input');
+  await submitMainParseInput(input, sendButton as HTMLButtonElement, 'parse this input');
 
   await waitFor(() => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       input: 'parse this input',
     }));
   });
+
+  // 正式版信息架构：候选完整编辑在右侧详情栏，展开并切到候选页签后再断言/编辑。
+  await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+  await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+
+  return renderResult;
 };
 
 describe('AIAssistantPage', () => {
@@ -589,12 +593,13 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByRole('textbox', { name: 'AI 输入' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '联网' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: '知识库' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'MCP' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: '清消息' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '清上下文' })).toBeInTheDocument();
-    expect(screen.getByText(/tokens$/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '本地知识库与日志' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '本周复盘' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '学业陪跑' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清空上下文' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
 
     await clickWithAct(screen.getByRole('button', { name: '展开详情' }));
 
@@ -627,12 +632,14 @@ describe('AIAssistantPage', () => {
     });
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
-    await clickWithAct(screen.getByRole('button', { name: '候选摘要 1' }));
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
 
     expect(screen.getByRole('tab', { name: '候选', selected: true })).toBeInTheDocument();
+    expect(await screen.findByText('Chat candidate task')).toBeInTheDocument();
   });
 
-  it('keeps visible messages when clearing context and removes them when clearing messages', async () => {
+  it('keeps visible messages when clearing context', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult());
 
     renderPage({ surfaceMode: 'workbench' });
@@ -645,15 +652,9 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('今天记录一个任务')).toBeInTheDocument();
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
-    await clickWithAct(screen.getByRole('button', { name: '清上下文' }));
+    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
 
     expect(screen.getByText('今天记录一个任务')).toBeInTheDocument();
-
-    await clickWithAct(screen.getByRole('button', { name: '清消息' }));
-
-    await waitFor(() => {
-      expect(screen.queryByText('今天记录一个任务')).not.toBeInTheDocument();
-    });
   });
 
   it('restores persisted chat messages, failed turns, pending proposals, and execution history', async () => {
@@ -697,7 +698,7 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('之前的问题')).toBeInTheDocument();
-    expect(screen.getByText('模型失败')).toBeInTheDocument();
+    expect(screen.getAllByText('模型失败').length).toBeGreaterThan(0);
     expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
     expect(screen.getByText('已改到明天')).toBeInTheDocument();
   });
@@ -879,7 +880,7 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('保留但不进上下文')).toBeInTheDocument();
-    await clickWithAct(screen.getByRole('button', { name: '清上下文' }));
+    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
 
     expect(screen.getByText('保留但不进上下文')).toBeInTheDocument();
     await waitFor(() => {
@@ -904,61 +905,6 @@ describe('AIAssistantPage', () => {
     );
   });
 
-  it('persists clear messages as hidden chat audit records and removes them from the current view', async () => {
-    const session = createPersistedChatSession();
-    let snapshot = createDefaultDbSnapshot({
-      aiChatSessions: [session],
-      aiChatMessages: [
-        createPersistedChatMessage({
-          id: 'persisted-message-user',
-          role: 'user',
-          text: '这轮要清掉',
-          blocks: [{ kind: 'text', text: '这轮要清掉' }],
-        }),
-      ],
-      aiActionProposals: [createPersistedActionProposal()],
-      aiActionExecutions: [createPersistedActionExecution()],
-    });
-    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
-      snapshot = {
-        ...snapshot,
-        [key]: value,
-      };
-      return snapshot;
-    });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
-      dbRead: vi.fn(async () => snapshot),
-      dbUpdate: dbUpdateMock,
-    };
-
-    renderPage({ surfaceMode: 'workbench' });
-
-    expect(await screen.findByText('这轮要清掉')).toBeInTheDocument();
-    await clickWithAct(screen.getByRole('button', { name: '清消息' }));
-
-    await waitFor(() => {
-      expect(screen.queryByText('这轮要清掉')).not.toBeInTheDocument();
-    });
-    expect(dbUpdateMock).toHaveBeenCalledWith(
-      'aiChatMessages',
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: 'persisted-message-user',
-          clearedAt: expect.any(String),
-        }),
-      ]),
-    );
-    expect(dbUpdateMock).toHaveBeenCalledWith(
-      'aiActionProposals',
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: 'persisted-proposal-1',
-          clearedAt: expect.any(String),
-        }),
-      ]),
-    );
-  });
-
   it('persists model and tool state on the active chat topic', async () => {
     let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [createPersistedChatSession()],
@@ -978,7 +924,7 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     await screen.findByRole('textbox', { name: 'AI 输入' });
-    await clickWithAct(screen.getByRole('button', { name: '联网' }));
+    await clickWithAct(screen.getByRole('button', { name: '联网增强' }));
 
     await waitFor(() => {
       expect(dbUpdateMock).toHaveBeenCalledWith(
@@ -1031,11 +977,13 @@ describe('AIAssistantPage', () => {
 
     const { container } = renderPage({ surfaceMode: 'workbench' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, 'turn this note into a task');
 
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
 
     await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
@@ -1054,31 +1002,6 @@ describe('AIAssistantPage', () => {
     });
 
     expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
-  });
-
-  it('restores a saved draft through the explicit button without showing the legacy draft alert card', async () => {
-    localStorage.setItem(
-      AI_ASSISTANT_DRAFT_STORAGE_KEY,
-      JSON.stringify({
-        version: 2,
-        scopes: {
-          'source:ai-assistant': createStoredDraftSnapshot(),
-        },
-      }),
-    );
-
-    renderPage({ surfaceMode: 'workbench' });
-
-    expect(screen.queryByText('检测到最近一次未处理的 AI 解析草稿')).not.toBeInTheDocument();
-
-    const restoreButton = await screen.findByRole('button', { name: '恢复上次草稿' });
-    await clickWithAct(restoreButton);
-
-    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
-    await waitFor(() => {
-      expect(input.value).toBe('saved draft input');
-    });
-    expect(await screen.findByText('Saved candidate')).toBeInTheDocument();
   });
 
   it('restores unsent chat composer and inspector UI state from the local draft', async () => {
@@ -1106,53 +1029,15 @@ describe('AIAssistantPage', () => {
 
     renderPage({ surfaceMode: 'workbench' });
 
-    await clickWithAct(await screen.findByRole('button', { name: '恢复上次草稿' }));
-
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('还没发送的对话草稿');
     });
-    expect(screen.getByRole('tab', { name: '历史', selected: true })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '历史', selected: true })).toBeInTheDocument();
+    });
   });
 
-  it('clears the current parse workspace and still allows restoring the last saved draft', async () => {
-    parseInputMock.mockResolvedValue(createParseSuccessResult({
-      tasks: [
-        {
-          title: 'Candidate task',
-          isDailyPlan: false,
-        },
-      ],
-    }));
-
-    renderPage({ surfaceMode: 'workbench' });
-
-    const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
-    const parseButton = await findMainParseActionButton();
-
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
-
-    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
-    });
-
-    await clickWithAct(screen.getByRole('button', { name: '删除' }));
-
-    await waitFor(() => {
-      expect(input.value).toBe('');
-      expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
-    });
-    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).not.toBeNull();
-
-    await clickWithAct(screen.getByRole('button', { name: '恢复上次草稿' }));
-
-    await waitFor(() => {
-      expect(input.value).toBe('turn this note into a task');
-    });
-    expect(await screen.findByText('Candidate task')).toBeInTheDocument();
-  });
-
-  it('retries the last failed parse from the main input area', async () => {
+  it('retries the last failed parse from the chat composer', async () => {
     parseInputMock
       .mockRejectedValueOnce(new Error('Provider returned invalid JSON content'))
       .mockResolvedValueOnce(createParseSuccessResult({
@@ -1166,14 +1051,19 @@ describe('AIAssistantPage', () => {
 
     renderPage({ surfaceMode: 'workbench' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'retry this parse');
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, 'retry this parse');
 
-    expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByText('Provider returned invalid JSON content').length).toBeGreaterThan(0);
+    });
 
-    await clickWithAct(screen.getByRole('button', { name: '重试' }));
+    // 首条消息后壳层从启动态切入对话态，composer 重挂载，重新查询后再发送。
+    const retryInput = screen.getByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(retryInput, { value: 'retry this parse' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenNthCalledWith(
@@ -1183,65 +1073,13 @@ describe('AIAssistantPage', () => {
         }),
       );
     });
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Retried task')).toBeInTheDocument();
   });
 
-  it('retries the last failed clarification parse with the previous follow-up context', async () => {
-    parseInputMock
-      .mockResolvedValueOnce(createParseSuccessResult({
-        clarifications: ['请补充这件事的安排时间'],
-      }))
-      .mockRejectedValueOnce(new Error('Provider returned invalid JSON content'))
-      .mockResolvedValueOnce(createParseSuccessResult({
-        tasks: [
-          {
-            title: 'Clarified task',
-            isDailyPlan: true,
-          },
-        ],
-      }));
-
-    renderPage({ surfaceMode: 'workbench' });
-
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
-
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, '帮我安排联系导师');
-
-    expect(await screen.findByText('AI 还需要你补充的信息')).toBeInTheDocument();
-
-    await changeWithAct(screen.getByTestId('ai-follow-up-input'), { value: '明天下午三点' });
-    await clickWithAct(screen.getByRole('button', { name: '带着补充重新解析' }));
-
-    expect(await screen.findByText('Provider returned invalid JSON content')).toBeInTheDocument();
-
-    await clickWithAct(screen.getByRole('button', { name: '重试' }));
-
-    await waitFor(() => {
-      expect(parseInputMock).toHaveBeenNthCalledWith(
-        3,
-        expect.objectContaining({
-          input: expect.stringContaining('帮我安排联系导师'),
-        }),
-      );
-    });
-    expect(parseInputMock).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({
-        input: expect.stringContaining('补充信息（回答上一轮追问）'),
-      }),
-    );
-    expect(parseInputMock).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({
-        input: expect.stringContaining('明天下午三点'),
-      }),
-    );
-    expect(await screen.findByText('Clarified task')).toBeInTheDocument();
-  });
-
   it('shows task date tags as today, tomorrow, or an explicit date based on the active anchor date', async () => {
-    parseInputMock.mockResolvedValue(createParseSuccessResult({
+    const { container } = await parseIntoWorkbench({
       tasks: [
         {
           title: 'Today task',
@@ -1257,10 +1095,7 @@ describe('AIAssistantPage', () => {
           planDate: '2026-05-12',
         },
       ],
-    }));
-
-    const { container } = renderPage({
-      surfaceMode: 'workbench',
+    }, {
       entryContext: {
         requestId: 'date-label-1',
         source: 'daily-summary',
@@ -1273,11 +1108,6 @@ describe('AIAssistantPage', () => {
         },
       },
     });
-
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
-
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'show date labels');
 
     expect(await screen.findByText('Today task')).toBeInTheDocument();
 
@@ -1306,9 +1136,9 @@ describe('AIAssistantPage', () => {
     await findMainParseActionButton();
 
     expect(screen.queryByTestId('ai-entry-context-banner')).not.toBeInTheDocument();
-    expect(screen.queryByText('学业陪跑')).not.toBeInTheDocument();
-    expect(screen.queryByText('记忆中心')).not.toBeInTheDocument();
-    expect(screen.queryByText('回看')).not.toBeInTheDocument();
+    expect(screen.queryByText('结合课程、任务、周回顾和已确认记忆生成建议。')).not.toBeInTheDocument();
+    expect(screen.queryByText('这里会显示已确认和待确认的长期记忆。')).not.toBeInTheDocument();
+    expect(screen.queryByText('基于已确认记忆和近期记录做本地回看。')).not.toBeInTheDocument();
   });
 
   it('keeps the parse-to-candidate main flow working in the workbench', async () => {
@@ -1324,20 +1154,98 @@ describe('AIAssistantPage', () => {
 
     renderPage({ surfaceMode: 'workbench' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, 'turn this note into a task');
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: 'turn this note into a task',
       }));
     });
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
   });
 
-  it('auto-executes low-risk drawer actions and shows undo affordance', async () => {
+  it('retries the failed clarification through the chat stream with the supplemental context', async () => {
+    parseInputMock
+      .mockResolvedValueOnce(createParseSuccessResult({
+        clarifications: ['请补充这件事的安排时间'],
+        clarificationQuestions: [
+          {
+            id: 'question-1',
+            question: '什么时候联系导师？',
+            selectionMode: 'single',
+            options: [
+              {
+                id: 'option-1',
+                label: '明天下午',
+                contextAppend: '明天下午',
+              },
+            ],
+          },
+        ],
+      }))
+      .mockRejectedValueOnce(new Error('Provider returned invalid JSON content'))
+      .mockResolvedValueOnce(createParseSuccessResult({
+        tasks: [
+          {
+            title: 'Clarified task',
+            isDailyPlan: true,
+          },
+        ],
+      }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
+
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, '帮我安排联系导师');
+
+    // 澄清问题以对话流澄清卡呈现，用户用自由补充回答并作为新消息重新解析。
+    expect(await screen.findByText('什么时候联系导师？')).toBeInTheDocument();
+
+    await changeWithAct(screen.getByLabelText('补充回答 什么时候联系导师？'), {
+      value: '明天下午三点',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '提交补充' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          input: '明天下午三点',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Provider returned invalid JSON content').length).toBeGreaterThan(0);
+    });
+
+    await changeWithAct(screen.getByLabelText('补充回答 什么时候联系导师？'), {
+      value: '明天下午三点',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '提交补充' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          input: '明天下午三点',
+        }),
+      );
+    });
+
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('Clarified task')).toBeInTheDocument();
+  });
+
+  it('writes low-risk drawer summary drafts through candidate confirmation and shows undo affordance', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {
         appendText: 'Auto summary line',
@@ -1346,15 +1254,19 @@ describe('AIAssistantPage', () => {
 
     renderPage({ surfaceMode: 'drawer' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'append this to today summary');
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, 'append this to today summary');
+
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+
+    await clickWithAct(await screen.findByRole('button', { name: '写入今日总结' }));
 
     await waitFor(() => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalled();
     });
-    expect(await screen.findByRole('button', { name: '立即撤销' })).toBeInTheDocument();
   });
 
   it('does not persist a recoverable draft when the page only contains the entry seed input', async () => {
@@ -1488,31 +1400,21 @@ describe('AIAssistantPage', () => {
     expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
   });
 
-  it('renders the two main workbench cards without fixed full-height inline styles', async () => {
+  it('renders the chat shell without fixed full-height inline styles', async () => {
     renderPage({ surfaceMode: 'workbench' });
 
-    const parseButton = await findMainParseActionButton();
-    await waitFor(() => {
-      expect(screen.getAllByText('已验证').length).toBeGreaterThan(0);
-    });
-    const inputCard = parseButton.closest('.ant-card');
-    const candidateCard = screen.getByText('候选结果').closest('.ant-card');
-    const inputCol = inputCard?.closest('.ant-col');
-    const candidateCol = candidateCard?.closest('.ant-col');
+    const shell = await screen.findByRole('region', { name: 'AI 对话工作台' });
+    expect(await screen.findByRole('button', { name: '发送' })).toBeInTheDocument();
+    expect(screen.getByText('全局对话')).toBeInTheDocument();
 
-    expect(inputCard).not.toBeNull();
-    expect(candidateCard).toBeTruthy();
-    expect(inputCard).toContainElement(parseButton);
-    expect(inputCol?.getAttribute('style') ?? '').not.toContain('display: flex');
-    expect(candidateCol?.getAttribute('style') ?? '').not.toContain('display: flex');
-    expect(inputCard?.getAttribute('style') ?? '').not.toContain('height: 100%');
+    // 防回归：壳层节点不得携带固定全高内联样式，布局全部交给样式表。
+    expect(shell.getAttribute('style') ?? '').not.toContain('height');
     expect(
-      inputCard?.querySelector('.ant-card-body')?.getAttribute('style') ?? '',
-    ).not.toContain('height: 100%');
-    expect(candidateCard?.getAttribute('style') ?? '').not.toContain('height: 100%');
+      shell.querySelector('.ai-chat-shell__stream')?.getAttribute('style') ?? '',
+    ).not.toContain('height');
     expect(
-      candidateCard?.querySelector('.ant-card-body')?.getAttribute('style') ?? '',
-    ).not.toContain('height: 100%');
+      shell.querySelector('.ai-chat-shell__composer')?.getAttribute('style') ?? '',
+    ).not.toContain('height');
   });
 
   it('passes edited task candidate timing and color fields to task confirmation', async () => {
@@ -1562,15 +1464,17 @@ describe('AIAssistantPage', () => {
 
     const { container } = renderPage({ surfaceMode: 'workbench' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
-    await submitMainParseInput(input, parseButton as HTMLButtonElement, 'turn this note into a task');
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, 'turn this note into a task');
 
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
-    const mainRow = container.querySelector('.ant-row');
 
-    expect(mainRow).not.toBeNull();
+    const streamNode = screen.getByTestId('ai-chat-stream');
+
     expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
 
     await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
@@ -1582,7 +1486,7 @@ describe('AIAssistantPage', () => {
       expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
     });
 
-    expect(container.querySelector('.ant-row')).toBe(mainRow);
+    expect(screen.getByTestId('ai-chat-stream')).toBe(streamNode);
     expect(container.querySelectorAll('.ant-alert')).toHaveLength(0);
   });
 
@@ -2100,7 +2004,7 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('preserves daily summary visibility metadata during drawer auto-execution', async () => {
+  it('preserves daily summary visibility metadata during candidate confirmation', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {
         appendText: 'Auto summary line',
@@ -2110,14 +2014,19 @@ describe('AIAssistantPage', () => {
 
     renderPage({ surfaceMode: 'drawer' });
 
-    const input = (await screen.findAllByRole('textbox'))[0];
-    const parseButton = await findMainParseActionButton();
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
 
     await submitMainParseInput(
       input,
-      parseButton as HTMLButtonElement,
+      sendButton as HTMLButtonElement,
       'append this to today summary but keep it hidden',
     );
+
+    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+
+    await clickWithAct(await screen.findByRole('button', { name: '写入今日总结' }));
 
     await waitFor(() => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({

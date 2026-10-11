@@ -102,19 +102,26 @@ const message: AIChatMessage = {
   ],
 };
 
+const baseProps = {
+  proposals: [proposal],
+  executions: [execution],
+  runtimeMode: 'standard' as const,
+  onConfirmAllCandidates: vi.fn(),
+  onIgnoreAllCandidates: vi.fn(),
+  onConfirmProposal: vi.fn(),
+  onRejectProposal: vi.fn(),
+  onUndoExecution: vi.fn(),
+  onAnswerClarification: vi.fn(),
+};
+
 describe('ChatMessageList', () => {
   it('renders narrative blocks before operation cards and exposes inspect actions', () => {
     const onInspect = vi.fn();
     render(
       <ChatMessageList
+        {...baseProps}
         messages={[message]}
-        proposals={[proposal]}
-        executions={[execution]}
         onInspect={onInspect}
-        onConfirmProposal={vi.fn()}
-        onRejectProposal={vi.fn()}
-        onUndoExecution={vi.fn()}
-        onAnswerClarification={vi.fn()}
       />,
     );
 
@@ -122,38 +129,93 @@ describe('ChatMessageList', () => {
     expect(screen.getByText('睡眠偏晚')).toBeInTheDocument();
     expect(screen.getAllByText('统计页导出').length).toBeGreaterThan(0);
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
-    expect(screen.getByText('候选 0')).toBeInTheDocument();
+    expect(screen.getByText('0 条候选待确认')).toBeInTheDocument();
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
     expect(screen.getByText('已执行')).toBeInTheDocument();
     expect(screen.getByText('选哪一条？')).toBeInTheDocument();
     expect(screen.getByText('web.search')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('候选 0'));
-    fireEvent.click(screen.getByText('web.search'));
+    fireEvent.click(screen.getByRole('button', { name: '去确认' }));
+    fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
+    fireEvent.click(screen.getByRole('button', { name: '查看工具调用 web.search' }));
 
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'evidence' }));
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
   });
 
   it('exposes accessible summary card names without depending on final visual shells', () => {
     render(
       <ChatMessageList
+        {...baseProps}
         messages={[message]}
-        proposals={[proposal]}
-        executions={[execution]}
         onInspect={vi.fn()}
-        onConfirmProposal={vi.fn()}
-        onRejectProposal={vi.fn()}
-        onUndoExecution={vi.fn()}
-        onAnswerClarification={vi.fn()}
       />,
     );
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '候选摘要 0' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '候选摘要' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: '执行状态' })).toHaveTextContent('已执行');
+    expect(screen.getByRole('status', { name: '执行状态 已执行' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '澄清 选哪一条？' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '工具调用 web.search' })).toBeInTheDocument();
+  });
+
+  it('shows the runtime mode badge on assistant messages and keeps freeform clarification input', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('标准 · 已完成')).toBeInTheDocument();
+    expect(screen.getByLabelText('补充回答 选哪一条？')).toBeInTheDocument();
+  });
+
+  it('offers confirm-all only for low-risk task candidates and falls back to inspect otherwise', () => {
+    const onInspect = vi.fn();
+    const onConfirmAllCandidates = vi.fn();
+    const payload = createEmptyAIAssistantParsePayload();
+    payload.tasks.push({
+      title: '写周报',
+      isDailyPlan: false,
+    });
+    const userMessage: AIChatMessage = {
+      id: 'message-2',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'complete',
+      blocks: [{ kind: 'candidate-set', payload }],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...message, blocks: [{ kind: 'candidate-set', payload }] }]}
+        onConfirmAllCandidates={onConfirmAllCandidates}
+        onInspect={onInspect}
+      />,
+    );
+
+    // 仅低风险任务候选：显示「确认全部」并批量回调
+    fireEvent.click(screen.getByRole('button', { name: '确认全部' }));
+    expect(onConfirmAllCandidates).toHaveBeenCalledWith(payload);
+
+    // 含任务更新/睡眠修改：退化为「去确认」并跳详情栏
+    const riskyPayload = createEmptyAIAssistantParsePayload();
+    riskyPayload.tasks.push({ title: '新任务', isDailyPlan: false });
+    riskyPayload.taskUpdates.push({ title: '调整任务' });
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...userMessage, blocks: [{ kind: 'candidate-set', payload: riskyPayload }] }]}
+        onConfirmAllCandidates={onConfirmAllCandidates}
+        onInspect={onInspect}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '去确认' }));
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
   });
 });

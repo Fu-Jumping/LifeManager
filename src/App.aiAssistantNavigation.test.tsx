@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { useState, type ReactNode } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import App from './App';
+
+const advanceSharedGreenhouseTransition = async () => {
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 900));
+  });
+};
 
 type MockLaunchRequest = {
   source: string;
@@ -454,6 +460,8 @@ describe('App AI assistant navigation', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
+    // AI 页已加入共享温室背景集合：从每日总结切换有约 900ms 的背景过渡，等待页面挂载。
+    await advanceSharedGreenhouseTransition();
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('每日总结');
