@@ -291,6 +291,22 @@ export interface ReflectionLetterAction {
   status: ReflectionLetterActionStatus;
   confirmedTaskId?: string;
   rewrittenTitle?: string;
+  actionExecutionId?: string;
+}
+
+export interface AIReflectionOperationDigestItem {
+  commandLabel: string;
+  resultSummary: string;
+  executedAt: string;
+  executor: 'auto' | 'user-confirmed';
+  undone: boolean;
+}
+
+export interface AIReflectionOperationDigest {
+  weekStart: string;
+  weekEnd: string;
+  summary: string;
+  items: AIReflectionOperationDigestItem[];
 }
 
 export interface ReflectionLetterLastWeekReview {
@@ -312,6 +328,7 @@ export interface ReflectionLetter {
   encouragement: string;
   privacyLevel: 'S1-local';
   derivedFrom: string[];
+  aiOperationDigest?: AIReflectionOperationDigest;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;

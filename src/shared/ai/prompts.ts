@@ -239,7 +239,7 @@ export const buildReflectionSystemPrompt = (): string => [
   '证据原则：每条观察必须基于给定数据，并在 evidence 里写出支撑它的数据事实（例如「睡眠 03-09 至 03-15：记录 6 天，平均 7.2 小时」）；数据不足时只能写线索级判断，不许下结论。',
   'dataStatus 语义：sufficient 表示数据足够支撑结论；limited 表示数据不足，只能作为线索提及。',
   'suggestedAction 原则：只提一个具体、小到本周就能完成的行动；标题只描述行为本身（例如「本周尝试 23:30 前入睡」），禁止写情绪、心理或人格归因。',
-  'lastWeekReviewComment：如果给了上周行动，就用一两句话客观回顾它完成了没有，不评判人品；没有上周行动时返回空字符串。',
+  'lastWeekReviewComment：如果给了上周行动，就根据对账结果用一两句话客观回顾它完成了没有；未完成或被撤销时用温和、不问责的措辞（例如「还没有开始，没关系」），禁止归因人品、情绪或意志力；没有上周行动时返回空字符串。',
   'encouragement：一句真诚、具体的收尾鼓励，点出本周值得肯定的一件小事。',
   '输出必须是 JSON，严格遵守给定 schema，不要输出 JSON 以外的内容。',
 ].join('\n');
@@ -269,6 +269,9 @@ export const buildReflectionUserPrompt = (
       `上周建议的行动：${weekPack.lastWeek.actionTitle}`,
       `行动确认状态：${weekPack.lastWeek.actionStatus}`,
       `对应任务状态：${weekPack.lastWeek.taskStatus}`,
+      `对账：上周 ${weekPack.lastWeek.audit.total} 条行动建议，确认 ${weekPack.lastWeek.audit.confirmedCount} 条，完成 ${weekPack.lastWeek.audit.completedCount} 条`,
+      ...weekPack.lastWeek.audit.notDoneItems.map((item) => `未完成：${item}（还没有开始或已删除任务）`),
+      ...weekPack.lastWeek.audit.aiUndoneItems.map((item) => `已由用户撤销 AI 写入：${item}`),
     ]
     : ['- 没有上周反思信'];
 

@@ -1,5 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { ReflectionLetter, ReflectionLetterAction } from '../types';
+import type {
+  AIReflectionOperationDigest,
+  ReflectionLetter,
+  ReflectionLetterAction,
+} from '../types';
 import {
   reflectionLetterRepository,
   type ReflectionLetterRepository,
@@ -15,6 +19,7 @@ export interface SaveReflectionLetterInput {
   lastWeekReview?: ReflectionLetter['lastWeekReview'];
   encouragement: string;
   derivedFrom: string[];
+  aiOperationDigest?: AIReflectionOperationDigest;
 }
 
 export interface SaveReflectionLetterResult {
@@ -39,7 +44,10 @@ export interface ReflectionLetterCommands {
   listActiveReflectionLetters: () => Promise<ReflectionLetter[]>;
   updateReflectionLetterAction: (
     letterId: string,
-    patch: Partial<Pick<ReflectionLetterAction, 'status' | 'confirmedTaskId' | 'rewrittenTitle'>>,
+    patch: Partial<Pick<
+      ReflectionLetterAction,
+      'status' | 'confirmedTaskId' | 'rewrittenTitle' | 'actionExecutionId'
+    >>,
     nowIso?: string,
   ) => Promise<UpdateReflectionLetterActionResult>;
   softDeleteReflectionLetter: (
@@ -89,6 +97,7 @@ export const createReflectionLetterCommands = (
         encouragement: input.encouragement,
         privacyLevel: 'S1-local',
         derivedFrom: input.derivedFrom,
+        ...(input.aiOperationDigest ? { aiOperationDigest: input.aiOperationDigest } : {}),
         createdAt: targetLetter?.createdAt ?? nowIso,
         updatedAt: nowIso,
         deletedAt: null,

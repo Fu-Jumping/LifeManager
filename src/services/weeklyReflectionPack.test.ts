@@ -177,6 +177,13 @@ describe('weekly reflection pack', () => {
       actionStatus: 'confirmed',
       confirmedTaskId: 'task-42',
       taskStatus: 'completed',
+      audit: {
+        total: 1,
+        confirmedCount: 1,
+        completedCount: 1,
+        notDoneItems: [],
+        aiUndoneItems: [],
+      },
     });
   });
 
@@ -205,6 +212,114 @@ describe('weekly reflection pack', () => {
     expect(pack.lastWeek).toMatchObject({
       letterId: 'letter-prev',
       taskStatus: 'missing',
+      audit: {
+        total: 1,
+        confirmedCount: 0,
+        completedCount: 0,
+        notDoneItems: ['上周建议'],
+        aiUndoneItems: [],
+      },
+    });
+  });
+
+  it('audits a confirmed but unfinished action as not done', () => {
+    const lastLetter: ReflectionLetter = {
+      id: 'letter-prev',
+      weekStart: '2026-03-02',
+      weekEnd: '2026-03-08',
+      generatedAt: '2026-03-08T20:00:00.000Z',
+      observations: [],
+      suggestedAction: {
+        title: '上周行动',
+        status: 'rewritten',
+        confirmedTaskId: 'task-42',
+        rewrittenTitle: '改写后的行动',
+      },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-08T20:00:00.000Z',
+      updatedAt: '2026-03-08T20:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      reflectionLetters: [lastLetter],
+      tasks: [
+        {
+          id: 'task-42',
+          title: '改写后的行动',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-03-08T20:00:00.000Z',
+          updatedAt: '2026-03-09T10:00:00.000Z',
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, { weekStart: WEEK_START, weekEnd: WEEK_END });
+
+    expect(pack.lastWeek).toMatchObject({
+      taskStatus: 'open',
+      audit: {
+        total: 1,
+        confirmedCount: 1,
+        completedCount: 0,
+        notDoneItems: ['改写后的行动'],
+        aiUndoneItems: [],
+      },
+    });
+  });
+
+  it('attributes a missing confirmed task to an undone AI write instead of user inaction', () => {
+    const lastLetter: ReflectionLetter = {
+      id: 'letter-prev',
+      weekStart: '2026-03-02',
+      weekEnd: '2026-03-08',
+      generatedAt: '2026-03-08T20:00:00.000Z',
+      observations: [],
+      suggestedAction: {
+        title: '上周行动',
+        status: 'confirmed',
+        confirmedTaskId: 'task-ai-created',
+      },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-08T20:00:00.000Z',
+      updatedAt: '2026-03-08T20:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      reflectionLetters: [lastLetter],
+      aiActionExecutions: [
+        {
+          id: 'execution-1',
+          proposalId: 'proposal-1',
+          executedAt: '2026-03-08T21:00:00.000Z',
+          executor: 'user-confirmed',
+          commandName: 'task.create',
+          resultSummary: '已创建任务「上周行动」',
+          undoAvailable: true,
+          undoPayload: { kind: 'create-rollback', domain: 'task', recordId: 'task-ai-created' },
+          undoneAt: '2026-03-10T09:00:00.000Z',
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, { weekStart: WEEK_START, weekEnd: WEEK_END });
+
+    expect(pack.lastWeek).toMatchObject({
+      taskStatus: 'missing',
+      audit: {
+        total: 1,
+        confirmedCount: 1,
+        completedCount: 0,
+        notDoneItems: [],
+        aiUndoneItems: ['上周行动'],
+      },
     });
   });
 

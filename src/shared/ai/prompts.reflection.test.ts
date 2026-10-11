@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import { buildReflectionSystemPrompt, buildReflectionUserPrompt } from './prompts';
+import type { WeeklyReflectionPack } from '../../types/ai';
+
+const createPack = (
+  lastWeek: WeeklyReflectionPack['lastWeek'],
+): WeeklyReflectionPack => ({
+  weekStart: '2026-03-09',
+  weekEnd: '2026-03-15',
+  coverage: {
+    task: 1,
+    focus: 0,
+    sleep: 0,
+    diet: 0,
+    water: 0,
+    habit: 0,
+    journal: 0,
+  },
+  derivedFrom: ['tasks'],
+  taskSummary: '本周任务 3 项，完成 1 项，跳过 0 项，完成率 33%',
+  focusSummary: '本周没有专注记录',
+  sleepSummary: '暂无数据',
+  dietSummary: '暂无数据',
+  waterSummary: '暂无数据',
+  habitSummary: '本周没有习惯打卡记录',
+  journalMeta: { count: 0, entries: [] },
+  memoryCardTitles: [],
+  lastWeek,
+});
+
+describe('reflection letter prompts', () => {
+  it('renders the last week audit lines into the user prompt', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack({
+        letterId: 'letter-prev',
+        actionTitle: '上周行动',
+        actionStatus: 'confirmed',
+        confirmedTaskId: 'task-42',
+        taskStatus: 'open',
+        audit: {
+          total: 1,
+          confirmedCount: 1,
+          completedCount: 0,
+          notDoneItems: ['上周行动'],
+          aiUndoneItems: [],
+        },
+      }),
+    );
+
+    expect(prompt).toContain('对账：上周 1 条行动建议，确认 1 条，完成 0 条');
+    expect(prompt).toContain('未完成：上周行动（还没有开始或已删除任务）');
+    expect(prompt).not.toContain('已由用户撤销 AI 写入');
+  });
+
+  it('renders undone AI writes as user-initiated reverts', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack({
+        letterId: 'letter-prev',
+        actionTitle: '上周行动',
+        actionStatus: 'confirmed',
+        confirmedTaskId: 'task-42',
+        taskStatus: 'missing',
+        audit: {
+          total: 1,
+          confirmedCount: 1,
+          completedCount: 0,
+          notDoneItems: [],
+          aiUndoneItems: ['上周行动'],
+        },
+      }),
+    );
+
+    expect(prompt).toContain('已由用户撤销 AI 写入：上周行动');
+  });
+
+  it('keeps the no-last-week fallback unchanged', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack(null),
+    );
+
+    expect(prompt).toContain('- 没有上周反思信');
+    expect(prompt).not.toContain('对账：');
+  });
+
+  it('requires gentle non-blaming wording for the last week review comment', () => {
+    const systemPrompt = buildReflectionSystemPrompt();
+
+    expect(systemPrompt).toContain('对账');
+    expect(systemPrompt).toContain('不问责');
+  });
+});

@@ -219,4 +219,117 @@ describe('reflection letter commands', () => {
     const unknown = await commands.softDeleteReflectionLetter('letter-missing');
     expect(unknown.changed).toBe(false);
   });
+
+  it('persists the AI operation digest on save and drops it on regeneration without one', async () => {
+    const digest = {
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      summary: '本周 AI 共执行 1 项操作（自动 0 项 / 需确认 1 项）',
+      items: [
+        {
+          commandLabel: '新建任务',
+          resultSummary: '已创建任务「早睡」',
+          executedAt: '2026-03-10T09:00:00.000Z',
+          executor: 'user-confirmed' as const,
+          undone: false,
+        },
+      ],
+    };
+    let storedLetters: ReflectionLetter[] = [];
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => storedLetters,
+        writeAll: async (letters) => {
+          storedLetters = letters;
+          return letters;
+        },
+      },
+      createId: () => 'letter-1',
+    });
+
+    const saved = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '下周尝试 23:30 前入睡' },
+        encouragement: '继续加油',
+        derivedFrom: ['sleepRecords'],
+        aiOperationDigest: digest,
+      },
+      '2026-03-15T12:00:00.000Z',
+    );
+    expect(saved.letter.aiOperationDigest).toEqual(digest);
+
+    const regenerated = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T18:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '下周尝试 23:30 前入睡' },
+        encouragement: '继续加油',
+        derivedFrom: ['sleepRecords'],
+      },
+      '2026-03-15T18:00:00.000Z',
+    );
+    expect(regenerated.letter.aiOperationDigest).toBeUndefined();
+  });
+
+  it('supports the action execution id patch and clearing it on undo', async () => {
+    const letter: ReflectionLetter = {
+      id: 'letter-1',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      observations: [baseObservation],
+      suggestedAction: { title: '下周尝试 23:30 前入睡', status: 'suggested' },
+      encouragement: '继续加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleepRecords'],
+      createdAt: '2026-03-15T12:00:00.000Z',
+      updatedAt: '2026-03-15T12:00:00.000Z',
+      deletedAt: null,
+    };
+    let storedLetters: ReflectionLetter[] = [letter];
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => storedLetters,
+        writeAll: async (letters) => {
+          storedLetters = letters;
+          return letters;
+        },
+      },
+    });
+
+    const confirmed = await commands.updateReflectionLetterAction(
+      'letter-1',
+      {
+        status: 'confirmed',
+        confirmedTaskId: 'task-42',
+        actionExecutionId: 'execution-1',
+      },
+      '2026-03-16T09:00:00.000Z',
+    );
+    expect(confirmed.letter?.suggestedAction).toMatchObject({
+      status: 'confirmed',
+      confirmedTaskId: 'task-42',
+      actionExecutionId: 'execution-1',
+    });
+
+    const undone = await commands.updateReflectionLetterAction(
+      'letter-1',
+      {
+        status: 'suggested',
+        confirmedTaskId: undefined,
+        actionExecutionId: undefined,
+      },
+      '2026-03-16T10:00:00.000Z',
+    );
+    expect(undone.letter?.suggestedAction).toEqual({
+      title: '下周尝试 23:30 前入睡',
+      status: 'suggested',
+    });
+  });
 });

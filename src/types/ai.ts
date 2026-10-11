@@ -566,12 +566,21 @@ export interface AIReflectionJournalEntry {
   excerpt?: string;
 }
 
+export interface AIReflectionLastWeekAudit {
+  total: number;
+  confirmedCount: number;
+  completedCount: number;
+  notDoneItems: string[];
+  aiUndoneItems: string[];
+}
+
 export interface AIReflectionLastWeek {
   letterId: string;
   actionTitle: string;
   actionStatus: ReflectionLetter['suggestedAction']['status'];
   confirmedTaskId?: string;
   taskStatus: 'completed' | 'open' | 'missing';
+  audit: AIReflectionLastWeekAudit;
 }
 
 export interface WeeklyReflectionPack {

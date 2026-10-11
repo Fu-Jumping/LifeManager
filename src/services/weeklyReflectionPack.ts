@@ -2,6 +2,7 @@ import type { DBData, ReflectionLetter } from '../types';
 import type {
   AIReflectionCoverage,
   AIReflectionLastWeek,
+  AIReflectionLastWeekAudit,
   WeeklyReflectionPack,
   WeeklyReflectionPackOptions,
 } from '../types/ai';
@@ -51,6 +52,67 @@ const resolveLastWeekTaskStatus = (
   }
 
   return task.status === 'completed' ? 'completed' : 'open';
+};
+
+const isTaskCreateRollbackPayload = (
+  undoPayload: unknown,
+  confirmedTaskId: string,
+): boolean => {
+  if (!undoPayload || typeof undoPayload !== 'object' || Array.isArray(undoPayload)) {
+    return false;
+  }
+
+  const payload = undoPayload as Record<string, unknown>;
+  return payload.kind === 'create-rollback'
+    && payload.domain === 'task'
+    && payload.recordId === confirmedTaskId;
+};
+
+const resolveLastWeekAudit = (
+  snapshot: DBData,
+  lastLetter: ReflectionLetter,
+): AIReflectionLastWeekAudit => {
+  const actionTitle = lastLetter.suggestedAction.rewrittenTitle
+    ?? lastLetter.suggestedAction.title;
+  const actionStatus = lastLetter.suggestedAction.status;
+  const confirmedTaskId = lastLetter.suggestedAction.confirmedTaskId;
+  const confirmed = (actionStatus === 'confirmed' || actionStatus === 'rewritten')
+    && Boolean(confirmedTaskId);
+
+  if (!confirmed || !confirmedTaskId) {
+    return {
+      total: 1,
+      confirmedCount: 0,
+      completedCount: 0,
+      notDoneItems: [actionTitle],
+      aiUndoneItems: [],
+    };
+  }
+
+  const task = snapshot.tasks.find((item) => item.id === confirmedTaskId);
+  if (task && !task.deletedAt) {
+    return {
+      total: 1,
+      confirmedCount: 1,
+      completedCount: task.status === 'completed' ? 1 : 0,
+      notDoneItems: task.status === 'completed' ? [] : [actionTitle],
+      aiUndoneItems: [],
+    };
+  }
+
+  const aiUndone = (snapshot.aiActionExecutions ?? []).some((execution) => (
+    Boolean(execution.undoneAt)
+    && !execution.clearedAt
+    && isTaskCreateRollbackPayload(execution.undoPayload, confirmedTaskId)
+  ));
+
+  return {
+    total: 1,
+    confirmedCount: 1,
+    completedCount: 0,
+    notDoneItems: aiUndone ? [] : [actionTitle],
+    aiUndoneItems: aiUndone ? [actionTitle] : [],
+  };
 };
 
 export const buildWeeklyReflectionPack = (
@@ -106,6 +168,7 @@ export const buildWeeklyReflectionPack = (
         ? { confirmedTaskId: lastLetter.suggestedAction.confirmedTaskId }
         : {}),
       taskStatus: resolveLastWeekTaskStatus(snapshot, lastLetter),
+      audit: resolveLastWeekAudit(snapshot, lastLetter),
     }
     : null;
 
