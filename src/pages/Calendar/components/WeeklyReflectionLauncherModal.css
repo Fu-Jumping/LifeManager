@@ -1,0 +1,56 @@
+/* 周复盘中心弹层（GreenhouseModal 内）——沿用全局变量与信笺既有类，不引入通用卡片拼装。 */
+
+.calendar-reflection-launcher {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.calendar-reflection-launcher__launch {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.calendar-reflection-launcher__schedule {
+    display: flex;
+    flex-direction: column;
+    padding: 12px 16px;
+    border: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.08));
+    border-radius: 10px;
+    background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
+}
+
+.calendar-reflection-launcher__history {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.calendar-reflection-launcher__letter-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.calendar-reflection-launcher__letter-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.08));
+    border-radius: 10px;
+}
+
+.calendar-reflection-launcher__letter-detail {
+    border-top: 1px dashed var(--color-border-subtle, rgba(0, 0, 0, 0.08));
+    padding-top: 12px;
+}
+
+/* 信件视图在弹层内以紧凑字号呈现（复用信笺类，仅做容器级缩放）。 */
+.calendar-reflection-launcher__letter-detail .weekly-reflection-letter {
+    box-shadow: none;
+}

@@ -133,7 +133,7 @@ describe('CalendarPage weekly review entry', () => {
     vi.clearAllMocks();
   });
 
-  it('opens weekly review using the configured Monday-based week range', async () => {
+  it('opens the reflection launcher from the weekly summary button and keeps handwritten review reachable', async () => {
     render(
       <AntdApp>
         <CalendarPage />
@@ -141,6 +141,10 @@ describe('CalendarPage weekly review entry', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+
+    expect(await screen.findByTestId('weekly-reflection-launcher-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-open-handwritten'));
 
     expect(await screen.findByTestId('weekly-review-props')).toHaveTextContent(
       '2026-03-09|2026-03-15',

@@ -40,6 +40,7 @@ const ProgressTaskInfoModal = lazy(() => import('../../components/ProgressTaskIn
 const CourseEditModal = lazy(() => import('./components/CourseEditModal'));
 const CourseDetailModal = lazy(() => import('./components/CourseDetailModal'));
 const WeeklyReviewModal = lazy(() => import('./components/WeeklyReviewModal'));
+const WeeklyReflectionLauncherModal = lazy(() => import('./components/WeeklyReflectionLauncherModal'));
 const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'));
 const calendarFigmaAssets = figmaGreenhouseAssets.calendar;
 const calendarFigmaGroups = figmaGreenhouseAssetGroups.calendar;
@@ -79,6 +80,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   
   // Weekly Review Modal
   const [isWeeklyReviewModalVisible, setIsWeeklyReviewModalVisible] = useState(false);
+  // 周复盘中心（AI 复盘对话入口 + 历史回看 + 定时设置）
+  const [isReflectionLauncherVisible, setIsReflectionLauncherVisible] = useState(false);
   
   // Semester Modal
   const [isSemesterConfigModalVisible, setIsSemesterConfigModalVisible] = useState(false);
@@ -424,7 +427,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     className="calendar-figma-action"
                     onClick={() => {
                         if (!data) {
-                            setIsWeeklyReviewModalVisible(true);
+                            setIsReflectionLauncherVisible(true);
                             return;
                         }
                         const configuredStartOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
@@ -433,11 +436,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                         const isFirstDayOfWeek = currentDate.day() === configuredStartOfWeek;
                         const isViewingCurrentWeek = viewedWeekRange.start.isSame(currentWeekRange.start, 'day');
                         const targetDate = (isFirstDayOfWeek && isViewingCurrentWeek)
-                            ? currentDate.subtract(1, 'week') 
+                            ? currentDate.subtract(1, 'week')
                             : currentDate;
-                            
+
+                        // 手写周回顾沿用既有目标周语义，从复盘中心的次入口打开。
                         setWeeklyReviewDate(targetDate);
-                        setIsWeeklyReviewModalVisible(true);
+                        setIsReflectionLauncherVisible(true);
                     }}
                 >
                     本周总结
@@ -675,6 +679,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     startDate={getWeekRange(weeklyReviewDate, weekStartDay).start}
                     endDate={getWeekRange(weeklyReviewDate, weekStartDay).end}
                     onOpenAIAssistant={onOpenAIAssistant}
+                />
+            ) : null}
+
+            {isReflectionLauncherVisible ? (
+                <WeeklyReflectionLauncherModal
+                    visible={isReflectionLauncherVisible}
+                    onClose={() => setIsReflectionLauncherVisible(false)}
+                    viewedWeekStart={startOfWeek.format('YYYY-MM-DD')}
+                    viewedWeekEnd={endOfWeek.format('YYYY-MM-DD')}
+                    viewedDate={currentDate.format('YYYY-MM-DD')}
+                    onOpenAIAssistant={onOpenAIAssistant}
+                    onOpenHandwrittenReview={() => setIsWeeklyReviewModalVisible(true)}
                 />
             ) : null}
         </Suspense>

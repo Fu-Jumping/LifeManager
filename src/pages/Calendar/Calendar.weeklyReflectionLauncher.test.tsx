@@ -1,0 +1,277 @@
+import { App as AntdApp } from 'antd';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReflectionLetter } from '../../types';
+import CalendarPage from './index';
+
+vi.mock('./components/WeekView', () => ({
+  default: () => <div data-testid="calendar-week-view" />,
+}));
+
+vi.mock('../../components/TaskEditModal', () => ({ default: () => null }));
+vi.mock('../../components/TaskInfoModal', () => ({ default: () => null }));
+vi.mock('../../components/ProgressTaskInfoModal', () => ({ default: () => null }));
+vi.mock('./components/CourseEditModal', () => ({ default: () => null }));
+vi.mock('./components/CourseDetailModal', () => ({ default: () => null }));
+vi.mock('./components/SemesterConfigModal', () => ({ default: () => null }));
+vi.mock('./components/WeeklyReviewModal', () => ({
+  default: ({ visible }: { visible: boolean }) =>
+    visible ? <div data-testid="weekly-review-props" /> : null,
+}));
+
+
+vi.mock('../../commands/reflectionLetters', () => ({
+  listActiveReflectionLetters: listActiveReflectionLettersMock,
+  updateReflectionLetterAction: updateReflectionLetterActionMock,
+  saveReflectionLetter: vi.fn(),
+  getReflectionLetterByWeek: vi.fn(async () => undefined),
+  softDeleteReflectionLetter: vi.fn(),
+}));
+
+vi.mock('../../services/aiActionExecutor', () => ({
+  executeAIActionProposal: executeAIActionProposalMock,
+  undoAIActionExecution: undoAIActionExecutionMock,
+}));
+
+vi.mock('../../repositories/aiChatRepository', () => ({
+  aiChatRepository: {
+    saveProposals: saveProposalsMock,
+    saveExecution: saveExecutionMock,
+    readAllExecutions: readAllExecutionsMock,
+    updateProposalStatus: updateProposalStatusMock,
+  },
+}));
+
+vi.mock('../../commands/settings', () => ({
+  updateDeviceSettings: updateDeviceSettingsMock,
+  saveSettings: vi.fn(),
+  updateUserSettings: vi.fn(),
+}));
+
+const {
+  listActiveReflectionLettersMock,
+  updateReflectionLetterActionMock,
+  saveReflectionLetterMock,
+  executeAIActionProposalMock,
+  undoAIActionExecutionMock,
+  saveProposalsMock,
+  saveExecutionMock,
+  readAllExecutionsMock,
+  updateProposalStatusMock,
+  updateDeviceSettingsMock,
+} = vi.hoisted(() => ({
+  listActiveReflectionLettersMock: vi.fn(async () => []),
+  updateReflectionLetterActionMock: vi.fn(async () => ({ changed: true })),
+  saveReflectionLetterMock: vi.fn(async () => ({ letter: undefined, letters: [], created: false })),
+  executeAIActionProposalMock: vi.fn(),
+  undoAIActionExecutionMock: vi.fn(),
+  saveProposalsMock: vi.fn(async () => []),
+  saveExecutionMock: vi.fn(async () => []),
+  readAllExecutionsMock: vi.fn(async () => []),
+  updateProposalStatusMock: vi.fn(async () => []),
+  updateDeviceSettingsMock: vi.fn(async () => ({})),
+}));
+
+const RealDate = Date;
+
+const buildCalendarDb = (overrides: Record<string, unknown> = {}) => ({
+  tasks: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  aiMemoryCards: [],
+  settings: {
+    general: { username: 'Tester' },
+    schedule: {
+      startHour: 8,
+      endHour: 22,
+      startOfWeek: 1,
+      dayStartHour: 4,
+      timeFormat: '24h',
+      dateFormat: 'YYYY-MM-DD',
+      dateSeparator: '-',
+    },
+  },
+  ...overrides,
+});
+
+const createLetter = (overrides: Partial<ReflectionLetter> = {}): ReflectionLetter => ({
+  id: 'letter-1',
+  weekStart: '2026-03-02',
+  weekEnd: '2026-03-08',
+  generatedAt: '2026-03-08T20:00:00.000Z',
+  observations: [
+    {
+      dimension: 'task',
+      text: '上周任务完成率稳定。',
+      dataStatus: 'sufficient',
+      evidence: ['任务记录：完成 4/5 项'],
+    },
+  ],
+  suggestedAction: { title: '上周建议的行动', status: 'suggested' },
+  encouragement: '继续保持。',
+  privacyLevel: 'S1-local',
+  derivedFrom: ['tasks'],
+  createdAt: '2026-03-08T20:00:00.000Z',
+  updatedAt: '2026-03-08T20:00:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
+
+describe('CalendarPage weekly reflection launcher', () => {
+  beforeEach(() => {
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return new RealDate('2026-03-16T10:00:00.000Z');
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return new RealDate('2026-03-16T10:00:00.000Z').getTime();
+      }
+    }
+
+    globalThis.Date = MockDate as unknown as DateConstructor;
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => buildCalendarDb()),
+      dbUpdate: vi.fn(async (_key: string, value: any) => value),
+    };
+  });
+
+  afterEach(() => {
+    globalThis.Date = RealDate;
+    vi.clearAllMocks();
+  });
+
+  it('shows the rolling window for the current week (anchor = today)', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage onOpenAIAssistant={vi.fn()} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
+    expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
+    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
+  });
+
+  it('aligns a past viewed week to its natural week window and launches with the anchor', async () => {
+    const onOpenAIAssistant = vi.fn();
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-05' }} onOpenAIAssistant={onOpenAIAssistant} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    // 查看过去周 03-02~03-08：锚点 = min(03-08, 03-16) = 03-08 → 窗口恰为该自然周。
+    expect(launcher.textContent).toContain('2026-03-02 至 2026-03-08');
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-launch-conversation'));
+
+    await waitFor(() => {
+      expect(onOpenAIAssistant).toHaveBeenCalledTimes(1);
+    });
+    const request = onOpenAIAssistant.mock.calls[0][0];
+    expect(request).toMatchObject({
+      source: 'calendar',
+      initialIntent: 'weekly-reflection',
+      activeDate: '2026-03-08',
+      suggestedInput: '帮我做本周复盘',
+    });
+    expect(request.sourceState).toMatchObject({ viewedDate: '2026-03-05' });
+  });
+
+  it('lists history letters, opens one, and confirms its action through the action bus', async () => {
+    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
+    executeAIActionProposalMock.mockResolvedValue({
+      proposal: { id: 'reflection-action:letter-1', status: 'executed' },
+      execution: {
+        id: 'execution-1',
+        proposalId: 'reflection-action:letter-1',
+        executedAt: '2026-03-09T09:00:00.000Z',
+        executor: 'user-confirmed',
+        commandName: 'task.create',
+        resultSummary: '已创建任务「上周建议的行动」',
+        undoAvailable: true,
+        undoPayload: { kind: 'create-rollback', domain: 'task', recordId: 'task-1' },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
+
+    const detail = await screen.findByTestId('weekly-reflection-letter-detail-letter-1');
+    expect(detail.textContent).toContain('上周任务完成率稳定');
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-launcher-confirm-action'));
+
+    await waitFor(() => {
+      expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+    });
+    const input = executeAIActionProposalMock.mock.calls[0][0];
+    expect(input.proposal.toolName).toBe('task.create');
+    expect(input.executor).toBe('user-confirmed');
+    await waitFor(() => {
+      expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
+        'letter-1',
+        expect.objectContaining({ status: 'confirmed', actionExecutionId: 'execution-1' }),
+        expect.any(String),
+      );
+    });
+  });
+
+  it('persists the schedule switch through device settings', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-schedule-switch'));
+
+    await waitFor(() => {
+      expect(updateDeviceSettingsMock).toHaveBeenCalledWith({
+        ai: {
+          weeklyReflectionSchedule: {
+            enabled: true,
+            weekday: 'sunday',
+          },
+        },
+      });
+    });
+  });
+});
