@@ -456,6 +456,17 @@
 - `memoryDrafts`
 - `undoAIAssistantAutoAction`
 
+## 12.1 我想改周复盘（对话式）、周历复盘入口或反思信数据
+
+看：
+
+- 入口与编排：`src/services/aiChatOrchestrator.ts`（`handleWeeklyReflection` 分支）、`src/services/reflectionWindow.ts`（滚动 7 天窗口与锚点口径）、`src/services/reflectionActionBridge.ts`（行动确认回写信件协议）
+- 周历入口：`src/pages/Calendar/components/WeeklyReflectionLauncherModal.tsx`、`src/pages/Calendar/index.tsx`（「本周总结」按钮）
+- 聊天入口：`src/pages/AIAssistant/index.tsx`（快捷指令「本周复盘」与 `weekly-reflection` 意图）、`src/components/AIAssistant/ReflectionConsentModal.tsx`、`src/components/AIAssistant/ChatMessageList.tsx`（`reflection-letter` 块渲染）
+- 信件数据与共享组件：`src/commands/reflectionLetters.ts`、`src/services/weeklyReflectionPack.ts`、`src/components/reflection-letter/*`
+- 定时提醒：`src/services/weeklyReflectionSchedule.ts`、`src/App.tsx`（到点轻提示条）
+- 实施计划：`docs/plans/2026-10-11-weekly-reflection-entry-conversation-transformation-plan.md`
+
 ## 13. 我想改 AI 对话助手、动作卡或智能自动执行策略
 
 看：
