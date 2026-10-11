@@ -3,7 +3,7 @@ import { Button, Tag, Typography } from 'antd';
 import { CheckOutlined, EditOutlined, UndoOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
-import type { ReflectionLetter } from '../../../types';
+import type { ReflectionLetter } from '../../types';
 import { ReflectionLetterBody } from './ReflectionLetterBody';
 
 dayjs.extend(isoWeek);
