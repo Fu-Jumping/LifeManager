@@ -1,4 +1,6 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { ArrowDownIcon } from './aiWorkbenchIcons';
 
 export interface ChatShellProps {
   /** 规格 AREA-03：信息胶囊行。 */
@@ -13,9 +15,15 @@ export interface ChatShellProps {
   startup?: ReactNode;
   isEmpty?: boolean;
   inspectorOpen: boolean;
+  /** 滚动跟随信号（如消息数 + 忙碌态组合）：变化时若用户贴近底部则自动滚到底。 */
+  scrollSignal?: string | number;
 }
 
-/** 规格 AREA-01/02：满屏工作台壳层——白色工作区直接铺满内容区，无页头、无悬浮大卡片。 */
+/** 距底不超过该值视为「贴近底部」，自动跟随；超过该值显示「回到底部」。 */
+const NEAR_BOTTOM_THRESHOLD = 120;
+const JUMP_BUTTON_THRESHOLD = 240;
+
+/** 满屏工作台壳层——白色工作区直接铺满内容区，无页头、无悬浮大卡片。 */
 export const ChatShell = ({
   header,
   stream,
@@ -24,7 +32,43 @@ export const ChatShell = ({
   startup,
   isEmpty = false,
   inspectorOpen,
+  scrollSignal,
 }: ChatShellProps) => {
+  const streamRef = useRef<HTMLElement | null>(null);
+  const nearBottomRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  const scrollToBottom = useCallback((smooth: boolean) => {
+    const node = streamRef.current;
+    if (!node) {
+      return;
+    }
+    if (smooth && typeof node.scrollTo === 'function') {
+      node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    } else {
+      node.scrollTop = node.scrollHeight;
+    }
+  }, []);
+
+  const handleStreamScroll = useCallback(() => {
+    const node = streamRef.current;
+    if (!node) {
+      return;
+    }
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    nearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
+    setShowJump(distanceFromBottom > JUMP_BUTTON_THRESHOLD);
+  }, []);
+
+  useEffect(() => {
+    if (isEmpty) {
+      return;
+    }
+    if (nearBottomRef.current) {
+      scrollToBottom(false);
+    }
+  }, [scrollSignal, isEmpty, scrollToBottom]);
+
   if (isEmpty) {
     return (
       <section
@@ -66,12 +110,24 @@ export const ChatShell = ({
       <div className="aiwb-workspace__main">
         <div className="aiwb-header">{header}</div>
         <main
+          ref={streamRef}
           className="aiwb-stream aiwb-scroll"
           aria-label="对话流"
           data-testid="ai-chat-stream"
+          onScroll={handleStreamScroll}
         >
           {stream}
         </main>
+        {showJump ? (
+          <button
+            type="button"
+            className="aiwb-jump"
+            aria-label="回到底部"
+            onClick={() => scrollToBottom(true)}
+          >
+            <ArrowDownIcon size={11} strokeWidth={2.4} />
+          </button>
+        ) : null}
         <footer
           className="aiwb-composer-zone"
           aria-label="输入区"

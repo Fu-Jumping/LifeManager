@@ -178,3 +178,46 @@ export const SunIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconPr
     <path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19" />
   </svg>
 );
+
+export const CopyIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <rect x="9" y="9" width="12" height="12" rx="2.5" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+export const RetryIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M3 12a9 9 0 1 0 2.6-6.3" />
+    <path d="M3 4v5h5" />
+  </svg>
+);
+
+export const ArrowDownIcon = ({ size = 14, strokeWidth = 2.2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M12 4.5v15M6 13.5l6 6 6-6" />
+  </svg>
+);
+
+export const PenLineIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+
+export const HistoryIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M3 12a9 9 0 1 0 2.6-6.3" />
+    <path d="M3 4v5h5" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+);
+
+export const AlertIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M10.3 3.8 1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
+  </svg>
+);

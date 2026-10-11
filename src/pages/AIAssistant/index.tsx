@@ -5,6 +5,12 @@ import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
+import {
+  BookIcon,
+  HistoryIcon,
+  MoonIcon,
+  PenLineIcon,
+} from '../../components/AIAssistant/aiWorkbenchIcons';
 import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
@@ -1534,6 +1540,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (phrase === '学业陪跑') {
       chatController.setComposerText('帮我拆解学习任务：');
       setInput('帮我拆解学习任务：');
+      return;
+    }
+    if (phrase === '快速记录') {
+      chatController.setComposerText('记录一下今天：');
+      setInput('记录一下今天：');
+      return;
+    }
+    if (phrase === '本地回看') {
+      chatController.setComposerText('我上周的任务完成得怎么样？');
+      setInput('我上周的任务完成得怎么样？');
       return;
     }
     chatController.setComposerText(phrase);
@@ -3868,6 +3884,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       <ChatShell
         inspectorOpen={chatController.inspectorOpen}
         isEmpty={chatController.messages.length === 0}
+        scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}`}
         header={(
           <ChatInfoBar
             sourceLabel={sourceLabel}
@@ -3891,8 +3908,55 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 aria-label="发起本周复盘"
                 onClick={() => handleQuickPhrase('本周复盘')}
               >
-                <span className="aiwb-startup-card__title">本周复盘</span>
-                <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
+                <span className="aiwb-startup-card__icon" aria-hidden="true">
+                  <MoonIcon size={16} strokeWidth={2} />
+                </span>
+                <span className="aiwb-startup-card__body">
+                  <span className="aiwb-startup-card__title">本周复盘</span>
+                  <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="aiwb-startup-card"
+                aria-label="开始学业陪跑"
+                onClick={() => handleQuickPhrase('学业陪跑')}
+              >
+                <span className="aiwb-startup-card__icon" aria-hidden="true">
+                  <BookIcon size={16} strokeWidth={2} />
+                </span>
+                <span className="aiwb-startup-card__body">
+                  <span className="aiwb-startup-card__title">学业陪跑</span>
+                  <span className="aiwb-startup-card__desc">把学习任务拆成可推进的小步骤，随时追问进度和下一步。</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="aiwb-startup-card"
+                aria-label="快速记录今天"
+                onClick={() => handleQuickPhrase('快速记录')}
+              >
+                <span className="aiwb-startup-card__icon" aria-hidden="true">
+                  <PenLineIcon size={16} strokeWidth={2} />
+                </span>
+                <span className="aiwb-startup-card__body">
+                  <span className="aiwb-startup-card__title">快速记录</span>
+                  <span className="aiwb-startup-card__desc">用一段自然语言记下任务、睡眠、饮食和心情，我来整理成候选。</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="aiwb-startup-card"
+                aria-label="回看本地记录"
+                onClick={() => handleQuickPhrase('本地回看')}
+              >
+                <span className="aiwb-startup-card__icon" aria-hidden="true">
+                  <HistoryIcon size={16} strokeWidth={2} />
+                </span>
+                <span className="aiwb-startup-card__body">
+                  <span className="aiwb-startup-card__title">本地回看</span>
+                  <span className="aiwb-startup-card__desc">基于本机记录回答「上周做了什么」，不外发任何数据。</span>
+                </span>
               </button>
             </div>
           </div>
@@ -3904,6 +3968,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
             runtimeMode={chatRuntimeSettings.mode}
+            busy={chatController.chatBusy}
             onConfirmAllCandidates={handleConfirmAllCandidates}
             onIgnoreAllCandidates={handleIgnoreAllCandidates}
             onInspect={chatController.openInspector}
@@ -3911,6 +3976,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
             onAnswerClarification={chatController.answerClarification}
+            onRetry={(text) => {
+              void chatController.sendMessage(text);
+            }}
           />
         )}
         inspector={(

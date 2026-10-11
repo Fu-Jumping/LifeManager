@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-11
+最后更新时间：2026-10-12
 
 ## 1. 模块边界
 
@@ -28,6 +28,20 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 - `docs/plans/2026-10-11-ai-assistant-design-replication-plan.md`
 - `docs/plans/2026-10-11-ai-assistant-design-replication-acceptance.md`
+
+### 2.1 2026-10-12 主流智能体体验升级（当前生效形态）
+
+用户在复刻验收后拍板继续向主流智能体体验演进（`docs/plans/2026-10-12-ai-assistant-mainstream-agent-ux-upgrade-plan.md`）；Figma SCSS 自此降级为基线参考（台账见 GUARDRAILS 7.3）。本轮只改 renderer 层，消息 / 动作 / 编排 / 持久化合同未动：
+
+- 进行时指示：`ChatMessageList` 接收 `busy`，忙碌时在消息流末尾渲染占位行（头像呼吸 + 三点动画 + 轮换状态文案，testid `ai-chat-pending`），不产生消息实体
+- 工作过程摘要：从既有 `AIChatBlock` 派生步骤（本地分析 / 引用依据 / 整理候选 / 准备动作 / 自动执行 / 需要澄清 / 调用工具 / 安全提示 / 生成复盘信），步骤 ≥ 2 时在正文上方渲染可收起的「工作过程 · N 步」时间线；流内卡片渲染不变
+- 消息操作：assistant 消息提供「复制」；`status === 'failed'` 时提供「重试」（`onRetry` 回传上一条用户消息文本，页面走 `sendMessage` 重发）
+- 滚动行为：`ChatShell` 接收 `scrollSignal`（消息数 + 忙碌态组合信号），贴近底部（< 120px）自动跟随；距底 > 240px 显示「回到底部」悬浮按钮
+- 输入区：主流单卡结构（输入框在上、控件行在下）；Enter 发送 / Shift+Enter 换行 / 输入法组合态不误发（`isComposing` 守卫）；textarea 随内容自适应高度（上限 160px）；卡片 `:focus-within` 主题绿聚焦环
+- 启动态：问候升为 20px 主标题，快捷入口扩为 4 张带图标卡（本周复盘 / 学业陪跑 / 快速记录 / 本地回看），后两者仅预填 composer 不自动发送
+- 比例与动效：正文 13px / 行高 21px，消息间距 28px，消息进场 200ms 上浮动画（`prefers-reduced-motion` 下禁用）；动效与聚焦令牌入 `ai-workbench-tokens.css`（`--awb-motion-*` / `--awb-focus-ring`）
+
+### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
 

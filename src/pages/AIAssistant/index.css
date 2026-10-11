@@ -1,6 +1,8 @@
-/* AI 助手工作台样式（按 .design/.figma 87_534 / 87_2 精确复刻）。
-   规格真源：docs/plans/2026-10-11-ai-assistant-design-replication-plan.md 第 5 节逐区规格矩阵；
-   令牌见 src/styles/ai-workbench-tokens.css。每个区块以「规格 AREA-xx」回引规格编号。 */
+/* AI 助手工作台样式。
+   基线：docs/plans/2026-10-11-ai-assistant-design-replication-plan.md（Figma 87_534 / 87_2 精确复刻）。
+   2026-10-12 起按用户拍板升级为主流智能体体验形态（docs/plans/2026-10-12-ai-assistant-mainstream-agent-ux-upgrade-plan.md）：
+   Figma SCSS 降级为基线参考，比例 / 输入区结构 / 动效以主流智能体形态为准。
+   令牌见 src/styles/ai-workbench-tokens.css。区块仍以「规格 AREA-xx」回链复刻规格编号。 */
 
 .aiwb-root {
   display: flex;
@@ -11,7 +13,7 @@
   background: var(--awb-bg);
   color: var(--awb-text);
   font-family: var(--awb-font);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* ---------- 规格 AREA-22：反馈条（派生区，替代 antd Alert） ---------- */
@@ -72,6 +74,7 @@
 }
 
 .aiwb-workspace__main {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -156,17 +159,42 @@
 .aiwb-stream {
   flex: 1;
   min-height: 0;
-  padding: 24px 28px;
+  padding: 26px 32px 20px;
   overflow-y: auto;
 }
 
 .aiwb-thread {
   display: flex;
   flex-direction: column;
-  row-gap: 24px;
+  row-gap: 28px;
   width: 100%;
   max-width: var(--awb-column-max);
   margin: 0 auto;
+}
+
+/* 回到底部悬浮按钮（远离底部时出现） */
+
+.aiwb-jump {
+  position: absolute;
+  bottom: 132px;
+  left: 50%;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--awb-border-strong);
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface);
+  box-shadow: 0 4px 14px 0 #3a4e361f;
+  color: #5f745c;
+  cursor: pointer;
+}
+
+.aiwb-jump:hover {
+  border-color: #cfe3c9;
+  color: var(--awb-primary);
 }
 
 /* ---------- 规格 AREA-05：用户消息（右对齐胶囊气泡） ---------- */
@@ -176,6 +204,7 @@
   flex-direction: column;
   align-items: flex-end;
   row-gap: 4px;
+  animation: awb-msg-rise var(--awb-motion-enter) ease-out both;
 }
 
 .aiwb-msg__row {
@@ -187,14 +216,14 @@
 
 .aiwb-msg__bubble {
   display: inline-flex;
-  max-width: 448px;
+  max-width: 480px;
   border: 1px solid #e3ede0;
-  border-radius: 16px 6px 16px 16px;
+  border-radius: 16px;
   background: #f0f6ed;
-  padding: 9px 15px;
+  padding: 10px 16px;
   color: #33462f;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 21px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -205,6 +234,7 @@
   display: flex;
   align-items: flex-start;
   column-gap: 12px;
+  animation: awb-msg-rise var(--awb-motion-enter) ease-out both;
 }
 
 .aiwb-msg__content {
@@ -221,8 +251,8 @@
   margin: 0;
   width: 100%;
   color: var(--awb-text-body);
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 21px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -267,6 +297,164 @@
   line-height: 17px;
 }
 
+/* 消息底部操作（复制 / 重试）：默认弱化，悬停或键盘聚焦时浮现语义 */
+
+.aiwb-msg__action {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 3px;
+  border: 0;
+  border-radius: var(--awb-radius-btn);
+  background: transparent;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--awb-text-faint);
+  cursor: pointer;
+}
+
+.aiwb-msg__action:hover,
+.aiwb-msg__action:focus-visible,
+.aiwb-msg__action[data-copied] {
+  background: #f0f6ed;
+  color: #4f7047;
+}
+
+.aiwb-msg__action svg {
+  display: block;
+}
+
+/* 进行时指示行（忙碌占位，纯渲染层） */
+
+.aiwb-msg--pending .aiwb-avatar--assistant {
+  animation: awb-avatar-breathe 1.6s ease-in-out infinite;
+}
+
+.aiwb-pending {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 9px;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface-soft);
+  padding: 7px 14px;
+}
+
+.aiwb-pending__dots {
+  display: inline-flex;
+  column-gap: 4px;
+}
+
+.aiwb-pending__dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-primary);
+  animation: awb-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.aiwb-pending__dots span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.aiwb-pending__dots span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.aiwb-pending__text {
+  color: #6d8a65;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 工作过程摘要（从消息 block 派生的步骤时间线，默认收起） */
+
+.aiwb-trace {
+  display: flex;
+  flex-direction: column;
+  row-gap: 8px;
+  width: 100%;
+}
+
+.aiwb-trace__toggle {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  column-gap: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--awb-radius-pill);
+  background: transparent;
+  padding: 3px 10px 3px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--awb-text-faint);
+  cursor: pointer;
+}
+
+.aiwb-trace__toggle:hover {
+  border-color: var(--awb-border);
+  background: var(--awb-surface-soft);
+  color: #4f7047;
+}
+
+.aiwb-trace__toggle svg {
+  display: block;
+}
+
+.aiwb-trace__steps {
+  margin: 0;
+  padding: 2px 0 0 15px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  row-gap: 7px;
+  border-left: 1px solid var(--awb-divider);
+}
+
+.aiwb-trace__step {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+  color: #6d8a65;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.aiwb-trace__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--awb-radius-btn);
+  background: #f0f6ed;
+  color: #4f7047;
+}
+
+.aiwb-trace__icon--warn {
+  background: #faf5e9;
+  color: #8a6d1f;
+}
+
+.aiwb-trace__icon svg {
+  display: block;
+}
+
+.aiwb-trace__label {
+  min-width: 0;
+}
+
+.aiwb-trace__detail {
+  margin-left: 6px;
+  color: var(--awb-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .aiwb-avatar {
   display: inline-flex;
   flex-shrink: 0;
@@ -306,7 +494,7 @@
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius-card);
   background: var(--awb-surface);
-  padding: 14px;
+  padding: 16px;
 }
 
 .aiwb-card--selected {
@@ -695,19 +883,19 @@
   border-color: #9dc08d;
 }
 
-/* ---------- 规格 AREA-12/13/14/15：输入区 ---------- */
+/* ---------- 规格 AREA-12/13/14/15：输入区（2026-10-12 起为主流单卡结构：输入框在上，控件行在下） ---------- */
 
 .aiwb-composer-zone {
   flex-shrink: 0;
   border-top: 1px solid var(--awb-divider);
   background: var(--awb-surface);
-  padding: 15px 16px 16px;
+  padding: 14px 16px 16px;
 }
 
 .aiwb-composer {
   display: flex;
   flex-direction: column;
-  row-gap: 8px;
+  row-gap: 6px;
   width: 100%;
   max-width: var(--awb-column-max);
   margin: 0 auto;
@@ -715,7 +903,13 @@
   border-radius: var(--awb-radius-card);
   background: var(--awb-surface);
   box-shadow: var(--awb-shadow-1);
-  padding: 11px;
+  padding: 10px 12px 9px;
+  transition: border-color var(--awb-motion-fast) ease, box-shadow var(--awb-motion-fast) ease;
+}
+
+.aiwb-composer:focus-within {
+  border-color: #9dc08d;
+  box-shadow: var(--awb-focus-ring);
 }
 
 .aiwb-composer__pills {
@@ -723,9 +917,6 @@
   align-items: center;
   justify-content: space-between;
   column-gap: 8px;
-  border-bottom: 1px solid var(--awb-divider);
-  padding-bottom: 7px;
-  margin-right: 2px;
 }
 
 .aiwb-composer__pills-left {
@@ -734,6 +925,14 @@
   align-items: center;
   column-gap: 6px;
   row-gap: 6px;
+}
+
+.aiwb-composer__pills-right {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  column-gap: 6px;
+  margin-left: auto;
 }
 
 .aiwb-chip-model {
@@ -828,25 +1027,24 @@
 }
 
 .aiwb-composer__inputrow {
-  display: flex;
-  align-items: center;
-  column-gap: 8px;
+  display: block;
 }
 
 .aiwb-composer__input {
-  flex: 1;
-  min-width: 0;
-  min-height: 32px;
-  max-height: 140px;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 160px;
   resize: none;
-  border: 1px solid #6b7280;
-  border-radius: 0;
-  background: var(--awb-surface);
-  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--awb-radius-btn);
+  background: transparent;
+  padding: 8px 10px 6px;
   font-family: inherit;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 21px;
   color: var(--awb-text);
+  overflow-y: auto;
 }
 
 .aiwb-composer__input::placeholder {
@@ -855,7 +1053,6 @@
 
 .aiwb-composer__input:focus {
   outline: none;
-  border-color: #5b974580;
 }
 
 .aiwb-send {
@@ -866,10 +1063,11 @@
   width: 32px;
   height: 32px;
   border: 0;
-  border-radius: var(--awb-radius-panel);
+  border-radius: var(--awb-radius-pill);
   background: var(--awb-primary);
   box-shadow: var(--awb-shadow-1);
   cursor: pointer;
+  transition: background var(--awb-motion-fast) ease, transform var(--awb-motion-fast) ease;
 }
 
 .aiwb-send:disabled {
@@ -894,7 +1092,7 @@
   display: block;
 }
 
-/* ---------- 规格 AREA-21：启动态（派生区，按设计系统新建） ---------- */
+/* ---------- 规格 AREA-21：启动态（2026-10-12 升级：大问候 + 图标快捷卡） ---------- */
 
 .aiwb-startup-center {
   display: flex;
@@ -918,58 +1116,82 @@
 .aiwb-startup__greeting {
   margin: 0;
   color: var(--awb-text);
-  font-size: 14px;
+  font-size: 20px;
   font-weight: 700;
-  line-height: 20px;
+  line-height: 28px;
 }
 
 .aiwb-startup__hint {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   color: #71866e;
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .aiwb-startup__cards {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(240px, 300px));
   justify-content: center;
-  column-gap: 10px;
-  row-gap: 10px;
-  margin-top: 16px;
+  column-gap: 12px;
+  row-gap: 12px;
+  margin-top: 24px;
 }
 
 .aiwb-startup-card {
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  row-gap: 4px;
-  width: 280px;
+  column-gap: 12px;
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius-card);
   background: var(--awb-surface);
-  padding: 14px;
+  padding: 16px;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: border-color var(--awb-motion-fast) ease, background var(--awb-motion-fast) ease, transform var(--awb-motion-fast) ease;
 }
 
 .aiwb-startup-card:hover {
   border-color: #5b974580;
   background: #f7faf5;
+  transform: translateY(-1px);
+}
+
+.aiwb-startup-card__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: #f0f6ed;
+  color: var(--awb-primary);
+}
+
+.aiwb-startup-card__icon svg {
+  display: block;
+}
+
+.aiwb-startup-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  row-gap: 4px;
+  min-width: 0;
 }
 
 .aiwb-startup-card__title {
   color: var(--awb-text-title);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 18px;
 }
 
 .aiwb-startup-card__desc {
   color: #71866e;
-  font-size: 11px;
-  line-height: 17px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .aiwb-composer-zone--startup {
@@ -1229,6 +1451,58 @@
   font-weight: 500;
 }
 
+/* ---------- 动效（2026-10-12：消息进场 / 进行时指示） ---------- */
+
+@keyframes awb-msg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes awb-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes awb-avatar-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiwb-msg--user,
+  .aiwb-msg--assistant,
+  .aiwb-startup-card {
+    animation: none;
+    transition: none;
+  }
+
+  .aiwb-msg--pending .aiwb-avatar--assistant,
+  .aiwb-pending__dots span {
+    animation: none;
+  }
+}
+
 /* ---------- 窄内容区兜底（规格 R8：不设中间断点，仅防极端挤压） ---------- */
 
 @media (max-width: 1080px) {
@@ -1243,5 +1517,9 @@
 
   .aiwb-header {
     padding: 10px 20px 9px;
+  }
+
+  .aiwb-startup__cards {
+    grid-template-columns: minmax(240px, 300px);
   }
 }

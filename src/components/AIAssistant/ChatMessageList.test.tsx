@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
@@ -217,5 +217,91 @@ describe('ChatMessageList', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '去确认' }));
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
+  });
+});
+
+describe('ChatMessageList agent working-process affordances', () => {
+  it('renders a live pending indicator while the turn is busy', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        busy
+      />,
+    );
+
+    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
+    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+  });
+
+  it('derives a collapsible working-process trace from message blocks', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 文本 + 7 个结构化步骤（候选集为空不产生步骤）。
+    expect(screen.getByText('工作过程 · 7 步')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
+    expect(screen.getByText('本地分析')).toBeInTheDocument();
+    expect(screen.getByText('安全提示')).toBeInTheDocument();
+    expect(screen.getByText('自动执行')).toBeInTheDocument();
+  });
+
+  it('does not render a trace for plain text-only replies', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...message, blocks: [{ kind: 'text', text: '纯文本回复' }] }]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/工作过程/)).not.toBeInTheDocument();
+  });
+
+  it('copies assistant text and retries a failed turn with the original user text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const onRetry = vi.fn();
+
+    const userMessage: AIChatMessage = {
+      id: 'message-user',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T08:00:00.000Z',
+      status: 'complete',
+      text: '原始输入',
+      blocks: [{ kind: 'text', text: '原始输入' }],
+    };
+    const failedMessage: AIChatMessage = {
+      ...message,
+      id: 'message-failed',
+      status: 'failed',
+      errorMessage: '模型请求失败',
+      text: '出错了',
+      blocks: [{ kind: 'text', text: '出错了' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMessage, failedMessage]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '复制回复' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('出错了'));
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetry).toHaveBeenCalledWith('原始输入');
   });
 });

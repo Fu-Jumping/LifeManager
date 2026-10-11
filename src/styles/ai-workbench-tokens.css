@@ -47,6 +47,11 @@
   --awb-scrollbar-thumb: #cdd9c7;
   --awb-scrollbar-size: 6px;
 
+  /* 动效与聚焦（2026-10-12 主流智能体体验升级新增） */
+  --awb-motion-fast: 120ms;
+  --awb-motion-enter: 200ms;
+  --awb-focus-ring: 0 0 0 3px #5b97451f;
+
   scrollbar-width: thin;
   scrollbar-color: var(--awb-scrollbar-thumb) transparent;
 }

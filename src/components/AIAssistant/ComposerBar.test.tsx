@@ -106,4 +106,19 @@ describe('ComposerBar', () => {
 
     expect(handlers.onSend).toHaveBeenCalled();
   });
+
+  it('sends on Enter, keeps newline on Shift+Enter, and ignores IME composing Enter', () => {
+    const handlers = renderComposer();
+    const input = screen.getByRole('textbox', { name: 'AI 输入' });
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(handlers.onSend).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(handlers.onSend).toHaveBeenCalledTimes(1);
+
+    // 中文输入法候选态（组合输入未上屏）：Enter 属于选词，不触发发送。
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(handlers.onSend).toHaveBeenCalledTimes(1);
+  });
 });
