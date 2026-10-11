@@ -22,20 +22,25 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 聊天助手仍必须让模型只提出候选或动作 proposal，实际写入继续走 commands / repositories
 - 低风险动作可以自动执行，但必须可撤销；中高风险动作必须确认；删除、批量、同步、账号、设备、API key 类动作默认阻断
 
-## 2. 正式版壳层（2026-10-11 重绘）
+## 2. 设计稿复刻壳层（2026-10-11 二次重构，当前生效）
 
-聊天 UI 已从 AntD 功能原型升级为正式版壳层。只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器未变：
+聊天 UI 在 2026-10-11 按 `.design/.figma`（87_2 / 87_534）完成精确复刻重构（exact-design-replication 流程）。规格真源、逐区规格矩阵（AREA-01~22）、冲突裁定（R1~R11）与验收记录见：
 
-- `ChatShell.tsx`：三段式工作台（信息条/对话流/输入区）+ 右侧详情栏；空会话为启动态（composer 居中 + 引导卡，首条消息后沉底）；详情栏宽度可拖拽（`useInspectorResize.ts`，会话内记忆）；启动态与对话态均提供「展开/收起详情」
-- `ChatInfoBar.tsx`：顶部信息条（来源 | 日期 | 模式徽章）；无来源页显示「全局对话」；连接状态不做常驻显示（用户拍板，判定逻辑保留）
-- `ChatMessageList.tsx`：气泡布局 + block 分发；assistant 消息头带运行模式徽章（如「标准 · 已完成」，只展示不可切换）；失败消息显示 errorMessage
-- `chatCards.tsx` + `chatCardUtils.ts`：流内卡片 renderer——候选摘要组（`CandidateGroupCard`，组级「确认全部」仅对低风险新建类开放，含任务更新/睡眠修改时退化为「去确认」；可流内展开摘要行）、澄清卡（选项 + 自由补充输入）、执行状态卡（撤销/已撤销/失败）、复盘信轻摘要卡（标题+周期+数据充分度标注，全文在详情栏）
-- `ActionProposalCards.tsx`：换皮为正式卡（确认/拒绝/撤销、只读 before/after diff、风险徽章）；`variant='reflection'` 用于周复盘行动提案（确认行动/婉拒）
-- `InspectorPanel.tsx`：顶部横排五 tab（候选/动作/依据/工具/历史）+ slot props（candidatesContent/evidenceContent/toolsContent/historyContent 由页面注入）；`selection.citationId` 命中信件 id 时在依据页显示复盘信全文（ReflectionLetterBody）
-- `ComposerBar.tsx`：两行结构（能力胶囊行 + 输入行）；胶囊=模型选择/联网增强/本地知识库与日志/清空上下文/本周复盘/学业陪跑；占位文案分场景（有来源页用上下文句式，无来源用通用指令句式）；MCP/翻译/清消息/展开输入/字数估算入口已移除（能力保留在代码层）
-- 页面集成：`src/pages/AIAssistant/index.tsx`——旧功能区块（整理今日内容/执行记录/学业陪跑/记忆中心/回看）已从页面移除，能力迁入详情栏 slots（依据=记忆中心+回看；历史=执行记录；候选=完整编辑）；对话流澄清回答经 `onAnswerClarification` 转为追加对话消息；批量确认经 `handleConfirmAllCandidates` 逐条复用 `confirmTaskCandidate` 命令边界
-- `App.tsx` 将 AI 助手页（key `'11'`）加入共享温室背景页面集合
-- 样式：`src/pages/AIAssistant/index.css` 按 `docs/product/material-layering-spec.md` L1/L2/L3 分层实现，绿色胶囊主按钮基线沿用 `--lm-primary-action-*`
+- `docs/plans/2026-10-11-ai-assistant-design-replication-plan.md`
+- `docs/plans/2026-10-11-ai-assistant-design-replication-acceptance.md`
+
+只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
+
+- 满屏容器：AI 助手页（key `'11'`）已加入 `SCENIC_PAGE_KEYS`——viewport 无滚动无 padding，页面自铺 `#eef4eb` 底色，白色工作区面层（24px 圆角 / 1px #e2ebe0 / 外圈 14px）直接铺满内容区；**没有页头大标题、没有悬浮大卡片**
+- `ChatShell.tsx`：工作区壳层（信息胶囊行 / 对话流 / 输入区 + 右栏 aside）；保留四地标 role（AI 对话工作台/对话流/详情栏/输入区）与 `ai-chat-stream / ai-chat-composer / ai-chat-inspector / ai-chat-startup` testid；**拖拽调宽已移除**（`useInspectorResize.ts` 已删除）
+- `ChatInfoBar.tsx`：信息胶囊行（来源 | 日期 | 模式，图标 + 胶囊）；联动详情展开时右缘显示状态胶囊（`已展开联动详情 · <proposal 标题>`）
+- `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）
+- `chatCards.tsx` / `ActionProposalCards.tsx`：流内卡片按设计稿重绘（28px 图标盒 + 标题列 + 按钮组：主绿实心 / 浅底描边 / 描边绿字）；动作卡 `data-selected` 时显示「已在右侧展开」徽章 + 高亮边框；类名前缀 `.aiwb-*`
+- `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/工具/历史，role=tab）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
+- `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型 chip 定宽 112px / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 32px 绿色圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）
+- `aiWorkbenchIcons.tsx`：内联 SVG 图标族。`.design/.figma` 导出的图标 SVG 是加密二进制不可用，图标按渲染对照图重绘（裁定 R11，待拍板可换回原始素材）
+- 样式：`src/pages/AIAssistant/index.css`（`.aiwb-*` 命名空间）+ `src/styles/ai-workbench-tokens.css`（`--awb-*` 令牌，仅 AI 页作用域）；面板内沿用组件（CandidateCards / 记忆中心 / 回看）由作用域 CSS 统一 antd 控件外观
+- QA 工具：`scripts/visual-qa/ai-workbench-replication.mjs`（浏览器模式）与 `ai-workbench-electron-capture.mjs`（真实 Electron + CDP）；`build/viteElectronDev.ts` 支持 `LM_ELECTRON_EXTRA_ARGS` 注入附加 electron 启动参数（如 `--remote-debugging-port=9334`）
 
 「本周复盘」快捷指令（双入口合同的一半）与「学业陪跑」快捷指令保留在输入区；本周复盘另有启动态引导卡入口。
 
@@ -101,7 +106,7 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 - 会话、消息、动作 proposal、执行记录可以本地持久化，清消息和清上下文是两种不同语义。
 - `useAIChatController` 统一持有消息、proposal、execution、composer、Inspector、模型和工具状态。
-- `ChatShell / ChatMessageList / InspectorPanel / ComposerBar` 是功能原型壳层；`CandidateCards` 仍可作为候选详情的临时 renderer。
+- `ChatShell / ChatMessageList / InspectorPanel / ComposerBar` 是设计稿复刻壳层（见第 2 节）；`CandidateCards` 仍是详情栏候选页签的完整编辑 renderer。
 - `runAIChatTurn` 可以把解析候选、本地回看、建议、澄清、动作 proposal、工具状态组合成同一轮 assistant blocks。
 - `AIActionRiskPolicy` 已覆盖未注册工具、敏感工具名、参数形状、批量目标、覆写意图、外部搜索参与写动作和缺少 undo 的确认/阻断。
 - `DailySummary / TaskManager / Calendar / HealthRecord` 的页面入口会把 `activeDate / suggestedInput / contextSummary / sourceState` 注入对话助手。
@@ -332,7 +337,6 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/components/AIAssistant/ChatInfoBar.tsx`
 - `src/components/AIAssistant/chatCards.tsx`
 - `src/components/AIAssistant/chatCardUtils.ts`
-- `src/components/AIAssistant/useInspectorResize.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`

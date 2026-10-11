@@ -1138,6 +1138,14 @@
 - 防复犯检查项：实施前必须有 Figma 元素账本和运行时素材清单；组件测试必须阻断页内 hero、状态横条、AntD Table、缺失今日进度、缺失列表装饰和缺失行植物图；visual QA 必须覆盖 `1180x860`、`1920x1080`、`2048x1216`，并检查视图切换整体贴图、标题颜色/字号、列表 overlay 滚动条不占宽、看板徽标非红底、截图与 `.figma/image/screenshot_45_240.png` 的差异清单。
 - 关联模块：TaskManager / TaskManagerScene / task-manager components / figma asset manifest / figma-greenhouse visual QA
 
+- 日期：2026-10-11
+- 错误现象：AI 助手界面按 `.design/.figma` 复刻时，从导出目录复制到 `src/assets/` 的 31 个图标 SVG 全部为加密二进制（魔数 `eb 4d 75 e7`，非 XML/gzip），运行时 `<img>` 全部裂图；视觉 QA 注入内存种子数据时，先后被 index.html 自举脚本覆盖、被 vite 依赖优化的整页 reload 清空，浪费多轮排查。
+- 错误方向：一是「素材先行」只做了复制登记，没有先验证素材文件本身可解码（`file`/魔数检查）；二是以为 Playwright `context.addInitScript` 与运行时 `page.evaluate` 赋值 `window.__lmRawDbSnapshotPromise` 可以稳定存在，忽略了 index.html 内联自举脚本会在文档解析时覆盖该变量、vite 插件生态会在依赖优化时触发整页 reload。
+- 正确做法：素材复制前必须先做可解码校验（文本 SVG 应以 `<` 或 `<?xml` 开头）；不可解码素材禁止入库，改按设计稿渲染对照图重绘为内联 SVG 组件并在计划文档记录裁定（本项目见 `aiWorkbenchIcons.tsx` 与裁定 R11）。Electron 视觉 QA 的可靠链路是：`build/viteElectronDev.ts` 用 `LM_ELECTRON_EXTRA_ARGS` 注入 `--remote-debugging-port` → Playwright `connectOverCDP` → 原生 `Page.addScriptToEvaluateOnNewDocument` 注册种子脚本（getter-only defineProperty 防止 index.html 自举覆盖）→ reload 后操作；注意 vite-plugin-electron 生态下 electron 子进程退出会连带退出 vite，且应用有单实例锁，多实例并存时先理清占用。
+- 触发条件：从 `.design/.figma`、任何 Figma 导出目录复制素材到运行时；对 Electron 开发实例做 CDP 连接、内存种子注入或视觉 QA 截图时。
+- 防复犯检查项：素材入库前 `head -c 4` 验证魔数；QA 截图前用页面探针确认种子确实到达应用（`window.__lmRawDbSnapshotPromise` 可解析且集合非空）；启动闪屏 `#lm-boot-splash` 可能拦截点击，QA 脚本需显式移除。
+- 关联模块：.design 导出物 / aiWorkbenchIcons / figma 素材管线 / scripts/visual-qa/ai-workbench-electron-capture.mjs / build/viteElectronDev / singleInstance
+
 ## 7.2 用户硬性例外台账（初始）
 
 - 日期：2026-05
@@ -2041,3 +2049,10 @@
 - 后续约束：AI 助手页不得恢复常驻连接状态指示；其他页面如需连接状态展示不受本条限制；若未来要恢复常驻显示必须先与用户二次确认。
 - 关联模块：AIAssistant / aiConnectionValidation / aiToolCapabilityState
 
+
+- 日期：2026-10-11
+- 对话类型：关键修改 / AI 助手界面按设计稿精确复刻
+- 对话摘要：上一轮「正式版壳层」被用户判定失败（整页被包裹在悬浮大卡片里、与设计稿比例位置差异过大、流程未走复刻 skill）。本轮按 exact-design-replication 情景 A 全流程重做：AI 助手页（key '11'）加入 SCENIC_PAGE_KEYS 满屏化；以 `.design/.figma` 87_534 为唯一数值真源（87_2 只补候选表单区，Stitch 不再取数值）重写全部壳层组件与样式（`.aiwb-*` 命名空间 + `--awb-*` 令牌）；两轮截图对比 + 视觉验收代理判定通过。
+- 落地动作：重写 index.css / ChatShell / ChatInfoBar / ChatMessageList / chatCards / ActionProposalCards / ComposerBar / InspectorPanel；新增 ai-workbench-tokens.css 与 aiWorkbenchIcons.tsx；删除 useInspectorResize（详情栏固定 430px，页签轨常驻，面板默认展开）；App.tsx 满屏分支；同步模块文档、计划文档与验收记录（docs/plans/2026-10-11-ai-assistant-design-replication-{plan,acceptance}.md）。
+- 后续约束：AI 助手页不得恢复页头大标题、固定高度悬浮大卡片或 viewport 滚动 padding；数值改动必须回引计划文档 AREA 规格或先改规格再改代码；Figma 与 Stitch 数值冲突时以 Figma SCSS 为准（裁定 R1/R2，主绿 #5b9745）；`.design` 导出图标为加密二进制不可用，图标以 aiWorkbenchIcons.tsx 重绘版为准，若拿到明文导出可逐个替换（待拍板）；发送钮不得设置 disabled 属性（测试依赖其可查询，busy 用 aria-busy 表达）；输入区入口取舍继续遵守上一条 2026-10-11 台账。
+- 关联模块：AIAssistant / ai-workbench-tokens / aiWorkbenchIcons / App(SCENIC_PAGE_KEYS) / scripts/visual-qa/ai-workbench-*
