@@ -8,6 +8,9 @@ export interface ReflectionWindow {
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 
+/** 周复盘对话的规范指令文本（快捷指令/周历入口/定时提醒统一发送这句）。 */
+export const WEEKLY_REFLECTION_COMMAND_TEXT = '帮我做本周复盘';
+
 /**
  * 复盘窗口 = 锚点时刻往前倒推 7 天（含锚点当天，闭区间）。
  * 自本批起复盘不再对齐自然周；ReflectionLetter.weekStart/weekEnd 的语义同步升级为「窗口起止」。

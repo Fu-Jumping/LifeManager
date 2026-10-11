@@ -7,7 +7,10 @@ import { buildAIActionProposalsFromUserText } from './aiActionProposalBuilder';
 import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { buildReflectionLetterProposal } from './reflectionActionBridge';
-import { resolveReflectionWindow } from './reflectionWindow';
+import {
+  resolveReflectionWindow,
+  WEEKLY_REFLECTION_COMMAND_TEXT,
+} from './reflectionWindow';
 import { buildWeeklyReflectionPack } from './weeklyReflectionPack';
 import { buildAIOperationDigest } from './aiOperationDigest';
 import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
@@ -146,7 +149,7 @@ const mentionsLocalRecords = (text: string): boolean =>
   /我的|我最近|记录|任务|日记|睡眠|饮食/u.test(text);
 
 /** 周复盘专用指令的确定性匹配：快捷指令/周历入口发送规范文本，自由输入命中同族文案兜底。 */
-export const WEEKLY_REFLECTION_COMMAND_TEXT = '帮我做本周复盘';
+export { WEEKLY_REFLECTION_COMMAND_TEXT };
 
 const isWeeklyReflectionRequest = (text: string): boolean =>
   /本周复盘|周复盘|生成反思信/u.test(text);

@@ -37,6 +37,13 @@ import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
+import { getDB } from './services/db';
+import { updateDeviceSettings } from './commands/settings';
+import {
+  isWeeklyReflectionDue,
+  markWeeklyReflectionPrompted,
+} from './services/weeklyReflectionSchedule';
+import { WEEKLY_REFLECTION_COMMAND_TEXT } from './services/reflectionWindow';
 import { markStartupTrace } from './services/startupTrace';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
@@ -911,6 +918,59 @@ const AppInner: React.FC = () => {
     setIsAIDrawerOpen(true);
   };
 
+  // 周复盘定时提醒：到点检查（挂载时 + 每 30 分钟），命中即提示一次并记录当日已提示。
+  const [weeklyReflectionDue, setWeeklyReflectionDue] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkWeeklyReflectionDue = async () => {
+      try {
+        const [settings, snapshot] = await Promise.all([readSettingsSnapshot(), getDB()]);
+        const today = new Date().toISOString().slice(0, 10);
+        const schedule = settings.ai.weeklyReflectionSchedule;
+        if (!isWeeklyReflectionDue(schedule, today, snapshot.reflectionLetters)) {
+          return;
+        }
+        if (cancelled) {
+          return;
+        }
+        setWeeklyReflectionDue(true);
+        await updateDeviceSettings({
+          ai: {
+            weeklyReflectionSchedule: markWeeklyReflectionPrompted(schedule, today),
+          },
+        });
+      } catch {
+        // 提醒检查失败静默跳过，不影响主流程。
+      }
+    };
+
+    void checkWeeklyReflectionDue();
+    const timer = window.setInterval(() => {
+      void checkWeeklyReflectionDue();
+    }, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleLaunchReflectionFromSchedule = () => {
+    setWeeklyReflectionDue(false);
+    setAiAssistantEntry(createAIAssistantEntryContext({
+      source: 'ai-assistant',
+      currentPage: 'ai-assistant',
+      sourceLabel: 'AI 助手',
+      description: '定时提醒：到设定的周复盘日了',
+      initialIntent: 'weekly-reflection',
+      suggestedInput: WEEKLY_REFLECTION_COMMAND_TEXT,
+      contextSummary: '来自周复盘定时提醒：今天是设定的复盘日。',
+      activeDate: formatCurrentDate(),
+    }));
+    setAiSurfaceMode('drawer');
+    setIsAIDrawerOpen(true);
+  };
+
   const handleCloseAIDrawer = () => {
     setIsAIDrawerOpen(false);
   };
@@ -1317,6 +1377,48 @@ const AppInner: React.FC = () => {
             </Content>
           </div>
         </Layout>
+      {weeklyReflectionDue ? (
+        <div
+          className="weekly-reflection-due-banner"
+          data-testid="weekly-reflection-due-banner"
+          style={{
+            position: 'fixed',
+            top: 52,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1200,
+            width: 'min(620px, 92vw)',
+          }}
+        >
+          <Alert
+            type="info"
+            showIcon
+            message="今天是设定的周复盘日"
+            description="可以花几分钟，让 AI 基于最近 7 天的记录陪你做一次周复盘。"
+            action={(
+              <Space size={8}>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={handleLaunchReflectionFromSchedule}
+                  data-testid="weekly-reflection-due-launch"
+                >
+                  发起复盘
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => setWeeklyReflectionDue(false)}
+                  data-testid="weekly-reflection-due-dismiss"
+                >
+                  今天不再提醒
+                </Button>
+              </Space>
+            )}
+            closable
+            onClose={() => setWeeklyReflectionDue(false)}
+          />
+        </div>
+      ) : null}
       <Suspense fallback={null}>
         <UserOptionsModal
           visible={isUserOptionsVisible}
