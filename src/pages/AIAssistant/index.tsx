@@ -5,6 +5,7 @@ import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ModelCapabilityBar } from '../../components/AIAssistant/ModelCapabilityBar';
+import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
 import AssistantInputPanel from '../../components/AIAssistant/AssistantInputPanel';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
@@ -48,11 +49,27 @@ import {
   type AIAssistantUndoableAutoAction,
 } from '../../services/aiAssistantAutoActions';
 import { aiClientService } from '../../services/aiClient';
-import { runAIChatTurn } from '../../services/aiChatOrchestrator';
+import {
+  runAIChatTurn,
+  WEEKLY_REFLECTION_COMMAND_TEXT,
+} from '../../services/aiChatOrchestrator';
 import {
   executeAIActionProposal,
   undoAIActionExecution,
 } from '../../services/aiActionExecutor';
+import {
+  applyReflectionProposalConfirmed,
+  applyReflectionProposalRejected,
+  applyReflectionProposalUndone,
+  isReflectionProposalId,
+  parseReflectionLetterId,
+} from '../../services/reflectionActionBridge';
+import { resolveReflectionWindow } from '../../services/reflectionWindow';
+import { buildWeeklyReflectionPack } from '../../services/weeklyReflectionPack';
+import {
+  listActiveReflectionLetters,
+  saveReflectionLetter,
+} from '../../commands/reflectionLetters';
 import { resolveAIToolCapabilityBadges } from '../../services/aiToolCapabilityState';
 import {
   buildRecentWellnessDigest,
@@ -98,8 +115,9 @@ import type {
   AIChatSession,
   AIModelRuntimeSettings,
   AIMemoryCard,
+  WeeklyReflectionPack,
 } from '../../types/ai';
-import type { AppSettings, Habit, ProgressRecord, Task } from '../../types';
+import type { AppSettings, Habit, ProgressRecord, ReflectionLetter, Task } from '../../types';
 import { isActiveHabit } from '../../utils/syncFilters';
 import './index.css';
 
@@ -756,6 +774,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [recallResult, setRecallResult] = useState<AIAssistantRecallResult | null>(null);
   const [recallError, setRecallError] = useState<string | null>(null);
   const [isRecalling, setIsRecalling] = useState(false);
+  // 周复盘对话化：信件数据源（消息块渲染 + 确认链路回写后刷新）与一次性外发确认状态。
+  const [reflectionLetters, setReflectionLetters] = useState<ReflectionLetter[]>([]);
+  const [reflectionConsent, setReflectionConsent] = useState<{
+    confirmed: boolean;
+    includeJournalExcerpts: boolean;
+  } | null>(null);
+  const [reflectionConsentOpen, setReflectionConsentOpen] = useState(false);
+  const [reflectionConsentPack, setReflectionConsentPack] = useState<WeeklyReflectionPack | null>(null);
+  const [reflectionBusy, setReflectionBusy] = useState(false);
   const parseInFlightRef = useRef(false);
   const coachInFlightRef = useRef(false);
   const lastParseAttemptRef = useRef<{
@@ -775,6 +802,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       duration: 1.5,
     });
   };
+
+  const refreshReflectionLetters = React.useCallback(async () => {
+    try {
+      setReflectionLetters(await listActiveReflectionLetters());
+    } catch {
+      setReflectionLetters([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshReflectionLetters();
+  }, [refreshReflectionLetters]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1148,7 +1187,30 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       toolState: chatToolState,
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
+      ...(reflectionConsent
+        ? {
+          reflectionOptions: {
+            includeJournalExcerpts: reflectionConsent.includeJournalExcerpts,
+          },
+        }
+        : {}),
     });
+
+    // 结构化留存不可断：复盘结论先落信件实体（对账锚点），聊天只是形式。
+    if (result.reflectionLetter) {
+      try {
+        await saveReflectionLetter(result.reflectionLetter);
+        await refreshReflectionLetters();
+      } catch (error) {
+        setWriteFeedback({
+          type: 'error',
+          text: error instanceof Error && error.message.trim()
+            ? `复盘信保存失败：${error.message}`
+            : '复盘信保存失败',
+        });
+      }
+    }
+
     const candidateBlock = result.assistantMessage.blocks.find(
       (block) => block.kind === 'candidate-set',
     );
@@ -1223,6 +1285,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
         await aiChatRepository.saveProposals([result.proposal]);
         await aiChatRepository.saveExecution(result.execution);
+        if (isReflectionProposalId(proposalId)) {
+          const letterId = parseReflectionLetterId(proposalId);
+          if (letterId) {
+            await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
+            await refreshReflectionLetters();
+          }
+        }
         chatController.hydrate({
           proposals: chatController.proposals.map((item) => (
             item.id === proposalId ? result.proposal : item)),
@@ -1254,6 +1323,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
 
       await aiChatRepository.updateProposalStatus(proposalId, { status: 'rejected' });
+      if (isReflectionProposalId(proposalId)) {
+        const letterId = parseReflectionLetterId(proposalId);
+        if (letterId) {
+          await applyReflectionProposalRejected(letterId);
+          await refreshReflectionLetters();
+        }
+      }
       chatController.hydrate({
         proposals: chatController.proposals.map((item) => (
           item.id === proposalId
@@ -1273,6 +1349,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         await aiChatRepository.updateProposalStatus(execution.proposalId, {
           status: 'undone',
         });
+        if (isReflectionProposalId(execution.proposalId)) {
+          const letterId = parseReflectionLetterId(execution.proposalId);
+          if (letterId) {
+            await applyReflectionProposalUndone(letterId);
+            await refreshReflectionLetters();
+          }
+        }
         chatController.hydrate({
           proposals: chatController.proposals.map((item) => (
             item.id === execution.proposalId
@@ -1289,6 +1372,38 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     },
     onAnswerClarification: async () => undefined,
   });
+
+  // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
+  const startWeeklyReflectionConversation = React.useCallback(async () => {
+    if (reflectionBusy) {
+      return;
+    }
+
+    if (reflectionConsent?.confirmed) {
+      chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+      return;
+    }
+
+    setReflectionBusy(true);
+    try {
+      const snapshot = await getDB();
+      const window = resolveReflectionWindow(effectiveActiveDate);
+      const pack = buildWeeklyReflectionPack(snapshot, {
+        weekStart: window.weekStart,
+        weekEnd: window.weekEnd,
+      });
+      setReflectionConsentPack(pack);
+      setReflectionConsentOpen(true);
+    } finally {
+      setReflectionBusy(false);
+    }
+  }, [chatController, effectiveActiveDate, reflectionBusy, reflectionConsent?.confirmed]);
+
+  const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
+    setReflectionConsent({ confirmed: true, includeJournalExcerpts });
+    setReflectionConsentOpen(false);
+    chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -1368,6 +1483,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   const handleQuickPhrase = (phrase: string) => {
+    if (phrase === '本周复盘') {
+      void startWeeklyReflectionConversation();
+      return;
+    }
     chatController.setComposerText(phrase);
     setInput(phrase);
   };
@@ -1533,6 +1652,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
+    if (entryContext.initialIntent === 'weekly-reflection') {
+      chatController.setComposerText(WEEKLY_REFLECTION_COMMAND_TEXT);
+      if (!parseReady) {
+        setWriteFeedback({
+          type: 'error',
+          text: parseGateHint ?? 'AI 助手暂未准备好，请先检查模型配置后再发起复盘。',
+        });
+        return;
+      }
+      void startWeeklyReflectionConversation();
+      return;
+    }
+
     setInput(nextSuggestedInput);
     chatController.setComposerText(nextSuggestedInput);
   }, [
@@ -1544,6 +1676,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     followUpInput,
     incomingEntryDraftScopeKey,
     input,
+    parseReady,
+    parseGateHint,
+    startWeeklyReflectionConversation,
     parseResult,
     recallQuery,
     recallResult,
@@ -3186,6 +3321,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             messages={chatController.messages}
             proposals={chatController.proposals}
             executions={chatController.executions}
+            reflectionLetters={reflectionLetters}
             onInspect={chatController.openInspector}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
@@ -3211,7 +3347,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             model={activeChatModel}
             models={chatModelOptions}
             toolState={chatToolState}
-            quickPhrases={['总结今天', '规划明天', '回看最近记录']}
+            quickPhrases={['总结今天', '规划明天', '回看最近记录', '本周复盘']}
             estimatedTokens={estimateTextTokens(chatController.composerText || input)}
             busy={chatController.chatBusy}
             onChange={handleChatComposerChange}
@@ -3815,6 +3951,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         </Col>
         </Row>
       ) : null}
+
+      <ReflectionConsentModal
+        open={reflectionConsentOpen}
+        pack={reflectionConsentPack}
+        providerModel={activeChatModel}
+        loading={reflectionBusy}
+        onConfirm={handleReflectionConsentConfirm}
+        onCancel={() => setReflectionConsentOpen(false)}
+      />
     </Space>
   );
 };

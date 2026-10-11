@@ -114,7 +114,7 @@ export const ComposerBar = ({
         <Button aria-label="展开输入" onClick={onExpand}>展开输入</Button>
         <Button aria-label="翻译" onClick={onTranslate}>翻译</Button>
         <Tag>{`${estimatedTokens} tokens`}</Tag>
-        <Button type="primary" aria-label="发送" loading={busy} onClick={onSend}>发送</Button>
+        <Button type="primary" aria-label="发送" loading={busy} onClick={() => onSend()}>发送</Button>
       </Space>
     </div>
   </section>

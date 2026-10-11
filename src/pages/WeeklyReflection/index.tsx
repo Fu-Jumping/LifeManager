@@ -21,12 +21,12 @@ import {
 } from '../../services/aiActionExecutor';
 import { decideAIActionExecutionMode } from '../../services/aiActionRiskPolicy';
 import { aiChatRepository } from '../../repositories/aiChatRepository';
-import { COVERAGE_ROWS } from './coverageRows';
+import { COVERAGE_ROWS } from '../../components/reflection-letter/coverageRows';
 import type { ReflectionLetter } from '../../types';
 import type { AIActionProposal, WeeklyReflectionPack } from '../../types/ai';
 import type { AIProviderPreset } from '../../shared/ai/providerTypes';
 import ReflectionLetterView from './components/ReflectionLetterView';
-import './WeeklyReflectionScene.css';
+import '../../components/reflection-letter/WeeklyReflectionScene.css';
 
 dayjs.extend(isoWeek);
 

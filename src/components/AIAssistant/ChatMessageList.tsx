@@ -1,5 +1,7 @@
 import { Button, Card, Space, Tag, Typography } from 'antd';
 import { ActionProposalCards } from './ActionProposalCards';
+import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
+import type { ReflectionLetter } from '../../types';
 import type { AIInspectorSelection } from './useAIChatController';
 import type {
   AIAssistantParsePayload,
@@ -13,6 +15,8 @@ export interface ChatMessageListProps {
   messages: AIChatMessage[];
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
+  /** 复盘信件数据源：reflection-letter 块按 letterId 查找渲染。 */
+  reflectionLetters?: ReflectionLetter[];
   onInspect: (selection: AIInspectorSelection) => void;
   onConfirmProposal: (proposalId: string) => void;
   onRejectProposal: (proposalId: string) => void;
@@ -154,6 +158,34 @@ const renderBlock = (
           </Card>
         ))}
       </Space>
+    );
+  }
+
+  if (block.kind === 'reflection-letter') {
+    const letter = (props.reflectionLetters ?? []).find((item) => item.id === block.letterId);
+    if (!letter) {
+      return null;
+    }
+
+    return (
+      <article
+        className="weekly-reflection-letter ai-chat-reflection-letter"
+        data-testid={`ai-chat-reflection-letter-${block.letterId}`}
+      >
+        <header className="weekly-reflection-letter-header">
+          <Typography.Title level={5} style={{ margin: 0 }}>
+            本周复盘
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {letter.weekStart} 至 {letter.weekEnd}
+            {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
+          </Typography.Text>
+        </header>
+        <ReflectionLetterBody letter={letter} testIdPrefix={`ai-chat-reflection-${block.letterId}`} />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          复盘内容只保存在本机（数据分级 S1），不会进入云同步。
+        </Typography.Text>
+      </article>
     );
   }
 

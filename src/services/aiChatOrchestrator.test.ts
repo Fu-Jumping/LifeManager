@@ -16,6 +16,8 @@ import type {
   AIActionExecution,
   AIActionProposal,
   AIModelRuntimeSettings,
+  AIReflectionLetterResponse,
+  WeeklyReflectionPack,
 } from '../types/ai';
 import type { DBData } from '../types';
 
@@ -99,6 +101,60 @@ const createExecution = (proposal: AIActionProposal): AIActionExecution => ({
   undoAvailable: true,
 });
 
+const REFLECTION_WINDOW = { weekStart: '2026-05-18', weekEnd: '2026-05-24' };
+
+const createReflectionPack = (): WeeklyReflectionPack => ({
+  weekStart: REFLECTION_WINDOW.weekStart,
+  weekEnd: REFLECTION_WINDOW.weekEnd,
+  coverage: {
+    task: 1,
+    focus: 0.5,
+    sleep: 0.7,
+    diet: 0.6,
+    water: 0.4,
+    habit: 0.3,
+    journal: 0.5,
+  },
+  derivedFrom: ['tasks', 'journals'],
+  taskSummary: '本周任务 3 项，完成 2 项',
+  focusSummary: '本周专注 90 分钟',
+  sleepSummary: '本周睡眠平均 7 小时',
+  dietSummary: '本周饮食记录 5 天',
+  waterSummary: '本周饮水达标 4 天',
+  habitSummary: '本周习惯打卡 2 次',
+  journalMeta: { count: 3, entries: [] },
+  memoryCardTitles: [],
+  lastWeek: null,
+});
+
+const createReflectionSuccess = (): AIReflectionLetterResponse => ({
+  ok: true,
+  error: null,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible',
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-test',
+  surface: 'responses',
+  readiness: 'green',
+  generatedAt: AI_CHAT_FIXTURE_NOW,
+  latencyMs: 1,
+  message: 'ok',
+  warnings: [],
+  letter: {
+    observations: [
+      {
+        dimension: 'task',
+        text: '本周任务推进整体稳定。',
+        dataStatus: 'sufficient',
+        evidence: ['任务记录：完成 2/3 项'],
+      },
+    ],
+    suggestedAction: { title: '下周尝试 23:30 前入睡' },
+    lastWeekReviewComment: '',
+    encouragement: '继续保持记录的习惯。',
+  },
+});
+
 const createHarness = (overrides: {
   snapshot?: DBData;
   buildActionProposals?: ReturnType<typeof vi.fn>;
@@ -106,6 +162,8 @@ const createHarness = (overrides: {
   coach?: ReturnType<typeof vi.fn>;
   executeAIActionProposal?: ReturnType<typeof vi.fn>;
   runAIWebSearch?: ReturnType<typeof vi.fn>;
+  runReflection?: ReturnType<typeof vi.fn>;
+  buildReflectionPack?: ReturnType<typeof vi.fn>;
 } = {}) => {
   const snapshot = overrides.snapshot ?? createAIChatScenarioSnapshot();
   const parseInput = overrides.parseInput ?? vi.fn(async () => createParseResult());
@@ -173,6 +231,9 @@ const createHarness = (overrides: {
     ],
     answer: '最新建议仍然强调固定作息。',
   }));
+  const runReflection = overrides.runReflection ?? vi.fn(async () => createReflectionSuccess());
+  const buildReflectionPack = overrides.buildReflectionPack
+    ?? vi.fn(() => createReflectionPack());
   const orchestrator = createAIChatOrchestrator({
     parseInput,
     coach,
@@ -181,6 +242,8 @@ const createHarness = (overrides: {
     buildActionProposals: overrides.buildActionProposals,
     executeAIActionProposal,
     runAIWebSearch,
+    runReflection,
+    buildReflectionPack,
     createId: (() => {
       let index = 0;
       return () => {
@@ -199,6 +262,8 @@ const createHarness = (overrides: {
     searchContextPack,
     executeAIActionProposal,
     runAIWebSearch,
+    runReflection,
+    buildReflectionPack,
   };
 };
 
@@ -389,5 +454,106 @@ describe('aiChatOrchestrator', () => {
 
       expect(blockKinds(result)).toEqual(scenario.expectedBlockKinds);
     }
+  });
+
+  it('generates a weekly reflection letter with an action proposal for the reflection command', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '帮我做本周复盘');
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(harness.buildReflectionPack).toHaveBeenCalledWith(
+      harness.snapshot,
+      expect.objectContaining({ weekStart: '2026-05-18', weekEnd: '2026-05-24' }),
+    );
+    expect(blockKinds(result)).toEqual(['text', 'reflection-letter', 'action-proposal']);
+    expect(result.reflectionLetter).toMatchObject({
+      id: 'chat-id-1',
+      weekStart: '2026-05-18',
+      weekEnd: '2026-05-24',
+      suggestedAction: { title: '下周尝试 23:30 前入睡' },
+    });
+    expect(result.reflectionLetter?.aiOperationDigest).toBeDefined();
+    expect(result.reflectionLetter?.lastWeekReview).toBeUndefined();
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0]).toMatchObject({
+      id: 'reflection-action:chat-id-1',
+      sessionId: 'session-1',
+      messageId: 'assistant-message-pending',
+      toolName: 'task.create',
+      executionMode: 'confirm',
+    });
+    expect(result.proposals[0].arguments).toMatchObject({
+      title: '下周尝试 23:30 前入睡',
+      planDate: '2026-05-25',
+    });
+  });
+
+  it('passes the consented journal excerpt choice into the reflection pack', async () => {
+    const harness = createHarness();
+
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '帮我做本周复盘',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      reflectionOptions: { includeJournalExcerpts: true },
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(harness.buildReflectionPack).toHaveBeenCalledWith(
+      harness.snapshot,
+      expect.objectContaining({ includeJournalExcerpts: true }),
+    );
+  });
+
+  it('returns a text-only turn when the reflection generation fails', async () => {
+    const harness = createHarness({
+      runReflection: vi.fn(async () => ({
+        ok: false,
+        error: { code: 'invalid-json', retryable: true, message: '模型返回异常' },
+        providerPreset: 'openai',
+        providerKind: 'openai-compatible',
+        normalizedBaseUrl: 'https://api.openai.com/v1',
+        normalizedModel: 'gpt-test',
+        surface: 'responses',
+        readiness: 'green',
+        generatedAt: AI_CHAT_FIXTURE_NOW,
+        latencyMs: 1,
+        message: '模型返回异常',
+        warnings: [],
+        letter: {
+          observations: [],
+          suggestedAction: { title: '' },
+          lastWeekReviewComment: '',
+          encouragement: '',
+        },
+      }) as AIReflectionLetterResponse),
+    });
+
+    const result = await runTurn(harness, '帮我做本周复盘');
+
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.reflectionLetter).toBeUndefined();
+    expect(result.proposals).toHaveLength(0);
+  });
+
+  it('keeps regular advice questions away from the reflection branch', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '最近睡眠怎么样，有什么建议？');
+
+    expect(harness.runReflection).not.toHaveBeenCalled();
+    expect(harness.coach).toHaveBeenCalledTimes(1);
   });
 });

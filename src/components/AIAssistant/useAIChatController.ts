@@ -70,7 +70,7 @@ export interface UseAIChatControllerResult {
   inspectorSelection: AIInspectorSelection | null;
   hydrate: (input: AIChatHydrationInput) => void;
   setComposerText: (value: string) => void;
-  sendMessage: () => Promise<void>;
+  sendMessage: (overrideText?: string) => Promise<void>;
   clearMessages: () => Promise<void>;
   clearContext: () => Promise<void>;
   openInspector: (selection: AIInspectorSelection) => void;
@@ -133,8 +133,8 @@ export const useAIChatController = (
     setInspectorOpen(false);
   }, []);
 
-  const sendMessage = useCallback(async () => {
-    const text = composerText.trim();
+  const sendMessage = useCallback(async (overrideText?: string) => {
+    const text = (typeof overrideText === 'string' ? overrideText : composerText).trim();
     if (!text || chatBusy) {
       return;
     }

@@ -1,4 +1,4 @@
-import type { AIReflectionCoverage } from '../../types/ai';
+import type { AIReflectionCoverage } from '../../../types/ai';
 
 export const COVERAGE_ROWS: { key: keyof AIReflectionCoverage; label: string }[] = [
   { key: 'task', label: '任务' },

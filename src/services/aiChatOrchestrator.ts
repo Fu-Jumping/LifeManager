@@ -5,9 +5,15 @@ import {
 } from './aiAssistantContextPack';
 import { buildAIActionProposalsFromUserText } from './aiActionProposalBuilder';
 import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
+import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
+import { buildReflectionLetterProposal } from './reflectionActionBridge';
+import { resolveReflectionWindow } from './reflectionWindow';
+import { buildWeeklyReflectionPack } from './weeklyReflectionPack';
+import { buildAIOperationDigest } from './aiOperationDigest';
 import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
 import { buildAIClarificationStates } from './aiClarificationFlow';
 import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
+import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
   AIAssistantCitation,
   AIAssistantCoachResponse,
@@ -41,6 +47,10 @@ export interface RunAIChatTurnInput {
   toolState: AIAssistantDefaultToolState;
   activeDate: string;
   weekRange: { start: string; end: string };
+  /** 周复盘分支专用：外发确认弹层的用户选择（日记摘要是否随发）。 */
+  reflectionOptions?: {
+    includeJournalExcerpts: boolean;
+  };
   nowIso?: string;
 }
 
@@ -50,6 +60,8 @@ export interface RunAIChatTurnResult {
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
   clarifications: AIClarificationState[];
+  /** 周复盘分支产物：信件落库输入（持久化由页面完成后继续）。 */
+  reflectionLetter?: SaveReflectionLetterInput;
 }
 
 export interface AIWebSearchResult {
@@ -60,12 +72,14 @@ export interface AIWebSearchResult {
 export interface AIChatOrchestratorDeps {
   parseInput?: (input: AIAssistantParseInput) => Promise<AIAssistantParseResult>;
   coach?: typeof aiClientService.runCoach;
+  runReflection?: typeof aiClientService.runReflection;
   buildContextPack?: typeof buildAIAssistantContextPack;
   searchContextPack?: typeof searchAIAssistantContextPack;
   buildActionProposals?: typeof buildAIActionProposalsFromUserText;
   executeAIActionProposal?: typeof defaultExecuteAIActionProposal;
   resolveQuery?: typeof defaultResolveAIAssistantQuery;
   buildClarificationStates?: typeof buildAIClarificationStates;
+  buildReflectionPack?: typeof buildWeeklyReflectionPack;
   runAIWebSearch?: (input: {
     query: string;
     sendLocalContext: boolean;
@@ -130,6 +144,12 @@ const needsExternalSearch = (text: string): boolean =>
 
 const mentionsLocalRecords = (text: string): boolean =>
   /我的|我最近|记录|任务|日记|睡眠|饮食/u.test(text);
+
+/** 周复盘专用指令的确定性匹配：快捷指令/周历入口发送规范文本，自由输入命中同族文案兜底。 */
+export const WEEKLY_REFLECTION_COMMAND_TEXT = '帮我做本周复盘';
+
+const isWeeklyReflectionRequest = (text: string): boolean =>
+  /本周复盘|周复盘|生成反思信/u.test(text);
 
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',
@@ -233,6 +253,7 @@ export const createAIChatOrchestrator = (
 ): AIChatOrchestrator => {
   const parseInput = deps.parseInput ?? aiClientService.parseInput;
   const coach = deps.coach ?? aiClientService.runCoach;
+  const runReflection = deps.runReflection ?? aiClientService.runReflection;
   const buildContextPack = deps.buildContextPack ?? buildAIAssistantContextPack;
   const searchContextPack = deps.searchContextPack ?? searchAIAssistantContextPack;
   const buildActionProposals =
@@ -242,6 +263,7 @@ export const createAIChatOrchestrator = (
   const resolveQuery = deps.resolveQuery ?? defaultResolveAIAssistantQuery;
   const buildClarifications =
     deps.buildClarificationStates ?? buildAIClarificationStates;
+  const buildReflectionPack = deps.buildReflectionPack ?? buildWeeklyReflectionPack;
   const createId = deps.createId ?? createDefaultId;
 
   const complete = (
@@ -251,6 +273,7 @@ export const createAIChatOrchestrator = (
       proposals?: AIActionProposal[];
       executions?: AIActionExecution[];
       clarifications?: AIClarificationState[];
+      reflectionLetter?: SaveReflectionLetterInput;
     } = {},
   ): RunAIChatTurnResult => ({
     userMessage: createUserMessage(input, createId),
@@ -258,6 +281,7 @@ export const createAIChatOrchestrator = (
     proposals: extras.proposals ?? [],
     executions: extras.executions ?? [],
     clarifications: extras.clarifications ?? [],
+    ...(extras.reflectionLetter ? { reflectionLetter: extras.reflectionLetter } : {}),
   });
 
   const handleExternalSearch = async (
@@ -495,10 +519,120 @@ export const createAIChatOrchestrator = (
     ]);
   };
 
+  const handleWeeklyReflection = async (
+    input: RunAIChatTurnInput,
+  ): Promise<RunAIChatTurnResult> => {
+    const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(input.activeDate)
+      ? input.activeDate
+      : getNowIso(input).slice(0, 10);
+    const window = resolveReflectionWindow(anchorDate);
+    const pack = buildReflectionPack(input.snapshot, {
+      weekStart: window.weekStart,
+      weekEnd: window.weekEnd,
+      ...(input.reflectionOptions?.includeJournalExcerpts ? { includeJournalExcerpts: true } : {}),
+    });
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+    const result = await runReflection({
+      providerPreset: input.provider.providerPreset,
+      baseUrl: input.provider.baseUrl,
+      model: input.provider.model ?? input.runtimeSettings.model,
+      enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+      currentDate: anchorDate,
+      timezone,
+      weekPack: pack,
+    });
+
+    if (!result.ok) {
+      return complete(input, [
+        {
+          kind: 'text',
+          text: result.message?.trim() || '这次复盘没有生成成功，稍后可以再试一次。',
+        },
+      ]);
+    }
+
+    const letterId = createId();
+    const digest = buildAIOperationDigest(input.snapshot, {
+      weekStart: pack.weekStart,
+      weekEnd: pack.weekEnd,
+    });
+    const reflectionLetter: SaveReflectionLetterInput = {
+      id: letterId,
+      weekStart: pack.weekStart,
+      weekEnd: pack.weekEnd,
+      generatedAt: result.generatedAt,
+      providerModel: result.normalizedModel,
+      observations: result.letter.observations,
+      suggestedAction: result.letter.suggestedAction,
+      ...(pack.lastWeek
+        ? {
+          lastWeekReview: {
+            lastLetterId: pack.lastWeek.letterId,
+            actionTitle: pack.lastWeek.actionTitle,
+            taskStatus: pack.lastWeek.taskStatus,
+            comment: result.letter.lastWeekReviewComment,
+          },
+        }
+        : {}),
+      encouragement: result.letter.encouragement,
+      derivedFrom: digest.items.length > 0
+        ? [...pack.derivedFrom, 'aiActionExecutions']
+        : pack.derivedFrom,
+      aiOperationDigest: digest,
+    };
+
+    // 复盘信的动作走统一动作总线：先构造提案并过本地风险裁决，blocked 时不出卡。
+    const pendingLetter = {
+      id: letterId,
+      weekStart: pack.weekStart,
+      weekEnd: pack.weekEnd,
+      suggestedAction: {
+        ...result.letter.suggestedAction,
+        status: 'suggested',
+      },
+    } as Parameters<typeof buildReflectionLetterProposal>[0];
+    const proposal = buildReflectionLetterProposal(pendingLetter, result.letter.suggestedAction.title, {
+      sessionId: input.sessionId,
+      messageId: 'assistant-message-pending',
+      nowIso: getNowIso(input),
+    });
+    const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
+    if (decision.executionMode === 'blocked') {
+      return complete(input, [
+        {
+          kind: 'text',
+          text: `复盘已经完成，但行动建议没有通过本地安全校验（${decision.reason}），本次不提供写入卡片。`,
+        },
+        { kind: 'reflection-letter', letterId },
+      ], {
+        reflectionLetter,
+      });
+    }
+
+    return complete(input, [
+      {
+        kind: 'text',
+        text: `这是基于你 ${pack.weekStart} 至 ${pack.weekEnd} 这 7 天记录的本周复盘，行动建议在下方卡片，确认后才会写入任务。`,
+      },
+      { kind: 'reflection-letter', letterId },
+      {
+        kind: 'action-proposal',
+        proposalIds: [proposal.id],
+      },
+    ], {
+      proposals: [proposal],
+      reflectionLetter,
+    });
+  };
+
   const runAIChatTurn = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
     try {
+      if (isWeeklyReflectionRequest(input.text)) {
+        return await handleWeeklyReflection(input);
+      }
+
       const externalResult = await handleExternalSearch(input);
       if (externalResult) {
         return externalResult;

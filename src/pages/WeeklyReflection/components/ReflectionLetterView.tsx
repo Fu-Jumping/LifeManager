@@ -4,7 +4,7 @@ import { CheckOutlined, EditOutlined, UndoOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { ReflectionLetter } from '../../../types';
-import { reflectionDimensionLabel } from '../letterLabels';
+import { reflectionDimensionLabel } from '../../../components/reflection-letter/letterLabels';
 
 dayjs.extend(isoWeek);
 
