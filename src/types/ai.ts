@@ -323,7 +323,7 @@ export interface AIAssistantCoachResult {
 }
 
 export type AIAssistantIntent = 'capture' | 'recall' | 'coach';
-export type AIAssistantLaunchIntent = 'parse' | 'recall' | 'coach';
+export type AIAssistantLaunchIntent = 'parse' | 'recall' | 'coach' | 'weekly-reflection';
 
 export type AIAssistantEntrySource =
   | 'ai-assistant'
@@ -728,6 +728,7 @@ export type AIChatBlock =
   | { kind: 'execution-status'; executionIds: string[] }
   | { kind: 'clarification'; questions: AIAssistantClarificationQuestion[] }
   | { kind: 'tool-call'; toolCalls: AIToolCallTrace[] }
+  | { kind: 'reflection-letter'; letterId: string }
   | { kind: 'warning'; warnings: string[] };
 
 export interface AIChatMessage {

@@ -166,6 +166,11 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     allowWellnessWrites: true,
     lastValidatedAt: null,
     lastValidation: null,
+    weeklyReflectionSchedule: {
+      enabled: false,
+      weekday: 'sunday',
+      lastPromptedDate: null,
+    },
   },
 };
 
@@ -359,6 +364,29 @@ const normalizeAIBaseUrl = (value: unknown): string | undefined => {
 
 const normalizeBoolean = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
+
+const REFLECTION_SCHEDULE_WEEKDAY_VALUES = new Set(['monday', 'friday', 'saturday', 'sunday']);
+
+const normalizeWeeklyReflectionSchedule = (
+  value: AppSettings['ai']['weeklyReflectionSchedule'],
+): AppSettings['ai']['weeklyReflectionSchedule'] => {
+  if (!value || typeof value !== 'object') {
+    return DEFAULT_DEVICE_SETTINGS.ai.weeklyReflectionSchedule;
+  }
+
+  return {
+    enabled: normalizeBoolean(value.enabled, false),
+    weekday:
+      typeof value.weekday === 'string'
+        && REFLECTION_SCHEDULE_WEEKDAY_VALUES.has(value.weekday)
+        ? value.weekday
+        : DEFAULT_DEVICE_SETTINGS.ai.weeklyReflectionSchedule!.weekday,
+    lastPromptedDate:
+      typeof value.lastPromptedDate === 'string' && value.lastPromptedDate.trim()
+        ? value.lastPromptedDate
+        : null,
+  };
+};
 
 const normalizeNonNegativeNumber = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
@@ -653,6 +681,9 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       // it must mirror the snapshot timestamp instead of drifting independently.
       lastValidatedAt: lastValidation?.testedAt ?? normalizedLastValidatedAt,
       lastValidation,
+      weeklyReflectionSchedule: normalizeWeeklyReflectionSchedule(
+        settings?.ai?.weeklyReflectionSchedule ?? base.ai?.weeklyReflectionSchedule,
+      ),
     };
   })(),
   syncMetadata: normalizeUserSettingsSyncMetadata({

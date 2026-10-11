@@ -51,6 +51,53 @@ describe('reflection letter commands', () => {
     expect(writeAll).toHaveBeenCalledTimes(1);
   });
 
+  it('honors an explicit input id for conversation-driven creation and keeps week upsert priority', async () => {
+    let storedLetters: ReflectionLetter[] = [];
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => storedLetters,
+        writeAll: async (letters) => {
+          storedLetters = letters;
+          return letters;
+        },
+      },
+      createId: () => 'letter-auto',
+    });
+
+    const created = await commands.saveReflectionLetter(
+      {
+        id: 'letter-from-orchestrator',
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '建议' },
+        encouragement: '加油',
+        derivedFrom: [],
+      },
+      '2026-03-15T12:00:00.000Z',
+    );
+    expect(created.letter.id).toBe('letter-from-orchestrator');
+
+    // 同窗口重新生成仍按 weekStart upsert（不产生新 id），显式 id 不参与窗口匹配。
+    const regenerated = await commands.saveReflectionLetter(
+      {
+        id: 'letter-different-id',
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T18:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '新建议' },
+        encouragement: '加油',
+        derivedFrom: [],
+      },
+      '2026-03-15T18:00:00.000Z',
+    );
+    expect(regenerated.created).toBe(false);
+    expect(regenerated.letter.id).toBe('letter-from-orchestrator');
+    expect(storedLetters).toHaveLength(1);
+  });
+
   it('overwrites the active letter of the same week instead of duplicating', async () => {
     const existing: ReflectionLetter = {
       id: 'letter-existing',

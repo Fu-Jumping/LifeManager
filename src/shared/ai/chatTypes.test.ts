@@ -45,6 +45,7 @@ describe('AI chat domain types', () => {
           },
         ],
       },
+      { kind: 'reflection-letter', letterId: 'letter-1' },
       { kind: 'warning', warnings: ['有 1 条记录依据不足。'] },
     ];
 
@@ -57,6 +58,7 @@ describe('AI chat domain types', () => {
       'execution-status',
       'clarification',
       'tool-call',
+      'reflection-letter',
       'warning',
     ]);
   });

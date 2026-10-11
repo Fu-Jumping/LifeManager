@@ -10,6 +10,8 @@ import {
 } from '../repositories/reflectionLetterRepository';
 
 export interface SaveReflectionLetterInput {
+  /** 可选显式 id（对话式生成由编排器预先分配，供提案/消息块引用）；缺省时新建自增。 */
+  id?: string;
   weekStart: string;
   weekEnd: string;
   generatedAt: string;
@@ -82,7 +84,7 @@ export const createReflectionLetterCommands = (
       );
 
       const nextLetter: ReflectionLetter = {
-        id: targetLetter?.id ?? createId(),
+        id: targetLetter?.id ?? input.id ?? createId(),
         weekStart: input.weekStart,
         weekEnd: input.weekEnd,
         generatedAt: input.generatedAt,

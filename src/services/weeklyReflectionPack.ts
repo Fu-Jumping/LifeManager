@@ -27,12 +27,14 @@ const resolveLastWeekReflection = (
   snapshot: DBData,
   weekStart: string,
 ): ReflectionLetter | undefined => {
+  // 上一份复盘 = 窗口终点严格早于当前窗口起点的最近一封（窗口不重叠）；
+  // 对自然周存量信与旧的 weekStart 比较等价，滚动窗口下可排除与本次窗口重叠的近期信。
   const activeLetters = (snapshot.reflectionLetters ?? []).filter(
-    (letter) => !letter.deletedAt && letter.weekStart < weekStart,
+    (letter) => !letter.deletedAt && letter.weekEnd < weekStart,
   );
 
   return activeLetters.reduce<ReflectionLetter | undefined>(
-    (latest, letter) => (!latest || letter.weekStart > latest.weekStart ? letter : latest),
+    (latest, letter) => (!latest || letter.weekEnd > latest.weekEnd ? letter : latest),
     undefined,
   );
 };

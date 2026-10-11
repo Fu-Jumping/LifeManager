@@ -518,6 +518,16 @@ export interface FocusDisplaySettings {
   timeSize: FocusTimeSize;
 }
 
+/** 周复盘定时提醒（设备级，不进同步）：仅周五/六/日/周一可选，每周最多一次应用内提示。 */
+export type ReflectionScheduleWeekday = 'monday' | 'friday' | 'saturday' | 'sunday';
+
+export interface WeeklyReflectionScheduleSettings {
+  enabled: boolean;
+  weekday: ReflectionScheduleWeekday;
+  /** 最近一次提示的日期（YYYY-MM-DD），防止同一天重复提示。 */
+  lastPromptedDate?: string | null;
+}
+
 export interface FocusFloatingDisplaySettings {
   layoutPreset: FocusFloatingLayoutPreset;
   showTargetName: boolean;
@@ -637,6 +647,7 @@ export interface AppSettings {
     allowWellnessWrites: boolean;
     lastValidatedAt?: string | null;
     lastValidation?: AIConnectionValidationResult | null;
+    weeklyReflectionSchedule?: WeeklyReflectionScheduleSettings;
   };
   syncMetadata?: UserSettingsSyncMetadata;
 }

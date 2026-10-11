@@ -125,6 +125,11 @@ describe('shared settings sync metadata', () => {
       allowWellnessWrites: true,
       lastValidatedAt: '2026-03-23T09:05:00.000Z',
       lastValidation: validation,
+      weeklyReflectionSchedule: {
+        enabled: false,
+        weekday: 'sunday',
+        lastPromptedDate: null,
+      },
     });
     expect(normalized.deviceSettings.ai.lastValidation?.endpointTier).toBe('official');
     expect(normalized.deviceSettings.ai.lastValidation?.capabilityChecks?.structuredOutputs).toMatchObject({
@@ -257,6 +262,11 @@ describe('shared settings sync metadata', () => {
       allowWellnessWrites: true,
       lastValidatedAt: null,
       lastValidation: null,
+      weeklyReflectionSchedule: {
+        enabled: false,
+        weekday: 'sunday',
+        lastPromptedDate: null,
+      },
     });
     expect(afterDeviceChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
       '2026-03-23T10:00:00.000Z',
@@ -372,6 +382,11 @@ describe('shared settings sync metadata', () => {
       allowWellnessWrites: false,
       lastValidatedAt: '2026-03-23T12:30:00.000Z',
       lastValidation: validation,
+      weeklyReflectionSchedule: {
+        enabled: false,
+        weekday: 'sunday',
+        lastPromptedDate: null,
+      },
     });
     expect(normalized.userSettings).not.toHaveProperty('ai');
     expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBeNull();

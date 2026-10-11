@@ -249,3 +249,8 @@
 - Figma Gate 范围核对：本批不新增/删减 `.figma/24_295` 场景素材，不触碰场景结构；弹层走该页已确立的温室弹窗兼容层；视觉 QA 仍按 Gate 执行两分辨率截图。
 - 定时实现不引入主进程调度、系统通知或后台监录；`lastPromptedDate` 与「窗口内已有信」双条件保证每周最多一次。
 - 切片 4 删除旧页面测试属有意退役：其行动链路覆盖已由 `reflectionActionBridge.test.ts`、聊天链路测试与周复盘中心测试承接；生成链路覆盖由编排器测试承接。
+
+## 10. 实施记录（实施会话逐片追加）
+
+- 2026-10-11：计划创建（实施前调查），提交 `870fc87`。
+- 2026-10-11：切片 0 完成。新建 `reflectionWindow.ts`（滚动 7 天窗口/周历锚点 min 口径/上一封信按 weekEnd 不重叠判定）与 `reflectionActionBridge.ts`（提案构造迁移自旧页面 + 确认/改写/拒绝/撤销回写与完整流程，提案 id 前缀协议导出）；`weeklyReflectionPack.resolveLastWeekReflection` 改为 `weekEnd < weekStart`；类型扩展（launch intent `weekly-reflection`、消息块 `reflection-letter`、`AppSettings.ai.weeklyReflectionSchedule` + 设备默认值 + 归一化）；`saveReflectionLetter` 支持显式 `id`（窗口 upsert 优先不变）。新增/扩展 6 个测试文件共 17 个新用例。首跑暴露三处测试问题当场修正：重叠窗口信的测试数据写错（周界晚于窗口起点的不重叠信误标为重叠）、阻断用例误以为风险策略查标题（实际只查工具名关键词，改用空标题触发参数合同阻断）、settings 三处 ai 段精确断言补新默认字段。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。

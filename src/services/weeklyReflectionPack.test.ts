@@ -347,4 +347,79 @@ describe('weekly reflection pack', () => {
 
     expect(pack.lastWeek).toBeNull();
   });
+
+  it('supports rolling 7-day windows and excludes overlapping recent letters from reconciliation', () => {
+    const rollingPack = buildWeeklyReflectionPack(createBaseSnapshot(), {
+      weekStart: '2026-03-10',
+      weekEnd: '2026-03-16',
+    });
+    expect(rollingPack.weekStart).toBe('2026-03-10');
+    expect(rollingPack.weekEnd).toBe('2026-03-16');
+
+    // 滚动节奏下，窗口与本次重叠（03-06 ~ 03-12）的近期信不能当对账对象；
+    // 上一个不重叠窗口（02-27 ~ 03-04）的信才是上一份复盘。
+    const overlappingLetter: ReflectionLetter = {
+      id: 'letter-overlap',
+      weekStart: '2026-03-06',
+      weekEnd: '2026-03-12',
+      generatedAt: '2026-03-12T20:00:00.000Z',
+      observations: [],
+      suggestedAction: { title: '重叠窗口的行动', status: 'suggested' },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-12T20:00:00.000Z',
+      updatedAt: '2026-03-12T20:00:00.000Z',
+      deletedAt: null,
+    };
+    const previousLetter: ReflectionLetter = {
+      ...overlappingLetter,
+      id: 'letter-previous',
+      weekStart: '2026-02-27',
+      weekEnd: '2026-03-04',
+      generatedAt: '2026-03-04T20:00:00.000Z',
+      createdAt: '2026-03-04T20:00:00.000Z',
+      updatedAt: '2026-03-04T20:00:00.000Z',
+    };
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      reflectionLetters: [overlappingLetter, previousLetter],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, { weekStart: '2026-03-12', weekEnd: '2026-03-18' });
+
+    expect(pack.lastWeek).toMatchObject({
+      letterId: 'letter-previous',
+      actionTitle: '重叠窗口的行动',
+    });
+  });
+
+  it('keeps legacy natural-week letters as valid reconciliation anchors', () => {
+    const legacyLetter: ReflectionLetter = {
+      id: 'letter-legacy',
+      weekStart: '2026-03-02',
+      weekEnd: '2026-03-08',
+      generatedAt: '2026-03-08T20:00:00.000Z',
+      observations: [],
+      suggestedAction: { title: '自然周行动', status: 'suggested' },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-08T20:00:00.000Z',
+      updatedAt: '2026-03-08T20:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      reflectionLetters: [legacyLetter],
+    };
+
+    // 滚动窗口（03-10 起）下，自然周历史信（止于 03-08）仍是合法对账锚点。
+    const pack = buildWeeklyReflectionPack(snapshot, { weekStart: '2026-03-10', weekEnd: '2026-03-16' });
+
+    expect(pack.lastWeek).toMatchObject({
+      letterId: 'letter-legacy',
+      actionTitle: '自然周行动',
+    });
+  });
 });
