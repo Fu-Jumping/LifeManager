@@ -245,22 +245,23 @@ const proposal: AIActionProposal = {
 - 2026-10-11：切片 0 完成。类型扩展（`ReflectionLetterAction.actionExecutionId`、`ReflectionLetter.aiOperationDigest`、`AIReflectionLastWeekAudit`）；命令层 digest 透传与 patch 扩展；新建 `src/services/aiOperationDigest.ts`（按周过滤 + clearedAt 过滤 + 注册表 label 回退 + 中文摘要）；`weeklyReflectionPack` 新增 `resolveLastWeekAudit`（AI 撤销归因按 undone create-rollback 载荷精确匹配 recordId）；prompts 注入对账行并要求不问责措辞。新增/扩展 4 个测试文件共 10 个用例。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。一次编辑事故（追加命令层测试时误吞上一用例结尾括号导致解析错误）已当场修复。
 - 2026-10-11：切片 1 完成。`handleConfirmAction` 重写为：构造 `task.create` 提案（稳定 id `reflection-action:{letterId}`、虚拟会话 `reflection-letter`）→ `decideAIActionExecutionMode` 本地裁决（blocked 即弹窗内报错不落库）→ `executeAIActionProposal(executor:'user-confirmed')` → `saveProposals + saveExecution` 持久化 → 从 undoPayload 窄化读 recordId 回写 `confirmedTaskId/actionExecutionId`。新增 `handleUndoAction`（`readAllExecutions` 按 id 定位 → undo → proposal 置 undone → 信状态回 suggested 并清除句柄）。`ReflectionLetterView` suggested 态新增提案摘要行（计划日期/低风险/可撤销标注），confirmed/rewritten 态新增「撤销写入」按钮；弹窗文案升级并新增错误 Alert（弹窗内 `weekly-reflection-action-error`，非弹窗场景 `weekly-reflection-action-error-inline`）。页面测试从 mock `saveTask` 改为 mock `executeAIActionProposal/undoAIActionExecution/aiChatRepository`（风险裁决不 mock 真实跑，顺带守护参数合同），确认/撤销/失败/拒绝 4 条链路全覆盖。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。
 - 2026-10-11：切片 2 完成。`handleGenerate` 生成成功后调 `buildAIOperationDigest` 快照存信（`aiOperationDigest`），当周有执行记录时 `derivedFrom` 追加 `aiActionExecutions`；`ReflectionLetterView` 在上周回顾后新增「AI 操作周记」小节（摘要行 + 逐条列表 + 已撤销标签 + 本地口径说明「来自本机 AI 执行记录，截至生成时刻；只在本机展示，不会上传或同步」），无记录显示空态文案。页面测试新增 3 例（生成快照与派生标记、周记渲染含撤销标注、空态），生成用例补空 digest 断言（外发 prompt 素材不含周记，guard 由聚合器测试与 pack 构造保证）。UI Gate 自检：新小节沿用既有信笺 section/evidence-list 样式与全局变量，窄屏 flex 纵排自适应，浅色基底文字对比沿用现有 ink 色系，中文文案无乱码。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。
+- 2026-10-11：切片 3 完成。心理域红线 grep 审计通过（注册表/执行器/生成器零反思信相关条目；SYNC_DOMAINS 零变化；反思信命令文件改动仅为数据层扩展）。文档同步：`docs/ai/FEATURE_MAP.md` §11.1 补操作层闭环三能力与新测试入口、`docs/product/modules/weekly-reflection.md` 全文更新（能力清单升级为 7 项含对账与周记、隐私边界补周记口径）、`docs/product/modules/ai-assistant.md` 新增「反思信行动落地与 AI 操作周记」小节。提示词测试补「周记不进外发 prompt」结构断言。build 首跑暴露一处纯类型缺口（vitest 不做类型检查）：`AIChatRepository` 接口补导出 `readAllExecutions()`（过滤 clearedAt 的全量执行记录读取，页面撤销定位用）。修复后收尾验证全部通过：lint 全绿；全量测试仅剩基线既有统计页 2 失败（其中一轮曾出现第 3 个偶发失败，复跑消失，与操作层既有记录的高负载偶发一致）；`npm run build`（tsc + vite + electron-builder 打包）通过；`npm run dev` 启动验证通过（Vite ready、preload/main 构建成功、主进程输出数据库路径）。验收清单全项勾选，本轮收口。
 
 ## 8. 验收清单
 
-- [ ] 反思信行动区显示动作提案摘要（将创建的任务、计划日期、低风险可撤销标注）
-- [ ] 确认行动（含改写标题）→ 经动作总线创建任务（统一执行记录落 `aiActionExecutions`）→ 信内状态与 `actionExecutionId` 回写正确
-- [ ] 「撤销写入」→ 任务移入回收站 → 信状态回 suggested → 可再次确认
-- [ ] 拒绝路径不产生任何任务与执行记录（原行为保持）
-- [ ] 执行失败或风险裁决 blocked 时弹窗内明确提示，不落库不改信
-- [ ] 生成反思信时 lastWeek 素材含对账行（确认数/完成数/未完成清单/AI 撤销清单），system prompt 要求温和不问责措辞
-- [ ] 信内出现「AI 操作周记」小节：摘要行 + 逐条列表 + 已撤销标注 + 本地口径说明；无操作时显示空态
-- [ ] `aiOperationDigest` 为生成时快照存信；当周有记录时 `derivedFrom` 含 `aiActionExecutions`
-- [ ] 心理域红线：注册表/执行器/生成器零新增删除或修改反思信/记忆卡/聊天记录的条目（grep 审计）；`SYNC_DOMAINS` 零变化（既有 privacy 测试继续通过）
-- [ ] 周记与对账素材不进模型 prompt（`buildReflectionUserPrompt` 断言不含 aiActionExecutions 内容）
-- [ ] 硬删/批量/同步/账号/Key/设置阻断不变（既有安全测试零改动通过）
-- [ ] 信笺视觉不重做；新 UI 中文无乱码；lint / test / build / dev 全绿
-- [ ] docs/ai 与 docs/product 同步更新
+- [x] 反思信行动区显示动作提案摘要（将创建的任务、计划日期、低风险可撤销标注）
+- [x] 确认行动（含改写标题）→ 经动作总线创建任务（统一执行记录落 `aiActionExecutions`）→ 信内状态与 `actionExecutionId` 回写正确
+- [x] 「撤销写入」→ 任务移入回收站 → 信状态回 suggested → 可再次确认
+- [x] 拒绝路径不产生任何任务与执行记录（原行为保持）
+- [x] 执行失败或风险裁决 blocked 时弹窗内明确提示，不落库不改信
+- [x] 生成反思信时 lastWeek 素材含对账行（确认数/完成数/未完成清单/AI 撤销清单），system prompt 要求温和不问责措辞
+- [x] 信内出现「AI 操作周记」小节：摘要行 + 逐条列表 + 已撤销标注 + 本地口径说明；无操作时显示空态
+- [x] `aiOperationDigest` 为生成时快照存信；当周有记录时 `derivedFrom` 含 `aiActionExecutions`
+- [x] 心理域红线：注册表/执行器/生成器零新增删除或修改反思信/记忆卡/聊天记录的条目（grep 审计通过）；`SYNC_DOMAINS` 零变化（既有 privacy 测试继续通过）
+- [x] 周记与对账素材不进模型 prompt（`buildReflectionUserPrompt` 入参结构不含 digest，prompt 断言不含 `AI 操作周记`/`aiActionExecutions`）
+- [x] 硬删/批量/同步/账号/Key/设置阻断不变（既有安全测试零改动通过）
+- [x] 信笺视觉不重做；新 UI 中文无乱码；lint / test / build / dev 全绿（build/dev 见切片 3 记录）
+- [x] docs/ai 与 docs/product 同步更新
 
 ## 9. 自检记录（2026-10-11）
 

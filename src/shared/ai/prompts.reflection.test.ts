@@ -89,6 +89,17 @@ describe('reflection letter prompts', () => {
     expect(prompt).not.toContain('对账：');
   });
 
+  it('never includes the local AI operation digest in the outbound prompt', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack(null),
+    );
+
+    expect(prompt).not.toContain('AI 操作周记');
+    expect(prompt).not.toContain('aiActionExecutions');
+  });
+
   it('requires gentle non-blaming wording for the last week review comment', () => {
     const systemPrompt = buildReflectionSystemPrompt();
 

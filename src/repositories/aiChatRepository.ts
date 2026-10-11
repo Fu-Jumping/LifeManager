@@ -12,6 +12,7 @@ export interface AIChatRepository {
   readMessages(sessionId: string): Promise<AIChatMessage[]>;
   readProposals(sessionId: string): Promise<AIActionProposal[]>;
   readExecutions(sessionId: string): Promise<AIActionExecution[]>;
+  readAllExecutions(): Promise<AIActionExecution[]>;
   saveSession(session: AIChatSession): Promise<AIChatSession[]>;
   archiveSession(sessionId: string, archivedAt: string): Promise<AIChatSession[]>;
   markContextCleared(sessionId: string, clearedAt: string): Promise<{
@@ -113,6 +114,10 @@ export const createAIChatRepository = (
 
   return {
     readSessions: readAllSessions,
+    readAllExecutions: async () => {
+      const executions = await readAllExecutions();
+      return executions.filter((execution) => !execution.clearedAt);
+    },
     readActiveSessions: async () => {
       const sessions = await readAllSessions();
       return sessions

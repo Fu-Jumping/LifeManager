@@ -486,29 +486,33 @@
   - `applyAIAssistantTaskPlanDateResolution`
   - `applyAIAssistantCandidateDateResolution`
 
-### 11.1 周反思信 WeeklyReflection（2026-10-10 新增）
+### 11.1 周反思信 WeeklyReflection（2026-10-10 新增，2026-10-11 接入操作层闭环）
 
-- 定位：方案 A 合并主线「阶段一切片 1」——AI 基于本周行为数据生成带证据引用的反思信（S1 本地数据，永不进同步），信内可确认一个行动写回任务域，下次生成自动回顾上周行动。产品定义见 `docs/plans/2026-10-10-personal-ai-product-definition-and-data-classification.md`，实施计划见 `docs/plans/2026-10-10-weekly-reflection-letter-mvp-implementation-plan.md`。
+- 定位：方案 A 合并主线「阶段一切片 1」——AI 基于本周行为数据生成带证据引用的反思信（S1 本地数据，永不进同步），信内可确认一个行动写回任务域，下次生成自动回顾上周行动。产品定义见 `docs/plans/2026-10-10-personal-ai-product-definition-and-data-classification.md`，实施计划见 `docs/plans/2026-10-10-weekly-reflection-letter-mvp-implementation-plan.md`；2026-10-11 起「想清楚 + 做下去 + 可复盘」闭环实施计划见 `docs/plans/2026-10-11-reflection-letter-operation-loop-implementation-plan.md`。
 - 页面与组件：
   - `src/pages/WeeklyReflection/index.tsx`（App.tsx 导航 key='13'，共享温室背景页）
   - `src/pages/WeeklyReflection/components/ReflectionLetterView.tsx`
   - `src/pages/WeeklyReflection/WeeklyReflectionScene.css`（信笺纸质感，BEM 前缀 `weekly-reflection-*`）
 - 数据与命令（S1 本地域，不在 SYNC_DOMAINS 白名单内，有合同测试锁死）：
-  - 类型：`ReflectionLetter` 系列在 `src/types/index.ts`；`reflectionLetters` 实体经 `createEmptyData`/`normalizeSnapshot` 兜底
+  - 类型：`ReflectionLetter` 系列在 `src/types/index.ts`（含 `suggestedAction.actionExecutionId` 撤销句柄与 `aiOperationDigest` 操作周记快照）；`reflectionLetters` 实体经 `createEmptyData`/`normalizeSnapshot` 兜底
   - 仓库/命令：`src/repositories/reflectionLetterRepository.ts`、`src/commands/reflectionLetters.ts`
 - 聚合与 AI 链路：
-  - `src/services/weeklyReflectionPack.ts`：周聚合器（复用 wellnessTrends 三个 summarize 以 weekEnd 锚定 7 天窗 + buildTaskRangeSummary；日记正文默认不外发，excerpt 需显式开关）
-  - `src/shared/ai/prompts.ts`：`buildReflectionSystemPrompt/buildReflectionUserPrompt`（温和教练人设）
+  - `src/services/weeklyReflectionPack.ts`：周聚合器（复用 wellnessTrends 三个 summarize 以 weekEnd 锚定 7 天窗 + buildTaskRangeSummary；日记正文默认不外发，excerpt 需显式开关；`lastWeek.audit` 承载上周行动对账：确认数/完成数/未完成清单/AI 撤销清单，AI 撤销按 undone create-rollback 载荷精确归因）
+  - `src/services/aiOperationDigest.ts`：AI 操作周记聚合（按周读取本机 `aiActionExecutions`，过滤 clearedAt，注册表 label 回退，纯本地展示不进模型 prompt）
+  - `src/shared/ai/prompts.ts`：`buildReflectionSystemPrompt/buildReflectionUserPrompt`（温和教练人设；lastWeek 对账行注入，未完成回顾要求不问责措辞）
   - `src/shared/ai/schemas.ts`：`AI_REFLECTION_JSON_SCHEMA` + `normalizeAIReflectionLetterResult`（本地 coverage<0.6 强制把 AI 自报的 sufficient 降级为 limited）
   - `electron/ai/reflection.ts`：IPC `ai:generate-reflection-letter`；preload 暴露 `aiGenerateReflectionLetter`；渲染层 `src/services/aiClient.ts` 的 `runReflection`
+- 行动落地走统一动作总线（2026-10-11）：确认行动（含改写标题）由页面构造 `task.create` 动作提案（虚拟会话 `reflection-letter`，稳定 id `reflection-action:{letterId}`），经 `decideAIActionExecutionMode` 本地裁决后 `executeAIActionProposal(executor:'user-confirmed')` 执行并持久化到 `aiActionProposals/aiActionExecutions`；信上回写 `actionExecutionId`，「撤销写入」走 `undoAIActionExecution`（任务移入回收站）并把信状态回退到待确认；执行失败或裁决 blocked 时明确报错且不落库。
+- AI 操作周记（2026-10-11）：生成反思信时把本周 AI 执行/撤销过的操作快照进信（`aiOperationDigest`），信内独立小节展示摘要行与逐条操作（含「已撤销」标注）与本地口径说明；有记录时 `derivedFrom` 追加 `aiActionExecutions`；周记不进模型 prompt、永不外发。
 - 隐私硬约束（产品定义 §3.6 落地）：
   - 同步域合同测试：`src/types/sync.contract.test.ts` 断言 reflectionLetters 与 ai* 本地域永不进白名单
-  - 外发默认最小化：日记正文不出聚合器，外发前有预览确认弹窗；任务写回仅行为语义
+  - 外发默认最小化：日记正文不出聚合器，外发前有预览确认弹窗；任务写回仅行为语义；AI 操作周记纯本地聚合渲染
 - 典型测试：
   - `src/commands/reflectionLetters.test.ts`
-  - `src/services/weeklyReflectionPack.test.ts`（含日记正文默认不外发断言）
+  - `src/services/weeklyReflectionPack.test.ts`（含日记正文默认不外发断言与对账四情形）
+  - `src/services/aiOperationDigest.test.ts`、`src/shared/ai/prompts.reflection.test.ts`
   - `electron/ai/reflection.test.ts`（含降级与外发内容断言）
-  - `src/pages/WeeklyReflection/index.test.tsx`
+  - `src/pages/WeeklyReflection/index.test.tsx`（动作总线确认/撤销/失败/拒绝链路与周记渲染断言）
 
 ### 11.2 智能体全功能操作层（2026-10-10 新增）
 
