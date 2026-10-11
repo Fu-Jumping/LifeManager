@@ -1,4 +1,8 @@
-import { Button, Tag } from 'antd';
+import {
+  LightbulbIcon,
+  LeafIcon,
+  UserIcon,
+} from './aiWorkbenchIcons';
 import { ActionProposalCards } from './ActionProposalCards';
 import {
   CandidateGroupCard,
@@ -46,6 +50,19 @@ const formatTime = (iso: string): string => {
   return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 };
 
+const getStatusMetaText = (
+  status: AIChatMessage['status'],
+  runtimeMode: AIModelRuntimeMode,
+): string => {
+  if (status === 'streaming') {
+    return `${getModelModeLabel(runtimeMode)} · 生成中`;
+  }
+  if (status === 'failed') {
+    return '发送失败';
+  }
+  return `${getModelModeLabel(runtimeMode)} · 已完成`;
+};
+
 const renderBlock = (
   block: AIChatBlock,
   message: AIChatMessage,
@@ -53,7 +70,7 @@ const renderBlock = (
 ) => {
   if (block.kind === 'text') {
     return (
-      <p key={`${message.id}-text`} className="ai-chat-message__text">{block.text}</p>
+      <p key={`${message.id}-text`} className="aiwb-msg__text">{block.text}</p>
     );
   }
 
@@ -61,20 +78,27 @@ const renderBlock = (
     return (
       <section
         key={`${message.id}-analysis`}
-        className="ai-card ai-card--analysis"
+        className="aiwb-card aiwb-fieldcard--info"
         role="region"
         aria-label={`分析摘要 ${block.title}`}
       >
-        <div className="ai-card__header">
-          <span className="ai-card__title">{block.title}</span>
+        <div className="aiwb-card__main">
+          <span className="aiwb-card__icon">
+            <LightbulbIcon size={13} strokeWidth={2.1} />
+          </span>
+          <div className="aiwb-card__spacer">
+            <span className="aiwb-card__title">{block.title}</span>
+          </div>
         </div>
-        <p className="ai-card__meta">{block.summary}</p>
+        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
+          {block.summary}
+        </p>
         {block.metrics?.length ? (
-          <ul className="ai-card__metrics">
+          <ul className="aiwb-summary-list" style={{ marginTop: 10 }}>
             {block.metrics.map((metric) => (
-              <li key={metric.label}>
-                <span>{metric.label}</span>
-                <strong>{metric.value}</strong>
+              <li key={metric.label} className="aiwb-summary-row">
+                <span className="aiwb-summary-row__group">{metric.label}</span>
+                <span className="aiwb-summary-row__text">{metric.value}</span>
               </li>
             ))}
           </ul>
@@ -85,19 +109,18 @@ const renderBlock = (
 
   if (block.kind === 'citations') {
     return (
-      <div key={`${message.id}-citations`} className="ai-chat-citations">
-        <span className="ai-chat-citations__label">依据：</span>
+      <div key={`${message.id}-citations`} className="aiwb-cite">
+        <span>依据：</span>
         {block.citations.map((citation) => (
-          <Button
+          <button
             key={citation.evidenceId}
-            size="small"
-            type="text"
-            className="ai-chip"
+            type="button"
+            className="aiwb-chip"
             aria-label={`查看依据 ${citation.label}`}
             onClick={() => props.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
           >
             {citation.label}
-          </Button>
+          </button>
         ))}
       </div>
     );
@@ -105,9 +128,9 @@ const renderBlock = (
 
   if (block.kind === 'warning') {
     return (
-      <div key={`${message.id}-warning`} className="ai-chat-warnings" role="alert">
+      <div key={`${message.id}-warning`} className="aiwb-warning" role="alert">
         {block.warnings.map((warning) => (
-          <Tag key={warning} color="warning">{warning}</Tag>
+          <span key={warning} className="aiwb-warning__item">{warning}</span>
         ))}
       </div>
     );
@@ -147,7 +170,7 @@ const renderBlock = (
 
   if (block.kind === 'execution-status') {
     return (
-      <div key={`${message.id}-executions`} className="ai-card-stack">
+      <div key={`${message.id}-executions`} className="aiwb-card-stack">
         {props.executions
           .filter((execution) => block.executionIds.includes(execution.id))
           .map((execution) => (
@@ -191,18 +214,17 @@ const renderBlock = (
 
   if (block.kind === 'tool-call') {
     return (
-      <div key={`${message.id}-tools`} className="ai-chat-citations">
+      <div key={`${message.id}-tools`} className="aiwb-cite">
         {block.toolCalls.map((toolCall) => (
-          <Button
+          <button
             key={toolCall.id}
-            size="small"
-            type="text"
-            className="ai-chip"
+            type="button"
+            className="aiwb-chip"
             aria-label={`查看工具调用 ${toolCall.toolName}`}
             onClick={() => props.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
           >
             {toolCall.toolName}
-          </Button>
+          </button>
         ))}
       </div>
     );
@@ -211,42 +233,72 @@ const renderBlock = (
   return null;
 };
 
+/** 规格 AREA-04/05/06：消息流——用户右对齐胶囊气泡，AI 头像 + 内容列（正文/时间/卡片）。 */
 export const ChatMessageList = (props: ChatMessageListProps) => (
-  <div className="ai-chat-message-list">
+  <div className="aiwb-thread">
     {props.messages.map((message) => (
-      <article
-        key={message.id}
-        className={`ai-chat-message ai-chat-message--${message.role}`}
-        aria-label={`${message.role === 'user' ? '我' : 'AI 助手'} 消息`}
-      >
-        {message.role === 'assistant' ? (
-          <header className="ai-chat-message__head">
-            <span className="ai-chat-avatar ai-chat-avatar--assistant" aria-hidden="true">苗</span>
-            <span className="ai-chat-message__author">AI 助手</span>
-            <span className="ai-chat-message__time">{formatTime(message.createdAt)}</span>
-            <span
-              className="ai-chat-message__mode"
-              data-status={message.status}
-            >
-              {message.status === 'streaming'
-                ? `${getModelModeLabel(props.runtimeMode)} · 生成中`
-                : message.status === 'failed'
-                  ? '发送失败'
-                  : `${getModelModeLabel(props.runtimeMode)} · 已完成`}
-            </span>
-          </header>
-        ) : null}
-        <div className="ai-chat-message__body">
-          {message.blocks.map((block, index) => (
-            <div key={`${message.id}-${block.kind}-${index}`}>
-              {renderBlock(block, message, props)}
+      message.role === 'user' ? (
+        <article
+          key={message.id}
+          className="aiwb-msg--user"
+          aria-label="我 消息"
+        >
+          <div className="aiwb-msg__row">
+            <div className="aiwb-msg__bubble">
+              {message.blocks.map((block, index) => (
+                <div key={`${message.id}-${block.kind}-${index}`}>
+                  {renderBlock(block, message, props)}
+                </div>
+              ))}
             </div>
-          ))}
+            <span className="aiwb-avatar aiwb-avatar--user" aria-hidden="true">
+              <UserIcon size={13} strokeWidth={2.1} />
+            </span>
+          </div>
           {message.errorMessage ? (
-            <p className="ai-chat-message__error" role="alert">{message.errorMessage}</p>
-          ) : null}
-        </div>
-      </article>
+            <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+          ) : (
+            <span className="aiwb-msg__time aiwb-msg__time--user">
+              {formatTime(message.createdAt)}
+            </span>
+          )}
+        </article>
+      ) : (
+        <article
+          key={message.id}
+          className="aiwb-msg--assistant"
+          aria-label="AI 助手 消息"
+        >
+          <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
+            <LeafIcon size={15} strokeWidth={2.1} />
+          </span>
+          <div className="aiwb-msg__content">
+            {message.blocks.map((block, index) => (
+              <div key={`${message.id}-${block.kind}-${index}`}>
+                {renderBlock(block, message, props)}
+              </div>
+            ))}
+            <span className="aiwb-msg__foot">
+              <span className="aiwb-msg__time">{formatTime(message.createdAt)}</span>
+              <span
+                className={`aiwb-msg__meta${
+                  message.status === 'streaming'
+                    ? ' aiwb-msg__status--streaming'
+                    : message.status === 'failed'
+                      ? ' aiwb-msg__status--failed'
+                      : ''
+                }`}
+                data-status={message.status}
+              >
+                {getStatusMetaText(message.status, props.runtimeMode)}
+              </span>
+            </span>
+            {message.errorMessage ? (
+              <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+            ) : null}
+          </div>
+        </article>
+      )
     ))}
   </div>
 );

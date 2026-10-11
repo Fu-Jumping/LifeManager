@@ -1,5 +1,5 @@
-import { Button } from 'antd';
 import type { AIActionExecution, AIActionProposal } from '../../types/ai';
+import { ChevronRightIcon, LightbulbIcon, MoonIcon } from './aiWorkbenchIcons';
 
 export interface ActionProposalCardsProps {
   proposals: AIActionProposal[];
@@ -29,6 +29,7 @@ const formatChange = (
   change: NonNullable<AIActionProposal['preview']>['fieldChanges'][number],
 ): string => `${change.before ?? '空'} -> ${change.after ?? '空'}`;
 
+/** 规格 AREA-08/09：动作提案卡（更新类含变更行 + 联动展开按钮）。 */
 export const ActionProposalCards = ({
   proposals,
   executions,
@@ -39,7 +40,7 @@ export const ActionProposalCards = ({
   onUndo,
   onInspect,
 }: ActionProposalCardsProps) => (
-  <div className="ai-card-stack">
+  <div className="aiwb-card-stack">
     {proposals.map((proposal) => {
       const execution = executions.find((item) => item.proposalId === proposal.id);
       const blocked = proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked';
@@ -47,75 +48,115 @@ export const ActionProposalCards = ({
       const needsConfirm = !blocked && !executed && proposal.riskLevel !== 'low';
       const canConfirm = !blocked && !executed && proposal.executionMode === 'confirm';
       const canReject = !blocked && !executed;
+      const selected = selectedProposalId === proposal.id;
+      const hasPreview = Boolean(proposal.preview?.fieldChanges?.length);
 
       return (
         <section
           key={proposal.id}
-          className={`ai-card ai-card--action${needsConfirm ? ' ai-card--needs-confirm' : ''}`}
+          className={`aiwb-card${
+            blocked ? ' aiwb-card--blocked' : selected ? ' aiwb-card--selected' : ''
+          }`}
           role="group"
           aria-label={`动作摘要 ${proposal.title}`}
-          data-selected={selectedProposalId === proposal.id || undefined}
+          data-selected={selected || undefined}
         >
-          <div className="ai-card__header">
-            <button
-              type="button"
-              className="ai-card__title ai-card__title--link"
-              onClick={() => onInspect(proposal.id)}
-            >
-              {proposal.title}
-            </button>
-            <span
-              className={`ai-card__state${blocked ? ' ai-card__state--blocked' : needsConfirm ? ' ai-card__state--confirm' : ''}`}
-            >
-              {getModeTag(proposal)}
+          <div className="aiwb-card__main">
+            <span className="aiwb-card__icon" style={selected ? { background: '#e7f2e2' } : undefined}>
+              {hasPreview ? (
+                <MoonIcon size={13} strokeWidth={2.1} />
+              ) : (
+                <LightbulbIcon size={13} strokeWidth={2.1} />
+              )}
             </span>
+            <div className="aiwb-card__spacer">
+              <p className="aiwb-card__title">
+                <button
+                  type="button"
+                  className="aiwb-card__title aiwb-card__title--link"
+                  onClick={() => onInspect(proposal.id)}
+                >
+                  {proposal.title}
+                </button>
+                {selected ? (
+                  <span className="aiwb-card__badge">已在右侧展开</span>
+                ) : null}
+              </p>
+            </div>
+            <div className="aiwb-card__actions">
+              <span
+                className={`aiwb-btn ${
+                  blocked ? 'aiwb-btn--state' : needsConfirm ? 'aiwb-btn--tag' : 'aiwb-btn--tag'
+                }`}
+              >
+                {getModeTag(proposal)}
+              </span>
+              {canConfirm ? (
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--primary"
+                  aria-label={variant === 'reflection' ? '确认行动' : '确认'}
+                  onClick={() => onConfirm(proposal.id)}
+                >
+                  {variant === 'reflection' ? '确认行动' : '确认'}
+                </button>
+              ) : null}
+              {canReject ? (
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--soft"
+                  aria-label={variant === 'reflection' ? '婉拒' : '拒绝'}
+                  onClick={() => onReject(proposal.id)}
+                >
+                  {variant === 'reflection' ? '婉拒' : '拒绝'}
+                </button>
+              ) : null}
+              {execution?.undoAvailable && !execution.undoneAt ? (
+                <>
+                  <span className="aiwb-btn aiwb-btn--tag">可撤销</span>
+                  <button
+                    type="button"
+                    className="aiwb-btn aiwb-btn--undo"
+                    aria-label="撤销"
+                    onClick={() => onUndo(execution.id)}
+                  >
+                    撤销
+                  </button>
+                </>
+              ) : null}
+              {hasPreview ? (
+                <button
+                  type="button"
+                  className="aiwb-icon-btn"
+                  aria-label={`在详情栏查看 ${proposal.title}`}
+                  onClick={() => onInspect(proposal.id)}
+                >
+                  <ChevronRightIcon size={11} strokeWidth={2.6} />
+                </button>
+              ) : null}
+            </div>
           </div>
-          <p className="ai-card__meta">{proposal.summary}</p>
-          {proposal.preview ? (
-            <div className="ai-card__diff">
-              <span className="ai-card__diff-target">{proposal.preview.targetLabel}</span>
-              {proposal.preview.fieldChanges.map((change) => (
-                <span key={`${proposal.id}-${change.field}`} className="ai-card__diff-row">
-                  <span className="ai-card__diff-label">{change.label}</span>
-                  <span>{formatChange(change)}</span>
-                </span>
-              ))}
-              {proposal.preview.impactSummary ? (
-                <span className="ai-card__diff-impact">{proposal.preview.impactSummary}</span>
+          {proposal.summary ? (
+            <div className="aiwb-card__body">
+              <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', marginTop: 0 }}>
+                {proposal.summary}
+              </p>
+              {proposal.preview ? (
+                <div className="aiwb-diff">
+                  <span className="aiwb-diff__value">{proposal.preview.targetLabel}</span>
+                  {proposal.preview.fieldChanges.map((change) => (
+                    <span key={`${proposal.id}-${change.field}`} className="aiwb-diff">
+                      <span>{change.label}</span>
+                      <span className="aiwb-diff__value">{formatChange(change)}</span>
+                    </span>
+                  ))}
+                  {proposal.preview.impactSummary ? (
+                    <span className="aiwb-diff__impact">{proposal.preview.impactSummary}</span>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : null}
-          <div className="ai-card__actions">
-            {canConfirm ? (
-              <Button
-                size="small"
-                type="primary"
-                className="ai-btn-primary-pill"
-                aria-label={variant === 'reflection' ? '确认行动' : '确认'}
-                onClick={() => onConfirm(proposal.id)}
-              >
-                {variant === 'reflection' ? '确认行动' : '确认'}
-              </Button>
-            ) : null}
-            {canReject ? (
-              <Button
-                size="small"
-                className="ai-btn-secondary-pill"
-                aria-label={variant === 'reflection' ? '婉拒' : '拒绝'}
-                onClick={() => onReject(proposal.id)}
-              >
-                {variant === 'reflection' ? '婉拒' : '拒绝'}
-              </Button>
-            ) : null}
-            {execution?.undoAvailable && !execution.undoneAt ? (
-              <>
-                <span className="ai-card__state ai-card__state--muted">可撤销</span>
-                <Button size="small" aria-label="撤销" onClick={() => onUndo(execution.id)}>
-                  撤销
-                </Button>
-              </>
-            ) : null}
-          </div>
         </section>
       );
     })}

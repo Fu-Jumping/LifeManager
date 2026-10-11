@@ -119,6 +119,7 @@ import type {
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, ReflectionLetter, Task } from '../../types';
 import { isActiveHabit } from '../../utils/syncFilters';
+import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
 const { Paragraph, Text, Title } = Typography;
@@ -3819,87 +3820,79 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     </>
   );
 
+  const linkageStatusLabel = (() => {
+    const selection = chatController.inspectorSelection;
+    if (!selection?.proposalId || selection.tab !== 'actions') {
+      return null;
+    }
+    const proposal = chatController.proposals.find((item) => item.id === selection.proposalId);
+    return proposal ? `已展开联动详情 · ${proposal.title}` : null;
+  })();
+
   return (
-    <Space orientation="vertical" size={20} style={{ width: '100%' }}>
-      <div>
-        <Title level={3} style={{ marginBottom: 8 }}>
-          AI 助手
-        </Title>
-        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          先整理成候选，再确认写入。
-        </Paragraph>
-      </div>
+    <div className="aiwb-root">
       {statusError ? (
-        <Alert
-          type="error"
-          showIcon
-          title="无法读取 AI 状态"
-          description={statusError}
-        />
+        <div className="aiwb-notice aiwb-notice--error" role="alert">
+          <span className="aiwb-notice__text">
+            <span className="aiwb-notice__title">无法读取 AI 状态</span>
+            <span className="aiwb-notice__desc">{statusError}</span>
+          </span>
+        </div>
       ) : null}
 
       {writeFeedback?.type === 'error' ? (
-        <Alert
-          type={writeFeedback.type}
-          showIcon
-          title={writeFeedback.text}
-        />
+        <div className="aiwb-notice aiwb-notice--error" role="alert">
+          <span className="aiwb-notice__text">
+            <span className="aiwb-notice__title">{writeFeedback.text}</span>
+          </span>
+        </div>
       ) : null}
 
       {latestUndoableAction ? (
-        <Alert
-          type="success"
-          showIcon
-          title={latestUndoableAction.label}
-          description={(
-            <Space wrap>
-              <Text type="secondary">刚刚已自动执行低风险动作。</Text>
-              <Button
-                type="primary"
-                onClick={handleUndoLatestAutoAction}
-                loading={pendingActionKey === `undo:auto:${latestUndoableAction.id}`}
-              >
-                立即撤销
-              </Button>
-            </Space>
-          )}
-        />
+        <div className="aiwb-notice aiwb-notice--success">
+          <span className="aiwb-notice__text">
+            <span className="aiwb-notice__title">{latestUndoableAction.label}</span>
+            <span className="aiwb-notice__desc">刚刚已自动执行低风险动作。</span>
+          </span>
+          <button
+            type="button"
+            className="aiwb-btn aiwb-btn--undo"
+            onClick={handleUndoLatestAutoAction}
+            disabled={pendingActionKey === `undo:auto:${latestUndoableAction.id}`}
+          >
+            立即撤销
+          </button>
+        </div>
       ) : null}
 
       <ChatShell
         inspectorOpen={chatController.inspectorOpen}
         isEmpty={chatController.messages.length === 0}
-        onToggleInspector={(open) => {
-          if (open) {
-            chatController.openInspector({ tab: 'history' });
-            return;
-          }
-          chatController.closeInspector();
-        }}
         header={(
           <ChatInfoBar
             sourceLabel={sourceLabel}
             activeDate={effectiveActiveDate}
             mode={chatRuntimeSettings.mode}
+            statusLabel={linkageStatusLabel}
           />
         )}
         startup={(
-          <div className="ai-chat-startup" data-testid="ai-chat-startup">
-            <p className="ai-chat-startup__greeting">今天想让我帮你做点什么？</p>
-            <p className="ai-chat-startup__hint">
+          <div className="aiwb-startup" data-testid="ai-chat-startup">
+            <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
+            <p className="aiwb-startup__hint">
               {sourceLabel
                 ? `已结合「${sourceLabel}」的当前上下文，可以直接记录、提问或发起整理。`
                 : '可以直接记录、提问、发起整理，或从下面的入口开始。'}
             </p>
-            <div className="ai-chat-startup__cards">
+            <div className="aiwb-startup__cards">
               <button
                 type="button"
-                className="ai-startup-card"
+                className="aiwb-startup-card"
                 aria-label="发起本周复盘"
                 onClick={() => handleQuickPhrase('本周复盘')}
               >
-                <span className="ai-startup-card__title">本周复盘</span>
-                <span className="ai-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
+                <span className="aiwb-startup-card__title">本周复盘</span>
+                <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
               </button>
             </div>
           </div>
@@ -3932,6 +3925,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             evidenceContent={evidenceInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={(tab) => chatController.openInspector({ tab })}
+            onCloseInspector={chatController.closeInspector}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
@@ -3965,7 +3959,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         onConfirm={handleReflectionConsentConfirm}
         onCancel={() => setReflectionConsentOpen(false)}
       />
-    </Space>
+    </div>
   );
 };
 

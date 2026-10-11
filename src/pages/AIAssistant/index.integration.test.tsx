@@ -234,7 +234,6 @@ describe('AIAssistantPage integration', () => {
         input: '今天把统计页导出问题处理掉。',
       }));
     });
-    fireEvent.click(await screen.findByRole('button', { name: '展开详情' }));
     fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
 
@@ -292,7 +291,6 @@ describe('AIAssistantPage integration', () => {
         input: '今天把统计页导出问题处理掉。',
       }));
     });
-    fireEvent.click(await screen.findByRole('button', { name: '展开详情' }));
     fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
 

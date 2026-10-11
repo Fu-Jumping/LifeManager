@@ -693,8 +693,8 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("visualPage === 'project-companion-habits' || visualPage === 'project-companion-countdowns'");
     expect(appSource).toContain("if (visualPage === 'project-companion-habits') return 'habits';");
     expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
-    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
-    // AI 助手页（key '11'）已加入共享温室背景集合。
+    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
+    // AI 助手页（key '11'）已加入共享温室背景集合，并按满屏工作台处理（无 viewport 滚动与 padding）。
     expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
     expect(appSource).toContain('scheduleStartupPreload(loadPage, {');
     expect(appSource).toContain("priority: 'background',");
@@ -880,7 +880,7 @@ describe('App scenic page layout', () => {
     });
   });
 
-  it('keeps ordinary spacing for non-scenic pages', async () => {
+  it('renders the AI workbench as a full-bleed page without viewport padding', async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
@@ -891,15 +891,17 @@ describe('App scenic page layout', () => {
     const content = screen.getByTestId('lm-app-content');
     const viewport = screen.getByTestId('lm-page-viewport');
 
-    expect(content).not.toHaveClass('lm-app-content--scenic');
-    expect(screen.getByTestId('lm-content-surface')).toHaveClass('lm-content-surface--standard');
-    expect(viewport).not.toHaveClass('lm-page-viewport--scenic');
+    // AI 助手工作台（key '11'）按满屏页面处理：无滚动 padding，页面自管布局。
+    expect(content).toHaveClass('lm-app-content--scenic');
+    expect(screen.getByTestId('lm-content-surface')).toHaveClass('lm-content-surface--scenic');
+    expect(viewport).toHaveClass('lm-page-viewport--scenic');
     expect(content).toHaveStyle({ margin: '0px' });
     expect(viewport).toHaveStyle({
-      paddingRight: '8px',
-      paddingTop: '16px',
-      paddingBottom: '12px',
+      paddingRight: '0px',
+      paddingTop: '0px',
+      paddingBottom: '0px',
     });
+    expect(viewport).toHaveStyle({ overflowY: 'hidden' });
   });
 
   it('initializes dev visual preview pages from query params', async () => {

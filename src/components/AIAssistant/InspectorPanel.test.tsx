@@ -38,11 +38,12 @@ describe('InspectorPanel', () => {
       />,
     );
 
-    expect(screen.getByText('候选')).toBeInTheDocument();
-    expect(screen.getByText('动作')).toBeInTheDocument();
-    expect(screen.getByText('依据')).toBeInTheDocument();
-    expect(screen.getByText('工具')).toBeInTheDocument();
-    expect(screen.getByText('历史')).toBeInTheDocument();
+    // 页签名同时出现在图标轨与面板标题中，用复数断言确认两类节点都可达。
+    expect(screen.getAllByText('候选').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('动作').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('依据').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('工具').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('历史').length).toBeGreaterThan(0);
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
   });
 

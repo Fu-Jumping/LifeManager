@@ -17,7 +17,15 @@ export const createElectronDevEnv = (
 export const startElectronDevApp = (
   startup: ElectronStartup,
   envSource: NodeJS.ProcessEnv = process.env,
-) => startup(['.', '--no-sandbox'], { env: createElectronDevEnv(envSource) });
+) => {
+  // QA 场景可通过 LM_ELECTRON_EXTRA_ARGS 注入附加启动参数
+  // （如 --remote-debugging-port=9334，供 Playwright CDP 视觉验收连接）。
+  const extraArgs = (envSource.LM_ELECTRON_EXTRA_ARGS ?? '')
+    .split(' ')
+    .map((arg) => arg.trim())
+    .filter(Boolean);
+  return startup(['.', '--no-sandbox', ...extraArgs], { env: createElectronDevEnv(envSource) });
+};
 
 export const reloadOrStartElectronDevApp = (
   args: {

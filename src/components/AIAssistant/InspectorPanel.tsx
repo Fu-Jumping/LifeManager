@@ -1,5 +1,13 @@
 import { ActionProposalCards } from './ActionProposalCards';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
+import {
+  BoltIcon,
+  ClipboardIcon,
+  ClockIcon,
+  CloseIcon,
+  FileTextIcon,
+  WrenchIcon,
+} from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type {
@@ -23,6 +31,7 @@ export interface InspectorPanelProps {
   toolsContent?: ReactNode;
   historyContent?: ReactNode;
   onTabSelect?: (tab: AIInspectorSelection['tab']) => void;
+  onCloseInspector?: () => void;
   onConfirmProposal: (proposalId: string) => void;
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
@@ -36,6 +45,14 @@ const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
   history: '历史',
 };
 
+const TAB_ICONS: Record<AIInspectorSelection['tab'], typeof ClipboardIcon> = {
+  candidates: ClipboardIcon,
+  actions: BoltIcon,
+  evidence: FileTextIcon,
+  tools: WrenchIcon,
+  history: ClockIcon,
+};
+
 const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
   candidates: '暂无待确认候选',
   actions: '暂无动作提案',
@@ -44,6 +61,7 @@ const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
   history: '暂无历史记录',
 };
 
+/** 规格 AREA-16/17/18/19：右栏 = 56px 图标页签轨（常驻）+ 详情面板（可关闭）。 */
 export const InspectorPanel = ({
   open,
   selection,
@@ -56,6 +74,7 @@ export const InspectorPanel = ({
   toolsContent,
   historyContent,
   onTabSelect,
+  onCloseInspector,
   onConfirmProposal,
   onRejectProposal,
   onUndoExecution,
@@ -71,7 +90,7 @@ export const InspectorPanel = ({
 
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
     candidates: candidatesContent ?? (
-      <p className="ai-inspector-empty">{EMPTY_HINTS.candidates}</p>
+      <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>
     ),
     actions: selectedProposal.length ? (
       <ActionProposalCards
@@ -83,7 +102,7 @@ export const InspectorPanel = ({
         onInspect={() => undefined}
       />
     ) : (
-      <p className="ai-inspector-empty">{EMPTY_HINTS.actions}</p>
+      <p className="aiwb-empty">{EMPTY_HINTS.actions}</p>
     ),
     evidence: selectedLetter ? (
       <article
@@ -101,43 +120,63 @@ export const InspectorPanel = ({
           letter={selectedLetter}
           testIdPrefix={`ai-inspector-reflection-${selectedLetter.id}`}
         />
-        <p className="ai-inspector-letter__privacy">
+        <p className="aiwb-empty" style={{ textAlign: 'left' }}>
           复盘内容只保存在本机（数据分级 S1），不会进入云同步。
         </p>
       </article>
     ) : (
-      evidenceContent ?? <p className="ai-inspector-empty">{EMPTY_HINTS.evidence}</p>
+      evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
     ),
     tools: toolsContent ?? (
-      <p className="ai-inspector-empty">{EMPTY_HINTS.tools}</p>
+      <p className="aiwb-empty">{EMPTY_HINTS.tools}</p>
     ),
     history: historyContent ?? (
-      <p className="ai-inspector-empty">{`${EMPTY_HINTS.history}（当前 ${messages.length} 条消息）`}</p>
+      <p className="aiwb-empty">{`${EMPTY_HINTS.history}（当前 ${messages.length} 条消息）`}</p>
     ),
   };
 
   return (
-    <section className="ai-inspector-panel" data-open={open}>
-      <div className="ai-inspector-panel__tabs" role="tablist" aria-label="详情页签">
-        {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={activeKey === key}
-            className="ai-inspector-panel__tab"
-            onClick={() => onTabSelect?.(key)}
-          >
-            {TAB_LABELS[key]}
-          </button>
-        ))}
+    <section className="aiwb-panel" data-open={open}>
+      <div className="aiwb-rail" role="tablist" aria-label="详情页签">
+        {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
+          const Icon = TAB_ICONS[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeKey === key}
+              className="aiwb-rail__tab"
+              data-active={activeKey === key}
+              onClick={() => onTabSelect?.(key)}
+            >
+              <Icon size={13} strokeWidth={2.1} />
+              <span>{TAB_LABELS[key]}</span>
+            </button>
+          );
+        })}
       </div>
       <div
-        className="ai-inspector-panel__body"
+        className="aiwb-panel__detail"
         role="tabpanel"
         data-testid={`ai-inspector-tab-${activeKey}`}
+        aria-hidden={!open}
       >
-        {tabBodies[activeKey]}
+        <header className="aiwb-panel__head">
+          <span className="aiwb-panel__dot" aria-hidden="true" />
+          <h3 className="aiwb-panel__title">{TAB_LABELS[activeKey]}</h3>
+          <button
+            type="button"
+            className="aiwb-panel__close"
+            aria-label="收起详情"
+            onClick={() => onCloseInspector?.()}
+          >
+            <CloseIcon size={10} strokeWidth={2.4} />
+          </button>
+        </header>
+        <div className="aiwb-panel__body aiwb-scroll">
+          {tabBodies[activeKey]}
+        </div>
       </div>
     </section>
   );

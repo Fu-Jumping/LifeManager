@@ -1,5 +1,12 @@
-import { Button } from 'antd';
 import type { AIAssistantDefaultToolState } from '../../types/ai';
+import {
+  BookIcon,
+  BroomIcon,
+  ChevronDownIcon,
+  GlobeIcon,
+  SendIcon,
+  SparkleIcon,
+} from './aiWorkbenchIcons';
 
 export interface AIComposerModelOption {
   value: string;
@@ -30,6 +37,8 @@ const toggleTool = (
   [key]: !toolState[key],
 });
 
+/** 规格 AREA-12/13/14/15：输入区两行结构（胶囊行 + 输入行）。
+ *  附件/语音按钮不渲染（裁定 R6：应用无对应能力，不放置无行为控件）。 */
 export const ComposerBar = ({
   value,
   model,
@@ -45,72 +54,85 @@ export const ComposerBar = ({
   onQuickPhrase,
   onClearContext,
 }: ComposerBarProps) => (
-  <section className="ai-composer-bar">
-    <div className="ai-composer-bar__pills">
-      <label className="ai-composer-pill ai-composer-pill--model">
-        <select
-          aria-label="模型"
-          value={model}
-          onChange={(event) => onModelChange(event.target.value)}
+  <section className="aiwb-composer">
+    <div className="aiwb-composer__pills">
+      <div className="aiwb-composer__pills-left">
+        <label className="aiwb-chip-model">
+          <SparkleIcon size={10} strokeWidth={2.2} />
+          <select
+            aria-label="模型"
+            value={model}
+            onChange={(event) => onModelChange(event.target.value)}
+          >
+            {models.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
+          <ChevronDownIcon size={8} strokeWidth={2.6} />
+        </label>
+        <button
+          type="button"
+          className="aiwb-chip-toggle"
+          aria-label="联网增强"
+          aria-pressed={toolState.webSearch}
+          data-on={toolState.webSearch || undefined}
+          onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
         >
-          {models.map((item) => (
-            <option key={item.value} value={item.value}>{item.label}</option>
-          ))}
-        </select>
-      </label>
-      <Button
-        className="ai-composer-pill ai-composer-pill--toggle"
-        aria-label="联网增强"
-        aria-pressed={toolState.webSearch}
-        data-on={toolState.webSearch || undefined}
-        onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
-      >
-        联网增强
-      </Button>
-      <Button
-        className="ai-composer-pill ai-composer-pill--toggle"
-        aria-label="本地知识库与日志"
-        aria-pressed={toolState.knowledgeBase}
-        data-on={toolState.knowledgeBase || undefined}
-        onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
-      >
-        本地知识库与日志
-      </Button>
-      {quickPhrases.map((phrase) => (
-        <Button
-          key={phrase}
-          className="ai-composer-pill ai-composer-pill--phrase"
-          aria-label={phrase}
-          onClick={() => onQuickPhrase(phrase)}
+          <GlobeIcon size={11} strokeWidth={2.1} />
+          <span>联网增强</span>
+        </button>
+        <button
+          type="button"
+          className="aiwb-chip-toggle"
+          aria-label="本地知识库与日志"
+          aria-pressed={toolState.knowledgeBase}
+          data-on={toolState.knowledgeBase || undefined}
+          onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
         >
-          {phrase}
-        </Button>
-      ))}
-      <Button
-        className="ai-composer-pill ai-composer-pill--clear"
+          <BookIcon size={11} strokeWidth={2.1} />
+          <span>本地知识库与日志</span>
+        </button>
+        {quickPhrases.map((phrase) => (
+          <button
+            key={phrase}
+            type="button"
+            className="aiwb-chip-toggle"
+            aria-label={phrase}
+            onClick={() => onQuickPhrase(phrase)}
+          >
+            <span>{phrase}</span>
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="aiwb-chip-clear"
         aria-label="清空上下文"
         onClick={onClearContext}
       >
-        清空上下文
-      </Button>
+        <BroomIcon size={11} strokeWidth={2.1} />
+        <span>清空上下文</span>
+      </button>
     </div>
-    <div className="ai-composer-bar__inputrow">
+    <div className="aiwb-composer__inputrow">
       <textarea
+        className="aiwb-composer__input"
         aria-label="AI 输入"
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        rows={2}
+        rows={1}
       />
-      <Button
-        type="primary"
-        className="ai-btn-primary-pill ai-composer-bar__send"
+      <button
+        type="button"
+        className="aiwb-send"
         aria-label="发送"
-        loading={busy}
+        aria-busy={busy}
+        data-busy={busy || undefined}
         onClick={() => onSend()}
       >
-        发送
-      </Button>
+        <SendIcon size={12} strokeWidth={2.4} />
+      </button>
     </div>
   </section>
 );

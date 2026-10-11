@@ -1,0 +1,71 @@
+/* AI 助手工作台设计令牌（exact-design-replication 情景 A 第 1 步产出）。
+   数值真源：.design/.figma/87_534/index.module.scss（共有区域裁定以 87_534 为准），
+   87_2 仅补候选表单区。冲突裁定见 docs/plans/2026-10-11-ai-assistant-design-replication-plan.md 第 2.2 节。
+   作用域仅 .aiwb-root（AI 助手页），不影响全局主题。 */
+
+.aiwb-root {
+  /* 色 */
+  --awb-bg: #eef4eb;
+  --awb-surface: #ffffff;
+  --awb-surface-soft: #fafdf8;
+  --awb-field: #f4f8f2;
+  --awb-card-soft: #fafcf9;
+  --awb-primary: #5b9745;
+  --awb-primary-deep: #467b36;
+  --awb-primary-strong: #305a22;
+  --awb-text: #2f3e30;
+  --awb-text-body: #3a4e36;
+  --awb-text-title: #1e293b;
+  --awb-text-label: #374937;
+  --awb-text-muted: #698267;
+  --awb-text-faint: #9db099;
+  --awb-border: #e5efe2;
+  --awb-border-strong: #deeade;
+  --awb-divider: #edf4ea;
+  --awb-rail-divider: #e8efe5;
+  --awb-danger: #d35050;
+
+  /* 圆角 */
+  --awb-radius-workspace: 24px;
+  --awb-radius-card: 16px;
+  --awb-radius-panel: 12px;
+  --awb-radius-btn: 8px;
+  --awb-radius-pill: 9999px;
+
+  /* 阴影 */
+  --awb-shadow-1: 0 1px 2px 0 #0000000d;
+
+  /* 字体（裁定 R4：系统栈回退，不引入外部字体文件） */
+  --awb-font: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;
+
+  /* 尺寸 */
+  --awb-rail-width: 56px;
+  --awb-panel-width: 430px;
+  --awb-column-max: 672px;
+
+  /* 滚动条（裁定 R7：Figma 未覆盖，取 Stitch ai_2 补充） */
+  --awb-scrollbar-thumb: #cdd9c7;
+  --awb-scrollbar-size: 6px;
+
+  scrollbar-width: thin;
+  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
+}
+
+.aiwb-root .aiwb-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
+}
+
+.aiwb-root .aiwb-scroll::-webkit-scrollbar {
+  width: var(--awb-scrollbar-size);
+  height: var(--awb-scrollbar-size);
+}
+
+.aiwb-root .aiwb-scroll::-webkit-scrollbar-thumb {
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-scrollbar-thumb);
+}
+
+.aiwb-root .aiwb-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}

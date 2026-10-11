@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ChatShell } from './ChatShell';
 
 describe('ChatShell', () => {
@@ -12,7 +12,6 @@ describe('ChatShell', () => {
         inspector={<div>Inspector Slot</div>}
         composer={<div>Composer Slot</div>}
         inspectorOpen
-        onToggleInspector={vi.fn()}
       />,
     );
 
@@ -30,7 +29,6 @@ describe('ChatShell', () => {
         inspector={<div>Inspector Slot</div>}
         composer={<div>Composer Slot</div>}
         inspectorOpen
-        onToggleInspector={vi.fn()}
       />,
     );
 
@@ -40,8 +38,7 @@ describe('ChatShell', () => {
     expect(screen.getByRole('contentinfo', { name: '输入区' })).toBeInTheDocument();
   });
 
-  it('can collapse inspector without unmounting the chat stream', () => {
-    const onToggleInspector = vi.fn();
+  it('keeps the inspector rail mounted when the detail panel is closed', () => {
     render(
       <ChatShell
         header={<div>Header</div>}
@@ -49,13 +46,12 @@ describe('ChatShell', () => {
         inspector={<div>Inspector</div>}
         composer={<div>Composer</div>}
         inspectorOpen={false}
-        onToggleInspector={onToggleInspector}
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '展开详情' }));
-
+    // 面板关闭只是隐藏详情区，详情栏地标与对话流必须保持挂载。
+    const inspector = screen.getByRole('complementary', { name: '详情栏' });
+    expect(inspector).toHaveAttribute('data-open', 'false');
     expect(screen.getByText('Persistent Message')).toBeInTheDocument();
-    expect(onToggleInspector).toHaveBeenCalledWith(true);
   });
 });

@@ -96,7 +96,8 @@ export const useAIChatController = (
   );
   const [composerText, setComposerText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  // 设计稿（87_534）详情面板默认展开；抽屉草稿 hydrate 时可覆盖。
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorSelection, setInspectorSelection] =
     useState<AIInspectorSelection | null>(null);
 

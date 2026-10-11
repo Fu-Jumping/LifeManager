@@ -559,7 +559,6 @@ const parseIntoWorkbench = async (
   });
 
   // 正式版信息架构：候选完整编辑在右侧详情栏，展开并切到候选页签后再断言/编辑。
-  await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
   await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
 
   return renderResult;
@@ -601,7 +600,6 @@ describe('AIAssistantPage', () => {
     expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
 
-    await clickWithAct(screen.getByRole('button', { name: '展开详情' }));
 
     expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
@@ -632,7 +630,6 @@ describe('AIAssistantPage', () => {
     });
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
 
     expect(screen.getByRole('tab', { name: '候选', selected: true })).toBeInTheDocument();
@@ -982,7 +979,6 @@ describe('AIAssistantPage', () => {
 
     await submitMainParseInput(input, sendButton as HTMLButtonElement, 'turn this note into a task');
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
 
@@ -1073,7 +1069,6 @@ describe('AIAssistantPage', () => {
         }),
       );
     });
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Retried task')).toBeInTheDocument();
   });
@@ -1132,7 +1127,8 @@ describe('AIAssistantPage', () => {
       },
     });
 
-    expect(await screen.findByRole('heading', { name: 'AI 助手' })).toBeInTheDocument();
+    // 正式版工作台不再有「AI 助手」页头大标题，以工作台区域挂载为就绪信号。
+    expect(await screen.findByRole('region', { name: 'AI 对话工作台' })).toBeInTheDocument();
     await findMainParseActionButton();
 
     expect(screen.queryByTestId('ai-entry-context-banner')).not.toBeInTheDocument();
@@ -1164,7 +1160,6 @@ describe('AIAssistantPage', () => {
         input: 'turn this note into a task',
       }));
     });
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
   });
@@ -1240,7 +1235,6 @@ describe('AIAssistantPage', () => {
       );
     });
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Clarified task')).toBeInTheDocument();
   });
@@ -1259,7 +1253,6 @@ describe('AIAssistantPage', () => {
 
     await submitMainParseInput(input, sendButton as HTMLButtonElement, 'append this to today summary');
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
 
     await clickWithAct(await screen.findByRole('button', { name: '写入今日总结' }));
@@ -1410,10 +1403,10 @@ describe('AIAssistantPage', () => {
     // 防回归：壳层节点不得携带固定全高内联样式，布局全部交给样式表。
     expect(shell.getAttribute('style') ?? '').not.toContain('height');
     expect(
-      shell.querySelector('.ai-chat-shell__stream')?.getAttribute('style') ?? '',
+      shell.querySelector('.aiwb-stream')?.getAttribute('style') ?? '',
     ).not.toContain('height');
     expect(
-      shell.querySelector('.ai-chat-shell__composer')?.getAttribute('style') ?? '',
+      shell.querySelector('.aiwb-composer-zone')?.getAttribute('style') ?? '',
     ).not.toContain('height');
   });
 
@@ -1469,7 +1462,6 @@ describe('AIAssistantPage', () => {
 
     await submitMainParseInput(input, sendButton as HTMLButtonElement, 'turn this note into a task');
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
 
@@ -2023,7 +2015,6 @@ describe('AIAssistantPage', () => {
       'append this to today summary but keep it hidden',
     );
 
-    await clickWithAct(await screen.findByRole('button', { name: '展开详情' }));
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
 
     await clickWithAct(await screen.findByRole('button', { name: '写入今日总结' }));

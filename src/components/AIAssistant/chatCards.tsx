@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Button } from 'antd';
 import type { AIAssistantParsePayload } from '../../types/ai';
 import type { ReflectionLetter } from '../../types';
 import type { AIClarificationAnswerInput } from './useAIChatController';
@@ -8,12 +7,20 @@ import type {
   AIAssistantClarificationQuestion,
 } from '../../types/ai';
 import {
+  CheckIcon,
+  ChevronUpIcon,
+  ClipboardIcon,
+  LightbulbIcon,
+  MessageQuestionIcon,
+  MoonIcon,
+} from './aiWorkbenchIcons';
+import {
   buildCandidateSummaryRows,
   hasMidHighRiskCandidates,
 } from './chatCardUtils';
 
 /**
- * 流内卡片 renderer：只消费结构化 block/proposal/evidence 数据并回调交互，
+ * 流内卡片 renderer（规格 AREA-07/08/09/10）：只消费结构化 block/proposal/evidence 数据并回调交互，
  * 完整字段编辑、完整 before/after 与依据一律进右侧详情栏（信息分层硬约束）。
  */
 
@@ -39,54 +46,69 @@ export const CandidateGroupCard = ({
 
   return (
     <section
-      className="ai-card ai-card--candidate-group"
+      className="aiwb-card"
       role="group"
       aria-label="候选摘要"
     >
-      <div className="ai-card__header">
-        <span className="ai-card__title">{`${rows.length} 条候选待确认`}</span>
-        <div className="ai-card__actions">
-          <Button
-            type="primary"
-            size="small"
-            className="ai-btn-primary-pill"
+      <div className="aiwb-card__main">
+        <span className="aiwb-card__icon">
+          <ClipboardIcon size={13} strokeWidth={2.1} />
+        </span>
+        <div className="aiwb-card__spacer">
+          <p className="aiwb-card__title">{`${rows.length} 条候选待确认`}</p>
+        </div>
+        <div className="aiwb-card__actions">
+          <button
+            type="button"
+            className="aiwb-btn aiwb-btn--primary"
             title={midHighRisk ? '包含任务更新或睡眠修改，请逐条确认' : undefined}
             aria-label={confirmLabel}
             onClick={primaryAction}
           >
             {confirmLabel}
-          </Button>
-          <Button size="small" aria-label="忽略" onClick={onIgnoreAll}>
+          </button>
+          <button
+            type="button"
+            className="aiwb-btn aiwb-btn--soft"
+            aria-label="忽略"
+            onClick={onIgnoreAll}
+          >
             忽略
-          </Button>
-          <Button
-            size="small"
-            type="text"
+          </button>
+          <button
+            type="button"
+            className="aiwb-icon-btn"
             aria-label={expanded ? '收起候选列表' : '展开候选列表'}
             aria-expanded={expanded}
             onClick={() => setExpanded((current) => !current)}
           >
-            {expanded ? '收起' : '展开'}
-          </Button>
+            <ChevronUpIcon
+              size={11}
+              strokeWidth={2.6}
+              style={expanded ? undefined : { transform: 'rotate(180deg)' }}
+            />
+          </button>
         </div>
       </div>
       {expanded ? (
-        <ul className="ai-card__summary-list">
-          {rows.map((row) => (
-            <li key={row.key} className="ai-card__summary-row">
-              <span className="ai-card__summary-group">{row.groupLabel}</span>
-              <span className="ai-card__summary-text">{row.summary}</span>
-              <Button
-                size="small"
-                type="text"
-                aria-label={`查看 ${row.summary}`}
-                onClick={onInspect}
-              >
-                查看
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <div className="aiwb-card__body">
+          <ul className="aiwb-summary-list">
+            {rows.map((row) => (
+              <li key={row.key} className="aiwb-summary-row">
+                <span className="aiwb-summary-row__group">{row.groupLabel}</span>
+                <span className="aiwb-summary-row__text">{row.summary}</span>
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--soft"
+                  aria-label={`查看 ${row.summary}`}
+                  onClick={onInspect}
+                >
+                  查看
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </section>
   );
@@ -98,52 +120,65 @@ export interface ClarificationCardProps {
 }
 
 export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProps) => (
-  <div className="ai-card-stack">
+  <div className="aiwb-card-stack">
     {questions.map((question) => (
       <section
         key={question.id}
-        className="ai-card ai-card--clarification"
+        className="aiwb-card"
         role="group"
         aria-label={`澄清 ${question.question}`}
       >
-        <p className="ai-card__question">{question.question}</p>
-        <div className="ai-card__chips">
-          {question.options.map((option) => (
-            <Button
-              key={option.id}
-              size="small"
-              className="ai-chip"
-              onClick={() => onAnswer({ questionId: question.id, optionId: option.id })}
-            >
-              {option.label}
-            </Button>
-          ))}
+        <div className="aiwb-card__main">
+          <span className="aiwb-card__icon">
+            <MessageQuestionIcon size={13} strokeWidth={2.1} />
+          </span>
+          <div className="aiwb-card__spacer">
+            <p className="aiwb-question">{question.question}</p>
+          </div>
         </div>
-        <form
-          className="ai-card__freeform"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const input = event.currentTarget.elements.namedItem('freeform');
-            if (input instanceof HTMLInputElement && input.value.trim()) {
-              onAnswer({ questionId: question.id, text: input.value.trim() });
-            }
-          }}
-        >
-          <input
-            name="freeform"
-            placeholder="或直接补充说明…"
-            aria-label={`补充回答 ${question.question}`}
-          />
-          <Button size="small" type="text" aria-label="提交补充" onClick={(event) => {
-            const form = (event.currentTarget as HTMLButtonElement).form;
-            if (form) {
-              form.requestSubmit();
-            }
-          }}
+        <div className="aiwb-card__body">
+          <div className="aiwb-chiplist">
+            {question.options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className="aiwb-chip"
+                onClick={() => onAnswer({ questionId: question.id, optionId: option.id })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <form
+            className="aiwb-freeform"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const input = event.currentTarget.elements.namedItem('freeform');
+              if (input instanceof HTMLInputElement && input.value.trim()) {
+                onAnswer({ questionId: question.id, text: input.value.trim() });
+              }
+            }}
           >
-            发送
-          </Button>
-        </form>
+            <input
+              name="freeform"
+              placeholder="或直接补充说明…"
+              aria-label={`补充回答 ${question.question}`}
+            />
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--soft"
+              aria-label="提交补充"
+              onClick={(event) => {
+                const form = (event.currentTarget as HTMLButtonElement).form;
+                if (form) {
+                  form.requestSubmit();
+                }
+              }}
+            >
+              发送
+            </button>
+          </form>
+        </div>
       </section>
     ))}
   </div>
@@ -160,25 +195,37 @@ export const ExecutionCard = ({ execution, onUndo }: ExecutionCardProps) => {
 
   return (
     <section
-      className="ai-card ai-card--execution"
+      className={`aiwb-card${failed ? ' aiwb-card--blocked' : ''}`}
       role="status"
       aria-label={`执行状态 ${execution.resultSummary}`}
     >
-      <div className="ai-card__header">
-        <span className="ai-card__title">{execution.resultSummary}</span>
-        <div className="ai-card__actions">
+      <div className="aiwb-card__main">
+        <span className="aiwb-card__icon">
+          <CheckIcon size={11} strokeWidth={2.6} />
+        </span>
+        <div className="aiwb-card__spacer">
+          <p className="aiwb-card__title">{execution.resultSummary}</p>
+        </div>
+        <div className="aiwb-card__actions">
           {undone ? (
-            <span className="ai-card__state ai-card__state--muted">已撤销</span>
+            <span className="aiwb-btn aiwb-btn--tag">已撤销</span>
           ) : null}
           {!undone && execution.undoAvailable ? (
-            <Button size="small" aria-label="撤销" onClick={() => onUndo(execution.id)}>
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              aria-label="撤销"
+              onClick={() => onUndo(execution.id)}
+            >
               撤销
-            </Button>
+            </button>
           ) : null}
         </div>
       </div>
       {failed && execution.failureMessage ? (
-        <p className="ai-card__failure" role="alert">{execution.failureMessage}</p>
+        <div className="aiwb-card__body">
+          <p className="aiwb-msg__error" role="alert">{execution.failureMessage}</p>
+        </div>
       ) : null}
     </section>
   );
@@ -199,32 +246,43 @@ export const ReflectionLetterSummaryCard = ({
 
   return (
     <section
-      className="ai-card ai-card--letter"
+      className="aiwb-card"
       role="region"
       aria-label="本周复盘"
       data-testid={`ai-chat-reflection-letter-${letter.id}`}
     >
-      <div className="ai-card__header">
-        <span className="ai-card__title">本周复盘</span>
-        {hasClueLevel ? (
-          <span className="ai-card__state ai-card__state--clue">数据有限 · 线索</span>
-        ) : null}
+      <div className="aiwb-card__main">
+        <span className="aiwb-card__icon">
+          <LightbulbIcon size={13} strokeWidth={2.1} />
+        </span>
+        <div className="aiwb-card__spacer">
+          <p className="aiwb-card__title">
+            本周复盘
+            {hasClueLevel ? (
+              <span className="aiwb-card__badge">数据有限 · 线索</span>
+            ) : null}
+          </p>
+        </div>
       </div>
-      <p className="ai-card__meta">
-        {`${letter.weekStart} 至 ${letter.weekEnd}`}
-        {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
-      </p>
-      <div className="ai-card__actions ai-card__actions--footer">
-        <Button
-          size="small"
-          className="ai-btn-secondary-pill"
-          aria-label="在详情栏查看全文"
-          onClick={() => onInspect(letter.id)}
-        >
-          在详情栏查看全文
-        </Button>
+      <div className="aiwb-card__body">
+        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
+          {`${letter.weekStart} 至 ${letter.weekEnd}`}
+          {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
+        </p>
+        <div className="aiwb-card__actions aiwb-card__actions--footer">
+          <button
+            type="button"
+            className="aiwb-btn aiwb-btn--outline"
+            aria-label="在详情栏查看全文"
+            onClick={() => onInspect(letter.id)}
+          >
+            在详情栏查看全文
+          </button>
+        </div>
+        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
+          复盘内容只保存在本机（数据分级 S1），不会进入云同步。
+        </p>
       </div>
-      <p className="ai-card__privacy">复盘内容只保存在本机（数据分级 S1），不会进入云同步。</p>
     </section>
   );
 };
