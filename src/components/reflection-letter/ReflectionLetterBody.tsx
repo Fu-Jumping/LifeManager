@@ -15,15 +15,18 @@ export interface ReflectionLetterBodyProps {
   letter: ReflectionLetter;
   /** data-testid 前缀，宿主可用自己的命名空间。 */
   testIdPrefix?: string;
+  /** 是否渲染鼓励位页脚（信件视图 true；聊天卡自行控制收尾顺序时可关闭）。 */
+  showFooter?: boolean;
 }
 
 /**
- * 反思信只读正文（观察/上周回顾/AI 操作周记/鼓励位）。
+ * 反思信只读正文（观察/上周回顾/AI 操作周记，可选鼓励位页脚）。
  * 聊天复盘卡与周复盘中心的信件视图共用；行动确认区由宿主自行承载。
  */
 export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
   letter,
   testIdPrefix = 'weekly-reflection',
+  showFooter = true,
 }) => (
   <>
     <section
@@ -110,10 +113,12 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
       </section>
     )}
 
-    <footer className="weekly-reflection-letter-footer">
-      <p className="weekly-reflection-encouragement" data-testid={`${testIdPrefix}-encouragement`}>
-        {letter.encouragement}
-      </p>
-    </footer>
+    {showFooter && (
+      <footer className="weekly-reflection-letter-footer">
+        <p className="weekly-reflection-encouragement" data-testid={`${testIdPrefix}-encouragement`}>
+          {letter.encouragement}
+        </p>
+      </footer>
+    )}
   </>
 );

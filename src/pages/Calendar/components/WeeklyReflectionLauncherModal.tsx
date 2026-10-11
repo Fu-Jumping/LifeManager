@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Select, Space, Switch, Tag, Typography } from 'antd';
 import { CheckOutlined, EditOutlined, HistoryOutlined, RobotOutlined, UndoOutlined } from '@ant-design/icons';
 import { GreenhouseModal } from '../../../components/greenhouse-modal';
-import ReflectionLetterView from '../../../pages/WeeklyReflection/components/ReflectionLetterView';
+import ReflectionLetterView from '../../../components/reflection-letter/ReflectionLetterView';
 import {
     REFLECTION_SCHEDULE_WEEKDAY_OPTIONS,
 } from '../../../services/weeklyReflectionSchedule';

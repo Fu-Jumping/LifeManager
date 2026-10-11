@@ -693,8 +693,8 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("visualPage === 'project-companion-habits' || visualPage === 'project-companion-countdowns'");
     expect(appSource).toContain("if (visualPage === 'project-companion-habits') return 'habits';");
     expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
-    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12', '13'])");
-    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12', '13'])");
+    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
+    expect(appSource).toContain("const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '12'])");
     expect(appSource).toContain('scheduleStartupPreload(loadPage, {');
     expect(appSource).toContain("priority: 'background',");
     expect(appSource).toContain('delayMs: index * 120,');

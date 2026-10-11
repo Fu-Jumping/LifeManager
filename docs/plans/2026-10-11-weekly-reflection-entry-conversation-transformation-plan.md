@@ -226,19 +226,19 @@
 
 ## 8. 验收清单
 
-- [ ] 周历「本周总结」打开周复盘中心；「发起 AI 复盘对话」打开 AI 抽屉并进入复盘确认弹层（工具栏 Figma 结构与资产零改动，视觉 QA 两分辨率通过）
-- [ ] 查看过去周发起复盘 → 窗口恰为该自然周；查看本周/快捷指令/定时 → 窗口为锚点往前 7 天
-- [ ] AI 对话快捷指令「本周复盘」一键进入确认弹层；确认后自动发送并在对话流内生成复盘信
-- [ ] 外发确认沿用预览清单与日记摘要默认关语义；同会话再次触发不重复追问
-- [ ] 对话流内渲染信件正文卡（观察含证据与数据充分度、上周回顾、AI 操作周记、鼓励位）
-- [ ] 行动提案卡在对话流内确认（走 task.create 总线、持久化执行记录）→ 信回写 `confirmed`+`actionExecutionId`；拒绝 → 信 `rejected`；撤销 → 信回 `suggested`
-- [ ] 周复盘中心历史信件可回看、可继续确认（含改写）/撤销，走同一桥接服务
-- [ ] 侧边栏「周反思信」导航项移除；`src/pages/WeeklyReflection` 页面删除；无悬挂引用
-- [ ] 每次复盘结论落 `reflectionLetters`（含 aiOperationDigest 快照）；消息淘汰后信与行动状态不受影响（结构化留存不断）
-- [ ] 定时提醒仅周五/六/日/周一可选、默认关、每周最多一次、仅应用内提示；配置存设备级设置不进同步
-- [ ] 心理域红线：`SYNC_DOMAINS` 零变化（privacy 测试通过）；注册表/执行器零新增删除/修改信件条目（grep 审计）；blocked 关键词表不变
-- [ ] 上一批三能力（执行率对账、AI 操作周记、行动确认走总线）在对话形态下继续可用（对账锚点测试通过）
-- [ ] 新 UI 中文无乱码；lint / test / build / dev 全绿（基线统计页 2 失败除外）
+- [x] 周历「本周总结」打开周复盘中心；「发起 AI 复盘对话」打开 AI 抽屉并进入复盘确认弹层（工具栏 Figma 结构与资产零改动，视觉 QA 两分辨率通过）
+- [x] 查看过去周发起复盘 → 窗口恰为该自然周；查看本周/快捷指令/定时 → 窗口为锚点往前 7 天
+- [x] AI 对话快捷指令「本周复盘」一键进入确认弹层；确认后自动发送并在对话流内生成复盘信
+- [x] 外发确认沿用预览清单与日记摘要默认关语义；同会话再次触发不重复追问
+- [x] 对话流内渲染信件正文卡（观察含证据与数据充分度、上周回顾、AI 操作周记、鼓励位）
+- [x] 行动提案卡在对话流内确认（走 task.create 总线、持久化执行记录）→ 信回写 `confirmed`+`actionExecutionId`；拒绝 → 信 `rejected`；撤销 → 信回 `suggested`
+- [x] 周复盘中心历史信件可回看、可继续确认（含改写）/撤销，走同一桥接服务
+- [x] 侧边栏「周反思信」导航项移除；`src/pages/WeeklyReflection` 页面删除；无悬挂引用
+- [x] 每次复盘结论落 `reflectionLetters`（含 aiOperationDigest 快照）；消息淘汰后信与行动状态不受影响（结构化留存不断）
+- [x] 定时提醒仅周五/六/日/周一可选、默认关、每周最多一次、仅应用内提示；配置存设备级设置不进同步
+- [x] 心理域红线：`SYNC_DOMAINS` 零变化（privacy 测试通过）；注册表/执行器零新增删除/修改信件条目（grep 审计）；blocked 关键词表不变
+- [x] 上一批三能力（执行率对账、AI 操作周记、行动确认走总线）在对话形态下继续可用（对账锚点测试通过）
+- [x] 新 UI 中文无乱码；lint / test / build / dev 全绿（基线统计页 2 失败除外）
 
 ## 9. 自检记录（2026-10-11）
 
@@ -256,4 +256,5 @@
 - 2026-10-11：切片 0 完成。新建 `reflectionWindow.ts`（滚动 7 天窗口/周历锚点 min 口径/上一封信按 weekEnd 不重叠判定）与 `reflectionActionBridge.ts`（提案构造迁移自旧页面 + 确认/改写/拒绝/撤销回写与完整流程，提案 id 前缀协议导出）；`weeklyReflectionPack.resolveLastWeekReflection` 改为 `weekEnd < weekStart`；类型扩展（launch intent `weekly-reflection`、消息块 `reflection-letter`、`AppSettings.ai.weeklyReflectionSchedule` + 设备默认值 + 归一化）；`saveReflectionLetter` 支持显式 `id`（窗口 upsert 优先不变）。新增/扩展 6 个测试文件共 17 个新用例。首跑暴露三处测试问题当场修正：重叠窗口信的测试数据写错（周界晚于窗口起点的不重叠信误标为重叠）、阻断用例误以为风险策略查标题（实际只查工具名关键词，改用空标题触发参数合同阻断）、settings 三处 ai 段精确断言补新默认字段。验证：lint 全绿；全量测试仅剩基线既有统计页 2 失败。
 - 2026-10-11：切片 1 完成。编排器新增 `handleWeeklyReflection` 分支（文本匹配兜底 + 规范指令文本 `帮我做本周复盘` 导出，窗口按 activeDate 锚点，生成成功构造信件落库输入与 `task.create` 提案并过本地风险裁决，blocked 时只出信不出卡）；`RunAIChatTurnInput.reflectionOptions` 承载日记摘要选择。页面：快捷指令「本周复盘」与 `initialIntent='weekly-reflection'` 入口 → 一次性外发确认弹层（`ReflectionConsentModal`，`dataTestId` 注意项）→ 确认后自动发送，信件落库在消息持久化前完成（结构化留存优先）；确认/拒绝/撤销链路按提案 id 前缀回写信件。组件：`coverageRows/letterLabels/WeeklyReflectionScene.css` 提前迁至 `src/components/reflection-letter/`（聊天组件需要，避免跨页面引用），新建只读信件正文组件 `ReflectionLetterBody`；`ChatMessageList` 渲染 `reflection-letter` 块。控制器 `sendMessage` 增加可选覆盖文本参数（复盘自动发送需要；顺带修复 ComposerBar 发送按钮把点击事件透传给 onSend 的隐患）。新增页面测试 3 例 + 编排器测试 4 例。过程中修正三处问题：GreenhouseModal 用 `dataTestId` prop 而非透传 data-testid、控制器 sendMessage 闭包捕获旧 composer 文本（改为参数覆盖）、信件列表 mock 需动态返回已保存信件。验证：lint/tsc 全绿；全量测试仅剩基线既有统计页 2 失败。
 - 2026-10-11：切片 3 完成（定时服务已随切片 2 落地，本片为 App 壳层接线）。App.tsx 挂载时与每 30 分钟检查 `isWeeklyReflectionDue`（启用+设定星期+当日未提示+当周窗口无信），命中即在视口顶部渲染固定悬浮 Alert（不参与文档流，scenic 页 full-bleed 不受影响），出现即写 `lastPromptedDate`（每周最多一次）；「发起复盘」以 `weekly-reflection` 意图打开 AI 抽屉，「今天不再提醒」/关闭仅收起。规范指令文本常量移至轻量的 `reflectionWindow.ts` 并由编排器重导出，避免 App 主包拖入编排器依赖图。相关测试（定时服务/窗口/ App 布局 23 例）全绿。验证：lint/tsc 全绿。
+- 2026-10-11：切片 4 完成。组件迁移收口：`ReflectionLetterView` 迁至 `src/components/reflection-letter/` 并重构为「头部 + ReflectionLetterBody(showFooter=false) + 行动区 + 鼓励页脚」（正文与聊天卡共用同一组件；Body 增加可选 `showFooter`）；删除 `src/pages/WeeklyReflection`（index.tsx + index.test.tsx），周复盘中心改为导入共享组件。App.tsx 移除 key='13'：initialItems 导航项、SCENIC_PAGE_KEYS/SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS、renderContent 分支、lazy import 与未用的 MailOutlined；全仓 grep 确认无悬挂引用（仅历史计划文档保留记述）。心理域红线 grep 审计通过：注册表/执行器零反思信相关动作条目、SYNC_DOMAINS 零变化、blocked 关键词表不变。源码文本断言测试 `App.scenicPageLayout.test.tsx` 的 scenic 集合断言同步更新为移除 '13' 后的集合。文档同步：`docs/ai/FEATURE_MAP.md` §11.1 全文改写为「周复盘（对话式）」（两入口、编排器分支、确认回写协议、窗口语义、定时、新测试入口）；`docs/product/modules/weekly-reflection.md` 按转型后形态重写；`docs/product/modules/ai-assistant.md` 周复盘小节更新。
 - 2026-10-11：切片 2 完成（定时服务提前并入本片）。新建 `src/services/weeklyReflectionSchedule.ts`（四天可选常量、weekday 映射、`isWeeklyReflectionDue` 三重判定：启用+设定星期+当日未提示+当周窗口无信、`markWeeklyReflectionPrompted`）+ 6 个测试；新建 `WeeklyReflectionLauncherModal`（发起 AI 复盘对话、窗口说明、历史信件回看与行动确认/撤销走桥接、定时开关+星期选择持久化设备设置、手写周回顾次入口）+ 轻量样式；周历「本周总结」按钮 onClick 改为打开弹层（Figma 结构与资产零改动，手写周回顾目标周语义原样保留为次入口）。测试修正记录：vi.mock 路径多写一级 `../` 会被静默忽略（组件拿到真实模块），统一改为两级后解决；`ReflectionLetterView` 是默认导出不能用具名导入；既有周历入口测试同步更新为「打开弹层→次入口打开手写周回顾」。视觉 QA：新增 `scripts/visual-qa/calendar-reflection-launcher-qa.mjs`（经 `LM_RENDERER_ONLY=1` vite + Playwright Edge 通道截图，5173 被知宁 dev 服务器占用故用 5273 端口），产出 4 张截图（1920x1080 / 1180x860 × 关闭/打开态）至 `artifacts/visual-qa/figma-greenhouse/`，视觉验收代理结论全部通过：工具栏弹层前后零位移零漂移、贴图素材无变化、弹层完整居中、中文无乱码。负载偶发记录：三轮全量测试曾各出现一个轮转的额外失败（聊天复盘/用户设置弹窗/日记库懒加载），单独复跑全部通过，第三轮全量仅剩基线统计页 2 失败，与本批改动无关。
