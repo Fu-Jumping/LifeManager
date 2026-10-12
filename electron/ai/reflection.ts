@@ -237,6 +237,7 @@ export const generateReflectionLetterWithAI = async (
       apiKey,
       timeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
       enableStreaming: input.enableStreaming === true,
+      reasoningEffort: input.reasoningEffort,
       systemPrompt: buildReflectionSystemPrompt(),
       userPrompt: buildReflectionUserPrompt(
         input.currentDate,

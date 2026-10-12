@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import { resolveAIEndpointProfile } from '../../src/shared/ai/endpointProfile';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
+import { excludeNonChatModels } from '../../src/shared/ai/modelIdClassification';
 import type {
   AIConnectionValidationError,
   AIConnectionValidationErrorCode,
@@ -241,12 +242,14 @@ export const discoverAIModels = async (
   const startedAt = Date.now();
 
   try {
-    const models = await adapter.listModels({
+    const discovered = await adapter.listModels({
       providerPreset: input.providerPreset,
       baseUrl: normalizedBaseUrl,
       apiKey,
       timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS,
     });
+    // 嵌入/重排模型对对话与解析不可用，发现环节直接不检测。
+    const models = excludeNonChatModels(discovered);
 
     return {
       ok: true,

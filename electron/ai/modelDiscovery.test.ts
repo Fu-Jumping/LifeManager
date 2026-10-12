@@ -59,6 +59,66 @@ describe('AI model discovery', () => {
     });
   });
 
+  it('excludes embedding and rerank models from discovery results', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      data: [
+        { id: 'Qwen/Qwen3-8B' },
+        { id: 'BAAI/bge-m3' },
+        { id: 'Pro/BAAI/bge-reranker-v2-m3' },
+        { id: 'text-embedding-3-small' },
+        { id: 'deepseek-ai/DeepSeek-V3' },
+      ],
+    }));
+
+    const result = await discoverAIModels(
+      {
+        providerPreset: 'siliconflow',
+        baseUrl: 'https://api.siliconflow.cn/v1',
+      },
+      {
+        apiKey: 'sk-siliconflow',
+        now: () => '2026-10-12T10:00:00.000Z',
+        fetchImpl: fetchMock as typeof fetch,
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.models.map((model) => model.id)).toEqual([
+      'Qwen/Qwen3-8B',
+      'deepseek-ai/DeepSeek-V3',
+    ]);
+    expect(result.message).toBe('已发现 2 个可选模型');
+  });
+
+  it('reports an empty discovery when every returned model is embedding or rerank', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      data: [
+        { id: 'BAAI/bge-m3' },
+        { id: 'BAAI/bge-reranker-v2-m3' },
+      ],
+    }));
+
+    const result = await discoverAIModels(
+      {
+        providerPreset: 'siliconflow',
+        baseUrl: 'https://api.siliconflow.cn/v1',
+      },
+      {
+        apiKey: 'sk-siliconflow',
+        now: () => '2026-10-12T10:05:00.000Z',
+        fetchImpl: fetchMock as typeof fetch,
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      message: '未发现可选模型，可继续手动填写',
+      models: [],
+    });
+  });
+
   it('returns a recoverable failure when the models endpoint is unavailable', async () => {
     const fetchMock = vi.fn(async () => createJsonResponse(404, {
       error: {

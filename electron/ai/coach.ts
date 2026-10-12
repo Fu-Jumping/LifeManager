@@ -255,6 +255,7 @@ export const coachWithAI = async (
       apiKey,
       timeoutMs,
       enableStreaming,
+      reasoningEffort: input.reasoningEffort,
       systemPrompt: buildAIAssistantCoachSystemPrompt(),
       userPrompt: buildAIAssistantCoachUserPrompt(
         normalizedInput,

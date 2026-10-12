@@ -1,5 +1,8 @@
 import { getAIProviderPreset } from '../../../src/shared/ai/providerPresets';
 import {
+  isExplicitAIReasoningEffort,
+} from '../../../src/shared/ai/modelRuntimeSettings';
+import {
   getProviderFallbackSurface,
   getProviderPrimarySurface,
   isProviderFallbackSurface,
@@ -177,54 +180,62 @@ const shouldDisableThinking = (
 const buildParseBody = (
   surface: AIValidationSurface,
   request: ProviderParseRequest,
-): Record<string, unknown> => (
-  surface === 'responses'
-    ? {
-        model: request.model,
-        input: [
-          {
-            role: 'system',
-            content: [{ type: 'input_text', text: request.systemPrompt }],
-          },
-          {
-            role: 'user',
-            content: [{ type: 'input_text', text: request.userPrompt }],
-          },
-        ],
-        max_output_tokens: 900,
-        ...(request.enableStreaming ? { stream: true } : {}),
-        text: {
-          format: {
-            type: 'json_schema',
-            name: request.schemaName,
-            schema: request.schema,
-            strict: true,
-          },
+): Record<string, unknown> => {
+  // 显式思考强度映射为真实请求参数；default/缺省不发送，跟随服务商默认。
+  const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
+    ? request.reasoningEffort
+    : null;
+
+  if (surface === 'responses') {
+    return {
+      model: request.model,
+      input: [
+        {
+          role: 'system',
+          content: [{ type: 'input_text', text: request.systemPrompt }],
         },
-      }
-    : {
-        model: request.model,
-        messages: [
-          { role: 'system', content: request.systemPrompt },
-          { role: 'user', content: request.userPrompt },
-        ],
-        ...(request.enableStreaming ? { stream: true } : {}),
-        response_format: {
-          type: 'json_object',
+        {
+          role: 'user',
+          content: [{ type: 'input_text', text: request.userPrompt }],
         },
-        ...(
-          shouldDisableThinking(request.providerPreset, request.model)
-            ? {
-                thinking: {
-                  type: 'disabled',
-                },
-              }
-            : {}
-        ),
-        temperature: 0.2,
-        max_tokens: 900,
-      }
-);
+      ],
+      max_output_tokens: 900,
+      ...(request.enableStreaming ? { stream: true } : {}),
+      ...(explicitReasoningEffort ? { reasoning: { effort: explicitReasoningEffort } } : {}),
+      text: {
+        format: {
+          type: 'json_schema',
+          name: request.schemaName,
+          schema: request.schema,
+          strict: true,
+        },
+      },
+    };
+  }
+
+  return {
+    model: request.model,
+    messages: [
+      { role: 'system', content: request.systemPrompt },
+      { role: 'user', content: request.userPrompt },
+    ],
+    ...(request.enableStreaming ? { stream: true } : {}),
+    response_format: {
+      type: 'json_object',
+    },
+    // 显式选择思考强度时尊重用户决定，不再自动注入「禁用思考」。
+    ...(!explicitReasoningEffort && shouldDisableThinking(request.providerPreset, request.model)
+      ? {
+          thinking: {
+            type: 'disabled',
+          },
+        }
+      : {}),
+    ...(explicitReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
+    temperature: 0.2,
+    max_tokens: 900,
+  };
+};
 
 const getSuccessMessage = (
   providerPreset: ProviderValidationRequest['providerPreset'],

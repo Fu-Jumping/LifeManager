@@ -15,6 +15,7 @@ const renderComposer = (overrides: Partial<Parameters<typeof ComposerBar>[0]> = 
     onSend: vi.fn(),
     onModelChange: vi.fn(),
     onModelOptionsRefresh: vi.fn(),
+    onReasoningEffortChange: vi.fn(),
     onToolStateChange: vi.fn(),
     onQuickPhrase: vi.fn(),
     onClearContext: vi.fn(),
@@ -29,6 +30,7 @@ const renderComposer = (overrides: Partial<Parameters<typeof ComposerBar>[0]> = 
       modelOptionsError={null}
       modelOptionsNotConfigured={false}
       modelProviderLabel="OpenAI"
+      reasoningEffort="default"
       toolState={{
         localRecords: true,
         webSearch: false,
@@ -56,6 +58,19 @@ describe('ComposerBar', () => {
       '继续追问，或输入指令（如：把周五的任务移到上午）...',
     );
     expect(screen.getByTestId('ai-chat-model-trigger')).toHaveTextContent('gpt-test');
+    expect(screen.getByTestId('ai-chat-effort-trigger')).toHaveTextContent('思考 · 默认');
+  });
+
+  it('routes reasoning effort changes from the effort selector', () => {
+    const handlers = renderComposer({ reasoningEffort: 'high' });
+
+    expect(screen.getByTestId('ai-chat-effort-trigger')).toHaveTextContent('思考 · 高');
+
+    fireEvent.click(screen.getByTestId('ai-chat-effort-trigger'));
+    const options = screen.getAllByTestId('ai-chat-effort-option');
+    fireEvent.click(options[1]);
+
+    expect(handlers.onReasoningEffortChange).toHaveBeenCalledWith('low');
   });
 
   it('exposes exactly the six capability pills and no legacy entries', () => {
@@ -138,6 +153,7 @@ describe('ComposerBar', () => {
       modelOptionsLoading: false,
       modelOptionsError: null,
       modelOptionsNotConfigured: false,
+      reasoningEffort: 'default' as const,
       toolState: {
         localRecords: true,
         webSearch: false,
@@ -150,6 +166,7 @@ describe('ComposerBar', () => {
       onSend: vi.fn(),
       onModelChange: vi.fn(),
       onModelOptionsRefresh: vi.fn(),
+      onReasoningEffortChange: vi.fn(),
       onToolStateChange: vi.fn(),
       onQuickPhrase: vi.fn(),
       onClearContext: vi.fn(),

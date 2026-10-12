@@ -5,6 +5,7 @@ import type {
   AIProviderKind,
   AIValidationSurface,
 } from '../../src/shared/ai/providerTypes';
+import type { AIModelReasoningEffort } from '../../src/types/ai';
 import { createAzureOpenAIProvider } from './providers/azureOpenAI';
 import { createOpenAICompatibleProvider } from './providers/openaiCompatible';
 
@@ -30,6 +31,8 @@ export interface ProviderValidationSuccess {
 
 export interface ProviderParseRequest extends ProviderValidationRequest {
   enableStreaming?: boolean;
+  /** 显式思考强度：default/缺省不发送参数，low/medium/high 映射 reasoning_effort。 */
+  reasoningEffort?: AIModelReasoningEffort;
   systemPrompt: string;
   userPrompt: string;
   schemaName: string;

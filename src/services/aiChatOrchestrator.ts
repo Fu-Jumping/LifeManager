@@ -187,6 +187,7 @@ const createParseInput = (
   baseUrl: input.provider.baseUrl,
   model: input.provider.model ?? input.runtimeSettings.model,
   enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+  reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
   input: input.text,
   context: {
     currentDate: input.activeDate,
@@ -439,6 +440,7 @@ export const createAIChatOrchestrator = (
       baseUrl: input.provider.baseUrl,
       model: input.provider.model ?? input.runtimeSettings.model,
       enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+      reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
       input: input.text,
       context: {
         currentDate: input.activeDate,
@@ -548,6 +550,7 @@ export const createAIChatOrchestrator = (
       baseUrl: input.provider.baseUrl,
       model: input.provider.model ?? input.runtimeSettings.model,
       enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+      reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
       currentDate: anchorDate,
       timezone,
       weekPack: pack,

@@ -584,13 +584,13 @@
   line-height: 19px;
 }
 
-/* 消息底部操作（复制 / 重试 / 引用）：默认弱化隐藏，悬停或键盘聚焦时浮现 */
+/* 消息底部操作（复制 / 重试 / 引用）：常显弱化，悬停或键盘聚焦时强调 */
 
 .aiwb-msg__actions {
   display: inline-flex;
   align-items: center;
   column-gap: 8px;
-  opacity: 0;
+  opacity: 0.72;
   transition: opacity var(--awb-motion-fast) ease;
 }
 
@@ -1477,6 +1477,143 @@
 .aiwb-model-menu__refresh:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+/* 思考强度选择器：chip + 向上弹层（复用模型选择的比例体系）。 */
+
+.aiwb-effort-select {
+  position: relative;
+  display: inline-flex;
+}
+
+.aiwb-chip-effort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 112px;
+  min-width: 112px;
+  height: 32px;
+  border: 1px solid #e4eee1;
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-field);
+  padding: 0 20px 0 30px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.aiwb-chip-effort svg {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.aiwb-chip-effort svg:first-child {
+  left: 11px;
+}
+
+.aiwb-chip-effort svg:last-child {
+  right: 9px;
+  transition: transform var(--awb-motion-fast) ease;
+}
+
+.aiwb-chip-effort[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.aiwb-chip-effort__label {
+  overflow: hidden;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #4f7047;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.aiwb-chip-effort:focus-visible {
+  outline: none;
+  border-color: #9dc08d;
+  box-shadow: var(--awb-focus-ring);
+}
+
+.aiwb-effort-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  width: 248px;
+  max-width: calc(100vw - 48px);
+  flex-direction: column;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-card);
+  background: var(--awb-surface);
+  box-shadow: var(--awb-shadow-2);
+  padding: 8px;
+}
+
+.aiwb-effort-menu__list {
+  display: flex;
+  flex-direction: column;
+  row-gap: 2px;
+}
+
+.aiwb-effort-menu__item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  column-gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 6px 8px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.aiwb-effort-menu__item[data-highlight] {
+  background: #f2f7ef;
+}
+
+.aiwb-effort-menu__item[aria-selected="true"] {
+  background: #eaf2e5;
+}
+
+.aiwb-effort-menu__item-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  row-gap: 1px;
+}
+
+.aiwb-effort-menu__item-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--awb-text);
+  line-height: 18px;
+}
+
+.aiwb-effort-menu__item[aria-selected="true"] .aiwb-effort-menu__item-label {
+  color: #4f7047;
+}
+
+.aiwb-effort-menu__item-desc {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--awb-text-faint);
+  line-height: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.aiwb-effort-menu__item svg {
+  flex-shrink: 0;
+  color: #527949;
 }
 
 .aiwb-chip-toggle {

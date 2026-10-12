@@ -444,6 +444,7 @@ export interface AIAssistantParseInput {
   baseUrl?: string;
   model?: string;
   enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
   input: string;
   context: AIAssistantParseContext;
 }
@@ -462,6 +463,7 @@ export interface AIAssistantCoachInput {
   baseUrl?: string;
   model?: string;
   enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
   input: string;
   context: AIAssistantCoachContext;
   contextPack: AIAssistantContextPack;
@@ -630,6 +632,7 @@ export interface AIReflectionLetterInput {
   baseUrl?: string;
   model?: string;
   enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
   currentDate: string;
   timezone: string;
   weekPack: WeeklyReflectionPack;
@@ -790,6 +793,12 @@ export interface AIActionExecution {
 
 export type AIModelRuntimeMode = 'fast' | 'standard' | 'deep' | 'custom';
 
+/**
+ * 思考强度：`default` 跟随服务商默认（不发送参数）；
+ * `low/medium/high` 显式映射 OpenAI 兼容参数 `reasoning_effort`（responses 面为 `reasoning.effort`）。
+ */
+export type AIModelReasoningEffort = 'default' | 'low' | 'medium' | 'high';
+
 export interface AIModelRuntimeSettings {
   mode: AIModelRuntimeMode;
   model: string;
@@ -798,6 +807,7 @@ export interface AIModelRuntimeSettings {
   maxTokens?: number;
   contextWindow?: number;
   streaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
   autoCollapseThinking?: boolean;
   customParameters?: Record<string, unknown>;
 }

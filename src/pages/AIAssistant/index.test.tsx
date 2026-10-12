@@ -1292,6 +1292,55 @@ describe('AIAssistantPage', () => {
     });
   });
 
+  it('persists reasoning effort on the active chat topic', async () => {
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [createPersistedChatSession()],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = {
+        ...snapshot,
+        [key]: value,
+      };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await screen.findByRole('textbox', { name: 'AI 输入' });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-effort-trigger'));
+      await Promise.resolve();
+    });
+
+    // 思考强度四档：默认/低/中/高，选中「高」。
+    const effortList = screen.getByTestId('ai-chat-effort-menu').querySelector('[role="listbox"]');
+    const highOption = effortList?.children[3] as HTMLElement;
+    expect(highOption?.dataset.effort).toBe('high');
+
+    await act(async () => {
+      fireEvent.click(highOption);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(dbUpdateMock).toHaveBeenCalledWith(
+        'aiChatSessions',
+        expect.arrayContaining([
+          expect.objectContaining({
+            runtimeSettings: expect.objectContaining({
+              reasoningEffort: 'high',
+            }),
+          }),
+        ]),
+      );
+    });
+  });
+
   it('populates the model selector from provider discovery and keeps the active model on top', async () => {
     renderPage({ surfaceMode: 'workbench' });
 

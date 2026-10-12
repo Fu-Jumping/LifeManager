@@ -602,3 +602,182 @@ describe('openai-compatible provider streaming', () => {
     });
   });
 });
+
+describe('openai-compatible provider reasoning effort', () => {
+  it('injects reasoning_effort on chat-completions when explicitly selected', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning_effort).toBe('high');
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_effort',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'Qwen/Qwen3-8B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      reasoningEffort: 'high',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('lets an explicit reasoning effort override the automatic thinking disable', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning_effort).toBe('medium');
+      expect(body.thinking).toBeUndefined();
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_effort_override',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      reasoningEffort: 'medium',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+  });
+
+  it('sends no reasoning parameters for default effort and keeps the thinking disable', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body).not.toHaveProperty('reasoning_effort');
+      expect(body).not.toHaveProperty('reasoning');
+      expect(body).toMatchObject({
+        thinking: {
+          type: 'disabled',
+        },
+      });
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_default_effort',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: STREAM_JSON,
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      reasoningEffort: 'default',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+  });
+
+  it('maps an explicit effort to reasoning.effort on the Responses surface', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning).toEqual({ effort: 'low' });
+
+      return createEventStreamResponse([
+        'event: response.output_text.delta',
+        `data: ${JSON.stringify({ delta: STREAM_JSON })}`,
+        '',
+        'event: response.completed',
+        'data: {"id":"resp_effort"}',
+        '',
+      ]);
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      reasoningEffort: 'low',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(result).toMatchObject({
+      surface: 'responses',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+});

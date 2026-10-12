@@ -1,5 +1,23 @@
-import type { AIModelRuntimeMode, AIModelRuntimeSettings } from '../../types/ai';
+import type {
+  AIModelReasoningEffort,
+  AIModelRuntimeMode,
+  AIModelRuntimeSettings,
+} from '../../types/ai';
 import type { AIProviderCapabilitySnapshot } from './providerTypes';
+
+export const AI_EXPLICIT_REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+
+export type AIExplicitReasoningEffort = (typeof AI_EXPLICIT_REASONING_EFFORTS)[number];
+
+export const isExplicitAIReasoningEffort = (
+  value: unknown,
+): value is AIExplicitReasoningEffort =>
+  AI_EXPLICIT_REASONING_EFFORTS.includes(value as AIExplicitReasoningEffort);
+
+/** 持久化数据回落：缺省或非法值一律视为「跟随服务商默认」。 */
+export const normalizeAIReasoningEffort = (
+  value: unknown,
+): AIModelReasoningEffort => (isExplicitAIReasoningEffort(value) ? value : 'default');
 
 export interface ResolveAIModelRuntimeSettingsInput {
   mode: AIModelRuntimeMode;

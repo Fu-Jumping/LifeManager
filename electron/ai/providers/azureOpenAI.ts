@@ -1,4 +1,5 @@
 import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/providerTypes';
+import { isExplicitAIReasoningEffort } from '../../../src/shared/ai/modelRuntimeSettings';
 import type {
   AIProviderAdapter,
   ProviderListModelsRequest,
@@ -178,6 +179,9 @@ export const createAzureOpenAIProvider = (deps: {
             ],
             max_output_tokens: 900,
             ...(request.enableStreaming ? { stream: true } : {}),
+            ...(isExplicitAIReasoningEffort(request.reasoningEffort)
+              ? { reasoning: { effort: request.reasoningEffort } }
+              : {}),
             text: {
               format: {
                 type: 'json_schema',

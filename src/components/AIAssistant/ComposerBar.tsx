@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { AIAssistantDefaultToolState } from '../../types/ai';
+import type {
+  AIAssistantDefaultToolState,
+  AIModelReasoningEffort,
+} from '../../types/ai';
 import {
   BookIcon,
   BroomIcon,
@@ -8,6 +11,7 @@ import {
   SendIcon,
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
+import { ReasoningEffortSelect } from './ReasoningEffortSelect';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 
 export interface ComposerBarProps {
@@ -18,6 +22,7 @@ export interface ComposerBarProps {
   modelOptionsError: string | null;
   modelOptionsNotConfigured: boolean;
   modelProviderLabel?: string;
+  reasoningEffort: AIModelReasoningEffort;
   toolState: AIAssistantDefaultToolState;
   quickPhrases: string[];
   busy: boolean;
@@ -28,6 +33,7 @@ export interface ComposerBarProps {
   onSend: () => void;
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
+  onReasoningEffortChange: (effort: AIModelReasoningEffort) => void;
   onToolStateChange: (toolState: AIAssistantDefaultToolState) => void;
   onQuickPhrase: (phrase: string) => void;
   onClearContext: () => void;
@@ -58,6 +64,7 @@ export const ComposerBar = ({
   modelOptionsError,
   modelOptionsNotConfigured,
   modelProviderLabel,
+  reasoningEffort,
   toolState,
   quickPhrases,
   busy,
@@ -67,6 +74,7 @@ export const ComposerBar = ({
   onSend,
   onModelChange,
   onModelOptionsRefresh,
+  onReasoningEffortChange,
   onToolStateChange,
   onQuickPhrase,
   onClearContext,
@@ -126,6 +134,10 @@ export const ComposerBar = ({
             providerLabel={modelProviderLabel}
             onChange={onModelChange}
             onRefresh={onModelOptionsRefresh}
+          />
+          <ReasoningEffortSelect
+            value={reasoningEffort}
+            onChange={onReasoningEffortChange}
           />
           <button
             type="button"

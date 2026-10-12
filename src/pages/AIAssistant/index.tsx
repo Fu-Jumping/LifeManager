@@ -92,6 +92,7 @@ import {
   resolveWellnessActiveDate,
 } from '../../services/wellnessTrends';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
+import { normalizeAIReasoningEffort } from '../../shared/ai/modelRuntimeSettings';
 import { doesAIValidationMatchConfig } from '../../services/aiConnectionValidation';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
 import { getAIProviderPreset } from '../../shared/ai/providerPresets';
@@ -130,6 +131,7 @@ import type {
   AIChatBlock,
   AIChatMessage,
   AIChatSession,
+  AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
   WeeklyReflectionPack,
@@ -680,6 +682,9 @@ const normalizeChatRuntimeSettings = (
   ...fallback,
   ...(value ?? {}),
   model: value?.model?.trim() || fallback.model,
+  reasoningEffort: normalizeAIReasoningEffort(
+    value?.reasoningEffort ?? fallback.reasoningEffort,
+  ),
 });
 
 const selectActiveChatSession = (
@@ -763,6 +768,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [availableHabits, setAvailableHabits] = useState<Habit[]>([]);
   const [input, setInput] = useState('');
   const [chatModel, setChatModel] = useState('');
+  // 思考强度：会话级设置，default 不发送参数（跟随服务商默认）。
+  const [chatReasoningEffort, setChatReasoningEffort] =
+    useState<AIModelReasoningEffort>('default');
   const [chatToolState, setChatToolState] =
     useState<AIAssistantDefaultToolState>(DEFAULT_CHAT_TOOL_STATE);
   // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
@@ -1086,6 +1094,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     temperature: 0.7,
     topP: 1,
     streaming: streamingEnabled,
+    reasoningEffort: chatReasoningEffort,
     autoCollapseThinking: true,
   };
   const chatTopicKeys = useMemo(
@@ -1525,6 +1534,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         );
         const nextToolState = normalizeChatToolState(selectedSession.toolState);
         setChatModel(nextRuntimeSettings.model);
+        setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
         setChatToolState(nextToolState);
         chatController.hydrate({
           session: selectedSession,
@@ -1595,6 +1605,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         chatRuntimeSettings,
       );
       setChatModel(nextRuntimeSettings.model);
+      setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
       setChatToolState(normalizeChatToolState(session.toolState));
       chatController.hydrate({
         session,
@@ -1648,6 +1659,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       runtimeSettings: {
         ...chatRuntimeSettings,
         model,
+      },
+      toolState: chatToolState,
+    });
+  };
+
+  const handleChatReasoningEffortChange = (effort: AIModelReasoningEffort) => {
+    setChatReasoningEffort(effort);
+    void persistChatSessionPatch({
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        reasoningEffort: effort,
       },
       toolState: chatToolState,
     });
@@ -4167,6 +4189,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelOptionsError={chatModelOptionsState.error}
             modelOptionsNotConfigured={chatModelOptionsState.notConfigured}
             modelProviderLabel={providerPreset?.label}
+            reasoningEffort={chatReasoningEffort}
             toolState={chatToolState}
             quickPhrases={['本周复盘', '学业陪跑']}
             busy={chatController.chatBusy}
@@ -4182,6 +4205,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             }}
             onModelChange={handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
+            onReasoningEffortChange={handleChatReasoningEffortChange}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}
             onClearContext={chatController.clearContext}

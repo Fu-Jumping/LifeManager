@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAIModelRuntimeSettings } from './modelRuntimeSettings';
+import {
+  isExplicitAIReasoningEffort,
+  normalizeAIReasoningEffort,
+  resolveAIModelRuntimeSettings,
+} from './modelRuntimeSettings';
 
 describe('resolveAIModelRuntimeSettings', () => {
   it('maps fast mode to a lightweight streaming profile', () => {
@@ -110,5 +114,25 @@ describe('resolveAIModelRuntimeSettings', () => {
 
     expect(settings.customParameters ?? {}).not.toHaveProperty('reasoning_effort');
     expect(settings.customParameters ?? {}).not.toHaveProperty('thinking');
+  });
+});
+
+describe('reasoning effort helpers', () => {
+  it('只认可 low/medium/high 为显式思考强度', () => {
+    expect(isExplicitAIReasoningEffort('low')).toBe(true);
+    expect(isExplicitAIReasoningEffort('medium')).toBe(true);
+    expect(isExplicitAIReasoningEffort('high')).toBe(true);
+    expect(isExplicitAIReasoningEffort('default')).toBe(false);
+    expect(isExplicitAIReasoningEffort('minimal')).toBe(false);
+    expect(isExplicitAIReasoningEffort(undefined)).toBe(false);
+    expect(isExplicitAIReasoningEffort('')).toBe(false);
+  });
+
+  it('normalize 把缺省与非法值回落为 default', () => {
+    expect(normalizeAIReasoningEffort('high')).toBe('high');
+    expect(normalizeAIReasoningEffort('default')).toBe('default');
+    expect(normalizeAIReasoningEffort(undefined)).toBe('default');
+    expect(normalizeAIReasoningEffort('bogus')).toBe('default');
+    expect(normalizeAIReasoningEffort(3)).toBe('default');
   });
 });

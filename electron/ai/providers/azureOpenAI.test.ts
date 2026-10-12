@@ -169,4 +169,52 @@ describe('azure-openai provider streaming', () => {
       },
     })).rejects.toThrow('timeout');
   });
+
+  it('maps an explicit reasoning effort to reasoning.effort on parse requests', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: 'deployment-name',
+        reasoning: {
+          effort: 'high',
+        },
+      });
+
+      return createEventStreamResponse([
+        'event: response.output_text.delta',
+        `data: ${JSON.stringify({ delta: STREAM_JSON })}`,
+        '',
+        'event: response.completed',
+        'data: {"id":"resp_azure_effort"}',
+        '',
+      ]);
+    });
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      reasoningEffort: 'high',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: {
+        type: 'object',
+      },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      surface: 'responses',
+      rawResult: {
+        unclassifiedText: 'azure-stream',
+      },
+    });
+  });
 });

@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-12
+最后更新时间：2026-10-12（模型过滤 / 复制常显 / 思考强度）
 
 ## 1. 模块边界
 
@@ -110,6 +110,24 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 测试：`index.test.tsx` 新增 2 用例（无验证记录可正常发送、未验证 + 解析失败自然展示真实错误）。
 
+#### 2.1.6 模型过滤、复制常显与思考强度（2026-10-12，当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-model-filter-copy-effort-plan.md`（已完成）。
+
+**模型发现过滤（嵌入/重排压根不检测）**：`/models` 端点不返回模型类型元数据，按 id 名称模式（大小写不敏感子串：`embedding`/`embed`/`bge-`/`rerank`/`ranker`/`gte-`/`e5-`/`voyage-`/`m3e-`/`clip`）统一在主进程 `discoverAIModels`（`electron/ai/modelDiscovery.ts`）过滤——一处生效覆盖 openai-compatible 与 azure-openai 两个适配器，设置页与聊天模型选择器都经 IPC `ai:list-models` 消费故无遗漏路径。纯函数在 `src/shared/ai/modelIdClassification.ts`（`isEmbeddingOrRerankModelId` / `excludeNonChatModels`）；成功文案「已发现 N 个可选模型」按过滤后数量计算，全部被过滤时回落「未发现可选模型，可继续手动填写」。
+
+**消息复制按钮常显**：用户与 AI 消息的复制按钮（2.1.1 已建立，悬停浮现）改为常显（`.aiwb-msg__actions` 默认 `opacity: 0.72`，悬停/聚焦强调为 1）——触摸场景本无悬停，常显顺带修复可达性；复制 / 已复制反馈行为不变。
+
+**思考强度选择（会话级）**：输入区模型 chip 旁新增「思考强度」chip（`ReasoningEffortSelect.tsx`，哑组件 + 向上弹层，复刻 ModelSelect 交互：外点关闭 / Esc / ↑↓ / Enter；testid `ai-chat-effort-trigger` / `ai-chat-effort-menu` / `ai-chat-effort-option`（`data-effort` / `data-current`）；选项常量在 `reasoningEffortOptions.ts`）：
+
+- 档位：`default` 默认（不发送参数，跟随服务商默认）/ `low` 低 / `medium` 中 / `high` 高；类型 `AIModelReasoningEffort`（`src/types/ai.ts`），持久化在会话 `runtimeSettings.reasoningEffort`（`normalizeChatRuntimeSettings` 用 `normalizeAIReasoningEffort` 回落非法值，旧会话数据视为默认）
+- 真实参数链路（对照 2.1.4「真实参数、不用假模式」原则）：页面 `handleChatReasoningEffortChange`（镜像 `handleChatModelChange` 落 session）→ 编排器 3 处请求构建点（`createParseInput` / coach / reflection，均在 `aiChatOrchestrator.ts`）→ `AIAssistantParseInput` / `AIAssistantCoachInput` / `AIReflectionLetterInput` 的 `reasoningEffort` 字段 → 主进程 `parseAIInput` / `runAIAssistantCoach` / reflection 的 `ProviderParseRequest.reasoningEffort` → provider 请求体：chat-completions 面注入 `reasoning_effort`，responses 面（含 azure）注入 `reasoning: { effort }`
+- 冲突裁定：显式选择优先于既有 `shouldDisableThinking` 自动禁思考（deepseek / moonshot-kimi / siliconflow reasoning 系 / zhipu glm-4.5 系的 parse JSON 稳定性禁用逻辑在显式选择时跳过）——用户明确要求思考即尊重之，服务商不支持时报错可见、可切回默认
+- 会话切换恢复：侧边栏切换与指针恢复两处 `setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default')`；新会话为「默认」
+- 面板旧解析流（页面 `runParse` / `runCoach` 直接调用）与全局设置页未接入思考强度，属后续独立迭代
+
+测试：`modelIdClassification.test.ts` + `modelDiscovery.test.ts` 过滤回归 + `modelRuntimeSettings.test.ts` 帮助函数 + `ReasoningEffortSelect.test.tsx` + `ComposerBar.test.tsx` 接线 + `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 请求体断言 + `index.test.tsx` 思考强度落会话用例。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -145,6 +163,7 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `src/shared/ai/candidateValidation.ts`
 - `src/shared/ai/chatScenarioFixtures.ts`
 - `src/shared/ai/modelRuntimeSettings.ts`
+- `src/shared/ai/modelIdClassification.ts`
 - `src/shared/ai/actionRegistry.ts`
 - `src/shared/ai/entryContextSummary.ts`
 - `src/shared/ai/entrySourceUi.ts`
@@ -175,6 +194,8 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `src/components/AIAssistant/ComposerBar.tsx`
 - `src/components/AIAssistant/ModelSelect.tsx`
 - `src/components/AIAssistant/modelSelectUtils.ts`
+- `src/components/AIAssistant/ReasoningEffortSelect.tsx`
+- `src/components/AIAssistant/reasoningEffortOptions.ts`
 - `src/components/AIAssistant/useAIChatModelOptions.ts`
 - `src/components/AIAssistant/ModelCapabilityBar.tsx`
 - `src/components/AIAssistant/ActionProposalCards.tsx`
@@ -418,6 +439,7 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 
 - `src/shared/ai/chatScenarioFixtures.ts`
 - `src/shared/ai/modelRuntimeSettings.ts`
+- `src/shared/ai/modelIdClassification.ts`
 - `src/shared/ai/actionRegistry.ts`
 - `src/shared/ai/entryContextSummary.ts`
 - `src/shared/ai/entrySourceUi.ts`
@@ -430,6 +452,8 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/components/AIAssistant/ComposerBar.tsx`
 - `src/components/AIAssistant/ModelSelect.tsx`
 - `src/components/AIAssistant/modelSelectUtils.ts`
+- `src/components/AIAssistant/ReasoningEffortSelect.tsx`
+- `src/components/AIAssistant/reasoningEffortOptions.ts`
 - `src/components/AIAssistant/useAIChatModelOptions.ts`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/ActionProposalCards.tsx`

@@ -682,6 +682,7 @@ export const parseAIInput = async (
     model: normalizedModel,
     apiKey,
     timeoutMs,
+    reasoningEffort: input.reasoningEffort,
     systemPrompt: buildAIAssistantSystemPrompt(),
     userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context),
     schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
