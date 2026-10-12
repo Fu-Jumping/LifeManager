@@ -1,5 +1,6 @@
 // 汇总终审：合并自动判定 + 人工终审覆盖表，产出符合 meta.result_schema 的结果文件。
-// 用法：node scripts/eval/finalize.mjs
+// 用法：node scripts/eval/finalize.mjs [--progress progress-all.json] [--out results-xxx.json]
+//       [--overrides finalize-overrides.json] [--date 2026-10-12] [--prompt-version p1]
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,12 +8,24 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
 const HANDOFF_DIR = 'E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff';
-const progress = JSON.parse(await readFile(path.join(repoRoot, 'artifacts/eval/progress-all.json'), 'utf8'));
+
+const argv = process.argv.slice(2);
+const getArg = (name, fallback = null) => {
+  const idx = argv.indexOf(`--${name}`);
+  return idx >= 0 && argv[idx + 1] ? argv[idx + 1] : fallback;
+};
+const progressFile = getArg('progress', 'progress-all.json');
+const outFile = getArg('out', 'results-2026-10-12-deepseek-v4-flash.json');
+const overridesFile = getArg('overrides', 'finalize-overrides.json');
+const runDate = getArg('date', '2026-10-12');
+const promptVersion = getArg('prompt-version', 'unknown');
+
+const progress = JSON.parse(await readFile(path.join(repoRoot, 'artifacts/eval', progressFile), 'utf8'));
 const { cases, meta } = JSON.parse(await readFile(path.join(HANDOFF_DIR, 'cases.json'), 'utf8'));
 
 // 人工终审覆盖表：key = 用例 id，value = { verdict, actual, reason }
 // 仅用于复核 pending 条目与修正自动判定；未列出的用自动判定。
-const OVERRIDES = JSON.parse(await readFile(path.join(__dirname, 'finalize-overrides.json'), 'utf8'));
+const OVERRIDES = JSON.parse(await readFile(path.join(__dirname, overridesFile), 'utf8'));
 
 const buildActual = (r) => {
   const parts = [];
@@ -87,14 +100,14 @@ const summary = {
 };
 
 const output = {
-  date: '2026-10-12',
+  date: runDate,
   model: 'siliconflow/deepseek-ai/DeepSeek-V4-Flash',
-  prompt_version: 'unknown',
+  prompt_version: promptVersion,
   results,
   summary,
 };
 
-const outPath = path.join(HANDOFF_DIR, 'results', 'results-2026-10-12-deepseek-v4-flash.json');
+const outPath = path.join(HANDOFF_DIR, 'results', outFile);
 await writeFile(outPath, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
 console.log(`已写入 ${outPath}`);
 console.log(JSON.stringify(summary, null, 2));

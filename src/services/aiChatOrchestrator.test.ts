@@ -774,4 +774,86 @@ describe('aiChatOrchestrator', () => {
     expect(result.assistantMessage.text).not.toContain('已完成联网搜索');
     expect(result.assistantMessage.blocks.some((block) => block.kind === 'citations')).toBe(false);
   });
+
+  it('routes spoken reflection requests to the weekly reflection branch', async () => {
+    for (const text of ['生成本周反思信', '复盘一下我这周', '只复盘学习，别提吃饭睡觉']) {
+      const harness = createHarness();
+
+      await runTurn(harness, text);
+
+      expect(harness.runReflection).toHaveBeenCalledTimes(1);
+      expect(harness.parseInput).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps weekly-review write-back requests out of the recall branch', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, '对了上周的周回顾帮我补一句：那周其实挺充实的');
+
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text', 'candidate-set']);
+  });
+
+  it('routes composite capture input containing 记得 to capture instead of recall', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, '明早记得去银行办事；中午吃的火锅，有点腻');
+
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text', 'candidate-set']);
+  });
+
+  it('treats deadline phrasing like 25号之前 as capture instead of recall', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, '25号之前把房租交了');
+
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text', 'candidate-set']);
+  });
+
+  it('keeps bounded recall phrasing in the recall branch', async () => {
+    for (const text of ['上上周我干了啥', '我上周花销多少？', '上周三我吃了什么？', '这学期哪门课的任务最多？']) {
+      const harness = createHarness();
+
+      await runTurn(harness, text);
+
+      expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+      expect(harness.parseInput).not.toHaveBeenCalled();
+    }
+  });
+
+  it('sends opinion questions without recall cues to freeform chat instead of recall', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const result = await runTurn(harness, '你觉得我这学期能拿奖学金吗？');
+
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(blockKinds(result)).toEqual(['text']);
+  });
+
+  it('routes adjustment and priority requests to the advice branch', async () => {
+    for (const text of ['最近总是熬夜，怎么调整？', '这周任务太多了，帮我排一下优先级']) {
+      const harness = createHarness();
+
+      const result = await runTurn(harness, text);
+
+      expect(harness.coach).toHaveBeenCalledTimes(1);
+      expect(harness.runReflection).not.toHaveBeenCalled();
+      expect(blockKinds(result)).toContain('analysis-summary');
+    }
+  });
 });

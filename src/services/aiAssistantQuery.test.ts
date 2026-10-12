@@ -105,6 +105,48 @@ describe('resolveAIAssistantQuery', () => {
     expect(result?.answer).toContain('[已完成] 已完成事项');
   });
 
+  it('answers remaining-task questions with filler words like 还', () => {
+    const result = resolveAIAssistantQuery({
+      text: '今天还有什么任务没完成？',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.date).toBe(ACTIVE_DATE);
+    expect(result?.answer).toContain('[待办] 统计页导出');
+  });
+
+  it('anchors casual what-tomorrow questions to tomorrow tasks', () => {
+    const tomorrow = '2026-05-25';
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '明天我要干嘛？',
+      snapshot: {
+        ...base,
+        tasks: [
+          ...base.tasks,
+          {
+            id: 'task-tomorrow',
+            title: '班会',
+            status: 'todo',
+            planDate: tomorrow,
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-05-24T08:00:00.000Z',
+            updatedAt: '2026-05-24T08:00:00.000Z',
+          },
+        ],
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.date).toBe(tomorrow);
+    expect(result?.answer).toContain('[待办] 班会');
+    expect(result?.answer).not.toContain('统计页导出');
+  });
+
   it('answers sleep questions for yesterday with duration and quality', () => {
     const result = resolveAIAssistantQuery({
       text: '昨天睡了多久？',

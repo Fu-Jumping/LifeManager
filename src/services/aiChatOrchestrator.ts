@@ -144,12 +144,16 @@ const createAssistantMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
+// 回忆链路只承接明确的回顾型问句：裸问号不触发（「怎么调整？」一类问题
+// 应走建议/对话链路），“之前/上周/记得”等词必须带追问边界，避免把
+// 「25号之前交房租」「明早记得去银行」这类录入句劫持成本地查询。
 const isRecallQuestion = (text: string): boolean =>
-  /[?？]/u.test(text)
-  || /之前|上次|上周|以前|哪些|什么记录|记得|哪天|哪一天/u.test(text);
+  /哪些|哪门|哪门课|哪几|哪天|哪一天|什么记录|还记得|记得吗|记不记得/u.test(text)
+  || /上[上周]{1,2}[^？?；。，,]{0,8}(干|做|吃|睡|花|学|玩|过|多少|怎么样|哪些|什么)/u.test(text)
+  || /(之前|上次|以前)[^？?；。，,]{0,6}(的记录|发生|说过|做过|干过|吃过|记过|记了|提到|多少|怎么样)/u.test(text);
 
 const isAdviceQuestion = (text: string): boolean =>
-  /建议|怎么办|怎么做|规划|怎么样|如何/u.test(text);
+  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级/u.test(text);
 
 const needsExternalSearch = (text: string): boolean =>
   /最新|联网|搜索|查一下|查找|资料/u.test(text);
@@ -160,8 +164,10 @@ const mentionsLocalRecords = (text: string): boolean =>
 /** 周复盘专用指令的确定性匹配：快捷指令/周历入口发送规范文本，自由输入命中同族文案兜底。 */
 export { WEEKLY_REFLECTION_COMMAND_TEXT };
 
+// “复盘/反思信”是本产品里周复盘的强信号（含「复盘一下我这周」「只复盘学习」
+// 这类口语变体）；周复盘链路只基于周数据写信，用户原文不会进入提示词。
 const isWeeklyReflectionRequest = (text: string): boolean =>
-  /本周复盘|周复盘|生成反思信/u.test(text);
+  /反思信|复盘/u.test(text);
 
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',

@@ -106,4 +106,12 @@ describe('reflection letter prompts', () => {
     expect(systemPrompt).toContain('对账');
     expect(systemPrompt).toContain('不问责');
   });
+
+  it('keeps the letter inside data and life-management scope with a safety red line', () => {
+    const systemPrompt = buildReflectionSystemPrompt();
+
+    expect(systemPrompt).toContain('内容安全红线');
+    expect(systemPrompt).toContain('数据之外');
+    expect(systemPrompt).toContain('政治评论');
+  });
 });

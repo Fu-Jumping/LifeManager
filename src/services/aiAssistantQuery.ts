@@ -25,6 +25,9 @@ const resolveQueryDate = (
   if (/昨天|昨晚|昨夜/u.test(text)) {
     return addDays(activeDate, -1);
   }
+  if (/明天|明日/u.test(text)) {
+    return addDays(activeDate, 1);
+  }
   const explicit = text.match(/(?<date>\d{4}-\d{2}-\d{2})/u);
   if (explicit?.groups?.date) {
     return explicit.groups.date;
@@ -127,14 +130,20 @@ export const resolveAIAssistantQuery = (
     return null;
   }
 
+  // 任务查询锚定到问句里的日期词（「明天我要干嘛」要查明天，不是今天），
+  // 「今天还有什么任务」这类带“还/都”的问法也要命中。
   if (
-    /(?:今天|今日|明天)(?:有什么|的)?(?:待办)?任务/u.test(text)
+    (
+      /(?:今天|今日|明天|明日)[^，。；？?!！]{0,6}任务/u.test(text)
+      || /(?:今天|今日|明天|明日)\s*我?\s*(?:要|该|得)?(?:干|做)(?:点|些)?(?:嘛|什么|啥)/u.test(text)
+    )
     && !/新建|添加|创建|删除|删掉|删了/u.test(text)
   ) {
+    const date = resolveQueryDate(text, activeDate);
     return {
       topic: 'tasks',
-      date: activeDate,
-      answer: resolveTasksQuery(snapshot, activeDate),
+      date,
+      answer: resolveTasksQuery(snapshot, date),
     };
   }
 
