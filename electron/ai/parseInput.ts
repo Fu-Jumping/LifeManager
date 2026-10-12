@@ -564,6 +564,11 @@ const isInvalidJsonError = (error: unknown): boolean => (
   )
 );
 
+// 结构化解析失败：HTTP 200 但内容不是合法 JSON 对象（含空结构响应）。超时/限流/服务端错误不算。
+const isStructureParseError = (error: unknown): boolean => (
+  error instanceof ProviderValidationHttpError && error.statusCode === 200
+);
+
 const normalizeThrownError = (
   error: unknown,
   input: AIAssistantParseInput,
@@ -689,24 +694,49 @@ export const parseAIInput = async (
     schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
   };
 
+  // DeepSeek-V4-Flash 等模型偶发不守 JSON 结构。流式→非流式重发之外，
+  // 非流式的结构化解析失败再带纠偏说明补发一次；超时/限流/服务端错误不重试。
+  const PARSE_STRUCTURE_RETRY_NOTE = [
+    '注意：上一次输出没有符合要求的 JSON 结构。请重新生成，严格只输出一个 JSON 对象，'
+    + '字段为 clarifications、clarificationQuestions、tasks、taskUpdates、projectProgressCandidates、'
+    + 'dailySummaryDraft、weeklyReviewDraft、sleepCandidate、focusCandidates、dietCandidates、'
+    + 'habitRecordCandidates、habitCandidates、waterCandidate、memoryDrafts、unclassifiedText；'
+    + '不要输出 JSON 以外的任何内容。',
+  ].join('');
+
+  const requestParse = (userPrompt: string, withStreaming: boolean) =>
+    registry.get(preset.kind).parseInput({
+      ...parseRequestBase,
+      userPrompt,
+      enableStreaming: withStreaming,
+    });
+
   try {
-    const provider = registry.get(preset.kind);
     let providerResult;
 
     try {
-      providerResult = await provider.parseInput({
-        ...parseRequestBase,
-        enableStreaming,
-      });
-    } catch (error) {
-      if (!enableStreaming || !isInvalidJsonError(error)) {
-        throw error;
+      providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
+    } catch (firstError) {
+      if (enableStreaming && isInvalidJsonError(firstError)) {
+        try {
+          providerResult = await requestParse(parseRequestBase.userPrompt, false);
+        } catch (secondError) {
+          if (!isStructureParseError(secondError)) {
+            throw secondError;
+          }
+          providerResult = await requestParse(
+            `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
+            false,
+          );
+        }
+      } else if (isStructureParseError(firstError)) {
+        providerResult = await requestParse(
+          `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
+          false,
+        );
+      } else {
+        throw firstError;
       }
-
-      providerResult = await provider.parseInput({
-        ...parseRequestBase,
-        enableStreaming: false,
-      });
     }
 
     const explicitSectionsFromInput = parseExplicitSections(normalizedInput);

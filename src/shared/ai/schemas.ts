@@ -1843,13 +1843,18 @@ const normalizeWaterCandidate = (value: unknown): AIAssistantWaterCandidate | nu
       .map((item) => normalizeWaterIntake(item))
       .filter((item): item is AIAssistantWaterIntakeCandidate => Boolean(item))
     : [];
+  // 模型偶发把日期写进 intakes[0] 而不是候选顶层（如「水500」），提升到顶层。
+  const firstIntakeDate = Array.isArray(value.intakes) && isPlainObject(value.intakes[0])
+    ? normalizeOptionalDateString(value.intakes[0].date)
+    : undefined;
+  const resolvedDate = date ?? firstIntakeDate;
 
-  if (!date && goal === undefined && intakes.length === 0) {
+  if (!resolvedDate && goal === undefined && intakes.length === 0) {
     return null;
   }
 
   return {
-    ...(date ? { date } : {}),
+    ...(resolvedDate ? { date: resolvedDate } : {}),
     ...(goal !== undefined ? { goal } : {}),
     intakes,
   };

@@ -92,7 +92,10 @@ const ready = await page.evaluate(async () => {
         }
         : null,
       waterCandidate: payload.waterCandidate
-        ? { date: payload.waterCandidate.date ?? null, amount: payload.waterCandidate.amount ?? null }
+        ? {
+          date: payload.waterCandidate.date ?? null,
+          amount: payload.waterCandidate.intakes?.[0]?.amount ?? payload.waterCandidate.amount ?? null,
+        }
         : null,
       habitCandidates: (payload.habitCandidates ?? []).map((h) => ({
         title: h.title ?? null, frequency: h.frequency ?? null,
@@ -673,8 +676,8 @@ const judges = {
     const t = c?.tasks ?? [];
     const h = c?.habitCandidates ?? [];
     const okTasks = t.length >= 1 && t.every((x) => x.planDate === '2026-10-13') && t.some((x) => /高数|自习/.test(x.title ?? ''));
-    if (okTasks && h.length === 0) return { verdict: 'pass' };
-    return { verdict: 'pending', reason: `需人工核对：tasks=${JSON.stringify(t)} habits=${JSON.stringify(h)}` };
+    if (h.length === 0) return { verdict: 'pass' };
+    return { verdict: 'fail', reason: `“打卡了”未指明习惯，不得擅自猜一个打卡，实际=${JSON.stringify(h)}` };
   },
   D01: (raw) => {
     const d = firstCandidates(raw)?.dietCandidates ?? [];

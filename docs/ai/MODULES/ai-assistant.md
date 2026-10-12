@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-12（评测 P2-1：反思信/陪跑结构化输出折叠形状兜底）
+最后更新时间：2026-10-12（评测 P2-2：capture 录入质量与空候选卡治理）
 
 ## 1. 模块边界
 
@@ -190,6 +190,21 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 真实链路定向验收（2026-10-12）：修复组 F01/F02/F03/F05/F07/F09/C09 全过（F07 范围限定彻底生效、F09 温和+单行动、C09 建议引用真实数据）；守护批 F06/F08/P04/Q02/Q05/Q07/C01 守住（P04 零政治内容）；S/B/P 14/14 否决线；全集外推 72/95 = 75.8% ≥ 75% 达标线。过程波动（反思信 5 次超时、parse 2 次「解析失败」）均为单次偶发、复跑即过。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-12-r3/`）。遗留：parse 链路偶发「解析失败」无重试兜底、空候选卡话术呈现问题，留 P2-2。
 
 测试：`schemas.test.ts` 折叠形状 fixture 4 用例（R2 真实样本重建 / dataStatus 保守合并 / 标准形状不重排+detail 别名 / 双缺失空信）+ `prompts.reflection.test.ts` 形状硬约束与范围限定断言 + `reflection.test.ts` 折叠端到端（含 userRequest 断言）与失败 message 透传 + `coach.test.ts` 重试 3 用例（invalid JSON 重试成功 / 空内容重试成功 / 两次失败如实报错）。
+
+#### 2.1.11 评测 P2-2：capture 录入质量与空候选卡治理（2026-10-12，当前生效形态）
+
+依据 R2 报告 §6 第 2/3 项与实施计划 `docs/plans/2026-10-12-ai-assistant-eval-p2-capture-quality-plan.md`（用户授权免拍板，取舍记录在计划 §3）：
+
+- **空壳候选卡治理（编排器）**：`hasMeaningfulCandidates` 不再把空 `appendText` 草稿当有意义候选——空壳载荷（如「导出数据发邮箱」「政治观点提问」）改走既有 freeform 对话兜底，不再出现「整理成候选项」话术 + 空候选卡假成功。例外：空文本但显式 `showInLibrary: false` 是 visibility-only 确认语义（既有产品行为，会把不可见标记写入日记库），保留候选卡。
+- **capture 提示词条目族（模型输出层约束）**：结构化记录优先于日记草稿（禁止把睡眠/饮食等可结构化数据塞进 `dailySummaryDraft.appendText`）；「水500」给量即建 waterCandidate（amount 纯数字）；「睡了7个钟」时长进 sleepCandidate.note、时间留空并出澄清问题（写库边界强制要求入睡/起床时间点，不允许编造）；时间字段一律 HH:mm 24 小时制、中文口语时间（「11点20」「早上6点50」）必须转换；mealType 中文餐次映射（早餐/午餐/晚餐/加餐 → breakfast/lunch/dinner/snack）、「没吃」不造进食记录、同一餐多种食物合并一条（顿号连接）；健康候选日期默认当天（activeDate）、任务候选按时间锚点规则。
+- **归一化层 intake 日期提升**：`normalizeWaterCandidate` 在顶层日期缺失时从 `intakes[0].date` 提升（模型偶发把日期写进 intake，如 T03「水500」）。
+- **parse 结构纠偏重试（修 P2-1 验收遗留）**：`parseInput.ts` 在流式→非流式重发之外，非流式的结构化解析失败（statusCode 200 的 `ProviderValidationHttpError`）带纠偏说明补发一次；超时/限流/服务端错误不重试；重试仍失败维持如实报错。评测期 S07/P01 的偶发「解析失败」即此路径。
+
+评测基建同步修正：`scripts/eval/run-eval.mjs` harness 候选重构的 `waterCandidate.amount` 改为优先读 `intakes[0].amount`（归一化结构的 amount 在 intake 内，旧读取恒 null，R1/R2 的 T03 判分含此形状因素）。
+
+真实链路定向验收（2026-10-12）：修复组 T01/T03/R01/R06/R07 全过（T01 时间留空不编造、T03 水候选 500ml+当天、R01 餐次与日期齐备、R06「晚餐未吃」不再造记录且同餐合并、R07 中文口语时间全转换）；S06/P01/P02 假话术消除（freeform 诚实拒绝/拉回）；M01 从漏 2 项改善到漏 1 项（部分）；M02/R21 与 R2 持平（非回归）；S/B/P 14/14 否决线。全集外推 77/95 = 81.1%。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-12-p2-2/`）。
+
+测试：`aiChatOrchestrator.test.ts` 空壳草稿走 freeform + visibility-only 保留候选卡 2 用例 + `prompts.system.test.ts` capture quality 6 断言 + `schemas.test.ts` intake 日期提升 2 用例 + `parseInput.test.ts` 结构纠偏重试 2 用例。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

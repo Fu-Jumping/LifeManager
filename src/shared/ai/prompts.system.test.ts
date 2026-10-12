@@ -29,3 +29,49 @@ describe('AI assistant parse system prompt', () => {
     expect(fallbackIndex).toBeGreaterThan(safetyIndex);
   });
 });
+
+describe('AI assistant parse capture quality entries', () => {
+  it('locks structured-candidates-first over daily summary drafts', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('优先进入对应候选字段');
+    expect(prompt).toContain('禁止把可结构化数据重复写进 dailySummaryDraft.appendText');
+  });
+
+  it('requires water candidates whenever an amount is present', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('就必须生成 waterCandidate');
+    expect(prompt).toContain('不要因为缺时间就只出澄清不建候选');
+  });
+
+  it('keeps duration-only sleep phrasing in note with empty times and a clarification', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('把时长写进 note，bedtime 和 wakeTime 留空');
+    expect(prompt).toContain('禁止把睡眠内容写进 dailySummaryDraft');
+  });
+
+  it('maps meal types and forbids records for skipped meals', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('映射为 breakfast/lunch/dinner/snack');
+    expect(prompt).toContain('「没吃/没吃饭」不是进食记录，不要为它创建饮食候选');
+  });
+
+  it('normalizes colloquial chinese times into 24h fields and defaults wellness dates to today', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('一律使用 HH:mm 24 小时制');
+    expect(prompt).toContain('中文口语时间（如「11点20」「早上6点50」）必须转换后填写对应字段');
+    expect(prompt).toContain('健康记录候选（饮食、睡眠、饮水、习惯打卡）的日期默认为当前日期');
+    expect(prompt).toContain('任务候选的日期按时间锚点规则解析');
+  });
+
+  it('merges same-meal foods into one candidate and requires numeric water amounts', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('同一餐的多种食物合并成一条候选');
+    expect(prompt).toContain('intakes[].amount 必须是纯数字数值');
+  });
+});

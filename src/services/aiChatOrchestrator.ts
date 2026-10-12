@@ -560,20 +560,29 @@ export const createAIChatOrchestrator = (
     }
   };
 
-  /** 候选载荷里是否存在值得展示确认卡的真实内容（澄清文案不算）。 */
-  const hasMeaningfulCandidates = (payload: AIAssistantParsePayload): boolean =>
-    payload.tasks.length > 0
-    || payload.taskUpdates.length > 0
-    || (payload.projectProgressCandidates?.length ?? 0) > 0
-    || payload.focusCandidates.length > 0
-    || payload.dietCandidates.length > 0
-    || payload.habitRecordCandidates.length > 0
-    || payload.habitCandidates.length > 0
-    || (payload.memoryDrafts?.length ?? 0) > 0
-    || payload.sleepCandidate !== null
-    || payload.waterCandidate !== null
-    || payload.dailySummaryDraft !== null
-    || payload.weeklyReviewDraft !== null;
+  /**
+   * 候选载荷里是否存在值得展示确认卡的真实内容（澄清文案与空壳草稿不算）。
+   * 例外：空文本但显式携带 showInLibrary=false 的草稿是 visibility-only 确认语义，保留候选卡。
+   */
+  const hasMeaningfulCandidates = (payload: AIAssistantParsePayload): boolean => {
+    const dailySummaryDraft = payload.dailySummaryDraft;
+    const hasMeaningfulDailySummaryDraft = Boolean(dailySummaryDraft?.appendText.trim())
+      || dailySummaryDraft?.showInLibrary === false;
+
+    return payload.tasks.length > 0
+      || payload.taskUpdates.length > 0
+      || (payload.projectProgressCandidates?.length ?? 0) > 0
+      || payload.focusCandidates.length > 0
+      || payload.dietCandidates.length > 0
+      || payload.habitRecordCandidates.length > 0
+      || payload.habitCandidates.length > 0
+      || (payload.memoryDrafts?.length ?? 0) > 0
+      || payload.sleepCandidate !== null
+      || payload.waterCandidate !== null
+      || hasMeaningfulDailySummaryDraft
+      || Boolean(payload.weeklyReviewDraft?.contentAppend.trim())
+      || Boolean(payload.weeklyReviewDraft?.nextWeekPlanAppend.trim());
+  };
 
   const handleCapture = async (
     input: RunAIChatTurnInput,

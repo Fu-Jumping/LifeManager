@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { parseAIInput } from './parseInput';
+import { ProviderValidationHttpError } from './providerRegistry';
 
 const createRegistry = (adapterOverrides: Partial<{
   parseInput: (request: unknown) => Promise<{
@@ -1579,5 +1580,87 @@ describe('parseAIInput', () => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       timeoutMs: 45_000,
     }));
+  });
+});
+
+describe('parseAIInput structure retry', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: ' https://api.openai.com/v1/ ',
+    model: ' gpt-4.1-mini ',
+    enableStreaming: false,
+    input: '今天把统计页导出问题处理掉，顺便写进今日总结',
+    context: {
+      currentDate: '2026-04-17',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-04-13',
+      weekEndDate: '2026-04-19',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  it('retries once with a structure note when the non-streaming parse fails on invalid JSON', async () => {
+    const parseInputMock = vi.fn()
+      .mockRejectedValueOnce(
+        new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses'),
+      )
+      .mockResolvedValueOnce({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            {
+              title: '记录一条任务',
+              isDailyPlan: false,
+            },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(parseInputMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        enableStreaming: false,
+        userPrompt: expect.stringContaining('上一次输出没有符合要求的 JSON 结构'),
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks[0]).toMatchObject({ title: '记录一条任务' });
+  });
+
+  it('reports the structure failure honestly when the retry also fails', async () => {
+    const parseInputMock = vi.fn(async () => {
+      throw new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses');
+    });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'invalid-json' });
   });
 });

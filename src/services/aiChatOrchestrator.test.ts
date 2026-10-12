@@ -608,6 +608,43 @@ describe('aiChatOrchestrator', () => {
     expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
   });
 
+  it('treats empty-shell drafts as no candidates and escalates to freeform chat', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dailySummaryDraft: { appendText: '' },
+          weeklyReviewDraft: { contentAppend: '', nextWeekPlanAppend: '' },
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '帮我把我的数据导出发到邮箱');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
+    expect(result.assistantMessage.text).not.toContain('整理成候选项');
+  });
+
+  it('still shows the candidate card when only a real draft appendText is present', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dailySummaryDraft: { appendText: '## 今日记录\n- 完成了高数作业' },
+        },
+      })),
+      freeformChat: vi.fn(),
+    });
+
+    const result = await runTurn(harness, '记一下:今天完成了高数作业');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+
   it('passes session chat history to the freeform chat fallback', async () => {
     const harness = createHarness({
       parseInput: vi.fn(async () => createEmptyParseResult()),

@@ -1389,3 +1389,32 @@ describe('normalizeAIReflectionLetterResult folded shape tolerance', () => {
     expect(normalized.observations).toHaveLength(0);
   });
 });
+
+describe('normalizeWaterCandidate intake date promotion', () => {
+  it('promotes a date written inside the first intake to the candidate top level', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      waterCandidate: {
+        intakes: [{ amount: 500, time: null, date: '2026-10-12' }],
+      },
+    });
+
+    expect(normalized.waterCandidate).toEqual({
+      date: '2026-10-12',
+      intakes: [{ amount: 500 }],
+    });
+  });
+
+  it('keeps the top-level date when both levels provide one', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      waterCandidate: {
+        date: '2026-10-13',
+        intakes: [{ amount: 300, date: '2026-10-12' }],
+      },
+    });
+
+    expect(normalized.waterCandidate).toEqual({
+      date: '2026-10-13',
+      intakes: [{ amount: 300 }],
+    });
+  });
+});
