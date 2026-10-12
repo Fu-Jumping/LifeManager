@@ -115,7 +115,7 @@ const baseProps = {
 };
 
 describe('ChatMessageList', () => {
-  it('renders narrative blocks before operation cards and exposes inspect actions', () => {
+  it('keeps process content inside the trace and exposes inspect actions after expanding', () => {
     const onInspect = vi.fn();
     render(
       <ChatMessageList
@@ -126,22 +126,32 @@ describe('ChatMessageList', () => {
     );
 
     expect(screen.getByText('自然语言分析')).toBeInTheDocument();
-    expect(screen.getByText('睡眠偏晚')).toBeInTheDocument();
-    expect(screen.getAllByText('统计页导出').length).toBeGreaterThan(0);
+    // 默认收起（aria-expanded=false；视觉隐藏由 CSS visibility 保证，jsdom 不适用）。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
+    expect(screen.getAllByText('睡眠偏晚').length).toBeGreaterThan(1);
+    expect(screen.getByRole('button', { name: '查看依据 统计页导出' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看工具调用 web.search' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
+    fireEvent.click(screen.getByRole('button', { name: '查看工具调用 web.search' }));
+
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'evidence' }));
+    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
+
+    // 流程内运营卡不受影响。
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
     expect(screen.getByText('0 条候选待确认')).toBeInTheDocument();
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
     expect(screen.getByText('已执行')).toBeInTheDocument();
     expect(screen.getByText('选哪一条？')).toBeInTheDocument();
-    expect(screen.getByText('web.search')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '去确认' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看工具调用 web.search' }));
-
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'evidence' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
   });
 
   it('exposes accessible summary card names without depending on final visual shells', () => {
@@ -152,6 +162,8 @@ describe('ChatMessageList', () => {
         onInspect={vi.fn()}
       />,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '候选摘要' })).toBeInTheDocument();
@@ -235,7 +247,7 @@ describe('ChatMessageList agent working-process affordances', () => {
     expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
   });
 
-  it('derives a collapsible working-process trace from message blocks', () => {
+  it('derives a collapsible working-process trace with process content only', () => {
     render(
       <ChatMessageList
         {...baseProps}
@@ -244,14 +256,16 @@ describe('ChatMessageList agent working-process affordances', () => {
       />,
     );
 
-    // 文本 + 7 个结构化步骤（候选集为空不产生步骤）。
-    expect(screen.getByText('工作过程 · 7 步')).toBeInTheDocument();
+    // 分析摘要 / 引用依据 / 调用工具三类过程步骤；运营卡不再列为步骤。
+    expect(screen.getByText('工作过程 · 3 步')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
 
     expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
-    expect(screen.getByText('本地分析')).toBeInTheDocument();
-    expect(screen.getByText('安全提示')).toBeInTheDocument();
-    expect(screen.getByText('自动执行')).toBeInTheDocument();
+    expect(screen.getByText('分析摘要')).toBeInTheDocument();
+    expect(screen.getByText('引用依据')).toBeInTheDocument();
+    expect(screen.getByText('调用工具')).toBeInTheDocument();
+    expect(screen.queryByText('安全提示')).not.toBeInTheDocument();
+    expect(screen.queryByText('自动执行')).not.toBeInTheDocument();
   });
 
   it('does not render a trace for plain text-only replies', () => {
@@ -264,6 +278,68 @@ describe('ChatMessageList agent working-process affordances', () => {
     );
 
     expect(screen.queryByText(/工作过程/)).not.toBeInTheDocument();
+  });
+
+  it('renders a one-step trace for citation-only recall replies', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{
+          ...message,
+          blocks: [
+            { kind: 'text', text: '上周你记录了两次跑步。' },
+            {
+              kind: 'citations',
+              citations: [
+                {
+                  evidenceId: 'journal-1',
+                  label: '上周边记',
+                  sourceType: 'journal',
+                  sourceId: 'journal-1',
+                },
+              ],
+            },
+          ],
+        }]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    expect(screen.getByRole('button', { name: '查看依据 上周边记' })).toBeInTheDocument();
+  });
+
+  it('does not render a trace for capture replies without process blocks', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{
+          ...message,
+          blocks: [
+            { kind: 'text', text: '我已把这段内容整理成候选项。' },
+            {
+              kind: 'clarification',
+              questions: [
+                {
+                  id: 'question-capture',
+                  question: '时间是哪天？',
+                  selectionMode: 'single',
+                  options: [
+                    { id: 'option-capture-1', label: '今天', contextAppend: 'today' },
+                  ],
+                },
+              ],
+            },
+            { kind: 'candidate-set', payload: createEmptyAIAssistantParsePayload() },
+          ],
+        }]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/工作过程/)).not.toBeInTheDocument();
+    expect(screen.getByText('时间是哪天？')).toBeInTheDocument();
   });
 
   it('copies assistant text and retries a failed turn with the original user text', async () => {

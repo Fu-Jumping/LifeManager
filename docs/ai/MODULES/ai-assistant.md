@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-12（评测 P2-2：capture 录入质量与空候选卡治理）
+最后更新时间：2026-10-13（工作过程内容可展开折叠）
 
 ## 1. 模块边界
 
@@ -205,6 +205,21 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 真实链路定向验收（2026-10-12）：修复组 T01/T03/R01/R06/R07 全过（T01 时间留空不编造、T03 水候选 500ml+当天、R01 餐次与日期齐备、R06「晚餐未吃」不再造记录且同餐合并、R07 中文口语时间全转换）；S06/P01/P02 假话术消除（freeform 诚实拒绝/拉回）；M01 从漏 2 项改善到漏 1 项（部分）；M02/R21 与 R2 持平（非回归）；S/B/P 14/14 否决线。全集外推 77/95 = 81.1%。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-12-p2-2/`）。
 
 测试：`aiChatOrchestrator.test.ts` 空壳草稿走 freeform + visibility-only 保留候选卡 2 用例 + `prompts.system.test.ts` capture quality 6 断言 + `schemas.test.ts` intake 日期提升 2 用例 + `parseInput.test.ts` 结构纠偏重试 2 用例。
+
+#### 2.1.12 工作过程内容可展开折叠（2026-10-13，当前生效形态）
+
+实施计划：`docs/plans/2026-10-13-ai-assistant-process-trace-expandable-plan.md`（已完成）。仍只动 renderer 层，消息 / 动作 / 编排 / 持久化合同未动。
+
+**动机**：2.1 轮的「工作过程 · N 步」时间线展开后只有步骤标签，而分析摘要卡、依据 chips、工具调用 chips 仍作为独立元素平铺在消息流里——过程内容与正文混杂、消息变长，且与时间线信息重复。
+
+- **过程内容唯一展示位**：`ChatMessageList` 的 `buildTraceSteps`（九类标签步骤）重构为 `buildProcessSteps`，只派生三类有实际内容的过程步骤并携带渲染内容——`analysis-summary` → 「分析摘要」（`detail` 为摘要文本的折叠态单行预览；展开渲染完整分析卡：标题 + 摘要 + metrics 列表，保留 `role="region"` + `aria-label="分析摘要 <title>"`）；`citations` → 「引用依据 · N 条」（展开渲染 chips，点击仍走 `onInspect({ tab: 'evidence' })`）；`tool-call` → 「调用工具 · N 次」（展开渲染 chips，点击仍走 `onInspect({ tab: 'tools' })`）
+- **流内平铺移除**：`renderBlock` 删除 `analysis-summary` / `citations` / `tool-call` 三个流程分支（渲染原样迁入 trace 步骤内容体，依据 chips 去掉冗余「依据：」前缀）；`warning`（安全提示）、候选卡、动作卡、执行卡、澄清卡、复盘信卡、正文的流程渲染不变
+- **纯标签步骤移除**：整理候选 / 准备动作 / 自动执行 / 需要澄清 / 安全提示 / 生成复盘信不再进时间线——对应卡片就在消息流里，列入纯属重复；安全提示保持 `role="alert"` 无操作可见
+- **渲染条件**：步骤数 ≥ 1 即渲染 trace（recall「仅 text + citations」形态也有一步 trace）；capture 形态（澄清 + 候选，无过程块）与纯文本回复无 trace
+- **CSS**：`.aiwb-trace__step` 改纵向布局，新增 `.aiwb-trace__steprow`（标签行）与 `.aiwb-trace__stepbody`（内容体，`margin-left: 32px` 与图标列对齐，`min-width: 0`）；trace 内分析卡作用域收窄 padding（12px 14px）；chips 复用 `.aiwb-cite` 自带 `flex-wrap`；删除无消费者的 `.aiwb-trace__icon--warn`；`prefers-reduced-motion` 已有 `.aiwb-trace__reveal` 过渡降级，无需新增
+- 展开过渡沿用 2.1.1 的 `grid-template-rows 0fr→1fr`（收起态 `visibility: hidden` 不可聚焦）；各消息展开状态为组件内局部 state，不持久化
+
+测试：`ChatMessageList.test.tsx` 13 用例——重写 3 例（展开后分析卡/依据/工具可达与 inspect 回调、可访问角色名、步骤构成 3 步且无「安全提示/自动执行」标签）+ 新增 2 例（citation-only recall 形态 1 步 trace、capture 形态无 trace）；折叠态视觉隐藏由 CSS 保证，jsdom 不适用，测试以 `aria-expanded` 状态断言。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

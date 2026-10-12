@@ -1,15 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import {
-  AlertIcon,
-  BoltIcon,
-  CheckIcon,
-  ClipboardIcon,
   FileTextIcon,
   LeafIcon,
   LightbulbIcon,
-  MessageQuestionIcon,
-  MoonIcon,
   RetryIcon,
   CopyIcon,
   PenLineIcon,
@@ -25,7 +19,7 @@ import {
   ExecutionCard,
   ReflectionLetterSummaryCard,
 } from './chatCards';
-import { buildCandidateSummaryRows, getModelModeLabel } from './chatCardUtils';
+import { getModelModeLabel } from './chatCardUtils';
 import { isReflectionProposalId } from '../../services/reflectionActionBridge';
 import type { ReflectionLetter } from '../../types';
 import type { AIInspectorSelection } from './useAIChatController';
@@ -127,26 +121,59 @@ const PendingIndicator = ({ phases }: { phases: string[] }) => {
   );
 };
 
-/* ---------- 工作过程摘要（从既有 block 派生，不改消息合同） ---------- */
+/* ---------- 工作过程（思考/摘要与查看内容收进可展开时间线，过程内容唯一展示位） ---------- */
 
-interface TraceStep {
+interface ProcessStep {
   key: string;
   label: string;
+  /** 折叠态的一行弱化预览（分析步骤为摘要文本，其余为数量）。 */
   detail?: string;
   icon: ComponentType<{ size?: number; strokeWidth?: number }>;
-  tone?: 'default' | 'warn';
+  content?: ReactNode;
 }
 
-const buildTraceSteps = (message: AIChatMessage): TraceStep[] => {
-  const steps: TraceStep[] = [];
+const buildProcessSteps = (
+  message: AIChatMessage,
+  props: ChatMessageListProps,
+): ProcessStep[] => {
+  const steps: ProcessStep[] = [];
 
   message.blocks.forEach((block, index) => {
     if (block.kind === 'analysis-summary') {
       steps.push({
         key: `trace-analysis-${index}`,
-        label: '本地分析',
-        detail: block.title,
+        label: '分析摘要',
+        detail: block.summary,
         icon: LightbulbIcon,
+        content: (
+          <section
+            className="aiwb-card aiwb-fieldcard--info"
+            role="region"
+            aria-label={`分析摘要 ${block.title}`}
+          >
+            <div className="aiwb-card__main">
+              <span className="aiwb-card__icon">
+                <LightbulbIcon size={16} strokeWidth={2.1} />
+              </span>
+              <div className="aiwb-card__spacer">
+                <span className="aiwb-card__title">{block.title}</span>
+              </div>
+            </div>
+            <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
+              {block.summary}
+            </p>
+            {block.metrics?.length ? (
+              <ul className="aiwb-summary-list" style={{ marginTop: 10 }}>
+                {block.metrics.map((metric) => (
+                  <li key={metric.label} className="aiwb-summary-row">
+                    <span className="aiwb-summary-row__group">{metric.label}</span>
+                    <span className="aiwb-summary-row__text">{metric.value}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        ),
       });
     } else if (block.kind === 'citations' && block.citations.length > 0) {
       steps.push({
@@ -154,36 +181,21 @@ const buildTraceSteps = (message: AIChatMessage): TraceStep[] => {
         label: '引用依据',
         detail: `${block.citations.length} 条`,
         icon: FileTextIcon,
-      });
-    } else if (block.kind === 'candidate-set') {
-      const rowCount = buildCandidateSummaryRows(block.payload).length;
-      if (rowCount > 0) {
-        steps.push({
-          key: `trace-candidates-${index}`,
-          label: '整理候选',
-          detail: `${rowCount} 条`,
-          icon: ClipboardIcon,
-        });
-      }
-    } else if (block.kind === 'action-proposal' && block.proposalIds.length > 0) {
-      steps.push({
-        key: `trace-actions-${index}`,
-        label: '准备动作',
-        detail: `${block.proposalIds.length} 项`,
-        icon: BoltIcon,
-      });
-    } else if (block.kind === 'execution-status' && block.executionIds.length > 0) {
-      steps.push({
-        key: `trace-executions-${index}`,
-        label: '自动执行',
-        detail: `${block.executionIds.length} 项`,
-        icon: CheckIcon,
-      });
-    } else if (block.kind === 'clarification') {
-      steps.push({
-        key: `trace-clarification-${index}`,
-        label: '需要澄清',
-        icon: MessageQuestionIcon,
+        content: (
+          <div className="aiwb-cite">
+            {block.citations.map((citation) => (
+              <button
+                key={citation.evidenceId}
+                type="button"
+                className="aiwb-chip"
+                aria-label={`查看依据 ${citation.label}`}
+                onClick={() => props.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
+              >
+                {citation.label}
+              </button>
+            ))}
+          </div>
+        ),
       });
     } else if (block.kind === 'tool-call' && block.toolCalls.length > 0) {
       steps.push({
@@ -191,20 +203,21 @@ const buildTraceSteps = (message: AIChatMessage): TraceStep[] => {
         label: '调用工具',
         detail: `${block.toolCalls.length} 次`,
         icon: WrenchIcon,
-      });
-    } else if (block.kind === 'warning' && block.warnings.length > 0) {
-      steps.push({
-        key: `trace-warning-${index}`,
-        label: '安全提示',
-        detail: `${block.warnings.length} 条`,
-        icon: AlertIcon,
-        tone: 'warn',
-      });
-    } else if (block.kind === 'reflection-letter') {
-      steps.push({
-        key: `trace-letter-${index}`,
-        label: '生成复盘信',
-        icon: MoonIcon,
+        content: (
+          <div className="aiwb-cite">
+            {block.toolCalls.map((toolCall) => (
+              <button
+                key={toolCall.id}
+                type="button"
+                className="aiwb-chip"
+                aria-label={`查看工具调用 ${toolCall.toolName}`}
+                onClick={() => props.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
+              >
+                {toolCall.toolName}
+              </button>
+            ))}
+          </div>
+        ),
       });
     }
   });
@@ -212,7 +225,7 @@ const buildTraceSteps = (message: AIChatMessage): TraceStep[] => {
   return steps;
 };
 
-const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
+const ActivityTrace = ({ steps }: { steps: ProcessStep[] }) => {
   const [open, setOpen] = useState(false);
 
   return (
@@ -238,20 +251,20 @@ const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
             const StepIcon = step.icon;
             return (
               <li key={step.key} className="aiwb-trace__step">
-                <span
-                  className={`aiwb-trace__icon${
-                    step.tone === 'warn' ? ' aiwb-trace__icon--warn' : ''
-                  }`}
-                  aria-hidden="true"
-                >
-                  <StepIcon size={12} strokeWidth={2.1} />
-                </span>
-                <span className="aiwb-trace__label">
-                  {step.label}
-                  {step.detail ? (
-                    <span className="aiwb-trace__detail">{step.detail}</span>
-                  ) : null}
-                </span>
+                <div className="aiwb-trace__steprow">
+                  <span className="aiwb-trace__icon" aria-hidden="true">
+                    <StepIcon size={12} strokeWidth={2.1} />
+                  </span>
+                  <span className="aiwb-trace__label">
+                    {step.label}
+                    {step.detail ? (
+                      <span className="aiwb-trace__detail">{step.detail}</span>
+                    ) : null}
+                  </span>
+                </div>
+                {step.content ? (
+                  <div className="aiwb-trace__stepbody">{step.content}</div>
+                ) : null}
               </li>
             );
           })}
@@ -335,58 +348,6 @@ const renderBlock = (
         className="aiwb-msg__rich"
       >
         {renderChatMarkdown(block.text)}
-      </div>
-    );
-  }
-
-  if (block.kind === 'analysis-summary') {
-    return (
-      <section
-        key={`${message.id}-analysis`}
-        className="aiwb-card aiwb-fieldcard--info"
-        role="region"
-        aria-label={`分析摘要 ${block.title}`}
-      >
-        <div className="aiwb-card__main">
-          <span className="aiwb-card__icon">
-            <LightbulbIcon size={16} strokeWidth={2.1} />
-          </span>
-          <div className="aiwb-card__spacer">
-            <span className="aiwb-card__title">{block.title}</span>
-          </div>
-        </div>
-        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
-          {block.summary}
-        </p>
-        {block.metrics?.length ? (
-          <ul className="aiwb-summary-list" style={{ marginTop: 10 }}>
-            {block.metrics.map((metric) => (
-              <li key={metric.label} className="aiwb-summary-row">
-                <span className="aiwb-summary-row__group">{metric.label}</span>
-                <span className="aiwb-summary-row__text">{metric.value}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
-    );
-  }
-
-  if (block.kind === 'citations') {
-    return (
-      <div key={`${message.id}-citations`} className="aiwb-cite">
-        <span>依据：</span>
-        {block.citations.map((citation) => (
-          <button
-            key={citation.evidenceId}
-            type="button"
-            className="aiwb-chip"
-            aria-label={`查看依据 ${citation.label}`}
-            onClick={() => props.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
-          >
-            {citation.label}
-          </button>
-        ))}
       </div>
     );
   }
@@ -477,24 +438,6 @@ const renderBlock = (
     );
   }
 
-  if (block.kind === 'tool-call') {
-    return (
-      <div key={`${message.id}-tools`} className="aiwb-cite">
-        {block.toolCalls.map((toolCall) => (
-          <button
-            key={toolCall.id}
-            type="button"
-            className="aiwb-chip"
-            aria-label={`查看工具调用 ${toolCall.toolName}`}
-            onClick={() => props.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
-          >
-            {toolCall.toolName}
-          </button>
-        ))}
-      </div>
-    );
-  }
-
   return null;
 };
 
@@ -566,9 +509,9 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
           </span>
           <div className="aiwb-msg__content">
             {(() => {
-              const traceSteps = buildTraceSteps(message);
-              return traceSteps.length >= 2
-                ? <ActivityTrace steps={traceSteps} />
+              const processSteps = buildProcessSteps(message, props);
+              return processSteps.length >= 1
+                ? <ActivityTrace steps={processSteps} />
                 : null;
             })()}
             {message.blocks.map((block, blockIndex) => (

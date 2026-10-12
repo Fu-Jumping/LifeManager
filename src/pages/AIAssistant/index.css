@@ -739,6 +739,12 @@
 
 .aiwb-trace__step {
   display: flex;
+  flex-direction: column;
+  row-gap: 6px;
+}
+
+.aiwb-trace__steprow {
+  display: flex;
   align-items: center;
   column-gap: 8px;
   color: #6d8a65;
@@ -758,11 +764,6 @@
   color: #4f7047;
 }
 
-.aiwb-trace__icon--warn {
-  background: #faf5e9;
-  color: #8a6d1f;
-}
-
 .aiwb-trace__icon svg {
   display: block;
 }
@@ -777,6 +778,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 步骤内容体：与上方标签列左对齐（24px 图标盒 + 8px 列间距） */
+.aiwb-trace__stepbody {
+  margin-left: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+.aiwb-trace__stepbody .aiwb-card {
+  padding: 12px 14px;
 }
 
 .aiwb-avatar {
