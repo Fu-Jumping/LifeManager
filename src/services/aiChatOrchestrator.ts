@@ -339,8 +339,8 @@ export const createAIChatOrchestrator = (
     });
 
     const searched = Boolean(result)
-      && (result.status === undefined || result.status === 'searched');
-    if (!searched) {
+      && (result?.status === undefined || result?.status === 'searched');
+    if (!searched || !result) {
       return complete(input, [
         {
           kind: 'text',
@@ -580,8 +580,8 @@ export const createAIChatOrchestrator = (
       || payload.sleepCandidate !== null
       || payload.waterCandidate !== null
       || hasMeaningfulDailySummaryDraft
-      || Boolean(payload.weeklyReviewDraft?.contentAppend.trim())
-      || Boolean(payload.weeklyReviewDraft?.nextWeekPlanAppend.trim());
+      || Boolean(payload.weeklyReviewDraft?.contentAppend?.trim())
+      || Boolean(payload.weeklyReviewDraft?.nextWeekPlanAppend?.trim());
   };
 
   const handleCapture = async (
