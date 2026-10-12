@@ -1,9 +1,13 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
 import { AI_ASSISTANT_DRAFT_STORAGE_KEY } from '../../services/aiAssistantDraftStorage';
+import {
+  AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY,
+  getAIChatActiveSessionStorageKey,
+} from '../../components/AIAssistant/conversationSidebarUtils';
 import * as globalToast from '../../services/globalToast';
 import AIAssistantPage from './index';
 
@@ -646,12 +650,249 @@ describe('AIAssistantPage', () => {
     });
     await clickWithAct(screen.getByRole('button', { name: '发送' }));
 
-    expect(await screen.findByText('今天记录一个任务')).toBeInTheDocument();
+    // 侧边栏条目标题会与首条用户消息同文，必须在对话流内断言消息可见。
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(await within(stream).findByText('今天记录一个任务')).toBeInTheDocument();
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
     await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
 
-    expect(screen.getByText('今天记录一个任务')).toBeInTheDocument();
+    expect(within(stream).getByText('今天记录一个任务')).toBeInTheDocument();
+  });
+
+  it('renders the conversation sidebar with sessions sorted by latest activity', async () => {
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
+        createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+        createPersistedChatMessage({ id: 'message-b', sessionId: 'session-b', text: '会话B的消息', blocks: [{ kind: 'text', text: '会话B的消息' }] }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const sidebar = await screen.findByTestId('ai-chat-sidebar');
+    expect(screen.getByRole('button', { name: '新对话' })).toBeInTheDocument();
+    // 会话列表异步加载，先等条目出现再断言排序。
+    expect(await within(sidebar).findByText('任务拆解')).toBeInTheDocument();
+    expect(within(sidebar).getByText('上周的整理')).toBeInTheDocument();
+    const items = within(sidebar).getAllByTestId('ai-chat-sidebar-item');
+    expect(items).toHaveLength(2);
+    expect(items[0].getAttribute('data-session-id')).toBe('session-b');
+    expect(items[1].getAttribute('data-session-id')).toBe('session-a');
+    // 默认选中最近更新的会话。
+    expect(items[0].getAttribute('data-active')).toBe('true');
+  });
+
+  it('switches the visible conversation when selecting a sidebar item', async () => {
+    const snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
+        createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+        createPersistedChatMessage({ id: 'message-b', sessionId: 'session-b', text: '会话B的消息', blocks: [{ kind: 'text', text: '会话B的消息' }] }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(await within(stream).findByText('会话B的消息')).toBeInTheDocument();
+
+    const sidebar = screen.getByTestId('ai-chat-sidebar');
+    const itemA = within(sidebar)
+      .getAllByTestId('ai-chat-sidebar-item')
+      .find((item) => item.getAttribute('data-session-id') === 'session-a');
+    expect(itemA).toBeDefined();
+    await clickWithAct(itemA!);
+
+    const switchedStream = screen.getByTestId('ai-chat-stream');
+    expect(await within(switchedStream).findByText('会话A的消息')).toBeInTheDocument();
+    expect(within(switchedStream).queryByText('会话B的消息')).not.toBeInTheDocument();
+    expect(
+      within(sidebar)
+        .getAllByTestId('ai-chat-sidebar-item')
+        .find((item) => item.getAttribute('data-session-id') === 'session-a')
+        ?.getAttribute('data-active'),
+    ).toBe('true');
+  });
+
+  it('creates a new conversation and derives its title from the first message', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: '新会话候选任务',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [createPersistedChatSession({ id: 'session-a', title: '上周的整理' })],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+      ],
+    });
+    const dbUpdateMock = vi.fn(async (key: string, value: unknown) => {
+      snapshot = { ...snapshot, [key]: value };
+      return snapshot;
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: dbUpdateMock,
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByText('会话A的消息')).toBeInTheDocument();
+    await clickWithAct(screen.getByTestId('ai-chat-sidebar-new'));
+
+    // 新对话进入空启动态，且旧会话消息不再可见。
+    expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();
+    expect(screen.queryByText('会话A的消息')).not.toBeInTheDocument();
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个侧边栏新会话',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    await waitFor(() => {
+      const persistedSession = (snapshot.aiChatSessions as Array<{ id: string; title: string }>)
+        .find((session) => session.id !== 'session-a');
+      expect(persistedSession?.title).toBe('帮我记录一个侧边栏新会话');
+    });
+
+    // 落库后列表刷新，新会话以生成标题出现在侧边栏。
+    const sidebar = screen.getByTestId('ai-chat-sidebar');
+    expect(await within(sidebar).findByText('帮我记录一个侧边栏新会话')).toBeInTheDocument();
+  });
+
+  it('collapses the sidebar and remembers the state across remounts', async () => {
+    const view = renderPage({ surfaceMode: 'workbench' });
+
+    const sidebar = await screen.findByTestId('ai-chat-sidebar');
+    expect(sidebar.getAttribute('data-open')).toBe('true');
+
+    await clickWithAct(screen.getByRole('button', { name: '收起会话侧边栏' }));
+
+    expect(sidebar.getAttribute('data-open')).toBe('false');
+    expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
+
+    view.unmount();
+    renderPage({ surfaceMode: 'workbench' });
+
+    const restoredSidebar = await screen.findByTestId('ai-chat-sidebar');
+    expect(restoredSidebar.getAttribute('data-open')).toBe('false');
+
+    await clickWithAct(screen.getByRole('button', { name: '展开会话侧边栏' }));
+
+    expect(restoredSidebar.getAttribute('data-open')).toBe('true');
+    expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
+  });
+
+  it('does not render the sidebar or its toggle in drawer surface', async () => {
+    renderPage({ surfaceMode: 'drawer' });
+
+    await screen.findByRole('textbox', { name: 'AI 输入' });
+
+    expect(screen.queryByTestId('ai-chat-sidebar')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-sidebar-toggle')).not.toBeInTheDocument();
+  });
+
+  it('locks conversation switching while a turn is in flight', async () => {
+    let resolveParse: ((value: ReturnType<typeof createParseSuccessResult>) => void) | null = null;
+    parseInputMock.mockImplementation(() => new Promise((resolve) => {
+      resolveParse = resolve as typeof resolveParse;
+    }));
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
+        createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+        createPersistedChatMessage({ id: 'message-b', sessionId: 'session-b', text: '会话B的消息', blocks: [{ kind: 'text', text: '会话B的消息' }] }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(await within(stream).findByText('会话B的消息')).toBeInTheDocument();
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '触发一轮对话',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // 会话列表异步加载，等条目出现后再断言忙碌锁定。
+    const sidebar = await screen.findByTestId('ai-chat-sidebar');
+    await within(sidebar).findByText('任务拆解');
+    const itemA = within(sidebar)
+      .getAllByTestId('ai-chat-sidebar-item')
+      .find((item) => item.getAttribute('data-session-id') === 'session-a');
+    expect(itemA).toBeDefined();
+    expect(itemA!.getAttribute('aria-disabled')).toBe('true');
+    await clickWithAct(itemA!);
+
+    expect(within(screen.getByTestId('ai-chat-stream')).getByText('会话B的消息')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveParse?.(createParseSuccessResult());
+    });
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+  });
+
+  it('restores the last active conversation from the persisted pointer', async () => {
+    window.localStorage.setItem(getAIChatActiveSessionStorageKey('source:ai-assistant'), 'session-a');
+    const snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
+        createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+        createPersistedChatMessage({ id: 'message-b', sessionId: 'session-b', text: '会话B的消息', blocks: [{ kind: 'text', text: '会话B的消息' }] }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(await within(stream).findByText('会话A的消息')).toBeInTheDocument();
   });
 
   it('restores persisted chat messages, failed turns, pending proposals, and execution history', async () => {

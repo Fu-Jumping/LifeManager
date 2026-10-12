@@ -3,14 +3,23 @@ import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'an
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
+import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
 import {
   BookIcon,
   HistoryIcon,
   MoonIcon,
+  PanelLeftIcon,
   PenLineIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
+import {
+  deriveConversationTitle,
+  readAIChatActiveSessionId,
+  readAIChatSidebarCollapsed,
+  writeAIChatActiveSessionId,
+  writeAIChatSidebarCollapsed,
+} from '../../components/AIAssistant/conversationSidebarUtils';
 import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
@@ -623,16 +632,27 @@ const resolveAIChatTopicKeys = (
 const createAIChatSessionId = (topicKey: string): string =>
   `${AI_CHAT_SESSION_ID_PREFIX}:${topicKey.replace(/[^\w:-]+/g, '-')}`;
 
+// 「新对话」必须用唯一 id：确定性 id 会与已持久化的 fallback 会话撞车，
+// 导致新会话首条消息 upsert 到旧会话上。
+const createEphemeralAIChatSessionId = (topicKey: string): string =>
+  `${AI_CHAT_SESSION_ID_PREFIX}:${topicKey.replace(/[^\w:-]+/g, '-')}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
+const DEFAULT_CHAT_SESSION_TITLE = 'AI 助手';
+
+const shouldDeriveConversationTitle = (session: AIChatSession): boolean =>
+  !session.title?.trim() || session.title.trim() === DEFAULT_CHAT_SESSION_TITLE;
+
 const createTransientAIChatSession = (input: {
   topicKey: string;
   activeDate: string;
   runtimeSettings: AIModelRuntimeSettings;
   toolState: AIAssistantDefaultToolState;
+  id?: string;
 }): AIChatSession => {
   const nowIso = new Date().toISOString();
   return {
-    id: createAIChatSessionId(input.topicKey),
-    title: 'AI 助手',
+    id: input.id ?? createAIChatSessionId(input.topicKey),
+    title: DEFAULT_CHAT_SESSION_TITLE,
     source: 'ai-assistant',
     topicKey: input.topicKey,
     activeDate: input.activeDate,
@@ -746,6 +766,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activeChatSession, setActiveChatSession] = useState<AIChatSession | null>(null);
+  // 会话侧边栏数据与折叠状态（折叠记忆存 localStorage，跨访问保持）。
+  const [chatSessions, setChatSessions] = useState<AIChatSession[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
   const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
@@ -1165,7 +1188,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
   }) => {
+    // 首条用户消息自动生成会话标题（仅覆盖默认标题，不覆盖用户语义的历史标题）。
+    const baseSession = activeChatSession ?? chatSession;
+    const autoTitle = shouldDeriveConversationTitle(baseSession)
+      ? deriveConversationTitle(result.userMessage.text ?? '')
+      : undefined;
     const session = await persistChatSessionPatch({
+      ...(autoTitle ? { title: autoTitle } : {}),
       runtimeSettings: chatRuntimeSettings,
       toolState: chatToolState,
     });
@@ -1204,9 +1233,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   };
 
   const handleSendChatMessage = async (text: string) => {
+    // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
+    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     if (!parseReady || !settings || !secretStatus) {
       return persistChatTurnResult(createFailedChatTurn(
-        chatSession.id,
+        activeChatId,
         text,
         parseGateHint ?? 'AI 助手暂未准备好，请先检查模型配置。',
       ));
@@ -1214,7 +1245,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     const snapshot = await getDB();
     const result = await runAIChatTurn({
-      sessionId: chatSession.id,
+      sessionId: activeChatId,
       text,
       entry: activeEntryContext ?? DEFAULT_CHAT_ENTRY_CONTEXT,
       snapshot,
@@ -1286,13 +1317,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     toolState: chatToolState,
     onSendMessage: handleSendChatMessage,
     onClearMessages: async () => {
-      await aiChatRepository.clearSessionMessages(chatSession.id, new Date().toISOString());
+      await aiChatRepository.clearSessionMessages(
+        chatController.activeSession?.id ?? chatSession.id,
+        new Date().toISOString(),
+      );
       setParseResult(null);
       setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     },
     onClearContext: async () => {
       const clearedAt = new Date().toISOString();
-      await aiChatRepository.markContextCleared(chatSession.id, clearedAt);
+      await aiChatRepository.markContextCleared(
+        chatController.activeSession?.id ?? chatSession.id,
+        clearedAt,
+      );
       setActiveChatSession((current) => (
         current
           ? {
@@ -1475,7 +1512,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const hydrateChatState = async () => {
       try {
         const sessions = await aiChatRepository.readActiveSessions();
-        const selectedSession = selectActiveChatSession(sessions, chatTopicKeys)
+        // 上次使用的会话指针优先（按 scope 记忆）；未命中再走「scope 内最近更新」回退。
+        const pointerSessionId = readAIChatActiveSessionId(chatTopicKey);
+        const pointerSession = pointerSessionId
+          ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
+          : null;
+        const selectedSession = pointerSession
+          ?? selectActiveChatSession(sessions, chatTopicKeys)
           ?? createTransientAIChatSession({
             topicKey: chatTopicKey,
             activeDate: effectiveActiveDate,
@@ -1521,6 +1564,95 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       cancelled = true;
     };
   }, [chatTopicKey, effectiveActiveDate]);
+
+  // 对话列表数据：挂载加载 + 每个回合落库后刷新（含失败回合）。
+  useEffect(() => {
+    if (chatController.chatBusy) {
+      return;
+    }
+    let cancelled = false;
+    aiChatRepository.readActiveSessions()
+      .then((sessions) => {
+        if (!cancelled) {
+          setChatSessions(sessions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChatSessions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chatController.chatBusy, chatTopicKey, effectiveActiveDate]);
+
+  const handleToggleSidebar = () => {
+    const nextOpen = !sidebarOpen;
+    setSidebarOpen(nextOpen);
+    writeAIChatSidebarCollapsed(!nextOpen);
+  };
+
+  // 切换会话：历史内容整组替换；上下文注入仍跟随当前页面（计划 §2.2）。
+  const handleSelectConversation = async (session: AIChatSession) => {
+    if (chatController.chatBusy || session.id === chatController.activeSession?.id) {
+      return;
+    }
+
+    try {
+      const [messages, proposals, executions] = await Promise.all([
+        aiChatRepository.readMessages(session.id),
+        aiChatRepository.readProposals(session.id),
+        aiChatRepository.readExecutions(session.id),
+      ]);
+
+      setActiveChatSession(session);
+      const nextRuntimeSettings = normalizeChatRuntimeSettings(
+        session.runtimeSettings,
+        chatRuntimeSettings,
+      );
+      setChatModel(nextRuntimeSettings.model);
+      setChatToolState(normalizeChatToolState(session.toolState));
+      chatController.hydrate({
+        session,
+        messages,
+        proposals,
+        executions,
+        inspectorSelection: null,
+      });
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+      writeAIChatActiveSessionId(chatTopicKey, session.id);
+    } catch {
+      // 读取失败时保持当前会话不动，避免半切换状态。
+    }
+  };
+
+  const handleNewConversation = () => {
+    if (chatController.chatBusy || chatController.messages.length === 0) {
+      return;
+    }
+
+    const nextSession = createTransientAIChatSession({
+      id: createEphemeralAIChatSessionId(chatTopicKey),
+      topicKey: chatTopicKey,
+      activeDate: effectiveActiveDate,
+      runtimeSettings: chatRuntimeSettings,
+      toolState: chatToolState,
+    });
+    setActiveChatSession(nextSession);
+    chatController.hydrate({
+      session: nextSession,
+      messages: [],
+      proposals: [],
+      executions: [],
+      inspectorSelection: null,
+    });
+    setParseResult(null);
+    setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    // 瞬态会话未持久化也能先记指针；首条消息落库后指针自然命中。
+    writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
+  };
 
   const handleChatComposerChange = (value: string) => {
     chatController.setComposerText(value);
@@ -3869,53 +4001,83 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   })();
 
   return (
-    <div className="aiwb-root">
-      {statusError ? (
-        <div className="aiwb-notice aiwb-notice--error" role="alert">
-          <span className="aiwb-notice__text">
-            <span className="aiwb-notice__title">无法读取 AI 状态</span>
-            <span className="aiwb-notice__desc">{statusError}</span>
-          </span>
-        </div>
+    <div
+      className="aiwb-root"
+      data-sidebar-open={isDrawerSurface ? undefined : sidebarOpen}
+    >
+      {!isDrawerSurface ? (
+        <ConversationSidebar
+          open={sidebarOpen}
+          sessions={chatSessions}
+          activeSessionId={chatController.activeSession?.id ?? null}
+          busy={chatController.chatBusy}
+          onSelectSession={(session) => {
+            void handleSelectConversation(session);
+          }}
+          onNewConversation={handleNewConversation}
+        />
       ) : null}
+      <div className="aiwb-body">
+        {statusError ? (
+          <div className="aiwb-notice aiwb-notice--error" role="alert">
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">无法读取 AI 状态</span>
+              <span className="aiwb-notice__desc">{statusError}</span>
+            </span>
+          </div>
+        ) : null}
 
-      {writeFeedback?.type === 'error' ? (
-        <div className="aiwb-notice aiwb-notice--error" role="alert">
-          <span className="aiwb-notice__text">
-            <span className="aiwb-notice__title">{writeFeedback.text}</span>
-          </span>
-        </div>
-      ) : null}
+        {writeFeedback?.type === 'error' ? (
+          <div className="aiwb-notice aiwb-notice--error" role="alert">
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">{writeFeedback.text}</span>
+            </span>
+          </div>
+        ) : null}
 
-      {latestUndoableAction ? (
-        <div className="aiwb-notice aiwb-notice--success">
-          <span className="aiwb-notice__text">
-            <span className="aiwb-notice__title">{latestUndoableAction.label}</span>
-            <span className="aiwb-notice__desc">刚刚已自动执行低风险动作。</span>
-          </span>
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--undo"
-            onClick={handleUndoLatestAutoAction}
-            disabled={pendingActionKey === `undo:auto:${latestUndoableAction.id}`}
-          >
-            立即撤销
-          </button>
-        </div>
-      ) : null}
+        {latestUndoableAction ? (
+          <div className="aiwb-notice aiwb-notice--success">
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">{latestUndoableAction.label}</span>
+              <span className="aiwb-notice__desc">刚刚已自动执行低风险动作。</span>
+            </span>
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              onClick={handleUndoLatestAutoAction}
+              disabled={pendingActionKey === `undo:auto:${latestUndoableAction.id}`}
+            >
+              立即撤销
+            </button>
+          </div>
+        ) : null}
 
-      <ChatShell
-        inspectorOpen={chatController.inspectorOpen}
-        isEmpty={chatController.messages.length === 0}
-        scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}`}
-        header={(
-          <ChatInfoBar
-            sourceLabel={sourceLabel}
-            activeDate={effectiveActiveDate}
-            mode={chatRuntimeSettings.mode}
-            statusLabel={linkageStatusLabel}
-          />
-        )}
+        <ChatShell
+          inspectorOpen={chatController.inspectorOpen}
+          isEmpty={chatController.messages.length === 0}
+          scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}`}
+          header={(
+            <>
+              {!isDrawerSurface ? (
+                <button
+                  type="button"
+                  className="aiwb-sidebar-toggle"
+                  data-testid="ai-chat-sidebar-toggle"
+                  aria-label={sidebarOpen ? '收起会话侧边栏' : '展开会话侧边栏'}
+                  aria-expanded={sidebarOpen}
+                  onClick={handleToggleSidebar}
+                >
+                  <PanelLeftIcon size={16} strokeWidth={2} />
+                </button>
+              ) : null}
+              <ChatInfoBar
+                sourceLabel={sourceLabel}
+                activeDate={effectiveActiveDate}
+                mode={chatRuntimeSettings.mode}
+                statusLabel={linkageStatusLabel}
+              />
+            </>
+          )}
         startup={(
           <div className="aiwb-startup" data-testid="ai-chat-startup">
             <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
@@ -4048,7 +4210,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onClearContext={chatController.clearContext}
           />
         )}
-      />
+        />
+      </div>
       <ReflectionConsentModal
         open={reflectionConsentOpen}
         pack={reflectionConsentPack}

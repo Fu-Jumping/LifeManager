@@ -224,3 +224,4 @@
 - AI 对话助手 UI 雏形与设计交接补充：功能原型采用对话流 + 可收起 Inspector，消息流只放摘要卡，完整候选编辑、动作 before/after、依据、工具记录放右侧详情栏；视觉方向为继承 DailySummary 的“温室书房”，但业务逻辑和消息/action 合同保持 headless
 - AI 对话助手自动开发总控：`2026-05-23-ai-chat-assistant-automation-implementation-plan.md` 已补齐 `Task 0` 共享场景夹具、包级执行顺序、阶段门禁、停止条件、组件 API 合同、最终手工 QA 和完成清单，后续 AI 可以按该计划从类型/夹具一路执行到最终启动验证
 - AI 对话助手第一版实现补充：当前已有聊天会话持久化、清消息/清上下文、模型与工具状态、页面来源上下文、动作卡与安全 policy；视觉和完整 Inspector 详情仍按功能原型迭代，不把现有 AntD 卡片壳当长期设计合同
+- AI 会话侧边栏（2026-10-12）：工作台新增可折叠左侧对话列表（ChatGPT / Claude 形态），支持会话切换 / 新对话 / 首条消息自动生成标题 / 上次会话记忆；`aiChatRepository` 消息保留改为按会话各 200 条、活跃会话上限 100；详见 `docs/plans/2026-10-12-ai-assistant-conversation-sidebar-plan.md` 与 `MODULES/ai-assistant.md` 2.1.3

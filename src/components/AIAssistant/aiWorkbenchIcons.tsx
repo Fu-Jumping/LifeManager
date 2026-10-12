@@ -221,3 +221,16 @@ export const AlertIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIcon
     <path d="M12 17h.01" />
   </svg>
 );
+
+export const PanelLeftIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M9.5 4v16" />
+  </svg>
+);
+
+export const PlusIcon = ({ size = 14, strokeWidth = 2.2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);

@@ -1,0 +1,167 @@
+import type { AIChatSession } from '../../types/ai';
+
+/* 会话侧边栏的纯函数与本地偏好读写。
+   列表按 ChatGPT 式时间分组展示；折叠状态与「上次会话」指针存 localStorage
+   （先例：App 主侧边栏 sidebarCollapsed、Notes notesSidebarCollapsed），
+   不混入 aiAssistantDraftStorage——草稿存储会把无内容快照判空丢弃，
+   且 meaningful 判定同时承担阻止入口上下文覆盖的职责，不适合承载会话指针。 */
+
+export const AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY = 'lifemanager:ai-chat-sidebar-collapsed';
+
+export const getAIChatActiveSessionStorageKey = (scopeKey: string): string =>
+  `lifemanager:ai-chat-active-session:${scopeKey}`;
+
+export interface ConversationGroup {
+  key: 'today' | 'yesterday' | 'last-7-days' | 'earlier';
+  label: string;
+  sessions: AIChatSession[];
+}
+
+const CONVERSATION_GROUP_META: Array<{
+  key: ConversationGroup['key'];
+  label: string;
+}> = [
+  { key: 'today', label: '今天' },
+  { key: 'yesterday', label: '昨天' },
+  { key: 'last-7-days', label: '最近 7 天' },
+  { key: 'earlier', label: '更早' },
+];
+
+const startOfDay = (date: Date): Date =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate());
+
+const parseIsoDate = (value: string): Date | null => {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+const pad2 = (value: number): string => String(value).padStart(2, '0');
+
+/** 条目右侧时间：今天 HH:mm / 昨天 / 今年 M月D日 / 跨年完整日期。 */
+export const formatConversationTime = (iso: string, now: Date): string => {
+  const date = parseIsoDate(iso);
+  if (!date) {
+    return '';
+  }
+
+  if (startOfDay(date).getTime() === startOfDay(now).getTime()) {
+    return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (startOfDay(date).getTime() === startOfDay(yesterday).getTime()) {
+    return '昨天';
+  }
+
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+};
+
+const resolveConversationGroupKey = (session: AIChatSession, now: Date): ConversationGroup['key'] | null => {
+  const date = parseIsoDate(session.updatedAt || session.createdAt);
+  if (!date) {
+    return 'earlier';
+  }
+
+  const dayDiff = Math.round(
+    (startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000,
+  );
+  if (dayDiff <= 0) {
+    return 'today';
+  }
+  if (dayDiff === 1) {
+    return 'yesterday';
+  }
+  if (dayDiff <= 7) {
+    return 'last-7-days';
+  }
+  return 'earlier';
+};
+
+const compareSessionUpdatedDesc = (left: AIChatSession, right: AIChatSession): number =>
+  (right.updatedAt || right.createdAt).localeCompare(left.updatedAt || left.createdAt);
+
+/** 列表分组：倒序排好后按 今天/昨天/最近 7 天/更早 分组，空组不出现。 */
+export const groupConversationsByRecency = (
+  sessions: AIChatSession[],
+  nowIso: string,
+): ConversationGroup[] => {
+  const now = parseIsoDate(nowIso) ?? new Date();
+  const buckets = new Map<ConversationGroup['key'], AIChatSession[]>(
+    CONVERSATION_GROUP_META.map(({ key }) => [key, []]),
+  );
+
+  for (const session of sessions) {
+    const key = resolveConversationGroupKey(session, now);
+    if (key) {
+      buckets.get(key)!.push(session);
+    }
+  }
+
+  return CONVERSATION_GROUP_META
+    .map(({ key, label }) => ({
+      key,
+      label,
+      sessions: (buckets.get(key) ?? []).sort(compareSessionUpdatedDesc),
+    }))
+    .filter((group) => group.sessions.length > 0);
+};
+
+const CONVERSATION_TITLE_MAX_LENGTH = 24;
+
+/** 首条用户消息 → 会话标题：压平空白、单行、超长截断。 */
+export const deriveConversationTitle = (text: string): string => {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return '新对话';
+  }
+  if (normalized.length <= CONVERSATION_TITLE_MAX_LENGTH) {
+    return normalized;
+  }
+  return `${normalized.slice(0, CONVERSATION_TITLE_MAX_LENGTH)}…`;
+};
+
+const readLocalStorage = (key: string): string | null => {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const writeLocalStorage = (key: string, value: string): void => {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // 存储不可用时静默降级为不记忆。
+  }
+};
+
+/** 侧边栏折叠状态：'true' 收起，缺省展开。 */
+export const readAIChatSidebarCollapsed = (): boolean =>
+  readLocalStorage(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+
+export const writeAIChatSidebarCollapsed = (collapsed: boolean): void => {
+  writeLocalStorage(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+};
+
+/** 上次使用的会话指针（按来源 scope 隔离）。 */
+export const readAIChatActiveSessionId = (scopeKey: string): string | null =>
+  readLocalStorage(getAIChatActiveSessionStorageKey(scopeKey));
+
+export const writeAIChatActiveSessionId = (scopeKey: string, sessionId: string | null): void => {
+  const storageKey = getAIChatActiveSessionStorageKey(scopeKey);
+  if (!sessionId) {
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // 同上：不可用则静默。
+    }
+    return;
+  }
+  writeLocalStorage(storageKey, sessionId);
+};

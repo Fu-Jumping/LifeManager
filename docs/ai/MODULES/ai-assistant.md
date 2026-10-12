@@ -63,6 +63,25 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 输入区：输入框 min-height 44→56 / max 200（`COMPOSER_INPUT_MAX_HEIGHT` 同步）；模型 chip 112×27→132×32；控件 chip 图标 11→14；启动态问候 20→28px、快捷卡 minmax(240,300)→(280,360)
 - 1080px 窄区断点同步（面板 400px、padding 同步）；测试无样式断言，行为合同零变更
 
+#### 2.1.3 会话侧边栏（2026-10-12，当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-conversation-sidebar-plan.md`（已完成）。参照 ChatGPT / Claude 桌面版，为工作台（`surfaceMode === 'workbench'`，App key `'11'`）新增左侧会话侧边栏；抽屉模式不渲染侧边栏与开关。仍只动 renderer 层 + 仓库保留策略，消息 / 动作 / 编排合同未动：
+
+- 组件：`ConversationSidebar.tsx`（哑组件，props 驱动）+ `conversationSidebarUtils.ts`（分组 / 时间 / 标题纯函数 + localStorage 偏好读写）；新图标 `PanelLeftIcon / PlusIcon`
+- 列表：`aiChatRepository.readActiveSessions()` 的直接投影，不新增实体；按 今天 / 昨天 / 最近 7 天 / 更早 分组（`groupConversationsByRecency`），条目显示标题 + 相对时间（`formatConversationTime`）+ 非全局来源徽标（`getAIAssistantEntrySourceUi`）
+- 切换：点击条目整组替换 session/messages/proposals/executions（`useAIChatController.hydrate`），composer 文本保留；候选编辑态（parseResult / candidateUiMeta）清空不跨会话残留；模型与工具状态跟随目标会话恢复
+- 上次会话指针：localStorage `lifemanager:ai-chat-active-session:<scopeKey>`（`readAIChatActiveSessionId / writeAIChatActiveSessionId`），挂载时指针命中活跃会话则优先选中，否则回退「scope 内最近更新」（`selectActiveChatSession`）——不混入 `aiAssistantDraftStorage`（该存储会把无内容快照判空丢弃，且 meaningful 判定承担阻止入口上下文覆盖的职责）
+- 新对话：`handleNewConversation` 生成唯一瞬态 id（`createEphemeralAIChatSessionId`，确定性 id 仅保留给挂载 fallback 路径，避免 upsert 撞车）；进入空启动态，首条消息落库后标题自动生成（`deriveConversationTitle`，压平空白、≤24 字符截断，仅覆盖默认标题「AI 助手」）
+- 忙碌锁定：`chatBusy` 期间侧边栏条目与新对话按钮 `aria-disabled`，事件层守卫不切换——在途回合按切换后的 state 落库会产生错账
+- 写入目标统一：`handleSendChatMessage`（`runAIChatTurn.sessionId` / `createFailedChatTurn`）、`onClearMessages`、`onClearContext` 全部取 `chatController.activeSession?.id ?? chatSession.id`，杜绝「切到 B 会话写进 A」错账
+- 折叠：`aiwb-sidebar-toggle` 开关按钮位于信息胶囊行左缘；折叠状态存 localStorage `lifemanager:ai-chat-sidebar-collapsed`（`readAIChatSidebarCollapsed / writeAIChatSidebarCollapsed`，缺省展开）；过渡复用详情栏模式（宽度过渡 + `visibility` 延迟切换 + 内层固定宽度防挤压 + `prefers-reduced-motion` 降级）
+- 布局：`.aiwb-root` 改行向 flex；新增 `.aiwb-body`（notices + workspace 容器）；侧边栏 264px / `--awb-surface-soft` 底 / 1080px 断点降到 220px
+- 保留策略升级（多会话成为一等公民）：`aiChatRepository` 消息保留从全局 200 条改为**按会话各 200 条**（`MAX_CHAT_MESSAGES_PER_SESSION = 200`，`retainLatestMessagesPerSession`），活跃会话上限 20→100（`MAX_ACTIVE_CHAT_SESSIONS`），两常量已导出；列表成为一等入口后旧策略会静默丢别的会话历史
+- testid：`ai-chat-sidebar`（容器，`data-open`）、`ai-chat-sidebar-new`（新对话）、`ai-chat-sidebar-item`（条目，`data-session-id` / `data-active`）、`ai-chat-sidebar-toggle`（开关，`aria-expanded`）
+- 底部 `aiwb-sidebar__footer` 为「定时任务」等后续功能预留挂载点，本轮保持空，无占位假入口
+
+测试：`src/components/AIAssistant/conversationSidebarUtils.test.ts`（分组/时间/标题/偏好读写）+ `src/pages/AIAssistant/index.test.tsx` 侧边栏 7 用例（列表排序、切换、新建+标题、折叠记忆、抽屉不渲染、忙碌锁定、指针恢复）+ `src/repositories/aiChatRepository.test.ts` 保留策略回归。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -122,6 +141,8 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `src/components/AIAssistant/ChatShell.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/chatMarkdown.tsx`
+- `src/components/AIAssistant/ConversationSidebar.tsx`
+- `src/components/AIAssistant/conversationSidebarUtils.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
 - `src/components/AIAssistant/ModelCapabilityBar.tsx`

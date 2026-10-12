@@ -8,7 +8,7 @@
 
 .aiwb-root {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -16,6 +16,210 @@
   color: var(--awb-text);
   font-family: var(--awb-font);
   font-size: 14px;
+}
+
+/* ---------- 会话侧边栏（2026-10-12：ChatGPT / Claude 桌面版形态，计划 2026-10-12-ai-assistant-conversation-sidebar-plan.md） ---------- */
+
+.aiwb-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.aiwb-sidebar {
+  flex: 0 0 auto;
+  width: 264px;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--awb-surface-soft);
+  border-right: 1px solid var(--awb-divider);
+  transition: width var(--awb-motion-enter) ease, visibility 0s linear 0s;
+}
+
+.aiwb-sidebar[data-open="false"] {
+  width: 0;
+  border-right-color: transparent;
+  visibility: hidden;
+  transition: width var(--awb-motion-enter) ease, visibility 0s linear var(--awb-motion-enter);
+}
+
+/* 内层固定宽度：折叠收窄时内容不被挤压重排，只随外层裁切。 */
+.aiwb-sidebar__inner {
+  display: flex;
+  flex-direction: column;
+  width: 264px;
+  height: 100%;
+}
+
+.aiwb-sidebar__head {
+  flex-shrink: 0;
+  padding: 14px 12px 10px;
+}
+
+.aiwb-sidebar__new {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--awb-border-strong);
+  border-radius: var(--awb-radius-btn);
+  background: var(--awb-surface);
+  padding: 8px 12px;
+  color: var(--awb-text-label);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color var(--awb-motion-fast) ease, border-color var(--awb-motion-fast) ease;
+}
+
+.aiwb-sidebar__new:hover {
+  border-color: var(--awb-primary);
+  background: var(--awb-field);
+  color: var(--awb-primary-deep);
+}
+
+.aiwb-sidebar__new[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.aiwb-sidebar__list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+}
+
+.aiwb-sidebar__empty {
+  margin: 8px 6px 0;
+  color: var(--awb-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.aiwb-sidebar__group + .aiwb-sidebar__group {
+  margin-top: 14px;
+}
+
+.aiwb-sidebar__group-label {
+  margin: 0 6px 6px;
+  color: var(--awb-text-faint);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.aiwb-sidebar__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aiwb-sidebar__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--awb-radius-btn);
+  background: transparent;
+  padding: 7px 10px;
+  color: var(--awb-text-body);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--awb-motion-fast) ease, border-color var(--awb-motion-fast) ease;
+}
+
+.aiwb-sidebar__item:hover {
+  background: var(--awb-field);
+}
+
+.aiwb-sidebar__item[data-active="true"] {
+  border-color: #d5e6cd;
+  background: var(--awb-field);
+}
+
+.aiwb-sidebar__item[data-active="true"] .aiwb-sidebar__item-title {
+  color: var(--awb-primary-deep);
+  font-weight: 600;
+}
+
+.aiwb-sidebar__item[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.aiwb-sidebar__item-title {
+  overflow: hidden;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 19px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.aiwb-sidebar__item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aiwb-sidebar__item-source {
+  flex-shrink: 0;
+  border-radius: var(--awb-radius-pill);
+  background: #eaf2e5;
+  padding: 1px 7px;
+  color: #527949;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.aiwb-sidebar__item-time {
+  overflow: hidden;
+  color: var(--awb-text-faint);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 底部预留：后续「定时任务」等功能挂载点，本轮保持空。 */
+.aiwb-sidebar__footer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--awb-rail-divider);
+  min-height: 1px;
+}
+
+.aiwb-sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 30px;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-btn);
+  background: transparent;
+  color: var(--awb-text-muted);
+  cursor: pointer;
+  transition: background-color var(--awb-motion-fast) ease, color var(--awb-motion-fast) ease,
+    border-color var(--awb-motion-fast) ease;
+}
+
+.aiwb-sidebar-toggle:hover {
+  border-color: #d5e6cd;
+  background: var(--awb-field);
+  color: var(--awb-primary-deep);
 }
 
 /* ---------- 规格 AREA-22：反馈条（派生区，替代 antd Alert；去卡片后通栏化） ---------- */
@@ -85,7 +289,7 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   padding: 14px 28px 12px;
   border-bottom: 1px solid var(--awb-divider);
@@ -141,6 +345,7 @@
 .aiwb-header-status {
   display: inline-flex;
   align-items: center;
+  margin-left: auto;
   border: 1px solid #e4eee1;
   border-radius: var(--awb-radius-pill);
   background: #f2f7ef;
@@ -1637,11 +1842,26 @@
   .aiwb-msg__actions {
     transition: none;
   }
+
+  .aiwb-sidebar,
+  .aiwb-sidebar__new,
+  .aiwb-sidebar__item,
+  .aiwb-sidebar-toggle {
+    transition: none;
+  }
 }
 
 /* ---------- 窄内容区兜底（规格 R8：不设中间断点，仅防极端挤压） ---------- */
 
 @media (max-width: 1080px) {
+  .aiwb-sidebar {
+    width: 220px;
+  }
+
+  .aiwb-sidebar__inner {
+    width: 220px;
+  }
+
   .aiwb-panel[data-open="true"] {
     width: 400px;
   }

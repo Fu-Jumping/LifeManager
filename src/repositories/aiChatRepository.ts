@@ -36,8 +36,10 @@ export interface AIChatRepository {
 const ensureArray = <T>(value: T[] | undefined | null): T[] =>
   Array.isArray(value) ? value : [];
 
-const MAX_ACTIVE_CHAT_SESSIONS = 20;
-const MAX_CHAT_MESSAGES = 200;
+// 对话列表成为一等入口后，活跃会话按用户主动创建计；归档不删除，只移出列表。
+export const MAX_ACTIVE_CHAT_SESSIONS = 100;
+// 每个会话各自保留最近 N 条可见消息，避免多会话互相挤掉历史。
+export const MAX_CHAT_MESSAGES_PER_SESSION = 200;
 
 const upsertById = <T extends { id: string }>(items: T[], nextItem: T): T[] => {
   const index = items.findIndex((item) => item.id === nextItem.id);
@@ -80,19 +82,35 @@ const applySessionRetention = (
   });
 };
 
-const retainLatestMessages = (messages: AIChatMessage[]): AIChatMessage[] => {
-  if (messages.length <= MAX_CHAT_MESSAGES) {
+const retainLatestMessagesPerSession = (messages: AIChatMessage[]): AIChatMessage[] => {
+  const sessions = new Map<string, AIChatMessage[]>();
+  for (const message of messages) {
+    const bucket = sessions.get(message.sessionId);
+    if (bucket) {
+      bucket.push(message);
+    } else {
+      sessions.set(message.sessionId, [message]);
+    }
+  }
+
+  const droppedIds = new Set<string>();
+  for (const bucket of sessions.values()) {
+    if (bucket.length <= MAX_CHAT_MESSAGES_PER_SESSION) {
+      continue;
+    }
+
+    for (const message of [...bucket]
+      .sort(compareCreatedAsc)
+      .slice(0, bucket.length - MAX_CHAT_MESSAGES_PER_SESSION)) {
+      droppedIds.add(message.id);
+    }
+  }
+
+  if (droppedIds.size === 0) {
     return messages;
   }
 
-  const retainedIds = new Set(
-    [...messages]
-      .sort(compareCreatedAsc)
-      .slice(-MAX_CHAT_MESSAGES)
-      .map((message) => message.id),
-  );
-
-  return messages.filter((message) => retainedIds.has(message.id));
+  return messages.filter((message) => !droppedIds.has(message.id));
 };
 
 export const createAIChatRepository = (
@@ -278,7 +296,7 @@ export const createAIChatRepository = (
     },
     appendMessage: async (message) => {
       const messages = await readAllMessages();
-      const nextMessages = retainLatestMessages([...messages, message]);
+      const nextMessages = retainLatestMessagesPerSession([...messages, message]);
       await appRepo.writeCollection('aiChatMessages', nextMessages);
       return nextMessages;
     },

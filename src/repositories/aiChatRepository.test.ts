@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { createAIChatRepository } from './aiChatRepository';
+import {
+  MAX_ACTIVE_CHAT_SESSIONS,
+  MAX_CHAT_MESSAGES_PER_SESSION,
+  createAIChatRepository,
+} from './aiChatRepository';
 import type {
   AIActionExecution,
   AIActionProposal,
@@ -227,43 +231,72 @@ describe('aiChatRepository', () => {
     expect(state.aiActionExecutions?.[0]?.clearedAt).toBe('2026-05-24T10:00:00.000Z');
   });
 
-  it('archives sessions beyond the latest twenty active sessions', async () => {
-    const sessions = Array.from({ length: 20 }, (_, index) => ({
-      ...createSession(`session-${String(index + 1).padStart(2, '0')}`),
-      updatedAt: `2026-05-24T${String(index).padStart(2, '0')}:00:00.000Z`,
+  it('archives sessions beyond the latest active session cap', async () => {
+    const sessions = Array.from({ length: MAX_ACTIVE_CHAT_SESSIONS }, (_, index) => ({
+      ...createSession(`session-${String(index + 1).padStart(3, '0')}`),
+      updatedAt: `2026-05-24T${String(Math.floor(index / 24)).padStart(2, '0')}:${String(index % 24).padStart(2, '0')}:00.000Z`,
     }));
     const { repository, state } = createRepository({
       aiChatSessions: sessions,
     });
 
     await repository.saveSession({
-      ...createSession('session-21'),
+      ...createSession('session-newest'),
       updatedAt: '2026-05-25T00:00:00.000Z',
     });
 
     const activeSessions = state.aiChatSessions?.filter((session) => !session.archivedAt) ?? [];
-    expect(activeSessions).toHaveLength(20);
-    expect(state.aiChatSessions?.find((session) => session.id === 'session-01')?.archivedAt).toBe(
+    expect(activeSessions).toHaveLength(MAX_ACTIVE_CHAT_SESSIONS);
+    expect(state.aiChatSessions?.find((session) => session.id === 'session-001')?.archivedAt).toBe(
       '2026-05-25T00:00:00.000Z',
+    );
+    expect(state.aiChatSessions?.find((session) => session.id === 'session-newest')?.archivedAt).toBe(
+      null,
     );
   });
 
-  it('keeps only the latest two hundred visible messages', async () => {
-    const messages = Array.from({ length: 200 }, (_, index) => ({
-      ...createMessage(`message-${String(index + 1).padStart(3, '0')}`, 'session-1'),
-      createdAt: `2026-05-24T00:${String(index).padStart(2, '0')}:00.000Z`,
+  it('keeps the latest two hundred visible messages per session without cross-session loss', async () => {
+    const sessionOneMessages = Array.from({ length: MAX_CHAT_MESSAGES_PER_SESSION }, (_, index) => ({
+      ...createMessage(`message-a-${String(index + 1).padStart(3, '0')}`, 'session-1'),
+      createdAt: `2026-05-23T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
     }));
     const { repository, state } = createRepository({
-      aiChatMessages: messages,
+      aiChatMessages: sessionOneMessages,
     });
 
     await repository.appendMessage({
-      ...createMessage('message-201', 'session-1'),
+      ...createMessage('message-b-001', 'session-2'),
       createdAt: '2026-05-25T00:00:00.000Z',
     });
 
-    expect(state.aiChatMessages).toHaveLength(200);
-    expect(state.aiChatMessages?.some((message) => message.id === 'message-001')).toBe(false);
-    expect(state.aiChatMessages?.some((message) => message.id === 'message-201')).toBe(true);
+    const sessionOneRetained = state.aiChatMessages?.filter((message) => message.sessionId === 'session-1') ?? [];
+    const sessionTwoRetained = state.aiChatMessages?.filter((message) => message.sessionId === 'session-2') ?? [];
+    expect(sessionOneRetained).toHaveLength(MAX_CHAT_MESSAGES_PER_SESSION);
+    expect(sessionOneRetained.some((message) => message.id === 'message-a-001')).toBe(true);
+    expect(sessionTwoRetained.map((message) => message.id)).toEqual(['message-b-001']);
+  });
+
+  it('trims only the oldest messages of the session that exceeds the per-session cap', async () => {
+    const sessionTwoMessages = Array.from({ length: MAX_CHAT_MESSAGES_PER_SESSION }, (_, index) => ({
+      ...createMessage(`message-b-${String(index + 1).padStart(3, '0')}`, 'session-2'),
+      createdAt: `2026-05-24T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    }));
+    const { repository, state } = createRepository({
+      aiChatMessages: [
+        { ...createMessage('message-a-001', 'session-1'), createdAt: '2026-05-23T00:00:00.000Z' },
+        ...sessionTwoMessages,
+      ],
+    });
+
+    await repository.appendMessage({
+      ...createMessage('message-b-201', 'session-2'),
+      createdAt: '2026-05-25T00:00:00.000Z',
+    });
+
+    const sessionTwoRetained = state.aiChatMessages?.filter((message) => message.sessionId === 'session-2') ?? [];
+    expect(sessionTwoRetained).toHaveLength(MAX_CHAT_MESSAGES_PER_SESSION);
+    expect(sessionTwoRetained.some((message) => message.id === 'message-b-001')).toBe(false);
+    expect(sessionTwoRetained.some((message) => message.id === 'message-b-201')).toBe(true);
+    expect(state.aiChatMessages?.some((message) => message.id === 'message-a-001')).toBe(true);
   });
 });
