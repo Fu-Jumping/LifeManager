@@ -52,7 +52,7 @@ export const CandidateGroupCard = ({
     >
       <div className="aiwb-card__main">
         <span className="aiwb-card__icon">
-          <ClipboardIcon size={13} strokeWidth={2.1} />
+          <ClipboardIcon size={16} strokeWidth={2.1} />
         </span>
         <div className="aiwb-card__spacer">
           <p className="aiwb-card__title">{`${rows.length} 条候选待确认`}</p>
@@ -83,7 +83,7 @@ export const CandidateGroupCard = ({
             onClick={() => setExpanded((current) => !current)}
           >
             <ChevronUpIcon
-              size={11}
+              size={13}
               strokeWidth={2.6}
               style={expanded ? undefined : { transform: 'rotate(180deg)' }}
             />
@@ -130,7 +130,7 @@ export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProp
       >
         <div className="aiwb-card__main">
           <span className="aiwb-card__icon">
-            <MessageQuestionIcon size={13} strokeWidth={2.1} />
+            <MessageQuestionIcon size={16} strokeWidth={2.1} />
           </span>
           <div className="aiwb-card__spacer">
             <p className="aiwb-question">{question.question}</p>
@@ -201,7 +201,7 @@ export const ExecutionCard = ({ execution, onUndo }: ExecutionCardProps) => {
     >
       <div className="aiwb-card__main">
         <span className="aiwb-card__icon">
-          <CheckIcon size={11} strokeWidth={2.6} />
+          <CheckIcon size={14} strokeWidth={2.6} />
         </span>
         <div className="aiwb-card__spacer">
           <p className="aiwb-card__title">{execution.resultSummary}</p>
@@ -253,7 +253,7 @@ export const ReflectionLetterSummaryCard = ({
     >
       <div className="aiwb-card__main">
         <span className="aiwb-card__icon">
-          <LightbulbIcon size={13} strokeWidth={2.1} />
+          <LightbulbIcon size={16} strokeWidth={2.1} />
         </span>
         <div className="aiwb-card__spacer">
           <p className="aiwb-card__title">

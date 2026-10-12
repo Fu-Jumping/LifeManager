@@ -38,10 +38,10 @@
   /* 字体（裁定 R4：系统栈回退，不引入外部字体文件） */
   --awb-font: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;
 
-  /* 尺寸 */
-  --awb-rail-width: 56px;
-  --awb-panel-width: 430px;
-  --awb-column-max: 672px;
+  /* 尺寸（2026-10-12 比例放大：正文列 / 页签轨 / 详情面板随主流智能体尺度加宽） */
+  --awb-rail-width: 64px;
+  --awb-panel-width: 460px;
+  --awb-column-max: 760px;
 
   /* 滚动条（裁定 R7：Figma 未覆盖，取 Stitch ai_2 补充） */
   --awb-scrollbar-thumb: #cdd9c7;

@@ -111,7 +111,7 @@ const PendingIndicator = ({ phases }: { phases: string[] }) => {
       aria-label="AI 助手 处理中"
     >
       <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
-        <LeafIcon size={15} strokeWidth={2.1} />
+        <LeafIcon size={18} strokeWidth={2.1} />
       </span>
       <div className="aiwb-msg__content">
         <div className="aiwb-pending" role="status" data-testid="ai-chat-pending">
@@ -224,10 +224,10 @@ const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
         aria-label={open ? '收起工作过程' : '展开工作过程'}
         onClick={() => setOpen((current) => !current)}
       >
-        <WrenchIcon size={10} strokeWidth={2.1} />
+        <WrenchIcon size={12} strokeWidth={2.1} />
         <span className="aiwb-trace__summary">{`工作过程 · ${steps.length} 步`}</span>
         <ChevronDownIcon
-          size={9}
+          size={11}
           strokeWidth={2.6}
           style={open ? undefined : { transform: 'rotate(180deg)' }}
         />
@@ -244,7 +244,7 @@ const ActivityTrace = ({ steps }: { steps: TraceStep[] }) => {
                   }`}
                   aria-hidden="true"
                 >
-                  <StepIcon size={10} strokeWidth={2.1} />
+                  <StepIcon size={12} strokeWidth={2.1} />
                 </span>
                 <span className="aiwb-trace__label">
                   {step.label}
@@ -311,7 +311,7 @@ const CopyButton = ({
       data-copied={copied || undefined}
       onClick={() => void handleCopy()}
     >
-      <CopyIcon size={11} strokeWidth={2.1} />
+      <CopyIcon size={13} strokeWidth={2.1} />
       <span>{copied ? '已复制' : '复制'}</span>
     </button>
   );
@@ -349,7 +349,7 @@ const renderBlock = (
       >
         <div className="aiwb-card__main">
           <span className="aiwb-card__icon">
-            <LightbulbIcon size={13} strokeWidth={2.1} />
+            <LightbulbIcon size={16} strokeWidth={2.1} />
           </span>
           <div className="aiwb-card__spacer">
             <span className="aiwb-card__title">{block.title}</span>
@@ -530,7 +530,7 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
               ))}
             </div>
             <span className="aiwb-avatar aiwb-avatar--user" aria-hidden="true">
-              <UserIcon size={13} strokeWidth={2.1} />
+              <UserIcon size={16} strokeWidth={2.1} />
             </span>
           </div>
           <span className="aiwb-msg__actions aiwb-msg__actions--user">
@@ -542,7 +542,7 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
                 aria-label="引用到输入框"
                 onClick={() => props.onEditUserMessage?.(message.text ?? '')}
               >
-                <PenLineIcon size={11} strokeWidth={2.1} />
+                <PenLineIcon size={13} strokeWidth={2.1} />
                 <span>引用</span>
               </button>
             ) : null}
@@ -562,7 +562,7 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
           aria-label="AI 助手 消息"
         >
           <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
-            <LeafIcon size={15} strokeWidth={2.1} />
+            <LeafIcon size={18} strokeWidth={2.1} />
           </span>
           <div className="aiwb-msg__content">
             {(() => {
@@ -604,7 +604,7 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
                       }
                     }}
                   >
-                    <RetryIcon size={11} strokeWidth={2.1} />
+                    <RetryIcon size={13} strokeWidth={2.1} />
                     <span>重试</span>
                   </button>
                 ) : null}

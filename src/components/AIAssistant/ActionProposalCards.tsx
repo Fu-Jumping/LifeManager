@@ -64,9 +64,9 @@ export const ActionProposalCards = ({
           <div className="aiwb-card__main">
             <span className="aiwb-card__icon" style={selected ? { background: '#e7f2e2' } : undefined}>
               {hasPreview ? (
-                <MoonIcon size={13} strokeWidth={2.1} />
+                <MoonIcon size={16} strokeWidth={2.1} />
               ) : (
-                <LightbulbIcon size={13} strokeWidth={2.1} />
+                <LightbulbIcon size={16} strokeWidth={2.1} />
               )}
             </span>
             <div className="aiwb-card__spacer">
@@ -131,7 +131,7 @@ export const ActionProposalCards = ({
                   aria-label={`在详情栏查看 ${proposal.title}`}
                   onClick={() => onInspect(proposal.id)}
                 >
-                  <ChevronRightIcon size={11} strokeWidth={2.6} />
+                  <ChevronRightIcon size={12} strokeWidth={2.6} />
                 </button>
               ) : null}
             </div>

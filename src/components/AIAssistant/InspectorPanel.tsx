@@ -150,7 +150,7 @@ export const InspectorPanel = ({
               data-active={activeKey === key}
               onClick={() => onTabSelect?.(key)}
             >
-              <Icon size={13} strokeWidth={2.1} />
+              <Icon size={16} strokeWidth={2.1} />
               <span>{TAB_LABELS[key]}</span>
             </button>
           );
@@ -171,7 +171,7 @@ export const InspectorPanel = ({
             aria-label="收起详情"
             onClick={() => onCloseInspector?.()}
           >
-            <CloseIcon size={10} strokeWidth={2.4} />
+            <CloseIcon size={12} strokeWidth={2.4} />
           </button>
         </header>
         <div className="aiwb-panel__body aiwb-scroll">

@@ -20,14 +20,14 @@ export const ChatInfoBar = ({
   <div className="aiwb-header-bar" aria-label="会话信息">
     <div className="aiwb-header-pill">
       <span className="aiwb-header-pill__item">
-        <SparkleIcon size={11} strokeWidth={2.2} />
+        <SparkleIcon size={13} strokeWidth={2.2} />
         <span>{sourceLabel || '全局对话'}</span>
       </span>
       <span className="aiwb-header-pill__divider" aria-hidden="true">|</span>
       {activeDate ? (
         <>
           <span className="aiwb-header-pill__item">
-            <CalendarIcon size={11} strokeWidth={2.2} />
+            <CalendarIcon size={13} strokeWidth={2.2} />
             <span>{activeDate}</span>
           </span>
           <span className="aiwb-header-pill__divider" aria-hidden="true">|</span>

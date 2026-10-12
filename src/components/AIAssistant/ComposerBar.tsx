@@ -42,7 +42,7 @@ const toggleTool = (
 });
 
 /** 输入框自适应高度上限（px），与 CSS max-height 保持一致。 */
-const COMPOSER_INPUT_MAX_HEIGHT = 160;
+const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
 /**
  * 输入区（主流智能体单卡结构）：上方自适应高度输入框，下方控件行
@@ -113,7 +113,7 @@ export const ComposerBar = ({
       <div className="aiwb-composer__pills">
         <div className="aiwb-composer__pills-left">
           <label className="aiwb-chip-model">
-            <SparkleIcon size={10} strokeWidth={2.2} />
+            <SparkleIcon size={12} strokeWidth={2.2} />
             <select
               aria-label="模型"
               value={model}
@@ -123,7 +123,7 @@ export const ComposerBar = ({
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
             </select>
-            <ChevronDownIcon size={8} strokeWidth={2.6} />
+            <ChevronDownIcon size={10} strokeWidth={2.6} />
           </label>
           <button
             type="button"
@@ -133,7 +133,7 @@ export const ComposerBar = ({
             data-on={toolState.webSearch || undefined}
             onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
           >
-            <GlobeIcon size={11} strokeWidth={2.1} />
+            <GlobeIcon size={14} strokeWidth={2.1} />
             <span>联网增强</span>
           </button>
           <button
@@ -144,7 +144,7 @@ export const ComposerBar = ({
             data-on={toolState.knowledgeBase || undefined}
             onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
           >
-            <BookIcon size={11} strokeWidth={2.1} />
+            <BookIcon size={14} strokeWidth={2.1} />
             <span>本地知识库与日志</span>
           </button>
           {quickPhrases.map((phrase) => (
@@ -166,7 +166,7 @@ export const ComposerBar = ({
             aria-label="清空上下文"
             onClick={onClearContext}
           >
-            <BroomIcon size={11} strokeWidth={2.1} />
+            <BroomIcon size={14} strokeWidth={2.1} />
             <span>清空上下文</span>
           </button>
           <button
@@ -177,7 +177,7 @@ export const ComposerBar = ({
             data-busy={busy || undefined}
             onClick={() => onSend()}
           >
-            <SendIcon size={12} strokeWidth={2.4} />
+            <SendIcon size={16} strokeWidth={2.4} />
           </button>
         </div>
       </div>

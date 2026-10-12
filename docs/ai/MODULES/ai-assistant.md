@@ -53,11 +53,21 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 详情栏宽度过渡：修复关闭态右栏仍占 430px 留白的缺陷——`.aiwb-panel` 关闭收窄为页签轨 56px、展开过渡到 430px；detail 固定内容宽防动画挤压；关闭态在动画结束后 `visibility: hidden`（不可聚焦）；1080px 媒体查询与 `prefers-reduced-motion` 同步适配
 - 细节比例：assistant 内容块间距 16→12px、用户气泡右下角 6px 小圆角、工作过程时间线展开改为 `grid-template-rows 0fr→1fr` 过渡（收起态不可聚焦）
 
+#### 2.1.2 2026-10-12 去卡片化与比例放大（当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-cardless-workspace-proportion-plan.md`（已完成）。仍只动 renderer 层视觉，消息 / 动作 / 编排 / 持久化合同未动：
+
+- 去卡片化：`.aiwb-root` 底色从绿灰 `--awb-bg` 改为白色 `--awb-surface`；`.aiwb-workspace` 删除 14px 外圈 margin、边框、24px 圆角与阴影，白底直接铺满内容区（除侧边栏与自定义标题栏）；对话区与详情栏之间以 1px `--awb-divider` 分隔；`.aiwb-notice` 通栏化（不再为贴合圆角做特殊圆角）
+- 比例升档（对齐主流智能体阅读尺度）：基准 14px；消息正文 / 用户气泡 / 输入框 15px / 行高 24（输入 23）；Markdown h1~h4 = 17/16/15；卡片标题 14、副标题 13；弱化信息（时间 / 状态 / 页签）12；控件（chip / 按钮）13
+- 尺寸升档：头像 32→36（内图标 18/16）、卡片图标盒 28→32（内 16）、发送钮 32→38（内 16）、启动卡图标盒 36→44（内 20）、trace 图标盒 20→24、页签轨 56→64、详情面板 430→460、正文列 672→760、消息间距 28→32
+- 输入区：输入框 min-height 44→56 / max 200（`COMPOSER_INPUT_MAX_HEIGHT` 同步）；模型 chip 112×27→132×32；控件 chip 图标 11→14；启动态问候 20→28px、快捷卡 minmax(240,300)→(280,360)
+- 1080px 窄区断点同步（面板 400px、padding 同步）；测试无样式断言，行为合同零变更
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
 
-- 满屏容器：AI 助手页（key `'11'`）已加入 `SCENIC_PAGE_KEYS`——viewport 无滚动无 padding，页面自铺 `#eef4eb` 底色，白色工作区面层（24px 圆角 / 1px #e2ebe0 / 外圈 14px）直接铺满内容区；**没有页头大标题、没有悬浮大卡片**
+- 满屏容器：AI 助手页（key `'11'`）已加入 `SCENIC_PAGE_KEYS`——viewport 无滚动无 padding；2026-10-12 去卡片化后页面白底（`--awb-surface`）直接铺满内容区，**没有页头大标题、没有悬浮大卡片、没有外圈底色与圆角**（原 24px 圆角白卡 + 14px 绿灰呼吸边距已移除，见 2.1.2）
 - `ChatShell.tsx`：工作区壳层（信息胶囊行 / 对话流 / 输入区 + 右栏 aside）；保留四地标 role（AI 对话工作台/对话流/详情栏/输入区）与 `ai-chat-stream / ai-chat-composer / ai-chat-inspector / ai-chat-startup` testid；**拖拽调宽已移除**（`useInspectorResize.ts` 已删除）
 - `ChatInfoBar.tsx`：信息胶囊行（来源 | 日期 | 模式，图标 + 胶囊）；联动详情展开时右缘显示状态胶囊（`已展开联动详情 · <proposal 标题>`）
 - `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）

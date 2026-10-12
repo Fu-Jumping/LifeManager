@@ -2064,3 +2064,10 @@
 - 落地动作：重写 index.css / ChatShell / ChatInfoBar / ChatMessageList / chatCards / ActionProposalCards / ComposerBar / InspectorPanel；新增 ai-workbench-tokens.css 与 aiWorkbenchIcons.tsx；删除 useInspectorResize（详情栏固定 430px，页签轨常驻，面板默认展开）；App.tsx 满屏分支；同步模块文档、计划文档与验收记录（docs/plans/2026-10-11-ai-assistant-design-replication-{plan,acceptance}.md）。
 - 后续约束：AI 助手页不得恢复页头大标题、固定高度悬浮大卡片或 viewport 滚动 padding；数值改动必须回引计划文档 AREA 规格或先改规格再改代码；Figma 与 Stitch 数值冲突时以 Figma SCSS 为准（裁定 R1/R2，主绿 #5b9745）；`.design` 导出图标为加密二进制不可用，图标以 aiWorkbenchIcons.tsx 重绘版为准，若拿到明文导出可逐个替换（待拍板）；发送钮不得设置 disabled 属性（测试依赖其可查询，busy 用 aria-busy 表达）；输入区入口取舍继续遵守上一条 2026-10-11 台账。
 - 关联模块：AIAssistant / ai-workbench-tokens / aiWorkbenchIcons / App(SCENIC_PAGE_KEYS) / scripts/visual-qa/ai-workbench-*
+
+- 日期：2026-10-12
+- 对话类型：关键修改 / AI 助手去卡片化与比例放大
+- 对话摘要：用户判定复刻版工作区「白色圆角面层 + 14px 绿灰外圈」仍是一张和内容区差不多大的大卡片，且整体文字与图标过小。拍板：放弃卡片容器，白底直接铺满内容区（除侧边栏与自定义标题栏）；字号图标整体升档到主流智能体阅读尺度。
+- 落地动作：`.aiwb-workspace` 删除 margin/边框/圆角/阴影，`.aiwb-root` 底色改白，对话区与详情栏以 1px 分隔线区分，notice 通栏化；正文/气泡/输入框 15px、基准 14px、卡片标题 14、弱化信息 12；头像 36、卡片图标盒 32、发送钮 38、启动卡图标盒 44、页签轨 64、详情面板 460、正文列 760；同步 ChatMessageList/ComposerBar/ChatInfoBar/InspectorPanel/ChatShell/chatCards/ActionProposalCards 内联图标与 ai-workbench-tokens 令牌；实施计划见 docs/plans/2026-10-12-ai-assistant-cardless-workspace-proportion-plan.md。
+- 后续约束：AI 助手页不得恢复「外圈底色 + 圆角 + 阴影」的浮动工作区卡片形态（2026-10-11「不得恢复固定高度悬浮大卡片」继续有效且加强为彻底去卡片）；正文字号不得回退到 13px 以下、图标不得回退到 12px 以下尺度；消息 / 动作 / 编排 / 持久化合同与 testid、aria-label 不随视觉改版变动。
+- 关联模块：AIAssistant / ai-workbench-tokens / ChatShell / ChatMessageList / ComposerBar / InspectorPanel / chatCards / ActionProposalCards

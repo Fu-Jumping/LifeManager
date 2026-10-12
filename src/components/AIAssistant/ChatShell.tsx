@@ -125,7 +125,7 @@ export const ChatShell = ({
             aria-label="回到底部"
             onClick={() => scrollToBottom(true)}
           >
-            <ArrowDownIcon size={11} strokeWidth={2.4} />
+            <ArrowDownIcon size={13} strokeWidth={2.4} />
           </button>
         ) : null}
         <footer

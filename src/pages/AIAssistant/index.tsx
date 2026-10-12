@@ -3932,7 +3932,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 onClick={() => handleQuickPhrase('本周复盘')}
               >
                 <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <MoonIcon size={16} strokeWidth={2} />
+                  <MoonIcon size={20} strokeWidth={2} />
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">本周复盘</span>
@@ -3946,7 +3946,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 onClick={() => handleQuickPhrase('学业陪跑')}
               >
                 <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <BookIcon size={16} strokeWidth={2} />
+                  <BookIcon size={20} strokeWidth={2} />
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">学业陪跑</span>
@@ -3960,7 +3960,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 onClick={() => handleQuickPhrase('快速记录')}
               >
                 <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <PenLineIcon size={16} strokeWidth={2} />
+                  <PenLineIcon size={20} strokeWidth={2} />
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">快速记录</span>
@@ -3974,7 +3974,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 onClick={() => handleQuickPhrase('本地回看')}
               >
                 <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <HistoryIcon size={16} strokeWidth={2} />
+                  <HistoryIcon size={20} strokeWidth={2} />
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">本地回看</span>
