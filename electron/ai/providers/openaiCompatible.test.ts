@@ -781,3 +781,173 @@ describe('openai-compatible provider reasoning effort', () => {
     });
   });
 });
+
+describe('openai-compatible provider runChat', () => {
+  it('sends plain chat completions with history and without response_format', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.siliconflow.com/v1/chat/completions');
+
+      const body = JSON.parse(String(init?.body));
+      expect(body.response_format).toBeUndefined();
+      expect(body.temperature).toBe(0.6);
+      expect(body.max_tokens).toBe(1200);
+      expect(body.messages).toEqual([
+        { role: 'system', content: 'system-prompt' },
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好呀。' },
+        { role: 'user', content: '继续聊' },
+      ]);
+
+      return createJsonResponse(200, {
+        id: 'chatcmpl_chat',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: '好的，我们接着聊。',
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'Qwen/Qwen3-8B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system-prompt',
+      messages: [
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好呀。' },
+        { role: 'user', content: '继续聊' },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
+      message: '对话完成',
+      text: '好的，我们接着聊。',
+    });
+  });
+
+  it('accumulates plain text from chat-completions SSE streams', async () => {
+    const fetchMock = vi.fn(async () => createEventStreamResponse([
+      'data: {"choices":[{"delta":{"content":"你好"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"，我在。"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ]));
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'Qwen/Qwen3-8B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('你好，我在。');
+  });
+
+  it('keeps reasoning effort and thinking-disable semantics for runChat', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning_effort).toBeUndefined();
+      expect(body.thinking).toEqual({ type: 'disabled' });
+
+      return createJsonResponse(200, {
+        choices: [{ message: { role: 'assistant', content: '好的。' } }],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    await provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    const explicitEffortMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning_effort).toBe('high');
+      expect(body.thinking).toBeUndefined();
+
+      return createJsonResponse(200, {
+        choices: [{ message: { role: 'assistant', content: '好的。' } }],
+      });
+    });
+
+    const explicitProvider = createOpenAICompatibleProvider({
+      fetchImpl: explicitEffortMock as typeof fetch,
+    });
+
+    await explicitProvider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+  });
+
+  it('uses the responses surface without a text format for runChat', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.openai.com/v1/responses');
+
+      const body = JSON.parse(String(init?.body));
+      expect(body.text).toBeUndefined();
+      expect(body.input).toHaveLength(2);
+
+      return createJsonResponse(200, {
+        id: 'resp_chat',
+        output_text: '你好呀，我在。',
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result).toMatchObject({
+      surface: 'responses',
+      text: '你好呀，我在。',
+    });
+  });
+});

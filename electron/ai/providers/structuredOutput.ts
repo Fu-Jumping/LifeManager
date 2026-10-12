@@ -369,6 +369,106 @@ export const parseResponsesStructuredBody = (text: string): unknown => {
   });
 };
 
+const extractPlainTextFromSse = (
+  text: string,
+  surface: AIValidationSurface,
+  options: {
+    extractDeltaText: (payload: unknown) => string;
+    extractCompletedText?: (payload: unknown) => string | null;
+    completedEventName?: string;
+    failureEventNames?: string[];
+  },
+): string => {
+  let accumulatedText = '';
+  let completedPayload: unknown = null;
+  const failureEventNames = new Set(options.failureEventNames ?? []);
+
+  parseSseEvents(text).forEach((event) => {
+    if (!event.data || event.data === '[DONE]') {
+      return;
+    }
+
+    const payload = parseJsonPayload(event.data, surface);
+
+    if (event.event === 'error' || failureEventNames.has(event.event)) {
+      throw new ProviderValidationHttpError(
+        200,
+        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        surface,
+      );
+    }
+
+    if (options.completedEventName && event.event === options.completedEventName) {
+      completedPayload = payload;
+      return;
+    }
+
+    accumulatedText += options.extractDeltaText(payload);
+  });
+
+  if (accumulatedText.trim()) {
+    return accumulatedText;
+  }
+
+  if (completedPayload && options.extractCompletedText) {
+    const completedText = options.extractCompletedText(completedPayload);
+    if (completedText) {
+      return completedText;
+    }
+  }
+
+  throw new ProviderValidationHttpError(
+    200,
+    'Provider returned an empty response',
+    surface,
+  );
+};
+
+export const extractResponsesPlainText = (text: string): string => {
+  if (!looksLikeSsePayload(text)) {
+    const payload = parseJsonPayload(text, 'responses');
+    const outputText = extractResponsesOutputText(payload);
+
+    if (!outputText) {
+      throw new ProviderValidationHttpError(
+        200,
+        'Provider returned an empty response',
+        'responses',
+      );
+    }
+
+    return outputText;
+  }
+
+  return extractPlainTextFromSse(text, 'responses', {
+    extractDeltaText: extractResponsesDeltaText,
+    extractCompletedText: extractResponsesOutputText,
+    completedEventName: 'response.completed',
+    failureEventNames: ['response.failed'],
+  });
+};
+
+export const extractChatPlainText = (text: string): string => {
+  if (!looksLikeSsePayload(text)) {
+    const payload = parseJsonPayload(text, 'chat-completions');
+    const outputText = extractChatCompletionText(payload);
+
+    if (!outputText) {
+      throw new ProviderValidationHttpError(
+        200,
+        'Provider returned an empty response',
+        'chat-completions',
+      );
+    }
+
+    return outputText;
+  }
+
+  return extractPlainTextFromSse(text, 'chat-completions', {
+    extractDeltaText: extractChatDeltaText,
+  });
+};
+
 export const parseChatCompletionsStructuredBody = (text: string): unknown => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'chat-completions');

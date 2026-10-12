@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
 import { setupAICoach } from './ai/coach';
+import { setupAIFreeformChat } from './ai/freeformChat';
 import { setupAIReflection } from './ai/reflection';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
@@ -615,6 +616,7 @@ if (acquiredSingleInstanceLock) {
   setupAIProviderValidation();
   setupAIInputParsing();
   setupAICoach();
+  setupAIFreeformChat();
   setupAIReflection();
   app.setAppUserModelId('com.lifemanager.app');
 

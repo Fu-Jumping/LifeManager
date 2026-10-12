@@ -14,6 +14,8 @@ import type {
 } from '../../../src/shared/ai/providerTypes';
 import type {
   AIProviderAdapter,
+  ProviderChatRequest,
+  ProviderChatSuccess,
   ProviderListModelsRequest,
   ProviderParseRequest,
   ProviderParseSuccess,
@@ -24,6 +26,8 @@ import { ProviderValidationHttpError } from '../providerRegistry';
 import {
   parseChatCompletionsStructuredBody,
   parseResponsesStructuredBody,
+  extractChatPlainText,
+  extractResponsesPlainText,
 } from './structuredOutput';
 
 const parseErrorMessage = async (response: Response): Promise<string> => {
@@ -177,14 +181,40 @@ const shouldDisableThinking = (
   return false;
 };
 
-const buildParseBody = (
-  surface: AIValidationSurface,
-  request: ProviderParseRequest,
-): Record<string, unknown> => {
+const buildReasoningExtras = (
+  request: Pick<ProviderParseRequest, 'providerPreset' | 'model' | 'reasoningEffort'>,
+): {
+  chatExtras: Record<string, unknown>;
+  responsesExtras: Record<string, unknown>;
+} => {
   // 显式思考强度映射为真实请求参数；default/缺省不发送，跟随服务商默认。
   const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
     ? request.reasoningEffort
     : null;
+
+  return {
+    // 显式选择思考强度时尊重用户决定，不再自动注入「禁用思考」。
+    chatExtras: {
+      ...(!explicitReasoningEffort && shouldDisableThinking(request.providerPreset, request.model)
+        ? {
+            thinking: {
+              type: 'disabled',
+            },
+          }
+        : {}),
+      ...(explicitReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
+    },
+    responsesExtras: explicitReasoningEffort
+      ? { reasoning: { effort: explicitReasoningEffort } }
+      : {},
+  };
+};
+
+const buildParseBody = (
+  surface: AIValidationSurface,
+  request: ProviderParseRequest,
+): Record<string, unknown> => {
+  const { chatExtras, responsesExtras } = buildReasoningExtras(request);
 
   if (surface === 'responses') {
     return {
@@ -201,7 +231,7 @@ const buildParseBody = (
       ],
       max_output_tokens: 900,
       ...(request.enableStreaming ? { stream: true } : {}),
-      ...(explicitReasoningEffort ? { reasoning: { effort: explicitReasoningEffort } } : {}),
+      ...responsesExtras,
       text: {
         format: {
           type: 'json_schema',
@@ -223,18 +253,31 @@ const buildParseBody = (
     response_format: {
       type: 'json_object',
     },
-    // 显式选择思考强度时尊重用户决定，不再自动注入「禁用思考」。
-    ...(!explicitReasoningEffort && shouldDisableThinking(request.providerPreset, request.model)
-      ? {
-          thinking: {
-            type: 'disabled',
-          },
-        }
-      : {}),
-    ...(explicitReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
+    ...chatExtras,
     temperature: 0.2,
     max_tokens: 900,
   };
+};
+
+const getChatSuccessMessage = (
+  providerPreset: ProviderValidationRequest['providerPreset'],
+  surface: AIValidationSurface,
+): string => {
+  if (!isProviderFallbackSurface(providerPreset, surface)) {
+    return '对话完成';
+  }
+
+  return '对话完成，但当前 endpoint 使用兼容回退链路';
+};
+
+const extractChatSurfaceText = async (
+  surface: AIValidationSurface,
+  response: Response,
+): Promise<string> => {
+  const text = await response.text();
+  return surface === 'responses'
+    ? extractResponsesPlainText(text)
+    : extractChatPlainText(text);
 };
 
 const getSuccessMessage = (
@@ -424,6 +467,109 @@ export const createOpenAICompatibleProvider = (deps: {
         surface: resolvedFallbackSurface,
         message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'parse'),
         rawResult: await parseStructuredResult(resolvedFallbackSurface, fallbackResponse),
+      };
+    },
+    runChat: async (
+      request: ProviderChatRequest,
+    ): Promise<ProviderChatSuccess> => {
+      getAIProviderPreset(request.providerPreset);
+      const primarySurface = getProviderPrimarySurface(request.providerPreset);
+      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const authHeaders = {
+        Authorization: `Bearer ${request.apiKey}`,
+      };
+      const { chatExtras, responsesExtras } = buildReasoningExtras(request);
+      const historyMessages = request.messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+
+      const buildChatBody = (surface: AIValidationSurface): Record<string, unknown> => {
+        if (surface === 'responses') {
+          return {
+            model: request.model,
+            input: [
+              {
+                role: 'system',
+                content: [{ type: 'input_text', text: request.systemPrompt }],
+              },
+              ...historyMessages.map((message) => ({
+                role: message.role,
+                content: [{ type: 'input_text', text: message.content }],
+              })),
+            ],
+            max_output_tokens: request.maxTokens ?? 1200,
+            ...(request.enableStreaming ? { stream: true } : {}),
+            ...responsesExtras,
+          };
+        }
+
+        return {
+          model: request.model,
+          messages: [
+            { role: 'system', content: request.systemPrompt },
+            ...historyMessages,
+          ],
+          ...(request.enableStreaming ? { stream: true } : {}),
+          ...chatExtras,
+          temperature: request.temperature ?? 0.6,
+          max_tokens: request.maxTokens ?? 1200,
+        };
+      };
+
+      const primaryResponse = await postJson(
+        fetchImpl,
+        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
+        authHeaders,
+        buildChatBody(primarySurface),
+        request.timeoutMs,
+        primarySurface,
+      );
+
+      if (primaryResponse.ok) {
+        return {
+          surface: primarySurface,
+          message: getChatSuccessMessage(request.providerPreset, primarySurface),
+          text: await extractChatSurfaceText(primarySurface, primaryResponse),
+        };
+      }
+
+      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
+      const canFallback =
+        Boolean(fallbackSurface)
+        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
+
+      if (!canFallback) {
+        throw new ProviderValidationHttpError(
+          primaryResponse.status,
+          primaryErrorMessage,
+          primarySurface,
+        );
+      }
+
+      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
+      const fallbackResponse = await postJson(
+        fetchImpl,
+        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
+        authHeaders,
+        buildChatBody(resolvedFallbackSurface),
+        request.timeoutMs,
+        resolvedFallbackSurface,
+      );
+
+      if (!fallbackResponse.ok) {
+        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
+        throw new ProviderValidationHttpError(
+          fallbackResponse.status,
+          fallbackErrorMessage,
+          resolvedFallbackSurface,
+        );
+      }
+
+      return {
+        surface: resolvedFallbackSurface,
+        message: getChatSuccessMessage(request.providerPreset, resolvedFallbackSurface),
+        text: await extractChatSurfaceText(resolvedFallbackSurface, fallbackResponse),
       };
     },
   };

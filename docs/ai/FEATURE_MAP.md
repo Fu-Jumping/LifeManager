@@ -462,7 +462,9 @@
   - `src/App.tsx` 中的全局 AI 抽屉
 - 解析与提示词：
   - `electron/ai/parseInput.ts`
+  - `electron/ai/freeformChat.ts`（空提取时的自由对话兜底面，IPC `ai:freeform-chat`）
   - `src/shared/ai/prompts.ts`
+  - `src/shared/ai/freeformChatPrompt.ts`
   - `src/shared/ai/schemas.ts`
   - `src/shared/ai/taskDateResolution.ts`
 - 近期收口点：

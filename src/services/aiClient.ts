@@ -3,6 +3,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIFreeformChatInput,
+  AIFreeformChatResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../types/ai';
@@ -14,6 +16,9 @@ export interface AIClientService {
   runCoach: (
     input: AIAssistantCoachInput,
   ) => Promise<AIAssistantCoachResponse>;
+  runFreeformChat: (
+    input: AIFreeformChatInput,
+  ) => Promise<AIFreeformChatResponse>;
   runReflection: (
     input: AIReflectionLetterInput,
   ) => Promise<AIReflectionLetterResponse>;
@@ -33,6 +38,13 @@ export const createAIClientService = (): AIClientService => ({
     }
 
     return window.electronAPI.aiCoach(input);
+  },
+  runFreeformChat: async (input) => {
+    if (!window.electronAPI?.aiFreeformChat) {
+      throw new Error('aiFreeformChat is unavailable');
+    }
+
+    return window.electronAPI.aiFreeformChat(input);
   },
   runReflection: async (input) => {
     if (!window.electronAPI?.aiGenerateReflectionLetter) {

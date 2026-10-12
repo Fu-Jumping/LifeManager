@@ -48,6 +48,7 @@ const {
   readAllMemoryCardsMock,
   aiSecretStatusChangedEventName,
   aiModelDiscoveryListModelsMock,
+  runFreeformChatMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
@@ -58,6 +59,7 @@ const {
   readAllWeeklyReviewsMock: vi.fn(async () => []),
   parseInputMock: vi.fn(),
   runCoachMock: vi.fn(),
+  runFreeformChatMock: vi.fn(),
   updateTaskFieldsMock: vi.fn(async () => ({ changed: true, task: undefined, tasks: [] })),
   saveTaskMock: vi.fn(async () => ({ task: undefined, tasks: [], created: false })),
   softDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
@@ -102,6 +104,7 @@ vi.mock('../../services/aiClient', () => ({
   aiClientService: {
     parseInput: parseInputMock,
     runCoach: runCoachMock,
+    runFreeformChat: runFreeformChatMock,
   },
 }));
 
@@ -359,6 +362,21 @@ const createParseSuccessResult = (parsedOverrides: Record<string, unknown> = {})
   error: null,
 });
 
+const createFreeformChatSuccessResult = (replyText = '这是助手的自由回复。') => ({
+  ok: true as const,
+  providerPreset: 'openai' as const,
+  providerKind: 'openai-compatible' as const,
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-4.1-mini',
+  surface: 'responses' as const,
+  readiness: 'green' as const,
+  repliedAt: '2026-04-18T08:30:00.000Z',
+  latencyMs: 80,
+  message: '对话完成',
+  replyText,
+  error: null,
+});
+
 const MAIN_PARSE_ACTION_LABELS = [
   '开始解析',
   '整理今日内容',
@@ -602,6 +620,7 @@ describe('AIAssistantPage', () => {
     localStorage.clear();
     readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
     readStatusMock.mockResolvedValue(createSecretStatus());
+    runFreeformChatMock.mockResolvedValue(createFreeformChatSuccessResult());
     aiModelDiscoveryListModelsMock.mockResolvedValue(createModelDiscoveryResult());
     readAllTasksMock.mockResolvedValue([]);
     findByIdTaskMock.mockResolvedValue(undefined);
@@ -688,8 +707,43 @@ describe('AIAssistantPage', () => {
         input: '帮我记录一个任务',
       }));
     });
-    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
     expect(screen.queryByText('先完成连接测试。')).not.toBeInTheDocument();
+  });
+
+  it('空提取时升级为自由对话并携带最近会话历史', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '你好',
+        history: [],
+      }));
+    });
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    // 第二轮应带上第一轮的问答，且不含乐观占位的当前输入。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '继续聊',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        input: '继续聊',
+        history: [
+          { role: 'user', content: '你好' },
+          { role: 'assistant', content: '这是助手的自由回复。' },
+        ],
+      }));
+    });
   });
 
   it('未验证状态下解析失败会把真实错误作为助手消息自然展示', async () => {
@@ -733,7 +787,7 @@ describe('AIAssistantPage', () => {
     // 侧边栏条目标题会与首条用户消息同文，必须在对话流内断言消息可见。
     const stream = await screen.findByTestId('ai-chat-stream');
     expect(await within(stream).findByText('今天记录一个任务')).toBeInTheDocument();
-    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
 
     await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
 
@@ -946,7 +1000,7 @@ describe('AIAssistantPage', () => {
     await act(async () => {
       resolveParse?.(createParseSuccessResult());
     });
-    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
   });
 
   it('restores the last active conversation from the persisted pointer', async () => {

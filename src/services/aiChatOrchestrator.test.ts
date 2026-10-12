@@ -15,6 +15,7 @@ import type {
   AIAssistantParseResult,
   AIActionExecution,
   AIActionProposal,
+  AIFreeformChatResponse,
   AIModelRuntimeSettings,
   AIReflectionLetterResponse,
   WeeklyReflectionPack,
@@ -65,6 +66,37 @@ const createParseResult = (): AIAssistantParseResult => ({
       },
     ],
   },
+  error: null,
+});
+
+const createEmptyParseResult = (): AIAssistantParseResult => ({
+  ok: true,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible',
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-test',
+  surface: 'responses',
+  readiness: 'green',
+  parsedAt: AI_CHAT_FIXTURE_NOW,
+  latencyMs: 1,
+  message: 'ok',
+  warnings: [],
+  parsed: createEmptyAIAssistantParsePayload(),
+  error: null,
+});
+
+const createFreeformChatResult = (): AIFreeformChatResponse => ({
+  ok: true,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible',
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  normalizedModel: 'gpt-test',
+  surface: 'responses',
+  readiness: 'green',
+  repliedAt: AI_CHAT_FIXTURE_NOW,
+  latencyMs: 1,
+  message: '对话完成',
+  replyText: '你好呀，我在。今天想聊点什么，或者要记录点什么？',
   error: null,
 });
 
@@ -160,6 +192,7 @@ const createHarness = (overrides: {
   buildActionProposals?: ReturnType<typeof vi.fn>;
   parseInput?: ReturnType<typeof vi.fn>;
   coach?: ReturnType<typeof vi.fn>;
+  freeformChat?: ReturnType<typeof vi.fn>;
   executeAIActionProposal?: ReturnType<typeof vi.fn>;
   runAIWebSearch?: ReturnType<typeof vi.fn>;
   runReflection?: ReturnType<typeof vi.fn>;
@@ -168,6 +201,7 @@ const createHarness = (overrides: {
   const snapshot = overrides.snapshot ?? createAIChatScenarioSnapshot();
   const parseInput = overrides.parseInput ?? vi.fn(async () => createParseResult());
   const coach = overrides.coach ?? vi.fn(async () => createCoachResult());
+  const freeformChat = overrides.freeformChat ?? vi.fn(async () => createFreeformChatResult());
   const buildContextPack = vi.fn(() => ({
     source: 'ai-assistant',
     activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
@@ -237,6 +271,7 @@ const createHarness = (overrides: {
   const orchestrator = createAIChatOrchestrator({
     parseInput,
     coach,
+    freeformChat,
     buildContextPack,
     searchContextPack,
     buildActionProposals: overrides.buildActionProposals,
@@ -258,6 +293,7 @@ const createHarness = (overrides: {
     snapshot,
     parseInput,
     coach,
+    freeformChat,
     buildContextPack,
     searchContextPack,
     executeAIActionProposal,
@@ -555,5 +591,151 @@ describe('aiChatOrchestrator', () => {
 
     expect(harness.runReflection).not.toHaveBeenCalled();
     expect(harness.coach).toHaveBeenCalledTimes(1);
+  });
+
+  it('escalates empty capture results to freeform chat without a candidate card', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const result = await runTurn(harness, '你好');
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.assistantMessage.text).toBe('你好呀，我在。今天想聊点什么，或者要记录点什么？');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
+  });
+
+  it('passes session chat history to the freeform chat fallback', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '继续聊',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      chatHistory: [
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好呀。' },
+      ],
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(harness.freeformChat).toHaveBeenCalledWith(expect.objectContaining({
+      input: '继续聊',
+      history: [
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好呀。' },
+      ],
+    }));
+  });
+
+  it('falls back to parse clarifications when freeform chat fails on empty capture', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          clarifications: ['请提供更多细节，比如今天的学习情况或计划。'],
+        },
+      })),
+      freeformChat: vi.fn(async () => {
+        throw new Error('provider down');
+      }),
+    });
+
+    const result = await runTurn(harness, '嗯');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.assistantMessage.text).toBe('请提供更多细节，比如今天的学习情况或计划。');
+  });
+
+  it('returns an honest notice when both capture and freeform chat produce nothing', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+      freeformChat: vi.fn(async () => ({
+        ...createFreeformChatResult(),
+        ok: false,
+        replyText: '',
+        error: { code: 'timeout', retryable: true, message: '对话生成超时' },
+      })),
+    });
+
+    const result = await runTurn(harness, '在吗');
+
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.assistantMessage.text).toContain('没有整理出可确认的内容');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
+  });
+
+  it('keeps parse error messages clean without a candidate card', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        ok: false,
+        message: '解析超时',
+        error: { code: 'timeout', retryable: true, message: '解析超时' },
+      })),
+    });
+
+    const result = await runTurn(harness, '今天写了记录');
+
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.assistantMessage.text).toBe('解析超时');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
+  });
+
+  it('shows clarification questions without a candidate card when capture has no candidates', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          clarificationQuestions: [
+            {
+              id: 'clarify-1',
+              question: '想记录成任务还是总结？',
+              selectionMode: 'single',
+              options: [
+                { id: 'task', label: '任务', contextAppend: '记录成任务' },
+                { id: 'summary', label: '总结', contextAppend: '记录成总结' },
+              ],
+            },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '记一下这件事');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text', 'clarification']);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(false);
+  });
+
+  it('routes last-record questions to local recall instead of capture', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const result = await runTurn(harness, '上次有记录是哪天');
+
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.searchContextPack).toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text', 'citations']);
   });
 });

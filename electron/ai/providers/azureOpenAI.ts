@@ -2,6 +2,8 @@ import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/provi
 import { isExplicitAIReasoningEffort } from '../../../src/shared/ai/modelRuntimeSettings';
 import type {
   AIProviderAdapter,
+  ProviderChatRequest,
+  ProviderChatSuccess,
   ProviderListModelsRequest,
   ProviderParseRequest,
   ProviderParseSuccess,
@@ -9,7 +11,10 @@ import type {
   ProviderValidationSuccess,
 } from '../providerRegistry';
 import { ProviderValidationHttpError } from '../providerRegistry';
-import { parseResponsesStructuredBody } from './structuredOutput';
+import {
+  extractResponsesPlainText,
+  parseResponsesStructuredBody,
+} from './structuredOutput';
 
 const parseErrorMessage = async (response: Response): Promise<string> => {
   try {
@@ -213,6 +218,59 @@ export const createAzureOpenAIProvider = (deps: {
         surface: 'responses',
         message: '解析完成',
         rawResult: parseResponsesStructuredBody(await response.text()),
+      };
+    },
+    runChat: async (
+      request: ProviderChatRequest,
+    ): Promise<ProviderChatSuccess> => {
+      let response: Response;
+      try {
+        response = await fetchImpl(`${request.baseUrl}/responses`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-key': request.apiKey,
+          },
+          body: JSON.stringify({
+            model: request.model,
+            input: [
+              {
+                role: 'system',
+                content: [{ type: 'input_text', text: request.systemPrompt }],
+              },
+              ...request.messages.map((message) => ({
+                role: message.role,
+                content: [{ type: 'input_text', text: message.content }],
+              })),
+            ],
+            max_output_tokens: request.maxTokens ?? 1200,
+            ...(request.enableStreaming ? { stream: true } : {}),
+            ...(isExplicitAIReasoningEffort(request.reasoningEffort)
+              ? { reasoning: { effort: request.reasoningEffort } }
+              : {}),
+          }),
+          signal: createAbortSignal(request.timeoutMs),
+        });
+      } catch (error) {
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new Error('timeout');
+        }
+
+        throw new Error('network:responses');
+      }
+
+      if (!response.ok) {
+        throw new ProviderValidationHttpError(
+          response.status,
+          await parseErrorMessage(response),
+          'responses',
+        );
+      }
+
+      return {
+        surface: 'responses',
+        message: '对话完成',
+        text: extractResponsesPlainText(await response.text()),
       };
     },
   };

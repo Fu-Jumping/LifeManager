@@ -30,6 +30,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIFreeformChatInput,
+  AIFreeformChatResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from './types/ai';
@@ -165,6 +167,9 @@ declare global {
       aiCoach?: (
         input: AIAssistantCoachInput,
       ) => Promise<AIAssistantCoachResponse>;
+      aiFreeformChat?: (
+        input: AIFreeformChatInput,
+      ) => Promise<AIFreeformChatResponse>;
       aiGenerateReflectionLetter?: (
         input: AIReflectionLetterInput,
       ) => Promise<AIReflectionLetterResponse>;

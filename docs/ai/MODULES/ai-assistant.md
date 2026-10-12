@@ -128,6 +128,29 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 测试：`modelIdClassification.test.ts` + `modelDiscovery.test.ts` 过滤回归 + `modelRuntimeSettings.test.ts` 帮助函数 + `ReasoningEffortSelect.test.tsx` + `ComposerBar.test.tsx` 接线 + `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 请求体断言 + `index.test.tsx` 思考强度落会话用例。
 
+#### 2.1.7 对话兜底链路 freeform chat（2026-10-12，当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-freeform-chat.md`（已完成）。
+
+**问题**：编排器把所有不命中专用分支（周复盘/联网搜索/动作提案/只读查询/建议/回忆）的消息都送进 capture 结构化提取；提取 prompt 明确禁止自然语言正文，闲聊类输入只会得到空候选 + 模型塞进 `clarifications` 的自然回应（界面不显示），最终用户看到的是固定话术「我已把这段内容整理成候选项…」+「0 条候选待确认」假成功卡——即"对话完全不可用"。
+
+**新增纯文本对话面**：provider 适配器（openai-compatible 与 azure-openai）在既有 `parseInput`（JSON 结构化）之外新增 `runChat`（无 `response_format`/`text.format` 的纯文本请求；chat 面默认 `temperature: 0.6`、`max_tokens: 1200`；思考强度与自动禁思考语义和 parse 完全一致，公共逻辑在 `buildReasoningExtras`）；SSE/非 SSE 纯文本提取在 `structuredOutput.ts` 的 `extractChatPlainText` / `extractResponsesPlainText`。
+
+**主进程模块**：`electron/ai/freeformChat.ts`（IPC `ai:freeform-chat`，`freeformChatWithAI`），模式对齐 coach：preflight 中文报错（缺 key/baseUrl/model/input）、超时规则同款（默认 20s、官方 chat 主面 45s）、错误映射含 `invalid-json`（空回复 200 也算失败）。系统提示词 `src/shared/ai/freeformChatPrompt.ts`：人设允许自然语言对话、禁止编造本地数据、提示可把记录内容发全走候选。会话历史在主进程 `normalizeHistory` 再截断最近 12 条。
+
+**编排器升级逻辑**（`aiChatOrchestrator.ts` 的 `handleCapture`）：
+
+- parse 失败（`ok:false`）→ 只展示错误文本，不再追加空 candidate-set（修复失败也挂"0 条候选"卡的小 bug）
+- parse 成功且有真实候选（`hasMeaningfulCandidates`：任务/更新/进度/专注/饮食/习惯/睡眠/饮水/总结草稿/记忆任一非空）→ 行为不变（话术 + 澄清 + 候选卡）
+- parse 成功但只有澄清问题、无候选 → 文本 + clarification block，不挂候选卡
+- parse 成功且完全无候选 → 升级 `freeformChat`（带 `chatHistory` 会话历史）：成功则展示模型自然语言回复；失败降级为 `clarifications` 文案；再失败给出诚实提示（不再伪装成功）
+
+**页面接线**：`handleSendChatMessage` 从 `chatController.messages` 构造 `chatHistory`（`status === 'complete'` 且有文本，排除 `ai-chat-optimistic:` 前缀的乐观占位，取最近 12 条），经 `RunAIChatTurnInput.chatHistory` 传入；`aiClientService.runFreeformChat` → `window.electronAPI.aiFreeformChat`。
+
+**顺带修复**：`isRecallQuestion` 关键词补 `上次|哪天|哪一天`——「上次有记录是哪天」这类本地可回答问题此前漏进 capture，现在走本地回忆分支。
+
+测试：`freeformChat.test.ts`（10 例：双面请求体/历史截断/SSE 累积/preflight/错误映射）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` runChat 用例 + `aiChatOrchestrator.test.ts` 升级与降级链路（7 例）+ `index.test.tsx` 空提取升级与历史接线（乐观占位排除）用例。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

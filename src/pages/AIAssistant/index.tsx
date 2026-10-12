@@ -131,6 +131,7 @@ import type {
   AIChatBlock,
   AIChatMessage,
   AIChatSession,
+  AIFreeformChatHistoryEntry,
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
@@ -142,6 +143,9 @@ import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
 const { Paragraph, Text, Title } = Typography;
+
+/** 自由对话兜底携带的会话历史上限（与主进程 normalizeHistory 的截断保持同量级）。 */
+const MAX_CHAT_HISTORY_ENTRIES = 12;
 
 export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
@@ -1242,6 +1246,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
 
     const snapshot = await getDB();
+    // 自由对话兜底用：最近会话文本历史；排除乐观占位消息（当前输入会作为 input 单独发送）。
+    const chatHistory: AIFreeformChatHistoryEntry[] = chatController.messages
+      .filter((message) => (
+        message.status === 'complete'
+        && !message.id.startsWith('ai-chat-optimistic:')
+        && (message.text ?? '').trim().length > 0
+      ))
+      .slice(-MAX_CHAT_HISTORY_ENTRIES)
+      .map((message) => ({
+        role: message.role === 'user' ? 'user' as const : 'assistant' as const,
+        content: (message.text ?? '').trim(),
+      }));
     const result = await runAIChatTurn({
       sessionId: activeChatId,
       text,
@@ -1257,6 +1273,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       toolState: chatToolState,
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
+      chatHistory,
       ...(reflectionConsent
         ? {
           reflectionOptions: {

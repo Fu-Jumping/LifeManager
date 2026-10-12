@@ -550,6 +550,66 @@ export type AIAssistantCoachResponse =
 export type AIAssistantParseRequest = AIAssistantParseInput;
 export type AIAssistantParseResponse = AIAssistantParseResult;
 export type AIAssistantCoachRequest = AIAssistantCoachInput;
+
+export interface AIFreeformChatContext {
+  currentDate: string;
+  timezone: string;
+  currentPage?: string;
+  sourceLabel?: string;
+  contextSummary?: string;
+}
+
+export interface AIFreeformChatHistoryEntry {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AIFreeformChatInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
+  input: string;
+  history: AIFreeformChatHistoryEntry[];
+  context: AIFreeformChatContext;
+}
+
+export type AIFreeformChatErrorCode = AIAssistantParseErrorCode;
+
+export interface AIFreeformChatError {
+  code: AIFreeformChatErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export interface AIFreeformChatResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  repliedAt: string;
+  latencyMs: number;
+  message: string;
+  replyText: string;
+}
+
+export interface AIFreeformChatSuccessResult extends AIFreeformChatResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIFreeformChatFailureResult extends AIFreeformChatResultBase {
+  ok: false;
+  error: AIFreeformChatError;
+}
+
+export type AIFreeformChatResponse =
+  | AIFreeformChatSuccessResult
+  | AIFreeformChatFailureResult;
 export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;
 
 export interface AIReflectionCoverage {

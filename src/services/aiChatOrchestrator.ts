@@ -30,6 +30,7 @@ import type {
   AIChatBlock,
   AIChatMessage,
   AIClarificationState,
+  AIFreeformChatHistoryEntry,
   AIModelRuntimeSettings,
 } from '../types/ai';
 import type { DBData } from '../types';
@@ -50,6 +51,8 @@ export interface RunAIChatTurnInput {
   toolState: AIAssistantDefaultToolState;
   activeDate: string;
   weekRange: { start: string; end: string };
+  /** 自由对话兜底专用：最近会话历史（user/assistant 文本，页面侧裁剪）。 */
+  chatHistory?: AIFreeformChatHistoryEntry[];
   /** 周复盘分支专用：外发确认弹层的用户选择（日记摘要是否随发）。 */
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
@@ -75,6 +78,7 @@ export interface AIWebSearchResult {
 export interface AIChatOrchestratorDeps {
   parseInput?: (input: AIAssistantParseInput) => Promise<AIAssistantParseResult>;
   coach?: typeof aiClientService.runCoach;
+  freeformChat?: typeof aiClientService.runFreeformChat;
   runReflection?: typeof aiClientService.runReflection;
   buildContextPack?: typeof buildAIAssistantContextPack;
   searchContextPack?: typeof searchAIAssistantContextPack;
@@ -137,7 +141,7 @@ const createAssistantMessage = (
 
 const isRecallQuestion = (text: string): boolean =>
   /[?？]/u.test(text)
-  || /之前|上周|以前|哪些|什么记录|记得/u.test(text);
+  || /之前|上次|上周|以前|哪些|什么记录|记得|哪天|哪一天/u.test(text);
 
 const isAdviceQuestion = (text: string): boolean =>
   /建议|怎么办|怎么做|规划|怎么样|如何/u.test(text);
@@ -257,6 +261,7 @@ export const createAIChatOrchestrator = (
 ): AIChatOrchestrator => {
   const parseInput = deps.parseInput ?? aiClientService.parseInput;
   const coach = deps.coach ?? aiClientService.runCoach;
+  const freeformChat = deps.freeformChat ?? aiClientService.runFreeformChat;
   const runReflection = deps.runReflection ?? aiClientService.runReflection;
   const buildContextPack = deps.buildContextPack ?? buildAIAssistantContextPack;
   const searchContextPack = deps.searchContextPack ?? searchAIAssistantContextPack;
@@ -505,20 +510,109 @@ export const createAIChatOrchestrator = (
     ]);
   };
 
+  const runFreeformChatTurn = async (
+    input: RunAIChatTurnInput,
+  ): Promise<string | null> => {
+    try {
+      const result = await freeformChat({
+        providerPreset: input.provider.providerPreset,
+        baseUrl: input.provider.baseUrl,
+        model: input.provider.model ?? input.runtimeSettings.model,
+        enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+        reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
+        input: input.text,
+        history: input.chatHistory ?? [],
+        context: {
+          currentDate: input.activeDate,
+          timezone: 'Asia/Shanghai',
+          currentPage: input.entry.currentPage,
+          sourceLabel: input.entry.sourceLabel,
+          contextSummary: input.entry.contextSummary,
+        },
+      });
+
+      const replyText = result.ok ? result.replyText.trim() : '';
+      return replyText || null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** 候选载荷里是否存在值得展示确认卡的真实内容（澄清文案不算）。 */
+  const hasMeaningfulCandidates = (payload: AIAssistantParsePayload): boolean =>
+    payload.tasks.length > 0
+    || payload.taskUpdates.length > 0
+    || (payload.projectProgressCandidates?.length ?? 0) > 0
+    || payload.focusCandidates.length > 0
+    || payload.dietCandidates.length > 0
+    || payload.habitRecordCandidates.length > 0
+    || payload.habitCandidates.length > 0
+    || (payload.memoryDrafts?.length ?? 0) > 0
+    || payload.sleepCandidate !== null
+    || payload.waterCandidate !== null
+    || payload.dailySummaryDraft !== null
+    || payload.weeklyReviewDraft !== null;
+
   const handleCapture = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
     const result = await parseInput(createParseInput(input));
 
+    if (!result.ok) {
+      return complete(input, [
+        {
+          kind: 'text',
+          text: result.message,
+        },
+      ]);
+    }
+
+    if (!hasMeaningfulCandidates(result.parsed)) {
+      if (result.parsed.clarificationQuestions.length > 0) {
+        return complete(input, [
+          {
+            kind: 'text',
+            text: '我需要先确认几个问题，才能整理出可靠的内容。',
+          },
+          {
+            kind: 'clarification',
+            questions: result.parsed.clarificationQuestions,
+          },
+        ]);
+      }
+
+      // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
+      // 失败再降级为提取阶段的澄清文案，避免“0 条候选”的假成功。
+      const freeformReply = await runFreeformChatTurn(input);
+      if (freeformReply) {
+        return complete(input, [
+          {
+            kind: 'text',
+            text: freeformReply,
+          },
+        ]);
+      }
+
+      const clarificationText = result.parsed.clarifications
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .join('\n');
+      return complete(input, [
+        {
+          kind: 'text',
+          text: clarificationText
+            || '这轮没有整理出可确认的内容，模型对话也暂时没有回应，可以换个说法或稍后再试。',
+        },
+      ]);
+    }
+
     const blocks: AIChatBlock[] = [
       {
         kind: 'text',
-        text: result.ok
-          ? '我已把这段内容整理成候选项，你可以继续确认或编辑。'
-          : result.message,
+        text: '我已把这段内容整理成候选项，你可以继续确认或编辑。',
       },
     ];
-    if (result.ok && result.parsed.clarificationQuestions.length > 0) {
+    if (result.parsed.clarificationQuestions.length > 0) {
       blocks.push({
         kind: 'clarification',
         questions: result.parsed.clarificationQuestions,

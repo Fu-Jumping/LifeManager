@@ -218,3 +218,91 @@ describe('azure-openai provider streaming', () => {
     });
   });
 });
+
+const createJsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json',
+    },
+  });
+
+describe('azure-openai provider runChat', () => {
+  it('runs plain responses chat without a text format', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://example-resource.openai.azure.com/openai/v1/responses');
+      expect(init?.headers).toMatchObject({
+        'api-key': 'azure-secret',
+      });
+
+      const body = JSON.parse(String(init?.body));
+      expect(body.text).toBeUndefined();
+      expect(body.max_output_tokens).toBe(1200);
+      expect(body.reasoning).toBeUndefined();
+      expect(body.input).toEqual([
+        {
+          role: 'system',
+          content: [{ type: 'input_text', text: 'system-prompt' }],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'input_text', text: '你好' }],
+        },
+      ]);
+
+      return createJsonResponse(200, {
+        id: 'resp_azure_chat',
+        output_text: '你好呀，我在。',
+      });
+    });
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result).toMatchObject({
+      surface: 'responses',
+      message: '对话完成',
+      text: '你好呀，我在。',
+    });
+  });
+
+  it('maps an explicit reasoning effort to reasoning.effort for runChat', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning).toEqual({ effort: 'high' });
+
+      return createJsonResponse(200, {
+        id: 'resp_azure_chat_effort',
+        output_text: '好的。',
+      });
+    });
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('好的。');
+  });
+});

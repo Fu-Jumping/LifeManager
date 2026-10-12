@@ -45,6 +45,22 @@ export interface ProviderParseSuccess {
   rawResult: unknown;
 }
 
+export interface ProviderChatRequest extends ProviderValidationRequest {
+  enableStreaming?: boolean;
+  /** 显式思考强度：default/缺省不发送参数，low/medium/high 映射 reasoning_effort。 */
+  reasoningEffort?: AIModelReasoningEffort;
+  systemPrompt: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  temperature?: number;
+  maxTokens?: number;
+}
+
+export interface ProviderChatSuccess {
+  surface: AIValidationSurface;
+  message: string;
+  text: string;
+}
+
 export class ProviderValidationHttpError extends Error {
   statusCode: number;
   surface: AIValidationSurface;
@@ -72,6 +88,9 @@ export interface AIProviderAdapter {
   parseInput: (
     request: ProviderParseRequest,
   ) => Promise<ProviderParseSuccess>;
+  runChat: (
+    request: ProviderChatRequest,
+  ) => Promise<ProviderChatSuccess>;
 }
 
 export interface AIProviderRegistry {

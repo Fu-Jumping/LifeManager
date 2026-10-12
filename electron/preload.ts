@@ -13,6 +13,8 @@ import type {
   AIAssistantCoachResponse,
   AIAssistantParseInput,
   AIAssistantParseResult,
+  AIFreeformChatInput,
+  AIFreeformChatResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../src/types/ai';
@@ -84,6 +86,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     input: AIAssistantCoachInput,
   ): Promise<AIAssistantCoachResponse> =>
     ipcRenderer.invoke('ai:coach', input),
+  aiFreeformChat: (
+    input: AIFreeformChatInput,
+  ): Promise<AIFreeformChatResponse> =>
+    ipcRenderer.invoke('ai:freeform-chat', input),
   aiGenerateReflectionLetter: (
     input: AIReflectionLetterInput,
   ): Promise<AIReflectionLetterResponse> =>
