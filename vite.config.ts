@@ -67,6 +67,13 @@ const rendererOnly = process.env.LM_RENDERER_ONLY === '1'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // 固定绑 IPv4 回环：Vite 7 的 host:'localhost' 在本机会只绑 ::1（IPv6），
+  // 而 Electron/Chromium 加载 localhost 时走 127.0.0.1（IPv4）被拒，
+  // 表现为 dev 窗口空白 + ERR_CONNECTION_REFUSED。固定 127.0.0.1 后
+  // vite-plugin-electron 注入的 VITE_DEV_SERVER_URL 也是同一字面地址。
+  server: {
+    host: '127.0.0.1',
+  },
   plugins: [
     react(),
     {

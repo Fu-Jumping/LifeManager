@@ -236,6 +236,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-10-12
+- 错误现象：`npm run dev` 启动后 Electron 窗口空白，日志报 `Failed to load VITE_DEV_SERVER_URL Error: ERR_CONNECTION_REFUSED (-102) loading 'http://localhost:5173/'`；此时 Vite 实际只绑定 IPv6 回环 `[::1]:5173`（netstat 可见），Electron/Chromium 以 IPv4 `127.0.0.1` 连接被拒，页面完全无法加载。
+- 错误方向：首轮验证时把该报错当作自动化执行环境的网络限制——用「改动前基线同样复现」归因为环境问题就结束了，没有意识到用户真实终端同样复现；开发配置从未固定 `server.host`，长期依赖 Vite 对 `localhost` 的默认解析行为，环境（Node/Vite 升级改变解析顺序）一变就断。
+- 正确做法：`vite.config.ts` 固定 `server.host: '127.0.0.1'`，让 vite-plugin-electron 注入的 `VITE_DEV_SERVER_URL` 与实际监听栈是同一个 IPv4 字面地址，双方都不经 `localhost` 名字解析；仓库既有视觉 QA 脚本一直用 `--host 127.0.0.1` 且工作正常，本应早作为默认口径。验证必须确认：启动日志 `Local:` 打印 `http://127.0.0.1:5173/`、`netstat` 只出现 `127.0.0.1:5173 LISTENING`（不能只有 `[::1]`）、日志零 `ERR_CONNECTION_REFUSED`。
+- 触发条件：`npm run dev` 启动验证；任何依赖 Vite dev server URL 的 Electron 渲染加载链路；Node / Vite 版本升级或系统网络配置改变 `localhost` 解析顺序时。
+- 防复犯检查项：dev 启动后日志不得出现 `ERR_CONNECTION_REFUSED` / `Failed to load VITE_DEV_SERVER_URL`；`netstat -ano | findstr 5173` 必须监听在 `127.0.0.1`；连通性探测用 `http://127.0.0.1:<port>` 字面地址而不是 `localhost`（两者可能命中不同协议栈，`curl localhost` 通过不代表 Electron 能连上）；「自动化环境复现=环境问题」的结论必须先在用户真实终端复核后才能下。
+- 关联模块：vite.config.ts / build/viteElectronDev.ts / electron/main.ts dev 加载 / npm run dev 最终启动验证
+
 - 日期：2026-08-20
 - 错误现象：把“材质 token 建立 + 顶部控制带/按钮/分段控件统一”表述成“所有界面材质全部统一”，用户实际检查后仍看到大量主内容卡片保持原样式。
 - 错误方向：没有区分“基础设施和壳层接入 token”与“具体卡片 L1 材质重绘”；用 token 变量映射代替了逐卡片迁移，并把部分完成误报为全量完成。
