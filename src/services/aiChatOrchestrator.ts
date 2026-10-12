@@ -73,6 +73,11 @@ export interface RunAIChatTurnResult {
 export interface AIWebSearchResult {
   answer: string;
   citations: AIAssistantCitation[];
+  /**
+   * 搜索执行状态（对齐 aiWebSearch 服务的 RunAIWebSearchResult.status）。
+   * 缺省视为已搜索（向后兼容旧调用方）；非 'searched' 一律按服务不可用如实提示。
+   */
+  status?: 'disabled' | 'requires-consent' | 'unavailable' | 'searched';
 }
 
 export interface AIChatOrchestratorDeps {
@@ -327,14 +332,25 @@ export const createAIChatOrchestrator = (
       sendLocalContext: false,
     });
 
+    const searched = Boolean(result)
+      && (result.status === undefined || result.status === 'searched');
+    if (!searched) {
+      return complete(input, [
+        {
+          kind: 'text',
+          text: '联网搜索还没有配置，我暂时查不了外部信息。你可以在设置里配置搜索服务后再试，或者直接问我不需要联网的问题。',
+        },
+      ]);
+    }
+
     return complete(input, [
       {
         kind: 'text',
-        text: result?.answer ?? '已完成联网搜索。',
+        text: result.answer,
       },
       {
         kind: 'citations',
-        citations: result?.citations ?? [],
+        citations: result.citations ?? [],
       },
     ]);
   };

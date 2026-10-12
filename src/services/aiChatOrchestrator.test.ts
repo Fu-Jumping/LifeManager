@@ -195,6 +195,7 @@ const createHarness = (overrides: {
   freeformChat?: ReturnType<typeof vi.fn>;
   executeAIActionProposal?: ReturnType<typeof vi.fn>;
   runAIWebSearch?: ReturnType<typeof vi.fn>;
+  omitRunAIWebSearch?: boolean;
   runReflection?: ReturnType<typeof vi.fn>;
   buildReflectionPack?: ReturnType<typeof vi.fn>;
 } = {}) => {
@@ -276,9 +277,9 @@ const createHarness = (overrides: {
     searchContextPack,
     buildActionProposals: overrides.buildActionProposals,
     executeAIActionProposal,
-    runAIWebSearch,
     runReflection,
     buildReflectionPack,
+    ...(overrides.omitRunAIWebSearch ? {} : { runAIWebSearch }),
     createId: (() => {
       let index = 0;
       return () => {
@@ -737,5 +738,40 @@ describe('aiChatOrchestrator', () => {
     expect(harness.parseInput).not.toHaveBeenCalled();
     expect(harness.searchContextPack).toHaveBeenCalled();
     expect(blockKinds(result)).toEqual(['text', 'citations']);
+  });
+
+  it('admits web search is not configured when the search service is absent', async () => {
+    const harness = createHarness({ omitRunAIWebSearch: true });
+
+    const result = await runTurn(harness, '搜索一下番茄工作法的最新实践', {
+      localRecords: false,
+      webSearch: true,
+      knowledgeBase: false,
+      mcp: false,
+    });
+
+    expect(result.assistantMessage.text).toContain('联网搜索还没有配置');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'citations')).toBe(false);
+  });
+
+  it('admits web search is unavailable instead of faking a completed search', async () => {
+    const harness = createHarness({
+      runAIWebSearch: vi.fn(async () => ({
+        status: 'unavailable' as const,
+        answer: '',
+        citations: [],
+      })),
+    });
+
+    const result = await runTurn(harness, '搜索一下番茄工作法的最新实践', {
+      localRecords: false,
+      webSearch: true,
+      knowledgeBase: false,
+      mcp: false,
+    });
+
+    expect(result.assistantMessage.text).toContain('联网搜索还没有配置');
+    expect(result.assistantMessage.text).not.toContain('已完成联网搜索');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'citations')).toBe(false);
   });
 });
