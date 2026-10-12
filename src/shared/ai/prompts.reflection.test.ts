@@ -114,4 +114,37 @@ describe('reflection letter prompts', () => {
     expect(systemPrompt).toContain('数据之外');
     expect(systemPrompt).toContain('政治评论');
   });
+
+  it('locks the per-observation structure to prevent folded single-string letters', () => {
+    const systemPrompt = buildReflectionSystemPrompt();
+
+    expect(systemPrompt).toContain('结构硬约束');
+    expect(systemPrompt).toContain('逐条观察对象组成的数组');
+    expect(systemPrompt).toContain('禁止把整封信写进单个字符串字段');
+    expect(systemPrompt).toContain('title 与 note');
+  });
+
+  it('declares the scope-limit rule for user-specified reflection ranges', () => {
+    const systemPrompt = buildReflectionSystemPrompt();
+
+    expect(systemPrompt).toContain('范围限定');
+    expect(systemPrompt).toContain('指定范围之外的维度一律不写');
+  });
+
+  it('renders the user request line only when a request is provided', () => {
+    const withRequest = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack(null),
+      '只复盘学习，别提吃饭睡觉',
+    );
+    const withoutRequest = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack(null),
+    );
+
+    expect(withRequest).toContain('用户本次要求：只复盘学习，别提吃饭睡觉');
+    expect(withoutRequest).not.toContain('用户本次要求');
+  });
 });

@@ -25,7 +25,9 @@ import {
 
 const { ipcMain } = electron;
 
-const DEFAULT_REFLECTION_TIMEOUT_MS = 30_000;
+// 标准形状的信件 JSON（4 条观察 + 证据）token 量明显大于折叠形状，
+// DeepSeek-V4-Flash 偶发生成超 30s，超时预算与 coach 官方 chat 主面对齐到 45s。
+const DEFAULT_REFLECTION_TIMEOUT_MS = 45_000;
 
 const normalizeOptionalString = (value: unknown): string => {
   if (typeof value !== 'string') {
@@ -91,7 +93,7 @@ const buildFailureResult = (
     readiness: overrides.readiness ?? 'red',
     generatedAt,
     latencyMs,
-    message: overrides.message ?? '反思信生成失败',
+    message: overrides.message ?? (error.message.trim() || '反思信生成失败'),
     warnings: overrides.warnings ?? [],
     letter: overrides.letter ?? createEmptyAIReflectionLetterResult(),
     error,
@@ -243,6 +245,7 @@ export const generateReflectionLetterWithAI = async (
         input.currentDate,
         input.timezone,
         input.weekPack,
+        input.userRequest,
       ),
       schemaName: AI_REFLECTION_SCHEMA_NAME,
       schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,

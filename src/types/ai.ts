@@ -696,6 +696,8 @@ export interface AIReflectionLetterInput {
   currentDate: string;
   timezone: string;
   weekPack: WeeklyReflectionPack;
+  /** 用户本次的原始指令（如「只复盘学习，别提吃饭睡觉」），供模型遵守范围限定。 */
+  userRequest?: string;
 }
 
 export type AIReflectionLetterErrorCode = AIAssistantParseErrorCode;

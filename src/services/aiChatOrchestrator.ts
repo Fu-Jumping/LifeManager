@@ -670,6 +670,7 @@ export const createAIChatOrchestrator = (
       currentDate: anchorDate,
       timezone,
       weekPack: pack,
+      ...(input.text.trim() ? { userRequest: input.text.trim() } : {}),
     });
 
     if (!result.ok) {

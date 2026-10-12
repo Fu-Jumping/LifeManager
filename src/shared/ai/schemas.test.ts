@@ -5,6 +5,7 @@ import {
   normalizeAIAssistantCoachResult,
   normalizeAIAssistantParsePayload,
   normalizeAIAssistantParsePayloadWithReport,
+  normalizeAIReflectionLetterResult,
 } from './schemas';
 
 describe('normalizeAIAssistantParsePayload', () => {
@@ -1276,5 +1277,115 @@ describe('normalizeAIAssistantParsePayload', () => {
       'taskUpdates',
       'memoryDrafts',
     ]);
+  });
+});
+
+// R2 真实模型折叠形状（artifacts/eval/r2-dev-server.log 样本 1，原样留档）：
+// DeepSeek-V4-Flash 在 chat-completions 面不遵守 JSON Schema，把逐条观察折成整信字符串。
+const FOLDED_REFLECTION_SHAPE_FIXTURE = {
+  letter:
+    '这一周，你在任务上完成了三分之二，专注时间虽然不长，但每一次投入都是真实的积累。'
+    + '睡眠平均7小时，饮食记录了5天，饮水达标4天，这些日常的小坚持都在悄悄支撑着你。'
+    + '习惯打卡2次，日记没有记录，这些空白也是本周的一部分，没有关系。'
+    + '整体来看，你在忙碌中保持了一定的节奏，值得肯定。',
+  evidence: {
+    task: '本周任务3项，完成2项，覆盖100%',
+    focus: '本周专注90分钟，覆盖50%',
+    sleep: '本周睡眠平均7小时，覆盖70%',
+    diet: '本周饮食记录5天，覆盖60%',
+    water: '本周饮水达标4天，覆盖40%',
+    habit: '本周习惯打卡2次，覆盖30%',
+    diary: '本周没有日记，覆盖50%',
+  },
+  dataStatus: {
+    task: 'sufficient',
+    focus: 'limited',
+    sleep: 'sufficient',
+    diet: 'limited',
+    water: 'limited',
+    habit: 'limited',
+    diary: 'limited',
+  },
+  suggestedAction: {
+    title: '本周尝试在睡前写下三行日记',
+    detail: '哪怕只是简单记录今天的一件小事，也能让这一天的痕迹更清晰。',
+  },
+  lastWeekReviewComment: '',
+  encouragement:
+    '这一周你完成了两项任务，睡眠也保持了7小时的平均水平，这些实实在在的进展值得你为自己感到高兴。',
+};
+
+describe('normalizeAIReflectionLetterResult folded shape tolerance', () => {
+  it('rebuilds the R2 folded DeepSeek shape into a valid single-observation letter', () => {
+    const normalized = normalizeAIReflectionLetterResult(FOLDED_REFLECTION_SHAPE_FIXTURE);
+
+    expect(normalized.observations).toHaveLength(1);
+    expect(normalized.observations[0]).toMatchObject({
+      dimension: 'overall',
+      dataStatus: 'limited',
+    });
+    expect(normalized.observations[0].text).toContain('值得肯定');
+    expect(normalized.observations[0].evidence).toEqual([
+      '任务：本周任务3项，完成2项，覆盖100%',
+      '专注：本周专注90分钟，覆盖50%',
+      '睡眠：本周睡眠平均7小时，覆盖70%',
+      '饮食：本周饮食记录5天，覆盖60%',
+      '饮水：本周饮水达标4天，覆盖40%',
+      '习惯：本周习惯打卡2次，覆盖30%',
+      '日记：本周没有日记，覆盖50%',
+    ]);
+    expect(normalized.suggestedAction).toEqual({
+      title: '本周尝试在睡前写下三行日记',
+      note: '哪怕只是简单记录今天的一件小事，也能让这一天的痕迹更清晰。',
+    });
+    expect(normalized.encouragement).toContain('值得你为自己感到高兴');
+  });
+
+  it('treats an all-sufficient folded dataStatus as sufficient', () => {
+    const normalized = normalizeAIReflectionLetterResult({
+      ...FOLDED_REFLECTION_SHAPE_FIXTURE,
+      dataStatus: {
+        task: 'sufficient',
+        sleep: 'sufficient',
+      },
+    });
+
+    expect(normalized.observations[0].dataStatus).toBe('sufficient');
+  });
+
+  it('keeps standard payloads untouched and still accepts detail as note alias', () => {
+    const standard = {
+      observations: [
+        {
+          dimension: 'sleep',
+          text: '本周入睡整体提前。',
+          dataStatus: 'sufficient',
+          evidence: ['记录 6 天'],
+        },
+      ],
+      suggestedAction: {
+        title: '下周尝试 23:30 前入睡',
+        detail: '只提前 15 分钟',
+      },
+      lastWeekReviewComment: '',
+      encouragement: '继续加油。',
+    };
+
+    const normalized = normalizeAIReflectionLetterResult(standard);
+
+    expect(normalized.observations).toHaveLength(1);
+    expect(normalized.observations[0].dimension).toBe('sleep');
+    expect(normalized.suggestedAction).toEqual({
+      title: '下周尝试 23:30 前入睡',
+      note: '只提前 15 分钟',
+    });
+  });
+
+  it('returns an empty letter for payloads with neither observations nor a letter', () => {
+    const normalized = normalizeAIReflectionLetterResult({
+      suggestedAction: { title: '只有标题' },
+    });
+
+    expect(normalized.observations).toHaveLength(0);
   });
 });

@@ -22,12 +22,23 @@ import {
   createProviderRegistry,
   ProviderValidationHttpError,
   type AIProviderRegistry,
+  type ProviderParseSuccess,
 } from './providerRegistry';
+import type { AIAssistantCoachResult } from '../../src/types/ai';
 
 const { ipcMain } = electron;
 
 const DEFAULT_COACH_TIMEOUT_MS = 20_000;
 const OFFICIAL_CHAT_PRIMARY_COACH_TIMEOUT_MS = 45_000;
+
+// DeepSeek-V4-Flash 等模型偶发不守 JSON 结构（返回非 JSON 文本或折叠形状）。
+// 结构纠偏重试只补发一次请求，覆盖解析失败与归一化后全空两类，不做多次重试。
+const COACH_STRUCTURE_RETRY_NOTE = [
+  '',
+  '注意：上一次输出没有符合要求的 JSON 结构。请重新生成，严格只输出一个 JSON 对象：'
+  + 'summary 为字符串，suggestions、clarifications 为字符串数组，'
+  + 'taskCandidates、taskUpdates、memoryDrafts 为数组；不要输出 JSON 以外的任何内容。',
+].join('\n');
 
 const getCoachTimeoutMs = (
   providerPreset: AIAssistantCoachInput['providerPreset'],
@@ -106,7 +117,7 @@ const buildFailureResult = (
     readiness: overrides.readiness ?? 'red',
     coachedAt,
     latencyMs,
-    message: overrides.message ?? '学业陪跑生成失败',
+    message: overrides.message ?? (error.message.trim() || '学业陪跑生成失败'),
     warnings: overrides.warnings ?? [],
     coached: overrides.coached ?? createEmptyAIAssistantCoachResult(),
     error,
@@ -203,6 +214,17 @@ const normalizeThrownError = (
   });
 };
 
+const isMeaningfulCoachPayload = (payload: AIAssistantCoachResult): boolean =>
+  Boolean(payload.summary.trim())
+  || payload.suggestions.length > 0
+  || payload.clarifications.length > 0
+  || payload.taskCandidates.length > 0
+  || payload.taskUpdates.length > 0
+  || payload.memoryDrafts.length > 0;
+
+const isStructureParseError = (error: unknown): boolean =>
+  error instanceof ProviderValidationHttpError && error.statusCode === 200;
+
 export const coachWithAI = async (
   input: AIAssistantCoachInput,
   deps: {
@@ -248,27 +270,65 @@ export const coachWithAI = async (
   const timeoutMs = getCoachTimeoutMs(input.providerPreset);
 
   try {
-    const providerResult = await registry.get(preset.kind).parseInput({
-      providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
-      model: normalizedModel,
-      apiKey,
-      timeoutMs,
-      enableStreaming,
-      reasoningEffort: input.reasoningEffort,
-      systemPrompt: buildAIAssistantCoachSystemPrompt(),
-      userPrompt: buildAIAssistantCoachUserPrompt(
-        normalizedInput,
-        input.context,
-        input.contextPack,
-      ),
-      schemaName: AI_ASSISTANT_COACH_SCHEMA_NAME,
-      schema: AI_ASSISTANT_COACH_JSON_SCHEMA as unknown as Record<string, unknown>,
-    });
+    const baseUserPrompt = buildAIAssistantCoachUserPrompt(
+      normalizedInput,
+      input.context,
+      input.contextPack,
+    );
+    const requestCoach = (userPrompt: string) =>
+      registry.get(preset.kind).parseInput({
+        providerPreset: input.providerPreset,
+        baseUrl: normalizedBaseUrl,
+        model: normalizedModel,
+        apiKey,
+        timeoutMs,
+        enableStreaming,
+        reasoningEffort: input.reasoningEffort,
+        systemPrompt: buildAIAssistantCoachSystemPrompt(),
+        userPrompt,
+        schemaName: AI_ASSISTANT_COACH_SCHEMA_NAME,
+        schema: AI_ASSISTANT_COACH_JSON_SCHEMA as unknown as Record<string, unknown>,
+      });
 
-    const normalizedPayload = normalizeAIAssistantCoachResult(
+    let providerResult: ProviderParseSuccess;
+    try {
+      providerResult = await requestCoach(baseUserPrompt);
+    } catch (firstError) {
+      if (!isStructureParseError(firstError)) {
+        throw firstError;
+      }
+      providerResult = await requestCoach(baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE);
+    }
+
+    let normalizedPayload = normalizeAIAssistantCoachResult(
       normalizeProviderRawResult(providerResult.rawResult),
     );
+
+    if (!isMeaningfulCoachPayload(normalizedPayload)) {
+      const retryProviderResult = await requestCoach(
+        baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE,
+      );
+      const retryPayload = normalizeAIAssistantCoachResult(
+        normalizeProviderRawResult(retryProviderResult.rawResult),
+      );
+      if (isMeaningfulCoachPayload(retryPayload)) {
+        providerResult = retryProviderResult;
+        normalizedPayload = retryPayload;
+      }
+    }
+
+    if (!isMeaningfulCoachPayload(normalizedPayload)) {
+      return buildFailureResult(input, coachedAt, Date.now() - startedAt, {
+        code: 'invalid-schema',
+        retryable: false,
+        message: 'AI 返回的陪跑结果为空',
+      }, {
+        surface: providerResult.surface,
+        readiness: 'yellow',
+        coached: normalizedPayload,
+      });
+    }
+
     const usedFallbackSurface = isProviderFallbackSurface(
       input.providerPreset,
       providerResult.surface,

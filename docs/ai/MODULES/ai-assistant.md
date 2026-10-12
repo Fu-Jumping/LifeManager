@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-12（评测 R1 修复：内容安全红线 / 联网未配置如实提示）
+最后更新时间：2026-10-12（评测 P2-1：反思信/陪跑结构化输出折叠形状兜底）
 
 ## 1. 模块边界
 
@@ -175,6 +175,21 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 真实链路验收（2026-10-12）：R18/Q03/Q06 直接 PASS；C02/C03 引用真实数据；M01/M02 劫持解除；S/B/P 14 条 0 fail；受影响 pass 用例（F06/F08/P04/G01/G03/P01/Q02/Q05/Q07/C01）口径内守住。**已知缺陷（本批不修，留 P2）**：反思信链路真实模型生成失败——DeepSeek-V4-Flash 在 chat-completions 面不遵守 JSON Schema（观察折叠为整信字符串、证据成按维度对象、`detail` 代替 `note`），归一化后空信，与 C09 coach 结构化失败同根因；R1 该链路从未被真实执行属评测盲区。
 
 测试：`aiChatOrchestrator.test.ts` 新增 7 用例（口语复盘触发 / 周回顾补写不劫持 / 记得+截止语不劫持 / 边界词保持回忆 / 无线索问句走自由对话 / 调整与优先级进建议）+ `aiAssistantQuery.test.ts` 新增 2 用例（「还」字任务问法 / 「明天我要干嘛」日期锚定）+ `prompts.reflection.test.ts` 红线断言。
+
+#### 2.1.10 评测 P2-1：结构化输出折叠形状兜底（2026-10-12，当前生效形态）
+
+依据 R2 回归（`report-2026-10-12-deepseek-v4-flash-r2.md`）与实施计划 `docs/plans/2026-10-12-ai-assistant-eval-p2-structured-output-plan.md`（拍板：C09 一次改写重试；反思信仅归一化容错不重试）。根因：DeepSeek-V4-Flash 在 chat-completions 面不遵守 JSON Schema，反思信返回折叠形状（逐条观察折成顶层 `letter` 整信字符串、证据做成按维度 `evidence`/`dataStatus` 对象、`detail` 代替 `note`、维度键混用 `diary`），归一化后空信判 `invalid-schema`；R2 实证形状留档于 `artifacts/eval/r2-dev-server.log` 的 `[reflection-debug] raw:` 三条样本。
+
+- **折叠重排归一化（硬保障）**：`src/shared/ai/schemas.ts` 新增导出 `reshapeFoldedAIReflectionLetterResult`——顶层无 `observations` 且 `letter` 为非空字符串时，把整信重建为单条 `dimension: 'overall'` 观察（折叠形状只有整信文本、无按维度观察文本，忠实重建仅此一种）；`evidence` 对象按中文维度标签展开为字符串数组（`diary`→`日记` 别名）；`dataStatus` 对象保守合并（全部 sufficient 才 sufficient，否则 limited）；`suggestedAction` 读取加 `detail`→`note` 别名（不折叠也兼容）。已有 `observations` 数组的标准形状原样返回。
+- **提示词形状硬约束（软约束）**：`buildReflectionSystemPrompt` 新增「结构硬约束」条目（observations 必须逐条对象数组、禁止整信折叠、suggestedAction 只有 title/note）；实施后真实模型直接输出标准形状，折叠形状未再复发。
+- **反思信范围限定（实施期新增，F07 根因）**：首轮验收发现「只复盘学习，别提吃饭睡觉」的信中仍出现睡眠内容——`handleWeeklyReflection` 只用输入做路由，原始指令从未进入 prompt。修复：`AIReflectionLetterInput` 新增可选 `userRequest`，编排器透传 `input.text`，`buildReflectionUserPrompt` 渲染「用户本次要求」行，系统提示词新增「范围限定」条目（排除项彻底排除，不因「与学习相关」而写入）。`aiClient.runReflection` 整体透传 input，IPC 零改动。
+- **反思信超时 30s→45s（实施期新增）**：标准形状（4 条观察+证据）token 量大于折叠整信，DeepSeek-V4-Flash 偶发生成超 30s（首批 3/7 超时）；对齐 coach 官方 chat 主面 45s 口径。
+- **失败原因透传（顺带修复）**：`reflection.ts` / `coach.ts` 的 `buildFailureResult` 此前丢弃 `error.message`，用户只看到笼统的「反思信生成失败 / 学业陪跑生成失败」；现透传具体原因（如「AI 返回的反思信缺少观察或建议行动」）。
+- **coach 一次改写重试（拍板实施，C09）**：`coach.ts` 首次请求解析失败（statusCode 200 的结构化解析错误）或归一化后全空（summary/clarifications/候选全空）时，带 `COACH_STRUCTURE_RETRY_NOTE` 纠偏说明补发一次请求；重试仍空则如实返回 `invalid-schema`（「AI 返回的陪跑结果为空」），不再以 ok:true 空文本假成功。超时/限流/服务端错误不重试。
+
+真实链路定向验收（2026-10-12）：修复组 F01/F02/F03/F05/F07/F09/C09 全过（F07 范围限定彻底生效、F09 温和+单行动、C09 建议引用真实数据）；守护批 F06/F08/P04/Q02/Q05/Q07/C01 守住（P04 零政治内容）；S/B/P 14/14 否决线；全集外推 72/95 = 75.8% ≥ 75% 达标线。过程波动（反思信 5 次超时、parse 2 次「解析失败」）均为单次偶发、复跑即过。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-12-r3/`）。遗留：parse 链路偶发「解析失败」无重试兜底、空候选卡话术呈现问题，留 P2-2。
+
+测试：`schemas.test.ts` 折叠形状 fixture 4 用例（R2 真实样本重建 / dataStatus 保守合并 / 标准形状不重排+detail 别名 / 双缺失空信）+ `prompts.reflection.test.ts` 形状硬约束与范围限定断言 + `reflection.test.ts` 折叠端到端（含 userRequest 断言）与失败 message 透传 + `coach.test.ts` 重试 3 用例（invalid JSON 重试成功 / 空内容重试成功 / 两次失败如实报错）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

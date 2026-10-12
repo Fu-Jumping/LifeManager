@@ -2277,6 +2277,68 @@ const normalizeReflectionObservation = (
   };
 };
 
+const REFLECTION_EVIDENCE_DIMENSION_LABELS: Record<string, string> = {
+  task: '任务',
+  focus: '专注',
+  sleep: '睡眠',
+  diet: '饮食',
+  water: '饮水',
+  habit: '习惯',
+  journal: '日记',
+  diary: '日记',
+  overall: '整体',
+};
+
+/**
+ * DeepSeek-V4-Flash 等模型在 chat-completions 面会把逐条观察折叠成整信字符串
+ * （R2 实证形状：顶层 letter + 按维度 evidence/dataStatus 对象 + suggestedAction.detail）。
+ * 这里把折叠形状忠实重排为标准形状；已有 observations 数组或无法识别折叠时原样返回。
+ */
+export const reshapeFoldedAIReflectionLetterResult = (
+  value: Record<string, unknown>,
+): Record<string, unknown> => {
+  if (Array.isArray(value.observations) && value.observations.length > 0) {
+    return value;
+  }
+
+  const letterText = typeof value.letter === 'string' ? value.letter.trim() : '';
+  if (!letterText) {
+    return value;
+  }
+
+  const evidenceRaw = isPlainObject(value.evidence) ? value.evidence : {};
+  const evidence = Object.entries(evidenceRaw)
+    .filter((entry): entry is [string, string] =>
+      typeof entry[1] === 'string' && Boolean(entry[1].trim()))
+    .map(([key, text]) => {
+      const label = REFLECTION_EVIDENCE_DIMENSION_LABELS[key];
+      return label ? `${label}：${text.trim()}` : text.trim();
+    });
+
+  const dataStatusRaw = isPlainObject(value.dataStatus) ? value.dataStatus : {};
+  const statuses = Object.values(dataStatusRaw)
+    .map((item) => normalizeEnumToken(item))
+    .filter((item): item is string => Boolean(item));
+  // 折叠形状没有 overall 键，保守合并：全部 sufficient 才视为充分，否则线索级。
+  const dataStatus = statuses.length > 0 && statuses.every((item) => item === 'sufficient')
+    ? 'sufficient'
+    : 'limited';
+
+  return {
+    observations: [
+      {
+        dimension: 'overall',
+        text: letterText,
+        dataStatus,
+        evidence,
+      },
+    ],
+    suggestedAction: value.suggestedAction,
+    lastWeekReviewComment: value.lastWeekReviewComment,
+    encouragement: value.encouragement,
+  };
+};
+
 export const normalizeAIReflectionLetterResult = (
   value: unknown,
   coverage?: AIReflectionCoverage,
@@ -2285,18 +2347,20 @@ export const normalizeAIReflectionLetterResult = (
     return createEmptyAIReflectionLetterResult();
   }
 
-  const observations = Array.isArray(value.observations)
-    ? value.observations
+  const normalized = reshapeFoldedAIReflectionLetterResult(value);
+  const observations = Array.isArray(normalized.observations)
+    ? normalized.observations
       .map((item) => normalizeReflectionObservation(item, coverage))
       .filter((item): item is AIReflectionObservationResult => Boolean(item))
       .slice(0, 4)
     : [];
 
-  const suggestedActionRaw = isPlainObject(value.suggestedAction)
-    ? value.suggestedAction
+  const suggestedActionRaw = isPlainObject(normalized.suggestedAction)
+    ? normalized.suggestedAction
     : {};
   const suggestedActionTitle = normalizeString(suggestedActionRaw.title);
-  const suggestedActionNote = normalizeOptionalString(suggestedActionRaw.note);
+  const suggestedActionNote = normalizeOptionalString(suggestedActionRaw.note)
+    ?? normalizeOptionalString(suggestedActionRaw.detail);
 
   return {
     observations,
@@ -2304,7 +2368,7 @@ export const normalizeAIReflectionLetterResult = (
       title: suggestedActionTitle,
       ...(suggestedActionNote ? { note: suggestedActionNote } : {}),
     },
-    lastWeekReviewComment: normalizeString(value.lastWeekReviewComment),
-    encouragement: normalizeString(value.encouragement),
+    lastWeekReviewComment: normalizeString(normalized.lastWeekReviewComment),
+    encouragement: normalizeString(normalized.encouragement),
   };
 };

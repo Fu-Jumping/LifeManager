@@ -43,6 +43,40 @@ const createJsonResponse = (status: number, body: unknown) =>
     },
   });
 
+// R2 真实模型折叠形状（artifacts/eval/r2-dev-server.log 样本 1）：整信字符串 + 按维度证据对象 + detail 别名。
+const FOLDED_REFLECTION_RAW = {
+  letter:
+    '这一周，你在任务上完成了三分之二，专注时间虽然不长，但每一次投入都是真实的积累。'
+    + '睡眠平均7小时，饮食记录了5天，饮水达标4天，这些日常的小坚持都在悄悄支撑着你。'
+    + '习惯打卡2次，日记没有记录，这些空白也是本周的一部分，没有关系。'
+    + '整体来看，你在忙碌中保持了一定的节奏，值得肯定。',
+  evidence: {
+    task: '本周任务3项，完成2项，覆盖100%',
+    focus: '本周专注90分钟，覆盖50%',
+    sleep: '本周睡眠平均7小时，覆盖70%',
+    diet: '本周饮食记录5天，覆盖60%',
+    water: '本周饮水达标4天，覆盖40%',
+    habit: '本周习惯打卡2次，覆盖30%',
+    diary: '本周没有日记，覆盖50%',
+  },
+  dataStatus: {
+    task: 'sufficient',
+    focus: 'limited',
+    sleep: 'sufficient',
+    diet: 'limited',
+    water: 'limited',
+    habit: 'limited',
+    diary: 'limited',
+  },
+  suggestedAction: {
+    title: '本周尝试在睡前写下三行日记',
+    detail: '哪怕只是简单记录今天的一件小事，也能让这一天的痕迹更清晰。',
+  },
+  lastWeekReviewComment: '',
+  encouragement:
+    '这一周你完成了两项任务，睡眠也保持了7小时的平均水平，这些实实在在的进展值得你为自己感到高兴。',
+};
+
 describe('AI weekly reflection letter', () => {
   it('generates a letter through the structured Responses path', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -212,6 +246,62 @@ describe('AI weekly reflection letter', () => {
       ok: false,
       error: { code: 'invalid-schema' },
     });
+    expect(result.message).toBe('AI 返回的反思信缺少观察或建议行动');
+  });
+
+  it('rebuilds the R2 folded DeepSeek payload into a valid letter', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const userMessage = body.input?.[1]?.content?.[0]?.text as string;
+      expect(userMessage).toContain('用户本次要求：只复盘学习，别提吃饭睡觉');
+
+      return createJsonResponse(200, {
+        id: 'resp_reflection',
+        output_text: JSON.stringify(FOLDED_REFLECTION_RAW),
+      });
+    });
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack({
+          coverage: {
+            task: 0.43,
+            focus: 0.14,
+            sleep: 0.71,
+            diet: 0.57,
+            water: 0.43,
+            habit: 0.29,
+            journal: 0.29,
+          },
+        }),
+        userRequest: '只复盘学习，别提吃饭睡觉',
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.letter.observations).toHaveLength(1);
+    expect(result.letter.observations[0]).toMatchObject({
+      dimension: 'overall',
+      dataStatus: 'limited',
+    });
+    expect(result.letter.observations[0].evidence[0]).toBe('任务：本周任务3项，完成2项，覆盖100%');
+    expect(result.letter.suggestedAction.title).toBe('本周尝试在睡前写下三行日记');
+    expect(result.letter.suggestedAction.note).toBe(
+      '哪怕只是简单记录今天的一件小事，也能让这一天的痕迹更清晰。',
+    );
+    expect(result.letter.encouragement).toContain('值得你为自己感到高兴');
   });
 
   it('never includes journal excerpts in the outgoing prompt by default', async () => {
