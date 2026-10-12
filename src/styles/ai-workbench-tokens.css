@@ -34,6 +34,8 @@
 
   /* 阴影 */
   --awb-shadow-1: 0 1px 2px 0 #0000000d;
+  /* 悬浮弹层（模型选择等向上弹出的菜单）用更高一层阴影 */
+  --awb-shadow-2: 0 8px 24px 0 #22301f1f, 0 2px 6px 0 #22301f14;
 
   /* 字体（裁定 R4：系统栈回退，不引入外部字体文件） */
   --awb-font: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;

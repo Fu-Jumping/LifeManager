@@ -47,9 +47,11 @@ const {
   touchMemoryCardUsageMock,
   readAllMemoryCardsMock,
   aiSecretStatusChangedEventName,
+  aiModelDiscoveryListModelsMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
+  aiModelDiscoveryListModelsMock: vi.fn(),
   readAllTasksMock: vi.fn(),
   findByIdTaskMock: vi.fn(async () => undefined),
   readAllJournalsMock: vi.fn(async () => ({})),
@@ -100,6 +102,12 @@ vi.mock('../../services/aiClient', () => ({
   aiClientService: {
     parseInput: parseInputMock,
     runCoach: runCoachMock,
+  },
+}));
+
+vi.mock('../../services/aiModelDiscovery', () => ({
+  aiModelDiscoveryService: {
+    listModels: (...args: unknown[]) => aiModelDiscoveryListModelsMock(...args),
   },
 }));
 
@@ -297,6 +305,26 @@ const createSecretStatus = () => ({
   storageMode: 'safe-storage' as const,
   canPersist: true,
   secretVersion: 1,
+});
+
+const createModelDiscoveryResult = (
+  models: Array<{ id: string; label: string }> = [
+    { id: 'Qwen/Qwen3-8B', label: 'Qwen/Qwen3-8B' },
+    { id: 'THUDM/GLM-4-9B', label: 'THUDM/GLM-4-9B' },
+  ],
+) => ({
+  ok: true,
+  providerPreset: 'openai',
+  providerKind: 'openai-compatible' as const,
+  endpointTier: 'official' as const,
+  normalizedBaseUrl: 'https://api.openai.com/v1',
+  secretVersion: 1,
+  discoveredAt: '2026-10-12T00:00:00.000Z',
+  latencyMs: 120,
+  message: `已发现 ${models.length} 个可选模型`,
+  warnings: [],
+  models,
+  error: null,
 });
 
 const createParseSuccessResult = (parsedOverrides: Record<string, unknown> = {}) => ({
@@ -574,6 +602,7 @@ describe('AIAssistantPage', () => {
     localStorage.clear();
     readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
     readStatusMock.mockResolvedValue(createSecretStatus());
+    aiModelDiscoveryListModelsMock.mockResolvedValue(createModelDiscoveryResult());
     readAllTasksMock.mockResolvedValue([]);
     findByIdTaskMock.mockResolvedValue(undefined);
     readAllJournalsMock.mockResolvedValue({});
@@ -1178,11 +1207,23 @@ describe('AIAssistantPage', () => {
     });
 
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('模型'), {
-        target: {
-          value: 'gpt-4.1-mini:deep',
-        },
-      });
+      fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+      await Promise.resolve();
+    });
+
+    // 发现结果异步到达：等待目标模型选项真正渲染。
+    const targetOption = await waitFor(() => {
+      const node = screen
+        .getAllByTestId('ai-chat-model-option')
+        .find((item) => item.dataset.modelId === 'Qwen/Qwen3-8B');
+      if (!node) {
+        throw new Error('discovered model option not rendered yet');
+      }
+      return node;
+    });
+
+    await act(async () => {
+      fireEvent.click(targetOption);
       await Promise.resolve();
     });
 
@@ -1192,12 +1233,33 @@ describe('AIAssistantPage', () => {
         expect.arrayContaining([
           expect.objectContaining({
             runtimeSettings: expect.objectContaining({
-              model: 'gpt-4.1-mini:deep',
+              model: 'Qwen/Qwen3-8B',
             }),
           }),
         ]),
       );
     });
+  });
+
+  it('populates the model selector from provider discovery and keeps the active model on top', async () => {
+    renderPage({ surfaceMode: 'workbench' });
+
+    await screen.findByRole('textbox', { name: 'AI 输入' });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+      await Promise.resolve();
+    });
+
+    // 当前模型（设置中的 gpt-4.1-mini，不在发现列表中）置顶补入，其后为发现列表排序。
+    const options = await waitFor(() => {
+      const nodes = screen.getAllByTestId('ai-chat-model-option');
+      const ids = nodes.map((node) => node.dataset.modelId);
+      expect(ids).toEqual(['gpt-4.1-mini', 'Qwen/Qwen3-8B', 'THUDM/GLM-4-9B']);
+      return nodes;
+    });
+    expect(options[0].dataset.current).toBe('true');
+    expect(options[0]).toHaveTextContent('当前');
   });
 
   it('uses a global toast instead of an inline success alert after confirming a task candidate', async () => {

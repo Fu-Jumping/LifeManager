@@ -4,21 +4,20 @@ import type { AIAssistantDefaultToolState } from '../../types/ai';
 import {
   BookIcon,
   BroomIcon,
-  ChevronDownIcon,
   GlobeIcon,
   SendIcon,
-  SparkleIcon,
 } from './aiWorkbenchIcons';
-
-export interface AIComposerModelOption {
-  value: string;
-  label: string;
-}
+import { ModelSelect } from './ModelSelect';
+import type { ResolvedAIModelOption } from './modelSelectUtils';
 
 export interface ComposerBarProps {
   value: string;
   model: string;
-  models: AIComposerModelOption[];
+  modelOptions: ResolvedAIModelOption[];
+  modelOptionsLoading: boolean;
+  modelOptionsError: string | null;
+  modelOptionsNotConfigured: boolean;
+  modelProviderLabel?: string;
   toolState: AIAssistantDefaultToolState;
   quickPhrases: string[];
   busy: boolean;
@@ -28,6 +27,7 @@ export interface ComposerBarProps {
   onChange: (value: string) => void;
   onSend: () => void;
   onModelChange: (model: string) => void;
+  onModelOptionsRefresh: () => void;
   onToolStateChange: (toolState: AIAssistantDefaultToolState) => void;
   onQuickPhrase: (phrase: string) => void;
   onClearContext: () => void;
@@ -53,7 +53,11 @@ const COMPOSER_INPUT_MAX_HEIGHT = 200;
 export const ComposerBar = ({
   value,
   model,
-  models,
+  modelOptions,
+  modelOptionsLoading,
+  modelOptionsError,
+  modelOptionsNotConfigured,
+  modelProviderLabel,
   toolState,
   quickPhrases,
   busy,
@@ -62,6 +66,7 @@ export const ComposerBar = ({
   onChange,
   onSend,
   onModelChange,
+  onModelOptionsRefresh,
   onToolStateChange,
   onQuickPhrase,
   onClearContext,
@@ -112,19 +117,16 @@ export const ComposerBar = ({
       </div>
       <div className="aiwb-composer__pills">
         <div className="aiwb-composer__pills-left">
-          <label className="aiwb-chip-model">
-            <SparkleIcon size={12} strokeWidth={2.2} />
-            <select
-              aria-label="模型"
-              value={model}
-              onChange={(event) => onModelChange(event.target.value)}
-            >
-              {models.map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
-              ))}
-            </select>
-            <ChevronDownIcon size={10} strokeWidth={2.6} />
-          </label>
+          <ModelSelect
+            model={model}
+            options={modelOptions}
+            loading={modelOptionsLoading}
+            error={modelOptionsError}
+            notConfigured={modelOptionsNotConfigured}
+            providerLabel={modelProviderLabel}
+            onChange={onModelChange}
+            onRefresh={onModelOptionsRefresh}
+          />
           <button
             type="button"
             className="aiwb-chip-toggle"

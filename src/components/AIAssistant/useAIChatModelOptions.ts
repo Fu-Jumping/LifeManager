@@ -1,0 +1,127 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AIModelDiscoveryService } from '../../services/aiModelDiscovery';
+import { aiModelDiscoveryService } from '../../services/aiModelDiscovery';
+import {
+  buildAIModelOptionsCacheKey,
+  isAIModelOptionsCacheFresh,
+  type AIModelOptionsCacheEntry,
+} from './modelSelectUtils';
+
+export interface UseAIChatModelOptionsInput {
+  providerPreset: string;
+  baseUrl: string;
+  secretVersion?: number;
+  /** API Key 与 Base URL 均就绪才发起发现；否则进入 notConfigured 态且不请求。 */
+  enabled: boolean;
+}
+
+export interface UseAIChatModelOptionsResult {
+  models: AIModelDiscoveryServiceResultModels;
+  loading: boolean;
+  error: string | null;
+  notConfigured: boolean;
+  refresh: () => void;
+}
+
+type AIModelDiscoveryServiceResultModels = Awaited<ReturnType<AIModelDiscoveryService['listModels']>>['models'];
+
+const cacheStore = new Map<string, AIModelOptionsCacheEntry>();
+
+export const clearAIModelOptionsCache = (): void => {
+  cacheStore.clear();
+};
+
+export const useAIChatModelOptions = (
+  {
+    providerPreset,
+    baseUrl,
+    secretVersion,
+    enabled,
+  }: UseAIChatModelOptionsInput,
+  deps: {
+    service?: AIModelDiscoveryService;
+    now?: () => number;
+  } = {},
+): UseAIChatModelOptionsResult => {
+  const [models, setModels] = useState<AIModelDiscoveryServiceResultModels>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  // refresh 递增会让 effect 重跑并跳过缓存。
+  const [refreshTick, setRefreshTick] = useState(0);
+  const serviceRef = useRef<AIModelDiscoveryService>(deps.service ?? aiModelDiscoveryService);
+  const nowRef = useRef(deps.now ?? Date.now);
+
+  const cacheKey = enabled
+    ? buildAIModelOptionsCacheKey(providerPreset, baseUrl, secretVersion ?? 0)
+    : '';
+
+  useEffect(() => {
+    if (!enabled) {
+      requestIdRef.current += 1;
+      setLoading(false);
+      setError(null);
+      setModels([]);
+      return;
+    }
+
+    const cached = cacheStore.get(cacheKey);
+    // refreshTick > 0 表示用户显式要求重拉，跳过缓存。
+    if (!refreshTick && cached && isAIModelOptionsCacheFresh(cached.cachedAt, nowRef.current())) {
+      setModels(cached.models);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    setLoading(true);
+    setError(null);
+
+    void (async () => {
+      try {
+        const result = await serviceRef.current.listModels({
+          // providerPreset 为 AIProviderPreset 联合；页面传入的即设置中的合法值。
+          providerPreset: providerPreset as Parameters<AIModelDiscoveryService['listModels']>[0]['providerPreset'],
+          baseUrl,
+        });
+
+        if (requestIdRef.current !== requestId) {
+          return;
+        }
+
+        setModels(result.models);
+        if (result.ok) {
+          // 只缓存成功结果：失败不落缓存，下次进入页面自动重试而不是静默展示空列表。
+          cacheStore.set(cacheKey, { cachedAt: nowRef.current(), models: result.models });
+        } else {
+          setError(result.error?.message ?? result.message);
+        }
+      } catch (caught) {
+        if (requestIdRef.current !== requestId) {
+          return;
+        }
+        setError(caught instanceof Error && caught.message.trim()
+          ? caught.message
+          : '模型列表获取失败');
+      } finally {
+        if (requestIdRef.current === requestId) {
+          setLoading(false);
+        }
+      }
+    })();
+  }, [baseUrl, cacheKey, enabled, providerPreset, refreshTick]);
+
+  const refresh = useCallback(() => {
+    setRefreshTick((tick) => tick + 1);
+  }, []);
+
+  return {
+    models,
+    loading,
+    error,
+    notConfigured: !enabled,
+    refresh,
+  };
+};

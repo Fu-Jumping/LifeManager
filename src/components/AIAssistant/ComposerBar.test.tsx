@@ -2,12 +2,19 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ComposerBar } from './ComposerBar';
+import type { ResolvedAIModelOption } from './modelSelectUtils';
 
-const renderComposer = () => {
+const modelOptions: ResolvedAIModelOption[] = [
+  { id: 'gpt-test', label: 'gpt-test', isCurrent: true },
+  { id: 'qwen-test', label: 'qwen-test', isCurrent: false },
+];
+
+const renderComposer = (overrides: Partial<Parameters<typeof ComposerBar>[0]> = {}) => {
   const handlers = {
     onChange: vi.fn(),
     onSend: vi.fn(),
     onModelChange: vi.fn(),
+    onModelOptionsRefresh: vi.fn(),
     onToolStateChange: vi.fn(),
     onQuickPhrase: vi.fn(),
     onClearContext: vi.fn(),
@@ -17,10 +24,11 @@ const renderComposer = () => {
     <ComposerBar
       value="帮我整理今天"
       model="gpt-test"
-      models={[
-        { value: 'gpt-test', label: 'GPT Test' },
-        { value: 'deep-test', label: 'Deep Test' },
-      ]}
+      modelOptions={modelOptions}
+      modelOptionsLoading={false}
+      modelOptionsError={null}
+      modelOptionsNotConfigured={false}
+      modelProviderLabel="OpenAI"
       toolState={{
         localRecords: true,
         webSearch: false,
@@ -31,6 +39,7 @@ const renderComposer = () => {
       busy={false}
       placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
       {...handlers}
+      {...overrides}
     />,
   );
 
@@ -46,7 +55,7 @@ describe('ComposerBar', () => {
       'placeholder',
       '继续追问，或输入指令（如：把周五的任务移到上午）...',
     );
-    expect(screen.getByLabelText('模型')).toHaveValue('gpt-test');
+    expect(screen.getByTestId('ai-chat-model-trigger')).toHaveTextContent('gpt-test');
   });
 
   it('exposes exactly the six capability pills and no legacy entries', () => {
@@ -67,16 +76,15 @@ describe('ComposerBar', () => {
   it('routes model, tool toggle, quick phrase, and clear-context actions', () => {
     const handlers = renderComposer();
 
-    fireEvent.change(screen.getByLabelText('模型'), {
-      target: { value: 'deep-test' },
-    });
+    fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+    fireEvent.click(screen.getAllByTestId('ai-chat-model-option')[1]);
     fireEvent.click(screen.getByRole('button', { name: '联网增强' }));
     fireEvent.click(screen.getByRole('button', { name: '本地知识库与日志' }));
     fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
     fireEvent.click(screen.getByRole('button', { name: '学业陪跑' }));
     fireEvent.click(screen.getByRole('button', { name: '清空上下文' }));
 
-    expect(handlers.onModelChange).toHaveBeenCalledWith('deep-test');
+    expect(handlers.onModelChange).toHaveBeenCalledWith('qwen-test');
     expect(handlers.onToolStateChange).toHaveBeenCalledWith({
       localRecords: true,
       webSearch: true,
@@ -126,7 +134,10 @@ describe('ComposerBar', () => {
     const baseProps = {
       value: '',
       model: 'gpt-test',
-      models: [{ value: 'gpt-test', label: 'GPT Test' }],
+      modelOptions,
+      modelOptionsLoading: false,
+      modelOptionsError: null,
+      modelOptionsNotConfigured: false,
       toolState: {
         localRecords: true,
         webSearch: false,
@@ -138,6 +149,7 @@ describe('ComposerBar', () => {
       onChange: vi.fn(),
       onSend: vi.fn(),
       onModelChange: vi.fn(),
+      onModelOptionsRefresh: vi.fn(),
       onToolStateChange: vi.fn(),
       onQuickPhrase: vi.fn(),
       onClearContext: vi.fn(),

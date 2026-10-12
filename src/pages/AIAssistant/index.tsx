@@ -23,6 +23,8 @@ import {
 import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
 import CandidateCards from '../../components/AIAssistant/CandidateCards';
 import { useAIChatController } from '../../components/AIAssistant/useAIChatController';
+import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatModelOptions';
+import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
 import {
   appendDailySummaryDraft,
   confirmDietCandidate,
@@ -1116,16 +1118,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const capabilityBadges = resolveAIToolCapabilityBadges({
     validationResult: validationMatchesCurrentConfig ? lastValidation : null,
   });
-  const chatModelOptions = [
-    {
-      value: activeChatModel,
-      label: activeChatModel,
-    },
-    {
-      value: `${activeChatModel}:deep`,
-      label: '深度模式',
-    },
-  ];
+  // 模型选择真实化：发现列表来自 provider /models（复用 ai:list-models 链路），
+  // 当前模型恒在且置顶；切换只作用于当前会话（handleChatModelChange 落 session）。
+  const chatModelOptionsState = useAIChatModelOptions({
+    providerPreset: providerPresetId,
+    baseUrl: normalizedBaseUrl,
+    secretVersion: secretStatus?.secretVersion,
+    enabled: Boolean(secretStatus?.hasKey && normalizedBaseUrl),
+  });
+  const chatModelOptions = useMemo(
+    () => mergeAIModelOptions(chatModelOptionsState.models, activeChatModel),
+    [activeChatModel, chatModelOptionsState.models],
+  );
   // 进行时阶段文案随已开启工具轮换（联网 / 本地知识库各占一个阶段）。
   const chatPendingPhases = useMemo(() => {
     const phases = ['正在理解你的请求…', '正在检索本地记录…'];
@@ -4190,7 +4194,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <ComposerBar
             value={chatController.composerText}
             model={activeChatModel}
-            models={chatModelOptions}
+            modelOptions={chatModelOptions}
+            modelOptionsLoading={chatModelOptionsState.loading}
+            modelOptionsError={chatModelOptionsState.error}
+            modelOptionsNotConfigured={chatModelOptionsState.notConfigured}
+            modelProviderLabel={providerPreset?.label}
             toolState={chatToolState}
             quickPhrases={['本周复盘', '学业陪跑']}
             busy={chatController.chatBusy}
@@ -4205,6 +4213,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               void chatController.sendMessage();
             }}
             onModelChange={handleChatModelChange}
+            onModelOptionsRefresh={chatModelOptionsState.refresh}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}
             onClearContext={chatController.clearContext}

@@ -214,6 +214,20 @@ export const HistoryIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIc
   </svg>
 );
 
+export const SearchIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4.5 4.5" />
+  </svg>
+);
+
+export const RefreshIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
+  <svg {...base(size, strokeWidth, style)}>
+    <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+    <path d="M20 4v4h-4" />
+  </svg>
+);
+
 export const AlertIcon = ({ size = 14, strokeWidth = 2, style }: AIWorkbenchIconProps) => (
   <svg {...base(size, strokeWidth, style)}>
     <path d="M10.3 3.8 1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0z" />

@@ -82,6 +82,21 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 测试：`src/components/AIAssistant/conversationSidebarUtils.test.ts`（分组/时间/标题/偏好读写）+ `src/pages/AIAssistant/index.test.tsx` 侧边栏 7 用例（列表排序、切换、新建+标题、折叠记忆、抽屉不渲染、忙碌锁定、指针恢复）+ `src/repositories/aiChatRepository.test.ts` 保留策略回归。
 
+#### 2.1.4 模型选择真实化（2026-10-12，当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-model-select-implementation-plan.md`（已完成）。输入区模型 chip 从占位（当前模型 + 假「深度模式」）升级为真实可选，仍只动 renderer 层，消息 / 动作 / 编排 / 持久化合同未动：
+
+- 数据来源：复用既有模型发现链路（主进程 IPC `ai:list-models` → `window.electronAPI.aiListModels` → `aiModelDiscoveryService.listModels`），零后端改动；SiliconFlow 等 OpenAI 兼容渠道返回 `/models` 全量列表
+- 分层：`ModelSelect.tsx`（哑组件：chip 触发 + 向上弹层）+ `modelSelectUtils.ts`（缓存 key / TTL / 选项合并纯函数）+ `useAIChatModelOptions.ts`（状态 hook：发现请求、失败不落缓存、代际守卫、refresh 强制重拉）
+- 缓存：模块级内存缓存，key = `providerPreset|baseUrl|secretVersion`，TTL 5 分钟；弹层底部有手动刷新
+- 合并规则：当前生效模型恒在且置顶（不在发现列表时补入并标「当前」徽标），其余去重后按 id 字典序；发现失败时选择器退化为仅当前模型，不阻塞发送
+- 切换语义：会话级——切模型只写当前会话 `runtimeSettings.model`（既有 `handleChatModelChange` 落库链路不变），下一轮 `runAIChatTurn` 即用新模型（`provider.model`）；全局默认模型仍在设置页管理
+- 弹层交互：搜索过滤（大小写不敏感包含）、↑↓ 高亮 + Enter 选中、Esc / 点击外部关闭、`role="listbox"/"option"`；加载 / 失败（含重试）/ 未配置 / 无匹配四种状态齐备
+- 假「深度模式」（`<model>:deep` 值会把无效模型名发给服务商）已彻底移除；真实运行模式（fast/standard/deep）选择未实现——编排器当前只消费 model/streaming，属后续独立迭代
+- testid：`ai-chat-model-trigger` / `ai-chat-model-menu` / `ai-chat-model-option`（`data-model-id` / `data-current`）/ `ai-chat-model-refresh` / `ai-chat-model-error` / `ai-chat-model-retry` / `ai-chat-model-not-configured`
+
+测试：`modelSelectUtils.test.ts` + `useAIChatModelOptions.test.ts` + `ModelSelect.test.tsx` + `ComposerBar.test.tsx` + `index.test.tsx`（发现列表渲染与真实模型切换落会话两用例）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -92,7 +107,7 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）
 - `chatCards.tsx` / `ActionProposalCards.tsx`：流内卡片按设计稿重绘（28px 图标盒 + 标题列 + 按钮组：主绿实心 / 浅底描边 / 描边绿字）；动作卡 `data-selected` 时显示「已在右侧展开」徽章 + 高亮边框；类名前缀 `.aiwb-*`
 - `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/工具/历史，role=tab）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
-- `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型 chip 定宽 112px / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 32px 绿色圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）
+- `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型选择 `ModelSelect` 132×32 / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）
 - `aiWorkbenchIcons.tsx`：内联 SVG 图标族。`.design/.figma` 导出的图标 SVG 是加密二进制不可用，图标按渲染对照图重绘（裁定 R11，待拍板可换回原始素材）
 - 样式：`src/pages/AIAssistant/index.css`（`.aiwb-*` 命名空间）+ `src/styles/ai-workbench-tokens.css`（`--awb-*` 令牌，仅 AI 页作用域）；面板内沿用组件（CandidateCards / 记忆中心 / 回看）由作用域 CSS 统一 antd 控件外观
 - QA 工具：`scripts/visual-qa/ai-workbench-replication.mjs`（浏览器模式）与 `ai-workbench-electron-capture.mjs`（真实 Electron + CDP）；`build/viteElectronDev.ts` 支持 `LM_ELECTRON_EXTRA_ARGS` 注入附加 electron 启动参数（如 `--remote-debugging-port=9334`）
@@ -145,6 +160,9 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - `src/components/AIAssistant/conversationSidebarUtils.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
+- `src/components/AIAssistant/ModelSelect.tsx`
+- `src/components/AIAssistant/modelSelectUtils.ts`
+- `src/components/AIAssistant/useAIChatModelOptions.ts`
 - `src/components/AIAssistant/ModelCapabilityBar.tsx`
 - `src/components/AIAssistant/ActionProposalCards.tsx`
 - `src/services/aiChatOrchestrator.ts`
@@ -397,6 +415,9 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/components/AIAssistant/chatCardUtils.ts`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
+- `src/components/AIAssistant/ModelSelect.tsx`
+- `src/components/AIAssistant/modelSelectUtils.ts`
+- `src/components/AIAssistant/useAIChatModelOptions.ts`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/ActionProposalCards.tsx`
 - `src/services/aiChatOrchestrator.ts`
