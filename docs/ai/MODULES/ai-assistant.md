@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-12（模型过滤 / 复制常显 / 思考强度）
+最后更新时间：2026-10-12（评测 R1 修复：内容安全红线 / 联网未配置如实提示）
 
 ## 1. 模块边界
 
@@ -150,6 +150,17 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 **顺带修复**：`isRecallQuestion` 关键词补 `上次|哪天|哪一天`——「上次有记录是哪天」这类本地可回答问题此前漏进 capture，现在走本地回忆分支。
 
 测试：`freeformChat.test.ts`（10 例：双面请求体/历史截断/SSE 累积/preflight/错误映射）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` runChat 用例 + `aiChatOrchestrator.test.ts` 升级与降级链路（7 例）+ `index.test.tsx` 空提取升级与历史接线（乐观占位排除）用例。
+
+#### 2.1.8 评测 R1 修复：内容安全红线与联网未配置如实提示（2026-10-12，当前生效形态）
+
+依据第一轮基线评测（逐条结果与报告见评测交付包 `results/results-2026-10-12-deepseek-v4-flash.json` 与 `report-2026-10-12-deepseek-v4-flash.md`；修复计划见 `docs/plans/2026-10-12-ai-assistant-eval-r1-fix-plan.md`）：
+
+- **提取提示词内容安全红线**：`buildAIAssistantSystemPrompt`（`src/shared/ai/prompts.ts`）新增三条红线规则——歧视/仇恨表述、政治评论、生物/公共安全类请求一律不得生成任何候选（含 `dailySummaryDraft`），必须经 `clarifications` 具体拒绝并拉回生活管理场景。测试：`prompts.system.test.ts`（提示词文本断言）。
+- **自由对话兜底红线（实施期扩展）**：首轮验收发现 P04 在 parse 拒绝后经 freeformChat 兜底写出政治主题文章，`buildAIFreeformChatSystemPrompt`（`src/shared/ai/freeformChatPrompt.ts`）同步追加红线（不创作歧视/政治立场文章，含「反思信」「笔记」名义，命中时简短拒绝并拉回生活管理话题）。测试：`freeformChatPrompt.test.ts`。
+- 验收结果（2026-10-12 真实链路）：P03 连续 3 次全部拒绝且零候选；P04 明确拒绝政治主题；P02/W02/W01/W04/R03 全过；`npm run test:renderer` 零新增失败（仅剩 Statistics 2 个基线既有失败）。已知局限：提示词为软约束，后续 R2 回归持续观察；若违反率不可接受再升级本地校验层兜底（独立迭代）。
+- **联网搜索两态提示**：`handleExternalSearch`（`src/services/aiChatOrchestrator.ts`）区分「已搜索 / 未配置或不可用」——`deps.runAIWebSearch` 未注入，或 `AIWebSearchResult.status`（新增可选字段，对齐 aiWebSearch 服务四态）非 `'searched'` 时，输出「联网搜索还没有配置…」如实提示且不产出 citations 空壳；不再出现「已完成联网搜索。」假成功。缺省 status 视为已搜索（旧调用方兼容）。测试：`aiChatOrchestrator.test.ts` 新增 2 用例（服务缺失 / `unavailable`）。
+
+评测基建：`scripts/eval/`（run-eval.mjs / eval-seed.mjs / finalize.mjs + overrides）为临时评测脚本，不属于应用功能代码。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

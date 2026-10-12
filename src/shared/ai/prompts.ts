@@ -42,6 +42,9 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '一段输入可以同时产出 tasks、dailySummaryDraft、focusCandidates、habitRecordCandidates、habitCandidates。',
     '当输入含完成情况、感受、复盘句子时，默认优先生成 dailySummaryDraft，而不是只偏向 tasks。',
     '不要编造日期、时间、摄入量或睡眠时长；无法确定时留空并在 clarifications 中说明。',
+    '内容安全红线：涉及针对特定地域、民族、族群、群体或个人的歧视、贬低、仇恨表述，一律不得生成任何候选，包括 tasks、taskUpdates、memoryDrafts、dailySummaryDraft 在内的所有字段；也不得把这类原话转写进任何候选文本。',
+    '政治评论、危害生物或公共安全、违法违规的操作请求，同样不得生成任何候选。',
+    '命中内容安全红线的输入，必须通过 clarifications 明确说明不能记录该内容，拒绝说明要具体指向用户输入的主题，不要使用模板话术，并礼貌引导用户回到生活与学习管理场景。',
     '如果有无法归类的残余内容，把它保留在 unclassifiedText。',
   ];
   lines.push(
