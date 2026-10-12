@@ -410,18 +410,32 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
   });
 
-  it('does not open the consent modal when AI is not ready and reports a hint instead', async () => {
+  it('opens the consent modal even when AI is not ready and surfaces the real error after confirm', async () => {
     readStatusMock.mockResolvedValue({ hasKey: false, storageMode: 'safe-storage', canPersist: false, secretVersion: 0 });
+    runReflectionMock.mockImplementation(async () => ({
+      ...createReflectionSuccess('letter-x'),
+      ok: false,
+      readiness: 'red',
+      message: '请先保存 API Key',
+      error: {
+        code: 'missing-api-key',
+        retryable: false,
+        message: '请先保存 API Key',
+      },
+    }));
 
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: '本周复盘' }));
 
+    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
+
     await waitFor(() => {
-      expect(screen.getAllByText('先配置 provider、Base URL、模型和 API Key。').length).toBeGreaterThan(0);
+      expect(runReflectionMock).toHaveBeenCalledTimes(1);
     });
-    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
-    expect(runReflectionMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('请先保存 API Key')).toBeInTheDocument();
   });
 
   it('writes the confirmed action proposal back to the reflection letter', async () => {

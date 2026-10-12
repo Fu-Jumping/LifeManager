@@ -964,27 +964,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     model: normalizedModel,
     secretVersion: secretStatus?.secretVersion,
   }, lastValidation);
-  const streamingAvailable = Boolean(
-    validationMatchesCurrentConfig
-    && lastValidation?.ok
-    && lastValidation.capabilityChecks?.streaming.available
-    && lastValidation.capabilityChecks?.streaming.level === 'verified',
-  );
   const configured = Boolean(
     secretStatus?.hasKey
     && normalizedBaseUrl
     && normalizedModel,
   );
-  const parseGateHint = !configured
-    ? '先配置 provider、Base URL、模型和 API Key。'
-    : !lastValidation
-      ? '先完成连接测试。'
-      : !validationMatchesCurrentConfig
-        ? '配置已变更，请重新测试连接。'
-        : !lastValidation.ok
-          ? '最近一次连接测试失败，请修正后重试。'
-          : null;
-  const parseReady = parseGateHint === null;
+  // 连接测试不再是对话前置：未验证也直接发请求，失败由编排器回落为真实错误的助手消息。
   const interactionBusy = isParsing || isCoaching || pendingActionKey !== null;
   const inputPanelBusy = isParsing || isCoaching;
   const allowWellnessWrites = aiSettings?.allowWellnessWrites ?? true;
@@ -1239,11 +1224,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const handleSendChatMessage = async (text: string) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
-    if (!parseReady || !settings || !secretStatus) {
+    if (!settings || !secretStatus) {
       return persistChatTurnResult(createFailedChatTurn(
         activeChatId,
         text,
-        parseGateHint ?? 'AI 助手暂未准备好，请先检查模型配置。',
+        'AI 助手配置尚未加载完成，请稍候重试。',
       ));
     }
 
@@ -1478,12 +1463,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    // 未配置模型时不弹外发确认，直接发送让对话链路给出配置引导提示。
-    if (!parseReady) {
-      chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
-      return;
-    }
-
     if (reflectionConsent?.confirmed) {
       chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
       return;
@@ -1502,7 +1481,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     } finally {
       setReflectionBusy(false);
     }
-  }, [chatController, effectiveActiveDate, parseReady, reflectionBusy, reflectionConsent?.confirmed]);
+  }, [chatController, effectiveActiveDate, reflectionBusy, reflectionConsent?.confirmed]);
 
   const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
     setReflectionConsent({ confirmed: true, includeJournalExcerpts });
@@ -1946,13 +1925,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (entryContext.initialIntent === 'weekly-reflection') {
       chatController.setComposerText(WEEKLY_REFLECTION_COMMAND_TEXT);
-      if (!parseReady) {
-        setWriteFeedback({
-          type: 'error',
-          text: parseGateHint ?? 'AI 助手暂未准备好，请先检查模型配置后再发起复盘。',
-        });
-        return;
-      }
       void startWeeklyReflectionConversation();
       return;
     }
@@ -1968,8 +1940,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     followUpInput,
     incomingEntryDraftScopeKey,
     input,
-    parseReady,
-    parseGateHint,
     startWeeklyReflectionConversation,
     parseResult,
     recallQuery,
@@ -2111,7 +2081,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (
       !settings
       || !configured
-      || !parseReady
       || !normalizedBaseUrl
       || !normalizedModel
       || !submittedInput.trim()
@@ -2138,7 +2107,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         providerPreset: providerPresetId,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
-        enableStreaming: streamingEnabled && streamingAvailable,
+        enableStreaming: streamingEnabled,
         input: submittedInput,
         context: {
           currentDate: effectiveActiveDate,
@@ -3062,7 +3031,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       || pendingActionKey !== null
       || !settings
       || !configured
-      || !parseReady
       || !normalizedBaseUrl
       || !normalizedModel
       || !normalizedCoachInput
@@ -3087,7 +3055,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         providerPreset: providerPresetId,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
-        enableStreaming: streamingEnabled && streamingAvailable,
+        enableStreaming: streamingEnabled,
         input: normalizedCoachInput,
         context: {
           currentDate: effectiveActiveDate,

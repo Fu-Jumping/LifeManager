@@ -669,6 +669,57 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('Chat candidate task')).toBeInTheDocument();
   });
 
+  it('发送消息不再强制先通过连接测试（无验证记录也直接发起请求）', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot({
+      lastValidatedAt: null,
+      lastValidation: null,
+    }));
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '帮我记录一个任务',
+      }));
+    });
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    expect(screen.queryByText('先完成连接测试。')).not.toBeInTheDocument();
+  });
+
+  it('未验证状态下解析失败会把真实错误作为助手消息自然展示', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot({
+      lastValidatedAt: null,
+      lastValidation: null,
+    }));
+    parseInputMock.mockResolvedValue({
+      ...createParseSuccessResult(),
+      ok: false,
+      readiness: 'red',
+      message: '请先保存 API Key',
+      error: {
+        code: 'missing-api-key',
+        retryable: false,
+        message: '请先保存 API Key',
+      },
+    });
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('请先保存 API Key')).toBeInTheDocument();
+    expect(screen.queryByText('先完成连接测试。')).not.toBeInTheDocument();
+  });
+
   it('keeps visible messages when clearing context', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult());
 

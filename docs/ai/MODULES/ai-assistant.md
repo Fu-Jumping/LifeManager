@@ -97,6 +97,19 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 
 测试：`modelSelectUtils.test.ts` + `useAIChatModelOptions.test.ts` + `ModelSelect.test.tsx` + `ComposerBar.test.tsx` + `index.test.tsx`（发现列表渲染与真实模型切换落会话两用例）。
 
+#### 2.1.5 连接测试去强制化（2026-10-12，当前生效形态）
+
+实施计划：`docs/plans/2026-10-12-ai-assistant-connection-gate-removal-plan.md`（已完成）。用户拍板：连接测试不再是对话 / 解析 / 陪跑 / 复盘的强制前置——「能用就正常回复，不能用自然报错」。仍只动 renderer 层，主进程预检、编排器、消息合同未动：
+
+- 门槛删除：`index.tsx` 原 `parseGateHint` / `parseReady` 四级验证提示链（未配置 → 未测试 → 配置漂移 → 最近失败）整体移除；`handleSendChatMessage`、`startWeeklyReflectionConversation`、复盘快捷入口、`runParse`、`handleRunCoach` 五处消费点全部放开
+- 自然报错链路（既有，未新建）：编排器整体 try/catch → `createFailureResult` 产出 `status: 'failed'` 助手消息（可重试）；parse 返回 `ok: false` 时 `result.message` 作为助手正文（主进程预检文案友好，如「请先保存 API Key」；失败结果自带空候选载荷，流内卡片安全）
+- 流式一致性：`runParse` / `handleRunCoach` 的 `enableStreaming` 改为直接跟随设置项 `streamingEnabled`（chat 链路本就如此），删除依赖验证记录的 `streamingAvailable` 静默降级
+- 保留不变：设置页「测试连接」与验证记录读写、能力徽章（`doesAIValidationMatchConfig` 仅喂徽章展示）、每周复盘外发确认弹层、`configured`（密钥 / baseUrl / 模型齐全性）在解析与陪跑中作为本地参数完备性静默禁用
+- 未加载守卫：仅 `settings` / `secretStatus` 尚未从主进程读回时发送会回落「AI 助手配置尚未加载完成，请稍候重试。」（挂载后即不可达）
+- `ProviderStatusBanner`（含「先测试连接，再开始解析。」文案）当前未挂载任何页面，维持独立组件不动
+
+测试：`index.test.tsx` 新增 2 用例（无验证记录可正常发送、未验证 + 解析失败自然展示真实错误）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
