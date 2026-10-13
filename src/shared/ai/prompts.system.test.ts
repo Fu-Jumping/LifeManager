@@ -75,3 +75,96 @@ describe('AI assistant parse capture quality entries', () => {
     expect(prompt).toContain('intakes[].amount 必须是纯数字数值');
   });
 });
+
+describe('AI assistant parse extraction and intent-layering entries (P2-3)', () => {
+  it('routes modifications of existing tasks through taskUpdates with a target hint', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('必须生成 taskUpdates 候选：targetHint 填用户提到的目标名');
+    expect(prompt).toContain('绝对不要把这类修改放进 tasks 新建一条同名任务');
+    expect(prompt).toContain('目标匹配由本地完成');
+  });
+
+  it('splits compound sentences into updates plus new tasks', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('修改部分进 taskUpdates，新增部分进 tasks');
+  });
+
+  it('treats colloquial completion phrases as status completed updates', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('「X搞完了/弄完了/做完了/干完了/搞定了」表示把已有任务标记完成');
+    expect(prompt).toContain('status 填 completed');
+  });
+
+  it('keeps relative date words verbatim instead of letting the model compute them', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('原样填进 planDate（如 planDate 填「下周五」），本地会精确换算');
+    expect(prompt).toContain('不要把「下周五」算成「本周五」');
+  });
+
+  it('asks a clarification for vague dates instead of fabricating one', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('3月初、月初、月底、月中、年初这类没有具体日的表达');
+    expect(prompt).toContain('日期留空，用 clarificationQuestions 询问具体日期');
+  });
+
+  it('creates candidates for explicit month-day dates without asking back', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('本地会解析为最近的一个未来日期');
+    expect(prompt).toContain('不要因为觉得日期已经过去而反问或不建候选');
+  });
+
+  it('builds a habit candidate for want-to-form habits with the sleeping slot', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('habitCandidates：title 填行为名（背单词）');
+    expect(prompt).toContain('睡前=evening');
+  });
+
+  it('treats plan creation with a check-in remark as a task candidate, not a check-in', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('「从明天开始每天X」「以后每周X」是计划创建');
+    expect(prompt).toContain('不要当成一次已发生的打卡');
+  });
+
+  it('reports project progress through progress candidates', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('projectProgressCandidates：targetHint 填项目名');
+    expect(prompt).toContain('不要写进日记或只给口头评论');
+  });
+
+  it('routes check-ins and make-up check-ins into habit record candidates', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('用户报告了一次已完成的打卡或补卡');
+    expect(prompt).toContain('用户没提习惯名时 habitTargetHint 写 打卡，禁止猜测具体习惯名');
+    expect(prompt).toContain('既没提习惯名，也没有数量或补卡语境——不要建打卡候选');
+  });
+
+  it('targets weekly review appends at the requested week', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('上周的追加再加 weekTarget 填 previous');
+  });
+
+  it('maps dialect words for meals and eating verbs', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('晌午/晌午头=中午（mealType 填 lunch）');
+    expect(prompt).toContain('炫了/干了/整了/造了=吃了');
+  });
+
+  it('scans long narratives item by item without forcing unsupported modules', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('长叙事输入要逐句扫描、逐项归位');
+    expect(prompt).toContain('没有对应模块的行为（跑步、看视频）不要硬拆成任务候选');
+  });
+});

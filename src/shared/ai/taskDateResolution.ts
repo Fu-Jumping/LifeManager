@@ -18,6 +18,7 @@ const EXPLICIT_DAY_OF_MONTH_PATTERN = /(?<!\d)(\d{1,2})号(?!\d)/u;
 const N_DAYS_LATER_PATTERN = /([0-9一二两三四五六七八九十]+)天后/u;
 const NEXT_NEXT_WEEKDAY_PATTERN = /下下周([一二三四五六日天])/u;
 const NEXT_WEEKDAY_PATTERN = /下周([一二三四五六日天])/u;
+const BARE_WEEKDAY_PATTERN = /(?:周|星期)([一二三四五六日天])/u;
 
 type ParsedDateKey = {
   year: number;
@@ -243,6 +244,22 @@ const resolveWeekdayAnchor = (
   return addDays(targetWeekMonday, targetOffset);
 };
 
+// 裸「周X/星期X」（无「下周」前缀）：从锚点日起最近的该星期几（含当天）。
+// 与动作提案构建器 resolveWeekdayDate 同一语义；「下周五」由 NEXT_WEEKDAY_PATTERN
+// 更早命中，不受本兜底影响。
+const resolveUpcomingWeekday = (
+  anchorDate: string,
+  targetWeekday: number,
+): string | null => {
+  const currentWeekday = getUtcWeekday(anchorDate);
+  if (currentWeekday === null) {
+    return null;
+  }
+
+  const offset = (targetWeekday - currentWeekday + 7) % 7;
+  return addDays(anchorDate, offset);
+};
+
 const normalizeCandidateText = (...parts: Array<string | undefined>): string =>
   parts
     .map((part) => part?.trim() ?? '')
@@ -329,6 +346,14 @@ const resolveFromText = (
 
   if (normalizedText.includes('今天')) {
     return anchorDate;
+  }
+
+  const bareWeekdayMatch = BARE_WEEKDAY_PATTERN.exec(normalizedText);
+  if (bareWeekdayMatch) {
+    const weekday = getWeekdayNumber(bareWeekdayMatch[1]);
+    if (weekday !== null) {
+      return resolveUpcomingWeekday(anchorDate, weekday);
+    }
   }
 
   return null;

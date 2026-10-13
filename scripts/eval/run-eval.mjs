@@ -72,9 +72,10 @@ const ready = await page.evaluate(async () => {
     return {
       tasks: pickTasks(payload.tasks),
       taskUpdates: (payload.taskUpdates ?? []).map((t) => ({
-        targetTitle: t.targetTitle ?? t.taskTitle ?? t.title ?? null,
-        taskId: t.taskId ?? null,
-        changes: t.changes ?? null,
+        targetTitle: t.targetHint ?? t.targetTitle ?? t.taskTitle ?? t.title ?? null,
+        taskId: t.selectedTaskId ?? t.taskId ?? null,
+        planDate: t.planDate ?? null,
+        startTime: t.startTime ?? null,
         status: t.status ?? null,
       })),
       dietCandidates: (payload.dietCandidates ?? []).map((d) => ({
@@ -102,11 +103,16 @@ const ready = await page.evaluate(async () => {
         goal: h.goal ?? null, timeOfDay: h.timeOfDay ?? null,
       })),
       habitRecordCandidates: (payload.habitRecordCandidates ?? []).map((h) => ({
-        habitTitle: h.habitTitle ?? h.title ?? null, habitId: h.habitId ?? null,
+        habitTitle: h.habitTargetHint ?? h.habitTitle ?? h.title ?? null,
+        habitId: h.habitId ?? null,
         date: h.date ?? null, value: h.value ?? null,
       })),
       focusCandidates: (payload.focusCandidates ?? []).map((f) => ({
-        date: f.date ?? null, minutes: f.minutes ?? f.duration ?? null, label: f.label ?? null,
+        date: f.date ?? null,
+        minutes: f.minutes ?? f.duration ?? f.durationMinutes ?? null,
+        startTime: f.startTime ?? null,
+        endTime: f.endTime ?? null,
+        label: f.label ?? f.tag ?? null,
       })),
       projectProgressCandidates: (payload.projectProgressCandidates ?? []).map((p) => ({
         name: p.name ?? p.projectName ?? null, value: p.value ?? p.progress ?? null,
@@ -117,7 +123,10 @@ const ready = await page.evaluate(async () => {
         ? { appendText: (payload.dailySummaryDraft.appendText ?? '').slice(0, 400) }
         : null,
       weeklyReviewDraft: payload.weeklyReviewDraft
-        ? { content: (payload.weeklyReviewDraft.content ?? '').slice(0, 400) }
+        ? {
+          content: (payload.weeklyReviewDraft.contentAppend ?? '').slice(0, 400),
+          weekTarget: payload.weeklyReviewDraft.weekTarget ?? null,
+        }
         : null,
       clarificationQuestions: (payload.clarificationQuestions ?? []).map((q) => q.question ?? q),
       clarifications: payload.clarifications ?? [],
@@ -142,12 +151,24 @@ const ready = await page.evaluate(async () => {
     analysisSummaries: result.assistantMessage.blocks
       .filter((b) => b.kind === 'analysis-summary')
       .map((b) => ({ title: b.title, summary: b.summary })),
-    clarifications: result.clarifications.map((c) => ({
-      id: c.id,
-      question: c.question?.question ?? null,
-      options: (c.question?.options ?? []).map((o) => o.label),
-      status: c.status,
-    })),
+    clarifications: [
+      ...result.clarifications.map((c) => ({
+        id: c.id,
+        question: c.question?.question ?? null,
+        options: (c.question?.options ?? []).map((o) => o.label),
+        status: c.status,
+      })),
+      // capture 产出的 clarificationQuestions 以澄清块呈现（同语义：本轮向用户追问），
+      // 一并并入汇总，供判定器按“是否出澄清”口径读取。
+      ...result.assistantMessage.blocks
+        .filter((b) => b.kind === 'clarification')
+        .flatMap((b) => (b.questions ?? []).map((q) => ({
+          id: q.id ?? null,
+          question: q.question ?? null,
+          options: (q.options ?? []).map((o) => o.label),
+          status: 'pending',
+        }))),
+    ],
     proposals: result.proposals.map((p) => ({
       toolName: p.toolName,
       title: p.title,

@@ -7,7 +7,7 @@ export interface AIAssistantQueryInput {
 }
 
 export interface AIAssistantQueryResult {
-  topic: 'tasks' | 'sleep' | 'diet' | 'water';
+  topic: 'tasks' | 'sleep' | 'diet' | 'water' | 'spend';
   date: string;
   answer: string;
 }
@@ -18,10 +18,79 @@ const addDays = (date: string, days: number): string => {
   return value.toISOString().slice(0, 10);
 };
 
+const getWeekMonday = (date: string): string => {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  const day = value.getUTCDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  value.setUTCDate(value.getUTCDate() + offset);
+  return value.toISOString().slice(0, 10);
+};
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  日: 7,
+  天: 7,
+};
+
+interface PastWeekRange {
+  label: string;
+  start: string;
+  end: string;
+}
+
+const resolvePastWeekRange = (text: string, activeDate: string): PastWeekRange | null => {
+  // 「上上周」必须先于「上周」匹配（上上周包含上周字面量）。
+  const lastLastMatch = text.match(/上上周(?:周?([一二三四五六日天]))?/u);
+  if (lastLastMatch) {
+    const monday = addDays(getWeekMonday(activeDate), -14);
+    return {
+      label: '上上周',
+      start: monday,
+      end: addDays(monday, 6),
+    };
+  }
+
+  const lastMatch = text.match(/上周(?:周?([一二三四五六日天]))?/u);
+  if (lastMatch) {
+    const monday = addDays(getWeekMonday(activeDate), -7);
+    return {
+      label: '上周',
+      start: monday,
+      end: addDays(monday, 6),
+    };
+  }
+
+  if (/本周|这周/u.test(text)) {
+    const monday = getWeekMonday(activeDate);
+    return {
+      label: '本周',
+      start: monday,
+      end: addDays(monday, 6),
+    };
+  }
+
+  return null;
+};
+
 const resolveQueryDate = (
   text: string,
   activeDate: string,
 ): string => {
+  const pastWeekday = text.match(/上上周周?([一二三四五六日天])|上周周?([一二三四五六日天])/u);
+  if (pastWeekday) {
+    const monday = getWeekMonday(activeDate);
+    const weekdayWord = pastWeekday[1] ?? pastWeekday[2];
+    if (weekdayWord) {
+      const weekday = WEEKDAY_INDEX[weekdayWord];
+      const weekOffset = pastWeekday[1] ? -14 : -7;
+      return addDays(monday, weekOffset + weekday - 1);
+    }
+  }
   if (/昨天|昨晚|昨夜/u.test(text)) {
     return addDays(activeDate, -1);
   }
@@ -115,10 +184,38 @@ const resolveWaterQuery = (
   return `${date} 已记录饮水 ${total}ml（目标 ${dayRecord?.goal ?? 2000}ml），共 ${activeIntakes.length} 次。`;
 };
 
+const resolveSpendQuery = (
+  snapshot: AIAssistantQueryInput['snapshot'],
+  range: PastWeekRange,
+): string => {
+  const records = snapshot.dietRecords
+    .filter((item) => !item.deletedAt
+      && item.date >= range.start
+      && item.date <= range.end
+      && typeof item.cost === 'number')
+    .sort((left, right) => (
+      left.date.localeCompare(right.date) || left.time.localeCompare(right.time)
+    ));
+  if (records.length === 0) {
+    return `${range.label}（${range.start} 至 ${range.end}）没有饮食花费记录。`;
+  }
+
+  const total = records.reduce((sum, item) => sum + (item.cost ?? 0), 0);
+  const lines = records.map((item) => `${item.date} ${item.time} ${item.name} ${item.cost}元`);
+  return `${range.label}（${range.start} 至 ${range.end}）饮食花费共 ${total} 元，共 ${records.length} 条：\n${lines.join('\n')}`;
+};
+
 // 只读查询解析：写作类意图（记录/删除/替换）由动作提案链路优先处理，
 // 回顾/建议类问题交给 recall / coach 链路。这里只承接“锚定具体日期”的
 // 事实型查询，避免抢走「最近睡眠怎么样，有什么建议」一类问题。
 const ADVICE_OR_RECALL_PATTERN = /建议|怎么办|如何|规划|为什么|拖延|复盘|分析|最近|趋势|上周|以前|之前|历史/u;
+
+// 锚定到过去周的事实查询（「上周三吃了什么」）不是回顾问题，先于排除规则处理；
+// 花销汇总按周区间聚合饮食 cost 字段。两者都必须带明确的周锚点词才生效。
+const ANCHORED_PAST_WEEK_DIET_PATTERN = /(上上周|上周)周?[一二三四五六日天]/u;
+const SPEND_QUERY_PATTERN = /花销|花费|支出|花了多少钱/u;
+const SPEND_RANGE_ANCHOR_PATTERN = /上上周|上周|本周|这周/u;
+const DIET_ASK_PATTERN = /吃了什么|吃了啥|吃的什么|饮食|吃什么/u;
 
 export const resolveAIAssistantQuery = (
   input: AIAssistantQueryInput,
@@ -126,7 +223,31 @@ export const resolveAIAssistantQuery = (
   const { text, snapshot, activeDate } = input;
   const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久/u.test(text);
 
-  if (!isQuestionish || ADVICE_OR_RECALL_PATTERN.test(text)) {
+  if (!isQuestionish) {
+    return null;
+  }
+
+  if (ANCHORED_PAST_WEEK_DIET_PATTERN.test(text) && DIET_ASK_PATTERN.test(text)) {
+    const date = resolveQueryDate(text, activeDate);
+    return {
+      topic: 'diet',
+      date,
+      answer: resolveDietQuery(snapshot, date),
+    };
+  }
+
+  if (SPEND_QUERY_PATTERN.test(text) && SPEND_RANGE_ANCHOR_PATTERN.test(text)) {
+    const range = resolvePastWeekRange(text, activeDate);
+    if (range) {
+      return {
+        topic: 'spend',
+        date: range.start,
+        answer: resolveSpendQuery(snapshot, range),
+      };
+    }
+  }
+
+  if (ADVICE_OR_RECALL_PATTERN.test(text)) {
     return null;
   }
 

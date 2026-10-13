@@ -434,6 +434,24 @@ const getWeekRange = (date: Date): { start: string; end: string } => {
   };
 };
 
+const shiftWeekRange = (
+  range: { start: string; end: string },
+  weekOffset: number,
+): { start: string; end: string } => {
+  if (weekOffset === 0) {
+    return range;
+  }
+
+  const startDate = createDateFromDateString(range.start);
+  startDate.setDate(startDate.getDate() + weekOffset * 7);
+  const endDate = createDateFromDateString(range.end);
+  endDate.setDate(endDate.getDate() + weekOffset * 7);
+  return {
+    start: formatDate(startDate),
+    end: formatDate(endDate),
+  };
+};
+
 const normalizeParsedPayload = (
   payload: Partial<AIAssistantParsePayload>,
 ): AIAssistantParsePayload => {
@@ -2500,6 +2518,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ? {
         contentAppend: draft.contentAppend?.trim() ?? '',
         nextWeekPlanAppend: draft.nextWeekPlanAppend?.trim() ?? '',
+        weekTarget: draft.weekTarget,
       }
       : null;
     if (!normalizedDraft || (!normalizedDraft.contentAppend && !normalizedDraft.nextWeekPlanAppend)) {
@@ -2509,17 +2528,22 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (!beginConfirmAction('weekly-review')) {
       return;
     }
+    const targetIsLastWeek = normalizedDraft.weekTarget === 'previous';
+    const targetWeekRange = shiftWeekRange(effectiveWeekRange, targetIsLastWeek ? -1 : 0);
     try {
       await confirmWeeklyReviewDraft({
-        startDate: effectiveWeekRange.start,
-        endDate: effectiveWeekRange.end,
-        draft: normalizedDraft,
+        startDate: targetWeekRange.start,
+        endDate: targetWeekRange.end,
+        draft: {
+          contentAppend: normalizedDraft.contentAppend,
+          nextWeekPlanAppend: normalizedDraft.nextWeekPlanAppend,
+        },
       });
       updateParsedPayload((current) => ({
         ...current,
         weeklyReviewDraft: null,
       }));
-      showWriteSuccess('周回顾草稿已写入当前周记录');
+      showWriteSuccess(targetIsLastWeek ? '周回顾草稿已写入上周记录' : '周回顾草稿已写入当前周记录');
     } catch (error) {
       setWriteFeedback({
         type: 'error',

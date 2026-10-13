@@ -262,3 +262,28 @@ describe('CandidateCards section ordering', () => {
     expect(screen.getByRole('button')).toBeEnabled();
   });
 });
+
+describe('CandidateCards P2-3: weekly review week target', () => {
+  it('marks the weekly review draft card when the append targets last week', () => {
+    const base = createResult();
+    render(
+      <CandidateCards
+        result={{
+          ...base,
+          parsed: {
+            ...base.parsed,
+            tasks: [],
+            dailySummaryDraft: null,
+            weeklyReviewDraft: {
+              contentAppend: '那周其实挺充实的',
+              weekTarget: 'previous',
+            },
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('周回顾草稿（追加到上周）')).toBeInTheDocument();
+    expect(screen.getByText('那周其实挺充实的')).toBeInTheDocument();
+  });
+});

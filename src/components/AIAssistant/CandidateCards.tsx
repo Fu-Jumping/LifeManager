@@ -2392,7 +2392,10 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       )) : null}
 
       {parsed.weeklyReviewDraft ? renderSection('weeklyReview', (
-        <Card size="small" title="周回顾草稿">
+        <Card
+          size="small"
+          title={`周回顾草稿${parsed.weeklyReviewDraft.weekTarget === 'previous' ? '（追加到上周）' : ''}`}
+        >
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             {isEditing('weekly-review') ? (
               <Space orientation="vertical" size={8} style={{ width: '100%' }}>

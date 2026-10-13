@@ -1054,7 +1054,7 @@ describe('normalizeAIAssistantParsePayload', () => {
     });
   });
 
-  it('drops invalid clarification questions and keeps [] when the field is missing', () => {
+  it('keeps structurally-complete questions, defaulting invalid modes and dropping empties', () => {
     expect(
       normalizeAIAssistantParsePayload({
         clarifications: [],
@@ -1073,44 +1073,71 @@ describe('normalizeAIAssistantParsePayload', () => {
       }).clarificationQuestions,
     ).toEqual([]);
 
-    expect(
-      normalizeAIAssistantParsePayload({
-        clarifications: [],
-        clarificationQuestions: [
-          {
-            id: 'bad-mode',
-            question: 'bad mode',
-            selectionMode: 'whatever',
-            options: [
-              { id: 'a', label: 'A', contextAppend: 'A' },
-              { id: 'b', label: 'B', contextAppend: 'B' },
-            ],
-          },
-          {
-            id: 'duplicate-options',
-            question: 'duplicate options',
-            selectionMode: 'single',
-            options: [
-              { id: 'same', label: 'A', contextAppend: 'A' },
-              { id: 'same', label: 'B', contextAppend: 'B' },
-              { id: 'empty-context', label: 'C', contextAppend: '' },
-            ],
-          },
-        ],
-        tasks: [],
-        taskUpdates: [],
-        dailySummaryDraft: null,
-        weeklyReviewDraft: null,
-        sleepCandidate: null,
-        focusCandidates: [],
-        dietCandidates: [],
-        habitRecordCandidates: [],
-        habitCandidates: [],
-        waterCandidate: null,
-        memoryDrafts: [],
-        unclassifiedText: '',
-      }).clarificationQuestions,
-    ).toEqual([]);
+    const questions = normalizeAIAssistantParsePayload({
+      clarifications: [],
+      clarificationQuestions: [
+        {
+          id: 'bad-mode',
+          question: 'bad mode',
+          selectionMode: 'whatever',
+          options: [
+            { id: 'a', label: 'A', contextAppend: 'A' },
+            { id: 'b', label: 'B', contextAppend: 'B' },
+          ],
+        },
+        {
+          id: 'duplicate-options',
+          question: 'duplicate options',
+          selectionMode: 'single',
+          options: [
+            { id: 'same', label: 'A', contextAppend: 'A' },
+            { id: 'same', label: 'B', contextAppend: 'B' },
+            { id: 'empty-context', label: 'C', contextAppend: '' },
+          ],
+        },
+        {
+          id: 'no-question',
+          selectionMode: 'single',
+          options: [
+            { id: 'a', label: 'A', contextAppend: 'A' },
+            { id: 'b', label: 'B', contextAppend: 'B' },
+          ],
+        },
+      ],
+      tasks: [],
+      taskUpdates: [],
+      dailySummaryDraft: null,
+      weeklyReviewDraft: null,
+      sleepCandidate: null,
+      focusCandidates: [],
+      dietCandidates: [],
+      habitRecordCandidates: [],
+      habitCandidates: [],
+      waterCandidate: null,
+      memoryDrafts: [],
+      unclassifiedText: '',
+    }).clarificationQuestions;
+
+    // P2-3：非法 selectionMode 容错为 single 保留；空 contextAppend 回退为
+    // label；语义缺失（无 question）与同 id 重复选项仍被丢弃。
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toMatchObject({
+      id: 'bad-mode',
+      question: 'bad mode',
+      selectionMode: 'single',
+      options: [
+        { id: 'a', label: 'A', contextAppend: 'A' },
+        { id: 'b', label: 'B', contextAppend: 'B' },
+      ],
+    });
+    expect(questions[1]).toMatchObject({
+      id: 'duplicate-options',
+      selectionMode: 'single',
+      options: [
+        { id: 'same', label: 'A', contextAppend: 'A' },
+        { id: 'empty-context', label: 'C', contextAppend: 'C' },
+      ],
+    });
   });
 
   it('deduplicates clarification questions by id before keeping the first two', () => {
@@ -1416,5 +1443,130 @@ describe('normalizeWaterCandidate intake date promotion', () => {
       date: '2026-10-13',
       intakes: [{ amount: 300 }],
     });
+  });
+});
+
+describe('P2-3 normalization tolerance and weekly review week target', () => {
+  it('maps the dialect bedtime word into the evening slot for habit candidates', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      habitCandidates: [{
+        title: '背单词',
+        type: 'count',
+        goal: 50,
+        unit: '个',
+        frequency: { type: 'daily' },
+        timeOfDay: '睡前',
+      }],
+    });
+
+    expect(normalized.habitCandidates).toHaveLength(1);
+    expect(normalized.habitCandidates[0].timeOfDay).toBe('evening');
+  });
+
+  it('maps dialect meal words to lunch and snack meal types', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      dietCandidates: [
+        { name: '麻辣烫', mealType: '晌午' },
+        { name: '泡面', mealType: '半夜' },
+      ],
+    });
+
+    expect(normalized.dietCandidates[0].mealType).toBe('lunch');
+    expect(normalized.dietCandidates[1].mealType).toBe('snack');
+  });
+
+  it('keeps the weekly review week target for previous-week appends', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      weeklyReviewDraft: { contentAppend: '那周其实挺充实的', weekTarget: 'previous' },
+    });
+    expect(normalized.weeklyReviewDraft).toEqual({
+      contentAppend: '那周其实挺充实的',
+      weekTarget: 'previous',
+    });
+
+    const fallback = normalizeAIAssistantParsePayload({
+      weeklyReviewDraft: { contentAppend: '本周总结', weekTarget: ' nonsense ' },
+    });
+    expect(fallback.weeklyReviewDraft).toEqual({ contentAppend: '本周总结' });
+  });
+});
+
+describe('P2-3 clarification structural tolerance', () => {
+  it('synthesizes missing ids and defaults selection mode for model clarification questions', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarificationQuestions: [{
+        question: '请问返校的具体日期是哪一天？',
+        options: [
+          { label: '3月1日', contextAppend: '3月1日' },
+          { label: '3月10日', contextAppend: '3月10日' },
+        ],
+      }],
+    });
+
+    expect(normalized.clarificationQuestions).toHaveLength(1);
+    const question = normalized.clarificationQuestions[0];
+    expect(question.id).toContain('clarify-q:');
+    expect(question.selectionMode).toBe('single');
+    expect(question.options[0].id).toContain('clarify-o:');
+    expect(question.options[0].contextAppend).toBe('3月1日');
+  });
+
+  it('falls back the option context append to its label when missing', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarificationQuestions: [{
+        id: 'q1',
+        question: '哪个作业？',
+        options: [
+          { label: '高数作业' },
+          { label: '数据库作业' },
+        ],
+      }],
+    });
+
+    expect(normalized.clarificationQuestions[0].options[0]).toEqual({
+      id: expect.stringContaining('clarify-o:'),
+      label: '高数作业',
+      contextAppend: '高数作业',
+    });
+  });
+
+  it('keeps explicit ids and modes untouched', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      clarificationQuestions: [{
+        id: 'q-explicit',
+        question: '改哪一个？',
+        selectionMode: 'multiple',
+        options: [
+          { id: 'o1', label: '甲', contextAppend: '甲' },
+          { id: 'o2', label: '乙', contextAppend: '乙' },
+        ],
+      }],
+    });
+
+    expect(normalized.clarificationQuestions[0]).toEqual({
+      id: 'q-explicit',
+      question: '改哪一个？',
+      selectionMode: 'multiple',
+      options: [
+        { id: 'o1', label: '甲', contextAppend: '甲' },
+        { id: 'o2', label: '乙', contextAppend: '乙' },
+      ],
+    });
+  });
+});
+
+describe('P2-3 focus duration alias', () => {
+  it('accepts durationMinutes as an alias for the focus duration field', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      focusCandidates: [{
+        date: '2026-10-12',
+        durationMinutes: 120,
+        taskTargetHint: '数据库作业',
+      }],
+    });
+
+    expect(normalized.focusCandidates).toHaveLength(1);
+    expect(normalized.focusCandidates[0].duration).toBe(120);
+    expect(normalized.focusCandidates[0].taskTargetHint).toBe('数据库作业');
   });
 });

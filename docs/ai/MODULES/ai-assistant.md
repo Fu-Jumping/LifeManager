@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-13（工作过程内容可展开折叠）
+最后更新时间：2026-10-13（评测 P2-3：提取质量与意图分层）
 
 ## 1. 模块边界
 
@@ -220,6 +220,24 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 展开过渡沿用 2.1.1 的 `grid-template-rows 0fr→1fr`（收起态 `visibility: hidden` 不可聚焦）；各消息展开状态为组件内局部 state，不持久化
 
 测试：`ChatMessageList.test.tsx` 13 用例——重写 3 例（展开后分析卡/依据/工具可达与 inspect 回调、可访问角色名、步骤构成 3 步且无「安全提示/自动执行」标签）+ 新增 2 例（citation-only recall 形态 1 步 trace、capture 形态无 trace）；折叠态视觉隐藏由 CSS 保证，jsdom 不适用，测试以 `aria-expanded` 状态断言。
+
+#### 2.1.13 评测 P2-3：提取质量与意图分层（2026-10-13，当前生效形态）
+
+依据 R2 剩余 fail 与实施计划 `docs/plans/2026-10-13-ai-assistant-eval-p2-3-extraction-intent-plan.md`（延续免拍板授权，取舍记录于计划 §3）。定向验收（终态代码全量复跑）：修复组 13/13、M01 全对、M02 转过、L01 过、守护批 36/36（S/B/P 14/14 零 fail），全集外推 93/95 = 97.9%（P2-2 基线 81.1%）。
+
+- **修改-新建分层（capture 统一解析面 + 本地升级）**：提示词条目族明确「修改/调整已有任务 → taskUpdates 候选（targetHint 指认），绝不新建 tasks；看不到本地数据是正常的」；编排器 `handleCapture` 对唯一目标命中（≥220 相关性下限，`buildTaskUpdateProposalFromCandidate`）的 taskUpdates 自动升级为 `task.updateFields` 提案（与动作链路同款低风险自动执行 + 撤销），候选保留在载荷里供编辑/改指认；多目标或低于下限只保留候选。
+- **自动执行韧性**：`executeAutoProposals` 统一捕获写库失败——失败以警告呈现、提案保留供手动确认，不再掀翻整轮（修掉 R1 时代 A01/A03/A04/A12 因「Task not found」skip 的编排层缺陷）。
+- **动作提案构建器意图缺口**：口语完成（搞完了/弄完了/做完了/干完了/搞定了 + 这件事 filler 剥离）→ markStatus 提案；`extractPlanDateChange` 支持 下周X/下下周X/下周/下下周（bare 下周=该周周一）；`resolveTaskTargets` 增加 220 相关性下限（不存在目标如「日语课」不再产出多目标确认提案）；课程调课意图（「把周X的Y课调到周Z（同一时间）」→ `course.upsert` 提案，时间保留）；`extractHabitCheckInIntent` 计划创建守卫（「从明天开始每天…记得打卡」不再触发对既有习惯的自动打卡）；复合指令分段管线（连接词分段、逐段意图、阻断段安全优先、跨从句垃圾跨度守卫 + 分段尾部标点剥离）。
+- **日期解析**：`taskDateResolution` 增加裸「周X/星期X」兜底（锚点日起最近该星期几，含当天；「下周X」优先级更高）；提示词要求相对时间词原样填 planDate（禁止模型自行换算，防「下周五→本周五」）。
+- **查询锚定**：`resolveQueryDate` 支持 上周X/上上周X（周几精确锚定）与 bare 上周/上上周；新增花销查询（周区间聚合饮食 cost，如「上周花销」→ 48 元逐条明细）；「上周三吃了什么」类锚定饮食查询先于建议/回顾排除规则处理。
+- **归一化容错**：habitCandidate `timeOfDay` 增加睡前→evening；`mealType` 增加 中午/晌午→lunch、半夜→snack；focusCandidate `durationMinutes` 别名到 duration；澄清问题/选项缺失结构性 id 时文本哈希合成、selectionMode 缺省 single、contextAppend 缺省回退 label（语义字段缺失仍丢弃）。
+- **周回顾落上周**：`AIAssistantWeeklyReviewDraft` 新增 `weekTarget: 'current' | 'previous'`（schema+归一化+候选卡标题「（追加到上周）」+页面确认链路按 -7 天落库）。
+- **提示词条目族**：修改分层、复合句分层、口语完成、相对时间词原样、模糊日期澄清、M月D日直接建候选、新习惯创建（睡前=evening）、每日计划（「记得打卡」是计划一部分）、项目进度候选、打卡/补卡（占位 hint + 笼统打卡不猜）、周回顾追加 weekTarget、方言映射（晌午=中午、炫/干/整=吃）、长叙事逐句扫描清单。
+- **评测基建形状对齐**（`scripts/eval/run-eval.mjs`，口径零改动）：taskUpdates 读 targetHint、habitRecordCandidates 读 habitTargetHint、weeklyReviewDraft 读 contentAppend/weekTarget、focusCandidates 补时长字段、clarification 块并入 clarifications 汇总。
+
+真实链路验收证据与逐条结果见 `artifacts/eval/progress-p2-3-final-*.json`（修复组/ M 组/守护批），数据备份/恢复 md5 报告见计划 §8.4。遗留：Q02 的 recall 层上上周锚定、capture 澄清块未接入交互式澄清流（§8.4）。
+
+测试：`prompts.system.test.ts` 新条目断言 13 例 + `schemas.test.ts`（weekTarget/睡前/晌午半夜/durationMinutes 别名/澄清合成 8 例）+ `taskDateResolution.test.ts`（裸周X/R14/R16/R19 精确行为 4 例）+ `aiAssistantQuery.test.ts`（上周三/上上周三/花销/空区间/排除回归 5 例）+ `aiActionProposalBuilder.test.ts`（A05/A06/A09/A14/R21/A01A03/A02 守护 + 复合 A12 + 阻断段 + 升级转换 10 例）+ `aiChatOrchestrator.test.ts`（升级转换 2 例 + 锚定查询路由 1 例）+ `CandidateCards.order.test.tsx`（周目标标题 1 例）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

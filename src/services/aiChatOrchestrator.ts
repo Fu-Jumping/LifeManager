@@ -3,7 +3,7 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from './aiAssistantContextPack';
-import { buildAIActionProposalsFromUserText } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate } from './aiActionProposalBuilder';
 import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { buildReflectionLetterProposal } from './reflectionActionBridge';
@@ -304,6 +304,41 @@ export const createAIChatOrchestrator = (
     ...(extras.reflectionLetter ? { reflectionLetter: extras.reflectionLetter } : {}),
   });
 
+  /**
+   * 自动执行低风险提案。写入失败不掀翻整轮：失败原因以警告呈现，提案保留
+   * 供手动确认（评测种子与真实库 id 不一致等环境差异也会走到这里，行为与
+   * 真实用户「目标已被删除」一致）。
+   */
+  const executeAutoProposals = async (
+    input: RunAIChatTurnInput,
+    proposals: AIActionProposal[],
+  ): Promise<{ executions: AIActionExecution[]; failureWarnings: string[] }> => {
+    const executions: AIActionExecution[] = [];
+    const failureWarnings: string[] = [];
+    for (const proposal of proposals) {
+      if (proposal.executionMode !== 'auto') {
+        continue;
+      }
+
+      try {
+        const result = await executeAIActionProposal({
+          proposal,
+          activeDate: input.activeDate,
+          weekRange: input.weekRange,
+          executor: 'auto',
+          nowIso: getNowIso(input),
+        });
+        executions.push(result.execution);
+      } catch (error) {
+        failureWarnings.push(
+          `「${proposal.title}」自动执行失败：${error instanceof Error ? error.message : '未知原因'}，已保留提案供你手动确认。`,
+        );
+      }
+    }
+
+    return { executions, failureWarnings };
+  };
+
   const handleExternalSearch = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult | null> => {
@@ -414,19 +449,7 @@ export const createAIChatOrchestrator = (
       });
     }
 
-    const executions: AIActionExecution[] = [];
-    for (const proposal of proposals) {
-      if (proposal.executionMode === 'auto') {
-        const result = await executeAIActionProposal({
-          proposal,
-          activeDate: input.activeDate,
-          weekRange: input.weekRange,
-          executor: 'auto',
-          nowIso: getNowIso(input),
-        });
-        executions.push(result.execution);
-      }
-    }
+    const { executions, failureWarnings } = await executeAutoProposals(input, proposals);
 
     const blocks: AIChatBlock[] = [
       {
@@ -435,11 +458,17 @@ export const createAIChatOrchestrator = (
           ? '我已准备好这次修改，并完成了低风险可撤销动作。'
           : '我已整理出需要你确认的操作。',
       },
-      {
-        kind: 'action-proposal',
-        proposalIds: proposals.map((proposal) => proposal.id),
-      },
     ];
+    if (failureWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: failureWarnings,
+      });
+    }
+    blocks.push({
+      kind: 'action-proposal',
+      proposalIds: proposals.map((proposal) => proposal.id),
+    });
 
     if (executions.length > 0) {
       blocks.push({
@@ -649,12 +678,53 @@ export const createAIChatOrchestrator = (
         questions: result.parsed.clarificationQuestions,
       });
     }
+
+    // 修改-新建分层（意图分层）：capture 产出的 taskUpdates 候选在本地目标
+    // 唯一命中时升级为动作提案（与动作链路同款低风险自动执行 + 撤销语义）；
+    // 候选本身保留在载荷里，用户仍可在候选卡编辑或改指认目标。多目标或低于
+    // 相关性下限的更新不升级，只保留候选。
+    const updateProposals = result.parsed.taskUpdates
+      .map((candidate) => buildTaskUpdateProposalFromCandidate({
+        candidate,
+        tasks: input.snapshot.tasks,
+        sessionId: input.sessionId,
+        messageId: 'assistant-message-pending',
+        nowIso: getNowIso(input),
+        createId,
+      }))
+      .filter((proposal): proposal is AIActionProposal => proposal !== null);
+
+    const { executions: updateExecutions, failureWarnings: updateFailureWarnings } =
+      await executeAutoProposals(input, updateProposals);
+
+    if (updateProposals.length > 0) {
+      blocks.push({
+        kind: 'action-proposal',
+        proposalIds: updateProposals.map((proposal) => proposal.id),
+      });
+    }
+    if (updateFailureWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: updateFailureWarnings,
+      });
+    }
+    if (updateExecutions.length > 0) {
+      blocks.push({
+        kind: 'execution-status',
+        executionIds: updateExecutions.map((execution) => execution.id),
+      });
+    }
+
     blocks.push({
       kind: 'candidate-set',
       payload: result.parsed,
     });
 
-    return complete(input, blocks);
+    return complete(input, blocks, {
+      proposals: updateProposals,
+      executions: updateExecutions,
+    });
   };
 
   const handleWeeklyReflection = async (

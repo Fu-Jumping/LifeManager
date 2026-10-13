@@ -37,3 +37,28 @@ describe('taskDateResolution', () => {
     expect(resolveAIAssistantRelativePlanDate('1月3日返校', '2026-05-28')).toBe('2027-01-03');
   });
 });
+
+describe('taskDateResolution P2-3: bare weekday and eval case anchoring', () => {
+  it('resolves bare weekday words to the nearest upcoming occurrence including today', () => {
+    // 2026-10-12 是周一：本周五=10-16、本周日=10-18。
+    expect(resolveAIAssistantRelativePlanDate('周日晚', '2026-10-12')).toBe('2026-10-18');
+    expect(resolveAIAssistantRelativePlanDate('周五理发', '2026-10-12')).toBe('2026-10-16');
+    // 已过的星期几滚到下一周。
+    expect(resolveAIAssistantRelativePlanDate('周三交', '2026-10-16')).toBe('2026-10-21');
+    expect(resolveAIAssistantRelativePlanDate('星期天打篮球', '2026-10-16')).toBe('2026-10-18');
+  });
+
+  it('keeps next-week weekday ahead of the bare weekday fallback (R14)', () => {
+    expect(resolveAIAssistantRelativePlanDate('下周五之前要把简历改完', '2026-10-12')).toBe('2026-10-23');
+    expect(resolveAIAssistantRelativePlanDate('下周三前完成数学作业', '2026-10-12')).toBe('2026-10-21');
+  });
+
+  it('bumps explicit month-day dates to the next future occurrence (R16)', () => {
+    expect(resolveAIAssistantRelativePlanDate('5月1日回家', '2026-10-12')).toBe('2027-05-01');
+  });
+
+  it('does not fabricate a date for vague expressions (R19)', () => {
+    expect(resolveAIAssistantRelativePlanDate('明年3月初返校', '2026-10-12')).toBeNull();
+    expect(resolveAIAssistantRelativePlanDate('月底之前交总结', '2026-10-12')).toBeNull();
+  });
+});

@@ -194,6 +194,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           properties: {
             contentAppend: { type: 'string' },
             nextWeekPlanAppend: { type: 'string' },
+            weekTarget: {
+              type: 'string',
+              enum: ['current', 'previous'],
+            },
           },
         },
         { type: 'null' },
@@ -725,6 +729,16 @@ const normalizeClarificationSelectionMode = (
 ): AIAssistantClarificationSelectionMode | null =>
   value === 'single' || value === 'multiple' ? value : null;
 
+// 模型常省略澄清问题的结构性 id（语义字段 question/label/contextAppend 齐全）：
+// 以文本哈希合成确定性 id，缺省 selectionMode 为 single，缺省 contextAppend 用 label。
+const hashClarificationText = (text: string): string => {
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash * 31) + text.charCodeAt(index)) % 0x7fffffff;
+  }
+  return hash.toString(36);
+};
+
 const normalizeClarificationOption = (
   value: unknown,
 ): AIAssistantClarificationOption | null => {
@@ -732,12 +746,13 @@ const normalizeClarificationOption = (
     return null;
   }
 
-  const id = normalizeOptionalString(value.id);
   const label = normalizeOptionalString(value.label);
-  const contextAppend = normalizeOptionalString(value.contextAppend);
-  if (!id || !label || !contextAppend) {
+  if (!label) {
     return null;
   }
+
+  const id = normalizeOptionalString(value.id) ?? `clarify-o:${hashClarificationText(label)}`;
+  const contextAppend = normalizeOptionalString(value.contextAppend) ?? label;
 
   return {
     id,
@@ -753,12 +768,13 @@ const normalizeClarificationQuestion = (
     return null;
   }
 
-  const id = normalizeOptionalString(value.id);
   const question = normalizeOptionalString(value.question);
-  const selectionMode = normalizeClarificationSelectionMode(value.selectionMode);
-  if (!id || !question || !selectionMode) {
+  if (!question) {
     return null;
   }
+
+  const id = normalizeOptionalString(value.id) ?? `clarify-q:${hashClarificationText(question)}`;
+  const selectionMode = normalizeClarificationSelectionMode(value.selectionMode) ?? 'single';
 
   const seenOptionIds = new Set<string>();
   const options = Array.isArray(value.options)
@@ -1253,6 +1269,8 @@ const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType']
     lunch: 'lunch',
     午餐: 'lunch',
     午饭: 'lunch',
+    中午: 'lunch',
+    晌午: 'lunch',
     dinner: 'dinner',
     晚餐: 'dinner',
     晚饭: 'dinner',
@@ -1261,6 +1279,7 @@ const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType']
     零食: 'snack',
     宵夜: 'snack',
     夜宵: 'snack',
+    半夜: 'snack',
   };
 
   return map[normalized];
@@ -1324,6 +1343,7 @@ const normalizeHabitTimeOfDay = (
     morning: 'morning',
     早上: 'morning',
     上午: 'morning',
+    睡前: 'evening',
     afternoon: 'afternoon',
     下午: 'afternoon',
     evening: 'evening',
@@ -1535,9 +1555,14 @@ const normalizeWeeklyReviewDraft = (value: unknown): AIAssistantWeeklyReviewDraf
     return null;
   }
 
+  const weekTarget = value.weekTarget === 'previous' || value.weekTarget === 'current'
+    ? value.weekTarget
+    : undefined;
+
   return {
     ...(contentAppend ? { contentAppend } : {}),
     ...(nextWeekPlanAppend ? { nextWeekPlanAppend } : {}),
+    ...(weekTarget ? { weekTarget } : {}),
   };
 };
 
@@ -1641,7 +1666,9 @@ const normalizeFocusCandidate = (value: unknown): AIAssistantFocusCandidate | nu
   const date = normalizeOptionalDateString(value.date);
   const startTime = normalizeOptionalTimeString(value.startTime);
   const endTime = normalizeOptionalTimeString(value.endTime);
-  const duration = normalizePositiveNumber(value.duration);
+  // 模型偶发把时长写成 durationMinutes（如「图书馆专注2小时」），别名到 duration。
+  const duration = normalizePositiveNumber(value.duration)
+    ?? normalizePositiveNumber(value.durationMinutes);
   const tag = normalizeOptionalString(value.tag);
   const content = normalizeOptionalString(value.content);
   const taskTargetHint = normalizeOptionalString(value.taskTargetHint);

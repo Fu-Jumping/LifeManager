@@ -860,13 +860,27 @@ describe('aiChatOrchestrator', () => {
   });
 
   it('keeps bounded recall phrasing in the recall branch', async () => {
-    for (const text of ['上上周我干了啥', '我上周花销多少？', '上周三我吃了什么？', '这学期哪门课的任务最多？']) {
+    // 「我上周花销多少？」「上周三我吃了什么？」自 P2-3 起改为本地事实查询
+    // 精确锚定（见 anchored past-week queries 用例），不再进入 recall。
+    for (const text of ['上上周我干了啥', '这学期哪门课的任务最多？']) {
       const harness = createHarness();
 
       await runTurn(harness, text);
 
       expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
       expect(harness.parseInput).not.toHaveBeenCalled();
+    }
+  });
+
+  it('routes anchored past-week fact questions to the local query branch', async () => {
+    for (const text of ['我上周花销多少？', '上周三我吃了什么？']) {
+      const harness = createHarness();
+
+      const result = await runTurn(harness, text);
+
+      expect(harness.searchContextPack).not.toHaveBeenCalled();
+      expect(harness.parseInput).not.toHaveBeenCalled();
+      expect(blockKinds(result)).toEqual(['text']);
     }
   });
 
@@ -892,5 +906,67 @@ describe('aiChatOrchestrator', () => {
       expect(harness.runReflection).not.toHaveBeenCalled();
       expect(blockKinds(result)).toContain('analysis-summary');
     }
+  });
+});
+
+describe('aiChatOrchestrator P2-3: capture task update to proposal conversion', () => {
+  const createUpdateParseResult = (
+    taskUpdates: Array<Record<string, unknown>>,
+  ) => ({
+    ...createParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      taskUpdates,
+    },
+  });
+
+  it('upgrades a uniquely-matched update into an auto-executed proposal and keeps the candidate', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => []),
+      parseInput: vi.fn(async () => createUpdateParseResult([
+        { targetHint: '统计页导出', planDate: '2026-05-25' },
+      ])),
+    });
+
+    const result = await runTurn(harness, '把统计页导出改到明天');
+
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].toolName).toBe('task.updateFields');
+    expect(result.proposals[0].targetRefs).toHaveLength(1);
+    expect(result.proposals[0].targetRefs[0].label).toBe('统计页导出');
+    expect(result.executions).toHaveLength(1);
+    const kinds = blockKinds(result);
+    expect(kinds).toContain('action-proposal');
+    expect(kinds).toContain('execution-status');
+    expect(kinds).toContain('candidate-set');
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock && candidateBlock.kind === 'candidate-set'
+      ? candidateBlock.payload.taskUpdates
+      : []).toHaveLength(1);
+  });
+
+  it('keeps ambiguous or weak-target updates as candidates only', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => []),
+      parseInput: vi.fn(async () => createUpdateParseResult([
+        { targetHint: '统计', planDate: '2026-05-25' },
+        { targetHint: '日语课', planDate: '2026-05-29' },
+      ])),
+    });
+
+    const result = await runTurn(harness, '统计改到明天，日语课改到周五');
+
+    expect(result.proposals).toEqual([]);
+    expect(result.executions).toEqual([]);
+    expect(blockKinds(result)).not.toContain('action-proposal');
+    expect(blockKinds(result)).toContain('candidate-set');
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock && candidateBlock.kind === 'candidate-set'
+      ? candidateBlock.payload.taskUpdates
+      : []).toHaveLength(2);
   });
 });

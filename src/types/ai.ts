@@ -71,6 +71,8 @@ export interface AIAssistantTextAppendDraft {
 export interface AIAssistantWeeklyReviewDraft {
   contentAppend?: string;
   nextWeekPlanAppend?: string;
+  /** 周回顾追加目标周：缺省视为当前周；previous 表示上周（如「上周的周回顾帮我补一句」）。 */
+  weekTarget?: 'current' | 'previous';
 }
 
 export interface AIAssistantSleepNapCandidate {

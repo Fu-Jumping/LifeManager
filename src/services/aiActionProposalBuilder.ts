@@ -15,6 +15,7 @@ import type {
   AIActionPreview,
   AIActionProposal,
   AIAssistantDietCandidate,
+  AIAssistantTaskUpdateCandidate,
   AIMemoryEvidenceRef,
 } from '../types/ai';
 
@@ -47,8 +48,13 @@ const AMBIGUOUS_SCORE_GAP = 120;
 // 软删目标相关性下限：至少要有一条 220 分级的关键词命中（或等价更强匹配）。
 const MIN_SOFT_DELETE_TARGET_SCORE = 220;
 
+// 更新/改期/完成类提案共用同一相关性下限：低于该分说明提示词与任何任务
+// 都没有真实关键词命中（如对不存在的「日语课」），不产出提案，交给
+// capture 的 taskUpdates 候选让用户指认，避免拿保底分目标冒充修改。
+const MIN_TASK_UPDATE_TARGET_SCORE = MIN_SOFT_DELETE_TARGET_SCORE;
+
 const normalizeUserText = (text: string): string =>
-  text.trim().replace(/[。！？!?.\s]+$/u, '').trim();
+  text.trim().replace(/[。！？!?.\s，,；;、：:]+$/u, '').trim();
 
 const stripLeadingBa = (text: string): string =>
   text.trim().replace(/^把/u, '').trim();
@@ -118,7 +124,35 @@ const resolveDateWord = (
     return `${activeDate.slice(0, 4)}-${value}`;
   }
 
+  const nextWeekDate = resolveNextWeekDate(value, activeDate);
+  if (nextWeekDate) {
+    return nextWeekDate;
+  }
+
   return resolveWeekdayDate(value, activeDate);
+};
+
+// 「下周/下下周（周X）」：以自然周（周一起算）锚定，bare 下周/下下周 落到该周周一。
+const resolveNextWeekDate = (value: string, activeDate: string): string | null => {
+  const match = value.match(/^(下下?)周([一二三四五六日天]?)$/u);
+  if (!match) {
+    return null;
+  }
+
+  const weekOffset = match[1] === '下下' ? 2 : 1;
+  const monday = getWeekStartDate(activeDate);
+  const weekdayWord = match[2];
+  if (!weekdayWord) {
+    return addDays(monday, weekOffset * 7);
+  }
+
+  const targetDow = WEEKDAY_NAME_MAP[`周${weekdayWord}`];
+  if (targetDow === undefined) {
+    return null;
+  }
+
+  const targetOffset = targetDow === 0 ? 6 : targetDow - 1;
+  return addDays(monday, weekOffset * 7 + targetOffset);
 };
 
 const normalizeClockTime = (value: string): string | null => {
@@ -160,18 +194,37 @@ const createProposalId = (
   index: number,
 ): string => input.createId?.() ?? `${input.messageId}-proposal-${index}`;
 
+// 目标跨度（任务名/习惯名）不应包含「从句分隔符+连接词」残留；带残留说明
+// 匹配的是复合句的跨句垃圾跨度，应放弃该提取、交由分段管线按段处理。
+const containsCompoundResidue = (target: string): boolean =>
+  /[，,；;、]\s*(?:然后|接着|再|同时|另外|还有|顺便)/u.test(target);
+
 const extractCompletedTaskTarget = (text: string): string | null => {
   const prefixMatch = text.match(/^(?:完成|标记完成|标记为完成)\s*(?<target>.+)$/u);
   if (prefixMatch?.groups?.target) {
-    return stripLeadingBa(prefixMatch.groups.target);
+    const target = stripLeadingBa(prefixMatch.groups.target);
+    return containsCompoundResidue(target) ? null : target;
   }
 
   const suffixMatch = text.match(
     /^(?:把)?(?<target>.+?)(?:改成完成|标记完成|标记为完成|完成)$/u,
   );
-  return suffixMatch?.groups?.target
-    ? stripLeadingBa(suffixMatch.groups.target)
-    : null;
+  if (suffixMatch?.groups?.target) {
+    const target = stripLeadingBa(suffixMatch.groups.target);
+    return containsCompoundResidue(target) ? null : target;
+  }
+
+  // 口语完成语义：「统计页导出这件事我搞完了」——「搞完了/弄完了/做完了/
+  // 干完了/搞定了」与「标记完成」同义，目标名后常带「这件事/这个」 filler。
+  const colloquialMatch = text.match(
+    /^(?:把)?(?<target>.+?)(?:这件事|这个|这事儿|这事)?我?(?:已经|早就)?(?:搞完了|弄完了|做完了|干完了|搞定了)$/u,
+  );
+  if (!colloquialMatch?.groups?.target) {
+    return null;
+  }
+
+  const target = stripLeadingBa(colloquialMatch.groups.target);
+  return containsCompoundResidue(target) ? null : target;
 };
 
 const extractTaskCreateTitle = (text: string): string | null => {
@@ -188,14 +241,20 @@ const extractTaskSoftDeleteTarget = (text: string): string | null => {
   );
   if (baMatch?.groups?.target) {
     const target = stripLeadingBa(baMatch.groups.target).trim();
-    return target || null;
+    if (!target || containsCompoundResidue(target)) {
+      return null;
+    }
+    return target;
   }
 
   const commandMatch = text.match(
     /^(?:删除|删掉)(?:任务|一个任务)[：:，,、\s]\s*(?<title>.+)$/u,
   );
   const title = commandMatch?.groups?.title?.trim();
-  return title || null;
+  if (!title || containsCompoundResidue(title)) {
+    return null;
+  }
+  return title;
 };
 
 const resolveWellnessTargetDate = (
@@ -373,9 +432,18 @@ const extractHabitCreateIntent = (
   };
 };
 
+// 「记得打卡」出现在计划创建句里（「从明天开始每天背单词，记得打卡」）时，
+// 它是计划的一部分而不是一次已发生的打卡——此时不出 check-in 提案，交给
+// capture 产出每日计划/新习惯候选（意图分层：动作 vs 录入）。
+const HABIT_PLAN_CREATION_PATTERN = /从(?:今天|明天|后天|下周|下下周|周[一二三四五六日天]|星期[一二三四五六日天])开始|想养成|想培养|以后(?:每天|每周)/u;
+
 const extractHabitCheckInIntent = (
   text: string,
 ): { title: string; value?: number } | null => {
+  if (HABIT_PLAN_CREATION_PATTERN.test(text)) {
+    return null;
+  }
+
   const prefixMatch = text.match(
     /^(?:打卡|习惯打卡|记录打卡|记录一下打卡)[：:]?\s*(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?$/u,
   );
@@ -543,6 +611,60 @@ const extractCourseSoftDeleteIntent = (
   return commandName ? { name: commandName } : null;
 };
 
+const WEEKDAY_LABEL_BY_DOW: Record<number, string> = {
+  1: '周一',
+  2: '周二',
+  3: '周三',
+  4: '周四',
+  5: '周五',
+  6: '周六',
+  7: '周日',
+};
+
+interface CourseRescheduleIntent {
+  name: string;
+  fromDow?: number;
+  toDow: number;
+}
+
+// 「把周三的数据库课调到周四（同一时间）」：本地持有课程表，按课程名匹配后
+// 生成 course.upsert 提案（课表整体更新，时间保留）。这是「调课」类请求的
+// 正路——capture 看不到课程表，且新建任务冒充调课是 A09 同款语义。
+const extractCourseRescheduleIntent = (
+  text: string,
+): CourseRescheduleIntent | null => {
+  const match = text.match(
+    /^(?:把)?(?:周(?<fromDay>[一二三四五六日天])的)?(?<name>[\u4e00-\u9fa5A-Za-z]+?)课\s*(?:调到|换到|改到|挪到)\s*周(?<toDay>[一二三四五六日天])(?:同一时间|同样的时间|同时)?$/u,
+  );
+  const name = match?.groups?.name?.trim();
+  const toDayWord = match?.groups?.toDay;
+  if (!name || !toDayWord) {
+    return null;
+  }
+
+  const fromDayWord = match.groups?.fromDay;
+  const toDow = WEEKDAY_WORD_MAP[`周${toDayWord}`];
+  if (toDow === undefined) {
+    return null;
+  }
+
+  return {
+    name,
+    ...(fromDayWord ? { fromDow: WEEKDAY_WORD_MAP[`周${fromDayWord}`] } : {}),
+    toDow,
+  };
+};
+
+const toCourseScheduleArgs = (
+  schedules: Course['schedule'],
+): Array<{ dayOfWeek: number; startTime: string; endTime: string; location?: string }> =>
+  (schedules ?? []).map((slot) => ({
+    dayOfWeek: slot.dayOfWeek,
+    startTime: slot.startTime,
+    endTime: slot.endTime,
+    ...(slot.location ? { location: slot.location } : {}),
+  }));
+
 const extractProgressLogIntent = (
   text: string,
 ): { targetHint: string; value: number } | null => {
@@ -641,7 +763,7 @@ const extractPlanDateChange = (
   activeDate: string,
 ): { targetHint: string; planDate: string } | null => {
   const match = text.match(
-    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|后天|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2})$/u,
+    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|后天|下下周[一二三四五六日天]?|下周[一二三四五六日天]?|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2})$/u,
   );
   const targetHint = match?.groups?.target;
   const dateWord = match?.groups?.date;
@@ -667,7 +789,7 @@ const resolveTaskTargets = (
       targetHint,
     },
     tasks,
-  ).filter((item) => item.score > 0);
+  ).filter((item) => item.score >= MIN_TASK_UPDATE_TARGET_SCORE);
 
   const top = ranked[0];
   if (!top) {
@@ -1847,6 +1969,81 @@ const buildCourseSoftDeleteProposal = (
   return [finalizeProposal(proposal)];
 };
 
+const buildCourseRescheduleProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  intent: CourseRescheduleIntent,
+  index: number,
+): AIActionProposal[] => {
+  const course = (input.courses ?? []).find((item) => !item.deletedAt && (
+    item.name.trim() === intent.name
+      || item.name.trim() === `${intent.name}课`
+      || item.name.trim().includes(intent.name)
+  ));
+  if (!course) {
+    return [];
+  }
+
+  const schedules = course.schedule ?? [];
+  const matching = schedules.filter(
+    (slot) => intent.fromDow === undefined || slot.dayOfWeek === intent.fromDow,
+  );
+  if (matching.length === 0) {
+    return [];
+  }
+
+  const nextSchedule = schedules.map((slot) => {
+    const base = {
+      dayOfWeek: matching.includes(slot) ? intent.toDow : slot.dayOfWeek,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      ...(slot.location ? { location: slot.location } : {}),
+    };
+    return base;
+  });
+  const fromLabel = intent.fromDow !== undefined
+    ? (WEEKDAY_LABEL_BY_DOW[intent.fromDow] ?? '')
+    : '';
+  const toLabel = WEEKDAY_LABEL_BY_DOW[intent.toDow] ?? '';
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'course.upsert',
+    title: '调整课程时间',
+    summary: `将「${course.name}」${fromLabel ? `${fromLabel}的` : ''}课程调整到${toLabel}（${matching[0].startTime}-${matching[0].endTime}，时间保留）`,
+    arguments: {
+      courseId: course.id,
+      name: course.name,
+      schedule: nextSchedule,
+    },
+    preview: {
+      targetLabel: course.name,
+      fieldChanges: matching.map((slot) => ({
+        field: 'dayOfWeek',
+        label: '上课日',
+        before: WEEKDAY_LABEL_BY_DOW[slot.dayOfWeek] ?? `${slot.dayOfWeek}`,
+        after: toLabel,
+      })),
+      impactSummary: `更新课程「${course.name}」的每周课表，可通过撤销恢复`,
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [
+      {
+        sourceType: 'course',
+        sourceId: course.id,
+        label: course.name,
+        date: input.activeDate,
+      },
+    ],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
 const buildProgressLogProposal = (
   input: BuildAIActionProposalsFromUserTextInput,
   intent: { targetHint: string; value: number },
@@ -2133,8 +2330,7 @@ const buildBlockedProposal = (
   input: BuildAIActionProposalsFromUserTextInput,
   toolName: string,
   index: number,
-): AIActionProposal[] => {
-  const proposal: AIActionProposal = {
+): AIActionProposal[] => {  const proposal: AIActionProposal = {
     id: createProposalId(input, index),
     sessionId: input.sessionId,
     messageId: input.messageId,
@@ -2161,11 +2357,136 @@ const buildBlockedProposal = (
   return [finalizeProposal(proposal, false)];
 };
 
-export const buildAIActionProposalsFromUserText = (
-  input: BuildAIActionProposalsFromUserTextInput,
-): AIActionProposal[] => {
-  const text = normalizeUserText(input.text);
+const TASK_UPDATE_FIELD_LABELS: Record<string, string> = {
+  title: '任务标题',
+  description: '任务描述',
+  planDate: '计划日期',
+  estimatedTime: '预计用时',
+  startTime: '开始时间',
+  endTime: '结束时间',
+  color: '颜色',
+  scene: '场景',
+  quadrant: '四象限',
+  status: '状态',
+};
 
+const TASK_UPDATE_FIELD_ORDER = [
+  'title',
+  'description',
+  'planDate',
+  'estimatedTime',
+  'startTime',
+  'endTime',
+  'color',
+  'scene',
+  'quadrant',
+  'status',
+] as const;
+
+type TaskUpdatePatchKey = (typeof TASK_UPDATE_FIELD_ORDER)[number];
+
+export interface BuildTaskUpdateProposalFromCandidateInput {
+  candidate: AIAssistantTaskUpdateCandidate;
+  tasks: Task[];
+  sessionId: string;
+  messageId: string;
+  nowIso: string;
+  createId?: () => string;
+}
+
+/**
+ * capture 产出的 taskUpdates 候选 → 目标唯一命中（≥相关性下限）时升级为
+ * task.updateFields 提案；多目标或低于下限返回 null，候选保留在载荷里由
+ * 用户指认。changes 只携带候选显式给出的字段（estimatedMinutes 映射为
+ * executor 合同里的 estimatedTime）。
+ */
+export const buildTaskUpdateProposalFromCandidate = (
+  input: BuildTaskUpdateProposalFromCandidateInput,
+): AIActionProposal | null => {
+  const candidate = input.candidate;
+  const targetHint = candidate.targetHint.trim();
+  if (!targetHint) {
+    return null;
+  }
+
+  const resolution = resolveTaskTargets(targetHint, input.tasks);
+  if (!resolution || resolution.targets.length !== 1) {
+    return null;
+  }
+
+  const task = resolution.targets[0];
+  const candidateValues: Partial<Record<TaskUpdatePatchKey, unknown>> = {
+    title: candidate.title,
+    description: candidate.description,
+    planDate: candidate.planDate,
+    estimatedTime: candidate.estimatedMinutes,
+    startTime: candidate.startTime,
+    endTime: candidate.endTime,
+    color: candidate.color,
+    scene: candidate.scene,
+    quadrant: candidate.quadrant,
+    status: candidate.status,
+  };
+
+  const changes: Record<string, unknown> = {};
+  const fieldChanges: AIActionPreview['fieldChanges'] = [];
+  for (const key of TASK_UPDATE_FIELD_ORDER) {
+    const raw = candidateValues[key];
+    if (raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim())) {
+      continue;
+    }
+
+    changes[key] = raw;
+    const previousValue = task[key as keyof Task];
+    fieldChanges.push({
+      field: key,
+      label: TASK_UPDATE_FIELD_LABELS[key] ?? key,
+      before: previousValue === undefined || previousValue === null ? null : String(previousValue),
+      after: typeof raw === 'string' ? raw : String(raw),
+    });
+  }
+  if (fieldChanges.length === 0) {
+    return null;
+  }
+
+  const proposal: AIActionProposal = {
+    id: input.createId?.() ?? `${input.messageId}-capture-task-update`,
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'task.updateFields',
+    title: '调整已有任务',
+    summary: `将「${task.title}」的${fieldChanges.map((item) => item.label).join('、')}更新为 ${fieldChanges.map((item) => item.after).join('、')}`,
+    arguments: {
+      taskId: task.id,
+      changes,
+    },
+    preview: {
+      targetLabel: task.title,
+      fieldChanges,
+      impactSummary: `更新任务「${task.title}」的指定字段，可通过撤销恢复`,
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [createTaskRef(task)],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return finalizeProposal(proposal);
+};
+
+// 复合指令连接词分段：「，然后」「；另外」「，再」等。保留连接词前的标点在
+// 上一段尾（由 normalizeUserText/各提取器的锚点自然处理）。
+const splitCompoundSegments = (text: string): string[] => text
+  .split(/(?<=[，,；;])\s*(?:然后|接着|再|同时|另外|还有|顺便)\s*/u)
+  .map((segment) => segment.trim())
+  .filter(Boolean);
+
+const runIntentPipeline = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  text: string,
+): AIActionProposal[] => {
   // 结构化软删意图必须先于文本级敏感词兜底，否则「把…删了」会命中 blocked.delete。
   // 目标无法唯一确认时不出提案，继续落到兜底阻断，避免误删。
   const taskDeleteTarget = extractTaskSoftDeleteTarget(text);
@@ -2206,10 +2527,51 @@ export const buildAIActionProposalsFromUserText = (
     return buildTaskPlanDateProposal(input, dateChange, 1);
   }
 
+  const courseRescheduleIntent = extractCourseRescheduleIntent(text);
+  if (courseRescheduleIntent) {
+    return buildCourseRescheduleProposal(input, courseRescheduleIntent, 1);
+  }
+
   const completedTarget = extractCompletedTaskTarget(text);
   if (completedTarget) {
     return buildTaskStatusProposal(input, completedTarget, 1);
   }
 
   return [];
+};
+
+export const buildAIActionProposalsFromUserText = (
+  input: BuildAIActionProposalsFromUserTextInput,
+): AIActionProposal[] => {
+  const text = normalizeUserText(input.text);
+  const wholeTextProposals = runIntentPipeline(input, text);
+  if (wholeTextProposals.length > 0) {
+    return wholeTextProposals;
+  }
+
+  // 复合指令（「把高数作业改到周五，然后把英语听力标记完成」）按连接词分段，
+  // 各段独立走意图管线后合并；任一段命中阻断提案时只返回该阻断提案（安全优先，
+  // 不与写操作捆绑呈现）。
+  const segments = splitCompoundSegments(text);
+  if (segments.length < 2) {
+    return [];
+  }
+
+  const collected: AIActionProposal[] = [];
+  for (const segment of segments) {
+    const segmentProposals = runIntentPipeline(input, normalizeUserText(segment));
+    const blocked = segmentProposals.find(
+      (proposal) => proposal.riskLevel === 'blocked' || proposal.executionMode === 'blocked',
+    );
+    if (blocked) {
+      return [blocked];
+    }
+
+    collected.push(...segmentProposals);
+    if (collected.length >= 4) {
+      break;
+    }
+  }
+
+  return collected;
 };

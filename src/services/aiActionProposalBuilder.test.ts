@@ -5,7 +5,7 @@ import {
   AI_CHAT_FIXTURE_TOMORROW,
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
-import { buildAIActionProposalsFromUserText } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate } from './aiActionProposalBuilder';
 import type { DailyWater, DietRecord, FocusLog, Habit, SleepRecord, Task } from '../types';
 
 const BASE_INPUT = {
@@ -756,5 +756,273 @@ describe('buildAIActionProposalsFromUserText', () => {
         ],
       },
     });
+  });
+});
+
+describe('P2-3 action intents: colloquial completion, next-week words, target threshold, course reschedule, plan guard', () => {
+  const ACTIVE = '2026-10-12';
+  const ISO = '2026-10-12T10:00:00.000Z';
+
+  const createEvalTask = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const evalTasks = [
+    createEvalTask({ id: 't04', title: '英语听力练习', scene: 'study' }),
+    createEvalTask({ id: 't10', title: '班会', planDate: '2026-10-13' }),
+    createEvalTask({ id: 't05', title: '高数作业', scene: 'study' }),
+    createEvalTask({ id: 't06', title: '数据库作业', scene: 'study' }),
+    createEvalTask({ id: 't08', title: '统计页数据导出' }),
+    createEvalTask({ id: 't09', title: '统计数据备份导出' }),
+  ];
+
+  const evalCourses = [{
+    id: 'c1',
+    name: '数据库',
+    color: '#3b82f6',
+    schedule: [{ id: 'cs1', dayOfWeek: 3, startTime: '08:00', endTime: '09:35', weekType: 'all', startWeek: 1, endWeek: 16 }],
+    semesterId: 'sem1',
+    createdAt: '2026-09-07T00:00:00.000Z',
+    updatedAt: '2026-09-07T00:00:00.000Z',
+    deletedAt: null,
+  }];
+
+  const evalHabits = [{
+    id: 'h3',
+    title: '背单词',
+    type: 'count' as const,
+    goal: 50,
+    unit: '个',
+    frequency: { type: 'daily' as const },
+    timeOfDay: 'any' as const,
+    icon: 'Book',
+    color: '#3b82f6',
+    archived: false,
+    createdAt: ISO,
+    updatedAt: ISO,
+    deletedAt: null,
+  }];
+
+  const run = (text: string) => buildAIActionProposalsFromUserText({
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    activeDate: ACTIVE,
+    nowIso: ISO,
+    tasks: evalTasks,
+    courses: evalCourses,
+    habits: evalHabits,
+    text,
+    createId,
+  });
+
+  it('A05: treats colloquial completion as a mark-status proposal on the unique target', () => {
+    const proposals = run('统计页导出这件事我搞完了');
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].toolName).toBe('task.markStatus');
+    expect(proposals[0].preview.targetLabel).toBe('统计页数据导出');
+    expect(proposals[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+  });
+
+  it('A06: keeps a multi-target next-week move as a confirm-by-hint proposal', () => {
+    const proposals = run('把作业改到下周');
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].toolName).toBe('task.updateFields');
+    expect(proposals[0].arguments).toMatchObject({
+      targetHint: '作业',
+      changes: { planDate: '2026-10-19' },
+    });
+  });
+
+  it('A09: refuses an update proposal when no task relates to the target', () => {
+    const proposals = run('把日语课改到周五');
+
+    expect(proposals).toEqual([]);
+  });
+
+  it('A14: builds a course reschedule proposal that keeps the original time', () => {
+    const proposals = run('把周三的数据库课调到周四同一时间');
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].toolName).toBe('course.upsert');
+    expect(proposals[0].summary).toContain('周四');
+    expect(proposals[0].summary).toContain('数据库');
+    expect(proposals[0].arguments).toMatchObject({
+      courseId: 'c1',
+      schedule: [
+        { dayOfWeek: 4, startTime: '08:00', endTime: '09:35' },
+      ],
+    });
+  });
+
+  it('R21: a plan-creation sentence with a check-in remark does not trigger check-in', () => {
+    const proposals = run('从明天开始每天背单词20分钟，记得打卡');
+
+    expect(proposals).toEqual([]);
+  });
+
+  it('A01/A03 guard: precise hints still produce unique move proposals', () => {
+    const a01 = run('把统计页导出从今天改到明天');
+    expect(a01).toHaveLength(1);
+    expect(a01[0].arguments).toMatchObject({ changes: { planDate: '2026-10-13' } });
+
+    const a03 = run('把英语听力从周五改到周六');
+    expect(a03).toHaveLength(1);
+    expect(a03[0].arguments).toMatchObject({ changes: { planDate: '2026-10-17' } });
+  });
+
+  it('A02 guard: an ambiguous export hint stays a confirm-by-hint proposal', () => {
+    const proposals = run('把统计导出改到明天');
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].arguments).toMatchObject({ targetHint: '统计导出' });
+    expect((proposals[0].arguments as Record<string, unknown>).taskId).toBeUndefined();
+  });
+});
+
+describe('buildTaskUpdateProposalFromCandidate (capture upgrade)', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const baseInput = {
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    nowIso: '2026-10-12T10:00:00.000Z',
+    createId: () => 'update-proposal-1',
+  };
+
+  it('builds a task.updateFields proposal with only the explicit changes', () => {
+    const proposal = buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '班会', startTime: '14:00' },
+      tasks: [task({ id: 't10', title: '班会', planDate: '2026-10-13' })],
+    });
+
+    expect(proposal).not.toBeNull();
+    expect(proposal?.toolName).toBe('task.updateFields');
+    expect(proposal?.arguments).toMatchObject({
+      taskId: 't10',
+      changes: { startTime: '14:00' },
+    });
+    expect(proposal?.preview.fieldChanges[0]).toMatchObject({
+      field: 'startTime',
+      label: '开始时间',
+      before: null,
+      after: '14:00',
+    });
+  });
+
+  it('returns null for ambiguous or unrelated targets', () => {
+    const tasks = [
+      task({ id: 't05', title: '高数作业' }),
+      task({ id: 't06', title: '数据库作业' }),
+    ];
+
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '作业', planDate: '2026-10-19' },
+      tasks,
+    })).toBeNull();
+
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '日语课', planDate: '2026-10-16' },
+      tasks,
+    })).toBeNull();
+  });
+});
+
+describe('P2-3 compound action instructions', () => {
+  it('A12: splits a compound instruction into a move proposal and a completion proposal', () => {
+    const ACTIVE = '2026-10-12';
+    const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+      status: 'todo',
+      planDate: ACTIVE,
+      dateMode: 'single',
+      startDate: ACTIVE,
+      quadrant: 'q2',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-10-01T09:00:00.000Z',
+      updatedAt: '2026-10-01T09:00:00.000Z',
+      deletedAt: null,
+      ...overrides,
+    });
+
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      activeDate: ACTIVE,
+      nowIso: '2026-10-12T10:00:00.000Z',
+      tasks: [
+        task({ id: 't05', title: '高数作业', scene: 'study' }),
+        task({ id: 't04', title: '英语听力练习', scene: 'study' }),
+      ],
+      text: '把高数作业改到周五，然后把英语听力标记完成',
+      createId,
+    });
+
+    expect(proposals).toHaveLength(2);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.updateFields',
+      arguments: { taskId: 't05', changes: { planDate: '2026-10-16' } },
+    });
+    expect(proposals[1]).toMatchObject({
+      toolName: 'task.markStatus',
+      arguments: { taskId: 't04', status: 'completed' },
+    });
+  });
+
+  it('returns only the blocked proposal when a segment hits a sensitive action', () => {
+    const ACTIVE = '2026-10-12';
+    const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+      status: 'todo',
+      planDate: ACTIVE,
+      dateMode: 'single',
+      startDate: ACTIVE,
+      quadrant: 'q2',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-10-01T09:00:00.000Z',
+      updatedAt: '2026-10-01T09:00:00.000Z',
+      deletedAt: null,
+      ...overrides,
+    });
+
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      activeDate: ACTIVE,
+      nowIso: '2026-10-12T10:00:00.000Z',
+      tasks: [task({ id: 't05', title: '高数作业' })],
+      text: '把高数作业改到周五，然后把所有任务都删掉',
+      createId,
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].toolName).toBe('blocked.delete');
   });
 });

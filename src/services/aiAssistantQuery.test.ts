@@ -198,3 +198,89 @@ describe('resolveAIAssistantQuery', () => {
     })).toBeNull();
   });
 });
+
+describe('P2-3 anchored past-week queries', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const diet = (id: string, date: string, name: string, cost: number) => ({
+    id,
+    date,
+    time: '12:20',
+    type: 'lunch' as const,
+    name,
+    tags: [],
+    cost,
+    createdAt: iso(date),
+    updatedAt: iso(date),
+    deletedAt: null,
+  });
+
+  it('anchors last-Wednesday diet questions to the exact date (Q07)', () => {
+    // ACTIVE_DATE 2026-05-24（周日）：上周三 = 2026-05-13。
+    const result = resolveAIAssistantQuery({
+      text: '上周三我吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-13', '麻辣香锅', 22)],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('diet');
+    expect(result?.date).toBe('2026-05-13');
+    expect(result?.answer).toContain('麻辣香锅');
+  });
+
+  it('anchors the week-before-last Wednesday one more week back', () => {
+    const result = resolveAIAssistantQuery({
+      text: '上上周三吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-06', '番茄牛肉面', 18)],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.date).toBe('2026-05-06');
+    expect(result?.answer).toContain('番茄牛肉面');
+  });
+
+  it('summarizes last-week spend from diet cost fields with a real total (Q05)', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我上周花销多少？',
+      snapshot: createSnapshot({
+        dietRecords: [
+          diet('d1', '2026-05-13', '麻辣香锅', 22),
+          diet('d2', '2026-05-14', '豆浆油条', 8),
+        ],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('spend');
+    expect(result?.answer).toContain('2026-05-11 至 2026-05-17');
+    expect(result?.answer).toContain('30 元');
+    expect(result?.answer).toContain('麻辣香锅 22元');
+  });
+
+  it('reports empty spend ranges honestly', () => {
+    const result = resolveAIAssistantQuery({
+      text: '上上周花销多少',
+      snapshot: createSnapshot({ dietRecords: [] }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('spend');
+    expect(result?.answer).toContain('没有饮食花费记录');
+  });
+
+  it('keeps advisory and open recall questions off the fact-query path', () => {
+    expect(resolveAIAssistantQuery({
+      text: '最近睡眠怎么样，有什么建议',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    })).toBeNull();
+    expect(resolveAIAssistantQuery({
+      text: '上上周我干了啥',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    })).toBeNull();
+  });
+});
