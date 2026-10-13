@@ -247,6 +247,29 @@ const toClarificationBlock = (
   questions: clarifications.map((state) => state.question),
 });
 
+/** 思考块字符上限：防止单轮超长思考文本随消息持久化撑爆本地存储。 */
+const MAX_THINKING_BLOCK_CHARS = 8000;
+const THINKING_TRUNCATION_SUFFIX = '\n\n……（思考内容过长，已截断）';
+
+/**
+ * 把 provider 捕获的思考文本转成 thinking 块；无思考内容时返回 null，
+ * 消息与现状一致（时间线不出现空步骤）。thinking 块一律放 blocks 首位，
+ * 保证时间线顺序为 思考过程 → 分析摘要 → 查看内容 → 调用工具。
+ */
+const toThinkingBlock = (reasoning?: string): AIChatBlock | null => {
+  const trimmed = reasoning?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  return {
+    kind: 'thinking',
+    text: trimmed.length > MAX_THINKING_BLOCK_CHARS
+      ? trimmed.slice(0, MAX_THINKING_BLOCK_CHARS) + THINKING_TRUNCATION_SUFFIX
+      : trimmed,
+  };
+};
+
 const createFailureResult = (
   input: RunAIChatTurnInput,
   createId: () => string,
@@ -370,10 +393,12 @@ export const createAIChatOrchestrator = (
       });
     }
 
+    const searchStartedAt = getNowIso(input);
     const result = await deps.runAIWebSearch?.({
       query: input.text,
       sendLocalContext: false,
     });
+    const searchFinishedAt = getNowIso(input);
 
     const searched = Boolean(result)
       && (result?.status === undefined || result?.status === 'searched');
@@ -386,14 +411,28 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
+    const citations = result.citations ?? [];
     return complete(input, [
+      {
+        kind: 'tool-call',
+        toolCalls: [{
+          id: createId(),
+          toolName: '联网搜索',
+          status: 'succeeded',
+          startedAt: searchStartedAt,
+          finishedAt: searchFinishedAt,
+          argumentSummary: input.text,
+          resultSummary: `${citations.length} 条来源`,
+          externalDataUsed: true,
+        }],
+      },
       {
         kind: 'text',
         text: result.answer,
       },
       {
         kind: 'citations',
-        citations: result.citations ?? [],
+        citations,
       },
     ]);
   };
@@ -511,7 +550,9 @@ export const createAIChatOrchestrator = (
       contextPack,
     });
 
+    const adviceThinkingBlock = toThinkingBlock(coachResult.reasoning);
     const blocks: AIChatBlock[] = [
+      ...(adviceThinkingBlock ? [adviceThinkingBlock] : []),
       {
         kind: 'text',
         text: coachResult.ok
@@ -572,7 +613,7 @@ export const createAIChatOrchestrator = (
 
   const runFreeformChatTurn = async (
     input: RunAIChatTurnInput,
-  ): Promise<string | null> => {
+  ): Promise<{ text: string; reasoning?: string } | null> => {
     try {
       const result = await freeformChat({
         providerPreset: input.provider.providerPreset,
@@ -592,7 +633,14 @@ export const createAIChatOrchestrator = (
       });
 
       const replyText = result.ok ? result.replyText.trim() : '';
-      return replyText || null;
+      if (!replyText) {
+        return null;
+      }
+
+      return {
+        text: replyText,
+        ...(result.reasoning?.trim() ? { reasoning: result.reasoning.trim() } : {}),
+      };
     } catch {
       return null;
     }
@@ -660,12 +708,14 @@ export const createAIChatOrchestrator = (
 
       // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
       // 失败再降级为提取阶段的澄清文案，避免“0 条候选”的假成功。
-      const freeformReply = await runFreeformChatTurn(input);
-      if (freeformReply) {
+      const freeformTurn = await runFreeformChatTurn(input);
+      if (freeformTurn) {
+        const thinkingBlock = toThinkingBlock(freeformTurn.reasoning);
         return complete(input, [
+          ...(thinkingBlock ? [thinkingBlock] : []),
           {
             kind: 'text',
-            text: freeformReply,
+            text: freeformTurn.text,
           },
         ]);
       }
@@ -683,7 +733,9 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
+    const thinkingBlock = toThinkingBlock(result.reasoning);
     const blocks: AIChatBlock[] = [
+      ...(thinkingBlock ? [thinkingBlock] : []),
       {
         kind: 'text',
         text: '我已把这段内容整理成候选项，你可以继续确认或编辑。',
@@ -824,9 +876,11 @@ export const createAIChatOrchestrator = (
       messageId: 'assistant-message-pending',
       nowIso: getNowIso(input),
     });
+    const reflectionThinkingBlock = toThinkingBlock(result.reasoning);
     const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
     if (decision.executionMode === 'blocked') {
       return complete(input, [
+        ...(reflectionThinkingBlock ? [reflectionThinkingBlock] : []),
         {
           kind: 'text',
           text: `复盘已经完成，但行动建议没有通过本地安全校验（${decision.reason}），本次不提供写入卡片。`,
@@ -838,6 +892,7 @@ export const createAIChatOrchestrator = (
     }
 
     return complete(input, [
+      ...(reflectionThinkingBlock ? [reflectionThinkingBlock] : []),
       {
         kind: 'text',
         text: `这是基于你 ${pack.weekStart} 至 ${pack.weekEnd} 这 7 天记录的本周复盘，行动建议在下方卡片，确认后才会写入任务。`,

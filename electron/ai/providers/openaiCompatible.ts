@@ -24,10 +24,14 @@ import type {
 } from '../providerRegistry';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
-  parseChatCompletionsStructuredBody,
-  parseResponsesStructuredBody,
-  extractChatPlainText,
-  extractResponsesPlainText,
+  parseChatCompletionsStructuredBodyWithMeta,
+  parseResponsesStructuredBodyWithMeta,
+  extractChatPlainTextWithMeta,
+  extractResponsesPlainTextWithMeta,
+} from './structuredOutput';
+import type {
+  PlainTextWithReasoning,
+  StructuredBodyWithReasoning,
 } from './structuredOutput';
 
 const parseErrorMessage = async (response: Response): Promise<string> => {
@@ -270,14 +274,14 @@ const getChatSuccessMessage = (
   return '对话完成，但当前 endpoint 使用兼容回退链路';
 };
 
-const extractChatSurfaceText = async (
+const extractChatSurfaceMeta = async (
   surface: AIValidationSurface,
   response: Response,
-): Promise<string> => {
+): Promise<PlainTextWithReasoning> => {
   const text = await response.text();
   return surface === 'responses'
-    ? extractResponsesPlainText(text)
-    : extractChatPlainText(text);
+    ? extractResponsesPlainTextWithMeta(text)
+    : extractChatPlainTextWithMeta(text);
 };
 
 const getSuccessMessage = (
@@ -297,11 +301,11 @@ const getSuccessMessage = (
 const parseStructuredResult = async (
   surface: AIValidationSurface,
   response: Response,
-): Promise<unknown> => {
+): Promise<StructuredBodyWithReasoning> => {
   const text = await response.text();
   return surface === 'responses'
-    ? parseResponsesStructuredBody(text)
-    : parseChatCompletionsStructuredBody(text);
+    ? parseResponsesStructuredBodyWithMeta(text)
+    : parseChatCompletionsStructuredBodyWithMeta(text);
 };
 
 export const createOpenAICompatibleProvider = (deps: {
@@ -424,10 +428,12 @@ export const createOpenAICompatibleProvider = (deps: {
       );
 
       if (primaryResponse.ok) {
+        const structured = await parseStructuredResult(primarySurface, primaryResponse);
         return {
           surface: primarySurface,
           message: getSuccessMessage(request.providerPreset, primarySurface, 'parse'),
-          rawResult: await parseStructuredResult(primarySurface, primaryResponse),
+          ...(structured.reasoning ? { reasoning: structured.reasoning } : {}),
+          rawResult: structured.value,
         };
       }
 
@@ -463,10 +469,12 @@ export const createOpenAICompatibleProvider = (deps: {
         );
       }
 
+      const fallbackStructured = await parseStructuredResult(resolvedFallbackSurface, fallbackResponse);
       return {
         surface: resolvedFallbackSurface,
         message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'parse'),
-        rawResult: await parseStructuredResult(resolvedFallbackSurface, fallbackResponse),
+        ...(fallbackStructured.reasoning ? { reasoning: fallbackStructured.reasoning } : {}),
+        rawResult: fallbackStructured.value,
       };
     },
     runChat: async (
@@ -527,10 +535,12 @@ export const createOpenAICompatibleProvider = (deps: {
       );
 
       if (primaryResponse.ok) {
+        const chatMeta = await extractChatSurfaceMeta(primarySurface, primaryResponse);
         return {
           surface: primarySurface,
           message: getChatSuccessMessage(request.providerPreset, primarySurface),
-          text: await extractChatSurfaceText(primarySurface, primaryResponse),
+          ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
+          text: chatMeta.value,
         };
       }
 
@@ -566,10 +576,12 @@ export const createOpenAICompatibleProvider = (deps: {
         );
       }
 
+      const fallbackChatMeta = await extractChatSurfaceMeta(resolvedFallbackSurface, fallbackResponse);
       return {
         surface: resolvedFallbackSurface,
         message: getChatSuccessMessage(request.providerPreset, resolvedFallbackSurface),
-        text: await extractChatSurfaceText(resolvedFallbackSurface, fallbackResponse),
+        ...(fallbackChatMeta.reasoning ? { reasoning: fallbackChatMeta.reasoning } : {}),
+        text: fallbackChatMeta.value,
       };
     },
   };

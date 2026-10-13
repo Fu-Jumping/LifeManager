@@ -1664,3 +1664,56 @@ describe('parseAIInput structure retry', () => {
     expect(result.error).toMatchObject({ code: 'invalid-json' });
   });
 });
+
+describe('parseAIInput reasoning capture', () => {
+  it('carries provider reasoning into the success result', async () => {
+    const result = await parseAIInput(
+      {
+        providerPreset: 'openai' as const,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        input: '今天专注了两小时',
+        context: {
+          currentDate: '2026-04-17',
+          timezone: 'Asia/Shanghai',
+          weekStartDate: '2026-04-13',
+          weekEndDate: '2026-04-19',
+          dailyWaterGoal: 2000,
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses' as const,
+            message: '解析完成',
+            reasoning: '  先识别专注时长  ',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      reasoning: '先识别专注时长',
+    });
+  });
+});

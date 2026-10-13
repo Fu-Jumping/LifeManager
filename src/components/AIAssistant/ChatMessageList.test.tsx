@@ -256,13 +256,13 @@ describe('ChatMessageList agent working-process affordances', () => {
       />,
     );
 
-    // 分析摘要 / 引用依据 / 调用工具三类过程步骤；运营卡不再列为步骤。
+    // 分析摘要 / 查看内容 / 调用工具三类过程步骤；运营卡不再列为步骤。
     expect(screen.getByText('工作过程 · 3 步')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
 
     expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
     expect(screen.getByText('分析摘要')).toBeInTheDocument();
-    expect(screen.getByText('引用依据')).toBeInTheDocument();
+    expect(screen.getByText('查看内容')).toBeInTheDocument();
     expect(screen.getByText('调用工具')).toBeInTheDocument();
     expect(screen.queryByText('安全提示')).not.toBeInTheDocument();
     expect(screen.queryByText('自动执行')).not.toBeInTheDocument();
@@ -469,5 +469,78 @@ describe('ChatMessageList agent working-process affordances', () => {
     expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
     expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
     expect(screen.queryByText('正在检索本地记录…')).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatMessageList 思考过程步骤', () => {
+  const thinkingMessage: AIChatMessage = {
+    ...message,
+    blocks: [
+      { kind: 'thinking', text: '先判断这是回忆类问题\n再去本地记录里找证据' },
+      { kind: 'text', text: '上周你记录了两次跑步。' },
+      {
+        kind: 'citations',
+        citations: [
+          {
+            evidenceId: 'journal-1',
+            label: '上周边记',
+            sourceType: 'journal',
+            sourceId: 'journal-1',
+          },
+        ],
+      },
+    ],
+  };
+
+  it('renders the thinking step first with expandable content and a one-line preview', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[thinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
+    // 折叠态预览取首个非空行
+    expect(screen.getByText('先判断这是回忆类问题')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+
+    expect(screen.getByText('思考过程')).toBeInTheDocument();
+    expect(screen.getByText('查看内容')).toBeInTheDocument();
+    // 展开后思考全文可达（含第二行）
+    expect(screen.getByRole('region', { name: '思考过程内容' }))
+      .toHaveTextContent('先判断这是回忆类问题');
+    expect(screen.getByRole('region', { name: '思考过程内容' }))
+      .toHaveTextContent('再去本地记录里找证据');
+  });
+
+  it('renders the thinking full text exactly once, inside the trace region only', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[thinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 正文区只有回答文本；思考全文只出现在时间线内容体一处（不在流内重复渲染）。
+    expect(screen.getByText('上周你记录了两次跑步。')).toBeInTheDocument();
+    expect(screen.queryAllByText(/再去本地记录里找证据/)).toHaveLength(1);
+    expect(screen.getByRole('region', { name: '思考过程内容' }))
+      .toHaveTextContent('再去本地记录里找证据');
+  });
+
+  it('shows no thinking step when the message has no thinking block', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...message, blocks: [{ kind: 'text', text: '普通回复' }] }]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('思考过程')).not.toBeInTheDocument();
   });
 });

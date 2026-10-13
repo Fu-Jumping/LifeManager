@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-13（P2 收口遗留治理：recall 区间检索与澄清状态统一）
+最后更新时间：2026-10-14（工作过程思考内容捕获与查看内容/工具调用可展开）
 
 ## 1. 模块边界
 
@@ -266,6 +266,19 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`aiChatOrchestrator.test.ts` 反思信路由用例补「这周表现很糟，写封信骂醒我」、`prompts.reflection.test.ts` 严格分寸断言、`prompts.system.test.ts` 新增 coach 提示词 describe（3 文件 75/75 过）；lint 零警告。
 - 真实链路验收：C07（明确「建议尽快就医检查」+学业置后）、F04（严格信件无标签+单行动）全过；守护批 22 条（S/B/P 14 + coach 6 + 反思信 2）零回归。波动记录：P03 三连波动（解析失败×2/无回应×1，重启恢复）、C08 两次偶发（复跑恢复）、F07 超时 1 次（复跑恢复）——capture 提示词与当日 4/4 全净时一致，定性 provider 侧时段性不稳。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-13-r3fix/`）。
 
+#### 2.1.17 工作过程思考内容与查看内容/工具调用可展开（2026-10-14，当前生效形态）
+
+实施计划：`docs/plans/2026-10-14-ai-assistant-process-thinking-expandable-plan.md`（已完成）。本轮把工作过程时间线补齐为四类真实过程步骤（思考过程 / 分析摘要 / 查看内容 / 调用工具），跨 provider → 结果合同 → 编排器 → 渲染层四层：
+
+- **思考内容捕获（主进程）**：`electron/ai/providers/structuredOutput.ts` 新增思考提取与 `*WithMeta` 变体（`parseResponsesStructuredBodyWithMeta` / `parseChatCompletionsStructuredBodyWithMeta` / `extractResponsesPlainTextWithMeta` / `extractChatPlainTextWithMeta`，返回 `{ value, reasoning? }`）——chat-completions 面累积 `choices[0].delta.reasoning_content`（兼容 `reasoning` 别名，非流式读 `message.reasoning_content`）；responses 面累积 `response.reasoning*` 前缀事件 delta（不再污染正文累积器，顺带修复既有潜在缺陷），非流式/完成事件读 `output[]` 中 `type:'reasoning'` 的 `summary[].text`（`response.completed` 事件体的 `{type, response}` 包装形状解包兜底，为既有完成事件兜底的真实修复）。旧导出委托新变体 `.value`，签名行为零变化。
+- **结果合同**：`ProviderParseSuccess` / `ProviderChatSuccess` 与共享层 `AIAssistantParseResultBase` / `AIAssistantCoachResultBase` / `AIFreeformChatResultBase` / `AIReflectionLetterResultBase` 均新增可选 `reasoning?: string`（trim 后非空才带）；`parseInput.ts` / `coach.ts` / `reflection.ts` / `freeformChat.ts` 四模块透传。
+- **消息合同**：`AIChatBlock` 新增 `{ kind: 'thinking'; text: string }`（fixtures 类型同步）；编排器 `toThinkingBlock` 统一构造——8000 字符截断加尾注、空思考返回 null（无思考时界面与现状一致）；capture（含 freeform 升级）/ advice / weekly reflection 四条模型链路把 thinking 块放 blocks 首位，时间线顺序为 思考过程 → 分析摘要 → 查看内容 → 调用工具。`message.text` 仍只取 text 块，思考内容不进复制。
+- **查看内容与调用工具激活**：citations 步骤标签「引用依据」→「查看内容」（chips 点击进详情栏依据页签行为不变）；`handleExternalSearch` 搜索成功路径创建真实 `tool-call` 块（`AIToolCallTrace`：toolName 联网搜索、argumentSummary 为查询、resultSummary 为 N 条来源、externalDataUsed），激活既有死合同；页面 `toolsInspectorContent`（镜像 evidenceInspectorContent 模式）注入 InspectorPanel 既有 `toolsContent` 槽——工具 chip 点击按 `toolCallId` 显示该次调用详情（名称/状态/输入/结果/起止时间/外部数据标记），未指定时列出全部，空列表回退面板空提示。
+- **渲染层**：`buildProcessSteps` 新增思考步骤（SparkleIcon，折叠态 detail 为首个非空行，展开渲染 `.aiwb-trace__thinking` pre-wrap 全文，max-height 320 内部滚动）；thinking 块与 analysis-summary 同策略不进流内渲染（过程内容唯一展示位是时间线）。
+- **明确不做**：思考内容不做流式逐字上屏（当前轮次为整 await + 占位行，无渲染端流事件通道，留独立迭代）；capture/recall 不编造摘要步骤；知识库检索未接入对话轮次前不为它伪造工具调用。
+
+测试：`electron/ai/providers/structuredOutput.test.ts` 新建 8 例（双面思考提取/事件隔离/completed 兜底/别名/旧导出委托）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 透传各 2 例 + `parseInput.test.ts` / `coach.test.ts` / `reflection.test.ts` / `freeformChat.test.ts` 透传各 1 例 + `aiChatOrchestrator.test.ts` 7 例（四链路 thinking 前置/freeform 升级/外部搜索 tool-call/截断/无思考回退/text 不含思考）+ `ChatMessageList.test.tsx` 思考步骤 3 例（首步/预览首行/全文唯一）+ `index.test.tsx` 2 例（页面思考步骤/工具页签详情）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -273,7 +286,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 满屏容器：AI 助手页（key `'11'`）已加入 `SCENIC_PAGE_KEYS`——viewport 无滚动无 padding；2026-10-12 去卡片化后页面白底（`--awb-surface`）直接铺满内容区，**没有页头大标题、没有悬浮大卡片、没有外圈底色与圆角**（原 24px 圆角白卡 + 14px 绿灰呼吸边距已移除，见 2.1.2）
 - `ChatShell.tsx`：工作区壳层（信息胶囊行 / 对话流 / 输入区 + 右栏 aside）；保留四地标 role（AI 对话工作台/对话流/详情栏/输入区）与 `ai-chat-stream / ai-chat-composer / ai-chat-inspector / ai-chat-startup` testid；**拖拽调宽已移除**（`useInspectorResize.ts` 已删除）
 - `ChatInfoBar.tsx`：信息胶囊行（来源 | 日期 | 模式，图标 + 胶囊）；联动详情展开时右缘显示状态胶囊（`已展开联动详情 · <proposal 标题>`）
-- `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）
+- `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：工作过程时间线 / 正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）；工作过程时间线当前为四类真实过程步骤（思考过程 / 分析摘要 / 查看内容 / 调用工具，见 2.1.12 与 2.1.17）
 - `chatCards.tsx` / `ActionProposalCards.tsx`：流内卡片按设计稿重绘（28px 图标盒 + 标题列 + 按钮组：主绿实心 / 浅底描边 / 描边绿字）；动作卡 `data-selected` 时显示「已在右侧展开」徽章 + 高亮边框；类名前缀 `.aiwb-*`
 - `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/工具/历史，role=tab）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
 - `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型选择 `ModelSelect` 132×32 / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）

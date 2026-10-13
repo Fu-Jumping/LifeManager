@@ -12,8 +12,8 @@ import type {
 } from '../providerRegistry';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
-  extractResponsesPlainText,
-  parseResponsesStructuredBody,
+  extractResponsesPlainTextWithMeta,
+  parseResponsesStructuredBodyWithMeta,
 } from './structuredOutput';
 
 const parseErrorMessage = async (response: Response): Promise<string> => {
@@ -214,10 +214,12 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
+      const structured = parseResponsesStructuredBodyWithMeta(await response.text());
       return {
         surface: 'responses',
         message: '解析完成',
-        rawResult: parseResponsesStructuredBody(await response.text()),
+        ...(structured.reasoning ? { reasoning: structured.reasoning } : {}),
+        rawResult: structured.value,
       };
     },
     runChat: async (
@@ -267,10 +269,12 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
+      const chatMeta = extractResponsesPlainTextWithMeta(await response.text());
       return {
         surface: 'responses',
         message: '对话完成',
-        text: extractResponsesPlainText(await response.text()),
+        ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
+        text: chatMeta.value,
       };
     },
   };

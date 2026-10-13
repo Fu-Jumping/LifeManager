@@ -1055,3 +1055,118 @@ describe('aiChatOrchestrator 澄清入口统一: capture clarification states', 
     expect(blockKinds(result)).toContain('candidate-set');
   });
 });
+
+describe('aiChatOrchestrator 工作过程：思考内容与工具调用', () => {
+  it('capture 成功路径把 parse 思考内容前置为 thinking 块', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        reasoning: '整理候选前的思考',
+      })),
+    });
+
+    const result = await runTurn(harness, '25号之前把房租交了');
+
+    expect(blockKinds(result)).toEqual(['thinking', 'text', 'candidate-set']);
+    const thinkingBlock = result.assistantMessage.blocks.find((block) => block.kind === 'thinking');
+    expect(thinkingBlock).toMatchObject({ kind: 'thinking', text: '整理候选前的思考' });
+    // 复制用的 message.text 只取正文 text 块，思考内容不进入。
+    expect(result.assistantMessage.text).not.toContain('整理候选前的思考');
+  });
+
+  it('freeform 对话兜底携带思考内容时同样前置 thinking 块', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+      freeformChat: vi.fn(async () => ({
+        ...createFreeformChatResult(),
+        reasoning: '对话前的思考',
+      })),
+    });
+
+    const result = await runTurn(harness, '你觉得我这学期能拿奖学金吗？');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(blockKinds(result)).toEqual(['thinking', 'text']);
+    const thinkingBlock = result.assistantMessage.blocks.find((block) => block.kind === 'thinking');
+    expect(thinkingBlock).toMatchObject({ text: '对话前的思考' });
+  });
+
+  it('建议流程把 coach 思考内容放在分析摘要之前', async () => {
+    const harness = createHarness({
+      coach: vi.fn(async () => ({
+        ...createCoachResult(),
+        reasoning: '建议前的思考',
+      })),
+    });
+
+    const result = await runTurn(harness, '最近总是熬夜，怎么调整？');
+
+    expect(blockKinds(result)).toEqual(['thinking', 'text', 'analysis-summary', 'citations']);
+  });
+
+  it('周复盘流程把反思信思考内容放在首位', async () => {
+    const harness = createHarness({
+      runReflection: vi.fn(async () => ({
+        ...createReflectionSuccess(),
+        reasoning: '复盘前的思考',
+      })),
+    });
+
+    const result = await runTurn(harness, '生成本周反思信');
+
+    expect(blockKinds(result)).toEqual(['thinking', 'text', 'reflection-letter', 'action-proposal']);
+  });
+
+  it('联网搜索成功时产出真实的工具调用块', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '搜索一下番茄工作法的最新实践', {
+      localRecords: false,
+      webSearch: true,
+      knowledgeBase: false,
+      mcp: false,
+    });
+
+    expect(blockKinds(result)).toEqual(['tool-call', 'text', 'citations']);
+    const toolCallBlock = result.assistantMessage.blocks.find((block) => block.kind === 'tool-call');
+    if (toolCallBlock?.kind !== 'tool-call') {
+      throw new Error('expected tool-call block');
+    }
+    expect(toolCallBlock.toolCalls).toHaveLength(1);
+    expect(toolCallBlock.toolCalls[0]).toMatchObject({
+      toolName: '联网搜索',
+      status: 'succeeded',
+      argumentSummary: '搜索一下番茄工作法的最新实践',
+      resultSummary: '1 条来源',
+      externalDataUsed: true,
+    });
+  });
+
+  it('超长思考内容按上限截断并追加尾注', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        reasoning: '思'.repeat(9000),
+      })),
+    });
+
+    const result = await runTurn(harness, '25号之前把房租交了');
+
+    const thinkingBlock = result.assistantMessage.blocks.find((block) => block.kind === 'thinking');
+    if (thinkingBlock?.kind !== 'thinking') {
+      throw new Error('expected thinking block');
+    }
+    expect(thinkingBlock.text.endsWith('……（思考内容过长，已截断）')).toBe(true);
+    expect(thinkingBlock.text.length).toBeLessThan(9000);
+  });
+
+  it('无思考内容时不产出 thinking 块（现状回退）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, '25号之前把房租交了');
+
+    expect(blockKinds(result)).toEqual(['text', 'candidate-set']);
+  });
+});

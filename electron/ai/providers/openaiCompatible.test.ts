@@ -951,3 +951,76 @@ describe('openai-compatible provider runChat', () => {
     });
   });
 });
+
+describe('openai-compatible provider reasoning capture', () => {
+  it('carries reasoning_content from chat-completions parse success', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: STREAM_JSON,
+          reasoning_content: '先识别录入意图',
+        },
+      }],
+    }));
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-flash',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+
+    expect(result.reasoning).toBe('先识别录入意图');
+    expect(result).toMatchObject({
+      surface: 'chat-completions',
+      rawResult: {
+        unclassifiedText: 'stream',
+      },
+    });
+  });
+
+  it('carries reasoning deltas from streaming runChat without polluting the text', async () => {
+    const fetchMock = vi.fn(async () => createEventStreamResponse([
+      'data: {"choices":[{"delta":{"reasoning_content":"用户在打招呼"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"你好"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"reasoning_content":"，回复问候"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"，我在。"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ]));
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.com/v1',
+      model: 'deepseek-ai/DeepSeek-R1',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      reasoningEffort: 'medium',
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('你好，我在。');
+    expect(result.reasoning).toBe('用户在打招呼，回复问候');
+  });
+});

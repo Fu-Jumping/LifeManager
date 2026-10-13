@@ -504,6 +504,8 @@ export interface AIAssistantParseResultBase {
   latencyMs: number;
   message: string;
   warnings: string[];
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   parsed: AIAssistantParsePayload;
 }
 
@@ -532,6 +534,8 @@ export interface AIAssistantCoachResultBase {
   latencyMs: number;
   message: string;
   warnings: string[];
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   coached: AIAssistantCoachResult;
 }
 
@@ -596,6 +600,8 @@ export interface AIFreeformChatResultBase {
   repliedAt: string;
   latencyMs: number;
   message: string;
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   replyText: string;
 }
 
@@ -722,6 +728,8 @@ export interface AIReflectionLetterResultBase {
   latencyMs: number;
   message: string;
   warnings: string[];
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   letter: AIReflectionLetterResult;
 }
 
@@ -790,6 +798,7 @@ export interface AIToolCallTrace {
 
 export type AIChatBlock =
   | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string }
   | { kind: 'analysis-summary'; title: string; summary: string; metrics?: AIAnalysisMetric[] }
   | { kind: 'citations'; citations: AIAssistantCitation[] }
   | { kind: 'candidate-set'; payload: AIAssistantParsePayload }

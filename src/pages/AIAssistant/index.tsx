@@ -3738,6 +3738,56 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     <p className="ai-inspector-empty">暂无执行记录</p>
   );
 
+  // 工具页签内容：从消息流收集真实工具调用 trace；工具 chip 点击时按
+  // toolCallId 只显示该次调用，未指定时列出全部（空列表回退面板空提示）。
+  const formatToolCallTime = (iso: string): string => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? iso
+      : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  };
+  const toolCallTraces = chatController.messages.flatMap((message) =>
+    message.blocks.flatMap((block) => (block.kind === 'tool-call' ? block.toolCalls : [])));
+  const selectedToolCallId = chatController.inspectorSelection?.toolCallId;
+  const visibleToolCalls = selectedToolCallId
+    ? toolCallTraces.filter((toolCall) => toolCall.id === selectedToolCallId)
+    : toolCallTraces;
+
+  const toolsInspectorContent = visibleToolCalls.length > 0 ? (
+    <Card
+      title={selectedToolCallId ? '工具调用详情' : '工具调用记录'}
+      extra={<Tag color="green">{visibleToolCalls.length} 次</Tag>}
+    >
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        {visibleToolCalls.map((toolCall) => (
+          <div key={toolCall.id} data-testid={`ai-inspector-tool-call-${toolCall.id}`}>
+            <Paragraph style={{ marginBottom: 4 }}>
+              <Text strong>{toolCall.toolName}</Text>
+              <Tag style={{ marginLeft: 8 }} color={toolCall.status === 'succeeded' ? 'green' : 'orange'}>
+                {toolCall.status === 'succeeded' ? '成功' : toolCall.status}
+              </Tag>
+              {toolCall.externalDataUsed ? <Tag>使用了外部数据</Tag> : null}
+            </Paragraph>
+            {toolCall.argumentSummary ? (
+              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
+                输入：{toolCall.argumentSummary}
+              </Paragraph>
+            ) : null}
+            {toolCall.resultSummary ? (
+              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
+                结果：{toolCall.resultSummary}
+              </Paragraph>
+            ) : null}
+            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              时间：{formatToolCallTime(toolCall.startedAt)}
+              {toolCall.finishedAt ? ` → ${formatToolCallTime(toolCall.finishedAt)}` : ''}
+            </Paragraph>
+          </div>
+        ))}
+      </Space>
+    </Card>
+  ) : undefined;
+
   const evidenceInspectorContent = (
     <>
   <Card
@@ -4292,6 +4342,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             reflectionLetters={reflectionLetters}
             candidatesContent={candidateInspectorContent}
             evidenceContent={evidenceInspectorContent}
+            toolsContent={toolsInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={(tab) => chatController.openInspector({ tab })}
             onCloseInspector={chatController.closeInspector}

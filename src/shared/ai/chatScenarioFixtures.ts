@@ -15,6 +15,7 @@ export type AIChatScenarioName =
 
 export type AIChatScenarioBlockKind =
   | 'text'
+  | 'thinking'
   | 'analysis-summary'
   | 'citations'
   | 'candidate-set'

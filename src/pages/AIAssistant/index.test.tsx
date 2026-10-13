@@ -2657,3 +2657,99 @@ describe('AIAssistantPage', () => {
     });
   });
 });
+
+describe('AI 助手工作过程：思考过程与工具页签', () => {
+  // 与 AIAssistantPage describe 同款环境：设置快照、密钥状态与 electronAPI 持久化 mock。
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    runFreeformChatMock.mockResolvedValue(createFreeformChatSuccessResult());
+    aiModelDiscoveryListModelsMock.mockResolvedValue(createModelDiscoveryResult());
+    readAllTasksMock.mockResolvedValue([]);
+    findByIdTaskMock.mockResolvedValue(undefined);
+    readAllJournalsMock.mockResolvedValue({});
+    readAllWeeklyReviewsMock.mockResolvedValue([]);
+    readAllMemoryCardsMock.mockResolvedValue([]);
+    let snapshot = createDefaultDbSnapshot();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = {
+          ...snapshot,
+          [key]: value,
+        };
+        return snapshot;
+      }),
+    };
+  });
+
+  it('自由对话回复带思考内容时消息流出现可展开的思考过程步骤', async () => {
+    runFreeformChatMock.mockResolvedValue({
+      ...createFreeformChatSuccessResult('这是助手的自由回复。'),
+      reasoning: '对话前的思考',
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+    expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+
+    expect(screen.getByText('思考过程')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
+  });
+
+  it('工具 chip 点击后在详情栏工具页签展示该次调用详情', async () => {
+    const session = createPersistedChatSession();
+    const snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-search',
+          role: 'assistant',
+          text: '最新建议仍然强调固定作息。',
+          blocks: [
+            {
+              kind: 'tool-call',
+              toolCalls: [{
+                id: 'persisted-tool-1',
+                toolName: '联网搜索',
+                status: 'succeeded',
+                startedAt: '2026-05-24T09:00:00.000Z',
+                finishedAt: '2026-05-24T09:00:05.000Z',
+                argumentSummary: '番茄工作法 最新实践',
+                resultSummary: '3 条来源',
+                externalDataUsed: true,
+              }],
+            },
+            { kind: 'text', text: '最新建议仍然强调固定作息。' },
+          ],
+        }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async () => snapshot),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(await screen.findByText('最新建议仍然强调固定作息。')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+    await clickWithAct(screen.getByRole('button', { name: '查看工具调用 联网搜索' }));
+
+    const toolsPanel = await screen.findByTestId('ai-inspector-tab-tools');
+    expect(toolsPanel).toHaveTextContent('联网搜索');
+    expect(toolsPanel).toHaveTextContent('番茄工作法 最新实践');
+    expect(toolsPanel).toHaveTextContent('3 条来源');
+  });
+});

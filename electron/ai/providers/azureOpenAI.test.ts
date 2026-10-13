@@ -306,3 +306,77 @@ describe('azure-openai provider runChat', () => {
     expect(result.text).toBe('好的。');
   });
 });
+
+describe('azure-openai provider reasoning capture', () => {
+  it('carries reasoning output items from parse success', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      output: [
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: '解析前的思考' }],
+        },
+        {
+          type: 'message',
+          content: [{ type: 'output_text', text: STREAM_JSON }],
+        },
+      ],
+    }));
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+
+    expect(result.reasoning).toBe('解析前的思考');
+    expect(result).toMatchObject({
+      surface: 'responses',
+      rawResult: {
+        unclassifiedText: 'azure-stream',
+      },
+    });
+  });
+
+  it('carries reasoning from responses runChat success', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      output: [
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: '对话前的思考' }],
+        },
+        {
+          type: 'message',
+          content: [{ type: 'output_text', text: '你好呀。' }],
+        },
+      ],
+    }));
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'deployment-name',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('你好呀。');
+    expect(result.reasoning).toBe('对话前的思考');
+  });
+});

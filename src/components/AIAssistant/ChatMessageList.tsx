@@ -7,6 +7,7 @@ import {
   RetryIcon,
   CopyIcon,
   PenLineIcon,
+  SparkleIcon,
   UserIcon,
   WrenchIcon,
   ChevronDownIcon,
@@ -132,6 +133,10 @@ interface ProcessStep {
   content?: ReactNode;
 }
 
+/** 折叠态一行预览：思考文本取首个非空行（CSS ellipsis 截断）。 */
+const firstNonEmptyLine = (text: string): string =>
+  text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+
 const buildProcessSteps = (
   message: AIChatMessage,
   props: ChatMessageListProps,
@@ -139,7 +144,19 @@ const buildProcessSteps = (
   const steps: ProcessStep[] = [];
 
   message.blocks.forEach((block, index) => {
-    if (block.kind === 'analysis-summary') {
+    if (block.kind === 'thinking') {
+      steps.push({
+        key: `trace-thinking-${index}`,
+        label: '思考过程',
+        detail: firstNonEmptyLine(block.text),
+        icon: SparkleIcon,
+        content: (
+          <div className="aiwb-trace__thinking" role="region" aria-label="思考过程内容">
+            {block.text}
+          </div>
+        ),
+      });
+    } else if (block.kind === 'analysis-summary') {
       steps.push({
         key: `trace-analysis-${index}`,
         label: '分析摘要',
@@ -178,7 +195,7 @@ const buildProcessSteps = (
     } else if (block.kind === 'citations' && block.citations.length > 0) {
       steps.push({
         key: `trace-citations-${index}`,
-        label: '引用依据',
+        label: '查看内容',
         detail: `${block.citations.length} 条`,
         icon: FileTextIcon,
         content: (

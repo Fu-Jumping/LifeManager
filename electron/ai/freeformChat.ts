@@ -247,6 +247,7 @@ export const freeformChatWithAI = async (
       repliedAt,
       latencyMs: Date.now() - startedAt,
       message: providerResult.message,
+      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
       replyText: providerResult.text,
       error: null,
     };

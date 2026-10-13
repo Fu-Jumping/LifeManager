@@ -241,3 +241,44 @@ describe('AI academic coach', () => {
     expect(result.message).toContain('invalid JSON');
   });
 });
+
+describe('AI academic coach reasoning capture', () => {
+  it('carries provider reasoning into the coach success result', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      id: 'resp_coach_reasoning',
+      output: [
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: '先判断学业优先级' }],
+        },
+        {
+          type: 'message',
+          content: [{
+            type: 'output_text',
+            text: JSON.stringify({
+              summary: '先补高数，再处理英语阅读。',
+              suggestions: ['先完成高数第 3 章复习'],
+              clarifications: [],
+              taskCandidates: [],
+              taskUpdates: [],
+              memoryDrafts: [],
+            }),
+          }],
+        },
+      ],
+    }));
+
+    const result = await coachWithAI(
+      createCoachInput(),
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      reasoning: '先判断学业优先级',
+    });
+  });
+});

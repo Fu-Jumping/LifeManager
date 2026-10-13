@@ -779,6 +779,7 @@ export const parseAIInput = async (
       parsedAt,
       latencyMs: Date.now() - startedAt,
       message: providerResult.message,
+      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
       warnings,
       parsed: normalizedPayload,
       error: null,

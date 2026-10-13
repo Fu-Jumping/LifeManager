@@ -42,6 +42,8 @@ export interface ProviderParseRequest extends ProviderValidationRequest {
 export interface ProviderParseSuccess {
   surface: AIValidationSurface;
   message: string;
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   rawResult: unknown;
 }
 
@@ -58,6 +60,8 @@ export interface ProviderChatRequest extends ProviderValidationRequest {
 export interface ProviderChatSuccess {
   surface: AIValidationSurface;
   message: string;
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
   text: string;
 }
 

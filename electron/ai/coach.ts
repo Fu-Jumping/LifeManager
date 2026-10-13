@@ -348,6 +348,7 @@ export const coachWithAI = async (
       coachedAt,
       latencyMs: Date.now() - startedAt,
       message: providerResult.message,
+      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
       warnings,
       coached: normalizedPayload,
       error: null,

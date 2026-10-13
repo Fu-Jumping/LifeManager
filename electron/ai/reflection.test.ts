@@ -354,3 +354,59 @@ describe('AI weekly reflection letter', () => {
     expect(capturedUserPrompt).not.toContain('开头：「');
   });
 });
+
+describe('AI weekly reflection letter reasoning capture', () => {
+  it('carries provider reasoning into the reflection success result', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      id: 'resp_reflection_reasoning',
+      output: [
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: '写信前先核对周数据' }],
+        },
+        {
+          type: 'message',
+          content: [{
+            type: 'output_text',
+            text: JSON.stringify({
+              observations: [
+                {
+                  dimension: 'sleep',
+                  text: '本周入睡时间整体提前。',
+                  dataStatus: 'sufficient',
+                  evidence: ['睡眠 03-09 至 03-15：记录 6 天'],
+                },
+              ],
+              suggestedAction: {
+                title: '下周尝试 23:30 前入睡',
+                note: '只比本周提前 15 分钟',
+              },
+              lastWeekReviewComment: '',
+              encouragement: '坚持记录本身就值得肯定。',
+            }),
+          }],
+        },
+      ],
+    }));
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      reasoning: '写信前先核对周数据',
+    });
+  });
+});

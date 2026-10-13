@@ -286,3 +286,30 @@ describe('AI freeform chat', () => {
     expect(result.error?.code).toBe('invalid-json');
   });
 });
+
+describe('AI freeform chat reasoning capture', () => {
+  it('carries reasoning_content from the provider into the success result', async () => {
+    const fetchMock = vi.fn(async () => createJsonResponse(200, {
+      id: 'chatcmpl_reasoning',
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: '你好呀，我在。',
+          reasoning_content: '  用户在打招呼  ',
+        },
+      }],
+    }));
+
+    const result = await freeformChatWithAI(createBaseInput(), {
+      apiKey: 'sk-test',
+      now: () => '2026-10-12T12:00:00.000Z',
+      registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      replyText: '你好呀，我在。',
+      reasoning: '用户在打招呼',
+    });
+  });
+});

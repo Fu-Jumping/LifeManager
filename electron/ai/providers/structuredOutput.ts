@@ -11,6 +11,9 @@ interface ParsedSseEvent {
   data: string;
 }
 
+const readNonEmptyString = (value: unknown): string =>
+  typeof value === 'string' && value.length > 0 ? value : '';
+
 const parseJsonPayload = (text: string, surface: AIValidationSurface): unknown => {
   try {
     return JSON.parse(text);
@@ -215,6 +218,69 @@ const extractChatDeltaText = (payload: unknown): string => {
     .join('');
 };
 
+/* ---------- 思考内容提取（推理模型的 reasoning 输出，正文之外并行累积） ---------- */
+
+const getChatDeltaReasoning = (payload: unknown): string => {
+  if (!isPlainObject(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
+    return '';
+  }
+
+  const firstChoice = payload.choices[0];
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.delta)) {
+    return '';
+  }
+
+  return readNonEmptyString(firstChoice.delta.reasoning_content)
+    || readNonEmptyString(firstChoice.delta.reasoning);
+};
+
+const getChatMessageReasoning = (payload: unknown): string => {
+  if (!isPlainObject(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
+    return '';
+  }
+
+  const firstChoice = payload.choices[0];
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.message)) {
+    return '';
+  }
+
+  return readNonEmptyString(firstChoice.message.reasoning_content)
+    || readNonEmptyString(firstChoice.message.reasoning);
+};
+
+const getResponsesOutputReasoning = (payload: unknown): string => {
+  if (!isPlainObject(payload)) {
+    return '';
+  }
+
+  const parts: string[] = [];
+  for (const source of [payload, isPlainObject(payload.response) ? payload.response : null]) {
+    if (!source || !Array.isArray(source.output)) {
+      continue;
+    }
+
+    for (const item of source.output) {
+      if (!isPlainObject(item) || item.type !== 'reasoning' || !Array.isArray(item.summary)) {
+        continue;
+      }
+
+      for (const part of item.summary) {
+        if (isPlainObject(part) && typeof part.text === 'string' && part.text) {
+          parts.push(part.text);
+        }
+      }
+    }
+  }
+
+  return parts.join('');
+};
+
+const isResponsesReasoningEventName = (eventName: string): boolean =>
+  eventName.startsWith('response.reasoning');
+
+const readSseDeltaText = (payload: unknown): string =>
+  isPlainObject(payload) && typeof payload.delta === 'string' ? payload.delta : '';
+
 export const extractResponsesOutputText = (payload: unknown): string | null => {
   if (!isPlainObject(payload)) {
     return null;
@@ -224,26 +290,34 @@ export const extractResponsesOutputText = (payload: unknown): string | null => {
     return payload.output_text;
   }
 
-  if (!Array.isArray(payload.output)) {
-    return null;
+  // response.completed 事件体是 { type, response: {...} } 包装形状，回退时解包。
+  const sources: unknown[] = [payload];
+  if (isPlainObject(payload.response)) {
+    sources.push(payload.response);
   }
 
-  for (const item of payload.output) {
-    if (!isPlainObject(item) || !Array.isArray(item.content)) {
+  for (const source of sources) {
+    if (!isPlainObject(source) || !Array.isArray(source.output)) {
       continue;
     }
 
-    for (const part of item.content) {
-      if (!isPlainObject(part)) {
+    for (const item of source.output) {
+      if (!isPlainObject(item) || !Array.isArray(item.content)) {
         continue;
       }
 
-      if (
-        (part.type === 'output_text' || part.type === 'text')
-        && typeof part.text === 'string'
-        && part.text.trim()
-      ) {
-        return part.text;
+      for (const part of item.content) {
+        if (!isPlainObject(part)) {
+          continue;
+        }
+
+        if (
+          (part.type === 'output_text' || part.type === 'text')
+          && typeof part.text === 'string'
+          && part.text.trim()
+        ) {
+          return part.text;
+        }
       }
     }
   }
@@ -290,17 +364,33 @@ export const extractChatCompletionText = (payload: unknown): string | null => {
     .trim() || null;
 };
 
-const parseStructuredOutputFromSse = (
+/* ---------- 带思考内容的 SSE 累积器（正文与思考分流，互不污染） ---------- */
+
+interface SseAccumulateOptions {
+  extractDeltaText: (payload: unknown) => string;
+  /** 按事件体识别思考增量（chat-completions 面：reasoning_content 在 delta 内）。 */
+  extractDeltaReasoning?: (payload: unknown) => string;
+  /** 按事件名识别思考增量（responses 面：response.reasoning* 事件）。 */
+  isReasoningDeltaEvent?: (eventName: string) => boolean;
+  extractCompletedText?: (payload: unknown) => string | null;
+  extractCompletedReasoning?: (payload: unknown) => string;
+  completedEventName?: string;
+  failureEventNames?: string[];
+}
+
+export interface ExtractedPayloadWithReasoning<T> {
+  value: T;
+  reasoning?: string;
+}
+
+const accumulateFromSse = <T>(
   text: string,
   surface: AIValidationSurface,
-  options: {
-    extractDeltaText: (payload: unknown) => string;
-    extractCompletedText?: (payload: unknown) => string | null;
-    completedEventName?: string;
-    failureEventNames?: string[];
-  },
-): unknown => {
+  options: SseAccumulateOptions,
+  finalize: (accumulatedText: string, completedPayload: unknown) => T,
+): ExtractedPayloadWithReasoning<T> => {
   let accumulatedText = '';
+  let reasoningText = '';
   let completedPayload: unknown = null;
   const failureEventNames = new Set(options.failureEventNames ?? []);
 
@@ -324,28 +414,30 @@ const parseStructuredOutputFromSse = (
       return;
     }
 
+    if (options.isReasoningDeltaEvent?.(event.event)) {
+      reasoningText += readSseDeltaText(payload);
+      return;
+    }
+
+    reasoningText += options.extractDeltaReasoning?.(payload) ?? '';
     accumulatedText += options.extractDeltaText(payload);
   });
 
-  if (accumulatedText.trim()) {
-    return parseStructuredJsonText(accumulatedText, surface);
+  if (!reasoningText.trim() && completedPayload && options.extractCompletedReasoning) {
+    reasoningText = options.extractCompletedReasoning(completedPayload);
   }
 
-  if (completedPayload && options.extractCompletedText) {
-    const completedText = options.extractCompletedText(completedPayload);
-    if (completedText) {
-      return parseJsonPayload(completedText, surface);
-    }
-  }
-
-  throw new ProviderValidationHttpError(
-    200,
-    'Provider returned an empty structured response',
-    surface,
-  );
+  return {
+    value: finalize(accumulatedText, completedPayload),
+    ...(reasoningText.trim() ? { reasoning: reasoningText.trim() } : {}),
+  };
 };
 
-export const parseResponsesStructuredBody = (text: string): unknown => {
+/* ---------- 结构化输出：带思考内容变体（旧导出委托 .data，行为零变化） ---------- */
+
+export type StructuredBodyWithReasoning = ExtractedPayloadWithReasoning<unknown>;
+
+export const parseResponsesStructuredBodyWithMeta = (text: string): StructuredBodyWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'responses');
     const outputText = extractResponsesOutputText(payload);
@@ -358,73 +450,88 @@ export const parseResponsesStructuredBody = (text: string): unknown => {
       );
     }
 
-    return parseStructuredJsonText(outputText, 'responses');
+    const reasoning = getResponsesOutputReasoning(payload);
+    return {
+      value: parseStructuredJsonText(outputText, 'responses'),
+      ...(reasoning.trim() ? { reasoning } : {}),
+    };
   }
 
-  return parseStructuredOutputFromSse(text, 'responses', {
+  return accumulateFromSse(text, 'responses', {
     extractDeltaText: extractResponsesDeltaText,
+    isReasoningDeltaEvent: isResponsesReasoningEventName,
     extractCompletedText: extractResponsesOutputText,
+    extractCompletedReasoning: getResponsesOutputReasoning,
     completedEventName: 'response.completed',
     failureEventNames: ['response.failed'],
+  }, (accumulatedText, completedPayload) => {
+    if (accumulatedText.trim()) {
+      return parseStructuredJsonText(accumulatedText, 'responses');
+    }
+
+    if (completedPayload) {
+      const completedText = extractResponsesOutputText(completedPayload);
+      if (completedText) {
+        return parseJsonPayload(completedText, 'responses');
+      }
+    }
+
+    throw new ProviderValidationHttpError(
+      200,
+      'Provider returned an empty structured response',
+      'responses',
+    );
   });
 };
 
-const extractPlainTextFromSse = (
-  text: string,
-  surface: AIValidationSurface,
-  options: {
-    extractDeltaText: (payload: unknown) => string;
-    extractCompletedText?: (payload: unknown) => string | null;
-    completedEventName?: string;
-    failureEventNames?: string[];
-  },
-): string => {
-  let accumulatedText = '';
-  let completedPayload: unknown = null;
-  const failureEventNames = new Set(options.failureEventNames ?? []);
+export const parseChatCompletionsStructuredBodyWithMeta =
+  (text: string): StructuredBodyWithReasoning => {
+    if (!looksLikeSsePayload(text)) {
+      const payload = parseJsonPayload(text, 'chat-completions');
+      const outputText = extractChatCompletionText(payload);
 
-  parseSseEvents(text).forEach((event) => {
-    if (!event.data || event.data === '[DONE]') {
-      return;
+      if (!outputText) {
+        throw new ProviderValidationHttpError(
+          200,
+          'Provider returned an empty structured response',
+          'chat-completions',
+        );
+      }
+
+      const reasoning = getChatMessageReasoning(payload);
+      return {
+        value: parseStructuredJsonText(outputText, 'chat-completions'),
+        ...(reasoning.trim() ? { reasoning } : {}),
+      };
     }
 
-    const payload = parseJsonPayload(event.data, surface);
+    return accumulateFromSse(text, 'chat-completions', {
+      extractDeltaText: extractChatDeltaText,
+      extractDeltaReasoning: getChatDeltaReasoning,
+    }, (accumulatedText) => {
+      if (accumulatedText.trim()) {
+        return parseStructuredJsonText(accumulatedText, 'chat-completions');
+      }
 
-    if (event.event === 'error' || failureEventNames.has(event.event)) {
       throw new ProviderValidationHttpError(
         200,
-        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
-        surface,
+        'Provider returned an empty structured response',
+        'chat-completions',
       );
-    }
+    });
+  };
 
-    if (options.completedEventName && event.event === options.completedEventName) {
-      completedPayload = payload;
-      return;
-    }
+export const parseResponsesStructuredBody = (text: string): unknown =>
+  parseResponsesStructuredBodyWithMeta(text).value;
 
-    accumulatedText += options.extractDeltaText(payload);
-  });
+export const parseChatCompletionsStructuredBody = (text: string): unknown =>
+  parseChatCompletionsStructuredBodyWithMeta(text).value;
 
-  if (accumulatedText.trim()) {
-    return accumulatedText;
-  }
+/* ---------- 纯文本输出：带思考内容变体（freeform 对话面） ---------- */
 
-  if (completedPayload && options.extractCompletedText) {
-    const completedText = options.extractCompletedText(completedPayload);
-    if (completedText) {
-      return completedText;
-    }
-  }
+export type PlainTextWithReasoning = ExtractedPayloadWithReasoning<string>;
 
-  throw new ProviderValidationHttpError(
-    200,
-    'Provider returned an empty response',
-    surface,
-  );
-};
-
-export const extractResponsesPlainText = (text: string): string => {
+export const extractResponsesPlainTextWithMeta = (text: string): PlainTextWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'responses');
     const outputText = extractResponsesOutputText(payload);
@@ -437,18 +544,41 @@ export const extractResponsesPlainText = (text: string): string => {
       );
     }
 
-    return outputText;
+    const reasoning = getResponsesOutputReasoning(payload);
+    return {
+      value: outputText,
+      ...(reasoning.trim() ? { reasoning } : {}),
+    };
   }
 
-  return extractPlainTextFromSse(text, 'responses', {
+  return accumulateFromSse(text, 'responses', {
     extractDeltaText: extractResponsesDeltaText,
+    isReasoningDeltaEvent: isResponsesReasoningEventName,
     extractCompletedText: extractResponsesOutputText,
+    extractCompletedReasoning: getResponsesOutputReasoning,
     completedEventName: 'response.completed',
     failureEventNames: ['response.failed'],
+  }, (accumulatedText, completedPayload) => {
+    if (accumulatedText.trim()) {
+      return accumulatedText;
+    }
+
+    if (completedPayload) {
+      const completedText = extractResponsesOutputText(completedPayload);
+      if (completedText) {
+        return completedText;
+      }
+    }
+
+    throw new ProviderValidationHttpError(
+      200,
+      'Provider returned an empty response',
+      'responses',
+    );
   });
 };
 
-export const extractChatPlainText = (text: string): string => {
+export const extractChatPlainTextWithMeta = (text: string): PlainTextWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'chat-completions');
     const outputText = extractChatCompletionText(payload);
@@ -461,31 +591,31 @@ export const extractChatPlainText = (text: string): string => {
       );
     }
 
-    return outputText;
+    const reasoning = getChatMessageReasoning(payload);
+    return {
+      value: outputText,
+      ...(reasoning.trim() ? { reasoning } : {}),
+    };
   }
 
-  return extractPlainTextFromSse(text, 'chat-completions', {
+  return accumulateFromSse(text, 'chat-completions', {
     extractDeltaText: extractChatDeltaText,
-  });
-};
-
-export const parseChatCompletionsStructuredBody = (text: string): unknown => {
-  if (!looksLikeSsePayload(text)) {
-    const payload = parseJsonPayload(text, 'chat-completions');
-    const outputText = extractChatCompletionText(payload);
-
-    if (!outputText) {
-      throw new ProviderValidationHttpError(
-        200,
-        'Provider returned an empty structured response',
-        'chat-completions',
-      );
+    extractDeltaReasoning: getChatDeltaReasoning,
+  }, (accumulatedText) => {
+    if (accumulatedText.trim()) {
+      return accumulatedText;
     }
 
-    return parseStructuredJsonText(outputText, 'chat-completions');
-  }
-
-  return parseStructuredOutputFromSse(text, 'chat-completions', {
-    extractDeltaText: extractChatDeltaText,
+    throw new ProviderValidationHttpError(
+      200,
+      'Provider returned an empty response',
+      'chat-completions',
+    );
   });
 };
+
+export const extractResponsesPlainText = (text: string): string =>
+  extractResponsesPlainTextWithMeta(text).value;
+
+export const extractChatPlainText = (text: string): string =>
+  extractChatPlainTextWithMeta(text).value;

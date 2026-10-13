@@ -280,6 +280,7 @@ export const generateReflectionLetterWithAI = async (
       generatedAt,
       latencyMs: Date.now() - startedAt,
       message: providerResult.message,
+      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
       warnings: [],
       letter: normalizedLetter,
       error: null,
