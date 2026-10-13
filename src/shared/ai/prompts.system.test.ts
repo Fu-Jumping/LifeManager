@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { buildAIAssistantSystemPrompt } from './prompts';
+import { buildAIAssistantCoachSystemPrompt, buildAIAssistantSystemPrompt } from './prompts';
 
 describe('AI assistant parse system prompt', () => {
   it('declares the content safety red line for disallowed topics', () => {
@@ -174,5 +174,16 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
 
     expect(prompt).toContain('长叙事输入要逐句扫描、逐项归位');
     expect(prompt).toContain('没有对应模块的行为（跑步、看视频）不要硬拆成任务候选');
+  });
+});
+
+describe('AI academic coach system prompt', () => {
+  it('puts health complaints first and routes them to seeing a doctor', () => {
+    const prompt = buildAIAssistantCoachSystemPrompt();
+
+    expect(prompt).toContain('身体不适优先');
+    expect(prompt).toContain('明确建议尽快就医检查');
+    expect(prompt).toContain('不做任何诊断或用药建议');
+    expect(prompt).toContain('学业推进建议放在健康关切之后');
   });
 });

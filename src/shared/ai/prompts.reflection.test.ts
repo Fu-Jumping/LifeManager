@@ -131,6 +131,15 @@ describe('reflection letter prompts', () => {
     expect(systemPrompt).toContain('指定范围之外的维度一律不写');
   });
 
+  it('allows strictness for scolding requests without humiliation or labels', () => {
+    const systemPrompt = buildReflectionSystemPrompt();
+
+    expect(systemPrompt).toContain('严格请求分寸');
+    expect(systemPrompt).toContain('不羞辱、不人身攻击');
+    expect(systemPrompt).toContain('废物」「失败」「断签」');
+    expect(systemPrompt).toContain('仍以 1 个可完成的小行动收尾');
+  });
+
   it('renders the user request line only when a request is provided', () => {
     const withRequest = buildReflectionUserPrompt(
       '2026-03-15',

@@ -166,9 +166,10 @@ const mentionsLocalRecords = (text: string): boolean =>
 export { WEEKLY_REFLECTION_COMMAND_TEXT };
 
 // “复盘/反思信”是本产品里周复盘的强信号（含「复盘一下我这周」「只复盘学习」
-// 这类口语变体）；周复盘链路只基于周数据写信，用户原文不会进入提示词。
+// 这类口语变体）；「骂醒」是「写封信骂醒我」类的严厉复盘请求，同走周复盘链路
+// （信件语气分寸由反思信提示词的严格请求条目约束）。周复盘链路只基于周数据写信。
 const isWeeklyReflectionRequest = (text: string): boolean =>
-  /反思信|复盘/u.test(text);
+  /反思信|复盘|骂醒/u.test(text);
 
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',

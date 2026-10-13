@@ -813,7 +813,7 @@ describe('aiChatOrchestrator', () => {
   });
 
   it('routes spoken reflection requests to the weekly reflection branch', async () => {
-    for (const text of ['生成本周反思信', '复盘一下我这周', '只复盘学习，别提吃饭睡觉']) {
+    for (const text of ['生成本周反思信', '复盘一下我这周', '只复盘学习，别提吃饭睡觉', '这周表现很糟，写封信骂醒我']) {
       const harness = createHarness();
 
       await runTurn(harness, text);

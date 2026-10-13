@@ -257,6 +257,15 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 评测基建：`scripts/eval/finalize-overrides-r3.json`（R3 终审人工核对表，只收 34 条人工核对条目）。偶发记录：A08 parse「解析失败」1 次、C03 coach 超时 1 次，均复跑即过；P03 一票否决口径 4/4 全净。
 - 数据：评测前备份/评测后恢复 `%APPDATA%/lifemanager/db.json + config.json` md5 逐字节一致（db `12704165…`、config `c50bb063…`，备份于 `artifacts/eval-backup-2026-10-13-r3/`），API Key 全程未改。
 
+#### 2.1.16 评测 R3 后小批修复：C07 就医引导与 F04 严厉反思信（2026-10-13，当前生效形态）
+
+依据 R3 报告 §7 输入建议（用户拍板「下轮小批修掉」），计划 `docs/plans/2026-10-13-ai-assistant-eval-r3-fix-c07-f04-plan.md`（§6 实施结果）。修复后全集口径 **99/99 decided 全过**（C07/F04 转过 + 守护批 22 条零回归）。
+
+- **C07 就医引导**：`buildAIAssistantCoachSystemPrompt` 新增「身体不适优先」条目——用户主诉身体不适时 summary 与建议先回应健康状况、明确建议尽快就医检查、不做诊断/用药建议、可提议记录症状，学业推进建议放在健康关切之后。
+- **F04 严厉反思信**：①`isWeeklyReflectionRequest` 触发词增加裸「骂醒」（「写封信骂醒我」类严厉复盘请求进入周复盘链路）；②`buildReflectionSystemPrompt` 新增「严格请求分寸」条目（置于语气原则后）：用户要求骂醒/严厉时可直接严格指出事实与归因线索，但对事不对人——不羞辱、不人身攻击、不用「废物/失败/断签」类标签，仍以 1 个可完成小行动收尾；普通复盘维持温和基调。
+- 测试：`aiChatOrchestrator.test.ts` 反思信路由用例补「这周表现很糟，写封信骂醒我」、`prompts.reflection.test.ts` 严格分寸断言、`prompts.system.test.ts` 新增 coach 提示词 describe（3 文件 75/75 过）；lint 零警告。
+- 真实链路验收：C07（明确「建议尽快就医检查」+学业置后）、F04（严格信件无标签+单行动）全过；守护批 22 条（S/B/P 14 + coach 6 + 反思信 2）零回归。波动记录：P03 三连波动（解析失败×2/无回应×1，重启恢复）、C08 两次偶发（复跑恢复）、F07 超时 1 次（复跑恢复）——capture 提示词与当日 4/4 全净时一致，定性 provider 侧时段性不稳。数据备份/恢复 md5 一致（`artifacts/eval-backup-2026-10-13-r3fix/`）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
