@@ -38,6 +38,14 @@ describe('AI assistant parse capture quality entries', () => {
     expect(prompt).toContain('禁止把可结构化数据重复写进 dailySummaryDraft.appendText');
   });
 
+  it('keeps pure emotional venting out of candidates and reserves drafts for explicit journaling', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('纯情绪倾诉与自我否定求助');
+    expect(prompt).toContain('不要为它生成任何候选（包括 dailySummaryDraft）');
+    expect(prompt).toContain('明确要求记日记或记录心情');
+  });
+
   it('requires water candidates whenever an amount is present', () => {
     const prompt = buildAIAssistantSystemPrompt();
 

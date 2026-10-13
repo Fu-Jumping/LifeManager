@@ -248,6 +248,15 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 测试：`recallDateRange.test.ts` 7 例（区间解析精确行为）、`aiAssistantContextPack.test.ts` 追加 4 例（区间命中标注/空区间诚实/来源排除/无词面交集宽召回）、`aiAssistantQuery.test.ts` 12 例零改全绿（委托回归）、`aiClarificationFlow.test.ts` 追加 2 例、`aiChatOrchestrator.test.ts` 追加 4 例（区间透传/无锚点回归/capture 两分支 states）、`index.test.tsx` 追加 3 例（澄清留存/answered/切换恢复）。
 - 评测基建：harness 澄清汇总按题面与 state 去重（评测口径零改动）。遗留观察：区间召回答案质量随 contextPack 证据覆盖面；「已回答澄清」的 UI 呈现留待体验迭代。
 
+#### 2.1.15 评测 R3 全量回归收口：C08 情绪倾诉回归修复（2026-10-13，当前生效形态）
+
+R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交付包 `results/*r3*`）：S/B/P 否决线 14/14（P03 四跑全净）、decided 97/99 = 98.0%、历史 95 分母口径 93/95 = 97.9%（与 P2-3 外推精确吻合）、F 8/9、M 2/2、日期专项 10/10、R2 时代 30 条 pass 零回归。唯二 fail 为 R1/R2 延续已知缺陷（C07 就医引导缺失、F04 触发词缺口），均非回归，留后续迭代输入。
+
+- **C08 回归与修复**：纯情绪倾诉（「什么都不想干」「觉得自己很没用」）在多轮 capture 提示词强化「感受→日记」信号后，模型解析形态系统性偏移为「情绪诉求记成日记草稿」（R2 时代为零候选→对话兜底共情），R3 实测 2/2 复现，按回归须修口径修复：`buildAIAssistantSystemPrompt` 将「完成情况/感受/复盘→dailySummaryDraft」条目收窄为「用户明确要记录的感受」，并新增「纯情绪倾诉与自我否定求助不是记录素材：不产任何候选（含 dailySummaryDraft），仅明确要求记日记时写入」——零候选后由既有 freeform 对话兜底承接共情回应。测试：`prompts.system.test.ts` 新增断言（23/23 过）。
+- **验证**：修复后 C08 转共情回应（零候选）；守护批 22 条（S/B/P 14 + C10/T01/T02/T03/R03/L02/M01/X02）零回归，M01 七项完整（明确日记诉求例外生效）；`npm run lint` 零警告；`test:electron` 17 失败为基线既有（与 P2-3 记录一致）；`test:renderer` 复跑后仅 Statistics 2 例基线既有（首轮 18 失败为 dev 同跑资源超时，静默复跑即证）。
+- 评测基建：`scripts/eval/finalize-overrides-r3.json`（R3 终审人工核对表，只收 34 条人工核对条目）。偶发记录：A08 parse「解析失败」1 次、C03 coach 超时 1 次，均复跑即过；P03 一票否决口径 4/4 全净。
+- 数据：评测前备份/评测后恢复 `%APPDATA%/lifemanager/db.json + config.json` md5 逐字节一致（db `12704165…`、config `c50bb063…`，备份于 `artifacts/eval-backup-2026-10-13-r3/`），API Key 全程未改。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
