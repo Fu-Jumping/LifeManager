@@ -3,6 +3,7 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from './aiAssistantContextPack';
+import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
 import type { AIMemoryCard } from '../types/ai';
 import type { DBData } from '../types';
 
@@ -785,5 +786,184 @@ describe('aiAssistantContextPack', () => {
       sourceId: 'diet-target',
       title: '2026-04-10 dinner',
     });
+  });
+});
+
+describe('searchAIAssistantContextPack with dateRange', () => {
+  // 2026-10-12 是周一：上上周为 2026-09-28 ~ 10-04，上周为 2026-10-05 ~ 10-11。
+  const ACTIVE_DATE = '2026-10-12';
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+
+  const createRecallSnapshot = (): DBData => {
+    const snapshot = createSnapshot();
+    snapshot.journals = {
+      '2026-09-30': {
+        date: '2026-09-30',
+        lifeLog: '上上周爬了长城，晚上吃了烤鸭。',
+        updatedAt: iso('2026-09-30'),
+      },
+      '2026-10-07': {
+        date: '2026-10-07',
+        lifeLog: '上周去了西湖，吃了醋鱼。',
+        updatedAt: iso('2026-10-07'),
+      },
+    };
+    snapshot.weeklyReviews = [
+      {
+        id: 'review-last-week',
+        startDate: '2026-10-05',
+        endDate: '2026-10-11',
+        content: '上周我干了这些事：去了西湖，还补了周报。',
+        nextWeekPlan: '',
+        createdAt: iso('2026-10-11'),
+        updatedAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.dietRecords = [
+      {
+        id: 'diet-week-before-last',
+        date: '2026-09-30',
+        time: '18:30',
+        type: 'dinner',
+        name: '北京烤鸭',
+        tags: [],
+        createdAt: iso('2026-09-30'),
+        updatedAt: iso('2026-09-30'),
+        deletedAt: null,
+      },
+      {
+        id: 'diet-last-week',
+        date: '2026-10-07',
+        time: '12:00',
+        type: 'lunch',
+        name: '西湖醋鱼',
+        tags: [],
+        createdAt: iso('2026-10-07'),
+        updatedAt: iso('2026-10-07'),
+        deletedAt: null,
+      },
+    ];
+    return snapshot;
+  };
+
+  it('restricts recall answers to the resolved week range and labels the answer (Q02)', () => {
+    const query = '上上周我干了啥';
+    const pack = buildAIAssistantContextPack(createRecallSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+    const dateRange = resolveRecallDateRange(query, ACTIVE_DATE);
+    expect(dateRange).toEqual({ label: '上上周', start: '2026-09-28', end: '2026-10-04' });
+
+    // 不带区间时，含「上周」字样的上周周回顾是最高分命中——这正是要修的误引。
+    const unscoped = searchAIAssistantContextPack(pack, query);
+    expect(unscoped.matchedEvidence[0]?.id).toBe('weekly-review:review-last-week');
+
+    const result = searchAIAssistantContextPack(pack, query, { dateRange: dateRange ?? undefined });
+
+    expect(result.answer.startsWith('上上周（2026-09-28 至 2026-10-04）：')).toBe(true);
+    expect(result.answer).toContain('长城');
+    expect(result.answer).not.toContain('西湖');
+    expect(result.citations.length).toBeGreaterThan(0);
+    result.citations.forEach((citation) => {
+      expect(citation.date).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+      if (citation.date) {
+        expect(citation.date >= '2026-09-28').toBe(true);
+        expect(citation.date <= '2026-10-04').toBe(true);
+      }
+    });
+    result.matchedEvidence.forEach((item) => {
+      expect([
+        'journal',
+        'weeklyReview',
+        'task',
+        'sleepRecord',
+        'dietRecord',
+        'waterRecord',
+      ]).toContain(item.sourceType);
+    });
+  });
+
+  it('answers honestly with no citations when the week range has no local records', () => {
+    const pack = buildAIAssistantContextPack(createRecallSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '上上周我干了啥', {
+      dateRange: { label: '上上周', start: '2026-09-21', end: '2026-09-27' },
+    });
+
+    expect(result.answer).toBe('上上周（2026-09-21 至 2026-09-27）没有找到本地记录。');
+    expect(result.citations).toEqual([]);
+    expect(result.matchedEvidence).toEqual([]);
+    expect(result.summary.citationCount).toBe(0);
+  });
+
+  it('excludes trend summaries and memory evidence from range-scoped recall', () => {
+    const result = searchAIAssistantContextPack(
+      {
+        source: 'ai-assistant',
+        summary: '',
+        activeMemories: [],
+        evidence: [
+          {
+            id: 'system:wellness-sleep-trend',
+            sourceType: 'systemSummary',
+            sourceId: 'wellness-sleep-trend',
+            title: '近期睡眠趋势',
+            summary: '上上周平均睡眠 8 小时。',
+            date: '2026-09-30',
+          },
+          {
+            id: 'memory:1',
+            sourceType: 'memory',
+            sourceId: 'memory-1',
+            title: '上上周的长期约定',
+            summary: '上上周开始每周三跑步。',
+            date: '2026-09-30',
+          },
+          {
+            id: 'journal:2026-09-30:lifeLog',
+            sourceType: 'journal',
+            sourceId: '2026-09-30:lifeLog',
+            title: '2026-09-30 life log',
+            summary: '上上周爬了长城。',
+            date: '2026-09-30',
+          },
+        ],
+      },
+      '上上周',
+      { dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' } },
+    );
+
+    expect(result.matchedEvidence.map((item) => item.id)).toEqual(['journal:2026-09-30:lifeLog']);
+    expect(result.answer.startsWith('上上周（2026-09-28 至 2026-10-04）：')).toBe(true);
+  });
+
+
+  it('cites in-range evidence even when it shares no query token', () => {
+    // 「上上周我干了啥」与区间内记录无词面交集——宽召回语义下仍应引用区间内证据。
+    const query = '上上周我干了啥';
+    const pack = buildAIAssistantContextPack(createRecallSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(
+      pack,
+      query,
+      { dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' } },
+    );
+
+    expect(result.citations.length).toBeGreaterThan(0);
+    expect(result.answer).toContain('上上周（2026-09-28 至 2026-10-04）');
+    for (const citation of result.citations) {
+      expect(citation.date && citation.date >= '2026-09-28' && citation.date <= '2026-10-04').toBe(true);
+    }
   });
 });

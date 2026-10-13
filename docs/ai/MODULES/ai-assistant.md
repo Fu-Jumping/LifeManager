@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-13（评测 P2-3：提取质量与意图分层）
+最后更新时间：2026-10-13（P2 收口遗留治理：recall 区间检索与澄清状态统一）
 
 ## 1. 模块边界
 
@@ -238,6 +238,15 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 真实链路验收证据与逐条结果见 `artifacts/eval/progress-p2-3-final-*.json`（修复组/ M 组/守护批），数据备份/恢复 md5 报告见计划 §8.4。遗留：Q02 的 recall 层上上周锚定、capture 澄清块未接入交互式澄清流（§8.4）。
 
 测试：`prompts.system.test.ts` 新条目断言 13 例 + `schemas.test.ts`（weekTarget/睡前/晌午半夜/durationMinutes 别名/澄清合成 8 例）+ `taskDateResolution.test.ts`（裸周X/R14/R16/R19 精确行为 4 例）+ `aiAssistantQuery.test.ts`（上周三/上上周三/花销/空区间/排除回归 5 例）+ `aiActionProposalBuilder.test.ts`（A05/A06/A09/A14/R21/A01A03/A02 守护 + 复合 A12 + 阻断段 + 升级转换 10 例）+ `aiChatOrchestrator.test.ts`（升级转换 2 例 + 锚定查询路由 1 例）+ `CandidateCards.order.test.tsx`（周目标标题 1 例）。
+
+#### 2.1.14 P2 收口遗留治理：recall 区间检索与澄清状态模型统一（2026-10-13，当前生效形态）
+
+依据用户拍板两项立项与实施计划 `docs/plans/2026-10-13-ai-assistant-post-p2-clarification-recall-plan.md`（§6 实施结果）。两项由并行子代理实施、编排器接线由主线统一落笔；相关 6 测试文件 141/141 全绿，真实链路 Q02/R19/A06/A08/A02 = 5/5。
+
+- **recall 区间精确检索（修 Q02「上上周」错引上周）**：新建 `src/shared/ai/recallDateRange.ts`（`resolveRecallDateRange`：上上周(周X)/上周(周X)/本周|这周 → `{label, start, end}` 完整自然周，「上上周」先于「上周」匹配；同时导出周工具供 query 侧去重）；`aiAssistantQuery.resolvePastWeekRange` 删除并委托共享模块（行为零变化）；`searchAIAssistantContextPack` 增加可选 `options.dateRange`——区间查询是宽召回语义：候选直接取区间内可按日定位证据（journal/weeklyReview/task/sleepRecord/dietRecord/waterRecord；systemSummary 趋势与无日期的 course/memory 排除，防止近 7 天趋势混入历史区间），token 分数只用于区间内排序，区间为空时诚实回答「label（start 至 end）没有找到本地记录。」零引用，非空时答案带区间标注；编排器 `handleRecall` 解析锚点词并透传区间，无锚点词保持全库检索。
+- **澄清入口状态模型统一**：`aiClarificationFlow` 新增 `buildParseClarificationStates`（capture 解析澄清每题一个 `kind: 'field-missing'`、allowFreeform 的 state）；编排器 `handleCapture` 两个澄清分支（仅澄清无候选 / 候选附带澄清）都把 states 随 `result.clarifications` 返回——capture 澄清与动作提案澄清共用同一状态模型、同一编排器出口、同一回答交互（ClarificationCard → 选项 label/自由文本作为新消息重发，语义不变）；`AIChatSession` 新增可选 `clarifications?: AIClarificationState[]`，页面回答时把命中 `state.question.id` 的 pending 标记 answered（selectedOptionIds/freeformAnswer/answeredAt）并随会话落库，挂载/侧边栏切换/hydrate 失败兜底/新建会话各路径正确恢复或重置；页面以 useState+useRef 镜像规避同异步链两次会话保存的闭包覆盖。
+- 测试：`recallDateRange.test.ts` 7 例（区间解析精确行为）、`aiAssistantContextPack.test.ts` 追加 4 例（区间命中标注/空区间诚实/来源排除/无词面交集宽召回）、`aiAssistantQuery.test.ts` 12 例零改全绿（委托回归）、`aiClarificationFlow.test.ts` 追加 2 例、`aiChatOrchestrator.test.ts` 追加 4 例（区间透传/无锚点回归/capture 两分支 states）、`index.test.tsx` 追加 3 例（澄清留存/answered/切换恢复）。
+- 评测基建：harness 澄清汇总按题面与 state 去重（评测口径零改动）。遗留观察：区间召回答案质量随 contextPack 证据覆盖面；「已回答澄清」的 UI 呈现留待体验迭代。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

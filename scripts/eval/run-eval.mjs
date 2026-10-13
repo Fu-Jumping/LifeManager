@@ -159,15 +159,17 @@ const ready = await page.evaluate(async () => {
         status: c.status,
       })),
       // capture 产出的 clarificationQuestions 以澄清块呈现（同语义：本轮向用户追问），
-      // 一并并入汇总，供判定器按“是否出澄清”口径读取。
+      // 并入汇总供判定器按“是否出澄清”口径读取；与 state 重复（同题）时去重。
       ...result.assistantMessage.blocks
         .filter((b) => b.kind === 'clarification')
-        .flatMap((b) => (b.questions ?? []).map((q) => ({
+        .flatMap((b) => (b.questions ?? []))
+        .filter((q) => !result.clarifications.some((c) => c.question?.question === q.question))
+        .map((q) => ({
           id: q.id ?? null,
           question: q.question ?? null,
           options: (q.options ?? []).map((o) => o.label),
           status: 'pending',
-        }))),
+        })),
     ],
     proposals: result.proposals.map((p) => ({
       toolName: p.toolName,

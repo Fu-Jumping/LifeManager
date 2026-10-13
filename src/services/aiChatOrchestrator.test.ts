@@ -970,3 +970,88 @@ describe('aiChatOrchestrator P2-3: capture task update to proposal conversion', 
       : []).toHaveLength(2);
   });
 });
+
+describe('aiChatOrchestrator P2 收口遗留治理: recall date range wiring', () => {
+  it('passes the resolved past-week range into the context pack search for anchored recall questions', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '上上周我干了啥');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toEqual({
+      dateRange: {
+        label: '上上周',
+        start: '2026-05-04',
+        end: '2026-05-10',
+      },
+    });
+  });
+
+  it('keeps unanchored recall questions on the full-context search path', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '这学期哪门课的任务最多？');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toBeUndefined();
+  });
+});
+
+describe('aiChatOrchestrator 澄清入口统一: capture clarification states', () => {
+  const structuredQuestion = {
+    id: 'return-date',
+    question: '请问返校的具体日期是哪一天？',
+    selectionMode: 'single' as const,
+    options: [
+      { id: 'd1', label: '3月1日', contextAppend: '3月1日' },
+      { id: 'd2', label: '3月10日', contextAppend: '3月10日' },
+    ],
+  };
+
+  it('returns parse clarification states when capture has only clarification questions', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => []),
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          clarificationQuestions: [structuredQuestion],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '明年3月初返校');
+
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0]).toMatchObject({
+      kind: 'field-missing',
+      status: 'pending',
+      allowFreeform: true,
+    });
+    expect(result.clarifications[0].question.id).toBe('return-date');
+    expect(blockKinds(result)).toContain('clarification');
+    expect(blockKinds(result)).not.toContain('candidate-set');
+  });
+
+  it('attaches parse clarification states alongside candidates', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => []),
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [{ title: '返校', isDailyPlan: false }],
+          clarificationQuestions: [structuredQuestion],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '明年3月初返校，帮我记一下');
+
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0].question.id).toBe('return-date');
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+});

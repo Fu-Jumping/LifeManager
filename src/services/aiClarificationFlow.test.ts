@@ -3,8 +3,9 @@ import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
 import {
   answerAIClarificationState,
   buildAIClarificationStates,
+  buildParseClarificationStates,
 } from './aiClarificationFlow';
-import type { AIActionProposal } from '../types/ai';
+import type { AIActionProposal, AIAssistantClarificationQuestion } from '../types/ai';
 
 const createProposal = (
   overrides: Partial<AIActionProposal> = {},
@@ -157,5 +158,58 @@ describe('aiClarificationFlow', () => {
     });
     expect(result.payload).toBe(payload);
     expect(result.proposals).toBe(proposals);
+  });
+
+  it('creates one pending field-missing state per parse clarification question', () => {
+    const questions: AIAssistantClarificationQuestion[] = [
+      {
+        id: 'question-date',
+        question: '这条记录要记到哪一天？',
+        selectionMode: 'single',
+        options: [
+          {
+            id: 'use-active-date',
+            label: '使用当前日期',
+            contextAppend: 'use-active-date',
+          },
+        ],
+      },
+      {
+        id: 'question-amount',
+        question: '金额是多少？',
+        selectionMode: 'multiple',
+        options: [],
+      },
+    ];
+
+    const states = buildParseClarificationStates(questions);
+
+    expect(states).toHaveLength(2);
+    expect(states.map((state) => state.id)).toEqual([
+      'clarification-field-missing-question-date',
+      'clarification-field-missing-question-amount',
+    ]);
+    expect(states).toMatchObject([
+      {
+        kind: 'field-missing',
+        question: questions[0],
+        relatedProposalIds: [],
+        relatedCandidatePaths: [],
+        status: 'pending',
+        allowFreeform: true,
+      },
+      {
+        kind: 'field-missing',
+        question: questions[1],
+        relatedProposalIds: [],
+        relatedCandidatePaths: [],
+        status: 'pending',
+        allowFreeform: true,
+      },
+    ]);
+  });
+
+  it('returns an empty state list when parse clarifies nothing', () => {
+    expect(buildParseClarificationStates([])).toEqual([]);
   });
 });

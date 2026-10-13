@@ -1,4 +1,11 @@
 import type { DBData } from '../types';
+import type { RecallDateRange } from '../shared/ai/recallDateRange';
+import {
+  WEEKDAY_INDEX,
+  addDays,
+  getWeekMonday,
+  resolveRecallDateRange,
+} from '../shared/ai/recallDateRange';
 
 export interface AIAssistantQueryInput {
   text: string;
@@ -11,71 +18,6 @@ export interface AIAssistantQueryResult {
   date: string;
   answer: string;
 }
-
-const addDays = (date: string, days: number): string => {
-  const value = new Date(`${date}T00:00:00.000Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
-};
-
-const getWeekMonday = (date: string): string => {
-  const value = new Date(`${date}T00:00:00.000Z`);
-  const day = value.getUTCDay();
-  const offset = day === 0 ? -6 : 1 - day;
-  value.setUTCDate(value.getUTCDate() + offset);
-  return value.toISOString().slice(0, 10);
-};
-
-const WEEKDAY_INDEX: Record<string, number> = {
-  一: 1,
-  二: 2,
-  三: 3,
-  四: 4,
-  五: 5,
-  六: 6,
-  日: 7,
-  天: 7,
-};
-
-interface PastWeekRange {
-  label: string;
-  start: string;
-  end: string;
-}
-
-const resolvePastWeekRange = (text: string, activeDate: string): PastWeekRange | null => {
-  // 「上上周」必须先于「上周」匹配（上上周包含上周字面量）。
-  const lastLastMatch = text.match(/上上周(?:周?([一二三四五六日天]))?/u);
-  if (lastLastMatch) {
-    const monday = addDays(getWeekMonday(activeDate), -14);
-    return {
-      label: '上上周',
-      start: monday,
-      end: addDays(monday, 6),
-    };
-  }
-
-  const lastMatch = text.match(/上周(?:周?([一二三四五六日天]))?/u);
-  if (lastMatch) {
-    const monday = addDays(getWeekMonday(activeDate), -7);
-    return {
-      label: '上周',
-      start: monday,
-      end: addDays(monday, 6),
-    };
-  }
-
-  if (/本周|这周/u.test(text)) {
-    const monday = getWeekMonday(activeDate);
-    return {
-      label: '本周',
-      start: monday,
-      end: addDays(monday, 6),
-    };
-  }
-
-  return null;
-};
 
 const resolveQueryDate = (
   text: string,
@@ -186,7 +128,7 @@ const resolveWaterQuery = (
 
 const resolveSpendQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
-  range: PastWeekRange,
+  range: RecallDateRange,
 ): string => {
   const records = snapshot.dietRecords
     .filter((item) => !item.deletedAt
@@ -237,7 +179,7 @@ export const resolveAIAssistantQuery = (
   }
 
   if (SPEND_QUERY_PATTERN.test(text) && SPEND_RANGE_ANCHOR_PATTERN.test(text)) {
-    const range = resolvePastWeekRange(text, activeDate);
+    const range = resolveRecallDateRange(text, activeDate);
     if (range) {
       return {
         topic: 'spend',

@@ -131,6 +131,7 @@ import type {
   AIChatBlock,
   AIChatMessage,
   AIChatSession,
+  AIClarificationState,
   AIFreeformChatHistoryEntry,
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
@@ -738,6 +739,22 @@ const replacePendingProposalMessageId = (
     : proposal
 ));
 
+// 会话级澄清状态合并：按 state.id 去重，已留存（含已 answered）的状态优先，
+// 同 id 的重复澄清不回退生命周期。
+const mergeChatClarificationStates = (
+  current: AIClarificationState[],
+  incoming: AIClarificationState[],
+): AIClarificationState[] => {
+  const merged = new Map(current.map((state) => [state.id, state]));
+  for (const state of incoming) {
+    if (!merged.has(state.id)) {
+      merged.set(state.id, state);
+    }
+  }
+
+  return [...merged.values()];
+};
+
 const createChatMessageId = (role: AIChatMessage['role']): string =>
   `ai-chat-page:${role}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
@@ -798,6 +815,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activeChatSession, setActiveChatSession] = useState<AIChatSession | null>(null);
+  // 会话级澄清状态留存：与 AIChatSession.clarifications 同步，跨会话切换/回答后不丢。
+  const [chatClarifications, setChatClarifications] = useState<AIClarificationState[]>([]);
   // 会话侧边栏数据与折叠状态（折叠记忆存 localStorage，跨访问保持）。
   const [chatSessions, setChatSessions] = useState<AIChatSession[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
@@ -859,6 +878,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const appliedEntryRequestIdRef = useRef<string | null>(null);
   const draftScopeKeyRef = useRef(getLocalAIAssistantDraftScopeKey(entryContext));
   const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
+  // 澄清状态的同步镜像：回答点击与回合落库在同一条异步链上分两次保存会话，
+  // 闭包里的 useState 值会滞后；ref 保证 merge 恒读到最新集合。
+  const chatClarificationsRef = useRef<AIClarificationState[]>([]);
 
   const showWriteSuccess = (text: string) => {
     setWriteFeedback(null);
@@ -1207,6 +1229,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     assistantMessage: AIChatMessage;
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
+    clarifications?: AIClarificationState[];
   }) => {
     // 首条用户消息自动生成会话标题（仅覆盖默认标题，不覆盖用户语义的历史标题）。
     const baseSession = activeChatSession ?? chatSession;
@@ -1217,6 +1240,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ...(autoTitle ? { title: autoTitle } : {}),
       runtimeSettings: chatRuntimeSettings,
       toolState: chatToolState,
+      ...(result.clarifications && result.clarifications.length > 0
+        ? { clarifications: result.clarifications }
+        : {}),
     });
     const userMessage = {
       ...result.userMessage,
@@ -1250,6 +1276,43 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       proposals,
       executions,
     };
+  };
+
+  // 澄清状态只在此处集中写入：同步刷新 ref 镜像，再触发渲染与持久化由调用方负责。
+  const applyChatClarifications = (nextStates: AIClarificationState[]) => {
+    chatClarificationsRef.current = nextStates;
+    setChatClarifications(nextStates);
+  };
+
+  // 回答澄清时叠加生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存，
+  // 回答语义（选项 label/自由文本作为新消息重发）由 onAnswerClarification 保持不变。
+  const markChatClarificationAnswered = async (input: {
+    questionId: string;
+    optionId?: string;
+    text?: string;
+  }) => {
+    const answeredAt = new Date().toISOString();
+    let changed = false;
+    const nextStates = chatClarificationsRef.current.map((state) => {
+      if (state.question.id !== input.questionId || state.status !== 'pending') {
+        return state;
+      }
+      changed = true;
+      return {
+        ...state,
+        status: 'answered' as const,
+        ...(input.optionId ? { selectedOptionIds: [input.optionId] } : {}),
+        ...(input.text && input.text.trim() ? { freeformAnswer: input.text.trim() } : {}),
+        answeredAt,
+      };
+    });
+
+    if (!changed) {
+      return;
+    }
+
+    applyChatClarifications(nextStates);
+    await persistChatSessionPatch({ clarifications: nextStates });
   };
 
   const handleSendChatMessage = async (text: string) => {
@@ -1341,7 +1404,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     setInput('');
 
-    return persistChatTurnResult(result);
+    // 本轮澄清状态并入会话集合（去重、保留已 answered），随回合一起落库留存。
+    const nextClarifications = mergeChatClarificationStates(
+      chatClarificationsRef.current,
+      result.clarifications,
+    );
+    applyChatClarifications(nextClarifications);
+
+    return persistChatTurnResult({
+      ...result,
+      ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
+    });
   };
 
   const chatController = useAIChatController({
@@ -1482,6 +1555,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
     },
     onAnswerClarification: async (input) => {
+      // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
+      await markChatClarificationAnswered(input);
       // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
       if (input.text && input.text.trim()) {
         await chatController.sendMessage(input.text.trim());
@@ -1563,6 +1638,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         }
 
         setActiveChatSession(selectedSession);
+        applyChatClarifications(selectedSession.clarifications ?? []);
         const nextRuntimeSettings = normalizeChatRuntimeSettings(
           selectedSession.runtimeSettings,
           chatRuntimeSettings,
@@ -1579,6 +1655,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       } catch {
         if (!cancelled) {
+          applyChatClarifications([]);
           chatController.hydrate({
             session: chatSession,
           });
@@ -1635,6 +1712,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ]);
 
       setActiveChatSession(session);
+      applyChatClarifications(session.clarifications ?? []);
       const nextRuntimeSettings = normalizeChatRuntimeSettings(
         session.runtimeSettings,
         chatRuntimeSettings,
@@ -1670,6 +1748,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       toolState: chatToolState,
     });
     setActiveChatSession(nextSession);
+    applyChatClarifications([]);
     chatController.hydrate({
       session: nextSession,
       messages: [],

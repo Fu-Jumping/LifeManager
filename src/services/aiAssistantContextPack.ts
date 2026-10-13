@@ -7,8 +7,10 @@ import type {
   AIAssistantEntrySource,
   AIAssistantRecallResult,
   AIMemoryCard,
+  AIMemoryEvidenceSourceType,
 } from '../types/ai';
 import type { DBData, Task } from '../types';
+import type { RecallDateRange } from '../shared/ai/recallDateRange';
 import {
   buildWellnessTrendWindow,
   summarizeDietTrend,
@@ -882,14 +884,41 @@ export const buildAIAssistantContextPack = (
   };
 };
 
+// 区间回答只认「能按日定位的原始记录」；systemSummary 趋势只覆盖近 7 天、
+// course/memory 没有稳定业务日期，混进历史区间等于变相编造，一律排除。
+const RECALL_DATED_SOURCE_TYPES: readonly AIMemoryEvidenceSourceType[] = [
+  'journal',
+  'weeklyReview',
+  'task',
+  'sleepRecord',
+  'dietRecord',
+  'waterRecord',
+];
+
+const isEvidenceWithinDateRange = (
+  evidence: AIAssistantContextEvidence,
+  range: RecallDateRange,
+): boolean => {
+  if (!RECALL_DATED_SOURCE_TYPES.includes(evidence.sourceType)) {
+    return false;
+  }
+
+  const date = evidence.date;
+  return typeof date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/u.test(date)
+    && date >= range.start
+    && date <= range.end;
+};
+
 export const searchAIAssistantContextPack = (
   pack: AIAssistantContextPack,
   query: string,
+  options?: { dateRange?: RecallDateRange },
 ): AIAssistantRecallResult => {
   const normalizedQuery = query.trim();
   const queryTokens = tokenizeQuery(normalizedQuery);
 
-  const matchedEvidence = pack.evidence
+  const rankedEvidence = pack.evidence
     .map((item) => ({
       ...item,
       score: scoreEvidence(item, normalizedQuery.toLowerCase(), queryTokens),
@@ -912,8 +941,41 @@ export const searchAIAssistantContextPack = (
       }
 
       return left.title.localeCompare(right.title);
-    })
-    .slice(0, 5);
+    });
+
+  const dateRange = options?.dateRange;
+  // 区间查询是宽召回语义（「上上周我干了啥」问的是那段时间，不依赖词面命中）：
+  // 候选直接取区间内可按日定位的证据，token 分数只用于区间内排序；
+  // 区间内一条都没有时才走「没有找到本地记录」的诚实回答。
+  const rangeCandidates = dateRange
+    ? pack.evidence.filter((item) => isEvidenceWithinDateRange(item, dateRange))
+    : null;
+  const rankedInRange = rangeCandidates
+    ? rangeCandidates
+      .map((item) => ({
+        ...item,
+        score: scoreEvidence(item, normalizedQuery.toLowerCase(), queryTokens),
+      }))
+      .sort((left, right) => {
+        const scoreDiff = (right.score ?? 0) - (left.score ?? 0);
+        if (scoreDiff !== 0) {
+          return scoreDiff;
+        }
+
+        const priorityDiff = getSourcePriority(right) - getSourcePriority(left);
+        if (priorityDiff !== 0) {
+          return priorityDiff;
+        }
+
+        const recencyDiff = parseSortableDate(right.date) - parseSortableDate(left.date);
+        if (recencyDiff !== 0) {
+          return recencyDiff;
+        }
+
+        return left.title.localeCompare(right.title);
+      })
+    : rankedEvidence;
+  const matchedEvidence = rankedInRange.slice(0, 5);
 
   const memoryEvidence = matchedEvidence.filter((item) => item.sourceType === 'memory');
   const historyEvidence = matchedEvidence.filter((item) => item.sourceType !== 'memory');
@@ -924,13 +986,20 @@ export const searchAIAssistantContextPack = (
     historyEvidence,
     citations,
   );
-  const answer = buildRecallAnswer({
+
+  const recallAnswer = buildRecallAnswer({
     matchedEvidence,
     memoryEvidence,
     historyEvidence,
     citations,
     dominantSource: summary.dominantSource,
   });
+  // 区间回答必须显式标注周区间；区间内没有证据时给诚实话术，不拿区间外高分证据硬凑。
+  const answer = dateRange
+    ? matchedEvidence.length > 0
+      ? `${dateRange.label}（${dateRange.start} 至 ${dateRange.end}）：${recallAnswer}`
+      : `${dateRange.label}（${dateRange.start} 至 ${dateRange.end}）没有找到本地记录。`
+    : recallAnswer;
 
   return {
     query: normalizedQuery,

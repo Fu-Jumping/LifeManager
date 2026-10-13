@@ -751,6 +751,8 @@ export interface AIChatSession {
   activeDate?: string;
   runtimeSettings?: AIModelRuntimeSettings;
   toolState?: AIAssistantDefaultToolState;
+  /** 会话级澄清状态留存：capture/动作澄清的 pending→answered 生命周期随会话持久化。 */
+  clarifications?: AIClarificationState[];
   contextClearedAt?: string | null;
   createdAt: string;
   updatedAt: string;

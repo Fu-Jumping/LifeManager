@@ -220,6 +220,18 @@ export const buildAIClarificationStates = (
   return states;
 };
 
+/**
+ * capture 解析澄清升格为澄清状态：与动作提案澄清同模型、同出口。
+ * 每个问题一个 pending state，回答语义仍由页面 ClarificationCard 统一承载。
+ */
+export const buildParseClarificationStates = (
+  questions: AIAssistantClarificationQuestion[],
+): AIClarificationState[] => questions.map((question) => createState('field-missing', question, {
+  relatedProposalIds: [],
+  relatedCandidatePaths: [],
+  allowFreeform: true,
+}));
+
 export const answerAIClarificationState = (
   input: AnswerAIClarificationStateInput,
 ): AnswerAIClarificationStateResult => {

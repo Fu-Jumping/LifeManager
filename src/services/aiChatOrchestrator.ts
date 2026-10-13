@@ -14,8 +14,9 @@ import {
 import { buildWeeklyReflectionPack } from './weeklyReflectionPack';
 import { buildAIOperationDigest } from './aiOperationDigest';
 import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
-import { buildAIClarificationStates } from './aiClarificationFlow';
+import { buildAIClarificationStates, buildParseClarificationStates } from './aiClarificationFlow';
 import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
+import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
   AIAssistantCitation,
@@ -547,7 +548,14 @@ export const createAIChatOrchestrator = (
       source: input.entry.source,
       activeDate: input.activeDate,
     });
-    const recallResult = searchContextPack(contextPack, input.text);
+    // 「上上周/上周(周X)」等锚定词解析成精确自然周区间，交给检索层只引用
+    // 区间内证据；无锚点词时保持既有全库检索。
+    const dateRange = resolveRecallDateRange(input.text, input.activeDate);
+    const recallResult = searchContextPack(
+      contextPack,
+      input.text,
+      ...(dateRange ? [{ dateRange }] : []),
+    );
 
     return complete(input, [
       {
@@ -627,6 +635,12 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
+    // 澄清入口统一：capture 解析澄清与动作提案澄清共用 AIClarificationState
+    // 模型，随 result.clarifications 返回（生命周期留存由会话层负责）。
+    const parseClarificationStates = buildParseClarificationStates(
+      result.parsed.clarificationQuestions,
+    );
+
     if (!hasMeaningfulCandidates(result.parsed)) {
       if (result.parsed.clarificationQuestions.length > 0) {
         return complete(input, [
@@ -638,7 +652,9 @@ export const createAIChatOrchestrator = (
             kind: 'clarification',
             questions: result.parsed.clarificationQuestions,
           },
-        ]);
+        ], {
+          clarifications: parseClarificationStates,
+        });
       }
 
       // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
@@ -724,6 +740,7 @@ export const createAIChatOrchestrator = (
     return complete(input, blocks, {
       proposals: updateProposals,
       executions: updateExecutions,
+      clarifications: parseClarificationStates,
     });
   };
 

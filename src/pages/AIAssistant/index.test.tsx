@@ -870,6 +870,178 @@ describe('AIAssistantPage', () => {
     ).toBe('true');
   });
 
+  it('persists clarification states on the chat session when a turn returns clarifications', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    let snapshot = createDefaultDbSnapshot();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
+    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我搜索一下我的任务记录',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+
+    await waitFor(() => {
+      const persistedSessions = snapshot.aiChatSessions as Array<{
+        id: string;
+        clarifications?: Array<{ id: string; status: string }>;
+      }>;
+      expect(persistedSessions).toHaveLength(1);
+      expect(persistedSessions[0]?.clarifications).toEqual([
+        expect.objectContaining({
+          id: 'clarification-web-search-consent',
+          status: 'pending',
+        }),
+      ]);
+    });
+  });
+
+  it('marks the clarification answered and repersists it when answering through the option chip', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    let snapshot = createDefaultDbSnapshot();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
+    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我搜索一下我的任务记录',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+
+    await clickWithAct(screen.getByRole('button', { name: '只发送问题' }));
+
+    // 回答语义不变：选项 label 作为新消息重新走一轮。
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+        input: '只发送问题',
+      }));
+    });
+
+    await waitFor(() => {
+      const persistedSessions = snapshot.aiChatSessions as Array<{
+        id: string;
+        clarifications?: Array<{
+          id: string;
+          status: string;
+          selectedOptionIds?: string[];
+          answeredAt?: string;
+        }>;
+      }>;
+      expect(persistedSessions[0]?.clarifications).toEqual([
+        expect.objectContaining({
+          id: 'clarification-web-search-consent',
+          status: 'answered',
+          selectedOptionIds: ['send-query-only'],
+          answeredAt: expect.any(String),
+        }),
+      ]);
+    });
+  });
+
+  it('restores answered clarifications from the persisted session when switching conversations', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    const answeredClarification = {
+      id: 'clarification-field-missing-sleep-date',
+      kind: 'field-missing',
+      question: {
+        id: 'sleep-date',
+        question: '这条睡眠记录要记到哪一天？',
+        selectionMode: 'single',
+        options: [],
+      },
+      relatedProposalIds: [],
+      relatedCandidatePaths: [],
+      status: 'answered',
+      allowFreeform: true,
+      selectedOptionIds: ['use-active-date'],
+      answeredAt: '2026-05-24T10:00:00.000Z',
+    };
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({
+          id: 'session-a',
+          title: '上周的整理',
+          updatedAt: '2026-05-24T09:00:00.000Z',
+          clarifications: [answeredClarification],
+        }),
+        createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({ id: 'message-a', sessionId: 'session-a', text: '会话A的消息', blocks: [{ kind: 'text', text: '会话A的消息' }] }),
+        createPersistedChatMessage({ id: 'message-b', sessionId: 'session-b', text: '会话B的消息', blocks: [{ kind: 'text', text: '会话B的消息' }] }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(await within(stream).findByText('会话B的消息')).toBeInTheDocument();
+
+    const sidebar = screen.getByTestId('ai-chat-sidebar');
+    const itemA = within(sidebar)
+      .getAllByTestId('ai-chat-sidebar-item')
+      .find((item) => item.getAttribute('data-session-id') === 'session-a');
+    expect(itemA).toBeDefined();
+    await clickWithAct(itemA!);
+    expect(await within(stream).findByText('会话A的消息')).toBeInTheDocument();
+
+    // 切换后发起一轮新的澄清：恢复的 answered 状态与新 pending 状态一起留存。
+    // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
+    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我搜索一下我的任务记录',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+
+    await waitFor(() => {
+      const persistedSessionA = (snapshot.aiChatSessions as Array<{
+        id: string;
+        clarifications?: Array<{ id: string; status: string }>;
+      }>).find((session) => session.id === 'session-a');
+      expect(persistedSessionA?.clarifications).toEqual([
+        expect.objectContaining({
+          id: 'clarification-field-missing-sleep-date',
+          status: 'answered',
+        }),
+        expect.objectContaining({
+          id: 'clarification-web-search-consent',
+          status: 'pending',
+        }),
+      ]);
+    });
+  });
+
   it('creates a new conversation and derives its title from the first message', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
