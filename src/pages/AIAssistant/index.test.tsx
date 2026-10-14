@@ -2703,6 +2703,7 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
 
     await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+    await clickWithAct(screen.getByRole('button', { name: '展开思考过程' }));
 
     expect(screen.getByText('思考过程')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
@@ -2745,6 +2746,7 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
 
     expect(await screen.findByText('最新建议仍然强调固定作息。')).toBeInTheDocument();
     await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+    await clickWithAct(screen.getByRole('button', { name: '展开调用工具' }));
     await clickWithAct(screen.getByRole('button', { name: '查看工具调用 联网搜索' }));
 
     const toolsPanel = await screen.findByTestId('ai-inspector-tab-tools');

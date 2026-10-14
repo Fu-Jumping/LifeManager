@@ -122,7 +122,7 @@ const PendingIndicator = ({ phases }: { phases: string[] }) => {
   );
 };
 
-/* ---------- 工作过程（思考/摘要与查看内容收进可展开时间线，过程内容唯一展示位） ---------- */
+/* ---------- 工作过程（时间线整体开合 + 每个步骤独立展开收起，过程内容唯一展示位） ---------- */
 
 interface ProcessStep {
   key: string;
@@ -242,8 +242,22 @@ const buildProcessSteps = (
   return steps;
 };
 
+/** 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（思考/摘要/查看内容/调用工具）各自开合。 */
 const ActivityTrace = ({ steps }: { steps: ProcessStep[] }) => {
   const [open, setOpen] = useState(false);
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
+
+  const toggleStep = (key: string) => {
+    setOpenSteps((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
 
   return (
     <section className="aiwb-trace" aria-label={`工作过程 ${steps.length} 步`}>
@@ -266,21 +280,46 @@ const ActivityTrace = ({ steps }: { steps: ProcessStep[] }) => {
         <ol className="aiwb-trace__steps">
           {steps.map((step) => {
             const StepIcon = step.icon;
+            const stepOpen = openSteps.has(step.key);
+            const stepRow = (
+              <>
+                <span className="aiwb-trace__icon" aria-hidden="true">
+                  <StepIcon size={12} strokeWidth={2.1} />
+                </span>
+                <span className="aiwb-trace__label">
+                  {step.label}
+                  {step.detail && !stepOpen ? (
+                    <span className="aiwb-trace__detail">{step.detail}</span>
+                  ) : null}
+                </span>
+                <span className="aiwb-trace__stepchevron" aria-hidden="true">
+                  <ChevronDownIcon size={11} strokeWidth={2.6} />
+                </span>
+              </>
+            );
             return (
-              <li key={step.key} className="aiwb-trace__step">
-                <div className="aiwb-trace__steprow">
-                  <span className="aiwb-trace__icon" aria-hidden="true">
-                    <StepIcon size={12} strokeWidth={2.1} />
-                  </span>
-                  <span className="aiwb-trace__label">
-                    {step.label}
-                    {step.detail ? (
-                      <span className="aiwb-trace__detail">{step.detail}</span>
-                    ) : null}
-                  </span>
-                </div>
+              <li
+                key={step.key}
+                className="aiwb-trace__step"
+                data-open={stepOpen || undefined}
+              >
                 {step.content ? (
-                  <div className="aiwb-trace__stepbody">{step.content}</div>
+                  <button
+                    type="button"
+                    className="aiwb-trace__steprow"
+                    aria-expanded={stepOpen}
+                    aria-label={`${stepOpen ? '收起' : '展开'}${step.label}`}
+                    onClick={() => toggleStep(step.key)}
+                  >
+                    {stepRow}
+                  </button>
+                ) : (
+                  <div className="aiwb-trace__steprow">{stepRow}</div>
+                )}
+                {step.content ? (
+                  <div className="aiwb-trace__stepreveal" data-open={stepOpen || undefined}>
+                    <div className="aiwb-trace__stepbody">{step.content}</div>
+                  </div>
                 ) : null}
               </li>
             );

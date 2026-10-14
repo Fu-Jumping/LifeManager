@@ -115,7 +115,7 @@ const baseProps = {
 };
 
 describe('ChatMessageList', () => {
-  it('keeps process content inside the trace and exposes inspect actions after expanding', () => {
+  it('keeps process content inside the trace and exposes inspect actions after expanding steps', () => {
     const onInspect = vi.fn();
     render(
       <ChatMessageList
@@ -126,14 +126,28 @@ describe('ChatMessageList', () => {
     );
 
     expect(screen.getByText('自然语言分析')).toBeInTheDocument();
-    // 默认收起（aria-expanded=false；视觉隐藏由 CSS visibility 保证，jsdom 不适用）。
+    // 时间线默认收起（aria-expanded=false；视觉隐藏由 CSS visibility 保证，jsdom 不适用）。
     expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
 
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
 
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+    // 步骤默认逐条收起，需点击对应步骤行展开。
+    expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开查看内容' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开调用工具' })).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
+    expect(screen.getByRole('button', { name: '收起分析摘要' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
-    expect(screen.getAllByText('睡眠偏晚').length).toBeGreaterThan(1);
+    // 展开后预览行隐藏，摘要文本只剩分析卡一处。
+    expect(screen.getAllByText('睡眠偏晚')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '收起分析摘要' }));
+    expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
     expect(screen.getByRole('button', { name: '查看依据 统计页导出' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '查看工具调用 web.search' })).toBeInTheDocument();
 
@@ -164,6 +178,7 @@ describe('ChatMessageList', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '候选摘要' })).toBeInTheDocument();
@@ -307,6 +322,7 @@ describe('ChatMessageList agent working-process affordances', () => {
 
     expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
     expect(screen.getByRole('button', { name: '查看依据 上周边记' })).toBeInTheDocument();
   });
 
@@ -509,11 +525,19 @@ describe('ChatMessageList 思考过程步骤', () => {
 
     expect(screen.getByText('思考过程')).toBeInTheDocument();
     expect(screen.getByText('查看内容')).toBeInTheDocument();
+    // 步骤默认收起，逐条展开
+    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '展开思考过程' }));
+
+    expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
     // 展开后思考全文可达（含第二行）
     expect(screen.getByRole('region', { name: '思考过程内容' }))
       .toHaveTextContent('先判断这是回忆类问题');
     expect(screen.getByRole('region', { name: '思考过程内容' }))
       .toHaveTextContent('再去本地记录里找证据');
+    // 展开后预览行隐藏
+    expect(screen.queryByText('先判断这是回忆类问题')).not.toBeInTheDocument();
   });
 
   it('renders the thinking full text exactly once, inside the trace region only', () => {
@@ -524,6 +548,9 @@ describe('ChatMessageList 思考过程步骤', () => {
         onInspect={vi.fn()}
       />,
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开思考过程' }));
 
     // 正文区只有回答文本；思考全文只出现在时间线内容体一处（不在流内重复渲染）。
     expect(screen.getByText('上周你记录了两次跑步。')).toBeInTheDocument();

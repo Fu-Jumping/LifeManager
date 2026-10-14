@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-14（工作过程思考内容捕获与查看内容/工具调用可展开）
+最后更新时间：2026-10-15（工作过程步骤级可展开）
 
 ## 1. 模块边界
 
@@ -279,6 +279,20 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 测试：`electron/ai/providers/structuredOutput.test.ts` 新建 8 例（双面思考提取/事件隔离/completed 兜底/别名/旧导出委托）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 透传各 2 例 + `parseInput.test.ts` / `coach.test.ts` / `reflection.test.ts` / `freeformChat.test.ts` 透传各 1 例 + `aiChatOrchestrator.test.ts` 7 例（四链路 thinking 前置/freeform 升级/外部搜索 tool-call/截断/无思考回退/text 不含思考）+ `ChatMessageList.test.tsx` 思考步骤 3 例（首步/预览首行/全文唯一）+ `index.test.tsx` 2 例（页面思考步骤/工具页签详情）。
 
+#### 2.1.18 工作过程步骤级可展开（2026-10-15，当前生效形态）
+
+实施计划：`docs/plans/2026-10-15-ai-assistant-process-step-level-expandable-plan.md`（已完成）。仍只动 renderer 层，消息 / 动作 / 编排 / 持久化合同未动。
+
+**动机**：2.1.17 的时间线只有一层开合——「工作过程 · N 步」展开后四类步骤的内容体（思考全文最长 8000 字符、分析摘要卡、依据 chips、工具 chips）无条件全部铺开，消息变长且无法只看关心的那一步。
+
+- **两层开合**：`ActivityTrace` 新增 `openSteps` 组件内局部状态（`ReadonlySet<string>`，不持久化，与既有展开状态同策略）；外层「工作过程 · N 步」开关保持不变（默认收起）；展开后步骤标签行默认全部收起，点击某步骤行单独展开/收起该步骤内容体
+- **步骤行按钮化**：有内容的步骤行渲染为 `<button aria-expanded>`（`aria-label="展开/收起<步骤名>"`），行尾 ChevronDownIcon（`.aiwb-trace__stepchevron`，收起态 rotate 180° 与外层开关同口径）；`li` 挂 `data-open`；无内容的步骤行保持静态 div（防御，当前四类步骤均有内容）
+- **预览行**：折叠态显示 detail 预览（思考首行 / 摘要文本 / 「N 条」「N 次」），展开态 detail 不再渲染（全文与预览不重复）
+- **内容体过渡**：新增 `.aiwb-trace__stepreveal` 包裹 `.aiwb-trace__stepbody`，复用既有 `grid-template-rows 0fr→1fr + visibility` 过渡模式（第三次套用）；收起态 `visibility: hidden` 保证依据/工具 chips 不可聚焦；`.aiwb-trace__stepbody` 补 `min-height: 0; overflow: hidden`；`.aiwb-trace__steprow` 按钮化（去边框背景、hover #4f7047、`:focus-visible` 用 `--awb-focus-ring`）；`prefers-reduced-motion` 降级段补 `.aiwb-trace__stepreveal` 与 `.aiwb-trace__stepchevron`
+- 测试断言口径：折叠态内容可达性由 CSS visibility 保证（jsdom 不适用），以 `aria-expanded` 状态断言；展开态断言 region 角色、chips 可达、inspect 回调与预览行卸载
+
+测试：`ChatMessageList.test.tsx` 16 用例（主用例重写为逐条展开/收起流程 + 预览行卸载断言；思考步骤用例补步骤开合与 aria-expanded；citation-only 补 `展开查看内容`）+ `index.test.tsx` 2 用例补步骤点击（思考过程 / 调用工具）；lint 零警告；`test:renderer` 仅 Statistics 2 例基线既有失败；build 通过。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -286,7 +300,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 满屏容器：AI 助手页（key `'11'`）已加入 `SCENIC_PAGE_KEYS`——viewport 无滚动无 padding；2026-10-12 去卡片化后页面白底（`--awb-surface`）直接铺满内容区，**没有页头大标题、没有悬浮大卡片、没有外圈底色与圆角**（原 24px 圆角白卡 + 14px 绿灰呼吸边距已移除，见 2.1.2）
 - `ChatShell.tsx`：工作区壳层（信息胶囊行 / 对话流 / 输入区 + 右栏 aside）；保留四地标 role（AI 对话工作台/对话流/详情栏/输入区）与 `ai-chat-stream / ai-chat-composer / ai-chat-inspector / ai-chat-startup` testid；**拖拽调宽已移除**（`useInspectorResize.ts` 已删除）
 - `ChatInfoBar.tsx`：信息胶囊行（来源 | 日期 | 模式，图标 + 胶囊）；联动详情展开时右缘显示状态胶囊（`已展开联动详情 · <proposal 标题>`）
-- `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：工作过程时间线 / 正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）；工作过程时间线当前为四类真实过程步骤（思考过程 / 分析摘要 / 查看内容 / 调用工具，见 2.1.12 与 2.1.17）
+- `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：工作过程时间线 / 正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）；工作过程时间线当前为四类真实过程步骤（思考过程 / 分析摘要 / 查看内容 / 调用工具，见 2.1.12 与 2.1.17），外层开关 + 步骤级逐条开合两层结构（见 2.1.18）
 - `chatCards.tsx` / `ActionProposalCards.tsx`：流内卡片按设计稿重绘（28px 图标盒 + 标题列 + 按钮组：主绿实心 / 浅底描边 / 描边绿字）；动作卡 `data-selected` 时显示「已在右侧展开」徽章 + 高亮边框；类名前缀 `.aiwb-*`
 - `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/工具/历史，role=tab）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
 - `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型选择 `ModelSelect` 132×32 / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）

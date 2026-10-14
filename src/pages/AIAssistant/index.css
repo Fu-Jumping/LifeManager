@@ -743,13 +743,31 @@
   row-gap: 6px;
 }
 
+/* 步骤标签行：有内容的步骤是可点按钮（展开/收起该步骤内容），无内容时为静态行 */
 .aiwb-trace__steprow {
   display: flex;
   align-items: center;
   column-gap: 8px;
-  color: #6d8a65;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
   font-size: 12px;
   line-height: 17px;
+  text-align: left;
+  color: #6d8a65;
+  cursor: pointer;
+}
+
+button.aiwb-trace__steprow:hover {
+  color: #4f7047;
+}
+
+button.aiwb-trace__steprow:focus-visible {
+  border-radius: var(--awb-radius-btn);
+  box-shadow: var(--awb-focus-ring);
+  outline: none;
 }
 
 .aiwb-trace__icon {
@@ -778,6 +796,40 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* 步骤开合指示：收起时朝上（与外层开关同一旋转口径），展开时朝下 */
+.aiwb-trace__stepchevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  transform: rotate(180deg);
+  transition: transform var(--awb-motion-enter) ease;
+}
+
+.aiwb-trace__step[data-open] .aiwb-trace__stepchevron {
+  transform: none;
+}
+
+/* 步骤内容体过渡：与外层 reveal 同款 0fr→1fr，收起态移出可聚焦范围 */
+.aiwb-trace__stepreveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition: grid-template-rows var(--awb-motion-enter) ease,
+    visibility 0s linear var(--awb-motion-enter);
+}
+
+.aiwb-trace__stepreveal[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition: grid-template-rows var(--awb-motion-enter) ease, visibility 0s;
+}
+
+.aiwb-trace__stepreveal .aiwb-trace__stepbody {
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 步骤内容体：与上方标签列左对齐（24px 图标盒 + 8px 列间距） */
@@ -2181,6 +2233,8 @@
   .aiwb-panel,
   .aiwb-panel__detail,
   .aiwb-trace__reveal,
+  .aiwb-trace__stepreveal,
+  .aiwb-trace__stepchevron,
   .aiwb-msg__actions {
     transition: none;
   }
