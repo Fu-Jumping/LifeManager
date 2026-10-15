@@ -126,16 +126,17 @@ describe('ChatMessageList', () => {
     );
 
     expect(screen.getByText('自然语言分析')).toBeInTheDocument();
-    // 时间线默认收起（aria-expanded=false；视觉隐藏由 CSS visibility 保证，jsdom 不适用）。
-    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
-
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
-
+    // 最新一条回复的时间线自动展开；步骤行（无思考步骤）仍逐条收起。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
-    // 步骤默认逐条收起，需点击对应步骤行展开。
     expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开查看内容' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开调用工具' })).toHaveAttribute('aria-expanded', 'false');
+
+    // 手动收起后再展开，逐条开合能力保持不变。
+    fireEvent.click(screen.getByRole('button', { name: '收起工作过程' }));
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
     expect(screen.getByRole('button', { name: '收起分析摘要' })).toHaveAttribute('aria-expanded', 'true');
@@ -177,7 +178,6 @@ describe('ChatMessageList', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
     fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
@@ -273,9 +273,9 @@ describe('ChatMessageList agent working-process affordances', () => {
 
     // 分析摘要 / 查看内容 / 调用工具三类过程步骤；运营卡不再列为步骤。
     expect(screen.getByText('工作过程 · 3 步')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
-
+    // 最新回复时间线自动展开。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
+
     expect(screen.getByText('分析摘要')).toBeInTheDocument();
     expect(screen.getByText('查看内容')).toBeInTheDocument();
     expect(screen.getByText('调用工具')).toBeInTheDocument();
@@ -321,7 +321,6 @@ describe('ChatMessageList agent working-process affordances', () => {
     );
 
     expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
     fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
     expect(screen.getByRole('button', { name: '查看依据 上周边记' })).toBeInTheDocument();
   });
@@ -508,7 +507,7 @@ describe('ChatMessageList 思考过程步骤', () => {
     ],
   };
 
-  it('renders the thinking step first with expandable content and a one-line preview', () => {
+  it('auto-expands the latest thinking step and falls back to a one-line preview when collapsed', () => {
     render(
       <ChatMessageList
         {...baseProps}
@@ -518,26 +517,19 @@ describe('ChatMessageList 思考过程步骤', () => {
     );
 
     expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
-    // 折叠态预览取首个非空行
-    expect(screen.getByText('先判断这是回忆类问题')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
-
-    expect(screen.getByText('思考过程')).toBeInTheDocument();
-    expect(screen.getByText('查看内容')).toBeInTheDocument();
-    // 步骤默认收起，逐条展开
-    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
-
-    fireEvent.click(screen.getByRole('button', { name: '展开思考过程' }));
-
+    // 最新回复自动展开：外层与思考步骤默认展开，预览行不渲染。
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
-    // 展开后思考全文可达（含第二行）
     expect(screen.getByRole('region', { name: '思考过程内容' }))
       .toHaveTextContent('先判断这是回忆类问题');
     expect(screen.getByRole('region', { name: '思考过程内容' }))
       .toHaveTextContent('再去本地记录里找证据');
-    // 展开后预览行隐藏
     expect(screen.queryByText('先判断这是回忆类问题')).not.toBeInTheDocument();
+
+    // 手动收起思考步骤后回到一行预览。
+    fireEvent.click(screen.getByRole('button', { name: '收起思考过程' }));
+    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('先判断这是回忆类问题')).toBeInTheDocument();
   });
 
   it('renders the thinking full text exactly once, inside the trace region only', () => {
@@ -548,9 +540,6 @@ describe('ChatMessageList 思考过程步骤', () => {
         onInspect={vi.fn()}
       />,
     );
-
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开思考过程' }));
 
     // 正文区只有回答文本；思考全文只出现在时间线内容体一处（不在流内重复渲染）。
     expect(screen.getByText('上周你记录了两次跑步。')).toBeInTheDocument();
@@ -569,5 +558,110 @@ describe('ChatMessageList 思考过程步骤', () => {
     );
 
     expect(screen.queryByText('思考过程')).not.toBeInTheDocument();
+  });
+
+  it('keeps non-latest messages collapsed until manually expanded', () => {
+    const followUpUserMessage: AIChatMessage = {
+      id: 'message-user-followup',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T09:05:00.000Z',
+      status: 'complete',
+      text: '再帮我看一眼',
+      blocks: [{ kind: 'text', text: '再帮我看一眼' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message, followUpUserMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 历史回复不再是最新一条：时间线保持收起，手动可展开。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('collapses a previous reply automatically once a newer turn arrives', () => {
+    const followUpUserMessage: AIChatMessage = {
+      id: 'message-user-followup',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-05-24T09:05:00.000Z',
+      status: 'complete',
+      text: '再帮我看一眼',
+      blocks: [{ kind: 'text', text: '再帮我看一眼' }],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+
+    // 用户新消息入列后，旧回复失去「最新」身份并自动收回。
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message, followUpUserMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('progressively discloses long thinking text with an expand toggle', () => {
+    const longThinkingMessage: AIChatMessage = {
+      ...thinkingMessage,
+      blocks: [
+        {
+          kind: 'thinking',
+          text: Array.from({ length: 40 }, (_, index) => `思考第${index}行`).join('\n'),
+        },
+        { kind: 'text', text: '回答' },
+      ],
+    };
+    const originalScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'scrollHeight',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 900,
+    });
+
+    try {
+      render(
+        <ChatMessageList
+          {...baseProps}
+          messages={[longThinkingMessage]}
+          onInspect={vi.fn()}
+        />,
+      );
+
+      // 超长思考默认收拢并出现渐进披露按钮。
+      expect(document.querySelector('.aiwb-trace__thinkingbox--clamped')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '展开全部思考内容' })).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(screen.getByRole('button', { name: '展开全部思考内容' }));
+      expect(screen.getByRole('button', { name: '收起思考内容' })).toHaveAttribute('aria-expanded', 'true');
+      expect(document.querySelector('.aiwb-trace__thinking--expanded')).not.toBeNull();
+      expect(document.querySelector('.aiwb-trace__thinkingbox--clamped')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: '收起思考内容' }));
+      expect(screen.getByRole('button', { name: '展开全部思考内容' })).toBeInTheDocument();
+      expect(document.querySelector('.aiwb-trace__thinking--expanded')).toBeNull();
+      expect(document.querySelector('.aiwb-trace__thinkingbox--clamped')).not.toBeNull();
+    } finally {
+      if (originalScrollHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight);
+      }
+    }
   });
 });

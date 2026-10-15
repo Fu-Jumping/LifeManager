@@ -846,16 +846,61 @@ button.aiwb-trace__steprow:focus-visible {
   padding: 12px 14px;
 }
 
-/* 思考过程内容：pre-wrap 全文展示，超长内部滚动不打断时间线版式 */
+/* 思考过程内容：pre-wrap 全文展示；限高由收拢/展开修饰类承担 */
 .aiwb-trace__thinking {
   width: 100%;
   white-space: pre-wrap;
   font-size: 13px;
   line-height: 20px;
   color: var(--awb-text-muted);
-  max-height: 320px;
+}
+
+/* 渐进披露：超长思考默认收拢到底部渐隐，展开后限高内部滚动 */
+.aiwb-trace__thinkingbox {
+  position: relative;
+  width: 100%;
+}
+
+.aiwb-trace__thinkingbox--clamped .aiwb-trace__thinking {
+  max-height: 200px;
+  overflow: hidden;
+}
+
+.aiwb-trace__thinkingbox--clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40px;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--awb-surface));
+  pointer-events: none;
+}
+
+.aiwb-trace__thinking--expanded {
+  max-height: 480px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.aiwb-trace__more {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--awb-radius-pill);
+  background: transparent;
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  color: #4f7047;
+  cursor: pointer;
+}
+
+.aiwb-trace__more:hover {
+  border-color: var(--awb-border);
+  background: var(--awb-surface-soft);
 }
 
 .aiwb-avatar {

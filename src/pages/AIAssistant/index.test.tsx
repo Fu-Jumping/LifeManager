@@ -2702,8 +2702,9 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
     expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
 
-    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
-    await clickWithAct(screen.getByRole('button', { name: '展开思考过程' }));
+    // 最新回复自动展开工作过程，思考步骤一并展开。
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
 
     expect(screen.getByText('思考过程')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
@@ -2745,7 +2746,8 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('最新建议仍然强调固定作息。')).toBeInTheDocument();
-    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+    // 最新回复时间线自动展开；调用工具步骤仍需手动展开。
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     await clickWithAct(screen.getByRole('button', { name: '展开调用工具' }));
     await clickWithAct(screen.getByRole('button', { name: '查看工具调用 联网搜索' }));
 

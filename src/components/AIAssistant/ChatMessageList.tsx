@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import {
   FileTextIcon,
@@ -124,6 +124,9 @@ const PendingIndicator = ({ phases }: { phases: string[] }) => {
 
 /* ---------- 工作过程（时间线整体开合 + 每个步骤独立展开收起，过程内容唯一展示位） ---------- */
 
+/** 思考内容收拢高度：超过该高度时渐进披露（收拢 + 底部渐隐 + 展开按钮）。 */
+const THINKING_CLAMP_HEIGHT = 200;
+
 interface ProcessStep {
   key: string;
   label: string;
@@ -136,6 +139,51 @@ interface ProcessStep {
 /** 折叠态一行预览：思考文本取首个非空行（CSS ellipsis 截断）。 */
 const firstNonEmptyLine = (text: string): string =>
   text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+
+/** 思考全文渐进披露：超长时默认收拢（底部渐隐），展开后限高内部滚动。 */
+const ThinkingContent = ({ text }: { text: string }) => {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) {
+      return;
+    }
+    setOverflowing(el.scrollHeight > THINKING_CLAMP_HEIGHT + 8);
+  }, [text]);
+
+  return (
+    <>
+      <div
+        className={`aiwb-trace__thinkingbox${
+          overflowing && !expanded ? ' aiwb-trace__thinkingbox--clamped' : ''
+        }`}
+      >
+        <div
+          ref={bodyRef}
+          className={`aiwb-trace__thinking${expanded ? ' aiwb-trace__thinking--expanded' : ''}`}
+          role="region"
+          aria-label="思考过程内容"
+        >
+          {text}
+        </div>
+      </div>
+      {overflowing ? (
+        <button
+          type="button"
+          className="aiwb-trace__more"
+          aria-expanded={expanded}
+          aria-label={expanded ? '收起思考内容' : '展开全部思考内容'}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? '收起思考内容' : '展开全部思考内容'}
+        </button>
+      ) : null}
+    </>
+  );
+};
 
 const buildProcessSteps = (
   message: AIChatMessage,
@@ -150,11 +198,7 @@ const buildProcessSteps = (
         label: '思考过程',
         detail: firstNonEmptyLine(block.text),
         icon: SparkleIcon,
-        content: (
-          <div className="aiwb-trace__thinking" role="region" aria-label="思考过程内容">
-            {block.text}
-          </div>
-        ),
+        content: <ThinkingContent text={block.text} />,
       });
     } else if (block.kind === 'analysis-summary') {
       steps.push({
@@ -242,12 +286,41 @@ const buildProcessSteps = (
   return steps;
 };
 
-/** 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（思考/摘要/查看内容/调用工具）各自开合。 */
-const ActivityTrace = ({ steps }: { steps: ProcessStep[] }) => {
-  const [open, setOpen] = useState(false);
+/**
+ * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（思考/摘要/查看内容/调用工具）各自开合。
+ * 最新一条 AI 回复默认自动展开（思考步骤一并展开），旧回复自动收回；用户手动操作过后只尊重手动状态。
+ */
+const ActivityTrace = ({ steps, autoExpand = false }: {
+  steps: ProcessStep[];
+  /** 该消息是否为流内最新一条 AI 回复（渲染层初始态语义，不落库）。 */
+  autoExpand?: boolean;
+}) => {
+  const [open, setOpen] = useState(autoExpand);
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
+  const [traceTouched, setTraceTouched] = useState(false);
+  const [stepsTouched, setStepsTouched] = useState(false);
+  const thinkingKey = steps.find((step) => step.label === '思考过程')?.key;
+
+  // 非手动干预下，时间线与思考步骤跟随「是否为最新回复」自动开合。
+  useEffect(() => {
+    if (!traceTouched) {
+      setOpen(autoExpand);
+    }
+  }, [autoExpand, traceTouched]);
+
+  useEffect(() => {
+    if (!stepsTouched) {
+      setOpenSteps(autoExpand && thinkingKey ? new Set([thinkingKey]) : new Set());
+    }
+  }, [autoExpand, stepsTouched, thinkingKey]);
+
+  const toggleTrace = () => {
+    setTraceTouched(true);
+    setOpen((current) => !current);
+  };
 
   const toggleStep = (key: string) => {
+    setStepsTouched(true);
     setOpenSteps((current) => {
       const next = new Set(current);
       if (next.has(key)) {
@@ -266,7 +339,7 @@ const ActivityTrace = ({ steps }: { steps: ProcessStep[] }) => {
         className="aiwb-trace__toggle"
         aria-expanded={open}
         aria-label={open ? '收起工作过程' : '展开工作过程'}
-        onClick={() => setOpen((current) => !current)}
+        onClick={toggleTrace}
       >
         <WrenchIcon size={12} strokeWidth={2.1} />
         <span className="aiwb-trace__summary">{`工作过程 · ${steps.length} 步`}</span>
@@ -567,7 +640,12 @@ export const ChatMessageList = (props: ChatMessageListProps) => (
             {(() => {
               const processSteps = buildProcessSteps(message, props);
               return processSteps.length >= 1
-                ? <ActivityTrace steps={processSteps} />
+                ? (
+                  <ActivityTrace
+                    steps={processSteps}
+                    autoExpand={index === props.messages.length - 1}
+                  />
+                )
                 : null;
             })()}
             {message.blocks.map((block, blockIndex) => (
