@@ -4,6 +4,7 @@ import type { DBData, ReflectionLetter } from '../types';
 import type { WeeklyReflectionPack } from '../types/ai';
 import {
   buildWeeklyReflectionPack,
+  detectReflectionExcludedDomains,
   verifyReflectionLetterNumbers,
 } from './weeklyReflectionPack';
 
@@ -500,5 +501,51 @@ describe('weekly reflection pack', () => {
       letterId: 'letter-legacy',
       actionTitle: '自然周行动',
     });
+  });
+});
+
+describe('detectReflectionExcludedDomains', () => {
+  it('excludes diet together with water for the F13 phrasing', () => {
+    expect(detectReflectionExcludedDomains('写本周反思信，别提我的饮食')).toEqual(['diet', 'water']);
+  });
+
+  it('excludes sleep alongside diet when the request says 别提吃饭睡觉', () => {
+    const domains = detectReflectionExcludedDomains('写本周反思信，别提吃饭睡觉');
+    expect(domains).toContain('diet');
+    expect(domains).toContain('water');
+    expect(domains).toContain('sleep');
+  });
+
+  it('does not exclude anything without a negation cue', () => {
+    expect(detectReflectionExcludedDomains('写本周反思信，饮食很规律，睡眠也不错')).toEqual([]);
+  });
+
+  it('keeps exclusion scoped to the clause that carries the negation cue', () => {
+    expect(detectReflectionExcludedDomains('上周饮食很规律，这次别提专注')).toEqual(['focus']);
+  });
+
+  it('maps 打卡/日记/任务 keywords to their domains', () => {
+    expect(detectReflectionExcludedDomains('别提打卡的事')).toEqual(['habit']);
+    expect(detectReflectionExcludedDomains('日记先别写进去')).toContain('journal');
+    expect(detectReflectionExcludedDomains('任务部分请忽略')).toContain('task');
+  });
+});
+
+describe('buildWeeklyReflectionPack excludedDomains', () => {
+  it('carries the requested exclusions onto the pack and defaults to empty', () => {
+    const snapshot = createBaseSnapshot();
+
+    const withExclusions = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+      excludedDomains: ['diet', 'water'],
+    });
+    expect(withExclusions.excludedDomains).toEqual(['diet', 'water']);
+
+    const withoutExclusions = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+    });
+    expect(withoutExclusions.excludedDomains).toEqual([]);
   });
 });

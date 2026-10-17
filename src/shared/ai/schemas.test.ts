@@ -1570,3 +1570,41 @@ describe('P2-3 focus duration alias', () => {
     expect(normalized.focusCandidates[0].taskTargetHint).toBe('数据库作业');
   });
 });
+
+describe('normalizeAIAssistantParsePayload habit record date defaulting', () => {
+  const baseItem = { habitTargetHint: '运动', value: 45 };
+
+  it('defaults a missing habit record date to the provided activeDate', () => {
+    const payload = normalizeAIAssistantParsePayload(
+      { habitRecordCandidates: [baseItem] },
+      { activeDate: '2026-10-12' },
+    );
+    expect(payload.habitRecordCandidates).toEqual([
+      { habitTargetHint: '运动', value: 45, date: '2026-10-12' },
+    ]);
+  });
+
+  it('keeps explicit dates and omits the field when no activeDate is provided', () => {
+    const withExplicitDate = normalizeAIAssistantParsePayload({
+      habitRecordCandidates: [{ ...baseItem, date: '2026-10-10' }],
+    });
+    expect(withExplicitDate.habitRecordCandidates).toEqual([
+      { habitTargetHint: '运动', value: 45, date: '2026-10-10' },
+    ]);
+
+    const withoutActiveDate = normalizeAIAssistantParsePayload({
+      habitRecordCandidates: [baseItem],
+    });
+    expect(withoutActiveDate.habitRecordCandidates).toEqual([
+      { habitTargetHint: '运动', value: 45 },
+    ]);
+  });
+
+  it('threads activeDate through the normalization report', () => {
+    const report = normalizeAIAssistantParsePayloadWithReport(
+      { habitRecordCandidates: [baseItem] },
+      { activeDate: '2026-10-12' },
+    );
+    expect(report.payload.habitRecordCandidates[0].date).toBe('2026-10-12');
+  });
+});

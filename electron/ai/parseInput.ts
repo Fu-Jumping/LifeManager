@@ -784,6 +784,12 @@ export const parseAIInput = async (
     const explicitSectionsFromInput = parseExplicitSections(normalizedInput);
     const normalizationReport = normalizeAIAssistantParsePayloadWithReport(
       normalizeProviderRawResult(providerResult.rawResult),
+      // 健康记录候选（习惯打卡等）缺省日期补 activeDate，与提示词语义一致
+      {
+        activeDate:
+          normalizeOptionalString(input.context.activeDate)
+          || normalizeOptionalString(input.context.currentDate),
+      },
     );
     const normalizedPayload = applyDailySummaryMarkdownFormatting(
       backfillExplicitSectionPayload(

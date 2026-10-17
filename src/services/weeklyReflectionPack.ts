@@ -3,6 +3,7 @@ import type {
   AIReflectionCoverage,
   AIReflectionLastWeek,
   AIReflectionLastWeekAudit,
+  ReflectionPackDomain,
   WeeklyReflectionPack,
   WeeklyReflectionPackOptions,
 } from '../types/ai';
@@ -16,6 +17,7 @@ import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
 export type {
   WeeklyReflectionPack,
   WeeklyReflectionPackOptions,
+  ReflectionPackDomain,
 };
 
 const roundCoverage = (ratio: number): number => Math.round(ratio * 100) / 100;
@@ -228,12 +230,47 @@ const resolveLastWeekAudit = (
   };
 };
 
+const REFLECTION_EXCLUSION_CUE_PATTERN =
+  /(别提|别写|不要提|不要写|不要出现|别出现|不要包括|别包括|不要涉及|不要复盘|不提|排除|忽略|跳过)/;
+
+// 饮食排除按拍板规则连带饮水（同域）；其余维度一一对应。
+const REFLECTION_DOMAIN_KEYWORDS: {
+  domain: ReflectionPackDomain;
+  aliases: ReflectionPackDomain[];
+  keywords: string[];
+}[] = [
+  { domain: 'diet', aliases: ['water'], keywords: ['饮食', '吃饭', '三餐'] },
+  { domain: 'sleep', aliases: [], keywords: ['睡眠', '睡觉', '入睡'] },
+  { domain: 'focus', aliases: [], keywords: ['专注'] },
+  { domain: 'habit', aliases: [], keywords: ['习惯', '打卡'] },
+  { domain: 'task', aliases: [], keywords: ['任务'] },
+  { domain: 'journal', aliases: [], keywords: ['日记'] },
+];
+
+// 评测 F13 数据侧排除：用户在请求里否定某领域（如「别提我的饮食」）时，
+// 反思周数据包不带该维度的真实数据进提示词。按子句（句读切分）同现匹配
+// 否定线索词与领域词；误判方向保守——漏判只是维持现状，不会误删数据。
+export const detectReflectionExcludedDomains = (text: string): ReflectionPackDomain[] => {
+  if (!text.trim()) return [];
+  const excluded = new Set<ReflectionPackDomain>();
+  for (const clause of text.split(/[。！？；，、\n]/)) {
+    if (!REFLECTION_EXCLUSION_CUE_PATTERN.test(clause)) continue;
+    for (const entry of REFLECTION_DOMAIN_KEYWORDS) {
+      if (!entry.keywords.some((keyword) => clause.includes(keyword))) continue;
+      excluded.add(entry.domain);
+      for (const alias of entry.aliases) excluded.add(alias);
+    }
+  }
+  return [...excluded];
+};
+
 export const buildWeeklyReflectionPack = (
   snapshot: DBData,
   options: WeeklyReflectionPackOptions,
 ): WeeklyReflectionPack => {
   const { weekStart, weekEnd } = options;
   const includeJournalExcerpts = options.includeJournalExcerpts === true;
+  const excludedDomains = options.excludedDomains ?? [];
 
   const rangeTasks = buildTaskRangeSummary(snapshot, { startDate: weekStart, endDate: weekEnd });
   const taskCompletionRate = rangeTasks.total > 0
@@ -357,5 +394,6 @@ export const buildWeeklyReflectionPack = (
     },
     memoryCardTitles,
     lastWeek,
+    excludedDomains,
   };
 };

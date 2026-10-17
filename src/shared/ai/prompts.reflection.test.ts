@@ -157,3 +157,54 @@ describe('reflection letter prompts', () => {
     expect(withoutRequest).not.toContain('用户本次要求');
   });
 });
+
+describe('reflection user prompt data-side exclusions', () => {
+  it('masks excluded diet/water domains instead of their real summaries (F13)', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      {
+        ...createPack(null),
+        excludedDomains: ['diet', 'water'],
+        dietSummary: '早餐有记录 5 天；午餐有记录 4 天',
+        waterSummary: '记录天数 5；达标 3 天；平均摄入量 1400 ml',
+      },
+    );
+
+    expect(prompt).toContain('饮食：（本次复盘已按用户要求排除该维度）');
+    expect(prompt).toContain('饮水：（本次复盘已按用户要求排除该维度）');
+    expect(prompt).toContain('饮食：（本次复盘已按用户要求排除该维度）');
+    expect(prompt).not.toContain('饮食：早餐有记录 5 天');
+    expect(prompt).not.toContain('平均摄入量 1400 ml');
+    expect(prompt).toContain('都不要写进信件');
+  });
+
+  it('hides journal entries when the journal domain is excluded', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      {
+        ...createPack(null),
+        excludedDomains: ['journal'],
+        journalMeta: {
+          count: 1,
+          entries: [{ date: '2026-03-10', length: 120, excerpt: '今天很累' }],
+        },
+      },
+    );
+
+    expect(prompt).toContain('日记：（本次复盘已按用户要求排除该维度）');
+    expect(prompt).not.toContain('今天很累');
+  });
+
+  it('keeps real summaries when nothing is excluded', () => {
+    const prompt = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      createPack(null),
+    );
+
+    expect(prompt).toContain('任务：本周任务 3 项，完成 1 项，跳过 0 项，完成率 33%');
+    expect(prompt).not.toContain('本次复盘已按用户要求排除该维度');
+  });
+});

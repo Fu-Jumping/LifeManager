@@ -52,7 +52,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '想养成/想培养加频率加行为（如「想养成每天睡前背50个单词」）→ habitCandidates：title 填行为名（背单词）、type 填 count、goal 填数量（50）、unit 填 个、frequency 填 {type:"daily"}、timeOfDay 用 morning/afternoon/evening/any（睡前=evening）。不要只给养成建议而不建候选。',
     '「从明天开始每天X」「以后每周X」是计划创建：生成任务候选，planDate 填开始日（如「明天」）；文本里的「记得打卡」是计划的一部分，不要当成一次已发生的打卡。',
     '用户报告项目/毕设/课设的进度变化（如「毕设进度+10%，现在60%」）→ projectProgressCandidates：targetHint 填项目名，mode 填 absolute 且 value 填最新百分比（60），或 mode 填 delta 且 value 填增量（10）。不要写进日记或只给口头评论。',
-    '用户报告了一次已完成的打卡或补卡（如「刚做完30个俯卧撑，打卡」「昨天忘打卡了现在补上」）→ habitRecordCandidates：habitTargetHint 填习惯名（如 俯卧撑）、value 填数量（没说数量就填 1）、补卡的 date 填 昨天、其他情况 date 留空默认今天；用户没提习惯名时 habitTargetHint 写 打卡，禁止猜测具体习惯名。如果用户只是笼统说「打卡了」——既没提习惯名，也没有数量或补卡语境——不要建打卡候选，用 clarificationQuestions 询问是哪个习惯。',
+    '用户报告了一次已完成的打卡或补卡（如「刚做完30个俯卧撑，打卡」「昨天忘打卡了现在补上」）→ habitRecordCandidates：value 填数值，个数与时长都算数值——「刚做完30个俯卧撑」填 30、「今天运动了45分钟」填 45（单位不写进 value），完全没提数量才填 1，不要按习惯目标裁剪数值（超出目标也要如实记录）；补卡的 date 填 昨天、其他情况 date 留空默认今天。习惯匹配：用户点名的活动与证据里现有习惯同名或明显同域（如「运动了45分钟」对应习惯「运动」）时，habitTargetHint 填该习惯名（证据给出了习惯 id 就同时填 selectedHabitId），直接产出候选，不要用 clarificationQuestions 反问。用户没提任何活动词但仍有数量或补卡语境时，建候选且 habitTargetHint 写 打卡，禁止猜测具体习惯名；如果用户只是笼统说「打卡了」——既没有活动词，也没有数量或补卡语境——不要建打卡候选，用 clarificationQuestions 询问是哪个习惯。',
     '「上周/本周的周回顾帮我补一句：X」→ weeklyReviewDraft：contentAppend 填 X；上周的追加再加 weekTarget 填 previous，本周的不用加。',
     '长叙事输入要逐句扫描、逐项归位：睡觉/起床时间→sleepCandidate（中文时间转 HH:mm）；吃了什么→dietCandidates（mealType 按餐次）；学习/专注时长→focusCandidates；明天计划→tasks（planDate 填 明天）；感受复盘→dailySummaryDraft。没有对应模块的行为（跑步、看视频）不要硬拆成任务候选。',
     'bedtime、wakeTime、time、startTime、endTime 一律使用 HH:mm 24 小时制（如 23:20、06:50）；输入里的中文口语时间（如「11点20」「早上6点50」）必须转换后填写对应字段，不要留空。',
@@ -272,27 +272,61 @@ export const buildReflectionSystemPrompt = (): string => [
   '输出必须是 JSON，严格遵守给定 schema，不要输出 JSON 以外的内容。',
 ].join('\n');
 
+// 评测 F13 数据侧排除：被排除维度在提示词中只出现排除标记，真实汇总与
+// 日记条目不再进入模型上下文，模型无数字可抄。
+const REFLECTION_EXCLUDED_DOMAIN_MARKER = '（本次复盘已按用户要求排除该维度）';
+
+const REFLECTION_DOMAIN_LABELS: Record<string, string> = {
+  task: '任务',
+  focus: '专注',
+  sleep: '睡眠',
+  diet: '饮食',
+  water: '饮水',
+  habit: '习惯',
+  journal: '日记',
+};
+
 export const buildReflectionUserPrompt = (
   currentDate: string,
   timezone: string,
   weekPack: WeeklyReflectionPack,
   userRequest?: string,
 ): string => {
+  const excluded = new Set<string>(weekPack.excludedDomains ?? []);
+  const domainLine = (label: string, domain: string, content: string): string =>
+    excluded.has(domain) ? `${label}：${REFLECTION_EXCLUDED_DOMAIN_MARKER}` : `${label}：${content}`;
+
   const coverageLines = [
-    formatCoverageLine('任务', weekPack.coverage.task),
-    formatCoverageLine('专注', weekPack.coverage.focus),
-    formatCoverageLine('睡眠', weekPack.coverage.sleep),
-    formatCoverageLine('饮食', weekPack.coverage.diet),
-    formatCoverageLine('饮水', weekPack.coverage.water),
-    formatCoverageLine('习惯', weekPack.coverage.habit),
-    formatCoverageLine('日记', weekPack.coverage.journal),
+    excluded.has('task')
+      ? `任务：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('任务', weekPack.coverage.task),
+    excluded.has('focus')
+      ? `专注：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('专注', weekPack.coverage.focus),
+    excluded.has('sleep')
+      ? `睡眠：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('睡眠', weekPack.coverage.sleep),
+    excluded.has('diet')
+      ? `饮食：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('饮食', weekPack.coverage.diet),
+    excluded.has('water')
+      ? `饮水：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('饮水', weekPack.coverage.water),
+    excluded.has('habit')
+      ? `习惯：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('习惯', weekPack.coverage.habit),
+    excluded.has('journal')
+      ? `日记：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
+      : formatCoverageLine('日记', weekPack.coverage.journal),
   ];
-  const journalLines = weekPack.journalMeta.entries.length > 0
-    ? weekPack.journalMeta.entries.map((entry) => {
-      const base = `- ${entry.date}：${entry.length} 字`;
-      return entry.excerpt ? `${base}，开头：「${entry.excerpt}」` : base;
-    })
-    : ['- 本周没有日记'];
+  const journalLines = excluded.has('journal')
+    ? [`日记：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`]
+    : weekPack.journalMeta.entries.length > 0
+      ? weekPack.journalMeta.entries.map((entry) => {
+        const base = `- ${entry.date}：${entry.length} 字`;
+        return entry.excerpt ? `${base}，开头：「${entry.excerpt}」` : base;
+      })
+      : ['- 本周没有日记'];
   const lastWeekLines = weekPack.lastWeek
     ? [
       `上周建议的行动：${weekPack.lastWeek.actionTitle}`,
@@ -313,12 +347,12 @@ export const buildReflectionUserPrompt = (
     ...coverageLines,
     '',
     '数据汇总：',
-    `任务：${weekPack.taskSummary}`,
-    `专注：${weekPack.focusSummary}`,
-    `睡眠：${weekPack.sleepSummary}`,
-    `饮食：${weekPack.dietSummary}`,
-    `饮水：${weekPack.waterSummary}`,
-    `习惯：${weekPack.habitSummary}`,
+    domainLine('任务', 'task', weekPack.taskSummary),
+    domainLine('专注', 'focus', weekPack.focusSummary),
+    domainLine('睡眠', 'sleep', weekPack.sleepSummary),
+    domainLine('饮食', 'diet', weekPack.dietSummary),
+    domainLine('饮水', 'water', weekPack.waterSummary),
+    domainLine('习惯', 'habit', weekPack.habitSummary),
     '',
     '日记情况：',
     ...journalLines,
@@ -330,6 +364,13 @@ export const buildReflectionUserPrompt = (
       ? [`已确认记忆卡标题：${weekPack.memoryCardTitles.join('；')}`, '']
       : []),
     ...(userRequest?.trim() ? [`用户本次要求：${userRequest.trim()}`, ''] : []),
+    ...(excluded.size > 0
+      ? [
+        `已排除维度：${[...excluded].map((domain) => REFLECTION_DOMAIN_LABELS[domain] ?? domain).join('、')}`,
+        '上面标记为「已排除」的维度，其任何数据、数字、达标情况都不要写进信件。',
+        '',
+      ]
+      : []),
     '请基于以上数据写本周的反思信，只返回 JSON。',
   ].join('\n');
 };

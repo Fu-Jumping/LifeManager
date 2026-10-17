@@ -709,6 +709,16 @@ UI 实现注意：
 - UI 测试只断言行为、状态和信息可达，不锁 DOM 结构、最终材质、tab 宽度或设计师将来会重画的视觉壳。
 - 从头到尾自动开发时，不允许跳过共享 fixtures、阶段门禁和停止条件；不得直接从 UI 壳层开始做。
 
+### 4.7 调整反思信数据范围与打卡数值规则（2026-10-17 新增）
+
+先看：
+
+- `src/services/weeklyReflectionPack.ts`：`detectReflectionExcludedDomains`（否定线索词 × 领域词按子句同现检测，饮食排除按拍板规则连带饮水）；`excludedDomains` 经 options 传入并随 `WeeklyReflectionPack` 返回
+- `src/shared/ai/prompts.ts`：`buildReflectionUserPrompt` 对被排除维度只输出「本次复盘已按用户要求排除该维度」标记并跳过日记条目，真实汇总数字不进提示词；反思信系统提示词的范围限定要求饮食排除连带饮水（F13）
+- `src/services/aiChatOrchestrator.ts` `handleWeeklyReflection`：排除检测的接线点
+- 打卡数值语义（R28）：`prompts.ts` 录入规则「用户报告了一次已完成的打卡或补卡」段——个数与时长都算 value（「今天运动了45分钟」→ 45，不按习惯目标裁剪），活动词与证据中现有习惯同名/明显同域时直接绑定（可带 selectedHabitId）不反问，仅笼统「打卡了」才反问
+- 对应测试：`src/services/weeklyReflectionPack.test.ts` / `src/shared/ai/prompts.reflection.test.ts` / `src/shared/ai/prompts.system.test.ts` / `src/services/aiChatOrchestrator.test.ts`
+
 ## 5. 高频测试入口
 
 - `electron/ai/parseInput.test.ts`

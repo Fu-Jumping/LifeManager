@@ -11,7 +11,7 @@ import {
   resolveReflectionWindow,
   WEEKLY_REFLECTION_COMMAND_TEXT,
 } from './reflectionWindow';
-import { buildWeeklyReflectionPack } from './weeklyReflectionPack';
+import { buildWeeklyReflectionPack, detectReflectionExcludedDomains } from './weeklyReflectionPack';
 import { buildAIOperationDigest } from './aiOperationDigest';
 import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
 import { buildAIClarificationStates, buildParseClarificationStates } from './aiClarificationFlow';
@@ -899,10 +899,13 @@ export const createAIChatOrchestrator = (
       ? input.activeDate
       : getNowIso(input).slice(0, 10);
     const window = resolveReflectionWindow(anchorDate);
+    // 评测 F13 数据侧排除：用户请求排除某领域时，对应维度不再进提示词
+    const excludedDomains = detectReflectionExcludedDomains(input.text);
     const pack = buildReflectionPack(input.snapshot, {
       weekStart: window.weekStart,
       weekEnd: window.weekEnd,
       ...(input.reflectionOptions?.includeJournalExcerpts ? { includeJournalExcerpts: true } : {}),
+      ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
     });
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const result = await runReflection({

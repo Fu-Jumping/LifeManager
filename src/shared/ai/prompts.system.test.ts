@@ -155,8 +155,12 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
     const prompt = buildAIAssistantSystemPrompt();
 
     expect(prompt).toContain('用户报告了一次已完成的打卡或补卡');
-    expect(prompt).toContain('用户没提习惯名时 habitTargetHint 写 打卡，禁止猜测具体习惯名');
-    expect(prompt).toContain('既没提习惯名，也没有数量或补卡语境——不要建打卡候选');
+    expect(prompt).toContain('「今天运动了45分钟」填 45');
+    expect(prompt).toContain('不要按习惯目标裁剪数值');
+    expect(prompt).toContain('同名或明显同域');
+    expect(prompt).toContain('直接产出候选，不要用 clarificationQuestions 反问');
+    expect(prompt).toContain('禁止猜测具体习惯名');
+    expect(prompt).toContain('不要建打卡候选，用 clarificationQuestions 询问是哪个习惯');
   });
 
   it('targets weekly review appends at the requested week', () => {

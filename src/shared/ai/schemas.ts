@@ -1744,7 +1744,7 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
   };
 };
 
-const normalizeHabitRecordCandidate = (value: unknown): AIAssistantHabitRecordCandidate | null => {
+const normalizeHabitRecordCandidate = (value: unknown, activeDate?: string): AIAssistantHabitRecordCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
   }
@@ -1755,7 +1755,10 @@ const normalizeHabitRecordCandidate = (value: unknown): AIAssistantHabitRecordCa
     return null;
   }
   const selectedHabitId = normalizeOptionalString(value.selectedHabitId);
-  const date = normalizeOptionalDateString(value.date);
+  // 健康记录候选日期语义默认为 activeDate（prompts 健康记录日期规则）；
+  // 模型按「留空默认今天」省略 date 时在此补齐，保证候选自包含。
+  const date = normalizeOptionalDateString(value.date)
+    ?? normalizeOptionalDateString(activeDate);
   const note = normalizeOptionalString(value.note);
   if (numericValue === undefined) {
     return null;
@@ -2091,6 +2094,7 @@ export const createEmptyAIAssistantCoachResult = (): AIAssistantCoachResult => (
 
 export const normalizeAIAssistantParsePayload = (
   value: unknown,
+  options?: { activeDate?: string },
 ): AIAssistantParsePayload => {
   if (!isPlainObject(value)) {
     return createEmptyAIAssistantParsePayload();
@@ -2143,7 +2147,7 @@ export const normalizeAIAssistantParsePayload = (
       : [],
     habitRecordCandidates: Array.isArray(value.habitRecordCandidates)
       ? value.habitRecordCandidates
-        .map((item) => normalizeHabitRecordCandidate(item))
+        .map((item) => normalizeHabitRecordCandidate(item, options?.activeDate))
         .filter((item): item is AIAssistantHabitRecordCandidate => Boolean(item))
       : [],
     habitCandidates: Array.isArray(value.habitCandidates)
@@ -2163,8 +2167,9 @@ export const normalizeAIAssistantParsePayload = (
 
 export const normalizeAIAssistantParsePayloadWithReport = (
   value: unknown,
+  options?: { activeDate?: string },
 ): AIAssistantParseNormalizationReport => ({
-  payload: normalizeAIAssistantParsePayload(value),
+  payload: normalizeAIAssistantParsePayload(value, options),
   issues: collectAIAssistantParseNormalizationIssues(value),
 });
 

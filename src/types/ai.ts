@@ -654,6 +654,16 @@ export interface AIReflectionLastWeek {
   audit: AIReflectionLastWeekAudit;
 }
 
+// 反思周数据包的维度域：数据侧排除（评测 F13）按域过滤喂给模型的汇总
+export type ReflectionPackDomain =
+  | 'task'
+  | 'focus'
+  | 'sleep'
+  | 'diet'
+  | 'water'
+  | 'habit'
+  | 'journal';
+
 export interface WeeklyReflectionPack {
   weekStart: string;
   weekEnd: string;
@@ -671,12 +681,15 @@ export interface WeeklyReflectionPack {
   };
   memoryCardTitles: string[];
   lastWeek: AIReflectionLastWeek | null;
+  /** 用户本次要求排除的维度：序列化进提示词时以排除标记替代真实数据（F13 数据侧排除） */
+  excludedDomains?: ReflectionPackDomain[];
 }
 
 export interface WeeklyReflectionPackOptions {
   weekStart: string;
   weekEnd: string;
   includeJournalExcerpts?: boolean;
+  excludedDomains?: ReflectionPackDomain[];
 }
 
 export interface AIReflectionObservationResult {

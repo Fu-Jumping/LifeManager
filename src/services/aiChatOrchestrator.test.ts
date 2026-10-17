@@ -881,6 +881,33 @@ describe('aiChatOrchestrator', () => {
     );
   });
 
+  it('passes user-requested domain exclusions into the reflection pack', async () => {
+    const harness = createHarness();
+
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '写本周反思信，别提我的饮食',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(harness.buildReflectionPack).toHaveBeenCalledWith(
+      harness.snapshot,
+      expect.objectContaining({ excludedDomains: ['diet', 'water'] }),
+    );
+  });
+
   it('returns a text-only turn when the reflection generation fails', async () => {
     const harness = createHarness({
       runReflection: vi.fn(async () => ({
