@@ -258,7 +258,8 @@ describe('shared settings sync metadata', () => {
       providerPreset: 'openai',
       baseUrl: 'https://api.openai.com/v1',
       model: undefined,
-      enableStreaming: false,
+      // 流式开关默认开启（真流式落地后设置语义成立）。
+      enableStreaming: true,
       allowWellnessWrites: true,
       lastValidatedAt: null,
       lastValidation: null,

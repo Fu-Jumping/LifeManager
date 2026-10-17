@@ -162,7 +162,8 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     providerPreset: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     model: undefined,
-    enableStreaming: false,
+    // 真流式（runId 关联 delta 通道）落地后默认开启；关闭时回退整段行为。
+    enableStreaming: true,
     allowWellnessWrites: true,
     lastValidatedAt: null,
     lastValidation: null,

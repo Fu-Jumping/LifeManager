@@ -109,8 +109,11 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
   it('keeps relative date words verbatim instead of letting the model compute them', () => {
     const prompt = buildAIAssistantSystemPrompt();
 
-    expect(prompt).toContain('原样填进 planDate（如 planDate 填「下周五」），本地会精确换算');
+    expect(prompt).toContain('必须原样填进 planDate（如 planDate 填「下周末」「下周五」），本地会精确换算');
+    expect(prompt).toContain('相对时间一律禁止自行换算为具体日期（YYYY-MM-DD）');
     expect(prompt).toContain('不要把「下周五」算成「本周五」');
+    expect(prompt).toContain('也不要给「周五」编造一个错误的具体日期');
+    expect(prompt).toContain('这周末、下周末');
   });
 
   it('asks a clarification for vague dates instead of fabricating one', () => {
@@ -185,5 +188,14 @@ describe('AI academic coach system prompt', () => {
     expect(prompt).toContain('明确建议尽快就医检查');
     expect(prompt).toContain('不做任何诊断或用药建议');
     expect(prompt).toContain('学业推进建议放在健康关切之后');
+  });
+
+  it('keeps advice-only requests free of write candidates (eval#3 prompt half)', () => {
+    const prompt = buildAIAssistantCoachSystemPrompt();
+
+    expect(prompt).toContain('用户请求是纯建议/咨询/分析');
+    expect(prompt).toContain('taskCandidates/taskUpdates/memoryDrafts 一律为空');
+    expect(prompt).toContain('只给 suggestions');
+    expect(prompt).toContain('仅当用户明确要求新建任务或调整任务时才产出候选');
   });
 });

@@ -1,0 +1,108 @@
+// electron/ai/streamBridge.ts
+// 主进程 → 渲染进程的 runId 关联 delta 通道（真流式上屏的推送半边）。
+//
+// 设计要点（计划 §8.3 步骤 4）：
+// - 「尽力推送」语义：窗口未就绪 / 已销毁 / 无订阅者时静默丢弃，
+//   不影响整段返回兜底（事件丢失只损失实时性，不损失正确性）。
+// - 通道名与事件形状与渲染进程合同 src/types/aiStream.ts 对齐。
+
+/** 与 preload aiStreamSubscribe / 渲染进程 AIChatStreamEvent 共享的通道名。 */
+export const AI_STREAM_DELTA_CHANNEL = 'ai:stream-delta';
+
+export type AIStreamDeltaKind =
+  | 'text-delta'
+  | 'reasoning-delta'
+  | 'status'
+  | 'done'
+  | 'error';
+
+export interface AIStreamDeltaPayload {
+  runId: string;
+  kind: AIStreamDeltaKind;
+  /** 增量片段或状态文案；done/error 时为空串或错误信息。 */
+  payload: string;
+  at: string;
+}
+
+export interface AIStreamBridgeSendInput {
+  kind: AIStreamDeltaKind;
+  payload: string;
+}
+
+/** 渲染窗口的最小形状（避免测试里引入完整 BrowserWindow 依赖）。 */
+export interface AIStreamTargetWindow {
+  isDestroyed: () => boolean;
+  webContents: {
+    isDestroyed: () => boolean;
+    send: (channel: string, payload: AIStreamDeltaPayload) => void;
+  };
+}
+
+export interface AIStreamBridge {
+  send: (runId: string, input: AIStreamBridgeSendInput) => void;
+}
+
+export interface AIStreamBridgeDeps {
+  /** 主窗口读取器（每次发送时取，避免缓存已销毁实例）。 */
+  getWindow?: () => AIStreamTargetWindow | null;
+  now?: () => string;
+}
+
+export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBridge => {
+  const now = deps.now ?? (() => new Date().toISOString());
+
+  return {
+    send: (runId, input) => {
+      const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+      if (!normalizedRunId) {
+        return;
+      }
+
+      let targetWindow: AIStreamTargetWindow | null = null;
+      try {
+        targetWindow = deps.getWindow?.() ?? null;
+      } catch {
+        // 窗口读取失败按无订阅者处理（整段返回兜底）。
+        return;
+      }
+
+      if (!targetWindow || targetWindow.isDestroyed()) {
+        return;
+      }
+
+      const contents = targetWindow.webContents;
+      if (!contents || contents.isDestroyed()) {
+        return;
+      }
+
+      try {
+        contents.send(AI_STREAM_DELTA_CHANNEL, {
+          runId: normalizedRunId,
+          kind: input.kind,
+          payload: input.payload,
+          at: now(),
+        });
+      } catch {
+        // 推送失败静默丢弃：整段返回兜底保证正确性。
+      }
+    },
+  };
+};
+
+let defaultBridge: AIStreamBridge | null = null;
+
+/** main.ts 启动时装配默认桥（绑定主窗口读取器）。 */
+export const setupAIStreamBridge = (deps: AIStreamBridgeDeps): void => {
+  defaultBridge = createAIStreamBridge(deps);
+};
+
+export const getAIStreamBridge = (): AIStreamBridge | null => defaultBridge;
+
+/** 模块级便捷入口：未装配时为安全 no-op（尽力推送语义）。 */
+export const sendAIStreamDelta = (runId: string, input: AIStreamBridgeSendInput): void => {
+  defaultBridge?.send(runId, input);
+};
+
+export const resetAIStreamBridgeForTests = (): void => {
+  defaultBridge = null;
+};

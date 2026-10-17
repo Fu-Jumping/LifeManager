@@ -136,4 +136,17 @@ describe('decideAIActionExecutionMode', () => {
       executionMode: 'confirm',
     });
   });
+
+  it('never auto-executes when an explicit force-confirm reason is provided', () => {
+    const decision = decideAIActionExecutionMode(createProposal(), {
+      undoAvailable: true,
+      forceConfirmReason: '未识别到打卡数值，需要用户确认',
+    });
+
+    expect(decision).toMatchObject({
+      riskLevel: 'low',
+      executionMode: 'confirm',
+      reason: '未识别到打卡数值，需要用户确认',
+    });
+  });
 });

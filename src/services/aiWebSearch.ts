@@ -60,7 +60,8 @@ const createCitations = (
   results.map((result) => ({
     evidenceId: result.url,
     label: result.title,
-    sourceType: 'systemSummary',
+    // 侧边栏#3：联网检索来源是网页而非系统摘要，右栏依据页签按「网页来源」标注。
+    sourceType: 'web',
     sourceId: result.url,
     excerpt: result.snippet,
   }));

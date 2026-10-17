@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ComposerBar } from './ComposerBar';
+import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 
 const modelOptions: ResolvedAIModelOption[] = [
@@ -178,5 +179,64 @@ describe('ComposerBar', () => {
 
     rerender(<ComposerBar {...baseProps} focusSignal={1} />);
     expect(input).toHaveFocus();
+  });
+
+  describe('memo（流式#6 渲染治理）', () => {
+    afterEach(() => {
+      aiAssistantRenderCounters.composerBar = 0;
+    });
+
+    const memoProps = () => ({
+      value: '',
+      model: 'gpt-test',
+      modelOptions,
+      modelOptionsLoading: false,
+      modelOptionsError: null,
+      modelOptionsNotConfigured: false,
+      reasoningEffort: 'default' as const,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      quickPhrases: ['本周复盘', '学业陪跑'],
+      busy: false,
+      placeholder: '继续追问，或输入指令（如：把周五的任务移到上午）...',
+      onChange: vi.fn(),
+      onSend: vi.fn(),
+      onModelChange: vi.fn(),
+      onModelOptionsRefresh: vi.fn(),
+      onReasoningEffortChange: vi.fn(),
+      onToolStateChange: vi.fn(),
+      onQuickPhrase: vi.fn(),
+      onClearContext: vi.fn(),
+    });
+
+    it('skips re-rendering when the page re-renders with reference-stable props (流式 flush)', () => {
+      const props = memoProps();
+      const { rerender } = render(<ComposerBar {...props} />);
+      aiAssistantRenderCounters.composerBar = 0;
+
+      // 页面因流式 flush 重渲染：回调引用稳定（useCallback）、草稿为本地 state
+      // （value/quickPhrases 等引用不变）→ memo 命中，输入区不重渲染。
+      rerender(<ComposerBar {...props} />);
+      rerender(<ComposerBar {...props} />);
+
+      expect(aiAssistantRenderCounters.composerBar).toBe(0);
+    });
+
+    it('re-renders when the external draft value actually changes (预填/清空)', () => {
+      const props = memoProps();
+      aiAssistantRenderCounters.composerBar = 0;
+      const { rerender } = render(<ComposerBar {...props} />);
+      aiAssistantRenderCounters.composerBar = 0;
+
+      rerender(<ComposerBar {...props} value="帮我拆解学习任务：" />);
+
+      // 两次渲染：value prop 变化一次 + 草稿本地 state 同步 effect 一次。
+      expect(aiAssistantRenderCounters.composerBar).toBe(2);
+      expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('帮我拆解学习任务：');
+    });
   });
 });

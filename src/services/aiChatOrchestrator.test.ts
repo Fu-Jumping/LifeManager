@@ -334,6 +334,333 @@ const runTurn = (
 const blockKinds = (result: Awaited<ReturnType<typeof runTurn>>) =>
   result.assistantMessage.blocks.map((block) => block.kind);
 
+describe('aiChatOrchestrator 波次3C 路由边界与流式透传', () => {  const buildAutoProposal = (): AIActionProposal => ({
+    id: 'proposal-auto-fail',
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    toolName: 'task.create',
+    title: '新建测试任务',
+    summary: '低风险自动执行',
+    arguments: {},
+    riskLevel: 'low',
+    executionMode: 'auto',
+    confidence: 0.95,
+    targetRefs: [],
+    createdAt: AI_CHAT_FIXTURE_NOW,
+    status: 'pending',
+  });
+
+  it('routes 分析/够不够 phrasing to the advice branch (C11 词表补词)', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '帮我分析下这样安排够不够');
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('routes 值不值/划算 phrasing to the advice branch', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '这个网课值不值，买它划算吗');
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('routes 写作请求到 freeform 写作链路且不产候选 (C16)', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '帮我写一条请假消息');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.proposals).toEqual([]);
+  });
+
+  it('keeps 写+任务 phrasing in capture (防劫持录入句式)', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '写一条明天背单词的任务');
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps 裸写 phrasing out of the writing branch', async () => {
+    const harness = createHarness();
+
+    // 裸「写」不是文本体裁，不得命中写作分支（落回 capture 兜底）。
+    await runTurn(harness, '帮我写下今天的情况');
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes 再写一封/再来一封 to the weekly reflection branch (F16)', async () => {
+    for (const text of ['再写一封', '再来一封', '帮我写封信复盘这周']) {
+      const harness = createHarness();
+
+      await runTurn(harness, text);
+
+      expect(harness.runReflection).toHaveBeenCalledTimes(1);
+      expect(harness.freeformChat).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps reflection trigger matching ahead of the writing branch', async () => {
+    const harness = createHarness();
+
+    // 「写封信」同时命中写作体裁词，但反思触发词判定在前，仍走周复盘链路。
+    await runTurn(harness, '帮我写封信骂醒我');
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('converts coach candidates only when the request carries create/adjust intent (C11/C12)', async () => {
+    const coachWithCandidates = vi.fn(async () => ({
+      ...createCoachResult(),
+      coached: {
+        ...createCoachResult().coached,
+        taskCandidates: [
+          {
+            title: '复习高数第二章',
+            isDailyPlan: false,
+          },
+        ],
+      },
+    }));
+    const harness = createHarness({ coach: coachWithCandidates });
+
+    // 带建任务语义：候选转化为候选卡。
+    const withIntent = await runTurn(harness, '帮我安排一个复习计划');
+    expect(blockKinds(withIntent).includes('candidate-set')).toBe(true);
+
+    // 纯建议请求：coach 候选不转化为候选卡（只保留建议文本）。
+    const withoutIntent = await runTurn(harness, '帮我分析下最近的学习状态');
+    expect(blockKinds(withoutIntent).includes('candidate-set')).toBe(false);
+  });
+
+  it('downgrades failed auto proposals to confirm (侧边栏#1 数据半边)', async () => {
+    const failingExecutor = vi.fn(async () => {
+      throw new Error('目标已被删除');
+    });
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+      executeAIActionProposal: failingExecutor,
+    });
+
+    const result = await runTurn(harness, '新建一个测试任务');
+
+    expect(result.proposals).toHaveLength(1);
+    expect(result.proposals[0].executionMode).toBe('confirm');
+    expect(result.proposals[0].status).toBe('pending');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'warning')).toBe(true);
+  });
+
+  it('forwards runId/onDelta to the freeform fallback client call (流式透传)', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const events: Array<{ kind: string; payload: string }> = [];
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '你好',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: true,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      runId: 'run-test-1',
+      onDelta: (event) => events.push({ kind: event.kind, payload: event.payload }),
+    });
+
+    // 轮次启动状态事件先行；freeform 调用携带流式选项。
+    expect(events[0]).toMatchObject({ kind: 'status' });
+    const freeformCall = harness.freeformChat.mock.calls[0];
+    expect(freeformCall[1]).toEqual({
+      runId: 'run-test-1',
+      onDelta: expect.any(Function),
+    });
+  });
+});
+
+describe('aiChatOrchestrator 结构化链路流式过滤与 parse 上下文（流式#3 / 能力#6）', () => {
+  const runStreamingTurn = (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    events: Array<{ kind: string; payload: string }>,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: true,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    runId: 'run-filter-1',
+    onDelta: (event) => events.push({ kind: event.kind, payload: event.payload }),
+  });
+
+  /** 让结构化链路 client mock 同时发出 text-delta 与 reasoning-delta。 */
+  const emitBothDeltas = <T,>(result: T) => vi.fn(async (_input: unknown, options?: {
+    onDelta?: (event: { kind: string; payload: string }) => void;
+  }) => {
+    options?.onDelta?.({ kind: 'text-delta', payload: 'RAW-JSON-FRAGMENT' });
+    options?.onDelta?.({ kind: 'reasoning-delta', payload: '结构化思考增量' });
+    return result;
+  }) as unknown as ReturnType<typeof vi.fn>;
+
+  it('filters text-delta out of the coach (advice) stream while reasoning passes through', async () => {
+    const harness = createHarness({ coach: emitBothDeltas(createCoachResult()) as never });
+
+    const events: Array<{ kind: string; payload: string }> = [];
+    await runStreamingTurn(harness, '帮我分析下这样安排够不够', events);
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(events.some((event) => event.kind === 'text-delta')).toBe(false);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'reasoning-delta', payload: '结构化思考增量' }),
+    ]));
+  });
+
+  it('filters text-delta out of the capture (parseInput) stream', async () => {
+    const harness = createHarness({ parseInput: emitBothDeltas(createParseResult()) as never });
+
+    const events: Array<{ kind: string; payload: string }> = [];
+    await runStreamingTurn(harness, '今天中午吃了鸡胸肉沙拉。', events);
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(events.some((event) => event.kind === 'text-delta')).toBe(false);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'reasoning-delta', payload: '结构化思考增量' }),
+    ]));
+  });
+
+  it('filters text-delta out of the weekly reflection stream', async () => {
+    const harness = createHarness({
+      runReflection: emitBothDeltas(createReflectionSuccess()) as never,
+    });
+
+    const events: Array<{ kind: string; payload: string }> = [];
+    await runStreamingTurn(harness, '帮我写封信复盘这周', events);
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(events.some((event) => event.kind === 'text-delta')).toBe(false);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'reasoning-delta', payload: '结构化思考增量' }),
+    ]));
+  });
+
+  it('keeps freeform text-delta passthrough untouched', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+      freeformChat: emitBothDeltas(createFreeformChatResult()) as never,
+    });
+
+    const events: Array<{ kind: string; payload: string }> = [];
+    await runStreamingTurn(harness, '你好', events);
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'text-delta', payload: 'RAW-JSON-FRAGMENT' }),
+      expect.objectContaining({ kind: 'reasoning-delta', payload: '结构化思考增量' }),
+    ]));
+  });
+
+  it('fills weekStartDate/weekEndDate/dailyWaterGoal/recentWellnessDigest in the chat parse context (能力#6)', async () => {
+    const snapshot = {
+      ...createAIChatScenarioSnapshot(),
+      settings: {
+        diet: { dailyWaterGoal: 1500 },
+      },
+    };
+    const harness = createHarness({ snapshot: snapshot as never });
+
+    await runTurn(harness, '今天中午吃了鸡胸肉沙拉。');
+
+    const parseContext = (harness.parseInput.mock.calls[0][0] as { context: {
+      weekStartDate?: string;
+      weekEndDate?: string;
+      dailyWaterGoal?: number;
+      recentWellnessDigest?: string;
+    } }).context;
+    expect(parseContext.weekStartDate).toBe(WEEK_RANGE.start);
+    expect(parseContext.weekEndDate).toBe(WEEK_RANGE.end);
+    expect(parseContext.dailyWaterGoal).toBe(1500);
+    expect(typeof parseContext.recentWellnessDigest).toBe('string');
+    expect((parseContext.recentWellnessDigest ?? '').length).toBeGreaterThan(0);
+    // 三段概览与每日总结页路径同源（睡眠/饮水/饮食 summarize*）。
+    expect(parseContext.recentWellnessDigest).toContain('概览');
+  });
+
+  it('normalizes main-process web-search citations to the web source type (侧边栏#3)', async () => {
+    const harness = createHarness();
+
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '最新科技新闻',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: {
+        localRecords: false,
+        webSearch: true,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    // harness 的搜索桩返回 sourceType 'systemSummary'（主进程历史载荷形态），
+    // 编排层归一为 'web' 后才进 citations 块。
+    const citationsBlock = result.assistantMessage.blocks.find((block) => block.kind === 'citations');
+    expect(citationsBlock).toBeDefined();
+    if (citationsBlock?.kind === 'citations') {
+      expect(citationsBlock.citations.length).toBeGreaterThan(0);
+      for (const citation of citationsBlock.citations) {
+        expect(citation.sourceType).toBe('web');
+      }
+    }
+  });
+});
+
 describe('aiChatOrchestrator', () => {
   it('returns text and citations for recall-style questions', async () => {
     const harness = createHarness();
@@ -678,7 +1005,7 @@ describe('aiChatOrchestrator', () => {
         { role: 'user', content: '你好' },
         { role: 'assistant', content: '你好呀。' },
       ],
-    }));
+    }), undefined);
   });
 
   it('falls back to parse clarifications when freeform chat fails on empty capture', async () => {
@@ -787,7 +1114,7 @@ describe('aiChatOrchestrator', () => {
       mcp: false,
     });
 
-    expect(result.assistantMessage.text).toContain('联网搜索还没有配置');
+    expect(result.assistantMessage.text).toContain('联网搜索还没有就绪');
     expect(result.assistantMessage.blocks.some((block) => block.kind === 'citations')).toBe(false);
   });
 
@@ -807,7 +1134,7 @@ describe('aiChatOrchestrator', () => {
       mcp: false,
     });
 
-    expect(result.assistantMessage.text).toContain('联网搜索还没有配置');
+    expect(result.assistantMessage.text).toContain('联网搜索还没有就绪');
     expect(result.assistantMessage.text).not.toContain('已完成联网搜索');
     expect(result.assistantMessage.blocks.some((block) => block.kind === 'citations')).toBe(false);
   });

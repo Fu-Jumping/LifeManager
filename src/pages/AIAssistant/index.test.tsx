@@ -38,6 +38,7 @@ const {
   confirmSleepCandidateMock,
   confirmDietCandidateMock,
   confirmWaterCandidateMock,
+  confirmCourseExceptionMock,
   saveMemoryDraftAsPendingMock,
   confirmMemoryDraftMock,
   updateMemoryCardMock,
@@ -78,6 +79,7 @@ const {
   confirmSleepCandidateMock: vi.fn(async () => ({})),
   confirmDietCandidateMock: vi.fn(async () => ({})),
   confirmWaterCandidateMock: vi.fn(async () => ({})),
+  confirmCourseExceptionMock: vi.fn(async () => ({})),
   saveMemoryDraftAsPendingMock: vi.fn(async () => ({})),
   confirmMemoryDraftMock: vi.fn(async () => ({})),
   updateMemoryCardMock: vi.fn(async () => ({})),
@@ -161,6 +163,7 @@ vi.mock('../../commands/aiAssistant', () => ({
   confirmSleepCandidate: confirmSleepCandidateMock,
   confirmDietCandidate: confirmDietCandidateMock,
   confirmWaterCandidate: confirmWaterCandidateMock,
+  confirmCourseException: confirmCourseExceptionMock,
 }));
 
 vi.mock('../../commands/aiMemory', () => ({
@@ -605,7 +608,7 @@ const parseIntoWorkbench = async (
   await waitFor(() => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       input: 'parse this input',
-    }));
+    }), undefined);
   });
 
   // 正式版信息架构：候选完整编辑在右侧详情栏，展开并切到候选页签后再断言/编辑。
@@ -678,7 +681,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '帮我记录一个任务',
-      }));
+      }), undefined);
     });
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
@@ -705,7 +708,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '帮我记录一个任务',
-      }));
+      }), undefined);
     });
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
     expect(screen.queryByText('先完成连接测试。')).not.toBeInTheDocument();
@@ -725,7 +728,7 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '你好',
         history: [],
-      }));
+      }), undefined);
     });
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
 
@@ -742,7 +745,7 @@ describe('AIAssistantPage', () => {
           { role: 'user', content: '你好' },
           { role: 'assistant', content: '这是助手的自由回复。' },
         ],
-      }));
+      }), undefined);
     });
   });
 
@@ -829,7 +832,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('switches the visible conversation when selecting a sidebar item', async () => {
-    const snapshot = createDefaultDbSnapshot({
+    let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [
         createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
         createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
@@ -937,7 +940,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '只发送问题',
-      }));
+      }), undefined);
     });
 
     await waitFor(() => {
@@ -1177,7 +1180,7 @@ describe('AIAssistantPage', () => {
 
   it('restores the last active conversation from the persisted pointer', async () => {
     window.localStorage.setItem(getAIChatActiveSessionStorageKey('source:ai-assistant'), 'session-a');
-    const snapshot = createDefaultDbSnapshot({
+    let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [
         createPersistedChatSession({ id: 'session-a', title: '上周的整理', updatedAt: '2026-05-24T09:00:00.000Z' }),
         createPersistedChatSession({ id: 'session-b', title: '任务拆解', updatedAt: '2026-05-24T11:00:00.000Z' }),
@@ -1245,6 +1248,37 @@ describe('AIAssistantPage', () => {
     expect(screen.getAllByText('模型失败').length).toBeGreaterThan(0);
     expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
     expect(screen.getByText('已改到明天')).toBeInTheDocument();
+  });
+
+  it('shows an undo badge for undone executions in the history tab (侧边栏#1)', async () => {
+    const session = createPersistedChatSession();
+    const snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [session],
+      aiActionExecutions: [
+        createPersistedActionExecution({
+          id: 'persisted-execution-undone',
+          commandName: 'task.updateFields',
+          undoneAt: '2026-05-24T10:00:00.000Z',
+        }),
+        createPersistedActionExecution({
+          id: 'persisted-execution-active',
+          commandName: 'task.updateFields',
+        }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async () => snapshot),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 打开右栏历史页签（默认页签即历史，可点击页签轨确保装配可达）。
+    await clickWithAct(await screen.findByRole('tab', { name: '历史' }));
+
+    // 已撤销执行带「已撤销」徽章（与流内 ExecutionCard 口径一致），未撤销执行无徽章。
+    expect(await screen.findByTestId('ai-inspector-history-undone-persisted-execution-undone')).toHaveTextContent('已撤销');
+    expect(screen.queryByTestId('ai-inspector-history-undone-persisted-execution-active')).toBeNull();
   });
 
   it('confirms a pending chat proposal, persists the execution, and undoes it', async () => {
@@ -1696,6 +1730,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: 'retry this parse',
         }),
+        undefined,
       );
     });
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
@@ -1787,7 +1822,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: 'turn this note into a task',
-      }));
+      }), undefined);
     });
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
@@ -1843,6 +1878,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: '明天下午三点',
         }),
+        undefined,
       );
     });
 
@@ -1861,6 +1897,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: '明天下午三点',
         }),
+        undefined,
       );
     });
 
@@ -1950,6 +1987,11 @@ describe('AIAssistantPage', () => {
 
     await changeWithAct(input, {
       value: '请帮我整理今天的内容\n\n另外补一句新的总结',
+    });
+    // ComposerBar 受控输入在失焦时才把草稿提交给页面状态，这里模拟失焦完成编辑提交。
+    await act(async () => {
+      fireEvent.blur(input);
+      await Promise.resolve();
     });
 
     await waitFor(() => {

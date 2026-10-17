@@ -8,50 +8,92 @@ import type {
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../types/ai';
+import type { AIChatStreamEvent } from '../types/aiStream';
+import { getElectronAPIWithAIStream } from '../types/aiStream';
+
+/** 流式消费选项：runId 关联订阅 ai:stream-delta 通道，onDelta 接收全部事件。 */
+export interface AIClientStreamOptions {
+  runId: string;
+  onDelta: (event: AIChatStreamEvent) => void;
+}
+
+/**
+ * 订阅 runId 流事件并执行 invoke；结束（含失败）后自动退订，避免泄漏。
+ * 无 preload 订阅能力（旧桥接/非 Electron 环境）时直接 invoke（整段兜底）。
+ */
+const withStreamSubscription = async <T>(
+  stream: AIClientStreamOptions | undefined,
+  invoke: () => Promise<T>,
+): Promise<T> => {
+  const electronAPI = getElectronAPIWithAIStream();
+  const runId = stream?.runId?.trim();
+  if (!electronAPI?.aiStreamSubscribe || !stream || !runId) {
+    return invoke();
+  }
+
+  const unsubscribe = electronAPI.aiStreamSubscribe(runId, stream.onDelta);
+  try {
+    return await invoke();
+  } finally {
+    unsubscribe();
+  }
+};
 
 export interface AIClientService {
   parseInput: (
     input: AIAssistantParseInput,
+    stream?: AIClientStreamOptions,
   ) => Promise<AIAssistantParseResult>;
   runCoach: (
     input: AIAssistantCoachInput,
+    stream?: AIClientStreamOptions,
   ) => Promise<AIAssistantCoachResponse>;
   runFreeformChat: (
     input: AIFreeformChatInput,
+    stream?: AIClientStreamOptions,
   ) => Promise<AIFreeformChatResponse>;
   runReflection: (
     input: AIReflectionLetterInput,
+    stream?: AIClientStreamOptions,
   ) => Promise<AIReflectionLetterResponse>;
 }
 
 export const createAIClientService = (): AIClientService => ({
-  parseInput: async (input) => {
-    if (!window.electronAPI?.aiParseInput) {
+  parseInput: async (input, stream) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiParseInput) {
       throw new Error('aiParseInput is unavailable');
     }
 
-    return window.electronAPI.aiParseInput(input);
+    return withStreamSubscription(stream, () =>
+      electronAPI.aiParseInput!(input, stream?.runId));
   },
-  runCoach: async (input) => {
-    if (!window.electronAPI?.aiCoach) {
+  runCoach: async (input, stream) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiCoach) {
       throw new Error('aiCoach is unavailable');
     }
 
-    return window.electronAPI.aiCoach(input);
+    return withStreamSubscription(stream, () =>
+      electronAPI.aiCoach!(input, stream?.runId));
   },
-  runFreeformChat: async (input) => {
-    if (!window.electronAPI?.aiFreeformChat) {
+  runFreeformChat: async (input, stream) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiFreeformChat) {
       throw new Error('aiFreeformChat is unavailable');
     }
 
-    return window.electronAPI.aiFreeformChat(input);
+    return withStreamSubscription(stream, () =>
+      electronAPI.aiFreeformChat!(input, stream?.runId));
   },
-  runReflection: async (input) => {
-    if (!window.electronAPI?.aiGenerateReflectionLetter) {
+  runReflection: async (input, stream) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiGenerateReflectionLetter) {
       throw new Error('aiGenerateReflectionLetter is unavailable');
     }
 
-    return window.electronAPI.aiGenerateReflectionLetter(input);
+    return withStreamSubscription(stream, () =>
+      electronAPI.aiGenerateReflectionLetter!(input, stream?.runId));
   },
 });
 

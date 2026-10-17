@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   AIAssistantDefaultToolState,
@@ -12,6 +12,7 @@ import {
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
 import { ReasoningEffortSelect } from './ReasoningEffortSelect';
+import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 
 export interface ComposerBarProps {
@@ -29,8 +30,13 @@ export interface ComposerBarProps {
   placeholder?: string;
   /** 聚焦信号：数值递增时把焦点移回输入框（快捷入口预填 / 引用回填后触发）。 */
   focusSignal?: number;
+  /**
+   * 草稿提交通知（流式#6 输入草稿局部化）：击键只更新本组件本地 state，
+   * onChange 仅在失焦/发送/清空等「草稿落地」时机通知页面（草稿持久化镜像），
+   * 不再逐键驱动整页重渲染。
+   */
   onChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (text: string) => void;
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
   onReasoningEffortChange: (effort: AIModelReasoningEffort) => void;
@@ -50,13 +56,18 @@ const toggleTool = (
 /** 输入框自适应高度上限（px），与 CSS max-height 保持一致。 */
 const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
+/* 渲染计数测试观察走 ./useAIChatController 导出的 aiAssistantRenderCounters.composerBar
+ * （流式#6 渲染治理验收线；组件文件不能承载非组件导出，见该处注释）。 */
+
 /**
  * 输入区（主流智能体单卡结构）：上方自适应高度输入框，下方控件行
  * （模型 / 工具开关 / 快捷指令 / 清空上下文 + 圆形发送键）。
  * Enter 发送、Shift+Enter 换行；输入法组合输入中的 Enter 不触发发送。
  * 附件/语音按钮不渲染（应用无对应能力，不放置无行为控件）。
+ * memo 化（流式#6 渲染治理）：输入草稿为本地 state，页面侧回调 useCallback 化后，
+ * 流式 flush / 无关状态变化引发的整页重渲染不再重建输入区。
  */
-export const ComposerBar = ({
+export const ComposerBar = memo(function ComposerBar ({
   value,
   model,
   modelOptions,
@@ -78,8 +89,20 @@ export const ComposerBar = ({
   onToolStateChange,
   onQuickPhrase,
   onClearContext,
-}: ComposerBarProps) => {
+}: ComposerBarProps) {
+  // 渲染计数观察（流式#6 验收线）：effect 仅在输入区真实提交渲染时执行，
+  // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
+  useEffect(() => {
+    aiAssistantRenderCounters.composerBar += 1;
+  });
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // 输入草稿为本地 state：击键不再经过页面级 state（composerText 逐键驱动整页渲染）。
+  const [draft, setDraft] = useState(value);
+
+  // 外部预填/清空（value prop 变化）同步到本地草稿；击 keystroke 不改 value prop，不会回环。
+  useEffect(() => {
+    setDraft((current) => (current === value ? current : value));
+  }, [value]);
 
   useLayoutEffect(() => {
     const node = textareaRef.current;
@@ -88,7 +111,7 @@ export const ComposerBar = ({
     }
     node.style.height = 'auto';
     node.style.height = `${Math.min(node.scrollHeight, COMPOSER_INPUT_MAX_HEIGHT)}px`;
-  }, [value]);
+  }, [draft]);
 
   useEffect(() => {
     if (!focusSignal) {
@@ -96,6 +119,20 @@ export const ComposerBar = ({
     }
     textareaRef.current?.focus();
   }, [focusSignal]);
+
+  const commitDraft = (nextValue: string) => {
+    setDraft(nextValue);
+    onChange(nextValue);
+  };
+
+  const submitDraft = () => {
+    const text = draft.trim();
+    if (!text) {
+      return;
+    }
+    onSend(draft);
+    commitDraft('');
+  };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey) {
@@ -106,7 +143,7 @@ export const ComposerBar = ({
       return;
     }
     event.preventDefault();
-    onSend();
+    submitDraft();
   };
 
   return (
@@ -116,9 +153,10 @@ export const ComposerBar = ({
           ref={textareaRef}
           className="aiwb-composer__input"
           aria-label="AI 输入"
-          value={value}
+          value={draft}
           placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => onChange(draft)}
           onKeyDown={handleKeyDown}
           rows={2}
         />
@@ -189,7 +227,7 @@ export const ComposerBar = ({
             aria-label="发送"
             aria-busy={busy}
             data-busy={busy || undefined}
-            onClick={() => onSend()}
+            onClick={submitDraft}
           >
             <SendIcon size={16} strokeWidth={2.4} />
           </button>
@@ -197,4 +235,4 @@ export const ComposerBar = ({
       </div>
     </section>
   );
-};
+});;

@@ -24,6 +24,7 @@ import type {
 } from '../providerRegistry';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
+  createSseDeltaFeeder,
   parseChatCompletionsStructuredBodyWithMeta,
   parseResponsesStructuredBodyWithMeta,
   extractChatPlainTextWithMeta,
@@ -31,6 +32,9 @@ import {
 } from './structuredOutput';
 import type {
   PlainTextWithReasoning,
+  ProviderChatRequestWithStream,
+  ProviderParseRequestWithStream,
+  ProviderStreamDeltaCallbacks,
   StructuredBodyWithReasoning,
 } from './structuredOutput';
 
@@ -59,6 +63,182 @@ const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
   return undefined;
 };
 
+/* ---------- 流式超时拆分：首字节超时 + chunk 间隔超时（替代全程总超时） ---------- */
+
+export const STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000;
+export const STREAM_CHUNK_INTERVAL_TIMEOUT_MS = 45_000;
+
+export interface StreamTimeoutOptions {
+  firstByteTimeoutMs?: number;
+  chunkIntervalTimeoutMs?: number;
+  setTimeoutImpl?: typeof setTimeout;
+  clearTimeoutImpl?: typeof clearTimeout;
+}
+
+export interface StreamTimeoutController {
+  signal: AbortSignal;
+  /** 响应头到达：解除首字节超时，启动 chunk 间隔计时。 */
+  onHeaders: () => void;
+  /** 每收到一段 body：重置 chunk 间隔计时。 */
+  onChunk: () => void;
+  dispose: () => void;
+}
+
+const abortWithTimeout = (controller: AbortController, stage: string): void => {
+  const reason = new Error(`stream timeout: ${stage}`);
+  reason.name = 'TimeoutError';
+  controller.abort(reason);
+};
+
+export const createStreamTimeoutController = (
+  options: StreamTimeoutOptions = {},
+): StreamTimeoutController => {
+  const setTimeoutImpl = options.setTimeoutImpl ?? setTimeout;
+  const clearTimeoutImpl = options.clearTimeoutImpl ?? clearTimeout;
+  const firstByteTimeoutMs = options.firstByteTimeoutMs ?? STREAM_FIRST_BYTE_TIMEOUT_MS;
+  const chunkIntervalTimeoutMs = options.chunkIntervalTimeoutMs ?? STREAM_CHUNK_INTERVAL_TIMEOUT_MS;
+  const controller = new AbortController();
+  let chunkTimer: ReturnType<typeof setTimeout> | null = null;
+  const firstByteTimer = setTimeoutImpl(
+    () => abortWithTimeout(controller, 'first-byte'),
+    firstByteTimeoutMs,
+  );
+
+  const resetChunkTimer = () => {
+    if (chunkTimer !== null) {
+      clearTimeoutImpl(chunkTimer);
+    }
+    chunkTimer = setTimeoutImpl(
+      () => abortWithTimeout(controller, 'chunk-interval'),
+      chunkIntervalTimeoutMs,
+    );
+  };
+
+  return {
+    signal: controller.signal,
+    onHeaders: () => {
+      clearTimeoutImpl(firstByteTimer);
+      resetChunkTimer();
+    },
+    onChunk: resetChunkTimer,
+    dispose: () => {
+      clearTimeoutImpl(firstByteTimer);
+      if (chunkTimer !== null) {
+        clearTimeoutImpl(chunkTimer);
+      }
+    },
+  };
+};
+
+/**
+ * 流式响应体读取：逐 chunk 解码并喂给 SSE delta feeder（有订阅者时实时上屏），
+ * 同时返回完整文本供既有整段解析路径产出最终结果。body 不可读（异常环境/测试替身）
+ * 时回退一次 text()，行为与旧实现一致。
+ */
+export const readStreamingResponseText = async (
+  response: Response,
+  deps: {
+    timeout: StreamTimeoutController;
+    feeder: ReturnType<typeof createSseDeltaFeeder> | null;
+  },
+): Promise<string> => {
+  deps.timeout.onHeaders();
+  const body = response.body;
+  if (!body || typeof body.getReader !== 'function') {
+    const text = await response.text();
+    deps.timeout.onChunk();
+    deps.feeder?.push(text);
+    deps.feeder?.end();
+    return text;
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let fullText = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      deps.timeout.onChunk();
+      const chunkText = decoder.decode(value, { stream: true });
+      fullText += chunkText;
+      deps.feeder?.push(chunkText);
+    }
+    const tail = decoder.decode();
+    if (tail) {
+      fullText += tail;
+      deps.feeder?.push(tail);
+    }
+    deps.feeder?.end();
+  } catch (error) {
+    // 拆分超时中断发生在读流阶段：与请求阶段一致归一化为 timeout（上层按重试语义处理）。
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+    throw error;
+  } finally {
+    deps.timeout.dispose();
+  }
+  return fullText;
+};
+
+/** 发起请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout 不变。 */
+const postJsonWithStreamSupport = async (
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  body: Record<string, unknown>,
+  request: { timeoutMs: number; enableStreaming?: boolean },
+  surface: AIValidationSurface,
+  timeouts: StreamTimeoutOptions,
+): Promise<{ response: Response; timeout: StreamTimeoutController | null }> => {
+  if (request.enableStreaming !== true) {
+    return {
+      response: await postJson(fetchImpl, url, headers, body, request.timeoutMs, surface),
+      timeout: null,
+    };
+  }
+
+  const timeout = createStreamTimeoutController(timeouts);
+  try {
+    const response = await postJson(
+      fetchImpl,
+      url,
+      headers,
+      body,
+      request.timeoutMs,
+      surface,
+      timeout.signal,
+    );
+    return { response, timeout };
+  } catch (error) {
+    timeout.dispose();
+    throw error;
+  }
+};
+
+/** 流式成功响应读取 + 既有整段解析（最终结果语义与旧路径完全一致）。 */
+const readAndParseStreamingBody = async <T>(
+  response: Response,
+  surface: AIValidationSurface,
+  timeout: StreamTimeoutController,
+  onDelta: ProviderStreamDeltaCallbacks | undefined,
+  parse: (text: string, callbacks?: ProviderStreamDeltaCallbacks) => T,
+): Promise<T> => {
+  try {
+    const feeder = onDelta
+      ? createSseDeltaFeeder({ forResponses: surface === 'responses' }, onDelta)
+      : null;
+    const text = await readStreamingResponseText(response, { timeout, feeder });
+    // 回调只由 feeder 实时派发一次；最终整段解析不再重放，避免上层增量翻倍。
+    return parse(text);
+  } finally {
+    timeout.dispose();
+  }
+};
+
 const postJson = async (
   fetchImpl: typeof fetch,
   url: string,
@@ -66,6 +246,7 @@ const postJson = async (
   body: Record<string, unknown>,
   timeoutMs: number,
   surface: AIValidationSurface,
+  signalOverride?: AbortSignal,
 ): Promise<Response> => {
   try {
     return await fetchImpl(url, {
@@ -75,7 +256,7 @@ const postJson = async (
         ...headers,
       },
       body: JSON.stringify(body),
-      signal: createAbortSignal(timeoutMs),
+      signal: signalOverride ?? createAbortSignal(timeoutMs),
     });
   } catch (error) {
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
@@ -310,8 +491,11 @@ const parseStructuredResult = async (
 
 export const createOpenAICompatibleProvider = (deps: {
   fetchImpl?: typeof fetch;
+  /** 流式拆分超时可注入（测试用短时长验证语义），缺省 20s 首包 / 45s 间隔。 */
+  streamTimeouts?: StreamTimeoutOptions;
 } = {}): AIProviderAdapter => {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const streamTimeoutOptions: StreamTimeoutOptions = deps.streamTimeouts ?? {};
 
   return {
     kind: 'openai-compatible' satisfies AIProviderKind,
@@ -417,64 +601,70 @@ export const createOpenAICompatibleProvider = (deps: {
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
+      const { onDelta } = request as ProviderParseRequestWithStream;
 
-      const primaryResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
-        authHeaders,
-        buildParseBody(primarySurface, request),
-        request.timeoutMs,
-        primarySurface,
-      );
-
-      if (primaryResponse.ok) {
-        const structured = await parseStructuredResult(primarySurface, primaryResponse);
-        return {
-          surface: primarySurface,
-          message: getSuccessMessage(request.providerPreset, primarySurface, 'parse'),
-          ...(structured.reasoning ? { reasoning: structured.reasoning } : {}),
-          rawResult: structured.value,
-        };
-      }
-
-      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
-      const canFallback =
-        Boolean(fallbackSurface)
-        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
-
-      if (!canFallback) {
-        throw new ProviderValidationHttpError(
-          primaryResponse.status,
-          primaryErrorMessage,
-          primarySurface,
+      // 单个面上的完整请求：流式走拆分超时 + 逐 chunk 读取，非流式保持旧路径；
+      // HTTP 错误保留 ProviderValidationHttpError 语义供回退判定。
+      const requestAndConsumeParse = async (
+        surface: AIValidationSurface,
+      ): Promise<StructuredBodyWithReasoning> => {
+        const { response, timeout } = await postJsonWithStreamSupport(
+          fetchImpl,
+          `${request.baseUrl}${getSurfacePath(surface)}`,
+          authHeaders,
+          buildParseBody(surface, request),
+          request,
+          surface,
+          streamTimeoutOptions,
         );
-      }
 
-      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
-      const fallbackResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
-        authHeaders,
-        buildParseBody(resolvedFallbackSurface, request),
-        request.timeoutMs,
-        resolvedFallbackSurface,
-      );
+        if (!response.ok) {
+          timeout?.dispose();
+          throw new ProviderValidationHttpError(
+            response.status,
+            await parseErrorMessage(response),
+            surface,
+          );
+        }
 
-      if (!fallbackResponse.ok) {
-        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
-        throw new ProviderValidationHttpError(
-          fallbackResponse.status,
-          fallbackErrorMessage,
-          resolvedFallbackSurface,
+        if (!timeout) {
+          return parseStructuredResult(surface, response);
+        }
+
+        return readAndParseStreamingBody(
+          response,
+          surface,
+          timeout,
+          onDelta,
+          (text, callbacks) => (surface === 'responses'
+            ? parseResponsesStructuredBodyWithMeta(text, callbacks)
+            : parseChatCompletionsStructuredBodyWithMeta(text, callbacks)),
         );
+      };
+
+      let usedSurface = primarySurface;
+      let structured: StructuredBodyWithReasoning;
+      try {
+        structured = await requestAndConsumeParse(primarySurface);
+      } catch (primaryError) {
+        const canFallback =
+          primaryError instanceof ProviderValidationHttpError
+          && Boolean(fallbackSurface)
+          && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
+
+        if (!canFallback) {
+          throw primaryError;
+        }
+
+        usedSurface = fallbackSurface as AIValidationSurface;
+        structured = await requestAndConsumeParse(usedSurface);
       }
 
-      const fallbackStructured = await parseStructuredResult(resolvedFallbackSurface, fallbackResponse);
       return {
-        surface: resolvedFallbackSurface,
-        message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'parse'),
-        ...(fallbackStructured.reasoning ? { reasoning: fallbackStructured.reasoning } : {}),
-        rawResult: fallbackStructured.value,
+        surface: usedSurface,
+        message: getSuccessMessage(request.providerPreset, usedSurface, 'parse'),
+        ...(structured.reasoning ? { reasoning: structured.reasoning } : {}),
+        rawResult: structured.value,
       };
     },
     runChat: async (
@@ -486,6 +676,7 @@ export const createOpenAICompatibleProvider = (deps: {
       const authHeaders = {
         Authorization: `Bearer ${request.apiKey}`,
       };
+      const { onDelta } = request as ProviderChatRequestWithStream;
       const { chatExtras, responsesExtras } = buildReasoningExtras(request);
       const historyMessages = request.messages.map((message) => ({
         role: message.role,
@@ -525,63 +716,66 @@ export const createOpenAICompatibleProvider = (deps: {
         };
       };
 
-      const primaryResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
-        authHeaders,
-        buildChatBody(primarySurface),
-        request.timeoutMs,
-        primarySurface,
-      );
-
-      if (primaryResponse.ok) {
-        const chatMeta = await extractChatSurfaceMeta(primarySurface, primaryResponse);
-        return {
-          surface: primarySurface,
-          message: getChatSuccessMessage(request.providerPreset, primarySurface),
-          ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
-          text: chatMeta.value,
-        };
-      }
-
-      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
-      const canFallback =
-        Boolean(fallbackSurface)
-        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
-
-      if (!canFallback) {
-        throw new ProviderValidationHttpError(
-          primaryResponse.status,
-          primaryErrorMessage,
-          primarySurface,
+      const requestAndConsumeChat = async (
+        surface: AIValidationSurface,
+      ): Promise<PlainTextWithReasoning> => {
+        const { response, timeout } = await postJsonWithStreamSupport(
+          fetchImpl,
+          `${request.baseUrl}${getSurfacePath(surface)}`,
+          authHeaders,
+          buildChatBody(surface),
+          request,
+          surface,
+          streamTimeoutOptions,
         );
-      }
 
-      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
-      const fallbackResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
-        authHeaders,
-        buildChatBody(resolvedFallbackSurface),
-        request.timeoutMs,
-        resolvedFallbackSurface,
-      );
+        if (!response.ok) {
+          timeout?.dispose();
+          throw new ProviderValidationHttpError(
+            response.status,
+            await parseErrorMessage(response),
+            surface,
+          );
+        }
 
-      if (!fallbackResponse.ok) {
-        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
-        throw new ProviderValidationHttpError(
-          fallbackResponse.status,
-          fallbackErrorMessage,
-          resolvedFallbackSurface,
+        if (!timeout) {
+          return extractChatSurfaceMeta(surface, response);
+        }
+
+        return readAndParseStreamingBody(
+          response,
+          surface,
+          timeout,
+          onDelta,
+          (text, callbacks) => (surface === 'responses'
+            ? extractResponsesPlainTextWithMeta(text, callbacks)
+            : extractChatPlainTextWithMeta(text, callbacks)),
         );
+      };
+
+      let usedSurface = primarySurface;
+      let chatMeta: PlainTextWithReasoning;
+      try {
+        chatMeta = await requestAndConsumeChat(primarySurface);
+      } catch (primaryError) {
+        const canFallback =
+          primaryError instanceof ProviderValidationHttpError
+          && Boolean(fallbackSurface)
+          && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
+
+        if (!canFallback) {
+          throw primaryError;
+        }
+
+        usedSurface = fallbackSurface as AIValidationSurface;
+        chatMeta = await requestAndConsumeChat(usedSurface);
       }
 
-      const fallbackChatMeta = await extractChatSurfaceMeta(resolvedFallbackSurface, fallbackResponse);
       return {
-        surface: resolvedFallbackSurface,
-        message: getChatSuccessMessage(request.providerPreset, resolvedFallbackSurface),
-        ...(fallbackChatMeta.reasoning ? { reasoning: fallbackChatMeta.reasoning } : {}),
-        text: fallbackChatMeta.value,
+        surface: usedSurface,
+        message: getChatSuccessMessage(request.providerPreset, usedSurface),
+        ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
+        text: chatMeta.value,
       };
     },
   };

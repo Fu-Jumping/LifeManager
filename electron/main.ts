@@ -6,6 +6,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
+import { setupAIStreamBridge } from './ai/streamBridge';
+import { setupAIWebSearch } from './ai/webSearch';
 import { setupAICoach } from './ai/coach';
 import { setupAIFreeformChat } from './ai/freeformChat';
 import { setupAIReflection } from './ai/reflection';
@@ -612,6 +614,8 @@ if (acquiredSingleInstanceLock) {
     setupSyncState(),
   ]);
   setupAiSecretStore();
+  setupAIStreamBridge({ getWindow: () => mainWindow });
+  setupAIWebSearch();
   setupAIModelDiscovery();
   setupAIProviderValidation();
   setupAIInputParsing();

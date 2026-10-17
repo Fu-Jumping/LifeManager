@@ -224,7 +224,8 @@ export type AIMemoryEvidenceSourceType =
   | 'focus'
   | 'semester'
   | 'countdown'
-  | 'systemSummary';
+  | 'systemSummary'
+  | 'web';
 
 export interface AIMemoryEvidenceRef {
   sourceType: AIMemoryEvidenceSourceType;
@@ -777,13 +778,6 @@ export type AIActionProposalStatus =
   | 'undone'
   | 'blocked';
 
-export interface AIAnalysisMetric {
-  label: string;
-  value: string;
-  trend?: 'up' | 'down' | 'flat' | 'unknown';
-  evidenceRefs?: string[];
-}
-
 export interface AIToolCallTrace {
   id: string;
   toolName: string;
@@ -799,7 +793,7 @@ export interface AIToolCallTrace {
 export type AIChatBlock =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string }
-  | { kind: 'analysis-summary'; title: string; summary: string; metrics?: AIAnalysisMetric[] }
+  | { kind: 'analysis-summary'; title: string; summary: string }
   | { kind: 'citations'; citations: AIAssistantCitation[] }
   | { kind: 'candidate-set'; payload: AIAssistantParsePayload }
   | { kind: 'action-proposal'; proposalIds: string[] }

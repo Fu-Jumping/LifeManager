@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import {
   FileTextIcon,
@@ -22,6 +22,7 @@ import {
 } from './chatCards';
 import { getModelModeLabel } from './chatCardUtils';
 import { isReflectionProposalId } from '../../services/reflectionActionBridge';
+import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { AIClarificationAnswerInput } from './useAIChatController';
@@ -46,8 +47,11 @@ export interface ChatMessageListProps {
   busy?: boolean;
   /** 进行时阶段文案（按已开启工具定制），缺省为通用三段。 */
   pendingPhases?: string[];
-  /** 候选组批量确认/忽略：由页面按现有命令边界编排（批量仅覆盖低风险新建类）。 */
-  onConfirmAllCandidates: (payload: AIAssistantParsePayload) => void;
+  /**
+   * 候选组批量确认/忽略：通知型回调（侧边栏#4）——页面读取右栏当前编辑值
+   * （parseResult.parsed）执行确认，不信任消息块内的快照 payload。
+   */
+  onConfirmAllCandidates: () => void;
   onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
   onInspect: (selection: AIInspectorSelection) => void;
   onConfirmProposal: (proposalId: string) => void;
@@ -59,6 +63,33 @@ export interface ChatMessageListProps {
   /** 引用用户消息：把原文回填输入框，由页面负责聚焦。 */
   onEditUserMessage?: (text: string) => void;
 }
+
+/**
+ * 单条消息行共享 props 子集（流式#1 渲染收敛）：行内渲染真正需要的字段。
+ * 列表层以 useMemo 派生并在消息数组变化时保持引用稳定，配合 ChatMessageItem
+ * 的 memo 把每 flush 重渲染收敛到流式那一行。
+ */
+export interface ChatMessageRowSharedProps {
+  proposals: AIActionProposal[];
+  executions: AIActionExecution[];
+  /** 复盘信件数据源：reflection-letter 块按 letterId 查找渲染。 */
+  reflectionLetters?: ReflectionLetter[];
+  /** 消息头模式徽章（只展示，不可切换）。 */
+  runtimeMode: AIModelRuntimeMode;
+  onConfirmAllCandidates: () => void;
+  onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
+  onInspect: (selection: AIInspectorSelection) => void;
+  onConfirmProposal: (proposalId: string) => void;
+  onRejectProposal: (proposalId: string) => void;
+  onUndoExecution: (executionId: string) => void;
+  onAnswerClarification: (input: AIClarificationAnswerInput) => void;
+  onRetry?: (text: string) => void;
+  onEditUserMessage?: (text: string) => void;
+}
+
+/* ---------- 渲染收敛（流式#1） ----------
+ * 渲染计数测试观察统一走 ./useAIChatController 导出的 aiAssistantRenderCounters
+ * （组件文件不能承载非组件导出，见该处注释）。 */
 
 const formatTime = (iso: string): string => {
   const date = new Date(iso);
@@ -127,6 +158,9 @@ const PendingIndicator = ({ phases }: { phases: string[] }) => {
 /** 思考内容收拢高度：超过该高度时渐进披露（收拢 + 底部渐隐 + 展开按钮）。 */
 const THINKING_CLAMP_HEIGHT = 200;
 
+/** 思考文本未展开态的渲染上限（流式#6）：只渲染最近 2000 字符压平文本节点成本，展开后全量。 */
+const THINKING_TAIL_CHARS = 2000;
+
 interface ProcessStep {
   key: string;
   label: string;
@@ -146,13 +180,19 @@ const ThinkingContent = ({ text }: { text: string }) => {
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
+  // 流式#6：未展开态只渲染思考文本最近 2000 字符（头部以省略号占位），
+  // 每次思考 delta flush 只替换小体积文本节点；展开后渲染全量原文。
+  const displayText = expanded || text.length <= THINKING_TAIL_CHARS
+    ? text
+    : `……${text.slice(-THINKING_TAIL_CHARS)}`;
+
   useLayoutEffect(() => {
     const el = bodyRef.current;
     if (!el) {
       return;
     }
     setOverflowing(el.scrollHeight > THINKING_CLAMP_HEIGHT + 8);
-  }, [text]);
+  }, [displayText]);
 
   return (
     <>
@@ -167,7 +207,7 @@ const ThinkingContent = ({ text }: { text: string }) => {
           role="region"
           aria-label="思考过程内容"
         >
-          {text}
+          {displayText}
         </div>
       </div>
       {overflowing ? (
@@ -187,7 +227,7 @@ const ThinkingContent = ({ text }: { text: string }) => {
 
 const buildProcessSteps = (
   message: AIChatMessage,
-  props: ChatMessageListProps,
+  shared: ChatMessageRowSharedProps,
 ): ProcessStep[] => {
   const steps: ProcessStep[] = [];
 
@@ -223,16 +263,6 @@ const buildProcessSteps = (
             <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
               {block.summary}
             </p>
-            {block.metrics?.length ? (
-              <ul className="aiwb-summary-list" style={{ marginTop: 10 }}>
-                {block.metrics.map((metric) => (
-                  <li key={metric.label} className="aiwb-summary-row">
-                    <span className="aiwb-summary-row__group">{metric.label}</span>
-                    <span className="aiwb-summary-row__text">{metric.value}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
           </section>
         ),
       });
@@ -250,7 +280,7 @@ const buildProcessSteps = (
                 type="button"
                 className="aiwb-chip"
                 aria-label={`查看依据 ${citation.label}`}
-                onClick={() => props.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
+                onClick={() => shared.onInspect({ tab: 'evidence', citationId: citation.evidenceId })}
               >
                 {citation.label}
               </button>
@@ -272,7 +302,7 @@ const buildProcessSteps = (
                 type="button"
                 className="aiwb-chip"
                 aria-label={`查看工具调用 ${toolCall.toolName}`}
-                onClick={() => props.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
+                onClick={() => shared.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
               >
                 {toolCall.toolName}
               </button>
@@ -289,8 +319,9 @@ const buildProcessSteps = (
 /**
  * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（思考/摘要/查看内容/调用工具）各自开合。
  * 最新一条 AI 回复默认自动展开（思考步骤一并展开），旧回复自动收回；用户手动操作过后只尊重手动状态。
+ * memo 化（流式#7）：steps 由 ChatMessageItem 以 useMemo 稳定引用，行内状态变化不牵动时间线重渲染。
  */
-const ActivityTrace = ({ steps, autoExpand = false }: {
+const ActivityTrace = memo(({ steps, autoExpand = false }: {
   steps: ProcessStep[];
   /** 该消息是否为流内最新一条 AI 回复（渲染层初始态语义，不落库）。 */
   autoExpand?: boolean;
@@ -401,7 +432,7 @@ const ActivityTrace = ({ steps, autoExpand = false }: {
       </div>
     </section>
   );
-};
+});
 
 /* ---------- 消息操作：复制 / 重试 / 引用 ---------- */
 
@@ -459,10 +490,21 @@ const CopyButton = ({
   );
 };
 
+/**
+ * AI 正文 markdown 块：按文本 memo（流式#6 渲染性能治理）。
+ * 同一文本的重复渲染直接跳过；配合 chatMarkdown 的 LRU 解析缓存，
+ * composer 击键引发的父级重渲染不再触发全列表 markdown 重解析。
+ */
+const AssistantMarkdownBlock = memo(
+  ({ text }: { text: string }) => (
+    <div className="aiwb-msg__rich">{renderChatMarkdown(text)}</div>
+  ),
+);
+
 const renderBlock = (
   block: AIChatBlock,
   message: AIChatMessage,
-  props: ChatMessageListProps,
+  shared: ChatMessageRowSharedProps,
 ) => {
   if (block.kind === 'text') {
     // 仅 AI 正文按 markdown-lite 排版；用户气泡维持纯文本 pre-wrap。
@@ -472,12 +514,10 @@ const renderBlock = (
       );
     }
     return (
-      <div
+      <AssistantMarkdownBlock
         key={`${message.id}-text`}
-        className="aiwb-msg__rich"
-      >
-        {renderChatMarkdown(block.text)}
-      </div>
+        text={block.text}
+      />
     );
   }
 
@@ -496,15 +536,15 @@ const renderBlock = (
       <CandidateGroupCard
         key={`${message.id}-candidates`}
         payload={block.payload}
-        onConfirmAll={() => props.onConfirmAllCandidates(block.payload)}
-        onIgnoreAll={() => props.onIgnoreAllCandidates(block.payload)}
-        onInspect={() => props.onInspect({ tab: 'candidates', blockId: message.id })}
+        onConfirmAll={() => shared.onConfirmAllCandidates()}
+        onIgnoreAll={() => shared.onIgnoreAllCandidates(block.payload)}
+        onInspect={() => shared.onInspect({ tab: 'candidates', blockId: message.id })}
       />
     );
   }
 
   if (block.kind === 'action-proposal') {
-    const selected = props.proposals.filter((proposal) =>
+    const selected = shared.proposals.filter((proposal) =>
       block.proposalIds.includes(proposal.id));
     const reflectionVariant = block.proposalIds.length > 0
       && block.proposalIds.every((proposalId) => isReflectionProposalId(proposalId));
@@ -513,12 +553,12 @@ const renderBlock = (
       <ActionProposalCards
         key={`${message.id}-actions`}
         proposals={selected}
-        executions={props.executions}
+        executions={shared.executions}
         variant={reflectionVariant ? 'reflection' : 'default'}
-        onConfirm={props.onConfirmProposal}
-        onReject={props.onRejectProposal}
-        onUndo={props.onUndoExecution}
-        onInspect={(proposalId) => props.onInspect({ tab: 'actions', proposalId })}
+        onConfirm={shared.onConfirmProposal}
+        onReject={shared.onRejectProposal}
+        onUndo={shared.onUndoExecution}
+        onInspect={(proposalId) => shared.onInspect({ tab: 'actions', proposalId })}
       />
     );
   }
@@ -526,13 +566,13 @@ const renderBlock = (
   if (block.kind === 'execution-status') {
     return (
       <div key={`${message.id}-executions`} className="aiwb-card-stack">
-        {props.executions
+        {shared.executions
           .filter((execution) => block.executionIds.includes(execution.id))
           .map((execution) => (
             <ExecutionCard
               key={execution.id}
               execution={execution}
-              onUndo={props.onUndoExecution}
+              onUndo={shared.onUndoExecution}
             />
           ))}
       </div>
@@ -544,13 +584,13 @@ const renderBlock = (
       <ClarificationCard
         key={`${message.id}-clarification`}
         questions={block.questions}
-        onAnswer={props.onAnswerClarification}
+        onAnswer={shared.onAnswerClarification}
       />
     );
   }
 
   if (block.kind === 'reflection-letter') {
-    const letter = (props.reflectionLetters ?? []).find((item) => item.id === block.letterId);
+    const letter = (shared.reflectionLetters ?? []).find((item) => item.id === block.letterId);
     if (!letter) {
       return null;
     }
@@ -559,7 +599,7 @@ const renderBlock = (
       <ReflectionLetterSummaryCard
         key={`${message.id}-letter`}
         letter={letter}
-        onInspect={(letterId) => props.onInspect({
+        onInspect={(letterId) => shared.onInspect({
           tab: 'evidence',
           citationId: letterId,
         })}
@@ -583,119 +623,196 @@ const findPrecedingUserText = (
   return '';
 };
 
-/** 消息流——用户右对齐胶囊气泡，AI 头像 + 内容列（工作过程/正文/卡片/操作）。 */
-export const ChatMessageList = (props: ChatMessageListProps) => (
-  <div className="aiwb-thread">
-    {props.messages.map((message, index) => (
-      message.role === 'user' ? (
-        <article
-          key={message.id}
-          className="aiwb-msg--user"
-          aria-label="我 消息"
-        >
-          <div className="aiwb-msg__row">
-            <div className="aiwb-msg__bubble">
-              {message.blocks.map((block, blockIndex) => (
-                <div key={`${message.id}-${block.kind}-${blockIndex}`}>
-                  {renderBlock(block, message, props)}
-                </div>
-              ))}
+/**
+ * 单条消息行（memo 化，流式#1）：props 引用不变时跳过重渲染。
+ * 真流式增量只更新 streaming 占位消息这一行；其余消息行在 composer 击键、
+ * 无关状态变化引发的父级重渲染中直接命中 memo 缓存。
+ * 行间共享 props 由列表层 useMemo 派生（shared），消息数组随 flush 变化时
+ * 历史行 props 保持逐字段不变。
+ */
+export const ChatMessageItem = memo(function ChatMessageItem (item: {
+  message: AIChatMessage;
+  /** 是否为流内最新一条 AI 回复（工作过程自动展开语义）。 */
+  isLatest: boolean;
+  /** 失败重试文本（父级预解析，保持本组件免于依赖整个消息数组）。 */
+  retryText: string;
+  shared: ChatMessageRowSharedProps;
+}) {
+  const { message, isLatest, retryText, shared } = item;
+  // 渲染计数观察（流式#1 验收线）：effect 仅在本行真实提交渲染时执行，
+  // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
+  useEffect(() => {
+    aiAssistantRenderCounters.chatMessageItem += 1;
+  });
+  // 流式#7：工作过程步骤列表按消息与共享 props 记忆化，行内重渲染不再逐步重建 ReactNode。
+  const processSteps = useMemo(
+    () => buildProcessSteps(message, shared),
+    [message, shared],
+  );
+  return (message.role === 'user' ? (
+    <article
+      className="aiwb-msg--user"
+      aria-label="我 消息"
+      data-message-id={message.id}
+    >
+      <div className="aiwb-msg__row">
+        <div className="aiwb-msg__bubble">
+          {message.blocks.map((block, blockIndex) => (
+            <div key={`${message.id}-${block.kind}-${blockIndex}`}>
+              {renderBlock(block, message, shared)}
             </div>
-            <span className="aiwb-avatar aiwb-avatar--user" aria-hidden="true">
-              <UserIcon size={16} strokeWidth={2.1} />
-            </span>
+          ))}
+        </div>
+        <span className="aiwb-avatar aiwb-avatar--user" aria-hidden="true">
+          <UserIcon size={16} strokeWidth={2.1} />
+        </span>
+      </div>
+      <span className="aiwb-msg__actions aiwb-msg__actions--user">
+        <CopyButton text={message.text ?? ''} label="复制消息" />
+        {shared.onEditUserMessage ? (
+          <button
+            type="button"
+            className="aiwb-msg__action"
+            aria-label="引用到输入框"
+            onClick={() => shared.onEditUserMessage?.(message.text ?? '')}
+          >
+            <PenLineIcon size={13} strokeWidth={2.1} />
+            <span>引用</span>
+          </button>
+        ) : null}
+      </span>
+      {message.errorMessage ? (
+        <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+      ) : (
+        <span className="aiwb-msg__time aiwb-msg__time--user">
+          {formatTime(message.createdAt)}
+        </span>
+      )}
+    </article>
+  ) : (
+    <article
+      className="aiwb-msg--assistant"
+      aria-label="AI 助手 消息"
+      data-message-id={message.id}
+    >
+      <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
+        <LeafIcon size={18} strokeWidth={2.1} />
+      </span>
+      <div className="aiwb-msg__content">
+        {processSteps.length >= 1 ? (
+          <ActivityTrace
+            steps={processSteps}
+            autoExpand={isLatest}
+          />
+        ) : null}
+        {message.blocks.map((block, blockIndex) => (
+          <div key={`${message.id}-${block.kind}-${blockIndex}`}>
+            {renderBlock(block, message, shared)}
           </div>
-          <span className="aiwb-msg__actions aiwb-msg__actions--user">
-            <CopyButton text={message.text ?? ''} label="复制消息" />
-            {props.onEditUserMessage ? (
+        ))}
+        {message.status === 'streaming' && !(message.text ?? '').trim() ? (
+          <div className="aiwb-pending" role="status" data-testid="ai-chat-streaming-empty">
+            <span className="aiwb-pending__dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="aiwb-pending__text">正在生成…</span>
+          </div>
+        ) : null}
+        <span className="aiwb-msg__foot">
+          <span className="aiwb-msg__time">{formatTime(message.createdAt)}</span>
+          <span
+            className={`aiwb-msg__meta${
+              message.status === 'streaming'
+                ? ' aiwb-msg__status--streaming'
+                : message.status === 'failed'
+                  ? ' aiwb-msg__status--failed'
+                  : ''
+            }`}
+            data-status={message.status}
+          >
+            {getStatusMetaText(message.status, shared.runtimeMode)}
+          </span>
+          <span className="aiwb-msg__actions">
+            <CopyButton text={message.text ?? ''} />
+            {message.status === 'failed' && shared.onRetry && retryText ? (
               <button
                 type="button"
                 className="aiwb-msg__action"
-                aria-label="引用到输入框"
-                onClick={() => props.onEditUserMessage?.(message.text ?? '')}
+                aria-label="重试"
+                onClick={() => shared.onRetry?.(retryText)}
               >
-                <PenLineIcon size={13} strokeWidth={2.1} />
-                <span>引用</span>
+                <RetryIcon size={13} strokeWidth={2.1} />
+                <span>重试</span>
               </button>
             ) : null}
           </span>
-          {message.errorMessage ? (
-            <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
-          ) : (
-            <span className="aiwb-msg__time aiwb-msg__time--user">
-              {formatTime(message.createdAt)}
-            </span>
-          )}
-        </article>
-      ) : (
-        <article
+        </span>
+        {message.errorMessage ? (
+          <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+        ) : null}
+      </div>
+    </article>
+  ));
+});
+
+/**
+ * 消息流——用户右对齐胶囊气泡，AI 头像 + 内容列（工作过程/正文/卡片/操作）。
+ * memo 化（流式#1）：页面侧回调 useCallback 化后，流式 flush 引发的页面重渲染
+ * 在本层直接命中缓存；isLatest 在列表层预计算，行组件不依赖整个消息数组。
+ */
+export const ChatMessageList = memo(function ChatMessageList (props: ChatMessageListProps) {
+  // 行间共享 props 派生：不含 messages/busy/pendingPhases（行组件不需要），
+  // 流式 flush 只改 messages 时 shared 引用不变 → 非流式历史行全部命中 memo。
+  const shared = useMemo<ChatMessageRowSharedProps>(() => ({
+    proposals: props.proposals,
+    executions: props.executions,
+    reflectionLetters: props.reflectionLetters,
+    runtimeMode: props.runtimeMode,
+    onConfirmAllCandidates: props.onConfirmAllCandidates,
+    onIgnoreAllCandidates: props.onIgnoreAllCandidates,
+    onInspect: props.onInspect,
+    onConfirmProposal: props.onConfirmProposal,
+    onRejectProposal: props.onRejectProposal,
+    onUndoExecution: props.onUndoExecution,
+    onAnswerClarification: props.onAnswerClarification,
+    onRetry: props.onRetry,
+    onEditUserMessage: props.onEditUserMessage,
+  }), [
+    props.proposals,
+    props.executions,
+    props.reflectionLetters,
+    props.runtimeMode,
+    props.onConfirmAllCandidates,
+    props.onIgnoreAllCandidates,
+    props.onInspect,
+    props.onConfirmProposal,
+    props.onRejectProposal,
+    props.onUndoExecution,
+    props.onAnswerClarification,
+    props.onRetry,
+    props.onEditUserMessage,
+  ]);
+
+  return (
+    <div className="aiwb-thread">
+      {props.messages.map((message, index) => (
+        <ChatMessageItem
           key={message.id}
-          className="aiwb-msg--assistant"
-          aria-label="AI 助手 消息"
-        >
-          <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
-            <LeafIcon size={18} strokeWidth={2.1} />
-          </span>
-          <div className="aiwb-msg__content">
-            {(() => {
-              const processSteps = buildProcessSteps(message, props);
-              return processSteps.length >= 1
-                ? (
-                  <ActivityTrace
-                    steps={processSteps}
-                    autoExpand={index === props.messages.length - 1}
-                  />
-                )
-                : null;
-            })()}
-            {message.blocks.map((block, blockIndex) => (
-              <div key={`${message.id}-${block.kind}-${blockIndex}`}>
-                {renderBlock(block, message, props)}
-              </div>
-            ))}
-            <span className="aiwb-msg__foot">
-              <span className="aiwb-msg__time">{formatTime(message.createdAt)}</span>
-              <span
-                className={`aiwb-msg__meta${
-                  message.status === 'streaming'
-                    ? ' aiwb-msg__status--streaming'
-                    : message.status === 'failed'
-                      ? ' aiwb-msg__status--failed'
-                      : ''
-                }`}
-                data-status={message.status}
-              >
-                {getStatusMetaText(message.status, props.runtimeMode)}
-              </span>
-              <span className="aiwb-msg__actions">
-                <CopyButton text={message.text ?? ''} />
-                {message.status === 'failed' && props.onRetry ? (
-                  <button
-                    type="button"
-                    className="aiwb-msg__action"
-                    aria-label="重试"
-                    onClick={() => {
-                      const retryText = findPrecedingUserText(props.messages, index);
-                      if (retryText) {
-                        props.onRetry?.(retryText);
-                      }
-                    }}
-                  >
-                    <RetryIcon size={13} strokeWidth={2.1} />
-                    <span>重试</span>
-                  </button>
-                ) : null}
-              </span>
-            </span>
-            {message.errorMessage ? (
-              <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
-            ) : null}
-          </div>
-        </article>
-      )
-    ))}
-    {props.busy ? (
-      <PendingIndicator key="ai-chat-pending-row" phases={props.pendingPhases ?? [...PENDING_PHASES]} />
-    ) : null}
-  </div>
-);
+          message={message}
+          isLatest={index === props.messages.length - 1}
+          retryText={
+            message.role === 'assistant' && message.status === 'failed'
+              ? findPrecedingUserText(props.messages, index)
+              : ''
+          }
+          shared={shared}
+        />
+      ))}
+      {props.busy ? (
+        <PendingIndicator key="ai-chat-pending-row" phases={props.pendingPhases ?? [...PENDING_PHASES]} />
+      ) : null}
+    </div>
+  );
+});

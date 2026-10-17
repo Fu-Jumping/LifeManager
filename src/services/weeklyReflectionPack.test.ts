@@ -1,10 +1,89 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { DBData, ReflectionLetter } from '../types';
-import { buildWeeklyReflectionPack } from './weeklyReflectionPack';
+import type { WeeklyReflectionPack } from '../types/ai';
+import {
+  buildWeeklyReflectionPack,
+  verifyReflectionLetterNumbers,
+} from './weeklyReflectionPack';
 
 const WEEK_START = '2026-03-09';
 const WEEK_END = '2026-03-15';
+
+// 与 wellnessTrends summarizeSleepTrend/summarizeWaterTrend/summarizeDietTrend
+// 的真实 summary 输出格式逐字对齐（含锚点措辞），保证回验核对的是线上同款文本。
+const createPackWithSummaries = (overrides: Partial<WeeklyReflectionPack> = {}): WeeklyReflectionPack => ({
+  weekStart: WEEK_START,
+  weekEnd: WEEK_END,
+  coverage: {
+    task: 1,
+    focus: 0.71,
+    sleep: 0.86,
+    diet: 0.86,
+    water: 0.71,
+    habit: 0.43,
+    journal: 0.29,
+  },
+  derivedFrom: ['tasks', 'sleepRecords', 'waterRecords', 'dietRecords'],
+  taskSummary: '本周任务 10 项，完成 6 项，跳过 1 项，完成率 60%',
+  focusSummary: '本周专注 300 分钟（约 5.0 小时），覆盖 5 天',
+  sleepSummary: '记录天数 6；平均睡眠时长 7h 15m；平均质量 3.5 / 5；逐日质量 03-10 3分；入睡波动 ±30 分钟；起床波动 ±20 分钟；恢复感均值 3.0 / 5；结构：夜间 7.3h + 午睡 0.2h；凌晨 0 点后入睡 1 天；少于 7 小时 2 天；建议继续保持固定入睡节奏，并持续补记。',
+  dietSummary: '早餐有记录 5 天；午餐有记录 4 天；晚餐有记录 6 天；加餐 2 次；最近 7 天总记录条数 15；建议继续把正餐与加餐分开记录，保持完整度。',
+  waterSummary: '记录天数 5；达标 3 天；平均摄入量 1400 ml；低于目标 70% 共 2 天；建议继续保持分段补水，并及时补齐漏记。',
+  habitSummary: '本周习惯打卡 3 次，覆盖 3 天',
+  journalMeta: { count: 2, entries: [] },
+  memoryCardTitles: [],
+  lastWeek: null,
+  ...overrides,
+});
+
+describe('verifyReflectionLetterNumbers', () => {
+  it('reports a mismatch when an observation repeats a frequency number that disagrees with the pack', () => {
+    // 评测 F10/F12 同源根因回归：信件称「01:00 以后入睡 4 天」而 pack 重算为 1 天。
+    const mismatches = verifyReflectionLetterNumbers(
+      '01:00 以后入睡 4 天，作息整体偏晚。',
+      createPackWithSummaries(),
+    );
+
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0]).toContain('凌晨');
+    expect(mismatches[0]).toContain('4');
+    expect(mismatches[0]).toContain('1');
+  });
+
+  it('returns an empty list when all repeated numbers match the pack', () => {
+    const mismatches = verifyReflectionLetterNumbers(
+      '凌晨 0 点后入睡 1 天，少于 7 小时 2 天。'
+        + '饮水达标 3 天，日均摄入 1400 ml。'
+        + '早餐有记录 5 天，晚餐有记录 6 天，加餐 2 次。',
+      createPackWithSummaries(),
+    );
+
+    expect(mismatches).toEqual([]);
+  });
+
+  it('returns an empty list for observations without verifiable numbers', () => {
+    const mismatches = verifyReflectionLetterNumbers(
+      '作息整体偏晚，早餐经常来不及吃，需要调整节奏。',
+      createPackWithSummaries(),
+    );
+
+    expect(mismatches).toEqual([]);
+  });
+
+  it('skips claims whose anchor is missing from the pack summary (no false positives)', () => {
+    const pack = createPackWithSummaries({
+      waterSummary: '记录天数 0；目前没有足够依据判断饮水趋势；建议先补齐日常饮水记录，再判断趋势。',
+    });
+
+    const mismatches = verifyReflectionLetterNumbers(
+      '饮水达标 4 天，比预期好。',
+      pack,
+    );
+
+    expect(mismatches).toEqual([]);
+  });
+});
 
 const createBaseSnapshot = (): DBData => ({
   tasks: [],

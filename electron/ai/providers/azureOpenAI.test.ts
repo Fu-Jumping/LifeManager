@@ -380,3 +380,105 @@ describe('azure-openai provider reasoning capture', () => {
     expect(result.reasoning).toBe('对话前的思考');
   });
 });
+
+describe('azure-openai provider true streaming deltas & split timeouts', () => {
+  it('dispatches live text/reasoning deltas through the request-contract onDelta', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        model: 'gpt-4.1-mini',
+        stream: true,
+      });
+
+      return createEventStreamResponse([
+        'event: response.reasoning_summary_text.delta',
+        'data: {"delta":"azure 思考"}',
+        '',
+        'event: response.output_text.delta',
+        'data: {"delta":"azure 正文"}',
+        '',
+        'event: response.completed',
+        'data: {"type":"response.completed","response":{}}',
+        '',
+      ]);
+    });
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const textDeltas: string[] = [];
+    const reasoningDeltas: string[] = [];
+    const result = await provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+      onDelta: {
+        onTextDelta: (delta) => textDeltas.push(delta),
+        onReasoningDelta: (delta) => reasoningDeltas.push(delta),
+      },
+    } as Parameters<typeof provider.runChat>[0]);
+
+    expect(result.text).toBe('azure 正文');
+    expect(result.reasoning).toBe('azure 思考');
+    expect(textDeltas).toEqual(['azure 正文']);
+    expect(reasoningDeltas).toEqual(['azure 思考']);
+  });
+
+  it('reports timeout when the first byte never arrives within the first-byte budget', async () => {
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new Error('aborted'));
+        });
+      },
+    ));
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: { firstByteTimeoutMs: 30, chunkIntervalTimeoutMs: 5_000 },
+    });
+
+    await expect(provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    })).rejects.toThrow('timeout');
+  });
+
+  it('keeps the whole-request AbortSignal.timeout for non-streaming requests', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined();
+      return createEventStreamResponse([
+        'event: response.output_text.delta',
+        `data: ${JSON.stringify({ delta: STREAM_JSON })}`,
+        '',
+      ]);
+    });
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'system-prompt',
+      userPrompt: 'user-prompt',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+
+    expect(result.rawResult).toMatchObject({ unclassifiedText: 'azure-stream' });
+  });
+});

@@ -123,7 +123,7 @@ const SleepCard: React.FC<SleepCardProps> = ({ currentDate, sleepData, onDataCha
           <Tag style={{ margin: 0 }}>{`记录天数 ${sleepTrend.recordCount} 天`}</Tag>
           <Tag style={{ margin: 0 }}>{`平均睡眠时长 ${formatAverageDuration(sleepTrend.averageDurationMinutes)}`}</Tag>
           <Tag style={{ margin: 0 }}>{`平均质量 ${formatAverageQuality(sleepTrend.averageQuality)}`}</Tag>
-          <Tag style={{ margin: 0 }}>{`01:00 后入睡 ${sleepTrend.lateBedtimeCount} 天`}</Tag>
+          <Tag style={{ margin: 0 }}>{`凌晨 0 点后入睡 ${sleepTrend.lateBedtimeCount} 天`}</Tag>
           <Tag style={{ margin: 0 }}>{`少于 7 小时 ${sleepTrend.shortSleepCount} 天`}</Tag>
         </div>
         <Text type="secondary" style={{ fontSize: 12 }}>

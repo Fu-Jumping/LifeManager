@@ -18,6 +18,9 @@ const EXPLICIT_DAY_OF_MONTH_PATTERN = /(?<!\d)(\d{1,2})号(?!\d)/u;
 const N_DAYS_LATER_PATTERN = /([0-9一二两三四五六七八九十]+)天后/u;
 const NEXT_NEXT_WEEKDAY_PATTERN = /下下周([一二三四五六日天])/u;
 const NEXT_WEEKDAY_PATTERN = /下周([一二三四五六日天])/u;
+// 「下周末」必须先于普通「周末」判定，否则会被周末分支吞掉。
+const NEXT_WEEKEND_PATTERN = /下周末/u;
+const WEEKEND_PATTERN = /(?:这|本)?周末/u;
 const BARE_WEEKDAY_PATTERN = /(?:周|星期)([一二三四五六日天])/u;
 
 type ParsedDateKey = {
@@ -348,6 +351,17 @@ const resolveFromText = (
     return anchorDate;
   }
 
+  // 周末词族（R26）放在裸周X兜底之前：「这周末/周末/本周末」→ 本周六，
+  // 「下周末」→ 下周六。resolveUpcomingWeekday 为 (target-current+7)%7，
+  // 只向前或当天、永不返回过去；裸「周六」兜底语义不变。
+  if (NEXT_WEEKEND_PATTERN.test(normalizedText)) {
+    return resolveWeekdayAnchor(anchorDate, 6, 1);
+  }
+
+  if (WEEKEND_PATTERN.test(normalizedText)) {
+    return resolveUpcomingWeekday(anchorDate, 6);
+  }
+
   const bareWeekdayMatch = BARE_WEEKDAY_PATTERN.exec(normalizedText);
   if (bareWeekdayMatch) {
     const weekday = getWeekdayNumber(bareWeekdayMatch[1]);
@@ -362,11 +376,15 @@ const resolveFromText = (
 const resolveTaskCandidatePlanDate = (
   candidate: AIAssistantTaskCandidate,
   anchorDate: string,
+  userText?: string,
 ): AIAssistantTaskCandidate => {
+  // 解析优先级（R35）：候选自身文本侧 → 原始用户输入 → 候选 planDate（ISO 兜底）。
+  // 模型自算的具体日期不比原文锚点更可信：用户输入解析成功时覆写候选 ISO。
   const resolvedDate = resolveFromText(
     normalizeCandidateText(candidate.title, candidate.description),
     anchorDate,
-  ) ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
+  ) ?? (userText ? resolveFromText(userText, anchorDate) : null)
+    ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
   if (!resolvedDate) {
     return candidate;
   }
@@ -382,11 +400,13 @@ const resolveTaskCandidatePlanDate = (
 const resolveTaskUpdateCandidatePlanDate = (
   candidate: AIAssistantTaskUpdateCandidate,
   anchorDate: string,
+  userText?: string,
 ): AIAssistantTaskUpdateCandidate => {
   const resolvedDate = resolveFromText(
     normalizeCandidateText(candidate.targetHint, candidate.title, candidate.description),
     anchorDate,
-  ) ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
+  ) ?? (userText ? resolveFromText(userText, anchorDate) : null)
+    ?? resolveFromText(candidate.planDate?.trim() ?? '', anchorDate);
   if (!resolvedDate) {
     return candidate;
   }
@@ -402,20 +422,30 @@ export const resolveAIAssistantRelativePlanDate = (
   anchorDate: string,
 ): string | null => resolveFromText(text, anchorDate);
 
+export interface AIAssistantTaskPlanDateResolutionOptions {
+  /** 原始用户输入文本：作为候选日期的锚点交叉校验来源（R35）。 */
+  userText?: string;
+}
+
 export const applyAIAssistantTaskPlanDateResolution = (
   payload: AIAssistantParsePayload,
   anchorDate?: string,
+  options?: AIAssistantTaskPlanDateResolutionOptions,
 ): AIAssistantParsePayload => {
   const normalizedAnchorDate = anchorDate?.trim() ?? '';
   if (!parseDateKey(normalizedAnchorDate)) {
     return payload;
   }
 
+  const userText = options?.userText?.trim() || undefined;
+
   return {
     ...payload,
-    tasks: payload.tasks.map((candidate) => resolveTaskCandidatePlanDate(candidate, normalizedAnchorDate)),
+    tasks: payload.tasks.map((candidate) => (
+      resolveTaskCandidatePlanDate(candidate, normalizedAnchorDate, userText)
+    )),
     taskUpdates: payload.taskUpdates.map((candidate) => (
-      resolveTaskUpdateCandidatePlanDate(candidate, normalizedAnchorDate)
+      resolveTaskUpdateCandidatePlanDate(candidate, normalizedAnchorDate, userText)
     )),
   };
 };

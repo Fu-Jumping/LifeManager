@@ -45,6 +45,8 @@ export interface ExecuteAIAssistantAutoActionPlanInput {
     start: string;
     end: string;
   };
+  /** 历史条目来源标记，缺省 drawer（旧调用方行为不变）。 */
+  source?: AIAssistantAutoActionSource;
 }
 
 export type AIAssistantUndoableAutoAction =
@@ -77,12 +79,16 @@ export type AIAssistantUndoableAutoAction =
       executedAt: string;
     };
 
+export type AIAssistantAutoActionSource = 'drawer' | 'chat';
+
 export interface AIAssistantAutoActionExecutionHistoryItem {
   id: string;
   kind: AIAssistantUndoableAutoAction['kind'];
   label: string;
   executedAt: string;
   mode: 'auto-execute' | 'confirm-required';
+  /** 来源标记（侧边栏#3 历史合并）：drawer=旧解析抽屉流，chat=对话流。 */
+  source: AIAssistantAutoActionSource;
 }
 
 export interface ExecuteAIAssistantAutoActionPlanResult {
@@ -183,6 +189,7 @@ export const executeAIAssistantAutoActionPlan = async ({
   plan,
   activeDate,
   weekRange,
+  source = 'drawer',
 }: ExecuteAIAssistantAutoActionPlanInput): Promise<ExecuteAIAssistantAutoActionPlanResult> => {
   let updatedTasks: Task[] | null = null;
   const consumedTaskUpdateIndexes: number[] = [];
@@ -217,6 +224,7 @@ export const executeAIAssistantAutoActionPlan = async ({
       label: `自动执行任务状态更新：${item.taskTitle}`,
       executedAt,
       mode: 'auto-execute',
+      source,
     });
   }
 
@@ -248,6 +256,7 @@ export const executeAIAssistantAutoActionPlan = async ({
       label: '自动追加今日总结',
       executedAt,
       mode: 'auto-execute',
+      source,
     });
   }
 
@@ -289,6 +298,7 @@ export const executeAIAssistantAutoActionPlan = async ({
       label: '自动追加周回顾',
       executedAt,
       mode: 'auto-execute',
+      source,
     });
   }
 

@@ -1,5 +1,8 @@
+import { memo, useEffect } from 'react';
 import { ActionProposalCards } from './ActionProposalCards';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
+import { buildCandidateSummaryRows } from './chatCardUtils';
+import { aiAssistantRenderCounters } from './useAIChatController';
 import {
   BoltIcon,
   ClipboardIcon,
@@ -13,18 +16,49 @@ import type { ReflectionLetter } from '../../types';
 import type {
   AIActionExecution,
   AIActionProposal,
-  AIChatMessage,
+  AIAssistantCitation,
+  AIAssistantParsePayload,
+  AIMemoryEvidenceSourceType,
 } from '../../types/ai';
 import type { ReactNode } from 'react';
+
+/** 证据来源类型的中文标签（与页面侧口径一致，右栏独立渲染所需的最小映射）。 */
+const CITATION_SOURCE_TYPE_LABELS: Record<AIMemoryEvidenceSourceType, string> = {
+  memory: '已确认记忆',
+  task: '任务',
+  journal: '日记录',
+  weeklyReview: '周回顾',
+  sleepRecord: '睡眠记录',
+  dietRecord: '饮食记录',
+  waterRecord: '饮水记录',
+  course: '课程',
+  wellness: '健康记录',
+  habit: '习惯',
+  focus: '专注',
+  semester: '学期',
+  countdown: '倒计时',
+  systemSummary: '系统摘要',
+  web: '网页来源',
+};
 
 export interface InspectorPanelProps {
   open: boolean;
   selection: AIInspectorSelection | null;
-  messages: AIChatMessage[];
+  /**
+   * 候选快照索引（侧边栏#2）：页面按消息流 candidate-set 块派生（blockId → payload），
+   * 引用经块对象身份浅比较缓存。selection.blockId 命中时候选页签渲染该消息轮次
+   * 的只读候选快照；未命中回退页面注入的 candidatesContent。
+   */
+  candidateSnapshots?: ReadonlyArray<{ blockId: string; payload: AIAssistantParsePayload }>;
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
   /** 复盘信数据源：selection.citationId 命中 letterId 时在依据页显示全文。 */
   reflectionLetters?: ReflectionLetter[];
+  /**
+   * 通用证据数据源（侧边栏#2）：从消息流聚合的 citations 块。
+   * selection.citationId 未命中复盘信时按 evidenceId 在此定位证据详情。
+   */
+  citations?: AIAssistantCitation[];
   /** 各页签内容由页面注入（候选编辑器 / 记忆中心+回看 / 工具 / 执行记录）。 */
   candidatesContent?: ReactNode;
   evidenceContent?: ReactNode;
@@ -58,17 +92,46 @@ const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
   actions: '暂无动作提案',
   evidence: '暂无依据内容',
   tools: '暂无工具调用记录',
-  history: '暂无历史记录',
+  history: '暂无执行记录',
+};
+
+/* 渲染计数测试观察走 ./useAIChatController 导出的 aiAssistantRenderCounters.inspectorPanel
+ * （流式#2 验收线；组件文件不能承载非组件导出，见该处注释）。 */
+
+/** 历史候选只读快照（侧边栏#2）：按块定位的候选摘要，不提供任何写入动作。 */
+const CandidateSnapshotBody = ({ payload }: { payload: AIAssistantParsePayload }) => {
+  const rows = buildCandidateSummaryRows(payload);
+
+  return (
+    <div className="aiwb-card-stack">
+      <p className="ai-inspector-empty" data-testid="ai-inspector-candidate-snapshot-note">
+        历史候选，编辑请以最新一轮为准
+      </p>
+      {rows.length > 0 ? (
+        <ul className="aiwb-summary-list" data-testid="ai-inspector-candidate-snapshot-rows">
+          {rows.map((row) => (
+            <li key={row.key} className="aiwb-summary-row">
+              <span className="aiwb-summary-row__group">{row.groupLabel}</span>
+              <span className="aiwb-summary-row__text">{row.summary}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="aiwb-empty">该轮候选已全部处理完毕。</p>
+      )}
+    </div>
+  );
 };
 
 /** 规格 AREA-16/17/18/19：右栏 = 56px 图标页签轨（常驻）+ 详情面板（可关闭）。 */
-export const InspectorPanel = ({
+export const InspectorPanel = memo(function InspectorPanel ({
   open,
   selection,
-  messages,
+  candidateSnapshots,
   proposals,
   executions,
   reflectionLetters,
+  citations,
   candidatesContent,
   evidenceContent,
   toolsContent,
@@ -78,7 +141,12 @@ export const InspectorPanel = ({
   onConfirmProposal,
   onRejectProposal,
   onUndoExecution,
-}: InspectorPanelProps) => {
+}: InspectorPanelProps) {
+  // 渲染计数观察（流式#2 验收线）：effect 仅在面板真实提交渲染时执行，
+  // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
+  useEffect(() => {
+    aiAssistantRenderCounters.inspectorPanel += 1;
+  });
   const activeKey = selection?.tab ?? 'history';
   const selectedProposal = selection?.proposalId
     ? proposals.filter((proposal) => proposal.id === selection.proposalId)
@@ -88,14 +156,29 @@ export const InspectorPanel = ({
     ? (reflectionLetters ?? []).find((letter) => letter.id === selection.citationId)
     : undefined;
 
+  // 依据页签 citationId 通用证据分支（侧边栏#2）：信件优先（现状不变），
+  // 其次命中消息流 citations 的证据详情，均未命中才回退页面注入内容。
+  const selectedCitation = selection?.citationId && !selectedLetter
+    ? (citations ?? []).find((citation) => citation.evidenceId === selection.citationId)
+    : undefined;
+
+  // 候选页签按 blockId 定位（侧边栏#2）：候选卡「查看」携带消息块 id，
+  // 命中候选快照时只读渲染该消息轮次的候选；未命中回退页面注入内容。
+  const selectedCandidateSnapshot = selection?.blockId
+    ? (candidateSnapshots ?? []).find((snapshot) => snapshot.blockId === selection.blockId)
+    : undefined;
+
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
-    candidates: candidatesContent ?? (
-      <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>
+    candidates: selectedCandidateSnapshot ? (
+      <CandidateSnapshotBody payload={selectedCandidateSnapshot.payload} />
+    ) : (
+      candidatesContent ?? <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>
     ),
     actions: selectedProposal.length ? (
       <ActionProposalCards
         proposals={selectedProposal}
         executions={executions}
+        selectedProposalId={selection?.proposalId}
         onConfirm={onConfirmProposal}
         onReject={onRejectProposal}
         onUndo={onUndoExecution}
@@ -124,6 +207,36 @@ export const InspectorPanel = ({
           复盘内容只保存在本机（数据分级 S1），不会进入云同步。
         </p>
       </article>
+    ) : selectedCitation ? (
+      <article
+        className="aiwb-card aiwb-fieldcard--info"
+        data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
+      >
+        <div className="aiwb-card__main">
+          <span className="aiwb-card__icon">
+            <FileTextIcon size={16} strokeWidth={2.1} />
+          </span>
+          <div className="aiwb-card__spacer">
+            <span className="aiwb-card__title">{selectedCitation.label}</span>
+          </div>
+        </div>
+        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
+          <span>来源类型：{CITATION_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? selectedCitation.sourceType}</span>
+          {selectedCitation.date ? <span> · {selectedCitation.date}</span> : null}
+        </p>
+        {selectedCitation.excerpt ? (
+          <p className="aiwb-card__subtitle" style={{ whiteSpace: 'pre-wrap', paddingTop: 6 }}>
+            {selectedCitation.excerpt}
+          </p>
+        ) : null}
+        {/^https?:\/\//u.test(selectedCitation.sourceId) ? (
+          <p className="aiwb-card__subtitle" style={{ paddingTop: 6 }}>
+            <a href={selectedCitation.sourceId} target="_blank" rel="noreferrer noopener">
+              {selectedCitation.sourceId}
+            </a>
+          </p>
+        ) : null}
+      </article>
     ) : (
       evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
     ),
@@ -131,7 +244,7 @@ export const InspectorPanel = ({
       <p className="aiwb-empty">{EMPTY_HINTS.tools}</p>
     ),
     history: historyContent ?? (
-      <p className="aiwb-empty">{`${EMPTY_HINTS.history}（当前 ${messages.length} 条消息）`}</p>
+      <p className="aiwb-empty">{EMPTY_HINTS.history}</p>
     ),
   };
 
@@ -180,4 +293,4 @@ export const InspectorPanel = ({
       </div>
     </section>
   );
-};
+});

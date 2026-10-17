@@ -50,6 +50,8 @@ import {
 } from '../services/aiConnectionValidation';
 import { aiModelDiscoveryService } from '../services/aiModelDiscovery';
 import { aiSecretStore } from '../services/aiSecretStore';
+import { getElectronAPIWithAIStream } from '../types/aiStream';
+import type { AIWebSearchSettingsConfig } from '../types/aiStream';
 import {
     deviceDiagnosticsService,
     type RegisteredDeviceDiagnostics,
@@ -350,6 +352,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [authSessionDraft, setAuthSessionDraft] = useState('');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
+    // 联网搜索配置面：enabled/provider/endpoint 走设备本地配置槽，key 走 secretStore 独立槽。
+    const [aiWebSearchKeyStatus, setAiWebSearchKeyStatus] = useState<boolean | null>(null);
+    const [aiWebSearchKeyDraft, setAiWebSearchKeyDraft] = useState('');
+    const [aiWebSearchKeySaving, setAiWebSearchKeySaving] = useState(false);
     const [aiKeyDraft, setAiKeyDraft] = useState('');
     const [aiCommittedKeyValue, setAiCommittedKeyValue] = useState<string | null>(null);
     const [aiValidationLoading, setAiValidationLoading] = useState(false);
@@ -368,12 +374,38 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
     const watchedAiModel = Form.useWatch('aiModel', form);
 
+    const fetchAIWebSearchConfig = async () => {
+        const electronAPI = getElectronAPIWithAIStream();
+        if (!electronAPI?.aiWebSearchReadConfig || !electronAPI?.aiSearchSecretRead) {
+            setAiWebSearchKeyStatus(null);
+            setAiWebSearchKeyDraft('');
+            return;
+        }
+
+        try {
+            const config = await electronAPI.aiWebSearchReadConfig();
+            form.setFieldsValue({
+                aiWebSearchEnabled: config?.enabled ?? false,
+                aiWebSearchProvider: config?.provider ?? 'tavily',
+                aiWebSearchEndpoint: config?.endpoint ?? '',
+            });
+            const keySnapshot = await electronAPI.aiSearchSecretRead();
+            setAiWebSearchKeyStatus(Boolean(keySnapshot?.apiKey));
+            setAiWebSearchKeyDraft('');
+        } catch (error) {
+            console.error('Failed to load web search config', error);
+            setAiWebSearchKeyStatus(null);
+            setAiWebSearchKeyDraft('');
+        }
+    };
+
     useEffect(() => {
         if (visible) {
             setActiveTab(normalizedInitialTab);
             void fetchSettings();
             void fetchSyncShellState();
             void fetchAISecretStatus();
+            void fetchAIWebSearchConfig();
             void (async () => {
                 try {
                     const v = await window.electronAPI?.getAppVersion?.();
@@ -1201,6 +1233,54 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         };
     };
 
+    const persistAIWebSearchKey = async (): Promise<void> => {
+        const electronAPI = getElectronAPIWithAIStream();
+        if (!electronAPI?.aiSearchSecretSave || !electronAPI?.aiSearchSecretClear) {
+            return;
+        }
+
+        const requestedValue = aiWebSearchKeyDraft.trim();
+        try {
+            setAiWebSearchKeySaving(true);
+            const nextStatus = requestedValue
+                ? await electronAPI.aiSearchSecretSave(requestedValue) as { hasKey: boolean }
+                : await electronAPI.aiSearchSecretClear() as { hasKey: boolean };
+            setAiWebSearchKeyStatus(Boolean(nextStatus?.hasKey));
+            setAiWebSearchKeyDraft('');
+            message.success(requestedValue ? '联网搜索密钥已保存' : '联网搜索密钥已清除');
+        } catch (error) {
+            console.error('Failed to persist web search key', error);
+            message.error(
+                error instanceof Error && error.message.trim()
+                    ? error.message
+                    : '联网搜索密钥保存失败',
+            );
+        } finally {
+            setAiWebSearchKeySaving(false);
+        }
+    };
+
+    const persistAIWebSearchConfig = async (values: Record<string, unknown>): Promise<void> => {
+        const electronAPI = getElectronAPIWithAIStream();
+        if (!electronAPI?.aiWebSearchSaveConfig) {
+            return;
+        }
+
+        const config: AIWebSearchSettingsConfig = {
+            enabled: values.aiWebSearchEnabled === true,
+            provider: values.aiWebSearchProvider === 'native' ? 'native' : 'tavily',
+            ...(typeof values.aiWebSearchEndpoint === 'string' && values.aiWebSearchEndpoint.trim()
+                ? { endpoint: values.aiWebSearchEndpoint.trim() }
+                : {}),
+        };
+        try {
+            await electronAPI.aiWebSearchSaveConfig(config);
+        } catch (error) {
+            console.error('Failed to save web search config', error);
+            message.error('联网搜索配置保存失败');
+        }
+    };
+
     const handleSave = async (): Promise<boolean> => {
         try {
             await flushAiApiKeyPersist();
@@ -1212,6 +1292,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
             const values = form.getFieldsValue(true);
             const newSettings = buildSettingsFromValues(values);
+            await persistAIWebSearchConfig(values as Record<string, unknown>);
             const result = await saveSettings(newSettings);
             setSettings(result.settings);
             form.setFieldValue('exportPath', normalizeExportDir(result.settings.general.exportPath));
@@ -1815,6 +1896,71 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         onAiKeyBlur={handleAiKeyBlur}
                         onAiKeyPressEnter={handleAiKeyPressEnter}
                     />
+                    <section
+                        aria-label="联网搜索设置"
+                        data-testid="ai-web-search-settings"
+                        style={{
+                            marginTop: 24,
+                            paddingTop: 16,
+                            borderTop: '1px solid var(--color-border, #e5e7eb)',
+                        }}
+                    >
+                        <h3 style={sectionTitleStyle}>联网搜索</h3>
+                        <Form.Item
+                            name="aiWebSearchEnabled"
+                            label="启用联网搜索"
+                            valuePropName="checked"
+                            extra="开启后「联网增强」开启的对话会调用外部搜索服务；关闭时只使用本地记录。"
+                        >
+                            <Switch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
+                        </Form.Item>
+                        <Form.Item name="aiWebSearchProvider" label="搜索路径">
+                            <Select aria-label="搜索路径" data-testid="ai-web-search-provider">
+                                <Option value="tavily">Tavily 搜索服务</Option>
+                                <Option value="native">模型原生搜索（尚未接入，选择后搜索会提示不可用）</Option>
+                            </Select>
+                        </Form.Item>
+                        <Form.Item
+                            name="aiWebSearchEndpoint"
+                            label="Tavily 接口地址"
+                            extra="留空使用默认地址 https://api.tavily.com/search。"
+                        >
+                            <Input
+                                aria-label="Tavily 接口地址"
+                                placeholder="https://api.tavily.com/search"
+                                allowClear
+                            />
+                        </Form.Item>
+                        <Form.Item
+                            label="Tavily API Key"
+                            extra={
+                                aiWebSearchKeyStatus === null
+                                    ? '密钥只保存在本机加密存储，不会进入云同步。'
+                                    : (aiWebSearchKeyStatus
+                                        ? '已保存密钥（只保存在本机加密存储）。输入新密钥后点击保存可更换。'
+                                        : '尚未保存密钥；未保存密钥时联网搜索不可用。')
+                            }
+                        >
+                            <Space size={8} style={{ width: '100%' }} orientation="vertical">
+                                <Input.Password
+                                    aria-label="Tavily API Key"
+                                    data-testid="ai-web-search-key"
+                                    value={aiWebSearchKeyDraft}
+                                    onChange={(event) => setAiWebSearchKeyDraft(event.target.value)}
+                                    placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
+                                    autoComplete="new-password"
+                                />
+                                <Button
+                                    data-testid="ai-web-search-key-save"
+                                    onClick={() => void persistAIWebSearchKey()}
+                                    loading={aiWebSearchKeySaving}
+                                    disabled={aiWebSearchKeyStatus === null}
+                                >
+                                    保存密钥 / 清除（留空即清除）
+                                </Button>
+                            </Space>
+                        </Form.Item>
+                    </section>
                 </Suspense>
             ),
         },

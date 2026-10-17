@@ -1,12 +1,13 @@
-import { useCallback, useState } from 'react';
-import type {
+import { useCallback, useEffect, useRef, useState } from 'react';import type {
   AIAssistantDefaultToolState,
   AIActionExecution,
   AIActionProposal,
+  AIChatBlock,
   AIChatMessage,
   AIChatSession,
   AIModelRuntimeSettings,
 } from '../../types/ai';
+import type { AIChatStreamEvent } from '../../types/aiStream';
 
 export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'tools' | 'history';
 
@@ -26,6 +27,26 @@ export interface AIClarificationAnswerInput {
   text?: string;
 }
 
+/**
+ * 渲染收敛测试观察计数器（流式#1/#2/#6 验收线）。
+ * 消息行（chatMessageItem）/ 右栏面板（inspectorPanel）/ 输入区（composerBar）
+ * 在 effect 期自增：组件真实提交渲染时执行一次，memo 命中跳过渲染时不执行；
+ * 仅供对应 .test.tsx 断言渲染收敛，生产代码不读取。
+ * 计数器集中在控制器文件导出：组件文件受 react-refresh 单组件导出约束，
+ * 不能承载非组件导出；自增发生在 effect 期，不触碰渲染期纯度约束。
+ */
+export const aiAssistantRenderCounters = {
+  chatMessageItem: 0,
+  inspectorPanel: 0,
+  composerBar: 0,
+};
+
+/** 流式轮次句柄：控制器生成 runId，页面把 runId/onDelta 传给编排器。 */
+export interface AIChatTurnStreamHandle {
+  runId: string;
+  onDelta: (event: AIChatStreamEvent) => void;
+}
+
 export interface UseAIChatControllerOptions {
   initialSession?: AIChatSession | null;
   initialMessages?: AIChatMessage[];
@@ -33,7 +54,12 @@ export interface UseAIChatControllerOptions {
   initialExecutions?: AIActionExecution[];
   runtimeSettings: AIModelRuntimeSettings;
   toolState: AIAssistantDefaultToolState;
-  onSendMessage?: (text: string) => Promise<{
+  /** 全局设置里的流式开关：开启时发送走「占位消息 + delta 增量拼接」路径。 */
+  streamingEnabled?: boolean;
+  onSendMessage?: (
+    text: string,
+    stream?: AIChatTurnStreamHandle,
+  ) => Promise<{
     userMessage: AIChatMessage;
     assistantMessage: AIChatMessage;
     proposals?: AIActionProposal[];
@@ -66,6 +92,8 @@ export interface UseAIChatControllerResult {
   toolState: AIAssistantDefaultToolState;
   composerText: string;
   chatBusy: boolean;
+  /** 流式增量版本号：随 delta 批次递增，供滚动跟随信号（scrollSignal）同源触发。 */
+  streamVersion: number;
   inspectorOpen: boolean;
   inspectorSelection: AIInspectorSelection | null;
   hydrate: (input: AIChatHydrationInput) => void;
@@ -96,10 +124,27 @@ export const useAIChatController = (
   );
   const [composerText, setComposerText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
+  const [streamVersion, setStreamVersion] = useState(0);
   // 设计稿（87_534）详情面板默认展开；抽屉草稿 hydrate 时可覆盖。
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorSelection, setInspectorSelection] =
     useState<AIInspectorSelection | null>(null);
+
+  // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // 流式#1 渲染收敛：命令回调经 latest-ref 读取 options，方法引用跨渲染稳定，
+  // 页面侧以这些方法为依赖的 useCallback 不会被 options 字面量逐渲染重建击穿。
+  const optionsRef = useRef(options);
+  useEffect(() => {
+    optionsRef.current = options;
+  });
 
   const hydrate = useCallback((input: AIChatHydrationInput) => {
     if ('session' in input) {
@@ -126,7 +171,10 @@ export const useAIChatController = (
   }, []);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
-    setInspectorSelection(selection);
+    // 侧边栏#6：页签切换改合并语义——新 selection 未显式给出的定位字段
+    // （citationId/toolCallId/blockId/proposalId 等）从当前 selection 保留，
+    // 显式传 undefined 可清除；来回切换页签不再丢失已有定位。
+    setInspectorSelection((current) => ({ ...current, ...selection }));
     setInspectorOpen(true);
   }, []);
 
@@ -142,7 +190,8 @@ export const useAIChatController = (
 
     // 乐观上屏（2026-10-12 主流智能体第二轮）：发送瞬间用户气泡进流、输入框立即清空，
     // 完成后用编排器返回的正式消息替换乐观消息；抛错时回滚并还原输入内容。
-    const optimisticId = `ai-chat-optimistic:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const turnId = `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const optimisticId = `ai-chat-optimistic:${turnId}`;
     const optimisticMessage: AIChatMessage = {
       id: optimisticId,
       sessionId: activeSession?.id ?? 'session-pending',
@@ -159,11 +208,108 @@ export const useAIChatController = (
       setComposerText('');
     }
 
+    // 流式路径（真流式，非打字机模拟）：占位 assistant 消息即时进流（status:'streaming'
+    // 激活既有第三态渲染分支），onDelta 以 ~100ms 批量节流增量拼接该消息 blocks；
+    // 完成后用编排器正式结果替换占位消息，失败回滚占位 + 乐观用户消息。
+    const streamingEnabled = optionsRef.current.streamingEnabled === true;
+    const streamingMessageId = `ai-chat-streaming:${turnId}`;
+    const pendingStreamRef = {
+      text: '',
+      thinking: '',
+      hasContent: false,
+      dirty: false,
+    };
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let leadingFlushDone = false;
+
+    const flushStreamingMessage = () => {
+      flushTimer = null;
+      // 流式#5：卸载后定时器回调直接短路，不再 setState。
+      if (!mountedRef.current || !pendingStreamRef.dirty) {
+        return;
+      }
+      pendingStreamRef.dirty = false;
+      const nextText = pendingStreamRef.text;
+      const nextThinking = pendingStreamRef.thinking;
+      const nextBlocks: AIChatBlock[] = [
+        ...(nextThinking.trim() ? [{ kind: 'thinking' as const, text: nextThinking }] : []),
+        { kind: 'text' as const, text: nextText },
+      ];
+      setMessages((current) => current.map((message) => (
+        message.id === streamingMessageId
+          ? {
+            ...message,
+            text: nextText,
+            blocks: nextBlocks,
+          }
+          : message
+      )));
+      setStreamVersion((current) => current + 1);
+    };
+
+    const handleStreamEvent = (event: AIChatStreamEvent) => {
+      if (event.kind === 'text-delta') {
+        pendingStreamRef.text += event.payload;
+        pendingStreamRef.hasContent = true;
+      } else if (event.kind === 'reasoning-delta') {
+        pendingStreamRef.thinking += event.payload;
+        pendingStreamRef.hasContent = true;
+      } else {
+        // status/done/error 事件不拼正文；done/error 的收口由 invoke 结果决定。
+        return;
+      }
+      pendingStreamRef.dirty = true;
+      if (flushTimer === null) {
+        // 首帧上屏：首个 delta leading-edge 立即 flush，不等节流窗口；
+        // 后续 delta 保持 100ms 批量拼接。
+        if (!leadingFlushDone) {
+          leadingFlushDone = true;
+          flushStreamingMessage();
+        } else {
+          flushTimer = setTimeout(flushStreamingMessage, 100);
+        }
+      }
+    };
+
+    const streamHandle: AIChatTurnStreamHandle | undefined = streamingEnabled
+      ? {
+        runId: `ai-run:${turnId}`,
+        onDelta: handleStreamEvent,
+      }
+      : undefined;
+
+    const removeTransientMessages = () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      setMessages((current) => current.filter((message) => (
+        message.id !== optimisticId && message.id !== streamingMessageId
+      )));
+    };
+
+    if (streamHandle) {
+      setMessages((current) => [
+        ...current,
+        {
+          id: streamingMessageId,
+          sessionId: activeSession?.id ?? 'session-pending',
+          role: 'assistant',
+          createdAt: new Date().toISOString(),
+          text: '',
+          status: 'streaming',
+          blocks: [{ kind: 'text', text: '' }],
+        },
+      ]);
+      setStreamVersion((current) => current + 1);
+    }
+
     try {
-      const result = await options.onSendMessage?.(text);
+      const result = await optionsRef.current.onSendMessage?.(text, streamHandle);
+      removeTransientMessages();
       if (result) {
         setMessages((current) => [
-          ...current.filter((message) => message.id !== optimisticId),
+          ...current,
           result.userMessage,
           result.assistantMessage,
         ]);
@@ -175,7 +321,7 @@ export const useAIChatController = (
         }
       }
     } catch (error) {
-      setMessages((current) => current.filter((message) => message.id !== optimisticId));
+      removeTransientMessages();
       if (typeof overrideText !== 'string') {
         setComposerText(text);
       }
@@ -183,38 +329,38 @@ export const useAIChatController = (
     } finally {
       setChatBusy(false);
     }
-  }, [activeSession?.id, chatBusy, composerText, options]);
+  }, [activeSession?.id, chatBusy, composerText]);
 
   const clearMessages = useCallback(async () => {
-    await options.onClearMessages?.();
+    await optionsRef.current.onClearMessages?.();
     setMessages([]);
     setProposals([]);
     setExecutions([]);
-  }, [options]);
+  }, []);
 
   const clearContext = useCallback(async () => {
-    await options.onClearContext?.();
+    await optionsRef.current.onClearContext?.();
     setMessages((current) => current.map((message) => ({
       ...message,
       contextExcluded: true,
     })));
-  }, [options]);
+  }, []);
 
   const confirmProposal = useCallback(async (proposalId: string) => {
-    await options.onConfirmProposal?.(proposalId);
-  }, [options]);
+    await optionsRef.current.onConfirmProposal?.(proposalId);
+  }, []);
 
   const rejectProposal = useCallback(async (proposalId: string) => {
-    await options.onRejectProposal?.(proposalId);
-  }, [options]);
+    await optionsRef.current.onRejectProposal?.(proposalId);
+  }, []);
 
   const undoExecution = useCallback(async (executionId: string) => {
-    await options.onUndoExecution?.(executionId);
-  }, [options]);
+    await optionsRef.current.onUndoExecution?.(executionId);
+  }, []);
 
   const answerClarification = useCallback(async (input: AIClarificationAnswerInput) => {
-    await options.onAnswerClarification?.(input);
-  }, [options]);
+    await optionsRef.current.onAnswerClarification?.(input);
+  }, []);
 
   return {
     activeSession,
@@ -225,6 +371,7 @@ export const useAIChatController = (
     toolState: options.toolState,
     composerText,
     chatBusy,
+    streamVersion,
     inspectorOpen,
     inspectorSelection,
     hydrate,

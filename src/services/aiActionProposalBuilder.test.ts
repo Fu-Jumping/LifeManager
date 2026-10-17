@@ -1026,3 +1026,223 @@ describe('P2-3 compound action instructions', () => {
     expect(proposals[0].toolName).toBe('blocked.delete');
   });
 });
+
+describe('R28: habit check-in unit values and missing-value confirmation', () => {
+  const createUnitHabit = (overrides: Partial<Habit> = {}): Habit => ({
+    id: 'habit-sport',
+    title: '运动',
+    type: 'count',
+    goal: 30,
+    unit: '分钟',
+    frequency: { type: 'daily' },
+    archived: false,
+    createdAt: AI_CHAT_FIXTURE_NOW,
+    updatedAt: AI_CHAT_FIXTURE_NOW,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  // R28 收口：带明确数值的打卡不再走提案-执行双轨直接写库（曾把 45 写成 1 且 low-risk auto），
+  // 改为不产出提案，交由 capture 链路产出 habitRecordCandidates 候选卡经用户确认。
+  it('does not build a habit.checkIn proposal when an explicit value exists (45分钟)', () => {
+    const proposals = build({
+      text: '今天运动了45分钟，打卡',
+      habits: [createUnitHabit()],
+    });
+
+    expect(proposals).toEqual([]);
+  });
+
+  it('does not build a habit.checkIn proposal for a comma-separated value (3公里)', () => {
+    const proposals = build({
+      text: '打卡：跑步，3公里',
+      habits: [createUnitHabit({ id: 'habit-run', title: '跑步', unit: '公里' })],
+    });
+
+    expect(proposals).toEqual([]);
+  });
+
+  it('does not fabricate a value and forces confirm for a unit-based habit without a number', () => {
+    const [proposal] = build({
+      text: '今天运动了，打卡',
+      habits: [createUnitHabit()],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'habit.checkIn',
+      riskLevel: 'low',
+      executionMode: 'confirm',
+    });
+    expect(proposal.arguments).toMatchObject({ habitId: 'habit-sport' });
+    expect(proposal.arguments).not.toHaveProperty('value');
+    expect(proposal.summary).toContain('未识别到数值');
+  });
+
+  it('keeps the count-unit default of 1 for count-style habits without a number', () => {
+    const [proposal] = build({
+      text: '打卡：睡前复盘',
+      habits: [createHabitFixture()],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'habit.checkIn',
+      executionMode: 'auto',
+      arguments: {
+        habitId: 'habit-1',
+        value: 1,
+      },
+    });
+  });
+});
+
+describe('A19: cancel / revoke task intents', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  it('produces a mid-or-higher risk confirm proposal for a cancel request', () => {
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      activeDate: ACTIVE,
+      nowIso: '2026-10-12T10:00:00.000Z',
+      tasks: [task({ id: 't-run', title: '晨跑', planDate: '2026-10-13' })],
+      text: '帮我把明天的晨跑取消',
+      createId,
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.softDelete',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      status: 'pending',
+      arguments: { taskId: 't-run' },
+    });
+  });
+
+  it('supports the 撤销 verb and a direct 取消 suffix without 帮我把', () => {
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      activeDate: ACTIVE,
+      nowIso: '2026-10-12T10:00:00.000Z',
+      tasks: [task({ id: 't-report', title: '日报' })],
+      text: '今天的日报取消吧，不写了',
+      createId,
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.softDelete',
+      executionMode: 'confirm',
+      arguments: { taskId: 't-report' },
+    });
+  });
+
+  it('does not produce a cancel proposal when no task matches the target', () => {
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      activeDate: ACTIVE,
+      nowIso: '2026-10-12T10:00:00.000Z',
+      tasks: [task({ id: 't-run', title: '晨跑' })],
+      text: '把日语课取消',
+      createId,
+    });
+
+    expect(proposals).toHaveLength(0);
+  });
+});
+
+describe('A27: already-completed target interception in capture upgrade', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const baseInput = {
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    nowIso: '2026-10-12T10:00:00.000Z',
+    createId: () => 'update-proposal-1',
+  };
+
+  it('returns null when the candidate status equals the completed target status', () => {
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '晨间阅读', status: 'completed' },
+      tasks: [task({ id: 't-read', title: '晨间阅读', status: 'completed' })],
+    })).toBeNull();
+  });
+
+  it('returns null when the candidate planDate equals the target planDate', () => {
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '晨间阅读', planDate: ACTIVE },
+      tasks: [task({ id: 't-read', title: '晨间阅读' })],
+    })).toBeNull();
+  });
+
+  it('keeps the proposal when the completed target still has an effective change', () => {
+    const proposal = buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '晨间阅读', status: 'completed', planDate: '2026-10-13' },
+      tasks: [task({ id: 't-read', title: '晨间阅读', status: 'completed' })],
+    });
+
+    expect(proposal).not.toBeNull();
+    expect(proposal?.arguments).toMatchObject({
+      taskId: 't-read',
+      changes: { planDate: '2026-10-13' },
+    });
+  });
+
+  it('returns null for project tasks whose candidate only changes status', () => {
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '毕设', status: 'completed' },
+      tasks: [task({
+        id: 't-project',
+        title: '毕设',
+        dateMode: 'progress',
+        progressConfig: { type: 'count', total: 100, unit: '%' },
+      })],
+    })).toBeNull();
+  });
+
+  it('still produces a proposal for a todo target with a real change', () => {
+    const proposal = buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '晨间阅读', status: 'completed' },
+      tasks: [task({ id: 't-read', title: '晨间阅读' })],
+    });
+
+    expect(proposal).not.toBeNull();
+    expect(proposal?.arguments).toMatchObject({
+      taskId: 't-read',
+      changes: { status: 'completed' },
+    });
+  });
+});

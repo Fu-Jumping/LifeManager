@@ -784,7 +784,7 @@ describe('aiAssistantContextPack', () => {
     expect(result.matchedEvidence[0]).toMatchObject({
       sourceType: 'dietRecord',
       sourceId: 'diet-target',
-      title: '2026-04-10 dinner',
+      title: '2026-04-10 晚餐',
     });
   });
 });
@@ -882,6 +882,7 @@ describe('searchAIAssistantContextPack with dateRange', () => {
         'sleepRecord',
         'dietRecord',
         'waterRecord',
+        'habit',
       ]).toContain(item.sourceType);
     });
   });
@@ -965,5 +966,568 @@ describe('searchAIAssistantContextPack with dateRange', () => {
     for (const citation of result.citations) {
       expect(citation.date && citation.date >= '2026-09-28' && citation.date <= '2026-10-04').toBe(true);
     }
+  });
+
+  it('range-scoped recall scans the full snapshot, not just the recent-N evidence pool', () => {
+    // 13 条近期任务把「近 12 条任务」证据池挤满，一条 09-30 的老任务不在 pack
+    // 证据里——区间直查必须仍然能召回它。
+    const snapshot = createRecallSnapshot();
+    snapshot.tasks = [
+      ...Array.from({ length: 13 }, (_, index) => ({
+        id: `task-recent-${index}`,
+        title: `近期任务 ${index}`,
+        status: 'todo' as const,
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso('2026-10-12'),
+        updatedAt: `2026-10-11T${String(23 - index).padStart(2, '0')}:00:00.000Z`,
+        planDate: '2026-10-12',
+      })),
+      {
+        id: 'task-old-range',
+        title: '上上周清理车库',
+        status: 'completed' as const,
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso('2026-09-01'),
+        updatedAt: iso('2026-09-01'),
+        planDate: '2026-09-30',
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+    expect(pack.evidence.some((item) => item.id === 'task:task-old-range')).toBe(false);
+
+    const result = searchAIAssistantContextPack(pack, '上上周我干了啥', {
+      dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' },
+    });
+
+    expect(result.matchedEvidence.some((item) => item.id === 'task:task-old-range')).toBe(true);
+    expect(result.answer).toContain('上上周清理车库');
+  });
+
+  it('brings per-record habit check-ins into range recall (能力#5)', () => {
+    const snapshot = createRecallSnapshot();
+    snapshot.habits = [
+      {
+        id: 'habit-run',
+        title: '跑步',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: iso('2026-10-01'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.habitRecords = [
+      {
+        id: 'record-run-last-week',
+        habitId: 'habit-run',
+        date: '2026-10-07',
+        value: 1,
+        completed: true,
+        createdAt: iso('2026-10-07'),
+        deletedAt: null,
+      },
+      {
+        // 2026-09-30 在近 7 天证据窗（10-06 ~ 10-12）之外：只能靠区间直查召回。
+        id: 'record-run-week-before',
+        habitId: 'habit-run',
+        date: '2026-09-30',
+        value: 1,
+        completed: true,
+        createdAt: iso('2026-09-30'),
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const lastWeek = searchAIAssistantContextPack(pack, '上周我打卡了吗', {
+      dateRange: { label: '上周', start: '2026-10-05', end: '2026-10-11' },
+    });
+    expect(lastWeek.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'habit-record:record-run-last-week',
+        sourceType: 'habit',
+        date: '2026-10-07',
+        summary: expect.stringContaining('跑步'),
+      }),
+    ]));
+
+    const weekBefore = searchAIAssistantContextPack(pack, '上上周我打卡了吗', {
+      dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' },
+    });
+    expect(weekBefore.matchedEvidence.some(
+      (item) => item.id === 'habit-record:record-run-week-before',
+    )).toBe(true);
+
+    // 既有「上上周我干了啥」区间直查行为不回退。
+    const digest = searchAIAssistantContextPack(pack, '上上周我干了啥', {
+      dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' },
+    });
+    expect(digest.answer.startsWith('上上周（2026-09-28 至 2026-10-04）：')).toBe(true);
+    expect(digest.answer).toContain('长城');
+  });
+});
+
+describe('context pack evidence expansion and sleep-quality hints', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+
+  it('routes 睡得踏实 questions to the sleep trend card instead of the diet overview (Q11)', () => {
+    const snapshot = createSnapshot();
+    snapshot.sleepRecords = [
+      {
+        id: 'sleep-1',
+        date: '2026-10-11',
+        bedTime: '23:20',
+        wakeTime: '06:50',
+        duration: 450,
+        quality: 4,
+        tags: [],
+        createdAt: iso('2026-10-11'),
+        updatedAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-2',
+        date: '2026-10-10',
+        bedTime: '22:50',
+        wakeTime: '06:40',
+        duration: 470,
+        quality: 5,
+        tags: [],
+        createdAt: iso('2026-10-10'),
+        updatedAt: iso('2026-10-10'),
+        deletedAt: null,
+      },
+      {
+        id: 'sleep-3',
+        date: '2026-10-09',
+        bedTime: '00:30',
+        wakeTime: '07:30',
+        duration: 420,
+        quality: 3,
+        tags: [],
+        createdAt: iso('2026-10-09'),
+        updatedAt: iso('2026-10-09'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.dietRecords = [
+      {
+        id: 'diet-1',
+        date: '2026-10-11',
+        time: '12:00',
+        type: 'lunch',
+        name: '食堂套餐',
+        tags: [],
+        createdAt: iso('2026-10-11'),
+        updatedAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+
+    const result = searchAIAssistantContextPack(
+      buildAIAssistantContextPack(snapshot, {
+        source: 'ai-assistant',
+        activeDate: '2026-10-12',
+        memories: [],
+      }),
+      '最近哪几天我睡得比较踏实',
+    );
+
+    expect(result.matchedEvidence[0]).toMatchObject({
+      sourceType: 'systemSummary',
+      sourceId: 'wellness-sleep-trend',
+    });
+    expect(result.matchedEvidence[0]?.id).not.toBe('system:wellness-diet-overview');
+    // 逐日质量随趋势卡进入依据，模型能引用真实高分日（10-10 质量最佳）。
+    expect(result.matchedEvidence[0]?.summary).toContain('10-09 3分');
+    expect(result.matchedEvidence[0]?.summary).toContain('10-10 5分');
+  });
+
+  it('expands evidence with habits, focus aggregation, countdowns and project progress', () => {
+    const snapshot = createSnapshot();
+    snapshot.habits = [
+      {
+        id: 'habit-run',
+        title: '跑步',
+        type: 'time',
+        goal: 30,
+        unit: '分钟',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: iso('2026-10-01'),
+        deletedAt: null,
+      },
+      {
+        id: 'habit-archived',
+        title: '已归档习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: true,
+        createdAt: iso('2026-10-01'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.habitRecords = [
+      {
+        id: 'record-1',
+        habitId: 'habit-run',
+        date: '2026-10-11',
+        value: 30,
+        completed: true,
+        createdAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.focusLogs = [
+      {
+        id: 'focus-1',
+        date: '2026-10-12',
+        startTime: '14:00',
+        endTime: '16:00',
+        duration: 120,
+        tag: '学习',
+        createdAt: iso('2026-10-12'),
+        updatedAt: iso('2026-10-12'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.countdowns = [
+      {
+        id: 'countdown-1',
+        title: '期末考试',
+        targetDate: '2026-10-19',
+        category: 'exam',
+        createdAt: iso('2026-10-01'),
+      },
+    ];
+    snapshot.tasks = [
+      {
+        id: 'task-progress',
+        title: '毕业论文',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        progressConfig: {
+          type: 'count',
+          total: 100,
+          unit: '页',
+          currentCount: 42,
+        },
+        createdAt: iso('2026-10-01'),
+        updatedAt: iso('2026-10-12'),
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-10-12',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'habit:habit-run',
+        sourceType: 'habit',
+        summary: expect.stringContaining('近 7 天打卡 1 次'),
+      }),
+      expect.objectContaining({
+        id: 'focus:last-7-days',
+        sourceType: 'focus',
+        summary: expect.stringContaining('总专注 120 分钟'),
+      }),
+      expect.objectContaining({
+        id: 'countdown:countdown-1',
+        sourceType: 'countdown',
+        summary: expect.stringContaining('还剩 7 天'),
+      }),
+    ]));
+    expect(pack.evidence.some((item) => item.id === 'habit:habit-archived')).toBe(false);
+    expect(pack.summary).toContain('project progress: 毕业论文 42/100页');
+  });
+
+  it('keeps expired countdowns in evidence with an explicit 已到期 label (能力#7)', () => {
+    const snapshot = createSnapshot();
+    snapshot.countdowns = [
+      {
+        id: 'countdown-past',
+        title: '期中考试',
+        targetDate: '2026-10-10',
+        category: 'exam',
+        createdAt: iso('2026-10-01'),
+      },
+      {
+        id: 'countdown-future',
+        title: '期末考试',
+        targetDate: '2026-10-19',
+        category: 'exam',
+        createdAt: iso('2026-10-01'),
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-10-12',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'countdown:countdown-past',
+        sourceType: 'countdown',
+        summary: expect.stringContaining('已于 2026-10-10 到期（2 天前）'),
+      }),
+      expect.objectContaining({
+        id: 'countdown:countdown-future',
+        sourceType: 'countdown',
+        summary: expect.stringContaining('还剩 7 天'),
+      }),
+    ]));
+  });
+
+  it('summarizes diet evidence with meal, time and cost in Chinese (能力#8)', () => {
+    const snapshot = createSnapshot();
+    snapshot.dietRecords = [
+      {
+        id: 'diet-cost',
+        date: '2026-10-12',
+        time: '12:20',
+        type: 'lunch',
+        name: '麻辣香锅',
+        cost: 22,
+        tags: [],
+        createdAt: iso('2026-10-12'),
+        updatedAt: iso('2026-10-12'),
+        deletedAt: null,
+      },
+      {
+        id: 'diet-no-cost',
+        date: '2026-10-12',
+        time: '08:00',
+        type: 'breakfast',
+        name: '豆浆油条',
+        tags: [],
+        createdAt: iso('2026-10-12'),
+        updatedAt: iso('2026-10-12'),
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'diet-record',
+      activeDate: '2026-10-12',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'diet:diet-cost',
+        sourceType: 'dietRecord',
+        title: '2026-10-12 午餐',
+        summary: '午餐 12:20 麻辣香锅（花费 22 元）',
+        date: '2026-10-12',
+      }),
+      expect.objectContaining({
+        id: 'diet:diet-no-cost',
+        summary: '早餐 08:00 豆浆油条',
+      }),
+    ]));
+  });
+
+  it('expands habit evidence with per-record check-ins carrying real dates (能力#5 证据侧)', () => {
+    const snapshot = createSnapshot();
+    snapshot.habits = [
+      {
+        id: 'habit-words',
+        title: '背单词',
+        type: 'count',
+        goal: 30,
+        unit: '个',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: iso('2026-10-01'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.habitRecords = [
+      {
+        id: 'record-words-1',
+        habitId: 'habit-words',
+        date: '2026-10-11',
+        value: 30,
+        completed: true,
+        createdAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-10-12',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'habit-record:record-words-1',
+        sourceType: 'habit',
+        date: '2026-10-11',
+        title: '2026-10-11 背单词打卡',
+        summary: '背单词 打卡 30个',
+      }),
+    ]));
+  });
+
+  it('renders dated evidence titles and summaries in Chinese (能力#12)', () => {
+    const snapshot = createSnapshot();
+    snapshot.journals = {
+      '2026-10-12': {
+        date: '2026-10-12',
+        lifeLog: '晚上散了很久的步。',
+        updatedAt: iso('2026-10-12'),
+      },
+    };
+    snapshot.tasks = [
+      {
+        id: 'task-zh',
+        title: '整理错题',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso('2026-10-12'),
+        updatedAt: iso('2026-10-12'),
+        planDate: '2026-10-12',
+      },
+    ];
+    snapshot.sleepRecords = [
+      {
+        id: 'sleep-zh',
+        date: '2026-10-11',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        quality: 4,
+        tags: [],
+        createdAt: iso('2026-10-11'),
+        updatedAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.waterRecords = [
+      {
+        id: 'water-zh',
+        date: '2026-10-12',
+        amount: 1500,
+        goal: 2000,
+        goalUpdatedAt: iso('2026-10-12'),
+        intakes: [],
+        createdAt: iso('2026-10-12'),
+        updatedAt: iso('2026-10-12'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.weeklyReviews = [
+      {
+        id: 'review-zh',
+        startDate: '2026-10-05',
+        endDate: '2026-10-11',
+        content: '推进正常。',
+        nextWeekPlan: '',
+        createdAt: iso('2026-10-11'),
+        updatedAt: iso('2026-10-11'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.semesters = [
+      {
+        id: 'semester-zh',
+        name: '2026 秋季学期',
+        startDate: '2026-09-07',
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: iso('2026-09-07'),
+        updatedAt: iso('2026-09-07'),
+        deletedAt: null,
+      },
+    ];
+    snapshot.courses = [
+      {
+        id: 'course-zh',
+        name: '高等数学',
+        teacher: '王老师',
+        color: '#1677ff',
+        defaultLocation: 'A-301',
+        semesterId: 'semester-zh',
+        createdAt: iso('2026-09-07'),
+        updatedAt: iso('2026-10-12'),
+        deletedAt: null,
+        schedule: [
+          {
+            id: 'schedule-zh',
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:40',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 18,
+          },
+        ],
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'daily-summary',
+      activeDate: '2026-10-12',
+      memories: [],
+    });
+
+    expect(pack.evidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'journal:2026-10-12:lifeLog',
+        title: '2026-10-12 生活记录',
+      }),
+      expect.objectContaining({
+        id: 'task:task-zh',
+        summary: expect.stringContaining('计划 2026-10-12'),
+      }),
+      expect.objectContaining({
+        id: 'sleep:sleep-zh',
+        title: '2026-10-11 睡眠',
+        summary: '23:00 - 07:00，时长 480 分钟，自评 4/5',
+      }),
+      expect.objectContaining({
+        id: 'water:water-zh',
+        title: '2026-10-12 饮水',
+        summary: '目标 2000ml，已记录 1500ml',
+      }),
+      expect.objectContaining({
+        id: 'weekly-review:review-zh',
+        title: '2026-10-05 ~ 2026-10-11 周回顾',
+      }),
+      expect.objectContaining({
+        id: 'course:course-zh',
+        summary: expect.stringContaining('教师 王老师'),
+      }),
+      expect.objectContaining({
+        id: 'course:course-zh',
+        summary: expect.stringContaining('周一 08:00-09:40'),
+      }),
+    ]));
   });
 });

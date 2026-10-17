@@ -232,7 +232,7 @@ describe('AIAssistantPage integration', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '今天把统计页导出问题处理掉。',
-      }));
+      }), undefined);
     });
     fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();
@@ -289,7 +289,7 @@ describe('AIAssistantPage integration', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '今天把统计页导出问题处理掉。',
-      }));
+      }), undefined);
     });
     fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('处理统计页导出问题')).toBeInTheDocument();

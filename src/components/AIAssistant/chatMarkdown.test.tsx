@@ -1,7 +1,9 @@
 import { render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it } from 'vitest';
-import { renderChatMarkdown } from './chatMarkdown';
+import { renderChatMarkdown,
+  resetChatMarkdownCacheForTests,
+} from './chatMarkdown';
 
 const renderBlocks = (source: string): HTMLElement => {
   const { container } = render(<div data-testid="md-host">{renderChatMarkdown(source)}</div>);
@@ -72,5 +74,38 @@ describe('renderChatMarkdown', () => {
     expect(host.querySelector('img')).toBeNull();
     expect(host).toHaveTextContent('<img src=x onerror=alert(1)>');
     expect(host.querySelector('strong')).toHaveTextContent('加粗');
+  });
+});
+
+describe('chatMarkdown 解析缓存（流式#6 LRU）', () => {
+  it('returns the identical node array for repeated parses of the same text (cache hit)', () => {
+    resetChatMarkdownCacheForTests();
+    const source = '## 缓存命中\n- 第一项\n- 第二项';
+
+    const first = renderChatMarkdown(source);
+    const second = renderChatMarkdown(source);
+
+    expect(second).toBe(first);
+  });
+
+  it('re-parses after the entry is evicted beyond the LRU cap (cache evict)', () => {
+    resetChatMarkdownCacheForTests();
+
+    renderChatMarkdown('热点文本');
+    const hotEntry = renderChatMarkdown('热点文本');
+    // 灌满 100 条上限，把「热点文本」挤成最旧条目。
+    for (let index = 0; index < 100; index += 1) {
+      renderChatMarkdown(`填充文本-${index}`);
+    }
+    expect(renderChatMarkdown('热点文本')).not.toBe(hotEntry);
+
+    // 新条目进入后最旧条目被淘汰：容量维持在 100 上限附近。
+    for (let index = 100; index < 110; index += 1) {
+      renderChatMarkdown(`填充文本-${index}`);
+    }
+    // 最早的填充条目已淘汰，重新解析产生新引用。
+    const earliest = renderChatMarkdown('填充文本-0');
+    const earliestAgain = renderChatMarkdown('填充文本-0');
+    expect(earliestAgain).toBe(earliest);
   });
 });

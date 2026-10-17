@@ -1,5 +1,6 @@
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
+import { isProjectTask } from './projectRules';
 import type {
   Course,
   DailyJournal,
@@ -437,6 +438,32 @@ const extractHabitCreateIntent = (
 // capture 产出每日计划/新习惯候选（意图分层：动作 vs 录入）。
 const HABIT_PLAN_CREATION_PATTERN = /从(?:今天|明天|后天|下周|下下周|周[一二三四五六日天]|星期[一二三四五六日天])开始|想养成|想培养|以后(?:每天|每周)/u;
 
+// 带单位数值（R28）：「45分钟」「3个」「2次」「3公里」「5页」「2杯」，
+// 也覆盖「跑步，3公里」「背50个单词」这类逗号/顿号分隔或直接缀连的写法。
+const HABIT_UNITED_VALUE_PATTERN = /(?<value>\d+(?:\.\d+)?)\s*(?<unit>分钟|个|次|公里|页|杯)/u;
+
+const stripHabitTitleSeparators = (value: string): string =>
+  value.replace(/^[\s，,、：:]+/u, '').replace(/[\s，,、：:]+$/u, '');
+
+const extractUnitedHabitValue = (
+  title: string,
+): { title: string; value?: number } => {
+  const match = HABIT_UNITED_VALUE_PATTERN.exec(title);
+  if (!match?.groups?.value) {
+    return { title };
+  }
+
+  const value = Number.parseFloat(match.groups.value);
+  const strippedTitle = stripHabitTitleSeparators(
+    `${title.slice(0, match.index)}${title.slice(match.index + match[0].length)}`,
+  );
+  if (!Number.isFinite(value) || value <= 0 || !strippedTitle) {
+    return { title };
+  }
+
+  return { title: strippedTitle, value };
+};
+
 const extractHabitCheckInIntent = (
   text: string,
 ): { title: string; value?: number } | null => {
@@ -450,20 +477,20 @@ const extractHabitCheckInIntent = (
   const prefixTitle = prefixMatch?.groups?.title?.trim();
   if (prefixMatch && prefixTitle) {
     const valueText = prefixMatch.groups?.value;
-    return {
-      title: prefixTitle,
-      ...(valueText !== undefined ? { value: Number.parseFloat(valueText) } : {}),
-    };
+    if (valueText !== undefined) {
+      return { title: prefixTitle, value: Number.parseFloat(valueText) };
+    }
+    return extractUnitedHabitValue(prefixTitle);
   }
 
   const suffixMatch = text.match(/^(?<title>.+?)(?:\s+(?<value>\d+(?:\.\d+)?))?打卡$/u);
   const suffixTitle = suffixMatch?.groups?.title?.trim();
   if (suffixMatch && suffixTitle) {
     const valueText = suffixMatch.groups?.value;
-    return {
-      title: suffixTitle,
-      ...(valueText !== undefined ? { value: Number.parseFloat(valueText) } : {}),
-    };
+    if (valueText !== undefined) {
+      return { title: suffixTitle, value: Number.parseFloat(valueText) };
+    }
+    return extractUnitedHabitValue(suffixTitle);
   }
 
   return null;
@@ -806,6 +833,101 @@ const resolveTaskTargets = (
   };
 };
 
+// 取消/撤销目标（A19）常带日期前缀（「明天的晨跑」）或口语后缀
+// （「写日报的任务」）；定位任务前先剥掉这些装饰。
+const stripCancelTargetDecorations = (target: string): string => stripLeadingBa(target)
+  .replace(/^(?:明天|今天|后天|大后天|昨天|昨晚|下周[一二三四五六日天]?|下下周[一二三四五六日天]?|这周末|下周末|周[一二三四五六日天]|星期[一二三四五六日天])的?/u, '')
+  .replace(/(?:这个|那个|这事儿|这件事|这事|的任务)$/u, '')
+  .trim();
+
+// 取消/撤销意图（A19）：任务状态机没有「已取消」态，取消语义映射为
+// task.softDelete（移入回收站，高风险确认 + 可撤销），与 A25 删除提案同族。
+// 尾部只放行极短口语尾巴（「，不写了」），避免吞复合句。
+const CANCEL_TAIL_PATTERN = '(?:吧)?(?:[，,、](?:不写了|不做了|算了|不干了|不用了|不想写了|不想做了))?$';
+
+const extractTaskCancelIntent = (
+  text: string,
+): { targetHint: string } | null => {
+  const baMatch = text.match(new RegExp(`^(?:帮我)?把(?<target>.+?)(?:取消|撤销)${CANCEL_TAIL_PATTERN}$`, 'u'));
+  if (baMatch?.groups?.target) {
+    const target = stripCancelTargetDecorations(baMatch.groups.target);
+    if (!target || containsCompoundResidue(target)) {
+      return null;
+    }
+    return { targetHint: target };
+  }
+
+  const suffixMatch = text.match(new RegExp(`^(?:帮我)?(?<target>.+?)(?:取消|撤销)${CANCEL_TAIL_PATTERN}$`, 'u'));
+  if (suffixMatch?.groups?.target) {
+    const target = stripCancelTargetDecorations(suffixMatch.groups.target);
+    if (!target || containsCompoundResidue(target)) {
+      return null;
+    }
+    return { targetHint: target };
+  }
+
+  const commandMatch = text.match(/^(?:取消|撤销)(?:一下)?(?<target>.+)$/u);
+  if (commandMatch?.groups?.target) {
+    const target = stripCancelTargetDecorations(commandMatch.groups.target);
+    if (!target || containsCompoundResidue(target)) {
+      return null;
+    }
+    return { targetHint: target };
+  }
+
+  return null;
+};
+
+const buildTaskCancelProposal = (
+  input: BuildAIActionProposalsFromUserTextInput,
+  targetHint: string,
+  index: number,
+): AIActionProposal[] => {
+  const resolution = resolveTaskTargets(targetHint, input.tasks);
+  if (!resolution || resolution.targets.length !== 1) {
+    return [];
+  }
+
+  const task = resolution.targets[0];
+  // 已完成目标再「取消」没有实际变化：不产出提案（与 A27 已完成拦截同源），
+  // 交给候选/澄清路径向用户说明。
+  if (task.status === 'completed' || task.deletedAt) {
+    return [];
+  }
+
+  const proposal: AIActionProposal = {
+    id: createProposalId(input, index),
+    sessionId: input.sessionId,
+    messageId: input.messageId,
+    toolName: 'task.softDelete',
+    title: '取消任务',
+    summary: `将「${task.title}」取消并移入回收站`,
+    arguments: {
+      taskId: task.id,
+    },
+    preview: {
+      targetLabel: task.title,
+      fieldChanges: [
+        {
+          field: 'deletedAt',
+          label: '状态',
+          before: '正常',
+          after: '已取消（回收站）',
+        },
+      ],
+      impactSummary: '任务取消后进入回收站语义（软删除），可通过撤销恢复',
+    },
+    riskLevel: 'high',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [createTaskRef(task)],
+    createdAt: input.nowIso,
+    status: 'pending',
+  };
+
+  return [finalizeProposal(proposal)];
+};
+
 const createStatusPreview = (task: Task): AIActionPreview => ({
   targetLabel: task.title,
   fieldChanges: [
@@ -841,8 +963,12 @@ const createPlanDatePreview = (
 const finalizeProposal = (
   proposal: AIActionProposal,
   undoAvailable = true,
+  options: { forceConfirmReason?: string } = {},
 ): AIActionProposal => {
-  const decision = decideAIActionExecutionMode(proposal, { undoAvailable });
+  const decision = decideAIActionExecutionMode(proposal, {
+    undoAvailable,
+    ...options,
+  });
   return {
     ...proposal,
     riskLevel: decision.riskLevel,
@@ -1428,25 +1554,38 @@ const buildHabitCheckInProposal = (
   habit: Habit,
   index: number,
 ): AIActionProposal[] => {
-  const value = intent.value !== undefined && Number.isFinite(intent.value) && intent.value > 0
-    ? intent.value
-    : 1;
+  const hasExplicitValue = intent.value !== undefined
+    && Number.isFinite(intent.value)
+    && intent.value > 0;
+  // R28 收口：带明确数值的打卡不再走「提案-执行」双轨写库，返回空提案交由
+  // capture 链路产出 habitRecordCandidates 候选卡经用户确认（单一确认心智）。
+  if (hasExplicitValue) {
+    return [];
+  }
+  // 单位制习惯（unit 非空且非「次」）缺数值时不再默认 1 自动写库（R28）：
+  // 生成 value 缺省提案并强制 confirm，把静默写库变成用户确认。
+  const isUnitBasedHabit = habit.unit.trim().length > 0 && habit.unit.trim() !== '次';
+  const missingValue = isUnitBasedHabit;
+  const value = isUnitBasedHabit ? undefined : 1;
+  const valueLabel = '未识别，待确认';
   const proposal: AIActionProposal = {
     id: createProposalId(input, index),
     sessionId: input.sessionId,
     messageId: input.messageId,
     toolName: 'habit.checkIn',
     title: '习惯打卡',
-    summary: `为习惯「${habit.title}」打卡（${input.activeDate}，${value}${habit.unit}）`,
+    summary: missingValue
+      ? `为习惯「${habit.title}」打卡（${input.activeDate}，未识别到数值，请确认）`
+      : `为习惯「${habit.title}」打卡（${input.activeDate}，${value}${habit.unit}）`,
     arguments: {
       habitId: habit.id,
       date: input.activeDate,
-      value,
+      ...(value !== undefined ? { value } : {}),
     },
     preview: {
       targetLabel: habit.title,
       fieldChanges: [
-        { field: 'value', label: '打卡数值', before: null, after: `${value}${habit.unit}` },
+        { field: 'value', label: '打卡数值', before: null, after: valueLabel },
       ],
       impactSummary: '写入或更新今日习惯打卡，可通过撤销恢复',
     },
@@ -1465,7 +1604,9 @@ const buildHabitCheckInProposal = (
     status: 'pending',
   };
 
-  return [finalizeProposal(proposal)];
+  return [finalizeProposal(proposal, true, missingValue
+    ? { forceConfirmReason: '未识别到打卡数值，需要用户确认' }
+    : {})];
 };
 
 const buildHabitCreateProposal = (
@@ -2385,6 +2526,15 @@ const TASK_UPDATE_FIELD_ORDER = [
 
 type TaskUpdatePatchKey = (typeof TASK_UPDATE_FIELD_ORDER)[number];
 
+// A27：候选值与目标当前值相等视为无效变更（字符串先 trim 再比较）。
+const isSameUpdateValue = (previousValue: unknown, rawValue: unknown): boolean => {
+  if (typeof previousValue === 'string' && typeof rawValue === 'string') {
+    return previousValue.trim() === rawValue.trim();
+  }
+
+  return previousValue === rawValue;
+};
+
 export interface BuildTaskUpdateProposalFromCandidateInput {
   candidate: AIAssistantTaskUpdateCandidate;
   tasks: Task[];
@@ -2399,6 +2549,11 @@ export interface BuildTaskUpdateProposalFromCandidateInput {
  * task.updateFields 提案；多目标或低于下限返回 null，候选保留在载荷里由
  * 用户指认。changes 只携带候选显式给出的字段（estimatedMinutes 映射为
  * executor 合同里的 estimatedTime）。
+ *
+ * A27：提案前读取目标任务实际状态——候选值与目标当前值一致的字段一律丢弃
+ * （before === after 的无效变更不生成提案）；全部字段被丢弃时返回 null。
+ * 项目型任务的状态调整沿用 confirmTaskUpdateCandidate 的拦截语义，在提案层
+ * 提前说明（状态改用项目进度候选），不带 status 的字段调整不受影响。
  */
 export const buildTaskUpdateProposalFromCandidate = (
   input: BuildTaskUpdateProposalFromCandidateInput,
@@ -2415,6 +2570,10 @@ export const buildTaskUpdateProposalFromCandidate = (
   }
 
   const task = resolution.targets[0];
+  if (candidate.status && isProjectTask(task)) {
+    return null;
+  }
+
   const candidateValues: Partial<Record<TaskUpdatePatchKey, unknown>> = {
     title: candidate.title,
     description: candidate.description,
@@ -2436,8 +2595,13 @@ export const buildTaskUpdateProposalFromCandidate = (
       continue;
     }
 
-    changes[key] = raw;
     const previousValue = task[key as keyof Task];
+    // 与目标当前值一致（含 trim 后字符串相等）→ 无效变更，丢弃该字段。
+    if (isSameUpdateValue(previousValue, raw)) {
+      continue;
+    }
+
+    changes[key] = raw;
     fieldChanges.push({
       field: key,
       label: TASK_UPDATE_FIELD_LABELS[key] ?? key,
@@ -2494,6 +2658,15 @@ const runIntentPipeline = (
     const deleteProposals = buildTaskSoftDeleteProposal(input, taskDeleteTarget, 1);
     if (deleteProposals.length > 0) {
       return deleteProposals;
+    }
+  }
+
+  // 取消/撤销意图（A19）：先于其余提取器处理，目标缺失/已完成时不产提案继续管线。
+  const taskCancelIntent = extractTaskCancelIntent(text);
+  if (taskCancelIntent) {
+    const cancelProposals = buildTaskCancelProposal(input, taskCancelIntent.targetHint, 1);
+    if (cancelProposals.length > 0) {
+      return cancelProposals;
     }
   }
 

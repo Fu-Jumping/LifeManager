@@ -15,6 +15,8 @@ import {
   saveSemesterConfig as defaultSaveSemesterConfig,
   softDeleteSemester as defaultSoftDeleteSemester,
   getCurrentSemester as defaultGetCurrentSemester,
+  saveCourseException as defaultSaveCourseException,
+  softDeleteCourseException as defaultSoftDeleteCourseException,
 } from '../commands/calendar';
 import {
   saveCountdown as defaultSaveCountdown,
@@ -30,6 +32,7 @@ import {
   confirmHabitRecordCandidate as defaultConfirmHabitRecordCandidate,
   confirmHabitCandidate as defaultConfirmHabitCandidate,
   confirmFocusCandidate as defaultConfirmFocusCandidate,
+  confirmCourseException as defaultConfirmCourseException,
 } from '../commands/aiAssistant';
 import {
   upsertHabitRecord as defaultUpsertHabitRecord,
@@ -113,6 +116,8 @@ interface TaskUndoPayload {
   taskId: string;
   previousFields: UpdateTaskFieldsPatch;
   nextFields: UpdateTaskFieldsPatch;
+  /** 周期字段（dateMode/recurringRule）变更前的旧值，仅在补丁携带时出现。 */
+  previousRecurringFields?: AIActionTaskRecurringFields | null;
 }
 
 interface DailySummaryUndoPayload {
@@ -142,6 +147,7 @@ export type AIActionDomain =
   | 'journal'
   | 'weeklyReview'
   | 'course'
+  | 'courseException'
   | 'semester'
   | 'countdown'
   | 'progress';
@@ -185,6 +191,8 @@ export interface AIActionExecutorDeps {
     saveSemesterConfig: typeof defaultSaveSemesterConfig;
     softDeleteSemester: typeof defaultSoftDeleteSemester;
     getCurrentSemester: typeof defaultGetCurrentSemester;
+    saveCourseException: typeof defaultSaveCourseException;
+    softDeleteCourseException: typeof defaultSoftDeleteCourseException;
   };
   countdownRepo?: Pick<typeof countdownRepository, 'readAll'>;
   countdownCommands?: {
@@ -209,6 +217,7 @@ export interface AIActionExecutorDeps {
     confirmHabitRecordCandidate: typeof defaultConfirmHabitRecordCandidate;
     confirmHabitCandidate: typeof defaultConfirmHabitCandidate;
     confirmFocusCandidate: typeof defaultConfirmFocusCandidate;
+    confirmCourseException: typeof defaultConfirmCourseException;
   };
   habitRepo?: Pick<typeof habitRepository, 'readHabits' | 'readHabitRecords'>;
   habitCommands?: {
@@ -263,6 +272,74 @@ const TASK_PATCH_KEYS = [
   'status',
 ] satisfies Array<keyof UpdateTaskFieldsPatch>;
 
+// 契约导出：actionRegistry.test.ts 用它校验注册表 changes schema ⊆ 执行白名单。
+export const AI_ACTION_TASK_PATCH_KEYS: readonly string[] = TASK_PATCH_KEYS;
+
+// 周期任务字段（能力#6）：UpdateTaskFieldsPatch 未含这两个字段（commands/tasks
+// 属命令层合同），executor 在 patch 之外单独读写，undo 载荷单独携带旧值。
+interface AIActionTaskRecurringFields {
+  dateMode?: Task['dateMode'];
+  recurringRule?: Task['recurringRule'];
+}
+
+const RECURRING_FIELD_KEYS = ['dateMode', 'recurringRule'] as const;
+
+// 契约导出：周期字段经 saveTask 单独读写（不在 UpdateTaskFieldsPatch 内）。
+export const AI_ACTION_TASK_RECURRING_KEYS: readonly string[] = RECURRING_FIELD_KEYS;
+
+const hasRecurringFields = (fields: AIActionTaskRecurringFields): boolean =>
+  fields.dateMode !== undefined || fields.recurringRule !== undefined;
+
+const extractTaskRecurringFields = (
+  changes: Record<string, unknown>,
+): AIActionTaskRecurringFields => {
+  const fields: AIActionTaskRecurringFields = {};
+  for (const key of RECURRING_FIELD_KEYS) {
+    if (key in changes) {
+      (fields as Record<string, unknown>)[key] = changes[key];
+    }
+  }
+  return fields;
+};
+
+const readOptionalRecurringFields = (
+  args: Record<string, unknown>,
+): AIActionTaskRecurringFields => {
+  const fields: AIActionTaskRecurringFields = {};
+  const dateMode = readOptionalString(args, 'dateMode');
+  if ('dateMode' in args) {
+    fields.dateMode = (dateMode ?? undefined) as Task['dateMode'];
+  }
+  if ('recurringRule' in args) {
+    fields.recurringRule = args.recurringRule as Task['recurringRule'];
+  }
+  return fields;
+};
+
+const pickPreviousRecurringFields = (
+  task: Task,
+  fields: AIActionTaskRecurringFields,
+): AIActionTaskRecurringFields => {
+  const previous: AIActionTaskRecurringFields = {};
+  if ('dateMode' in fields) {
+    previous.dateMode = task.dateMode;
+  }
+  if ('recurringRule' in fields) {
+    previous.recurringRule = task.recurringRule;
+  }
+  return previous;
+};
+
+// 周期字段写入/还原都按「补丁携带该键」语义：显式写入 undefined 以清除旧值。
+const mergeRecurringFields = (
+  task: Task,
+  fields: AIActionTaskRecurringFields,
+): Task => ({
+  ...task,
+  ...('dateMode' in fields ? { dateMode: fields.dateMode } : {}),
+  ...('recurringRule' in fields ? { recurringRule: fields.recurringRule } : {}),
+});
+
 const asRecord = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('AI action arguments must be an object');
@@ -301,6 +378,82 @@ const readOptionalNumber = (
   return typeof value === 'number' && Number.isFinite(value)
     ? value
     : undefined;
+};
+
+// 能力#3：habit.create 工具参数按候选合同的宽容规则归一化（对齐
+// src/shared/ai/schemas.ts normalizeHabitCandidate 的映射口径；
+// 该函数为 schemas 模块私有，无法直接导入，故按同一规则内联）。
+const HABIT_CANDIDATE_TYPES: readonly AIAssistantHabitCandidate['type'][] = [
+  'count',
+  'boolean',
+  'time',
+];
+
+const HABIT_CANDIDATE_TIME_OF_DAY: readonly NonNullable<AIAssistantHabitCandidate['timeOfDay']>[] = [
+  'morning',
+  'afternoon',
+  'evening',
+  'any',
+];
+
+const HABIT_CANDIDATE_FREQUENCY_TYPES: readonly AIAssistantHabitCandidate['frequency']['type'][] = [
+  'daily',
+  'weekly',
+  'monthly',
+  'custom',
+];
+
+const buildHabitCandidateFromToolArgs = (
+  args: Record<string, unknown>,
+  base: Pick<AIAssistantHabitCandidate, 'title' | 'goal' | 'unit'>,
+): AIAssistantHabitCandidate => {
+  const rawType = typeof args.type === 'string' ? args.type : '';
+  const type = HABIT_CANDIDATE_TYPES.includes(rawType as AIAssistantHabitCandidate['type'])
+    ? rawType as AIAssistantHabitCandidate['type']
+    : 'count';
+
+  const frequencyValue = typeof args.frequency === 'object' && args.frequency !== null && !Array.isArray(args.frequency)
+    ? args.frequency as Record<string, unknown>
+    : undefined;
+  const rawFrequencyType = typeof frequencyValue?.type === 'string' ? frequencyValue.type : '';
+  const frequencyType = HABIT_CANDIDATE_FREQUENCY_TYPES.includes(
+    rawFrequencyType as AIAssistantHabitCandidate['frequency']['type'],
+  )
+    ? rawFrequencyType as AIAssistantHabitCandidate['frequency']['type']
+    : 'daily';
+
+  const days = Array.isArray(frequencyValue?.days)
+    ? frequencyValue.days.filter(
+      (day): day is number => typeof day === 'number' && Number.isInteger(day) && day >= 0,
+    )
+    : [];
+  const interval = typeof frequencyValue?.interval === 'number'
+    && Number.isInteger(frequencyValue.interval)
+    && frequencyValue.interval > 0
+    ? frequencyValue.interval
+    : undefined;
+
+  // weekly/monthly 缺 days、custom 缺 interval 时回退每日（宽容归一化，不抛错）。
+  const frequency: AIAssistantHabitCandidate['frequency'] =
+    (frequencyType === 'weekly' || frequencyType === 'monthly') && days.length > 0
+      ? { type: frequencyType, days }
+      : frequencyType === 'custom' && interval !== undefined
+        ? { type: 'custom', interval }
+        : { type: 'daily' };
+
+  const rawTimeOfDay = typeof args.timeOfDay === 'string' ? args.timeOfDay : '';
+  const timeOfDay = HABIT_CANDIDATE_TIME_OF_DAY.includes(
+    rawTimeOfDay as NonNullable<AIAssistantHabitCandidate['timeOfDay']>,
+  )
+    ? rawTimeOfDay as NonNullable<AIAssistantHabitCandidate['timeOfDay']>
+    : undefined;
+
+  return {
+    ...base,
+    type,
+    frequency,
+    ...(timeOfDay ? { timeOfDay } : {}),
+  };
 };
 
 const extractTaskPatch = (
@@ -409,6 +562,8 @@ export const createAIActionExecutor = (
     saveSemesterConfig: defaultSaveSemesterConfig,
     softDeleteSemester: defaultSoftDeleteSemester,
     getCurrentSemester: defaultGetCurrentSemester,
+    saveCourseException: defaultSaveCourseException,
+    softDeleteCourseException: defaultSoftDeleteCourseException,
   };
   const countdownRepo = deps.countdownRepo ?? countdownRepository;
   const countdownCommands = deps.countdownCommands ?? {
@@ -434,6 +589,7 @@ export const createAIActionExecutor = (
     confirmHabitRecordCandidate: defaultConfirmHabitRecordCandidate,
     confirmHabitCandidate: defaultConfirmHabitCandidate,
     confirmFocusCandidate: defaultConfirmFocusCandidate,
+    confirmCourseException: defaultConfirmCourseException,
   };
   const habitRepo = deps.habitRepo ?? habitRepository;
   const habitCommands = deps.habitCommands ?? {
@@ -466,8 +622,9 @@ export const createAIActionExecutor = (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
     resultSummary: string,
+    recurringFields?: AIActionTaskRecurringFields,
   ): Promise<ExecuteAIActionProposalResult> => {
-    if (!hasPatchFields(patch)) {
+    if (!hasPatchFields(patch) && !(recurringFields && hasRecurringFields(recurringFields))) {
       throw new Error('AI task action patch is empty');
     }
 
@@ -476,12 +633,32 @@ export const createAIActionExecutor = (
       throw new Error(`Task not found for AI action: ${taskId}`);
     }
 
-    await taskCommands.updateTaskFields(taskId, patch, input.nowIso);
+    const nowIso = input.nowIso ?? new Date().toISOString();
+    if (hasPatchFields(patch)) {
+      await taskCommands.updateTaskFields(taskId, patch, input.nowIso);
+    }
+
+    if (recurringFields && hasRecurringFields(recurringFields)) {
+      // 周期字段不在 UpdateTaskFieldsPatch 命令合同内，经 saveTask 全量写入；
+      // 撤销经 undo 载荷里的 previousRecurringFields 还原。
+      const currentTask = await taskRepo.findById(taskId);
+      if (!currentTask) {
+        throw new Error(`Task not found for AI action: ${taskId}`);
+      }
+      await taskCommands.saveTask({
+        ...mergeRecurringFields(currentTask, recurringFields),
+        updatedAt: nowIso,
+      }, nowIso);
+    }
+
     const execution = createExecution(input, createId, resultSummary, {
       kind: 'task.updateFields',
       taskId,
       previousFields: pickPreviousTaskFields(previousTask, patch),
       nextFields: patch,
+      previousRecurringFields: recurringFields && hasRecurringFields(recurringFields)
+        ? pickPreviousRecurringFields(previousTask, recurringFields)
+        : null,
     });
 
     return {
@@ -510,7 +687,8 @@ export const createAIActionExecutor = (
       const taskId = readRequiredString(args, 'taskId');
       const changes = asRecord(args.changes);
       const patch = extractTaskPatch(changes);
-      return executeTaskPatch(input, taskId, patch, '已更新任务字段');
+      const recurringFields = extractTaskRecurringFields(changes);
+      return executeTaskPatch(input, taskId, patch, '已更新任务字段', recurringFields);
     }
 
     if (input.proposal.toolName === 'task.create') {
@@ -519,7 +697,9 @@ export const createAIActionExecutor = (
         title: readRequiredString(args, 'title'),
         description: readOptionalString(args, 'description'),
         planDate: readOptionalString(args, 'planDate'),
-        estimatedMinutes: readOptionalNumber(args, 'estimatedMinutes'),
+        // 注册表 schema 已统一为 estimatedTime（与 executor 白名单一致），
+        // 候选合同字段名保持 estimatedMinutes 不变，在此处映射。
+        estimatedMinutes: readOptionalNumber(args, 'estimatedTime'),
         startTime: readOptionalString(args, 'startTime'),
         endTime: readOptionalString(args, 'endTime'),
         quadrant: readOptionalString(args, 'quadrant') as Task['quadrant'] | undefined,
@@ -533,6 +713,15 @@ export const createAIActionExecutor = (
           nowIso,
         },
       );
+
+      // 周期任务字段（能力#6）：候选合同没有这两个字段，创建后经 saveTask 补写。
+      const recurringFields = readOptionalRecurringFields(args);
+      if (hasRecurringFields(recurringFields)) {
+        await taskCommands.saveTask({
+          ...mergeRecurringFields(result.task, recurringFields),
+          updatedAt: nowIso,
+        }, nowIso);
+      }
 
       const execution = createExecution(input, createId, `已创建任务「${result.task.title}」`, {
         kind: 'create-rollback',
@@ -585,12 +774,48 @@ export const createAIActionExecutor = (
       const date = readOptionalString(args, 'date') ?? input.activeDate;
       const previousRecord = (await wellnessRepo.readSleepRecords())
         .find((record) => record.date === date && !record.deletedAt) ?? null;
+      // 睡眠细节字段（能力#5）走候选命令既有的宽容归一化，不在这里二次校验。
+      const rawTags = args.tags;
+      const rawNaps = args.naps;
       const result = await aiAssistantCommands.confirmSleepCandidate({
         date,
         bedtime: readRequiredString(args, 'bedtime'),
         wakeTime: readRequiredString(args, 'wakeTime'),
         quality: readOptionalNumber(args, 'quality') as AIAssistantSleepCandidate['quality'],
         note: readOptionalString(args, 'note'),
+        ...(Array.isArray(rawTags)
+          ? { tags: rawTags.filter((tag): tag is string => typeof tag === 'string') }
+          : {}),
+        ...(readOptionalNumber(args, 'sleepLatencyMinutes') !== undefined
+          ? { sleepLatencyMinutes: readOptionalNumber(args, 'sleepLatencyMinutes') }
+          : {}),
+        ...(readOptionalNumber(args, 'nightAwakenings') !== undefined
+          ? { nightAwakenings: readOptionalNumber(args, 'nightAwakenings') }
+          : {}),
+        ...(readOptionalNumber(args, 'wakeEnergy') !== undefined
+          ? { wakeEnergy: readOptionalNumber(args, 'wakeEnergy') as AIAssistantSleepCandidate['wakeEnergy'] }
+          : {}),
+        ...(Array.isArray(rawNaps)
+          ? {
+              naps: rawNaps.flatMap((nap) => {
+                if (!nap || typeof nap !== 'object') {
+                  return [];
+                }
+                const record = nap as Record<string, unknown>;
+                const startTime = typeof record.startTime === 'string' ? record.startTime : undefined;
+                const endTime = typeof record.endTime === 'string' ? record.endTime : undefined;
+                if (!startTime || !endTime) {
+                  return [];
+                }
+                return [{
+                  startTime,
+                  endTime,
+                  ...(typeof record.duration === 'number' ? { duration: record.duration } : {}),
+                  ...(typeof record.note === 'string' ? { note: record.note } : {}),
+                }];
+              }),
+            }
+          : {}),
       }, { defaultDate: input.activeDate, nowIso });
 
       const execution = createExecution(
@@ -656,12 +881,40 @@ export const createAIActionExecutor = (
 
     if (input.proposal.toolName === 'diet.create') {
       const nowIso = input.nowIso ?? new Date().toISOString();
+      const rawTags = args.tags;
+      const rawIcons = args.icons;
+      const feeling = readOptionalString(args, 'feeling');
+      // 候选合同的 tags 是 FoodSource 枚举数组（确认命令会再做宽容归一化）。
+      const FOOD_SOURCE_VALUES: readonly string[] = [
+        'canteen',
+        'takeout',
+        'homemade',
+        'restaurant',
+        'fruit',
+        'snack',
+        'drink',
+        'other',
+        'healthy',
+      ];
       const candidate: AIAssistantDietCandidate = {
         date: readOptionalString(args, 'date'),
         time: readOptionalString(args, 'time'),
         mealType: readOptionalString(args, 'mealType') as AIAssistantDietCandidate['mealType'],
         name: readRequiredString(args, 'name'),
         cost: readOptionalNumber(args, 'cost'),
+        ...(Array.isArray(rawTags)
+          ? {
+              tags: rawTags.filter(
+                (tag) => typeof tag === 'string' && FOOD_SOURCE_VALUES.includes(tag),
+              ) as AIAssistantDietCandidate['tags'],
+            }
+          : {}),
+        ...(feeling
+          ? { feeling: feeling as AIAssistantDietCandidate['feeling'] }
+          : {}),
+        ...(Array.isArray(rawIcons)
+          ? { icons: rawIcons.filter((icon): icon is string => typeof icon === 'string') }
+          : {}),
       };
       const result = await aiAssistantCommands.confirmDietCandidate(
         candidate,
@@ -846,15 +1099,11 @@ export const createAIActionExecutor = (
     if (input.proposal.toolName === 'habit.create') {
       const nowIso = input.nowIso ?? new Date().toISOString();
       const goal = readOptionalNumber(args, 'goal');
-      const candidate: AIAssistantHabitCandidate = {
+      const candidate = buildHabitCandidateFromToolArgs(args, {
         title: readRequiredString(args, 'title'),
-        type: 'count',
         goal: goal !== undefined && goal > 0 ? goal : 1,
         unit: readOptionalString(args, 'unit') ?? '次',
-        frequency: {
-          type: 'daily',
-        },
-      };
+      });
       const result = await aiAssistantCommands.confirmHabitCandidate(
         candidate,
         { defaultDate: input.activeDate, nowIso },
@@ -923,6 +1172,14 @@ export const createAIActionExecutor = (
         endTime,
         duration: readOptionalNumber(args, 'duration'),
         tag: readOptionalString(args, 'tag') || '专注补记',
+        // 能力#4：关联字段映射到既有确认命令的 selectedTaskId/selectedHabitId 入参
+        // （与候选路径 aiAssistant.ts confirmFocusCandidate 的形态一致）。
+        ...(readOptionalString(args, 'taskId')
+          ? { selectedTaskId: readOptionalString(args, 'taskId') }
+          : {}),
+        ...(readOptionalString(args, 'habitId')
+          ? { selectedHabitId: readOptionalString(args, 'habitId') }
+          : {}),
       }, { defaultDate: input.activeDate, nowIso });
 
       const createdLog = result.focusLogs.find((log) => !beforeLogIds.has(log.id));
@@ -1179,15 +1436,27 @@ export const createAIActionExecutor = (
       const currentSemester = await calendarCommands.getCurrentSemester();
       const schedule: CourseSchedule[] = scheduleInput.map((slot) => {
         const record = slot as Record<string, unknown>;
+        const startWeek = typeof record.startWeek === 'number' && record.startWeek > 0
+          ? record.startWeek
+          : 1;
+        // 单双周与周区间对齐 CourseSchedule 数据模型（能力#2）；
+        // 缺省保持既有默认 all/1/totalWeeks，endWeek 低于 startWeek 时回退学期总周数。
+        const endWeek = typeof record.endWeek === 'number' && record.endWeek >= startWeek
+          ? record.endWeek
+          : currentSemester?.totalWeeks ?? 16;
+        const rawWeekType = typeof record.weekType === 'string' ? record.weekType : 'all';
+        const weekType = rawWeekType === 'odd' || rawWeekType === 'even'
+          ? rawWeekType
+          : 'all';
         return {
           id: createRecordId(),
           dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
           startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
           endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
           location: readOptionalString(record, 'location'),
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: currentSemester?.totalWeeks ?? 16,
+          weekType,
+          startWeek,
+          endWeek,
         };
       });
 
@@ -1316,36 +1585,6 @@ export const createAIActionExecutor = (
       };
     }
 
-    if (input.proposal.toolName === 'semester.softDelete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const semesterId = readRequiredString(args, 'semesterId');
-      const semesters = await calendarRepo.readSemesters();
-      const target = semesters.find((semester) => semester.id === semesterId && !semester.deletedAt);
-      if (!target) {
-        throw new Error(`Semester not found for AI action: ${semesterId}`);
-      }
-
-      await calendarCommands.softDeleteSemester(target.id, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除学期「${target.name}」`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'semester',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
     if (input.proposal.toolName === 'countdown.upsert') {
       const nowIso = input.nowIso ?? new Date().toISOString();
       const countdowns = await countdownRepo.readAll();
@@ -1383,6 +1622,84 @@ export const createAIActionExecutor = (
               domain: 'countdown',
               recordId: result.countdown.id,
             },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'countdown.softDelete') {
+      const countdownId = readRequiredString(args, 'countdownId');
+      const target = (await countdownRepo.readAll())
+        .find((countdown) => countdown.id === countdownId);
+      if (!target) {
+        throw new Error(`Countdown not found for AI action: ${countdownId}`);
+      }
+
+      await countdownCommands.deleteCountdown(target.id);
+      const execution = createExecution(
+        input,
+        createId,
+        `已删除倒计时「${target.title}」`,
+        {
+          kind: 'snapshot-restore',
+          domain: 'countdown',
+          record: target as unknown as Record<string, unknown>,
+        },
+      );
+
+      return {
+        proposal: {
+          ...input.proposal,
+          status: 'executed',
+        },
+        execution,
+      };
+    }
+
+    if (input.proposal.toolName === 'course.setException') {
+      const courseId = readRequiredString(args, 'courseId');
+      const exceptionDate = readRequiredString(args, 'date');
+      const rawAction = readRequiredString(args, 'action');
+      const exceptionType = rawAction === 'cancel'
+        ? 'cancel'
+        : rawAction === 'note'
+          ? 'note'
+          : 'modify';
+      const newStartTime = readOptionalString(args, 'newStartTime');
+      const newEndTime = readOptionalString(args, 'newEndTime');
+      const newLocation = readOptionalString(args, 'newLocation');
+      const note = readOptionalString(args, 'note');
+
+      const result = await aiAssistantCommands.confirmCourseException({
+        courseId,
+        date: exceptionDate,
+        type: exceptionType,
+        ...(newStartTime ? { newStartTime } : {}),
+        ...(newEndTime ? { newEndTime } : {}),
+        ...(newLocation ? { newLocation } : {}),
+        ...(note ? { note } : {}),
+      }, input.nowIso);
+
+      const actionLabel = exceptionType === 'cancel'
+        ? '停课'
+        : exceptionType === 'modify'
+          ? '调课'
+          : '备注';
+      const execution = createExecution(
+        input,
+        createId,
+        `已为课程「${result.courseName}」记录 ${exceptionDate} 的${actionLabel}例外`,
+        {
+          kind: 'create-rollback',
+          domain: 'courseException',
+          recordId: result.courseException.id,
+        },
       );
 
       return {
@@ -1652,6 +1969,11 @@ export const createAIActionExecutor = (
       return;
     }
 
+    if (payload.domain === 'courseException') {
+      await calendarCommands.softDeleteCourseException(payload.recordId, nowIso);
+      return;
+    }
+
     if (payload.domain === 'semester') {
       await calendarCommands.softDeleteSemester(payload.recordId, nowIso);
       const previousCurrent = payload.context?.previousCurrent as Semester | undefined;
@@ -1693,6 +2015,16 @@ export const createAIActionExecutor = (
         undoPayload.previousFields,
         nowIso,
       );
+      const previousRecurringFields = undoPayload.previousRecurringFields;
+      if (previousRecurringFields && hasRecurringFields(previousRecurringFields)) {
+        const currentTask = await taskRepo.findById(undoPayload.taskId);
+        if (currentTask) {
+          await taskCommands.saveTask({
+            ...mergeRecurringFields(currentTask, previousRecurringFields),
+            updatedAt: nowIso,
+          }, nowIso);
+        }
+      }
     } else if (undoPayload.kind === 'journal.appendDailySummary') {
       await journalCommands.upsertJournalEntry({
         date: undoPayload.date,

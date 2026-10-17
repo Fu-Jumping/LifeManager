@@ -38,6 +38,136 @@ const hasNonEmptyString = (
   return typeof property === 'string' && property.trim().length > 0;
 };
 
+// 周期任务字段（能力#6）：dateMode 仅开放数据模型里可安全写入的两态，
+// recurringRule 与 Task['recurringRule'] 的对象形状对齐。
+const AI_ACTION_DATE_MODES: readonly string[] = ['single', 'recurring'];
+
+const RECURRING_FREQUENCIES: readonly string[] = ['daily', 'weekly', 'monthly', 'yearly'];
+
+const hasValidDateMode = (args: Record<string, unknown>, key: string): boolean => {
+  const value = args[key];
+  if (value === undefined) {
+    return true;
+  }
+  return typeof value === 'string' && AI_ACTION_DATE_MODES.includes(value);
+};
+
+const hasValidRecurringRule = (args: Record<string, unknown>, key: string): boolean => {
+  const value = args[key];
+  if (value === undefined) {
+    return true;
+  }
+  if (!isRecord(value)) {
+    return false;
+  }
+  const frequency = value.frequency;
+  const interval = value.interval;
+  return typeof frequency === 'string'
+    && RECURRING_FREQUENCIES.includes(frequency)
+    && typeof interval === 'number'
+    && Number.isInteger(interval)
+    && interval > 0;
+};
+
+const hasValidRecurringTaskFields = (args: Record<string, unknown>): boolean =>
+  hasValidDateMode(args, 'dateMode') && hasValidRecurringRule(args, 'recurringRule');
+
+const COURSE_EXCEPTION_ACTIONS: readonly string[] = ['cancel', 'modify', 'note'];
+
+// 课程节次 weekType 与 src/types/index.ts 的 CourseSchedule['weekType'] 对齐。
+const COURSE_WEEK_TYPES: readonly string[] = ['all', 'odd', 'even'];
+
+const isValidCourseScheduleSlots = (args: Record<string, unknown>): boolean => {
+  if (args.schedule === undefined) {
+    return true;
+  }
+  if (!Array.isArray(args.schedule)) {
+    return false;
+  }
+
+  return args.schedule.every((slot) => {
+    if (!isRecord(slot)) {
+      return false;
+    }
+    const {
+      location,
+      weekType,
+      startWeek,
+      endWeek,
+    } = slot;
+    if (location !== undefined && typeof location !== 'string') {
+      return false;
+    }
+    if (weekType !== undefined
+      && !(typeof weekType === 'string' && COURSE_WEEK_TYPES.includes(weekType))) {
+      return false;
+    }
+    if (startWeek !== undefined
+      && !(typeof startWeek === 'number' && Number.isInteger(startWeek) && startWeek > 0)) {
+      return false;
+    }
+    if (endWeek !== undefined
+      && !(typeof endWeek === 'number' && Number.isInteger(endWeek) && endWeek > 0)) {
+      return false;
+    }
+    return true;
+  });
+};
+
+const isValidHabitFrequency = (value: unknown): boolean => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const type = value.type;
+  if (typeof type !== 'string') {
+    return false;
+  }
+  const hasValidDays = Array.isArray(value.days)
+    && value.days.length > 0
+    && value.days.every((day) => typeof day === 'number' && Number.isInteger(day) && day >= 0);
+  const hasValidInterval = typeof value.interval === 'number'
+    && Number.isInteger(value.interval)
+    && value.interval > 0;
+
+  if (type === 'daily') {
+    return true;
+  }
+  if (type === 'weekly' || type === 'monthly') {
+    return hasValidDays;
+  }
+  if (type === 'custom') {
+    return hasValidInterval;
+  }
+  return false;
+};
+
+// 习惯类型 / 时段与候选合同（src/types/ai.ts AIAssistantHabitCandidate）对齐。
+const HABIT_TYPES: readonly string[] = ['count', 'boolean', 'time'];
+
+const HABIT_TIME_OF_DAY: readonly string[] = ['morning', 'afternoon', 'evening', 'any'];
+
+const isValidHabitCreateFields = (args: Record<string, unknown>): boolean => {
+  if (args.type !== undefined
+    && !(typeof args.type === 'string' && HABIT_TYPES.includes(args.type))) {
+    return false;
+  }
+  if (args.goal !== undefined
+    && !(typeof args.goal === 'number' && Number.isFinite(args.goal) && args.goal > 0)) {
+    return false;
+  }
+  if (args.unit !== undefined && typeof args.unit !== 'string') {
+    return false;
+  }
+  if (args.timeOfDay !== undefined
+    && !(typeof args.timeOfDay === 'string' && HABIT_TIME_OF_DAY.includes(args.timeOfDay))) {
+    return false;
+  }
+  if (args.frequency !== undefined && !isValidHabitFrequency(args.frequency)) {
+    return false;
+  }
+  return true;
+};
+
 const validators = {
   taskMarkStatus: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'taskId') && hasNonEmptyString(args, 'status'),
@@ -49,6 +179,10 @@ const validators = {
       return false;
     }
 
+    if (!hasValidRecurringTaskFields(args.changes)) {
+      return false;
+    }
+
     if (hasNonEmptyString(args, 'taskId')) {
       return true;
     }
@@ -56,7 +190,7 @@ const validators = {
     return hasNonEmptyString(args, 'targetHint') && context.targetRefs.length > 1;
   },
   taskCreate: (args: Record<string, unknown>): boolean =>
-    hasNonEmptyString(args, 'title'),
+    hasNonEmptyString(args, 'title') && hasValidRecurringTaskFields(args),
   taskSoftDelete: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'taskId'),
   sleepUpsert: (args: Record<string, unknown>): boolean =>
@@ -76,7 +210,7 @@ const validators = {
   habitCheckIn: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'habitId'),
   habitCreate: (args: Record<string, unknown>): boolean =>
-    hasNonEmptyString(args, 'title'),
+    hasNonEmptyString(args, 'title') && isValidHabitCreateFields(args),
   habitArchive: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'habitId'),
   focusLogCreate: (args: Record<string, unknown>): boolean =>
@@ -89,7 +223,7 @@ const validators = {
     hasNonEmptyString(args, 'content'),
   weeklyReviewSoftDelete: (): boolean => true,
   courseUpsert: (args: Record<string, unknown>): boolean =>
-    hasNonEmptyString(args, 'name'),
+    hasNonEmptyString(args, 'name') && isValidCourseScheduleSlots(args),
   courseSoftDelete: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'courseId'),
   semesterUpsert: (args: Record<string, unknown>): boolean =>
@@ -97,16 +231,19 @@ const validators = {
     && hasNonEmptyString(args, 'startDate')
     && typeof args.totalWeeks === 'number'
     && args.totalWeeks > 0,
-  semesterSoftDelete: (args: Record<string, unknown>): boolean =>
-    hasNonEmptyString(args, 'semesterId'),
   countdownUpsert: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'title') && hasNonEmptyString(args, 'targetDate'),
+  countdownSoftDelete: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'countdownId'),
+  courseSetException: (args: Record<string, unknown>): boolean =>
+    hasNonEmptyString(args, 'courseId')
+    && hasNonEmptyString(args, 'date')
+    && typeof args.action === 'string'
+    && COURSE_EXCEPTION_ACTIONS.includes(args.action),
   progressLog: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'taskId')
     && typeof args.value === 'number'
     && Number.isFinite(args.value),
-  queryList: (args: Record<string, unknown>): boolean =>
-    hasNonEmptyString(args, 'topic'),
   journalAppendDailySummary: (args: Record<string, unknown>): boolean =>
     hasNonEmptyString(args, 'appendText'),
   weeklyReviewAppend: (args: Record<string, unknown>): boolean =>
@@ -132,19 +269,31 @@ const ACTION_REGISTRY_ENTRIES = {
     requiresUndoForAuto: true,
     argumentSchema: createObjectSchema(['taskId', 'changes'], {
       taskId: { type: 'string' },
+      targetHint: { type: 'string' },
       changes: {
         type: 'object',
         properties: {
           title: { type: 'string' },
           description: { type: 'string' },
           planDate: { type: 'string' },
-          estimatedMinutes: { type: 'number' },
+          estimatedTime: { type: 'number' },
           startTime: { type: 'string' },
           endTime: { type: 'string' },
           status: { type: 'string' },
           quadrant: { type: 'string' },
           scene: { type: 'string' },
           color: { type: 'string' },
+          dateMode: { type: 'string', enum: ['single', 'recurring'] },
+          recurringRule: {
+            type: 'object',
+            properties: {
+              frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'] },
+              interval: { type: 'number' },
+              byDay: { type: 'array', items: { type: 'number' } },
+              until: { type: 'string' },
+            },
+            required: ['frequency', 'interval'],
+          },
         },
       },
     }),
@@ -159,11 +308,22 @@ const ACTION_REGISTRY_ENTRIES = {
       title: { type: 'string' },
       description: { type: 'string' },
       planDate: { type: 'string' },
-      estimatedMinutes: { type: 'number' },
+      estimatedTime: { type: 'number' },
       startTime: { type: 'string' },
       endTime: { type: 'string' },
       quadrant: { type: 'string' },
       scene: { type: 'string' },
+      dateMode: { type: 'string', enum: ['single', 'recurring'] },
+      recurringRule: {
+        type: 'object',
+        properties: {
+          frequency: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'] },
+          interval: { type: 'number' },
+          byDay: { type: 'array', items: { type: 'number' } },
+          until: { type: 'string' },
+        },
+        required: ['frequency', 'interval'],
+      },
     }),
     validateArguments: validators.taskCreate,
   },
@@ -188,6 +348,22 @@ const ACTION_REGISTRY_ENTRIES = {
       wakeTime: { type: 'string' },
       quality: { type: 'number' },
       note: { type: 'string' },
+      tags: { type: 'array', items: { type: 'string' } },
+      sleepLatencyMinutes: { type: 'number' },
+      nightAwakenings: { type: 'number' },
+      wakeEnergy: { type: 'number' },
+      naps: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            startTime: { type: 'string' },
+            endTime: { type: 'string' },
+            duration: { type: 'number' },
+            note: { type: 'string' },
+          },
+        },
+      },
     }),
     validateArguments: validators.sleepUpsert,
   },
@@ -213,6 +389,12 @@ const ACTION_REGISTRY_ENTRIES = {
       mealType: { type: 'string' },
       name: { type: 'string' },
       cost: { type: 'number' },
+      tags: { type: 'array', items: { type: 'string' } },
+      feeling: {
+        type: 'string',
+        enum: ['hungry', 'perfect', 'full', 'stuffed', 'greasy', 'light'],
+      },
+      icons: { type: 'array', items: { type: 'string' } },
     }),
     validateArguments: validators.dietCreate,
   },
@@ -271,6 +453,16 @@ const ACTION_REGISTRY_ENTRIES = {
       title: { type: 'string' },
       goal: { type: 'number' },
       unit: { type: 'string' },
+      type: { type: 'string', enum: ['count', 'boolean', 'time'] },
+      timeOfDay: { type: 'string', enum: ['morning', 'afternoon', 'evening', 'any'] },
+      frequency: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'custom'] },
+          days: { type: 'array', items: { type: 'number' } },
+          interval: { type: 'number' },
+        },
+      },
     }),
     validateArguments: validators.habitCreate,
   },
@@ -295,6 +487,8 @@ const ACTION_REGISTRY_ENTRIES = {
       endTime: { type: 'string' },
       duration: { type: 'number' },
       tag: { type: 'string' },
+      taskId: { type: 'string' },
+      habitId: { type: 'string' },
     }),
     validateArguments: validators.focusLogCreate,
   },
@@ -385,6 +579,10 @@ const ACTION_REGISTRY_ENTRIES = {
             dayOfWeek: { type: 'number' },
             startTime: { type: 'string' },
             endTime: { type: 'string' },
+            location: { type: 'string' },
+            weekType: { type: 'string', enum: ['all', 'odd', 'even'] },
+            startWeek: { type: 'number' },
+            endWeek: { type: 'number' },
           },
         },
       },
@@ -415,16 +613,6 @@ const ACTION_REGISTRY_ENTRIES = {
     }),
     validateArguments: validators.semesterUpsert,
   },
-  'semester.softDelete': {
-    toolName: 'semester.softDelete',
-    label: '删除学期',
-    riskDefault: 'high',
-    requiresUndoForAuto: true,
-    argumentSchema: createObjectSchema(['semesterId'], {
-      semesterId: { type: 'string' },
-    }),
-    validateArguments: validators.semesterSoftDelete,
-  },
   'countdown.upsert': {
     toolName: 'countdown.upsert',
     label: '新建/更新倒计时',
@@ -439,6 +627,32 @@ const ACTION_REGISTRY_ENTRIES = {
     }),
     validateArguments: validators.countdownUpsert,
   },
+  'countdown.softDelete': {
+    toolName: 'countdown.softDelete',
+    label: '删除倒计时',
+    riskDefault: 'high',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['countdownId'], {
+      countdownId: { type: 'string' },
+    }),
+    validateArguments: validators.countdownSoftDelete,
+  },
+  'course.setException': {
+    toolName: 'course.setException',
+    label: '单次调课/停课',
+    riskDefault: 'medium',
+    requiresUndoForAuto: true,
+    argumentSchema: createObjectSchema(['courseId', 'date', 'action'], {
+      courseId: { type: 'string' },
+      date: { type: 'string' },
+      action: { type: 'string', enum: ['cancel', 'modify', 'note'] },
+      note: { type: 'string' },
+      newStartTime: { type: 'string' },
+      newEndTime: { type: 'string' },
+      newLocation: { type: 'string' },
+    }),
+    validateArguments: validators.courseSetException,
+  },
   'progress.log': {
     toolName: 'progress.log',
     label: '记录项目进度',
@@ -452,17 +666,6 @@ const ACTION_REGISTRY_ENTRIES = {
       note: { type: 'string' },
     }),
     validateArguments: validators.progressLog,
-  },
-  'query.list': {
-    toolName: 'query.list',
-    label: '只读查询本地记录',
-    riskDefault: 'low',
-    requiresUndoForAuto: false,
-    argumentSchema: createObjectSchema(['topic'], {
-      topic: { type: 'string' },
-      date: { type: 'string' },
-    }),
-    validateArguments: validators.queryList,
   },
   'blocked.sync': {
     toolName: 'blocked.sync',

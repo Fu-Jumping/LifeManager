@@ -14,6 +14,11 @@ export interface AIActionRiskDecision {
 export interface AIActionRiskDecisionOptions {
   undoAvailable?: boolean;
   externalDataUsed?: boolean;
+  /**
+   * 显式强制 confirm 理由（如打卡缺数值）。提供时低风险决策不再落 auto，
+   * 保证「缺数值必须确认」这类 builder 层治理不会被低风险自动执行穿透。
+   */
+  forceConfirmReason?: string;
 }
 
 type RiskOrderedLevel = Exclude<AIActionRiskLevel, 'blocked'>;
@@ -173,6 +178,10 @@ export const decideAIActionExecutionMode = (
 
   if (definition.requiresUndoForAuto && !options.undoAvailable) {
     return createDecision('low', 'confirm', '自动执行需要撤销能力');
+  }
+
+  if (options.forceConfirmReason) {
+    return createDecision('low', 'confirm', options.forceConfirmReason);
   }
 
   return createDecision('low', 'auto', '低风险、高置信度且可撤销');

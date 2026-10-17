@@ -8,6 +8,7 @@ import {
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
 import type {
+  CourseSchedule,
   DailyWater,
   DietRecord,
   FocusLog,
@@ -166,6 +167,16 @@ const createHarness = () => {
       deletedAt: null,
     },
   ];
+  const countdowns = [
+    {
+      id: 'countdown-1',
+      title: '期末考试',
+      targetDate: '2026-06-20',
+      category: 'exam',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+    },
+  ];
+  const courseExceptions: Array<Record<string, unknown>> = [];
 
   const taskCommands = {
     updateTaskFields: vi.fn(async (
@@ -398,6 +409,30 @@ const createHarness = () => {
         review: weeklyReviews[0],
         reviews: weeklyReviews,
         created: false,
+      };
+    }),
+    confirmCourseException: vi.fn(async (input: {
+      courseId: string;
+      date: string;
+      type: 'cancel' | 'modify' | 'note';
+      note?: string;
+    }) => {
+      const exception = {
+        id: 'course-exception-created-1',
+        courseId: input.courseId,
+        originalDate: input.date,
+        type: input.type,
+        note: input.note,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      };
+      courseExceptions.push(exception);
+      return {
+        courseException: exception,
+        courseExceptions,
+        created: true,
+        courseName: '高等数学',
       };
     }),
   };
@@ -638,9 +673,33 @@ const createHarness = () => {
       updatedAt: AI_CHAT_FIXTURE_NOW,
       deletedAt: null,
     })),
+    saveCourseException: vi.fn(async (input: {
+      id: string;
+      courseId: string;
+      originalDate: string;
+      type: 'cancel' | 'modify' | 'note';
+      note?: string;
+    }) => ({
+      courseException: {
+        id: input.id,
+        courseId: input.courseId,
+        originalDate: input.originalDate,
+        type: input.type,
+        note: input.note,
+        createdAt: AI_CHAT_FIXTURE_NOW,
+        updatedAt: AI_CHAT_FIXTURE_NOW,
+        deletedAt: null,
+      },
+      courseExceptions: [],
+      created: true,
+    })),
+    softDeleteCourseException: vi.fn(async () => ({
+      changed: true,
+      courseExceptions: [],
+    })),
   };
   const countdownRepo = {
-    readAll: vi.fn(async () => []),
+    readAll: vi.fn(async () => countdowns),
   };
   const countdownCommands = {
     saveCountdown: vi.fn(async (input: {
@@ -661,7 +720,13 @@ const createHarness = () => {
       countdowns: [],
       created: !input.id,
     })),
-    deleteCountdown: vi.fn(async () => ({ changed: true, countdowns: [] })),
+    deleteCountdown: vi.fn(async (countdownId: string) => {
+      const index = countdowns.findIndex((item) => item.id === countdownId);
+      if (index >= 0) {
+        countdowns.splice(index, 1);
+      }
+      return { changed: index >= 0, countdowns };
+    }),
   };
   const progressCommands = {
     applyTaskProgress: vi.fn(async () => ({
@@ -724,6 +789,8 @@ const createHarness = () => {
     habits,
     habitRecords,
     focusLogs,
+    countdowns,
+    courseExceptions,
     taskCommands,
     journalCommands,
     aiAssistantCommands,
@@ -1365,6 +1432,72 @@ describe('aiActionExecutor', () => {
     );
   });
 
+  // 能力#3：类型/频率/时段经工具传入并被宽容归一化；缺省保持 count/daily。
+  it('normalizes habit.create type, frequency and timeOfDay from tool args', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'habit.create',
+        title: '新建习惯',
+        summary: '新建习惯「冥想」',
+        arguments: {
+          title: '冥想',
+          type: 'time',
+          goal: 15,
+          unit: '分钟',
+          timeOfDay: 'evening',
+          frequency: { type: 'weekly', days: [2, 4] },
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmHabitCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '冥想',
+        type: 'time',
+        goal: 15,
+        unit: '分钟',
+        timeOfDay: 'evening',
+        frequency: { type: 'weekly', days: [2, 4] },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('falls back to count/daily when habit.create args are incomplete', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'habit.create',
+        title: '新建习惯',
+        summary: '新建习惯「拉伸」',
+        arguments: {
+          title: '拉伸',
+          frequency: { type: 'weekly' },
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmHabitCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '拉伸',
+        type: 'count',
+        frequency: { type: 'daily' },
+      }),
+      expect.anything(),
+    );
+  });
+
   it('archives a habit via habit.archive and restores it on undo', async () => {
     const { executor, habitCommands } = createHarness();
 
@@ -1442,6 +1575,66 @@ describe('aiActionExecutor', () => {
     });
 
     expect(focusCommands.deleteFocusSession).toHaveBeenCalledWith('focus-log-created-1');
+  });
+
+  // 能力#4：补记专注可关联任务/习惯（映射候选合同 selectedTaskId/selectedHabitId）。
+  it('passes taskId and habitId through focusLog.create as candidate associations', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'focusLog.create',
+        title: '补记专注',
+        summary: '补记专注 14:00-15:00',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          startTime: '14:00',
+          endTime: '15:00',
+          tag: '写周报',
+          taskId: 'task-export-1',
+          habitId: 'habit-1',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmFocusCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startTime: '14:00',
+        endTime: '15:00',
+        selectedTaskId: 'task-export-1',
+        selectedHabitId: 'habit-1',
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('omits focus candidate associations when taskId/habitId are absent', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'focusLog.create',
+        title: '补记专注',
+        summary: '补记专注 16:00-17:00',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          startTime: '16:00',
+          endTime: '17:00',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const call = aiAssistantCommands.confirmFocusCandidate.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(call).not.toHaveProperty('selectedTaskId');
+    expect(call).not.toHaveProperty('selectedHabitId');
   });
 
   it('deletes a focus log via focusLog.delete and restores the snapshot on undo', async () => {
@@ -1724,6 +1917,46 @@ describe('aiActionExecutor', () => {
     expect(calendarCommands.softDeleteCourse).toHaveBeenCalled();
   });
 
+  // 能力#2：节次教室与单双周/周区间经工具写库；缺省字段保持 all/1/totalWeeks 默认。
+  it('writes per-slot location and week-range fields on course.upsert with safe defaults', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '新建课程',
+        summary: '新建课程「大学英语」',
+        arguments: {
+          name: '大学英语',
+          schedule: [
+            { dayOfWeek: 2, startTime: '10:00', endTime: '11:40', location: '外语楼 302', weekType: 'even', startWeek: 3, endWeek: 12 },
+            { dayOfWeek: 4, startTime: '14:00', endTime: '15:40' },
+          ],
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const saveCall = calendarCommands.saveCourse.mock.calls[0]?.[0] as {
+      schedule: CourseSchedule[];
+    } | undefined;
+    expect(saveCall?.schedule).toHaveLength(2);
+    expect(saveCall?.schedule[0]).toMatchObject({
+      location: '外语楼 302',
+      weekType: 'even',
+      startWeek: 3,
+      endWeek: 12,
+    });
+    expect(saveCall?.schedule[1]).toMatchObject({
+      weekType: 'all',
+      startWeek: 1,
+      endWeek: 18,
+    });
+  });
+
   it('logs progress via progress.log and reverts task and record on undo', async () => {
     const { executor, progressCommands, taskCommands } = createHarness();
 
@@ -1773,6 +2006,185 @@ describe('aiActionExecutor', () => {
       expect.objectContaining({ id: 'task-export-1' }),
       '2026-05-24T10:00:00.000Z',
     );
+  });
+
+  it('deletes a countdown via countdown.softDelete and restores it on undo', async () => {
+    const { executor, countdowns, countdownCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'countdown.softDelete',
+        title: '删除倒计时',
+        summary: '删除倒计时',
+        arguments: {
+          countdownId: 'countdown-1',
+        },
+        riskLevel: 'high',
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(countdownCommands.deleteCountdown).toHaveBeenCalledWith('countdown-1');
+    expect(countdowns).toHaveLength(0);
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'snapshot-restore',
+      domain: 'countdown',
+      record: { id: 'countdown-1', title: '期末考试' },
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(countdownCommands.saveCountdown).toHaveBeenCalled();
+  });
+
+  it('records a course exception via course.setException and removes it on undo', async () => {
+    const { executor, courseExceptions, aiAssistantCommands, calendarCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.setException',
+        title: '单次停课',
+        summary: '停课',
+        arguments: {
+          courseId: 'course-1',
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          action: 'cancel',
+          note: '教师出差',
+        },
+        riskLevel: 'medium',
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmCourseException).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courseId: 'course-1',
+        date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        type: 'cancel',
+        note: '教师出差',
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(courseExceptions).toHaveLength(1);
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'courseException',
+      recordId: 'course-exception-created-1',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(calendarCommands.softDeleteCourseException).toHaveBeenCalledWith(
+      'course-exception-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('writes recurring fields on task.create and rolls back with the created task', async () => {
+    const { executor, taskCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建任务',
+        summary: '新建任务',
+        arguments: {
+          title: '每周组会',
+          dateMode: 'recurring',
+          recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(taskCommands.saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '每周组会',
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'task',
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    expect(taskCommands.softDeleteTask).toHaveBeenCalledWith(
+      'task-created-1',
+      '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  it('updates recurring fields through task.updateFields and restores them on undo', async () => {
+    const { executor, tasks, taskCommands } = createHarness();
+    tasks[0] = { ...tasks[0], dateMode: 'single', recurringRule: undefined };
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.updateFields',
+        title: '调整任务',
+        summary: '调整任务',
+        arguments: {
+          taskId: 'task-export-1',
+          changes: {
+            dateMode: 'recurring',
+            recurringRule: { frequency: 'daily', interval: 1 },
+          },
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'auto',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(taskCommands.saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'task-export-1',
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+    expect(result.execution.undoPayload).toMatchObject({
+      kind: 'task.updateFields',
+      taskId: 'task-export-1',
+      previousRecurringFields: {
+        dateMode: 'single',
+      },
+    });
+    const previousRecurring = (result.execution.undoPayload as {
+      previousRecurringFields?: { recurringRule?: unknown };
+    }).previousRecurringFields;
+    expect('recurringRule' in (previousRecurring ?? {})).toBe(true);
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    const restored = tasks.find((task) => task.id === 'task-export-1');
+    expect(restored?.dateMode).toBe('single');
+    expect(restored?.recurringRule).toBeUndefined();
   });
 
   it('rejects unknown and blocked proposals', async () => {

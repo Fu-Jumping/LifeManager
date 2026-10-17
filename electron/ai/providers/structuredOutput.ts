@@ -1,5 +1,6 @@
 import type { AIValidationSurface } from '../../../src/shared/ai/providerTypes';
 import { ProviderValidationHttpError } from '../providerRegistry';
+import type { ProviderChatRequest, ProviderParseRequest } from '../providerRegistry';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -366,6 +367,11 @@ export const extractChatCompletionText = (payload: unknown): string | null => {
 
 /* ---------- 带思考内容的 SSE 累积器（正文与思考分流，互不污染） ---------- */
 
+export interface ExtractedPayloadWithReasoning<T> {
+  value: T;
+  reasoning?: string;
+}
+
 interface SseAccumulateOptions {
   extractDeltaText: (payload: unknown) => string;
   /** 按事件体识别思考增量（chat-completions 面：reasoning_content 在 delta 内）。 */
@@ -378,49 +384,81 @@ interface SseAccumulateOptions {
   failureEventNames?: string[];
 }
 
-export interface ExtractedPayloadWithReasoning<T> {
-  value: T;
-  reasoning?: string;
+/**
+ * provider 层流式回调合同：正文与思考增量在 SSE 事件解析时逐事件派发。
+ * 回调只承担「实时上屏」职责；最终结果仍由整段累积路径产出，二者互不依赖。
+ */
+export interface ProviderStreamDeltaCallbacks {
+  onTextDelta?: (text: string) => void;
+  onReasoningDelta?: (text: string) => void;
 }
+
+/** 单个 SSE 事件的处理：返回增量片段（正文/思考），失败事件直接抛错。 */
+const consumeSseEvent = (
+  event: ParsedSseEvent,
+  surface: AIValidationSurface,
+  options: SseAccumulateOptions,
+  callbacks?: ProviderStreamDeltaCallbacks,
+): { text: string; reasoning: string } => {
+  if (!event.data || event.data === '[DONE]') {
+    return { text: '', reasoning: '' };
+  }
+
+  const payload = parseJsonPayload(event.data, surface);
+
+  if (event.event === 'error' || options.failureEventNames?.includes(event.event)) {
+    throw new ProviderValidationHttpError(
+      200,
+      extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+      surface,
+    );
+  }
+
+  if (options.completedEventName && event.event === options.completedEventName) {
+    return { text: '', reasoning: '' };
+  }
+
+  if (options.isReasoningDeltaEvent?.(event.event)) {
+    const reasoning = readSseDeltaText(payload);
+    if (reasoning) {
+      callbacks?.onReasoningDelta?.(reasoning);
+    }
+    return { text: '', reasoning };
+  }
+
+  const reasoning = options.extractDeltaReasoning?.(payload) ?? '';
+  const text = options.extractDeltaText(payload);
+  if (reasoning) {
+    callbacks?.onReasoningDelta?.(reasoning);
+  }
+  if (text) {
+    callbacks?.onTextDelta?.(text);
+  }
+  return { text, reasoning };
+};
 
 const accumulateFromSse = <T>(
   text: string,
   surface: AIValidationSurface,
   options: SseAccumulateOptions,
   finalize: (accumulatedText: string, completedPayload: unknown) => T,
+  callbacks?: ProviderStreamDeltaCallbacks,
 ): ExtractedPayloadWithReasoning<T> => {
   let accumulatedText = '';
   let reasoningText = '';
   let completedPayload: unknown = null;
-  const failureEventNames = new Set(options.failureEventNames ?? []);
 
   parseSseEvents(text).forEach((event) => {
-    if (!event.data || event.data === '[DONE]') {
-      return;
-    }
-
-    const payload = parseJsonPayload(event.data, surface);
-
-    if (event.event === 'error' || failureEventNames.has(event.event)) {
-      throw new ProviderValidationHttpError(
-        200,
-        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
-        surface,
-      );
-    }
-
     if (options.completedEventName && event.event === options.completedEventName) {
-      completedPayload = payload;
+      if (event.data && event.data !== '[DONE]') {
+        completedPayload = parseJsonPayload(event.data, surface);
+      }
       return;
     }
 
-    if (options.isReasoningDeltaEvent?.(event.event)) {
-      reasoningText += readSseDeltaText(payload);
-      return;
-    }
-
-    reasoningText += options.extractDeltaReasoning?.(payload) ?? '';
-    accumulatedText += options.extractDeltaText(payload);
+    const deltas = consumeSseEvent(event, surface, options, callbacks);
+    reasoningText += deltas.reasoning;
+    accumulatedText += deltas.text;
   });
 
   if (!reasoningText.trim() && completedPayload && options.extractCompletedReasoning) {
@@ -433,11 +471,89 @@ const accumulateFromSse = <T>(
   };
 };
 
+/**
+ * provider 请求合同的流式扩展：注册表请求合同保持不变（ProviderParseRequest /
+ * ProviderChatRequest 未增删字段），onDelta 作为可选扩展字段经本扩展类型传入。
+ * 调用方构造扩展类型对象后传给注册表 parseInput/runChat（协变兼容），provider
+ * 侧以本类型读回 onDelta（缺省 undefined 走旧整段路径）。
+ */
+export interface ProviderParseRequestWithStream extends ProviderParseRequest {
+  onDelta?: ProviderStreamDeltaCallbacks;
+}
+
+export interface ProviderChatRequestWithStream extends ProviderChatRequest {
+  onDelta?: ProviderStreamDeltaCallbacks;
+}
+
+/**
+ * SSE 增量派发器：provider 在逐 chunk 读取响应体时喂入原始文本，
+ * 器内缓冲跨 chunk 的事件边界，完整事件一到即派发回调（真流式的实时性来源）。
+ * `forResponses` 选择 responses / chat-completions 两套事件判定规则。
+ */
+export interface SseDeltaFeeder {
+  push: (chunk: string) => void;
+  end: () => void;
+}
+
+export const createSseDeltaFeeder = (
+  deps: { forResponses: boolean },
+  callbacks: ProviderStreamDeltaCallbacks,
+): SseDeltaFeeder => {
+  const surface: AIValidationSurface = deps.forResponses ? 'responses' : 'chat-completions';
+  const options: SseAccumulateOptions = deps.forResponses
+    ? {
+      extractDeltaText: extractResponsesDeltaText,
+      isReasoningDeltaEvent: isResponsesReasoningEventName,
+      completedEventName: 'response.completed',
+      failureEventNames: ['response.failed'],
+    }
+    : {
+      extractDeltaText: extractChatDeltaText,
+      extractDeltaReasoning: getChatDeltaReasoning,
+    };
+  let buffer = '';
+
+  const consumeBuffer = (finalBlock: boolean) => {
+    let separatorIndex = buffer.indexOf('\n\n');
+    while (separatorIndex >= 0) {
+      const block = buffer.slice(0, separatorIndex);
+      buffer = buffer.slice(separatorIndex + 2);
+      for (const event of parseSseEvents(block)) {
+        consumeSseEvent(event, surface, options, callbacks);
+      }
+      separatorIndex = buffer.indexOf('\n\n');
+    }
+
+    if (finalBlock && buffer.trim()) {
+      for (const event of parseSseEvents(buffer)) {
+        consumeSseEvent(event, surface, options, callbacks);
+      }
+      buffer = '';
+    }
+  };
+
+  return {
+    push: (chunk) => {
+      if (!chunk) {
+        return;
+      }
+      buffer += chunk.replace(/\r\n/g, '\n');
+      consumeBuffer(false);
+    },
+    end: () => {
+      consumeBuffer(true);
+    },
+  };
+};
+
 /* ---------- 结构化输出：带思考内容变体（旧导出委托 .data，行为零变化） ---------- */
 
 export type StructuredBodyWithReasoning = ExtractedPayloadWithReasoning<unknown>;
 
-export const parseResponsesStructuredBodyWithMeta = (text: string): StructuredBodyWithReasoning => {
+export const parseResponsesStructuredBodyWithMeta = (
+  text: string,
+  callbacks?: ProviderStreamDeltaCallbacks,
+): StructuredBodyWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'responses');
     const outputText = extractResponsesOutputText(payload);
@@ -481,11 +597,13 @@ export const parseResponsesStructuredBodyWithMeta = (text: string): StructuredBo
       'Provider returned an empty structured response',
       'responses',
     );
-  });
+  }, callbacks);
 };
 
-export const parseChatCompletionsStructuredBodyWithMeta =
-  (text: string): StructuredBodyWithReasoning => {
+export const parseChatCompletionsStructuredBodyWithMeta = (
+  text: string,
+  callbacks?: ProviderStreamDeltaCallbacks,
+): StructuredBodyWithReasoning => {
     if (!looksLikeSsePayload(text)) {
       const payload = parseJsonPayload(text, 'chat-completions');
       const outputText = extractChatCompletionText(payload);
@@ -518,7 +636,7 @@ export const parseChatCompletionsStructuredBodyWithMeta =
         'Provider returned an empty structured response',
         'chat-completions',
       );
-    });
+    }, callbacks);
   };
 
 export const parseResponsesStructuredBody = (text: string): unknown =>
@@ -531,7 +649,10 @@ export const parseChatCompletionsStructuredBody = (text: string): unknown =>
 
 export type PlainTextWithReasoning = ExtractedPayloadWithReasoning<string>;
 
-export const extractResponsesPlainTextWithMeta = (text: string): PlainTextWithReasoning => {
+export const extractResponsesPlainTextWithMeta = (
+  text: string,
+  callbacks?: ProviderStreamDeltaCallbacks,
+): PlainTextWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'responses');
     const outputText = extractResponsesOutputText(payload);
@@ -575,10 +696,13 @@ export const extractResponsesPlainTextWithMeta = (text: string): PlainTextWithRe
       'Provider returned an empty response',
       'responses',
     );
-  });
+  }, callbacks);
 };
 
-export const extractChatPlainTextWithMeta = (text: string): PlainTextWithReasoning => {
+export const extractChatPlainTextWithMeta = (
+  text: string,
+  callbacks?: ProviderStreamDeltaCallbacks,
+): PlainTextWithReasoning => {
   if (!looksLikeSsePayload(text)) {
     const payload = parseJsonPayload(text, 'chat-completions');
     const outputText = extractChatCompletionText(payload);
@@ -611,7 +735,7 @@ export const extractChatPlainTextWithMeta = (text: string): PlainTextWithReasoni
       'Provider returned an empty response',
       'chat-completions',
     );
-  });
+  }, callbacks);
 };
 
 export const extractResponsesPlainText = (text: string): string =>

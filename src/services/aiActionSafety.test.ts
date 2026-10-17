@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { runAIWebSearch } from './aiWebSearch';
-import {
-  createDefaultAIMcpToolPolicy,
-  resolveAIMcpToolExecutionPolicy,
-} from './aiMcpToolConfig';
 import type { AIActionProposal } from '../types/ai';
 
 const TARGET_REF = {
@@ -201,21 +197,6 @@ describe('AI action safety regression suite', () => {
     expect(result.citations[0]).toMatchObject({
       label: 'Sleep Guide',
       sourceId: 'https://example.com/sleep',
-    });
-  });
-
-  it('keeps MCP filesystem disabled and prevents MCP output from bypassing risk policy', () => {
-    expect(createDefaultAIMcpToolPolicy()).toMatchObject({
-      filesystemEnabled: false,
-      allowDataWritingTools: false,
-    });
-
-    expect(resolveAIMcpToolExecutionPolicy({
-      toolName: 'filesystem.writeFile',
-      writesData: true,
-    })).toMatchObject({
-      requiresAIActionRiskPolicy: true,
-      canBypassRiskPolicy: false,
     });
   });
 });

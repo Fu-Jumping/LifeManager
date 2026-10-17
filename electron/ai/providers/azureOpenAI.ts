@@ -12,9 +12,24 @@ import type {
 } from '../providerRegistry';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
+  createSseDeltaFeeder,
   extractResponsesPlainTextWithMeta,
   parseResponsesStructuredBodyWithMeta,
 } from './structuredOutput';
+import type {
+  PlainTextWithReasoning,
+  ProviderChatRequestWithStream,
+  ProviderParseRequestWithStream,
+  ProviderStreamDeltaCallbacks,
+  StructuredBodyWithReasoning,
+} from './structuredOutput';
+// 与 openai-compatible 面共享的流式读取与拆分超时实现（同为 responses SSE 面）。
+import {
+  createStreamTimeoutController,
+  readStreamingResponseText,
+  type StreamTimeoutController,
+  type StreamTimeoutOptions,
+} from './openaiCompatible';
 
 const parseErrorMessage = async (response: Response): Promise<string> => {
   try {
@@ -78,8 +93,81 @@ const normalizeModelOptions = (value: unknown): AIModelOption[] => {
 
 export const createAzureOpenAIProvider = (deps: {
   fetchImpl?: typeof fetch;
+  /** 流式拆分超时可注入（测试用短时长验证语义），缺省 20s 首包 / 45s 间隔。 */
+  streamTimeouts?: StreamTimeoutOptions;
 } = {}): AIProviderAdapter => {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const streamTimeoutOptions: StreamTimeoutOptions = deps.streamTimeouts ?? {};
+
+  /** 发起 responses 请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout。 */
+  const postResponsesJson = async (
+    url: string,
+    apiKey: string,
+    body: Record<string, unknown>,
+    request: { timeoutMs: number; enableStreaming?: boolean },
+  ): Promise<{ response: Response; timeout: StreamTimeoutController | null }> => {
+    if (request.enableStreaming !== true) {
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'api-key': apiKey,
+          },
+          body: JSON.stringify(body),
+          signal: createAbortSignal(request.timeoutMs),
+        });
+      } catch (error) {
+        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+          throw new Error('timeout');
+        }
+
+        throw new Error('network:responses');
+      }
+      return { response, timeout: null };
+    }
+
+    const timeout = createStreamTimeoutController(streamTimeoutOptions);
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+        signal: timeout.signal,
+      });
+      return { response, timeout };
+    } catch (error) {
+      timeout.dispose();
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        throw new Error('timeout');
+      }
+
+      throw new Error('network:responses');
+    }
+  };
+
+  /** 流式成功响应读取 + 既有整段解析（最终结果语义与旧路径完全一致）。 */
+  const readAndParseStreamingBody = async <T>(
+    response: Response,
+    timeout: StreamTimeoutController,
+    onDelta: ProviderStreamDeltaCallbacks | undefined,
+    parse: (text: string, callbacks?: ProviderStreamDeltaCallbacks) => T,
+  ): Promise<T> => {
+    try {
+      const feeder = onDelta
+        ? createSseDeltaFeeder({ forResponses: true }, onDelta)
+        : null;
+      const text = await readStreamingResponseText(response, { timeout, feeder });
+      // 回调只由 feeder 实时派发一次；最终整段解析不再重放，避免上层增量翻倍。
+      return parse(text);
+    } finally {
+      timeout.dispose();
+    }
+  };
 
   return {
     kind: 'azure-openai' satisfies AIProviderKind,
@@ -162,51 +250,41 @@ export const createAzureOpenAIProvider = (deps: {
     parseInput: async (
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
-      let response: Response;
-      try {
-        response = await fetchImpl(`${request.baseUrl}/responses`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'api-key': request.apiKey,
-          },
-          body: JSON.stringify({
-            model: request.model,
-            input: [
-              {
-                role: 'system',
-                content: [{ type: 'input_text', text: request.systemPrompt }],
-              },
-              {
-                role: 'user',
-                content: [{ type: 'input_text', text: request.userPrompt }],
-              },
-            ],
-            max_output_tokens: 900,
-            ...(request.enableStreaming ? { stream: true } : {}),
-            ...(isExplicitAIReasoningEffort(request.reasoningEffort)
-              ? { reasoning: { effort: request.reasoningEffort } }
-              : {}),
-            text: {
-              format: {
-                type: 'json_schema',
-                name: request.schemaName,
-                schema: request.schema,
-                strict: true,
-              },
+      const { onDelta } = request as ProviderParseRequestWithStream;
+      const { response, timeout } = await postResponsesJson(
+        `${request.baseUrl}/responses`,
+        request.apiKey,
+        {
+          model: request.model,
+          input: [
+            {
+              role: 'system',
+              content: [{ type: 'input_text', text: request.systemPrompt }],
             },
-          }),
-          signal: createAbortSignal(request.timeoutMs),
-        });
-      } catch (error) {
-        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-          throw new Error('timeout');
-        }
-
-        throw new Error('network:responses');
-      }
+            {
+              role: 'user',
+              content: [{ type: 'input_text', text: request.userPrompt }],
+            },
+          ],
+          max_output_tokens: 900,
+          ...(request.enableStreaming ? { stream: true } : {}),
+          ...(isExplicitAIReasoningEffort(request.reasoningEffort)
+            ? { reasoning: { effort: request.reasoningEffort } }
+            : {}),
+          text: {
+            format: {
+              type: 'json_schema',
+              name: request.schemaName,
+              schema: request.schema,
+              strict: true,
+            },
+          },
+        },
+        request,
+      );
 
       if (!response.ok) {
+        timeout?.dispose();
         throw new ProviderValidationHttpError(
           response.status,
           await parseErrorMessage(response),
@@ -214,7 +292,18 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const structured = parseResponsesStructuredBodyWithMeta(await response.text());
+      let structured: StructuredBodyWithReasoning;
+      if (timeout) {
+        structured = await readAndParseStreamingBody(
+          response,
+          timeout,
+          onDelta,
+          (text, callbacks) => parseResponsesStructuredBodyWithMeta(text, callbacks),
+        );
+      } else {
+        structured = parseResponsesStructuredBodyWithMeta(await response.text());
+      }
+
       return {
         surface: 'responses',
         message: '解析完成',
@@ -225,43 +314,33 @@ export const createAzureOpenAIProvider = (deps: {
     runChat: async (
       request: ProviderChatRequest,
     ): Promise<ProviderChatSuccess> => {
-      let response: Response;
-      try {
-        response = await fetchImpl(`${request.baseUrl}/responses`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'api-key': request.apiKey,
-          },
-          body: JSON.stringify({
-            model: request.model,
-            input: [
-              {
-                role: 'system',
-                content: [{ type: 'input_text', text: request.systemPrompt }],
-              },
-              ...request.messages.map((message) => ({
-                role: message.role,
-                content: [{ type: 'input_text', text: message.content }],
-              })),
-            ],
-            max_output_tokens: request.maxTokens ?? 1200,
-            ...(request.enableStreaming ? { stream: true } : {}),
-            ...(isExplicitAIReasoningEffort(request.reasoningEffort)
-              ? { reasoning: { effort: request.reasoningEffort } }
-              : {}),
-          }),
-          signal: createAbortSignal(request.timeoutMs),
-        });
-      } catch (error) {
-        if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-          throw new Error('timeout');
-        }
-
-        throw new Error('network:responses');
-      }
+      const { onDelta } = request as ProviderChatRequestWithStream;
+      const { response, timeout } = await postResponsesJson(
+        `${request.baseUrl}/responses`,
+        request.apiKey,
+        {
+          model: request.model,
+          input: [
+            {
+              role: 'system',
+              content: [{ type: 'input_text', text: request.systemPrompt }],
+            },
+            ...request.messages.map((message) => ({
+              role: message.role,
+              content: [{ type: 'input_text', text: message.content }],
+            })),
+          ],
+          max_output_tokens: request.maxTokens ?? 1200,
+          ...(request.enableStreaming ? { stream: true } : {}),
+          ...(isExplicitAIReasoningEffort(request.reasoningEffort)
+            ? { reasoning: { effort: request.reasoningEffort } }
+            : {}),
+        },
+        request,
+      );
 
       if (!response.ok) {
+        timeout?.dispose();
         throw new ProviderValidationHttpError(
           response.status,
           await parseErrorMessage(response),
@@ -269,7 +348,18 @@ export const createAzureOpenAIProvider = (deps: {
         );
       }
 
-      const chatMeta = extractResponsesPlainTextWithMeta(await response.text());
+      let chatMeta: PlainTextWithReasoning;
+      if (timeout) {
+        chatMeta = await readAndParseStreamingBody(
+          response,
+          timeout,
+          onDelta,
+          (text, callbacks) => extractResponsesPlainTextWithMeta(text, callbacks),
+        );
+      } else {
+        chatMeta = extractResponsesPlainTextWithMeta(await response.text());
+      }
+
       return {
         surface: 'responses',
         message: '对话完成',

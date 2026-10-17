@@ -23,6 +23,117 @@ const roundCoverage = (ratio: number): number => Math.round(ratio * 100) / 100;
 const countDistinctDaysInWeek = (dates: string[], weekStart: string, weekEnd: string): number =>
   new Set(dates.filter((date) => date >= weekStart && date <= weekEnd)).size;
 
+// ---- 反思信统计数字回验层（评测线#8 防复发）----
+// 只核对「频次/均值类 + 锚点词明确」的数字：pack 侧正则从本周汇总文本提取期望值，
+// letter 侧正则从信件观察文本提取模型写的数字，两者不符才算差异。
+// 白名单集中在此定义便于扩充；锚点在 pack 摘要中不存在时跳过（防误伤）。
+
+interface ReflectionNumberClaim {
+  /** 差异清单条目的人类可读名称。 */
+  label: string;
+  sourceSummary: 'sleepSummary' | 'waterSummary' | 'dietSummary';
+  /** 从 weekPack 对应 summary 文本提取期望值（捕获组 1 = 数字）。 */
+  packPattern: RegExp;
+  /** 从信件观察文本提取模型写的数字（每个分支恰好 1 个捕获组）。 */
+  letterPattern: RegExp;
+}
+
+const REFLECTION_NUMBER_CLAIMS: readonly ReflectionNumberClaim[] = [
+  {
+    label: '凌晨0点后入睡天数',
+    sourceSummary: 'sleepSummary',
+    packPattern: /凌晨\s*0\s*点后入睡\s*(\d+)\s*天/,
+    letterPattern: /凌晨[^。；\n]{0,12}?入睡[^。；\n]{0,8}?(\d+)\s*天|(?:\d{1,2}[:：]\d{2})[^。；\n]{0,10}?入睡[^。；\n]{0,8}?(\d+)\s*天/,
+  },
+  {
+    label: '少于7小时天数',
+    sourceSummary: 'sleepSummary',
+    packPattern: /少于\s*7\s*小时\s*(\d+)\s*天/,
+    letterPattern: /少于\s*7\s*小时[^。；\n]{0,8}?(\d+)\s*天/,
+  },
+  {
+    label: '饮水达标天数',
+    sourceSummary: 'waterSummary',
+    packPattern: /达标\s*(\d+)\s*天/,
+    letterPattern: /达标[^。；\n]{0,8}?(\d+)\s*天/,
+  },
+  {
+    label: '平均饮水量',
+    sourceSummary: 'waterSummary',
+    packPattern: /平均摄入量\s*(\d+)\s*ml/,
+    letterPattern: /(?:平均|日均)[^。；\n]{0,10}?(\d+)\s*(?:ml|毫升)/,
+  },
+  {
+    label: '早餐记录天数',
+    sourceSummary: 'dietSummary',
+    packPattern: /早餐有记录\s*(\d+)\s*天/,
+    letterPattern: /早餐[^。；\n]{0,10}?(\d+)\s*天/,
+  },
+  {
+    label: '午餐记录天数',
+    sourceSummary: 'dietSummary',
+    packPattern: /午餐有记录\s*(\d+)\s*天/,
+    letterPattern: /午餐[^。；\n]{0,10}?(\d+)\s*天/,
+  },
+  {
+    label: '晚餐记录天数',
+    sourceSummary: 'dietSummary',
+    packPattern: /晚餐有记录\s*(\d+)\s*天/,
+    letterPattern: /晚餐[^。；\n]{0,10}?(\d+)\s*天/,
+  },
+  {
+    label: '加餐次数',
+    sourceSummary: 'dietSummary',
+    packPattern: /加餐\s*(\d+)\s*次/,
+    letterPattern: /加餐[^。；\n]{0,8}?(\d+)\s*次/,
+  },
+];
+
+const extractFirstClaimNumber = (text: string, pattern: RegExp): number | null => {
+  const globalPattern = new RegExp(
+    pattern.source,
+    pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`,
+  );
+  for (const match of text.matchAll(globalPattern)) {
+    const captured = match.slice(1).find((group) => group !== undefined);
+    if (captured === undefined) {
+      continue;
+    }
+    const value = Number.parseInt(captured, 10);
+    if (Number.isFinite(value)) {
+      return value;
+    }
+  }
+  return null;
+};
+
+/**
+ * 对信件文本中白名单内的统计数字做 weekPack 重算核对。
+ * 返回差异清单（每条「锚点名 + 信件数字 + 重算数字」）；相符或无可核对数字时为空。
+ * 纯函数：weeklyReflectionPack 的导入面保持主进程可安全导入。
+ */
+export const verifyReflectionLetterNumbers = (
+  letterText: string,
+  weekPack: WeeklyReflectionPack,
+): string[] => {
+  const mismatches: string[] = [];
+  for (const claim of REFLECTION_NUMBER_CLAIMS) {
+    const expected = extractFirstClaimNumber(weekPack[claim.sourceSummary], claim.packPattern);
+    if (expected === null) {
+      // pack 摘要没有该锚点数据（如该维度无记录），无法核对，跳过防误伤。
+      continue;
+    }
+    const actual = extractFirstClaimNumber(letterText, claim.letterPattern);
+    if (actual === null || actual === expected) {
+      continue;
+    }
+    mismatches.push(
+      `${claim.label}：信件写 ${actual}，本周数据重算为 ${expected}`,
+    );
+  }
+  return mismatches;
+};
+
 const resolveLastWeekReflection = (
   snapshot: DBData,
   weekStart: string,

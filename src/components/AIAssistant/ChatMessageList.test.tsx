@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { vi } from 'vitest';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import { ChatMessageList } from './ChatMessageList';
+import { aiAssistantRenderCounters } from './useAIChatController';
 import type {
   AIActionExecution,
   AIActionProposal,
@@ -113,6 +115,303 @@ const baseProps = {
   onUndoExecution: vi.fn(),
   onAnswerClarification: vi.fn(),
 };
+
+const flushExactly = (times: number) => Array.from({ length: times }, (_, index) => `第 ${index + 1} 行正文`);
+const FLUSH_PARAGRAPH_TEXT = flushExactly(1)[0];
+
+describe('ChatMessageList 渲染收敛（流式#1 flush 只渲染流式行）', () => {
+  afterEach(() => {
+    aiAssistantRenderCounters.chatMessageItem = 0;
+  });
+
+  it('does not re-render settled message rows while a streaming flush updates messages', () => {
+    const settledMessage: AIChatMessage = {
+      id: 'message-settled-memo',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T08:58:00.000Z',
+      status: 'complete',
+      text: '已完成的历史回复',
+      blocks: [{ kind: 'text', text: '已完成的历史回复' }],
+    };
+    const streamingInitial: AIChatMessage = {
+      id: 'message-streaming-memo',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'streaming',
+      text: '',
+      blocks: [{ kind: 'text', text: '' }],
+    };
+    // 页面侧回调引用（模拟 index.tsx useCallback 化后的稳定引用）。
+    const pageCallbacks = {
+      proposals: [],
+      executions: [],
+      runtimeMode: 'standard' as const,
+      onConfirmAllCandidates: vi.fn(),
+      onIgnoreAllCandidates: vi.fn(),
+      onInspect: vi.fn(),
+      onConfirmProposal: vi.fn(),
+      onRejectProposal: vi.fn(),
+      onUndoExecution: vi.fn(),
+      onAnswerClarification: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...pageCallbacks}
+        messages={[settledMessage, streamingInitial]}
+      />,
+    );
+    expect(screen.getByText('已完成的历史回复')).toBeInTheDocument();
+    aiAssistantRenderCounters.chatMessageItem = 0;
+
+    // 模拟流式 flush：messages 数组引用变化（流式行更新），其余 props 引用不变。
+    const streamingFlushed: AIChatMessage = {
+      ...streamingInitial,
+      text: '流式增量',
+      blocks: [{ kind: 'text', text: '流式增量' }],
+    };
+    rerender(
+      <ChatMessageList
+        {...pageCallbacks}
+        messages={[settledMessage, streamingFlushed]}
+      />,
+    );
+
+    // 只有流式行重渲染（1 次）；历史行命中 memo 计数不增加。
+    expect(aiAssistantRenderCounters.chatMessageItem).toBe(1);
+    expect(screen.getByText('已完成的历史回复')).toBeInTheDocument();
+    expect(screen.getByText('流式增量')).toBeInTheDocument();
+  });
+
+  it('skips rendering entirely when the page re-renders with unchanged list props', () => {
+    const messages: AIChatMessage[] = [
+      {
+        id: 'message-user-stable',
+        sessionId: 'session-1',
+        role: 'user',
+        createdAt: '2026-05-24T08:57:00.000Z',
+        status: 'complete',
+        text: '用户输入',
+        blocks: [{ kind: 'text', text: '用户输入' }],
+      },
+      {
+        id: 'message-assistant-stable',
+        sessionId: 'session-1',
+        role: 'assistant',
+        createdAt: '2026-05-24T08:58:00.000Z',
+        status: 'complete',
+        text: '助手回复',
+        blocks: [{ kind: 'text', text: '助手回复' }],
+      },
+    ];
+    const pageCallbacks = {
+      proposals: [],
+      executions: [],
+      runtimeMode: 'standard' as const,
+      messages,
+      onConfirmAllCandidates: vi.fn(),
+      onIgnoreAllCandidates: vi.fn(),
+      onInspect: vi.fn(),
+      onConfirmProposal: vi.fn(),
+      onRejectProposal: vi.fn(),
+      onUndoExecution: vi.fn(),
+      onAnswerClarification: vi.fn(),
+    };
+
+    const { rerender } = render(<ChatMessageList {...pageCallbacks} />);
+    aiAssistantRenderCounters.chatMessageItem = 0;
+
+    // 页面级重渲染但列表 props 全部引用不变（回调 useCallback 化后）：
+    // ChatMessageList 自身 memo 命中，消息行渲染次数为 0。
+    for (let index = 0; index < 5; index += 1) {
+      rerender(<ChatMessageList {...pageCallbacks} />);
+    }
+
+    expect(aiAssistantRenderCounters.chatMessageItem).toBe(0);
+    expect(screen.getByText('助手回复')).toBeInTheDocument();
+  });
+});
+
+describe('ChatMessageList 思考渐进披露截断（流式#6 ThinkingContent）', () => {
+  const HEAD = '思考开头第一句，用来验证展开后完整可见。';
+  const FILLER = Array.from({ length: 300 }, (_, index) => `第${index}段思考内容。`).join('');
+  const LONG_THINKING = `${HEAD}\n${FILLER}`;
+  let originalScrollHeight: PropertyDescriptor | undefined;
+
+  // jsdom 无布局：scrollHeight 恒 0，展开按钮依赖高度测量，
+  // 这里以原型 mock 提供超限高度驱动 overflowing 判定（仅本组用例）。
+  beforeEach(() => {
+    originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 500,
+    });
+  });
+
+  afterEach(() => {
+    if (originalScrollHeight) {
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight);
+    } else {
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+    }
+    aiAssistantRenderCounters.chatMessageItem = 0;
+  });
+
+  const renderThinkingMessage = (thinkingText: string) => {
+    const thinkingMessage: AIChatMessage = {
+      id: 'message-thinking',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'complete',
+      text: '最终回复',
+      blocks: [
+        { kind: 'thinking', text: thinkingText },
+        { kind: 'text', text: '最终回复' },
+      ],
+    };
+    return render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[thinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+  };
+
+  it('renders only the most recent 2000 characters while the thinking box is collapsed', () => {
+    renderThinkingMessage(LONG_THINKING);
+
+    // 最新回复的工作过程/思考步骤自动展开，思考盒默认收拢（渐进披露第一态）。
+    const region = screen.getByRole('region', { name: '思考过程内容' });
+    const collapsedText = region.textContent ?? '';
+    expect(collapsedText.startsWith('……')).toBe(true);
+    // 只渲染最近 2000 字符：尾部可见，开头不可见。
+    expect(collapsedText).toContain(LONG_THINKING.slice(-100));
+    expect(collapsedText).not.toContain(HEAD);
+  });
+
+  it('renders the full thinking text after expanding', () => {
+    renderThinkingMessage(LONG_THINKING);
+
+    fireEvent.click(screen.getByRole('button', { name: '展开全部思考内容' }));
+
+    const region = screen.getByRole('region', { name: '思考过程内容' });
+    expect(region.textContent).toBe(LONG_THINKING);
+    expect(screen.getByRole('button', { name: '收起思考内容' })).toBeInTheDocument();
+  });
+
+  it('keeps short thinking text untruncated in the collapsed state', () => {
+    renderThinkingMessage('很短的思考。');
+
+    const region = screen.getByRole('region', { name: '思考过程内容' });
+    expect(region.textContent).toBe('很短的思考。');
+  });
+});
+
+describe('ChatMessageList 渲染性能（流式#6 memo 治理）', () => {
+  it('does not re-render message rows when the parent re-renders with unchanged props (composer keystrokes)', () => {
+    const assistantMessage: AIChatMessage = {
+      id: 'message-memo-1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'complete',
+      text: FLUSH_PARAGRAPH_TEXT,
+      blocks: [{ kind: 'text', text: FLUSH_PARAGRAPH_TEXT }],
+    };
+    const stableProps = {
+      ...baseProps,
+      messages: [
+        {
+          id: 'message-memo-user',
+          sessionId: 'session-1',
+          role: 'user' as const,
+          createdAt: '2026-05-24T08:59:00.000Z',
+          status: 'complete' as const,
+          text: '用户输入',
+          blocks: [{ kind: 'text' as const, text: '用户输入' }],
+        },
+        assistantMessage,
+      ],
+      onInspect: vi.fn(),
+    };
+
+    // 渲染计数 spy：memo 生效时父级重渲染不重建既有消息行 DOM 节点
+    // （对应「composer 击键不触发全列表 markdown 重解析」的自动化验收）。
+    const createElementSpy = vi.spyOn(document, 'createElement');
+    try {
+      const { rerender } = render(<ChatMessageList {...stableProps} />);
+      const articlesAfterInitialRender = document.querySelectorAll('article').length;
+      expect(articlesAfterInitialRender).toBe(2);
+      createElementSpy.mockClear();
+
+      // 模拟 composer 连续击键引发的父级重渲染（props 引用全部不变）。
+      for (let index = 0; index < 5; index += 1) {
+        rerender(<ChatMessageList {...stableProps} />);
+      }
+
+      const articleCreations = createElementSpy.mock.calls.filter(
+        ([tagName]) => tagName === 'article',
+      ).length;
+      expect(articleCreations).toBe(0);
+      expect(document.querySelectorAll('article')).toHaveLength(2);
+    } finally {
+      createElementSpy.mockRestore();
+    }
+  });
+
+  it('re-renders only the streaming row while deltas arrive (增量不牵动其他消息行)', () => {
+    const settledMessage: AIChatMessage = {
+      id: 'message-settled',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T08:58:00.000Z',
+      status: 'complete',
+      text: '已完成回复',
+      blocks: [{ kind: 'text', text: '已完成回复' }],
+    };
+    const streamingMessage: AIChatMessage = {
+      id: 'message-streaming',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'streaming',
+      text: '',
+      blocks: [{ kind: 'text', text: '' }],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[settledMessage, streamingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-chat-streaming-empty')).toBeInTheDocument();
+
+    // delta 到达：streaming 行以新 message 引用更新，status:'streaming' 渲染分支激活。
+    const updatedStreaming: AIChatMessage = {
+      ...streamingMessage,
+      text: '部分正文',
+      blocks: [{ kind: 'text', text: '部分正文' }],
+    };
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[settledMessage, updatedStreaming]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('部分正文')).toBeInTheDocument();
+    // status:'streaming' 元信息分支激活（data-status 标记 + 生成中文案）。
+    const statusNode = document.querySelector('[data-status="streaming"]');
+    expect(statusNode).not.toBeNull();
+    expect(statusNode?.textContent).toContain('生成中');
+  });
+});
 
 describe('ChatMessageList', () => {
   it('keeps process content inside the trace and exposes inspect actions after expanding steps', () => {
@@ -226,9 +525,9 @@ describe('ChatMessageList', () => {
       />,
     );
 
-    // 仅低风险任务候选：显示「确认全部」并批量回调
+    // 仅低风险任务候选：显示「确认全部」；通知型回调（页面读右栏当前编辑值）
     fireEvent.click(screen.getByRole('button', { name: '确认全部' }));
-    expect(onConfirmAllCandidates).toHaveBeenCalledWith(payload);
+    expect(onConfirmAllCandidates).toHaveBeenCalledWith();
 
     // 含任务更新/睡眠修改：退化为「去确认」并跳详情栏
     const riskyPayload = createEmptyAIAssistantParsePayload();

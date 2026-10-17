@@ -14,6 +14,7 @@ import type {
 } from '../types/ai';
 import type {
   AppSettings,
+  CourseException,
   DBData,
   DietRecord,
   DietFeeling,
@@ -63,6 +64,11 @@ import {
   createTaskProgressCommands,
   type TaskProgressCommands,
 } from './taskProgress';
+import {
+  saveCourseException as defaultSaveCourseException,
+  type CalendarCommands,
+  type SaveCourseExceptionResult,
+} from './calendar';
 import {
   journalRepository,
   type JournalRepository,
@@ -147,6 +153,11 @@ export interface ConfirmHabitRecordCandidateOptions {
   nowIso?: string;
 }
 
+/** planDate 非 ISO 被拒写时的可读提示，随确认结果返回（能力#11 纵深防御）。 */
+export type ConfirmTaskCandidateResult = SaveTaskResult & {
+  planDateWarning?: string;
+};
+
 export interface ConfirmHabitCandidateOptions {
   defaultDate: string;
   nowIso?: string;
@@ -173,6 +184,22 @@ export interface ConfirmProjectProgressCandidateResult {
   reopened: boolean;
 }
 
+export interface ConfirmCourseExceptionInput {
+  courseId: string;
+  /** 单次例外生效的自然日（YYYY-MM-DD）。 */
+  date: string;
+  /** 对齐 CourseException.type：cancel=停课、modify=单次调课、note=仅备注。 */
+  type: CourseException['type'];
+  newStartTime?: string;
+  newEndTime?: string;
+  newLocation?: string;
+  note?: string;
+}
+
+export interface ConfirmCourseExceptionResult extends SaveCourseExceptionResult {
+  courseName: string;
+}
+
 export interface AIAssistantCommands {
   confirmTaskCandidate: (
     candidate: AIAssistantTaskCandidate,
@@ -180,7 +207,7 @@ export interface AIAssistantCommands {
       defaultPlanDate?: string;
       nowIso?: string;
     },
-  ) => Promise<SaveTaskResult>;
+  ) => Promise<ConfirmTaskCandidateResult>;
   confirmTaskUpdateCandidate: (
     candidate: AIAssistantTaskUpdateCandidate,
     options: {
@@ -224,6 +251,10 @@ export interface AIAssistantCommands {
     candidate: AIAssistantWaterCandidate,
     options: ConfirmWaterCandidateOptions,
   ) => Promise<ConfirmWaterCandidateResult>;
+  confirmCourseException: (
+    input: ConfirmCourseExceptionInput,
+    nowIso?: string,
+  ) => Promise<ConfirmCourseExceptionResult>;
 }
 
 interface AIAssistantCommandDeps {
@@ -234,6 +265,7 @@ interface AIAssistantCommandDeps {
   habitCommands?: HabitCommands;
   wellnessCommands?: WellnessCommands;
   taskProgressCommands?: TaskProgressCommands;
+  calendarCommands?: Pick<CalendarCommands, 'saveCourseException' | 'softDeleteCourseException'>;
   wellnessRepo?: WellnessRepository;
   journalRepo?: JournalRepository;
   weeklyReviewRepo?: WeeklyReviewRepository;
@@ -586,6 +618,9 @@ export const createAIAssistantCommands = (
   const habitCommands = deps.habitCommands ?? createHabitCommands();
   const wellnessCommands = deps.wellnessCommands ?? createWellnessCommands();
   const taskProgressCommands = deps.taskProgressCommands ?? createTaskProgressCommands();
+  const calendarCommands = deps.calendarCommands ?? {
+    saveCourseException: defaultSaveCourseException,
+  };
   const wellnessRepo = deps.wellnessRepo ?? wellnessRepository;
   const journalRepo = deps.journalRepo ?? journalRepository;
   const weeklyReviewRepo = deps.weeklyReviewRepo ?? weeklyReviewRepository;
@@ -597,14 +632,23 @@ export const createAIAssistantCommands = (
     confirmTaskCandidate: async (
       candidate,
       options,
-    ) => {
+    ): Promise<ConfirmTaskCandidateResult> => {
       const settings = await readSettings();
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const planDate = normalizeCandidateText(candidate.planDate)
+      // 能力#11：parse 链路归一化之后的纵深防御——候选 planDate 若是模糊文本
+      // （如「这周末」「期末考试周之前」），不再原样入库；回退默认日期并随结果
+      // 返回可读提示，由用户在确认卡上补充具体日期。
+      const candidatePlanDate = normalizeCandidateText(candidate.planDate)
         ? candidate.planDate?.trim()
-        : options.defaultPlanDate;
+        : undefined;
+      const isIsoPlanDate = typeof candidatePlanDate === 'string'
+        && /^\d{4}-\d{2}-\d{2}$/.test(candidatePlanDate);
+      const planDate = isIsoPlanDate ? candidatePlanDate : options.defaultPlanDate;
+      const planDateWarning = candidatePlanDate && !isIsoPlanDate
+        ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
+        : undefined;
 
-      return taskCommands.saveTask(
+      const saved = await taskCommands.saveTask(
         {
           id: createId(),
           title: candidate.title,
@@ -624,6 +668,8 @@ export const createAIAssistantCommands = (
         },
         nowIso,
       );
+
+      return planDateWarning ? { ...saved, planDateWarning } : saved;
     },
     confirmTaskUpdateCandidate: async (
       candidate,
@@ -1037,6 +1083,47 @@ export const createAIAssistantCommands = (
         intakeResults,
       };
     },
+    confirmCourseException: async (
+      input,
+      nowIso = new Date().toISOString(),
+    ) => {
+      const courseId = input.courseId.trim();
+      if (!courseId) {
+        throw new Error('请提供要调课/停课的课程');
+      }
+
+      const date = input.date.trim();
+      if (!date) {
+        throw new Error('课程例外缺少生效日期');
+      }
+
+      const snapshot = await readSnapshot();
+      const course = snapshot.courses.find(
+        (item) => item.id === courseId && !item.deletedAt,
+      );
+      if (!course) {
+        throw new Error('未找到可以设置例外的课程');
+      }
+
+      const result = await calendarCommands.saveCourseException(
+        {
+          id: createId(),
+          courseId,
+          originalDate: date,
+          type: input.type,
+          ...(input.newStartTime?.trim() ? { newStartTime: input.newStartTime.trim() } : {}),
+          ...(input.newEndTime?.trim() ? { newEndTime: input.newEndTime.trim() } : {}),
+          ...(input.newLocation?.trim() ? { newLocation: input.newLocation.trim() } : {}),
+          ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+        },
+        nowIso,
+      );
+
+      return {
+        ...result,
+        courseName: course.name,
+      };
+    },
   };
 };
 
@@ -1053,3 +1140,4 @@ export const confirmHabitRecordCandidate = defaultAIAssistantCommands.confirmHab
 export const confirmHabitCandidate = defaultAIAssistantCommands.confirmHabitCandidate;
 export const confirmDietCandidate = defaultAIAssistantCommands.confirmDietCandidate;
 export const confirmWaterCandidate = defaultAIAssistantCommands.confirmWaterCandidate;
+export const confirmCourseException = defaultAIAssistantCommands.confirmCourseException;

@@ -128,6 +128,11 @@ export interface WellnessTrendSummaryBase {
   window: WellnessTrendWindow;
 }
 
+export interface SleepQualityDayPoint {
+  date: string;
+  quality: number;
+}
+
 export interface SleepTrendSummary extends WellnessTrendSummaryBase {
   title: '近期睡眠趋势';
   sourceId: 'wellness-sleep-trend';
@@ -141,6 +146,7 @@ export interface SleepTrendSummary extends WellnessTrendSummaryBase {
   totalNapMinutes: number;
   lateBedtimeCount: number;
   shortSleepCount: number;
+  perDayQuality: SleepQualityDayPoint[];
   suggestion: string;
 }
 
@@ -231,6 +237,15 @@ export const summarizeSleepTrend = (
     ? '恢复感均值 无'
     : `恢复感均值 ${wakeEnergyAverage.toFixed(1)} / 5`;
   const structureLabel = `结构：夜间 ${totalNightHours}h + 午睡 ${totalNapHours}h`;
+  // 近 ≤7 天逐日质量明细（日期升序），供查询/上下文证据直接引用真实逐日分数。
+  const perDayQuality = relevantRecords
+    .map((record) => ({ record, quality: Number(record.quality) }))
+    .filter((item) => Number.isFinite(item.quality) && item.quality > 0)
+    .sort((left, right) => left.record.date.localeCompare(right.record.date))
+    .map((item) => ({ date: item.record.date, quality: item.quality }));
+  const perDayQualityLabel = perDayQuality
+    .map((point) => `${point.date.slice(5)} ${point.quality}分`)
+    .join('、');
 
   const suggestion = relevantRecords.length === 0
     ? '建议先补齐几天睡眠记录，再观察趋势。'
@@ -247,10 +262,11 @@ export const summarizeSleepTrend = (
       `记录天数 ${recordCount}`,
       `平均睡眠时长 ${formatDuration(averageDurationMinutes)}`,
       `平均质量 ${formatAverageQuality(averageQuality)}`,
+      `逐日质量 ${perDayQualityLabel}`,
       regularityLabel,
       wakeEnergyLabel,
       structureLabel,
-      `01:00 以后入睡 ${lateBedtimeCount} 天`,
+      `凌晨 0 点后入睡 ${lateBedtimeCount} 天`,
       `少于 7 小时 ${shortSleepCount} 天`,
       suggestion,
     ].join('；');
@@ -272,6 +288,7 @@ export const summarizeSleepTrend = (
     totalNapMinutes,
     lateBedtimeCount,
     shortSleepCount,
+    perDayQuality,
     suggestion,
   };
 };
@@ -321,9 +338,12 @@ export const calculateSleepTrendMetricsFromRecords = (
   const wakeEnergyAverage = averageNumber(wakeEnergyValues);
   const bedTimeRegularityDeltaMinutes = toRegularityDelta(bedValues);
   const wakeTimeRegularityDeltaMinutes = toRegularityDelta(wakeValues);
+  // 「晚睡」= 凌晨 00:00–04:59 入睡（分钟 0–299）。此前误用 `>= 60` 把 23:xx 的
+  // 正常睡前时段全部判成晚睡，导致反思信反复出现「4 天在 01:00 后入睡」这类
+  // 复现性错误数字（评测 F10/F12/F15/F17 同源根因），此处为唯一权威谓词。
   const lateBedtimeCount = relevantRecords.filter((record) => {
     const bedtime = parseTimeToMinutes(record.bedTime);
-    return bedtime !== null && bedtime >= 60;
+    return bedtime !== null && bedtime < 300;
   }).length;
   const shortSleepCount = relevantRecords.filter((record) => record.duration < 420).length;
 

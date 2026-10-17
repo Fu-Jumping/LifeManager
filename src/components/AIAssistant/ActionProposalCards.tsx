@@ -46,7 +46,14 @@ export const ActionProposalCards = ({
       const blocked = proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked';
       const executed = proposal.status === 'executed' || Boolean(execution);
       const needsConfirm = !blocked && !executed && proposal.riskLevel !== 'low';
-      const canConfirm = !blocked && !executed && proposal.executionMode === 'confirm';
+      // 侧边栏#1：自动执行失败的提案放开确认按钮——auto 提案没有对应执行记录且仍为
+      // pending，即自动执行失败/未落地（数据层已同步降级 confirm），页面确认处理器
+      // 本就不限 executionMode，这里补齐 UI 半边。
+      const failedAutoPending = proposal.executionMode === 'auto'
+        && proposal.status === 'pending'
+        && !execution;
+      const canConfirm = !blocked && !executed
+        && (proposal.executionMode === 'confirm' || failedAutoPending);
       const canReject = !blocked && !executed;
       const selected = selectedProposalId === proposal.id;
       const hasPreview = Boolean(proposal.preview?.fieldChanges?.length);

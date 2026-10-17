@@ -1024,3 +1024,173 @@ describe('openai-compatible provider reasoning capture', () => {
     expect(result.reasoning).toBe('用户在打招呼，回复问候');
   });
 });
+
+describe('openai-compatible provider true streaming deltas & split timeouts', () => {
+  const CHAT_SSE_CHUNKS = [
+    [
+      'data: {"choices":[{"delta":{"reasoning_content":"先想"}}]}',
+      '',
+      '',
+    ].join('\n'),
+    [
+      'data: {"choices":[{"delta":{"content":"分段"}}]}',
+      '',
+      '',
+    ].join('\n'),
+    [
+      'data: {"choices":[{"delta":{"content":"回复"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'),
+  ];
+
+  const createChunkedStreamResponse = async (chunks: string[], delayMs: number) => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const chunk of chunks) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          controller.enqueue(encoder.encode(chunk));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+
+  it('dispatches live text/reasoning deltas through the request-contract onDelta', async () => {
+    const fetchMock = vi.fn(async () => createChunkedStreamResponse(CHAT_SSE_CHUNKS, 5));
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const textDeltas: string[] = [];
+    const reasoningDeltas: string[] = [];
+    const result = await provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+      onDelta: {
+        onTextDelta: (delta) => textDeltas.push(delta),
+        onReasoningDelta: (delta) => reasoningDeltas.push(delta),
+      },
+    } as Parameters<typeof provider.runChat>[0]);
+
+    expect(result.text).toBe('分段回复');
+    expect(result.reasoning).toBe('先想');
+    expect(textDeltas).toEqual(['分段', '回复']);
+    expect(reasoningDeltas).toEqual(['先想']);
+  });
+
+  it('keeps onDelta silent when the request does not carry one (整段兜底)', async () => {
+    const fetchMock = vi.fn(async () => createChunkedStreamResponse(CHAT_SSE_CHUNKS, 1));
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('分段回复');
+  });
+
+  it('reports timeout when the first byte never arrives within the first-byte budget', async () => {
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new Error('aborted'));
+        });
+      },
+    ));
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: { firstByteTimeoutMs: 30, chunkIntervalTimeoutMs: 5_000 },
+    });
+
+    await expect(provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+    })).rejects.toThrow('timeout');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not kill a long streaming turn when chunks keep arriving (间隔超时语义)', async () => {
+    // 语义按比例缩放：慢首包贴近首字节预算 + 持续 chunk 总时长远超首字节预算，
+    // 只要 chunk 间隔小于间隔预算就不误杀（对应首包 5s + 持续 60s 的真实场景）。
+    const fetchMock = vi.fn(async () => createChunkedStreamResponse(CHAT_SSE_CHUNKS, 30));
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: { firstByteTimeoutMs: 20, chunkIntervalTimeoutMs: 5_000 },
+    });
+
+    const result = await provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.text).toBe('分段回复');
+  });
+
+  it('aborts mid-stream when the chunk interval budget is exceeded', async () => {
+    const encoder = new TextEncoder();
+    // 模拟真实 fetch 语义：signal 中断会立即让 body 流出错（挂起的 read 随之拒绝）。
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(CHAT_SSE_CHUNKS[0]));
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(init.signal?.reason ?? new Error('aborted'));
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }));
+    });
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: { firstByteTimeoutMs: 5_000, chunkIntervalTimeoutMs: 30 },
+    });
+
+    await expect(provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+    })).rejects.toThrow('timeout');
+  });
+});

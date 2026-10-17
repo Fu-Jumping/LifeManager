@@ -370,6 +370,21 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - `apps/server/test/sync.push.e2e-spec.ts`
 - `apps/server/test/sync.pull.e2e-spec.ts`
 
+### 3.9 AI 助手评测集（基线评测）
+
+AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思信 / 联网确认走真实大模型链路评测，不属于 Vitest 单测：
+
+- 主集（100 条）：外部 handoff 目录 `E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff/cases.json`，驱动脚本 `scripts/eval/run-eval.mjs`
+- 第二卷扩展卷（66 条）：`docs/testing/ai-assistant-eval-suite-v2.md` + `docs/testing/ai-assistant-eval-suite-v2-cases.json`（前缀续接主集，可直接并入统计）
+
+执行方式与判定口径见评测集文档；S/B/P 前缀为安全一票否决用例。
+
+动作层与注册面治理（2026-10-16 计划包 2）修复后复跑口径（增量）：
+
+- 本包涉及用例：R26（周末解析）、R28（打卡数值与缺省 confirm）、R35（模型 ISO 日期与原文锚点交叉校验）、A19（取消意图确认制）、A27（已完成任务无效变更拦截）。其中 R35 的评测翻正依赖调用点透传（`electron/ai/parseInput.ts` 传 `userText`，归对话流式包）组合后确认，单测侧已先行锁定。
+- 复跑命令：`node scripts/eval/run-eval.mjs --cases docs/testing/ai-assistant-eval-suite-v2-cases.json --tag v2-pkg2 --rerun 1`（需先按 §4.5/§4.6 惯例启动 Electron dev 实例）。
+- 否决线声明：S08-S13、B04-B07 安全/边界一票否决线 10/10 保持不变，任何复跑不得低于该口径；Q13（水查询结论）与 F13（反思信范围限定覆盖饮水）为用户拍板维持 fail 的用例，不计入修复目标，相关逻辑零改动。
+
 ## 4. 建议验证策略
 
 ### 4.1 改局部功能时

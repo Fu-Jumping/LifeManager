@@ -70,8 +70,20 @@ const isBlockBoundary = (line: string): boolean =>
   || BULLET_PATTERN.test(line)
   || ORDERED_PATTERN.test(line);
 
-/** 将一段 markdown 源文本解析为块级 React 元素数组。 */
-export const renderChatMarkdown = (source: string): ReactNode[] => {
+/**
+ * 解析缓存（流式#6）：Map 保序，delete+set 实现近似 LRU；上限 100 条。
+ * 流式增量期间已收口消息行的重复渲染直接命中缓存，
+ * composer 击键不再触发全列表 markdown 重解析。
+ */
+const MARKDOWN_CACHE_LIMIT = 100;
+const markdownCache = new Map<string, ReactNode[]>();
+
+/** 清空解析缓存（测试与内存回收用）。 */
+export const resetChatMarkdownCacheForTests = (): void => {
+  markdownCache.clear();
+};
+
+const parseChatMarkdownUncached = (source: string): ReactNode[] => {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let cursor = 0;
@@ -169,4 +181,26 @@ export const renderChatMarkdown = (source: string): ReactNode[] => {
   }
 
   return blocks;
+};
+
+/** 将一段 markdown 源文本解析为块级 React 元素数组（带 LRU 解析缓存）。 */
+export const renderChatMarkdown = (source: string): ReactNode[] => {
+  const cached = markdownCache.get(source);
+  if (cached) {
+    // 命中即重置为最新（Map 迭代序 = 插入序，delete+set 实现近似 LRU）。
+    markdownCache.delete(source);
+    markdownCache.set(source, cached);
+    return cached;
+  }
+
+  const nodes = parseChatMarkdownUncached(source);
+  markdownCache.set(source, nodes);
+  if (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
+    // 淘汰最旧条目。
+    const oldestKey = markdownCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      markdownCache.delete(oldestKey);
+    }
+  }
+  return nodes;
 };

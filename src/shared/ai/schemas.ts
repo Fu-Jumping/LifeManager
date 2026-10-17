@@ -102,7 +102,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
         properties: {
           title: { type: 'string' },
           description: { type: 'string' },
-          planDate: { type: 'string' },
+          planDate: {
+            type: 'string',
+            description: '相对时间表达式（下周五/这周末/下周末等）必须原样填入，禁止自行换算为具体日期；仅显式日期（YYYY-MM-DD/M月D日/D号）按原文填写',
+          },
           estimatedMinutes: { type: 'number' },
           startTime: { type: 'string' },
           endTime: { type: 'string' },
@@ -134,7 +137,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           selectedTaskId: { type: 'string' },
           title: { type: 'string' },
           description: { type: 'string' },
-          planDate: { type: 'string' },
+          planDate: {
+            type: 'string',
+            description: '相对时间表达式（下周五/这周末/下周末等）必须原样填入，禁止自行换算为具体日期；仅显式日期（YYYY-MM-DD/M月D日/D号）按原文填写',
+          },
           estimatedMinutes: { type: 'number' },
           startTime: { type: 'string' },
           endTime: { type: 'string' },

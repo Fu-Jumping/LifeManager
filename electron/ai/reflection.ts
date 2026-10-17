@@ -17,11 +17,14 @@ import type {
   AIReflectionLetterResponse,
 } from '../../src/types/ai';
 import { getAiSecretStore } from './secretStore';
+import { verifyReflectionLetterNumbers } from '../../src/services/weeklyReflectionPack';
 import {
   createProviderRegistry,
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from './providerRegistry';
+import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
+import { sendAIStreamDelta } from './streamBridge';
 
 const { ipcMain } = electron;
 
@@ -42,6 +45,27 @@ const normalizeBaseUrl = (value: unknown): string =>
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** runId 存在时构造 provider 流式回调（经 streamBridge 转发）；缺省 undefined 走旧整段路径。 */
+const buildOnDeltaFromRunId = (runId: unknown): ProviderParseRequestWithStream['onDelta'] => {
+  const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (!normalizedRunId) {
+    return undefined;
+  }
+
+  return {
+    onTextDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'text-delta', payload: text });
+      }
+    },
+    onReasoningDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'reasoning-delta', payload: text });
+      }
+    },
+  };
+};
 
 const mapStatusCodeToErrorCode = (
   statusCode: number,
@@ -111,6 +135,34 @@ const buildPreflightError = (
     retryable: false,
     message,
   });
+
+// 评测线#8 防复发：观察文本中的统计数字经 weekPack 回验不符时，
+// 去掉具体数字降级为线索级表述（方向性描述保留），并把该维度标记为 limited。
+const demoteObservationToHintLevel = (
+  text: string,
+): string => text.replace(/\d+(?:\.\d+)?/g, 'N');
+
+const verifyAndDemoteLetterObservations = (
+  letter: ReturnType<typeof normalizeAIReflectionLetterResult>,
+  weekPack: AIReflectionLetterInput['weekPack'],
+): string[] => {
+  const warnings: string[] = [];
+  letter.observations = letter.observations.map((observation) => {
+    const mismatches = verifyReflectionLetterNumbers(observation.text, weekPack);
+    if (mismatches.length === 0) {
+      return observation;
+    }
+    warnings.push(
+      `观察「${observation.dimension}」的统计数字未通过本地数据核对（${mismatches.join('；')}），已降级为线索级表述`,
+    );
+    return {
+      ...observation,
+      text: demoteObservationToHintLevel(observation.text),
+      dataStatus: 'limited' as const,
+    };
+  });
+  return warnings;
+};
 
 const normalizeProviderRawResult = (rawResult: unknown): Record<string, unknown> => {
   if (isPlainObject(rawResult)) {
@@ -196,6 +248,8 @@ export const generateReflectionLetterWithAI = async (
     apiKey?: string | null;
     now?: () => string;
     registry?: AIProviderRegistry;
+    /** 流式 runId：存在时 provider 增量经 streamBridge 推送（尽力语义，不影响整段返回）。 */
+    runId?: string | null;
   } = {},
 ): Promise<AIReflectionLetterResponse> => {
   const generatedAt = deps.now?.() ?? new Date().toISOString();
@@ -232,7 +286,7 @@ export const generateReflectionLetterWithAI = async (
   const startedAt = Date.now();
 
   try {
-    const providerResult = await registry.get(preset.kind).parseInput({
+    const reflectionRequest: ProviderParseRequestWithStream = {
       providerPreset: input.providerPreset,
       baseUrl: normalizedBaseUrl,
       model: normalizedModel,
@@ -249,11 +303,20 @@ export const generateReflectionLetterWithAI = async (
       ),
       schemaName: AI_REFLECTION_SCHEMA_NAME,
       schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-    });
+      onDelta: buildOnDeltaFromRunId(deps.runId),
+    };
+    const providerResult = await registry.get(preset.kind).parseInput(reflectionRequest);
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+    }
 
     const normalizedLetter = normalizeAIReflectionLetterResult(
       normalizeProviderRawResult(providerResult.rawResult),
       input.weekPack.coverage,
+    );
+    const reflectionWarnings = verifyAndDemoteLetterObservations(
+      normalizedLetter,
+      input.weekPack,
     );
 
     if (normalizedLetter.observations.length === 0
@@ -281,11 +344,17 @@ export const generateReflectionLetterWithAI = async (
       latencyMs: Date.now() - startedAt,
       message: providerResult.message,
       ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
-      warnings: [],
+      warnings: reflectionWarnings,
       letter: normalizedLetter,
       error: null,
     };
   } catch (error) {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, {
+        kind: 'error',
+        payload: error instanceof Error && error.message ? error.message : '反思信生成失败',
+      });
+    }
     return normalizeThrownError(
       error,
       {
@@ -304,9 +373,9 @@ export const setupAIReflection = (): void => {
 
   ipcMain.handle(
     'ai:generate-reflection-letter',
-    async (_event, input: AIReflectionLetterInput) => {
+    async (_event, input: AIReflectionLetterInput, runId?: string) => {
       const apiKey = getAiSecretStore().readApiKey();
-      return generateReflectionLetterWithAI(input, { apiKey });
+      return generateReflectionLetterWithAI(input, { apiKey, runId });
     },
   );
 };

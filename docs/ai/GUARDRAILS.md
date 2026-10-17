@@ -1154,6 +1154,46 @@
 - 防复犯检查项：素材入库前 `head -c 4` 验证魔数；QA 截图前用页面探针确认种子确实到达应用（`window.__lmRawDbSnapshotPromise` 可解析且集合非空）；启动闪屏 `#lm-boot-splash` 可能拦截点击，QA 脚本需显式移除。
 - 关联模块：.design 导出物 / aiWorkbenchIcons / figma 素材管线 / scripts/visual-qa/ai-workbench-electron-capture.mjs / build/viteElectronDev / singleInstance
 
+- 日期：2026-10-17
+- 错误现象：习惯打卡动作链路在用户没有说数值时（如「今天运动了，打卡」）默认按数值 1 低风险自动写库（评测 R28 实测「运动 45 分钟打卡」数值 45 丢失写成 1 且直接执行）。
+- 错误方向：把「缺数值」当成「数值就是 1」处理，并在 finalize 风险决策前就填好默认值，导致单位制习惯（分钟/公里等）的静默写库绕过用户确认。
+- 正确做法：打卡/数值类录入抽不到明确数值时不得默认值写库——生成 value 缺省提案，经 `decideAIActionExecutionMode` 的显式 `forceConfirmReason` 分支强制 confirm，summary 注明「未识别到数值，请确认」；抽取器需支持「45分钟/3个/3公里」等带单位数值与逗号/顿号分隔并从标题剥离。
+- 触发条件：改 `aiActionProposalBuilder` 的习惯打卡/数值抽取、`aiActionRiskPolicy` 的执行模式决策，或新增任何「缺省值自动写库」类动作时。
+- 防复犯检查项：数值缺省提案必须断言 `executionMode === 'confirm'` 且 arguments 不含 value；`aiActionRiskPolicy` 的 forceConfirmReason 分支必须有测试锁定「低风险也不落 auto」；不得在 finalize 决策之前给提案 arguments 填默认数值。
+- 关联模块：aiActionProposalBuilder / aiActionRiskPolicy / habit.checkIn 注册面
+
+- 日期：2026-10-17
+- 错误现象：R28「运动 45 分钟打卡」带明确数值时仍由本地动作提案构建器产出 `habit.checkIn` 提案并按低风险 auto 直接写库，不产 `habitRecordCandidates` 候选（评测判定器期望候选），与候选确认制并存两套写库心智。
+- 错误方向：第一轮只把「缺数值」收口为 forceConfirm 提案，未把「带数值」一并收口；在提案侧扩 forceConfirm 治标不治本——判定器检查的是 parse 候选，提案路径无论 confirm 与否都翻正不了用例。
+- 正确做法：带明确数值的打卡意图在 `aiActionProposalBuilder` 的 habit.checkIn 分支返回空提案数组，交由 capture 链路产出 `habitRecordCandidates` 候选卡经用户确认（单一确认心智）；缺数值路径维持 confirm 提案 +「未识别到数值，请确认」口径（上一条打卡记录）。
+- 触发条件：改 `aiActionProposalBuilder` 的打卡/数值抽取分支，或调整评测打卡链路用例时。
+- 防复犯检查项：带值打卡输入必须断言提案构建结果为空数组；缺数值输入必须断言 `executionMode === 'confirm'` 且 summary 含「未识别到数值」。
+- 关联模块：aiActionProposalBuilder / aiActionExecutor / 评测 R28
+
+- 日期：2026-10-17
+- 错误现象：反思信链路把 weekPack 汇总文本直接喂模型后，对信件观察中的统计数字没有任何数据回验层，模型抄错/编造频次数字（如「01:00 以后入睡 4 天」而实际晚睡 1 天）直接落信展示（评测 F10/F12/F15/F17 同源）。
+- 错误方向：只修数据源谓词（晚睡判定）防不住「下一个汇总指标算错仍被照抄」，把数字正确性完全寄托在提示词叮嘱与模型自觉上。
+- 正确做法：信件归一化后必须经 `verifyReflectionLetterNumbers` 以 weekPack 重算核对白名单内的频次/均值类数字（白名单常量集中在 `weeklyReflectionPack.ts`，锚点在 pack 摘要缺失时跳过防误伤）；命中差异的观察降级为线索级表述（去具体数字、dataStatus=limited）并在响应 warnings 注明；不阻断信件生成。
+- 触发条件：改 `weeklyReflectionPack` 汇总口径、反思信归一化/展示链路，或新增任何「汇总喂模型」类链路时。
+- 防复犯检查项：反思信统计数字必须经 weekPack 回验，不符降级为线索级；回验必须有「错误数字降级」「正确信件原样通过」两条测试锁定。
+- 关联模块：weeklyReflectionPack / electron/ai/reflection / 评测 F10/F12/F15/F17
+
+- 日期：2026-10-17
+- 错误现象：模型对相对时间表达自行换算出错误 ISO 日期（评测 R35：「周五下午4点交实验报告」被写成 planDate=2026-10-23），且候选标题无日期词时该错误日期经 planDate 兜底原样通过校验落库。
+- 错误方向：日期归一化只信候选自身文本与模型给出的 ISO，没有拿原始用户输入做锚点交叉校验；提示词也未禁止模型自行换算具体日期。
+- 正确做法：相对时间表达式必须原样填入 planDate 由本地精确换算（提示词禁止自行换算为 YYYY-MM-DD）；候选级解析优先级为「候选文本侧 → 原始用户输入 `options.userText` → 候选 planDate 兜底」，用户输入解析成功且与候选 ISO 不一致时以原文锚点覆写，用户输入无日期词时不覆写（防误伤）；调用点需透传原始用户文本（`electron/ai/parseInput.ts`）。
+- 触发条件：改 `taskDateResolution` 的日期解析、提示词日期规则，或任何消费 `applyAIAssistantTaskPlanDateResolution` 的调用点时。
+- 防复犯检查项：必须有「原始用户文本含裸周X + 候选无日期词 + 错误 ISO planDate → 覆写为文本锚点」与「无日期词输入不改写候选 ISO」两条测试；新调用点接入时必须透传 userText，否则交叉校验形同虚设。
+- 关联模块：taskDateResolution / prompts / electron/ai/parseInput
+
+- 日期：2026-10-17
+- 错误现象：coach 陪跑链路对纯建议/咨询/分析类请求（如「专注两小时够不够」）无条件产出任务候选卡并转化写库（评测 C11/C12），用户得到的是写库候选与反问而不是分析。
+- 错误方向：提示词只说「taskCandidates 只放应新建的任务候选」，没有禁止纯建议请求产候选；编排器侧也缺少意图门槛。
+- 正确做法：coach 系统提示词必须写明「用户请求是纯建议/咨询/分析时，taskCandidates/taskUpdates/memoryDrafts 一律为空，只给 suggestions；仅当用户明确要求新建或调整任务时才产出候选」；编排器候选转化门槛（另一道防线）归对话编排侧实现，两层叠加。
+- 触发条件：修改 coach 提示词、`createCandidatePayloadFromCoach` 候选转化逻辑，或给 coach 链路新增任何候选产出面时。
+- 防复犯检查项：`prompts.system.test.ts` 必须断言纯建议约束文案存在；改动提示词时不得顺手修改范围限定/反思信中饮水相关条目（F13 用户拍板维持）与水查询结论输出（Q13 用户拍板维持）。
+- 关联模块：prompts（coach） / aiChatOrchestrator（包 3 侧门槛） / 评测 C11/C12
+
 ## 7.2 用户硬性例外台账（初始）
 
 - 日期：2026-05

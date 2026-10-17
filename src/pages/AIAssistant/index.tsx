@@ -1,6 +1,10 @@
-import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Input, Row, Space, Tag, Typography } from 'antd';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
+import type {
+  AIChatTurnStreamHandle,
+  AIInspectorSelection,
+} from '../../components/AIAssistant/useAIChatController';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
@@ -119,6 +123,7 @@ import {
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantCoachResponse,
+  AIAssistantCitation,
   AIAssistantDefaultToolState,
   AIAssistantEntryContext,
   AIAssistantLaunchIntent,
@@ -136,6 +141,7 @@ import type {
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
+  AIToolCallTrace,
   WeeklyReflectionPack,
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, ReflectionLetter, Task } from '../../types';
@@ -266,11 +272,32 @@ const EVIDENCE_SOURCE_TYPE_LABELS = {
   semester: '学期',
   countdown: '倒计时',
   systemSummary: '系统摘要',
+  web: '网页来源',
 } satisfies Record<AIAssistantRecallResult['matchedEvidence'][number]['sourceType'], string>;
 
 const RECALL_INPUT_PLACEHOLDER = '例如：我上周是怎么安排课程复习的？';
 const COACH_INPUT_PLACEHOLDER = '例如：帮我围绕下周课程和学习任务，排一下复习推进顺序。';
 const PENDING_MEMORY_HINT = '待确认记忆不会直接作为已确认事实使用';
+
+/** 对话输入区快捷指令（模块常量：引用稳定，ComposerBar memo 命中前提之一）。 */
+const CHAT_COMPOSER_QUICK_PHRASES = ['本周复盘', '学业陪跑'];
+
+/**
+ * 历史页签执行 kind 映射（侧边栏#1）：按 execution.commandName 前缀归类到
+ * 自动动作历史条目 kind，缺省按任务状态变更处理。
+ */
+const EXECUTION_HISTORY_KIND_RULES: ReadonlyArray<{
+  match: (commandName: string) => boolean;
+  kind: AIAssistantUndoableAutoAction['kind'];
+}> = [
+  { match: (commandName) => commandName === 'journal.appendDailySummary', kind: 'daily-summary-append' },
+  { match: (commandName) => commandName.startsWith('weeklyReview.'), kind: 'weekly-review-append' },
+  { match: (commandName) => commandName.startsWith('task.'), kind: 'task-status-update' },
+];
+
+const resolveExecutionHistoryKind = (commandName: string): AIAssistantUndoableAutoAction['kind'] =>
+  EXECUTION_HISTORY_KIND_RULES.find((rule) => rule.match(commandName))?.kind
+    ?? 'task-status-update';
 
 const isClarificationThreadEmpty = (thread: ClarificationThreadState): boolean =>
   !thread.baseInput.trim() && thread.followUps.length === 0;
@@ -840,6 +867,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     text: string;
   } | null>(null);
   const [autoActionHistory, setAutoActionHistory] = useState<AIAssistantAutoActionExecutionHistoryItem[]>([]);
+  // 侧边栏#3：持久化执行记录（aiActionExecutions 集合），刷新后历史页签仍有数据。
+  const [persistedChatExecutions, setPersistedChatExecutions] = useState<AIActionExecution[]>([]);
   const [latestUndoableAction, setLatestUndoableAction] = useState<AIAssistantUndoableAutoAction | null>(null);
   const [workingEntryContext, setWorkingEntryContext] = useState<AIAssistantEntryContext | null>(
     () => cloneEntryContext(entryContext),
@@ -1315,7 +1344,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     await persistChatSessionPatch({ clarifications: nextStates });
   };
 
-  const handleSendChatMessage = async (text: string) => {
+  const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     if (!settings || !secretStatus) {
@@ -1326,12 +1355,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ));
     }
 
-    const snapshot = await getDB();
-    // 自由对话兜底用：最近会话文本历史；排除乐观占位消息（当前输入会作为 input 单独发送）。
+    // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
+    const snapshotPromise = getDB();
+    // 自由对话兜底用：最近会话文本历史；排除乐观/流式占位消息（当前输入会作为 input 单独发送）。
     const chatHistory: AIFreeformChatHistoryEntry[] = chatController.messages
       .filter((message) => (
         message.status === 'complete'
         && !message.id.startsWith('ai-chat-optimistic:')
+        && !message.id.startsWith('ai-chat-streaming:')
         && (message.text ?? '').trim().length > 0
       ))
       .slice(-MAX_CHAT_HISTORY_ENTRIES)
@@ -1339,6 +1370,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         role: message.role === 'user' ? 'user' as const : 'assistant' as const,
         content: (message.text ?? '').trim(),
       }));
+    const snapshot = await snapshotPromise;
     const result = await runAIChatTurn({
       sessionId: activeChatId,
       text,
@@ -1354,6 +1386,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       toolState: chatToolState,
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
+      ...(stream ? { runId: stream.runId, onDelta: stream.onDelta } : {}),
       chatHistory,
       ...(reflectionConsent
         ? {
@@ -1421,6 +1454,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     initialSession: chatSession,
     runtimeSettings: chatRuntimeSettings,
     toolState: chatToolState,
+    streamingEnabled,
     onSendMessage: handleSendChatMessage,
     onClearMessages: async () => {
       await aiChatRepository.clearSessionMessages(
@@ -1687,6 +1721,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           setChatSessions([]);
         }
       });
+    // 侧边栏#3：持久化执行记录随回合落库刷新（历史页签合并数据源）。
+    aiChatRepository.readAllExecutions()
+      .then((executions) => {
+        if (!cancelled) {
+          setPersistedChatExecutions(executions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPersistedChatExecutions([]);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -1762,12 +1808,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
   };
 
-  const handleChatComposerChange = (value: string) => {
+  // 流式#1/#2 渲染收敛：传给 ComposerBar / ChatMessageList / InspectorPanel 的回调
+  // 全部 useCallback 化（controller 命令方法引用经 latest-ref 保持稳定），
+  // 流式 flush 与无关状态变化引发的整页重渲染不再击穿子组件 memo。
+  const handleChatComposerChange = useCallback((value: string) => {
     chatController.setComposerText(value);
     setInput(value);
-  };
+  }, [chatController.setComposerText]);
 
-  const handleChatModelChange = (model: string) => {
+  const handleChatModelChange = useCallback((model: string) => {
     setChatModel(model);
     void persistChatSessionPatch({
       runtimeSettings: {
@@ -1776,9 +1825,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       },
       toolState: chatToolState,
     });
-  };
+  }, [chatRuntimeSettings, chatToolState]);
 
-  const handleChatReasoningEffortChange = (effort: AIModelReasoningEffort) => {
+  const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
     setChatReasoningEffort(effort);
     void persistChatSessionPatch({
       runtimeSettings: {
@@ -1787,17 +1836,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       },
       toolState: chatToolState,
     });
-  };
+  }, [chatRuntimeSettings, chatToolState]);
 
-  const handleChatToolStateChange = (toolState: AIAssistantDefaultToolState) => {
+  const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
     setChatToolState(toolState);
     void persistChatSessionPatch({
       runtimeSettings: chatRuntimeSettings,
       toolState,
     });
-  };
+  }, [chatRuntimeSettings]);
 
-  const handleQuickPhrase = (phrase: string) => {
+  const handleQuickPhrase = useCallback((phrase: string) => {
     const prefillComposer = (text: string) => {
       chatController.setComposerText(text);
       setInput(text);
@@ -1821,18 +1870,56 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     prefillComposer(phrase);
-  };
+  }, [chatController.setComposerText, startWeeklyReflectionConversation]);
 
   /** 引用用户消息回填输入框并聚焦（不自动发送，保留编辑余地）。 */
-  const handleEditUserMessage = (text: string) => {
+  const handleEditUserMessage = useCallback((text: string) => {
     chatController.setComposerText(text);
     setInput(text);
     setComposerFocusSignal((current) => current + 1);
-  };
+  }, [chatController.setComposerText]);
 
-  /** 候选组批量确认：只覆盖低风险新建类（当前为任务候选），逐条复用既有确认命令边界。 */
-  const handleConfirmAllCandidates = async (payload: AIAssistantParsePayload) => {
-    if (!parseResult || payload.tasks.length === 0) {
+  /** 失败重试：把上一条用户消息原样重发（流式#1 回调稳定化）。 */
+  const handleRetryChatMessage = useCallback((text: string) => {
+    void chatController.sendMessage(text);
+  }, [chatController.sendMessage]);
+
+  /** 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。 */
+  const handleSendComposerMessage = useCallback((text: string) => {
+    setInput('');
+    void chatController.sendMessage(text);
+  }, [chatController.sendMessage]);
+
+  /** 右栏页签切换（侧边栏#6）：openInspector 合并语义保留既有定位字段。 */
+  const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
+    chatController.openInspector({ tab });
+  }, [chatController.openInspector]);
+
+  /**
+   * 候选组批量确认（侧边栏#4）：通知型入口——读右栏当前编辑值
+   * （parseResult.parsed 的任务候选）执行确认，不再信任消息块内快照 payload；
+   * 确认后同步消息流 candidate-set 块的 payload，避免残留已写入候选。
+   */
+  // 写入互斥闸门（候选确认/撤销共用）：useCallback 化，供批量确认回调稳定依赖。
+  const beginConfirmAction = useCallback((actionKey: string): boolean => {
+    if (parseInFlightRef.current || pendingActionKey !== null) {
+      return false;
+    }
+
+    queueMicrotask(() => {
+      setPendingActionKey((current) => current ?? actionKey);
+    });
+    setWriteFeedback(null);
+    return true;
+  }, [pendingActionKey]);
+
+  const finishConfirmAction = useCallback(() => {
+    setPendingActionKey(null);
+  }, []);
+
+  const handleConfirmAllCandidates = useCallback(async () => {
+    const payloadTasks = parseResult?.parsed.tasks ?? [];
+    if (!parseResult || payloadTasks.length === 0) {
       return;
     }
     if (!beginConfirmAction('chat-confirm-all')) {
@@ -1840,7 +1927,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     let confirmedCount = 0;
     try {
-      for (const candidate of payload.tasks) {
+      for (const candidate of payloadTasks) {
         if (!candidate.title.trim()) {
           continue;
         }
@@ -1865,6 +1952,27 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             (taskId) => !confirmedTaskFingerprintsRef.current.has(taskId),
           ),
         }));
+        // 同步消息流内的 candidate-set 块 payload（移除已确认候选），避免卡片残留。
+        chatController.hydrate({
+          messages: chatController.messages.map((message) => ({
+            ...message,
+            blocks: message.blocks.map((block) => (
+              block.kind === 'candidate-set'
+                ? {
+                  ...block,
+                  payload: {
+                    ...block.payload,
+                    tasks: block.payload.tasks.filter(
+                      (candidate) => !confirmedTaskFingerprintsRef.current.has(
+                        createTaskCandidateFingerprint(candidate),
+                      ),
+                    ),
+                  },
+                }
+                : block
+            )),
+          })),
+        });
         showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
       }
     } catch (error) {
@@ -1877,10 +1985,20 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     } finally {
       finishConfirmAction();
     }
-  };
+  }, [
+    beginConfirmAction,
+    chatController.hydrate,
+    chatController.messages,
+    confirmTaskCandidate,
+    effectiveActiveDate,
+    finishConfirmAction,
+    parseResult,
+    showWriteSuccess,
+    updateParsedPayload,
+  ]);
 
   /** 候选组批量忽略：纯 UI 状态操作，按指纹移除任务候选，不动任何已写入数据。 */
-  const handleIgnoreAllCandidates = (payload: AIAssistantParsePayload) => {
+  const handleIgnoreAllCandidates = useCallback((payload: AIAssistantParsePayload) => {
     if (!parseResult || payload.tasks.length === 0) {
       return;
     }
@@ -1896,7 +2014,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ...current,
       taskIds: current.taskIds.filter((taskId) => !ignoredFingerprints.has(taskId)),
     }));
-  };
+  }, [parseResult, updateParsedPayload]);
 
   const upsertMemoryCard = (nextCard: AIMemoryCard) => {
     setMemoryCards((current) => sortMemoryCards([
@@ -2084,22 +2202,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     activeEntryContext,
     chatController.setComposerText,
   ]);
-
-  const beginConfirmAction = (actionKey: string): boolean => {
-    if (parseInFlightRef.current || pendingActionKey !== null) {
-      return false;
-    }
-
-    queueMicrotask(() => {
-      setPendingActionKey((current) => current ?? actionKey);
-    });
-    setWriteFeedback(null);
-    return true;
-  };
-
-  const finishConfirmAction = () => {
-    setPendingActionKey(null);
-  };
 
   const handleUndoLatestAutoAction = async () => {
     if (!latestUndoableAction) {
@@ -2289,6 +2391,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           plan: autoActionPlan,
           activeDate: effectiveActiveDate,
           weekRange: effectiveWeekRange,
+          source: 'drawer',
         })
         : null;
       const nextParsedPayload = autoActionExecution
@@ -3723,20 +3826,111 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     <p className="ai-inspector-empty">暂无待确认候选，先在对话里描述要整理的内容。</p>
   );
 
-  const historyInspectorContent = autoActionHistory.length > 0 ? (
+  // 侧边栏#3：历史页签三来源合并（会话内存 + 本轮执行 + 持久化记录），按时间倒序去重。
+  // 侧边栏#1：fromExecution 透传 undoneAt/undoAvailable（撤销徽章数据半边），
+  // kind 按 execution.commandName 映射（集中规则表，缺省 task-status-update）。
+  interface MergedChatExecutionHistoryItem extends AIAssistantAutoActionExecutionHistoryItem {
+    undoneAt?: string;
+    undoAvailable?: boolean;
+  }
+  const mergedExecutionHistoryItems = useMemo((): MergedChatExecutionHistoryItem[] => {
+    const merged = new Map<string, MergedChatExecutionHistoryItem>();
+    autoActionHistory.forEach((item) => {
+      merged.set(item.id, item);
+    });
+    const fromExecution = (execution: AIActionExecution): MergedChatExecutionHistoryItem => ({
+      id: execution.id,
+      kind: resolveExecutionHistoryKind(execution.commandName),
+      label: execution.failureMessage?.trim()
+        ? `${execution.resultSummary}（失败：${execution.failureMessage}）`
+        : execution.resultSummary,
+      executedAt: execution.executedAt,
+      mode: execution.executor === 'auto' ? 'auto-execute' : 'confirm-required',
+      source: 'chat',
+      ...(execution.undoneAt ? { undoneAt: execution.undoneAt } : {}),
+      ...(execution.undoAvailable ? { undoAvailable: true } : {}),
+    });
+    chatController.executions.forEach((execution) => {
+      if (!merged.has(execution.id)) {
+        merged.set(execution.id, fromExecution(execution));
+      }
+    });
+    persistedChatExecutions.forEach((execution) => {
+      if (!merged.has(execution.id)) {
+        merged.set(execution.id, fromExecution(execution));
+      }
+    });
+    return [...merged.values()].sort((left, right) => right.executedAt.localeCompare(left.executedAt));
+  }, [autoActionHistory, chatController.executions, persistedChatExecutions]);
+  const historyInspectorContent = useMemo(() => (mergedExecutionHistoryItems.length > 0 ? (
           <Card title="执行记录" size="small">
   <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-    {autoActionHistory.map((item) => (
+    {mergedExecutionHistoryItems.map((item) => (
       <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
-        <Text>{item.label}</Text>
-        <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
+        <Text>
+          {item.source === 'chat' ? '【对话】' : '【解析】'}
+          {item.label}
+        </Text>
+        <Space size={6}>
+          {item.undoneAt ? (
+            <Tag data-testid={`ai-inspector-history-undone-${item.id}`}>已撤销</Tag>
+          ) : null}
+          <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
+        </Space>
       </Space>
     ))}
   </Space>
           </Card>
   ) : (
     <p className="ai-inspector-empty">暂无执行记录</p>
-  );
+  )), [mergedExecutionHistoryItems]);
+
+  // 侧边栏#2 数据侧：从消息流聚合 citations 块（查看内容 chip / 联网搜索来源），
+  // 传给 InspectorPanel 的依据页签做 citationId 通用证据定位。
+  // 流式#2 引用稳定：候选/引用/工具调用集合按元素身份浅比较缓存，
+  // 流式 flush 只改流式行 blocks，三组集合引用保持不变 → InspectorPanel memo 命中。
+  const inspectorCitationsRef = useRef<AIAssistantCitation[] | null>(null);
+  const inspectorCitations = useMemo(() => {
+    const next = chatController.messages.flatMap((message) =>
+      message.blocks.flatMap((block) => (block.kind === 'citations' ? block.citations : [])));
+    const previous = inspectorCitationsRef.current;
+    if (
+      previous
+      && previous.length === next.length
+      && previous.every((citation, index) => citation === next[index])
+    ) {
+      return previous;
+    }
+    inspectorCitationsRef.current = next;
+    return next;
+  }, [chatController.messages]);
+
+  // 候选快照索引（侧边栏#2 / 流式#2）：仅收集 candidate-set 块（blockId → payload），
+  // selection.blockId 命中时候选页签渲染该消息轮次的只读候选快照。
+  const candidateSnapshotsRef = useRef<Array<{ blockId: string; payload: AIAssistantParsePayload }> | null>(null);
+  const candidateSnapshots = useMemo(() => {
+    const next: Array<{ blockId: string; payload: AIAssistantParsePayload }> = [];
+    chatController.messages.forEach((message) => {
+      message.blocks.forEach((block) => {
+        if (block.kind === 'candidate-set') {
+          next.push({ blockId: message.id, payload: block.payload });
+        }
+      });
+    });
+    const previous = candidateSnapshotsRef.current;
+    if (
+      previous
+      && previous.length === next.length
+      && previous.every((snapshot, index) => (
+        snapshot.blockId === next[index].blockId
+        && snapshot.payload === next[index].payload
+      ))
+    ) {
+      return previous;
+    }
+    candidateSnapshotsRef.current = next;
+    return next;
+  }, [chatController.messages]);
 
   // 工具页签内容：从消息流收集真实工具调用 trace；工具 chip 点击时按
   // toolCallId 只显示该次调用，未指定时列出全部（空列表回退面板空提示）。
@@ -3746,14 +3940,42 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ? iso
       : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
   };
-  const toolCallTraces = chatController.messages.flatMap((message) =>
-    message.blocks.flatMap((block) => (block.kind === 'tool-call' ? block.toolCalls : [])));
+  const toolCallTracesRef = useRef<AIToolCallTrace[] | null>(null);
+  const toolCallTraces = useMemo(() => {
+    const next = chatController.messages.flatMap((message) =>
+      message.blocks.flatMap((block) => (block.kind === 'tool-call' ? block.toolCalls : [])));
+    const previous = toolCallTracesRef.current;
+    if (
+      previous
+      && previous.length === next.length
+      && previous.every((toolCall, index) => toolCall === next[index])
+    ) {
+      return previous;
+    }
+    toolCallTracesRef.current = next;
+    return next;
+  }, [chatController.messages]);
   const selectedToolCallId = chatController.inspectorSelection?.toolCallId;
-  const visibleToolCalls = selectedToolCallId
+  const visibleToolCalls = useMemo(() => (selectedToolCallId
     ? toolCallTraces.filter((toolCall) => toolCall.id === selectedToolCallId)
-    : toolCallTraces;
+    : toolCallTraces), [selectedToolCallId, toolCallTraces]);
 
-  const toolsInspectorContent = visibleToolCalls.length > 0 ? (
+  // 侧边栏#6：工具状态中文映射 + 失败详情可见（AIToolCallTrace.errorMessage）。
+  const TOOL_CALL_STATUS_LABELS: Record<typeof toolCallTraces[number]['status'], string> = {
+    pending: '处理中',
+    running: '进行中',
+    succeeded: '成功',
+    failed: '失败',
+    blocked: '已阻止',
+  };
+  const TOOL_CALL_STATUS_COLORS: Record<typeof toolCallTraces[number]['status'], string> = {
+    pending: 'blue',
+    running: 'processing',
+    succeeded: 'green',
+    failed: 'red',
+    blocked: 'default',
+  };
+  const toolsInspectorContent = useMemo(() => (visibleToolCalls.length > 0 ? (
     <Card
       title={selectedToolCallId ? '工具调用详情' : '工具调用记录'}
       extra={<Tag color="green">{visibleToolCalls.length} 次</Tag>}
@@ -3763,8 +3985,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <div key={toolCall.id} data-testid={`ai-inspector-tool-call-${toolCall.id}`}>
             <Paragraph style={{ marginBottom: 4 }}>
               <Text strong>{toolCall.toolName}</Text>
-              <Tag style={{ marginLeft: 8 }} color={toolCall.status === 'succeeded' ? 'green' : 'orange'}>
-                {toolCall.status === 'succeeded' ? '成功' : toolCall.status}
+              <Tag style={{ marginLeft: 8 }} color={TOOL_CALL_STATUS_COLORS[toolCall.status]}>
+                {TOOL_CALL_STATUS_LABELS[toolCall.status]}
               </Tag>
               {toolCall.externalDataUsed ? <Tag>使用了外部数据</Tag> : null}
             </Paragraph>
@@ -3778,6 +4000,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 结果：{toolCall.resultSummary}
               </Paragraph>
             ) : null}
+            {toolCall.errorMessage ? (
+              <Paragraph type="danger" style={{ marginBottom: 2 }} data-testid="ai-inspector-tool-error">
+                失败详情：{toolCall.errorMessage}
+              </Paragraph>
+            ) : null}
             <Paragraph type="secondary" style={{ marginBottom: 0 }}>
               时间：{formatToolCallTime(toolCall.startedAt)}
               {toolCall.finishedAt ? ` → ${formatToolCallTime(toolCall.finishedAt)}` : ''}
@@ -3786,7 +4013,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ))}
       </Space>
     </Card>
-  ) : undefined;
+  ) : undefined), [selectedToolCallId, visibleToolCalls]);
 
   const evidenceInspectorContent = (
     <>
@@ -4219,7 +4446,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         <ChatShell
           inspectorOpen={chatController.inspectorOpen}
           isEmpty={chatController.messages.length === 0}
-          scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}`}
+          scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}:${chatController.streamVersion}`}
           header={(
             <>
               {!isDrawerSurface ? (
@@ -4326,9 +4553,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
             onAnswerClarification={chatController.answerClarification}
-            onRetry={(text) => {
-              void chatController.sendMessage(text);
-            }}
+            onRetry={handleRetryChatMessage}
             onEditUserMessage={handleEditUserMessage}
           />
         )}
@@ -4336,15 +4561,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <InspectorPanel
             open={chatController.inspectorOpen}
             selection={chatController.inspectorSelection}
-            messages={chatController.messages}
+            candidateSnapshots={candidateSnapshots}
             proposals={chatController.proposals}
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
+            citations={inspectorCitations}
             candidatesContent={candidateInspectorContent}
             evidenceContent={evidenceInspectorContent}
             toolsContent={toolsInspectorContent}
             historyContent={historyInspectorContent}
-            onTabSelect={(tab) => chatController.openInspector({ tab })}
+            onTabSelect={handleInspectorTabSelect}
             onCloseInspector={chatController.closeInspector}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
@@ -4362,18 +4588,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelProviderLabel={providerPreset?.label}
             reasoningEffort={chatReasoningEffort}
             toolState={chatToolState}
-            quickPhrases={['本周复盘', '学业陪跑']}
+            quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
             busy={chatController.chatBusy}
             focusSignal={composerFocusSignal}
             placeholder={activeEntryContext
               ? `请结合当前${sourceLabel ?? '页面'}上下文，帮我记录、回看或调整今天和明天的安排：`
               : '继续追问，或输入指令（如：把周五的任务移到上午）...'}
             onChange={handleChatComposerChange}
-            onSend={() => {
-              // 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。
-              setInput('');
-              void chatController.sendMessage();
-            }}
+            onSend={handleSendComposerMessage}
             onModelChange={handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
             onReasoningEffortChange={handleChatReasoningEffortChange}

@@ -472,7 +472,9 @@ describe('parseAIInput', () => {
         {
           title: '联系导师确认周会时间',
           scene: 'study',
-          isDailyPlan: true,
+          // R35 组合语义：候选标题无日期词时以原始用户输入为锚点；
+          // 输入「今天…」解析为活跃日期（非明天），不再保留模型给的 isDailyPlan。
+          isDailyPlan: false,
         },
       ],
       dailySummaryDraft: {
@@ -939,13 +941,17 @@ describe('parseAIInput', () => {
     expect(result.parsed.tasks).toEqual(expect.arrayContaining([
       expect.objectContaining({
         title: '联系导师确认时间',
-        planDate: '2026-05-13',
+        // R35 组合语义：候选标题无日期词时，原始用户输入中的显式日期（5月12日）
+        // 优先于候选 planDate 相对词（下周三）——原文锚点比候选自算日期更可信。
+        planDate: '2026-05-12',
       }),
     ]));
     expect(result.parsed.taskUpdates).toEqual(expect.arrayContaining([
       expect.objectContaining({
         targetHint: '数据库作业',
-        planDate: '2026-05-10',
+        // R35 组合语义：更新候选标题侧无日期词时，原始用户输入的显式日期
+        // （5月12日）优先于候选 planDate 相对词（后天）。
+        planDate: '2026-05-12',
       }),
     ]));
     expect(result.parsed.sleepCandidate).toMatchObject({
@@ -976,6 +982,62 @@ describe('parseAIInput', () => {
     expect(result.parsed.waterCandidate).toMatchObject({
       date: '2026-05-12',
     });
+  });
+
+  it('normalizes a dateless-title candidate to the raw user text weekday anchor (R35)', async () => {
+    // R35 实测形状端到端：候选 title 无日期词 + 模型自算错误 ISO planDate，
+    // 原始用户输入含裸「周五」→ 经 parseInput 调用点透传归一化为文本锚点日期。
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        input: '周五下午4点交实验报告',
+        context: {
+          ...baseInput.context,
+          currentDate: '2026-10-12',
+          activeDate: '2026-10-12',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-10-12T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: vi.fn(async () => ({
+            surface: 'responses',
+            message: '解析完成',
+            rawResult: {
+              clarifications: [],
+              clarificationQuestions: [],
+              tasks: [
+                {
+                  title: '交实验报告',
+                  isDailyPlan: false,
+                  planDate: '2026-10-23',
+                },
+              ],
+              taskUpdates: [],
+              dailySummaryDraft: null,
+              weeklyReviewDraft: null,
+              sleepCandidate: null,
+              focusCandidates: [],
+              dietCandidates: [],
+              habitRecordCandidates: [],
+              habitCandidates: [],
+              waterCandidate: null,
+              memoryDrafts: [],
+              unclassifiedText: '',
+            },
+          })),
+        }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        title: '交实验报告',
+        planDate: '2026-10-16',
+      }),
+    ]));
   });
 
   it('resolves past wellness candidate date phrases against the active date anchor', async () => {

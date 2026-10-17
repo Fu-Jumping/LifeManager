@@ -127,4 +127,31 @@ describe('runAIWebSearch', () => {
       fetchedAt: NOW,
     });
   });
+
+  it('labels web citations with the web source type instead of systemSummary (侧边栏#3)', async () => {
+    const nativeSearch = vi.fn(async () => [
+      {
+        url: 'https://example.com/sleep',
+        title: 'Sleep Guide',
+        snippet: '固定起床时间。',
+      },
+    ]);
+
+    const result = await runAIWebSearch({
+      query: '最新睡眠建议',
+      enabled: true,
+      providerCapabilities: { supportsWebSearch: true },
+      nativeSearch,
+      nowIso: NOW,
+    });
+
+    expect(result.citations).toHaveLength(1);
+    expect(result.citations[0]).toMatchObject({
+      evidenceId: 'https://example.com/sleep',
+      label: 'Sleep Guide',
+      sourceType: 'web',
+      sourceId: 'https://example.com/sleep',
+      excerpt: '固定起床时间。',
+    });
+  });
 });

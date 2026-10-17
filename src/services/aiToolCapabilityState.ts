@@ -20,7 +20,16 @@ export interface AIToolCapabilityBadge {
   label: string;
   enabled: boolean;
   source: AIToolCapabilityBadgeSource;
+  /**
+   * 能力徽章说明（能力#11 诚实化）：徽章展示的是 provider 能力快照
+   * （连接校验/预设声明），不代表助手当前回合实际启用的工具面。
+   */
+  note: string;
 }
+
+/** 徽章统一说明文案（能力快照语义，非当前工具面）。 */
+export const AI_TOOL_CAPABILITY_BADGE_NOTE =
+  '表示模型服务声明的能力（能力快照），不代表本次对话实际开启的工具。';
 
 export type AIToolCapabilityCustomDisplay = Partial<
   Record<AIToolCapabilityBadgeKey, boolean>
@@ -125,6 +134,7 @@ const resolveBadge = (
       label: definition.label,
       enabled: validationValue,
       source: 'validated',
+      note: AI_TOOL_CAPABILITY_BADGE_NOTE,
     };
   }
 
@@ -135,6 +145,7 @@ const resolveBadge = (
       label: definition.label,
       enabled: presetValue,
       source: 'preset',
+      note: AI_TOOL_CAPABILITY_BADGE_NOTE,
     };
   }
 
@@ -145,6 +156,7 @@ const resolveBadge = (
       label: definition.label,
       enabled: customValue,
       source: 'custom',
+      note: AI_TOOL_CAPABILITY_BADGE_NOTE,
     };
   }
 
@@ -153,6 +165,7 @@ const resolveBadge = (
     label: definition.label,
     enabled: false,
     source: 'preset',
+    note: AI_TOOL_CAPABILITY_BADGE_NOTE,
   };
 };
 

@@ -15,6 +15,8 @@ import {
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from './providerRegistry';
+import type { ProviderChatRequestWithStream } from './providers/structuredOutput';
+import { sendAIStreamDelta } from './streamBridge';
 
 const { ipcMain } = electron;
 
@@ -35,6 +37,27 @@ const getFreeformChatTimeoutMs = (
 
 const normalizeOptionalString = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
+
+/** runId 存在时构造 provider 流式回调（经 streamBridge 转发）；缺省 undefined 走旧整段路径。 */
+const buildOnDeltaFromRunId = (runId: unknown): ProviderChatRequestWithStream['onDelta'] => {
+  const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (!normalizedRunId) {
+    return undefined;
+  }
+
+  return {
+    onTextDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'text-delta', payload: text });
+      }
+    },
+    onReasoningDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'reasoning-delta', payload: text });
+      }
+    },
+  };
+};
 
 const normalizeBaseUrl = (value: unknown): string =>
   normalizeOptionalString(value).replace(/\/+$/, '');
@@ -182,6 +205,8 @@ export const freeformChatWithAI = async (
     apiKey?: string | null;
     now?: () => string;
     registry?: AIProviderRegistry;
+    /** 流式 runId：存在时 provider 增量经 streamBridge 推送（尽力语义，不影响整段返回）。 */
+    runId?: string | null;
   } = {},
 ): Promise<AIFreeformChatResponse> => {
   const repliedAt = deps.now?.() ?? new Date().toISOString();
@@ -217,7 +242,7 @@ export const freeformChatWithAI = async (
   const history = normalizeHistory(input.history);
 
   try {
-    const providerResult = await registry.get(preset.kind).runChat({
+    const chatRequest: ProviderChatRequestWithStream = {
       providerPreset: input.providerPreset,
       baseUrl: normalizedBaseUrl,
       model: normalizedModel,
@@ -230,7 +255,12 @@ export const freeformChatWithAI = async (
         ...history,
         { role: 'user', content: normalizedInput },
       ],
-    });
+      onDelta: buildOnDeltaFromRunId(deps.runId),
+    };
+    const providerResult = await registry.get(preset.kind).runChat(chatRequest);
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+    }
     const usedFallbackSurface = isProviderFallbackSurface(
       input.providerPreset,
       providerResult.surface,
@@ -252,6 +282,12 @@ export const freeformChatWithAI = async (
       error: null,
     };
   } catch (error) {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, {
+        kind: 'error',
+        payload: error instanceof Error && error.message ? error.message : '对话生成失败',
+      });
+    }
     return normalizeThrownError(
       error,
       {
@@ -271,9 +307,9 @@ export const setupAIFreeformChat = (): void => {
 
   ipcMain.handle(
     'ai:freeform-chat',
-    async (_event, input: AIFreeformChatInput) => {
+    async (_event, input: AIFreeformChatInput, runId?: string) => {
       const apiKey = getAiSecretStore().readApiKey();
-      return freeformChatWithAI(input, { apiKey });
+      return freeformChatWithAI(input, { apiKey, runId });
     },
   );
 };

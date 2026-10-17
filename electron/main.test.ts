@@ -41,6 +41,7 @@ const appMock = {
 const ipcMainMock = {
   on: vi.fn(),
   handle: vi.fn(),
+  removeHandler: vi.fn(),
 };
 
 const protocolMock = {
@@ -197,6 +198,19 @@ vi.mock('./ai/secretStore', () => ({
   setupAiSecretStore: vi.fn(),
 }));
 
+const { setupAIStreamBridgeMock, setupAIWebSearchMock } = vi.hoisted(() => ({
+  setupAIStreamBridgeMock: vi.fn(),
+  setupAIWebSearchMock: vi.fn(),
+}));
+
+vi.mock('./ai/streamBridge', () => ({
+  setupAIStreamBridge: setupAIStreamBridgeMock,
+}));
+
+vi.mock('./ai/webSearch', () => ({
+  setupAIWebSearch: setupAIWebSearchMock,
+}));
+
 vi.mock('./ai/coach', () => ({
   setupAICoach: vi.fn(),
 }));
@@ -345,6 +359,22 @@ describe('main window bootstrap', () => {
     readyToShowListener?.();
 
     expect(win?.show).toHaveBeenCalledTimes(1);
+  });
+
+  it('registers the AI stream bridge bound to the main window and the web search handlers', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // streamBridge 以主窗口读取器装配（每次发送时取，避免缓存已销毁实例）。
+    expect(setupAIStreamBridgeMock).toHaveBeenCalledTimes(1);
+    const bridgeDeps = setupAIStreamBridgeMock.mock.calls[0]?.[0] as {
+      getWindow: () => unknown;
+    };
+    expect(typeof bridgeDeps?.getWindow).toBe('function');
+
+    // 联网搜索处理器在启动期注册。
+    expect(setupAIWebSearchMock).toHaveBeenCalledTimes(1);
   });
 
   it('registers the startup snapshot and theme IPC channels before window creation', async () => {

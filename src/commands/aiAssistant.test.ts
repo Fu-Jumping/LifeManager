@@ -155,6 +155,100 @@ describe('ai assistant commands', () => {
     );
   });
 
+  // 能力#11：parse 链路归一化之后的纵深防御——非 ISO 模糊日期文本不得直接入库。
+  it('rejects non-ISO fuzzy planDate text and falls back without writing it', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-fuzzy-date-1',
+    });
+
+    const fuzzyDates = ['这周末', '期末考试周之前', '下周'];
+    for (const planDate of fuzzyDates) {
+      saveTask.mockClear();
+      const result = await commands.confirmTaskCandidate(
+        {
+          title: '整理实验数据',
+          isDailyPlan: false,
+          planDate,
+        },
+        {
+          defaultPlanDate: '2026-04-18',
+          nowIso: '2026-04-17T10:00:00.000Z',
+        },
+      );
+
+      expect(saveTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '整理实验数据',
+          planDate: '2026-04-18',
+        }),
+        '2026-04-17T10:00:00.000Z',
+      );
+      expect(result.planDateWarning).toContain('未能解析日期');
+    }
+  });
+
+  it('keeps valid ISO planDate text intact without a warning', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-iso-date-1',
+    });
+
+    const result = await commands.confirmTaskCandidate(
+      {
+        title: '整理实验数据',
+        isDailyPlan: false,
+        planDate: '2026-04-20',
+      },
+      {
+        defaultPlanDate: '2026-04-18',
+        nowIso: '2026-04-17T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        planDate: '2026-04-20',
+      }),
+      '2026-04-17T10:00:00.000Z',
+    );
+    expect(result.planDateWarning).toBeUndefined();
+  });
+
   it('maps habit-style AI task scenes onto the supported task scene set', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,
@@ -2432,6 +2526,78 @@ describe('ai assistant commands', () => {
       }),
       '2026-04-17T10:00:00.000Z',
     );
+  });
+
+  it('records a single-day course exception through the existing calendar write boundary', async () => {
+    const saveCourseException = vi.fn(async (exception, nowIso) => ({
+      courseException: { ...exception, createdAt: nowIso, updatedAt: nowIso, deletedAt: null },
+      courseExceptions: [exception],
+      created: true,
+    }));
+    const existingCourse = {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#10B981',
+      schedule: [],
+      semesterId: 'semester-1',
+      createdAt: '2026-04-01T08:00:00.000Z',
+      updatedAt: '2026-04-01T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const commands = createAIAssistantCommands({
+      calendarCommands: {
+        saveCourseException,
+      },
+      readSnapshot: async () => ({
+        courses: [existingCourse],
+      } as unknown as DBData),
+      createId: () => 'course-exception-1',
+    });
+
+    const result = await commands.confirmCourseException(
+      {
+        courseId: 'course-1',
+        date: '2026-04-20',
+        type: 'cancel',
+        note: '教师出差停课一次',
+      },
+      '2026-04-18T09:00:00.000Z',
+    );
+
+    expect(saveCourseException).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'course-exception-1',
+        courseId: 'course-1',
+        originalDate: '2026-04-20',
+        type: 'cancel',
+        note: '教师出差停课一次',
+      }),
+      '2026-04-18T09:00:00.000Z',
+    );
+    expect(result).toMatchObject({
+      created: true,
+      courseName: '高等数学',
+    });
+  });
+
+  it('refuses a course exception when the course does not exist locally', async () => {
+    const saveCourseException = vi.fn();
+    const commands = createAIAssistantCommands({
+      calendarCommands: {
+        saveCourseException,
+      },
+      readSnapshot: async () => ({
+        courses: [],
+      } as unknown as DBData),
+    });
+
+    await expect(commands.confirmCourseException({
+      courseId: 'course-missing',
+      date: '2026-04-20',
+      type: 'cancel',
+    })).rejects.toThrow('未找到可以设置例外的课程');
+
+    expect(saveCourseException).not.toHaveBeenCalled();
   });
 
 });

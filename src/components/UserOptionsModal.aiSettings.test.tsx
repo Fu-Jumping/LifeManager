@@ -19,6 +19,11 @@ const {
   aiSecretClearMock,
   aiValidateConnectionMock,
   aiListModelsMock,
+  aiWebSearchReadConfigMock,
+  aiWebSearchSaveConfigMock,
+  aiSearchSecretReadMock,
+  aiSearchSecretSaveMock,
+  aiSearchSecretClearMock,
 } = vi.hoisted(() => ({
   saveSettingsMock: vi.fn(async (settings) => ({
     settings,
@@ -69,6 +74,33 @@ const {
     latencyMs: 120,
     message: 'validated',
     error: null,
+  })),
+  aiWebSearchReadConfigMock: vi.fn(async () => ({
+    enabled: false,
+    provider: 'tavily' as const,
+    endpoint: '',
+  })),
+  aiWebSearchSaveConfigMock: vi.fn(async (config) => config),
+  aiSearchSecretReadMock: vi.fn(async () => ({
+    apiKey: null,
+    status: {
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 0,
+    },
+  })),
+  aiSearchSecretSaveMock: vi.fn(async () => ({
+    hasKey: true,
+    storageMode: 'safe-storage',
+    canPersist: true,
+    secretVersion: 1,
+  })),
+  aiSearchSecretClearMock: vi.fn(async () => ({
+    hasKey: false,
+    storageMode: 'safe-storage',
+    canPersist: true,
+    secretVersion: 2,
   })),
   aiListModelsMock: vi.fn(async () => ({
     ok: true,
@@ -414,6 +446,39 @@ describe('UserOptionsModal AI settings', () => {
     aiListModelsMock.mockReset();
     aiListModelsMock.mockResolvedValue(createModelDiscoveryResult());
 
+    aiWebSearchReadConfigMock.mockReset();
+    aiWebSearchReadConfigMock.mockResolvedValue({
+      enabled: false,
+      provider: 'tavily',
+      endpoint: '',
+    });
+    aiWebSearchSaveConfigMock.mockReset();
+    aiWebSearchSaveConfigMock.mockImplementation(async (config) => config);
+    aiSearchSecretReadMock.mockReset();
+    aiSearchSecretReadMock.mockResolvedValue({
+      apiKey: null,
+      status: {
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 0,
+      },
+    });
+    aiSearchSecretSaveMock.mockReset();
+    aiSearchSecretSaveMock.mockResolvedValue({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+    });
+    aiSearchSecretClearMock.mockReset();
+    aiSearchSecretClearMock.mockResolvedValue({
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+    });
+
     (window as { electronAPI?: unknown }).electronAPI = {
       getAppVersion: vi.fn(async () => '2.2.1'),
       aiSecretRead: aiSecretReadMock,
@@ -422,6 +487,17 @@ describe('UserOptionsModal AI settings', () => {
       aiSecretClear: aiSecretClearMock,
       aiValidateConnection: aiValidateConnectionMock,
       aiListModels: aiListModelsMock,
+      aiWebSearchReadConfig: aiWebSearchReadConfigMock,
+      aiWebSearchSaveConfig: aiWebSearchSaveConfigMock,
+      aiSearchSecretReadStatus: vi.fn(async () => ({
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 0,
+      })),
+      aiSearchSecretRead: aiSearchSecretReadMock,
+      aiSearchSecretSave: aiSearchSecretSaveMock,
+      aiSearchSecretClear: aiSearchSecretClearMock,
     };
   });
 
@@ -1475,4 +1551,41 @@ describe('UserOptionsModal AI settings', () => {
     expect(validationCard).toContainElement(screen.getByLabelText('允许 AI 写入健康记录'));
     expect(validationCard).toContainElement(screen.getByTestId('ai-settings-validate-connection'));
   });
+
+
+  it('persists the web search config and API key through the device-local slots', async () => {
+    const { saveSettingsButton } = await renderAiSettingsModal();
+
+    // 配置面渲染（中文文案过渲染 Gate 的可访问名）。
+    const enabledSwitch = screen.getByRole('switch', { name: '启用联网搜索' });
+    expect(enabledSwitch).toHaveAttribute('aria-checked', 'false');
+    const endpointInput = screen.getByLabelText('Tavily 接口地址');
+    expect(endpointInput).toHaveValue('');
+    expect(screen.getByLabelText('Tavily API Key')).toBeInTheDocument();
+
+    // 开启联网搜索 + 填 endpoint + 保存密钥。
+    fireEvent.click(enabledSwitch);
+    fireEvent.change(endpointInput, {
+      target: { value: 'https://tavily.example.com/search' },
+    });
+    fireEvent.change(screen.getByLabelText('Tavily API Key'), {
+      target: { value: 'tvly-test-key' },
+    });
+    fireEvent.click(screen.getByTestId('ai-web-search-key-save'));
+
+    await waitFor(() => {
+      expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-test-key');
+    });
+
+    // 保存设置：配置写入设备本地配置槽（不进 settings JSON）。
+    fireEvent.click(saveSettingsButton);
+    await waitFor(() => {
+      expect(aiWebSearchSaveConfigMock).toHaveBeenCalledWith({
+        enabled: true,
+        provider: 'tavily',
+        endpoint: 'https://tavily.example.com/search',
+      });
+    });
+    expect(saveSettingsMock).toHaveBeenCalled();
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

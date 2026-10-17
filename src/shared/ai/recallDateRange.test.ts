@@ -61,4 +61,25 @@ describe('resolveRecallDateRange', () => {
     expect(resolveRecallDateRange('上周', 'not-a-date')).toBeNull();
     expect(resolveRecallDateRange('上周', '')).toBeNull();
   });
+
+  it('keeps a Sunday anchor inside its own Monday-started week', () => {
+    // 2026-10-18 是周日：本周 = 2026-10-12 ~ 2026-10-18（周日归入前一周起算的周）。
+    expect(resolveRecallDateRange('这周吃了什么', '2026-10-18')).toEqual({
+      label: '本周',
+      start: '2026-10-12',
+      end: '2026-10-18',
+    });
+  });
+
+  it('accepts 天 as the weekday word for a qualified range', () => {
+    expect(resolveRecallDateRange('上周天我干了啥', ANCHOR)).toEqual({
+      label: '上周',
+      start: '2026-10-05',
+      end: '2026-10-11',
+    });
+  });
+
+  it('returns null for future-week anchors（下周不是回忆区间）', () => {
+    expect(resolveRecallDateRange('下周有什么课', ANCHOR)).toBeNull();
+  });
 });

@@ -152,6 +152,23 @@ const formatWeekdayLabel = (dayOfWeek: number): string => {
   }
 };
 
+const MEAL_TYPE_LABELS: Record<string, string> = {
+  breakfast: '早餐',
+  lunch: '午餐',
+  dinner: '晚餐',
+  snack: '加餐',
+};
+
+const formatMealTypeLabel = (type: string): string => MEAL_TYPE_LABELS[type] ?? type;
+
+// 能力#8：饮食证据摘要补餐次/时间/花费，统一中文；时间/花费缺失时省略片段，菜名必含。
+const buildDietEvidenceSummary = (record: DBData['dietRecords'][number]): string => {
+  const costPart = typeof record.cost === 'number' ? `（花费 ${record.cost} 元）` : '';
+  return [formatMealTypeLabel(record.type), record.time, record.name]
+    .filter(Boolean)
+    .join(' ') + costPart;
+};
+
 const buildCourseScheduleDigest = (
   course: DBData['courses'][number],
   currentWeekNumber: number,
@@ -404,7 +421,9 @@ const getSourcePriority = (evidence: AIAssistantContextEvidence): number => {
 
 const WELLNESS_TREND_QUERY_HINTS = {
   general: /最近|近期|这周|趋势|怎么样/i,
-  sleep: /作息|睡眠/i,
+  // 「睡得踏实」「睡得好」「睡眠质量」都是睡眠趋势问法的口语形态——
+  // 缺这些词时「哪几天睡得踏实」会错把饮食概览卡排到第一（Q11 错位根因）。
+  sleep: /作息|睡眠|睡得|踏实|睡眠质量/i,
   water: /喝水|饮水|补水/i,
   diet: /饮食|吃|进食|早餐|午餐|晚餐|加餐/i,
 };
@@ -622,6 +641,12 @@ const buildRecallAnswer = (params: {
   ].join('\n');
 };
 
+// 区间直查的快照登记表：build 时记录生成该 pack 的 snapshot（弱引用、不延长生命周期），
+// search 带 dateRange 时据此按 range.start/end 直查全库，绕过「近 12 条任务 / 10 条日记」
+// 证据池——历史区间的记录如果没进证据池，区间召回会误报「没有找到本地记录」。
+// pack 由测试手搓（不经 build）时查不到快照，自动回退为只过滤 pack 证据，行为与旧版一致。
+const packSnapshotBySource = new WeakMap<AIAssistantContextPack, DBData>();
+
 export const buildAIAssistantContextPack = (
   snapshot: DBData,
   options: {
@@ -693,7 +718,7 @@ export const buildAIAssistantContextPack = (
         summary: [
           task.description,
           task.status,
-          taskDate ? `plan ${taskDate}` : '',
+          taskDate ? `计划 ${taskDate}` : '',
         ].filter(Boolean).join(' | '),
         ...(taskDate ? { date: taskDate } : {}),
       });
@@ -709,7 +734,7 @@ export const buildAIAssistantContextPack = (
           id: `journal:${journal.date}:lifeLog`,
           sourceType: 'journal',
           sourceId: `${journal.date}:lifeLog`,
-          title: `${journal.date} life log`,
+          title: `${journal.date} 生活记录`,
           summary: journal.lifeLog.trim(),
           date: journal.date,
           excerpt: journal.lifeLog.trim().slice(0, 200),
@@ -728,7 +753,7 @@ export const buildAIAssistantContextPack = (
         id: `weekly-review:${review.id}`,
         sourceType: 'weeklyReview',
         sourceId: review.id,
-        title: `${review.startDate} ~ ${review.endDate} weekly review`,
+        title: `${review.startDate} ~ ${review.endDate} 周回顾`,
         summary: [review.content, review.nextWeekPlan].filter(Boolean).join('\n\n'),
         date: review.endDate,
         excerpt: review.content.trim().slice(0, 200),
@@ -744,11 +769,11 @@ export const buildAIAssistantContextPack = (
       const scheduleSummary = course.schedule
         .slice(0, 3)
         .map((item) => [
-          `weekday ${item.dayOfWeek}`,
+          formatWeekdayLabel(item.dayOfWeek),
           `${item.startTime}-${item.endTime}`,
           item.location ?? course.defaultLocation ?? '',
         ].filter(Boolean).join(' '))
-        .join('; ');
+        .join('；');
 
       evidence.push({
         id: `course:${course.id}`,
@@ -756,10 +781,10 @@ export const buildAIAssistantContextPack = (
         sourceId: course.id,
         title: course.name,
         summary: [
-          course.teacher ? `teacher ${course.teacher}` : '',
-          course.defaultLocation ? `location ${course.defaultLocation}` : '',
+          course.teacher ? `教师 ${course.teacher}` : '',
+          course.defaultLocation ? `教室 ${course.defaultLocation}` : '',
           semesterNameById.get(course.semesterId)
-            ? `semester ${semesterNameById.get(course.semesterId)}`
+            ? `学期 ${semesterNameById.get(course.semesterId)}`
             : '',
           scheduleSummary,
         ].filter(Boolean).join(' | '),
@@ -819,8 +844,8 @@ export const buildAIAssistantContextPack = (
         id: `sleep:${record.id}`,
         sourceType: 'sleepRecord',
         sourceId: record.id,
-        title: `${record.date} sleep`,
-        summary: `${record.bedTime} - ${record.wakeTime}, ${record.duration} min, quality ${record.quality}`,
+        title: `${record.date} 睡眠`,
+        summary: `${record.bedTime} - ${record.wakeTime}，时长 ${record.duration} 分钟，自评 ${record.quality}/5`,
         date: record.date,
         ...(record.memo?.trim() ? { excerpt: record.memo.trim().slice(0, 200) } : {}),
       });
@@ -838,8 +863,8 @@ export const buildAIAssistantContextPack = (
         id: `diet:${record.id}`,
         sourceType: 'dietRecord',
         sourceId: record.id,
-        title: `${record.date} ${record.type}`,
-        summary: record.name,
+        title: `${record.date} ${formatMealTypeLabel(record.type)}`,
+        summary: buildDietEvidenceSummary(record),
         date: record.date,
       });
     });
@@ -856,11 +881,129 @@ export const buildAIAssistantContextPack = (
         id: `water:${record.id}`,
         sourceType: 'waterRecord',
         sourceId: record.id,
-        title: `${record.date} water`,
-        summary: `goal ${record.goal}, intake ${record.amount}`,
+        title: `${record.date} 饮水`,
+        summary: `目标 ${record.goal}ml，已记录 ${record.amount}ml`,
         date: record.date,
       });
     });
+
+  // 证据扩容：习惯 / 专注 / 倒计时 / 项目进度——全部使用既有
+  // AIMemoryEvidenceSourceType，不新增证据联合类型。
+  const wellnessWindow = buildWellnessTrendWindow(options.activeDate);
+
+  snapshot.habits
+    .filter((habit) => !habit.deletedAt && !habit.archived)
+    .forEach((habit) => {
+      const recentRecords = snapshot.habitRecords
+        .filter((record) =>
+          record.habitId === habit.id
+          && !record.deletedAt
+          && record.date >= wellnessWindow.startDate
+          && record.date <= wellnessWindow.endDate)
+        .slice()
+        .sort((left, right) => right.date.localeCompare(left.date));
+      const recentDates = recentRecords.slice(0, 3).map((record) => record.date).join('、');
+      evidence.push({
+        id: `habit:${habit.id}`,
+        sourceType: 'habit',
+        sourceId: habit.id,
+        title: habit.title,
+        summary: [
+          `目标 ${habit.goal}${habit.unit}`,
+          `近 7 天打卡 ${recentRecords.length} 次`,
+          recentDates ? `最近：${recentDates}` : '',
+        ].filter(Boolean).join(' | '),
+        ...(recentRecords[0] ? { date: recentRecords[0].date } : {}),
+      });
+      // 能力#5 证据侧：逐条打卡记录单独成证（带真实业务日期），
+      // 让「上周/上上周打卡了吗」类区间问句能按日定位到具体某天的打卡。
+      recentRecords
+        .slice(0, 10)
+        .forEach((record) => {
+          evidence.push({
+            id: `habit-record:${record.id}`,
+            sourceType: 'habit',
+            sourceId: record.id,
+            title: `${record.date} ${habit.title}打卡`,
+            summary: `${habit.title} 打卡 ${record.value}${habit.unit}`,
+            date: record.date,
+          });
+        });
+    });
+
+  const recentFocusLogs = snapshot.focusLogs
+    .filter((log) =>
+      !log.deletedAt
+      && Number.isFinite(log.duration)
+      && log.duration > 0
+      && log.date >= wellnessWindow.startDate
+      && log.date <= wellnessWindow.endDate)
+    .slice()
+    .sort((left, right) => left.date.localeCompare(right.date));
+  if (recentFocusLogs.length > 0) {
+    const focusMinutesByDate = new Map<string, number>();
+    recentFocusLogs.forEach((log) => {
+      focusMinutesByDate.set(log.date, (focusMinutesByDate.get(log.date) ?? 0) + log.duration);
+    });
+    const focusPerDay = [...focusMinutesByDate.entries()]
+      .map(([date, minutes]) => `${date.slice(5)} ${Math.round(minutes)} 分钟`)
+      .join('、');
+    evidence.push({
+      id: 'focus:last-7-days',
+      sourceType: 'focus',
+      sourceId: 'last-7-days',
+      title: '近 7 天专注',
+      summary: `总专注 ${Math.round(recentFocusLogs.reduce((sum, log) => sum + log.duration, 0))} 分钟（${recentFocusLogs.length} 段）；按日：${focusPerDay}`,
+      date: wellnessWindow.endDate,
+    });
+  }
+
+  const countdownReferenceDate = options.activeDate ?? wellnessWindow.endDate;
+  // 能力#7：过期倒计时不再被 targetDate >= reference 过滤丢弃——回顾/建议链路
+  // 需要「还有多久/是不是过了」两类事实；全部纳入，过期项显式标注到期信息。
+  snapshot.countdowns
+    .slice()
+    .sort((left, right) => left.targetDate.localeCompare(right.targetDate))
+    .forEach((countdown) => {
+      const targetValue = Date.parse(`${countdown.targetDate}T00:00:00.000Z`);
+      const referenceValue = Date.parse(`${countdownReferenceDate}T00:00:00.000Z`);
+      const remainingDays = Number.isNaN(targetValue) || Number.isNaN(referenceValue)
+        ? null
+        : Math.round((targetValue - referenceValue) / (24 * 60 * 60 * 1000));
+      const timingLabel = remainingDays === null
+        ? ''
+        : remainingDays >= 0
+          ? `还剩 ${remainingDays} 天`
+          : `已于 ${countdown.targetDate} 到期（${Math.abs(remainingDays)} 天前）`;
+      evidence.push({
+        id: `countdown:${countdown.id}`,
+        sourceType: 'countdown',
+        sourceId: countdown.id,
+        title: countdown.title,
+        summary: [
+          countdown.category ? `分类 ${countdown.category}` : '',
+          `目标日期 ${countdown.targetDate}`,
+          timingLabel,
+        ].filter(Boolean).join(' | '),
+        date: countdown.targetDate,
+      });
+    });
+
+  const progressTasks = snapshot.tasks
+    .filter((task) =>
+      !task.deletedAt
+      && task.dateMode === 'progress'
+      && task.progressConfig);
+  const progressDigest = progressTasks.length > 0
+    ? progressTasks.map((task) => {
+      const config = task.progressConfig;
+      const lastLogValue = config?.logs?.length
+        ? config.logs[config.logs.length - 1].absoluteValue
+        : undefined;
+      const current = config?.currentCount ?? lastLogValue ?? 0;
+      return `${task.title} ${current}/${config?.total ?? 0}${config?.unit ?? ''}`;
+    }).join('；')
+    : 'none';
 
   const summaryParts = [
     `source=${options.source}`,
@@ -872,20 +1015,25 @@ export const buildAIAssistantContextPack = (
     `wellness sleep: ${sleepTrend.summary}`,
     `wellness water: ${waterTrend.summary}`,
     `wellness diet: ${dietTrend.summary}`,
+    `project progress: ${progressDigest}`,
     `recent evidence count: ${evidence.length}`,
   ].filter(Boolean);
 
-  return {
+  const pack: AIAssistantContextPack = {
     source: options.source,
     ...(options.activeDate ? { activeDate: options.activeDate } : {}),
     summary: summaryParts.join('\n'),
     activeMemories,
     evidence,
   };
+  // 记录构建时的快照，供区间召回按 range.start/end 直查全库（search 侧读取）。
+  packSnapshotBySource.set(pack, snapshot);
+  return pack;
 };
 
 // 区间回答只认「能按日定位的原始记录」；systemSummary 趋势只覆盖近 7 天、
 // course/memory 没有稳定业务日期，混进历史区间等于变相编造，一律排除。
+// habitRecord 有稳定的业务日期（record.date），符合该口径，逐条进入区间召回。
 const RECALL_DATED_SOURCE_TYPES: readonly AIMemoryEvidenceSourceType[] = [
   'journal',
   'weeklyReview',
@@ -893,6 +1041,7 @@ const RECALL_DATED_SOURCE_TYPES: readonly AIMemoryEvidenceSourceType[] = [
   'sleepRecord',
   'dietRecord',
   'waterRecord',
+  'habit',
 ];
 
 const isEvidenceWithinDateRange = (
@@ -908,6 +1057,131 @@ const isEvidenceWithinDateRange = (
     && /^\d{4}-\d{2}-\d{2}$/u.test(date)
     && date >= range.start
     && date <= range.end;
+};
+
+// 区间直查上限：防止超大库把区间证据撑爆（答案最终只取 top 5）。
+const MAX_RANGE_SCAN_EVIDENCE = 40;
+
+const buildRangeScanEvidence = (
+  snapshot: DBData,
+  range: RecallDateRange,
+): AIAssistantContextEvidence[] => {
+  const datedItems: { date: string; build: () => AIAssistantContextEvidence }[] = [];
+  const habitById = new Map(
+    snapshot.habits
+      .filter((habit) => !habit.deletedAt)
+      .map((habit) => [habit.id, habit]),
+  );
+
+  getTaskDateRangeViews(snapshot, { startDate: range.start, endDate: range.end }).forEach((task) => {
+    const taskDate = task.startDate || task.planDate;
+    if (!taskDate) {
+      return;
+    }
+
+    datedItems.push({
+      date: taskDate,
+      build: () => ({
+        id: `task:${task.id}`,
+        sourceType: 'task',
+        sourceId: task.id,
+        title: task.title,
+        summary: [task.description, task.status, `计划 ${taskDate}`].filter(Boolean).join(' | '),
+        date: taskDate,
+      }),
+    });
+  });
+
+  Object.values(snapshot.journals).forEach((journal) => {
+    const lifeLog = journal.lifeLog?.trim();
+    if (!lifeLog || journal.date < range.start || journal.date > range.end) {
+      return;
+    }
+
+    datedItems.push({
+      date: journal.date,
+      build: () => ({
+        id: `journal:${journal.date}:lifeLog`,
+        sourceType: 'journal',
+        sourceId: `${journal.date}:lifeLog`,
+        title: `${journal.date} 生活记录`,
+        summary: lifeLog,
+        date: journal.date,
+        excerpt: lifeLog.slice(0, 200),
+      }),
+    });
+  });
+
+  snapshot.dietRecords
+    .filter((record) => !record.deletedAt)
+    .forEach((record) => {
+      datedItems.push({
+        date: record.date,
+        build: () => ({
+          id: `diet:${record.id}`,
+          sourceType: 'dietRecord',
+          sourceId: record.id,
+          title: `${record.date} ${formatMealTypeLabel(record.type)}`,
+          summary: buildDietEvidenceSummary(record),
+          date: record.date,
+        }),
+      });
+    });
+
+  snapshot.sleepRecords
+    .filter((record) => !record.deletedAt)
+    .forEach((record) => {
+      datedItems.push({
+        date: record.date,
+        build: () => ({
+          id: `sleep:${record.id}`,
+          sourceType: 'sleepRecord',
+          sourceId: record.id,
+          title: `${record.date} 睡眠`,
+          summary: `${record.bedTime} - ${record.wakeTime}，时长 ${record.duration} 分钟，自评 ${record.quality}/5`,
+          date: record.date,
+        }),
+      });
+    });
+
+  snapshot.waterRecords
+    .filter((record) => !record.deletedAt)
+    .forEach((record) => {
+      datedItems.push({
+        date: record.date,
+        build: () => ({
+          id: `water:${record.id}`,
+          sourceType: 'waterRecord',
+          sourceId: record.id,
+          title: `${record.date} 饮水`,
+          summary: `目标 ${record.goal}ml，已记录 ${record.amount}ml`,
+          date: record.date,
+        }),
+      });
+    });
+
+  snapshot.habitRecords
+    .filter((record) => !record.deletedAt)
+    .forEach((record) => {
+      const habit = habitById.get(record.habitId);
+      datedItems.push({
+        date: record.date,
+        build: () => ({
+          id: `habit-record:${record.id}`,
+          sourceType: 'habit',
+          sourceId: record.id,
+          title: `${record.date} ${habit?.title ?? '习惯'}打卡`,
+          summary: habit ? `${habit.title} 打卡 ${record.value}${habit.unit}` : `习惯打卡 ${record.value}`,
+          date: record.date,
+        }),
+      });
+    });
+
+  return datedItems
+    .filter((item) => item.date >= range.start && item.date <= range.end)
+    .sort((left, right) => left.date.localeCompare(right.date))
+    .slice(0, MAX_RANGE_SCAN_EVIDENCE)
+    .map((item) => item.build());
 };
 
 export const searchAIAssistantContextPack = (
@@ -947,8 +1221,27 @@ export const searchAIAssistantContextPack = (
   // 区间查询是宽召回语义（「上上周我干了啥」问的是那段时间，不依赖词面命中）：
   // 候选直接取区间内可按日定位的证据，token 分数只用于区间内排序；
   // 区间内一条都没有时才走「没有找到本地记录」的诚实回答。
+  // 带 dateRange 且能拿到构建快照时，额外按区间直查全库（tasks/journals/diet/sleep/water，
+  // 上限 40 条升序），突破「近 N 条」证据池限制；pack 手搓（无快照）时仅过滤 pack 证据。
   const rangeCandidates = dateRange
-    ? pack.evidence.filter((item) => isEvidenceWithinDateRange(item, dateRange))
+    ? (() => {
+      const snapshot = packSnapshotBySource.get(pack);
+      const directEvidence = snapshot ? buildRangeScanEvidence(snapshot, dateRange) : [];
+      const merged = new Map<string, AIAssistantContextEvidence>();
+      pack.evidence
+        .filter((item) => isEvidenceWithinDateRange(item, dateRange))
+        .forEach((item) => {
+          if (!merged.has(item.id)) {
+            merged.set(item.id, item);
+          }
+        });
+      directEvidence.forEach((item) => {
+        if (!merged.has(item.id)) {
+          merged.set(item.id, item);
+        }
+      });
+      return [...merged.values()];
+    })()
     : null;
   const rankedInRange = rangeCandidates
     ? rangeCandidates

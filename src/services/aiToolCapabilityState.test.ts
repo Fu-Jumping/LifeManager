@@ -38,6 +38,11 @@ describe('resolveAIToolCapabilityBadges', () => {
       '流式',
     ]);
     expect(badges.every((badge) => badge.enabled)).toBe(true);
+    // 能力#11 诚实化：徽章说明声明这是 provider 能力快照，非当前工具面。
+    for (const badge of badges) {
+      expect(badge.note).toContain('能力快照');
+      expect(badge.note).toContain('不代表');
+    }
   });
 
   it('prefers recent validation results over provider presets per capability', () => {

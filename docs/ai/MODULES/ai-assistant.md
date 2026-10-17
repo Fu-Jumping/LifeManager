@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-16（工作过程最新回复自动展开与思考渐进披露）
+最后更新时间：2026-10-17（查询召回与证据扩容第二轮：周期任务查询、习惯打卡问答与区间召回、过期倒计时、中文证据摘要）
 
 ## 1. 模块边界
 
@@ -306,6 +306,37 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 测试：`ChatMessageList.test.tsx` 19 用例（主用例与思考用例翻新为自动展开口径；新增 非最新消息保持收起 / 新轮次到来自动收回 / 超长思考渐进披露 3 例——渐进披露用例以 `HTMLElement.prototype.scrollHeight` stub 模拟测量，用后恢复描述符）+ `index.test.tsx` 2 用例适配（自由对话思考自动展开断言、工具页签用例去掉外层展开点击）；lint 零警告；`test:renderer` 仅 Statistics 2 例基线既有失败；build 通过。
 
+#### 2.1.20 统计与查询召回扩容（2026-10-16，当前生效形态）
+
+实施计划：`docs/plans/2026-10-16-ai-assistant-optimization-plan.md` 包 1。修复反思信错误数字源头、补齐查询召回缺口、证据包扩容与区间按日期直查全库。本轮只动本地查询 / 统计聚合与上下文证据层，编排器路由、消息合同、渲染层、持久化合同未动。
+
+- **晚睡谓词源头修复（F10/F12/F15/F17 同源根因）**：`wellnessTrends.ts` 的 `lateBedtimeCount` 谓词由误判的 `bedTime >= 60`（会把 23:xx 正常睡前时段全部算成晚睡）改为「凌晨 00:00–04:59 入睡」（`parseTimeToMinutes(bedTime)` 非 null 且 `< 300`），summary 标签同步改为「凌晨 0 点后入睡 N 天」。种子口径下 10-06~10-12 晚睡天数由 4 纠正为 1（仅 00:30）。注意：`SleepCard.tsx` 的 UI 标签文案（「01:00 后入睡 N 天」）与 `SleepCard.trend.test.tsx` 的两条旧语义断言不在本轮改动清单内，待后续 UI 侧跟进对齐。
+- **逐日质量明细**：`summarizeSleepTrend` 返回对象新增 `perDayQuality: { date, quality }[]`（近 ≤7 天、日期升序）结构化字段，summary 增加逐日质量明细行（`逐日质量 10-07 3分、10-08 4分、…`）；既有字段只增不改。
+- **查询召回扩容（`aiAssistantQuery.ts`）**：
+  - 专注分支：`/专注/` + `/多长|多久|多少|时长|累计/` → 按 `focusLogs.date` 聚合当日总分钟与分段明细；带「本周/这周」时按自然周区间逐日汇总；无记录如实说明（Q10）。
+  - 课表分支：`/有什么课|课表|上什么课/` → 先解析问句日期短语再按日输出课程列表（时间/教师/教室），无日期短语默认当天；命中 `courseExceptions`（cancel 停课 / modify 调课改时改地 / note 备注）按日修正；该日无课如实说明（Q12，「下周五有什么课？」必须按日作答不得答成当天）。分支置于 `ADVICE_OR_RECALL_PATTERN` 排除之前。
+  - `resolveQueryDate` 补 `下周X`（下周一 + WEEKDAY_INDEX 偏移）、`下下周X`、`这周X`、裸 `周X`（自锚点日起最近一次该星期几、含当天，与 taskDateResolution 裸周X兜底同语义）。
+  - 睡眠质量分支：`/睡得(踏实|好|香)|睡眠质量/` → 锚定日期（昨晚/上周X/显式日期）走单日质量；无锚定走近 7 天逐日质量 + 均值（复用 `perDayQuality`）。`isQuestionish` 纳入词补 `睡得|睡眠质量|多长`；「最近哪几天睡得踏实」仍由 `ADVICE_OR_RECALL_PATTERN`（最近）排除、走 recall 链路（Q11 修复主体 = contextPack 提示词 + 逐日质量）。
+  - 本周饮食分支：`DIET_ASK_PATTERN` 补 `吃了些什么|吃了些啥|吃过什么`；`（本周|这周）+ 饮食问法` → `resolveRecallDateRange` 本周区间逐日汇总，不混入上周记录（Q15）。
+  - **水查询零改动拍板**：`resolveWaterQuery` 刻意不输出「达标/未达标」结论——评测 Q13 用户已拍板维持现状（fail），改动该结论输出前必须先重新拍板，不得顺手修复。
+- **contextPack 睡眠提示词（Q11 错位根因）**：`WELLNESS_TREND_QUERY_HINTS.sleep` 补 `睡得|踏实|睡眠质量`，测试证明「哪几天睡得踏实」命中 `wellness-sleep-trend` 而非饮食概览卡。
+- **证据包扩容（全部使用既有 `AIMemoryEvidenceSourceType`，未改 `types/ai.ts`）**：习惯（未删未归档 → `habit` 证据，含近 7 天 `habitRecords` 打卡次数与最近日期）；专注（近 7 天 `focusLogs` 按日聚合分钟 → `focus` 证据 `focus:last-7-days`）；倒计时（目标日期未过的 `countdowns` → `countdown` 证据，含剩余天数）；项目进度以聚合行 `project progress: <任务> current/total单位` 进 `summaryParts`。
+- **区间召回按日期直查全库**：`buildAIAssistantContextPack` 经模块内 WeakMap 登记构建快照；`searchAIAssistantContextPack` 带 `dateRange` 时按 `range.start/end` 直查快照全量 `tasks / journals / dietRecords / sleepRecords / waterRecords` 构建区间证据（上限 40 条、按日期升序，任务经 `getTaskDateRangeViews` 复用周期任务解析），与 pack 内区间证据按 id 去重合并——突破「近 12 条任务 / 10 条日记」证据池对历史区间的限制；pack 由测试手搓（无登记快照）时回退为仅过滤 pack 证据，旧路径行为不变。`RECALL_DATED_SOURCE_TYPES` 白名单语义保持（habit/focus/countdown 证据不进历史区间）。
+
+测试：`wellnessTrends.test.ts` 新建 8 例（晚睡谓词 5 例 + 逐日质量 3 例）+ `aiAssistantQuery.test.ts` 20 例（新增 课表下周五/当天/例外停课、专注当日/无记录、睡眠质量锚定/无锚定、本周饮食区间、最近+建议不互抢回归）+ `aiAssistantContextPack.test.ts` 20 例（新增 睡得踏实路由、证据扩容、区间直查突破证据池）+ `recallDateRange.test.ts` 补周日锚点/「周天」/下周返回 null 3 例。
+
+#### 2.1.21 查询召回与证据扩容第二轮（2026-10-17，当前生效形态）
+
+实施计划：`docs/plans/2026-10-16-ai-assistant-optimization-plan.md` 包 1（第二轮）。仍只动本地查询与上下文证据层（`aiAssistantQuery.ts` / `aiAssistantContextPack.ts`），编排器路由、消息合同、渲染层、持久化合同未动。
+
+- **周期任务查询（能力#1）**：`resolveTasksQuery` 弃用 `planDate === activeDate` 精确匹配（周期任务全部缺席的根因），改经 `getTaskDateRangeViews`（`./recurringTaskRangeSummary`，与 contextPack 证据侧同一解析）取当天视图任务——周期任务按 recurringRule 展开为当天 occurrence（含状态覆写）参与计数与列表；单次任务命中与输出格式不变。`AIAssistantQueryInput.snapshot` Pick 相应补 `taskOccurrences` / `habitRecords`。
+- **习惯打卡问答（能力#5 查询侧）**：topic 联合加 `'habit'`；新增 `HABIT_RECALL_PATTERN`（打卡+回看语义：`打卡.{0,8}(记录|历史)` / `上次.{0,6}打卡` / `(打了|打卡了).{0,6}(几天|哪几天|几次)`），分支置于 `ADVICE_OR_RECALL_PATTERN` 排除之前（同课表先行模式，避免「打卡历史」被排除词「历史」拦截），同时受 `isQuestionish` 门约束（词表补 `什么时候|几天`）——「帮我打卡」「打卡运动 45 分钟」类录入句式仍走动作/候选链路，不互抢。`resolveHabitQuery` 回答最近一次打卡日期、区间（这周/本周/上周/上上周锚定，无锚点取近 7 天）内打卡天数与缺失日（缺失日只统计已过完的日子，当天不计）；问句点名习惯时只答该习惯，未点名则按去重日期聚合全部打卡。
+- **习惯打卡区间召回（能力#5 证据侧）**：习惯证据在习惯卡（近 7 天汇总）之外新增逐条 `habit-record:<id>` 证据（sourceType 仍为 `'habit'`，`date = record.date`，summary 含习惯名与数值，每习惯上限 10 条）；`RECALL_DATED_SOURCE_TYPES` 加入 `'habit'`（habitRecord 有稳定业务日期，符合「能按日定位的原始记录」口径，注释同步更新）；`buildRangeScanEvidence` 新增 habitRecords 直查（经 habitId 映射习惯名），上上周等近 7 天窗口外的打卡可经区间直查召回。
+- **过期倒计时（能力#7）**：倒计时证据不再按 `targetDate >= reference` 丢弃过期项——全部纳入，targetDate 升序与条数口径保持；summary 未到期为「还剩 N 天」（原「剩余」措辞改口语），过期为「已于 X 到期（N 天前）」。
+- **饮食证据摘要（能力#8）**：`buildDietEvidenceSummary` 统一为「{餐次} {时间} {菜名}（花费 {cost} 元）」，餐次中文映射（breakfast/lunch/dinner/snack → 早餐/午餐/晚餐/加餐），时间/花费缺失时省略对应片段、菜名必含；pack 证据与区间直查两处同款，证据标题同步为「{日期} {中文餐次}」。
+- **证据摘要中文化（能力#12）**：journal 证据标题 `life log` →「生活记录」、周回顾标题 `weekly review` →「周回顾」、任务摘要 `plan 日期` →「计划 日期」、课程摘要 `weekday/teacher/location/semester` →「周X/教师/教室/学期」、睡眠标题与摘要（「X 睡眠」「入睡 - 起床，时长 N 分钟，自评 Q/5」）、饮水（「X 饮水」「目标 Nml，已记录 Mml」）——pack 证据与区间直查同步改写，信息不丢失，条数上限不动。学业概览 pack 聚合行（`academic overview:` / `open study tasks N`）与任务 status 原值（todo/completed）保持既有测试锁定口径不动。
+- **Q13/F13 拍板维持现状（零改动）**：`resolveWaterQuery` 结论输出（「已记录 X ml（目标 Y ml）」，刻意不做达标/未达标结论）零改动，源码注释显式声明「第二轮包 1 再次确认防止顺手修复」；F13 反思信范围限定（`prompts.ts`）不属本包文件、同样零改动。两例评测维持 fail 均为用户拍板结果，改动前必须先重新拍板。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -566,6 +597,18 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - 外部搜索或模型原生联网结果参与写动作时，不能自动执行，必须确认。
 - 自动执行只允许低风险、高置信度、单目标且可撤销动作。
 
+### 3.8 只读查询、统计口径与区间召回（2026-10-16 扩容后）
+
+`resolveAIAssistantQuery`（`src/services/aiAssistantQuery.ts`）承接「锚定具体日期」的事实型查询，路由顺序为：锚定过去周饮食 → 花销 → 课表（先于建议/回顾排除）→ 习惯打卡回看（先于建议/回顾排除）→ 建议与回顾排除（命中即 return null 交给 advice / recall 链路）→ 本周饮食区间 → 任务 → 睡眠质量 → 一般睡眠 → 专注 → 一般饮食 → 饮水。主题联合为 `tasks / sleep / diet / water / spend / focus / course / habit`：
+
+- 日期锚定（`resolveQueryDate`）支持 上上周X/上周X/下下周X/下周X/这周X（按自然周周一偏移）、昨天/明天、显式 `YYYY-MM-DD`/`MM-DD`、裸 `周X`（自锚点日起最近一次该星期几、含当天）；无日期短语默认当天。
+- 任务查询经 `getTaskDateRangeViews` 取当天视图：单次任务按 startDate/planDate 命中，周期任务按 recurringRule 展开为当天 occurrence（含状态覆写）——「今天有什么任务」对周期任务不再误答「没有任务」（2026-10-17 第二轮）。
+- 课表按「星期规则 + 学期周次（startWeek/endWeek/weekType）+ 该日 courseExceptions」输出当日课程；「下周五有什么课？」必须按解析出的日期作答。
+- 习惯打卡回看（`resolveHabitQuery`，2026-10-17 第二轮）：「背单词习惯上次打卡是什么时候」「这周打卡了几天」类问法答最近一次打卡日期、区间打卡天数与缺失日；`HABIT_RECALL_PATTERN` 置于建议/回顾排除之前但受 `isQuestionish` 门约束，「帮我打卡」类录入仍走动作/候选链路。
+- 睡眠统计的「晚睡」唯一权威口径在 `wellnessTrends.ts`：凌晨 00:00–04:59 入睡（`parseTimeToMinutes < 300`）才计入 `lateBedtimeCount`，标签为「凌晨 0 点后入睡 N 天」；`perDayQuality` 提供近 ≤7 天逐日质量。反思信与查询的睡眠数字都应以该口径为源，不得在提示词层另行估算。
+- 饮水查询（`resolveWaterQuery`）只报「已记录 X ml（目标 Y ml）」，刻意不做达标/未达标结论——评测 Q13 用户拍板维持现状（fail），第二轮包 1 再次确认零改动。
+- recall 区间召回（`searchAIAssistantContextPack` 带 `dateRange`）：区间内候选 = pack 区间证据 ∪ 按 `range.start/end` 直查快照全量 tasks/journals/dietRecords/sleepRecords/waterRecords/habitRecords（上限 40 条升序，WeakMap 登记构建快照），token 分数只用于区间内排序；`RECALL_DATED_SOURCE_TYPES` 白名单（journal/weeklyReview/task/sleepRecord/dietRecord/waterRecord/habit，2026-10-17 加入 habit）之外的证据（趋势卡、memory、focus/countdown）不进历史区间。
+
 ## 4. 高频修改场景
 
 ### 4.1 加字段或改候选结构
@@ -612,6 +655,14 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 - `src/services/aiAssistantContextPack.ts`
 - `src/services/aiAssistantAutoActions.ts`
 - `src/commands/aiAssistant.ts`
+
+### 4.6 调整只读查询与证据摘要（2026-10-17 新增）
+
+先看：
+
+- `src/services/aiAssistantQuery.ts`（查询分支与日期锚定；周期任务经 `getTaskDateRangeViews`；习惯打卡回看 `resolveHabitQuery`；`resolveWaterQuery` 结论输出为 Q13 拍板零改动区，不得顺手修改）
+- `src/services/aiAssistantContextPack.ts`（证据摘要统一中文模板：`buildDietEvidenceSummary` 饮食摘要、`RECALL_DATED_SOURCE_TYPES` 区间召回白名单、`buildRangeScanEvidence` 区间直查；改摘要措辞时 pack 证据与区间直查两处必须同步）
+- 对应测试：`src/services/aiAssistantQuery.test.ts` / `src/services/aiAssistantContextPack.test.ts`
 
 当前第一版再看：
 
@@ -665,6 +716,9 @@ UI 实现注意：
 - `src/shared/ai/taskDateResolution.test.ts`
 - `src/pages/AIAssistant/index.test.tsx`
 - `src/services/aiAssistantAutoActions.test.ts`
+- `src/services/aiAssistantQuery.test.ts`（只读查询与日期锚定）
+- `src/services/wellnessTrends.test.ts`（晚睡谓词 / 逐日质量口径）
+- `src/services/aiAssistantContextPack.test.ts`（证据排序 / 区间召回 / 证据扩容）
 
 ## 6. 搜索关键词
 
@@ -685,3 +739,19 @@ UI 实现注意：
 - `executeAIActionProposal`
 - `runAIChatTurn`
 - `runAIWebSearch`
+- `resolveAIAssistantQuery`
+- `resolveQueryDate`
+- `resolveCourseQuery`
+- `resolveFocusQuery`
+- `resolveHabitQuery`
+- `HABIT_RECALL_PATTERN`
+- `resolveRecallDateRange`
+- `perDayQuality`
+- `凌晨 0 点后入睡`
+- `lateBedtimeCount`
+- `buildRangeScanEvidence`
+- `buildDietEvidenceSummary`
+- `RECALL_DATED_SOURCE_TYPES`
+- `habit-record:`
+- `已于` `到期`
+- `WELLNESS_TREND_QUERY_HINTS`

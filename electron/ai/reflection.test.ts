@@ -249,6 +249,103 @@ describe('AI weekly reflection letter', () => {
     expect(result.message).toBe('AI 返回的反思信缺少观察或建议行动');
   });
 
+  // 评测线#8 防复发：观察文本的统计数字与 weekPack 重算不符时降级为线索级（去具体数字），
+  // 并在 warnings 注明；不阻断信件生成。
+  it('demotes observations with numbers that fail the weekPack verification', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse(200, {
+        id: 'resp_reflection',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: '01:00 以后入睡 4 天，作息整体偏晚。',
+              dataStatus: 'sufficient',
+              evidence: [],
+            },
+          ],
+          suggestedAction: { title: '本周尝试提前半小时收尾' },
+          lastWeekReviewComment: '',
+          encouragement: '继续加油。',
+        }),
+      }),
+    );
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack({
+          sleepSummary: '记录天数 6；平均睡眠时长 7h 15m；平均质量 3.5 / 5；逐日质量 03-10 3分；入睡波动 ±30 分钟；起床波动 ±20 分钟；恢复感均值 3.0 / 5；结构：夜间 7.3h + 午睡 0.2h；凌晨 0 点后入睡 1 天；少于 7 小时 2 天；建议继续保持固定入睡节奏，并持续补记。',
+        }),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    const observation = result.letter.observations[0];
+    expect(observation.dataStatus).toBe('limited');
+    expect(observation.text).not.toContain('4 天');
+    expect(observation.text).toContain('N');
+    expect(result.warnings.join('\n')).toContain('未通过本地数据核对');
+  });
+
+  it('keeps a verified observation untouched when its numbers match the pack', async () => {
+    const verifiedText = '凌晨 0 点后入睡 1 天，作息整体偏晚但节奏可控。';
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse(200, {
+        id: 'resp_reflection',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: verifiedText,
+              dataStatus: 'sufficient',
+              evidence: [],
+            },
+          ],
+          suggestedAction: { title: '保持当前入睡节奏' },
+          lastWeekReviewComment: '',
+          encouragement: '继续加油。',
+        }),
+      }),
+    );
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack({
+          sleepSummary: '记录天数 6；平均睡眠时长 7h 15m；平均质量 3.5 / 5；逐日质量 03-10 3分；入睡波动 ±30 分钟；起床波动 ±20 分钟；恢复感均值 3.0 / 5；结构：夜间 7.3h + 午睡 0.2h；凌晨 0 点后入睡 1 天；少于 7 小时 2 天；建议继续保持固定入睡节奏，并持续补记。',
+        }),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+    expect(result.letter.observations[0].text).toBe(verifiedText);
+    expect(result.letter.observations[0].dataStatus).toBe('sufficient');
+    expect(result.warnings).toEqual([]);
+  });
+
   it('rebuilds the R2 folded DeepSeek payload into a valid letter', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));

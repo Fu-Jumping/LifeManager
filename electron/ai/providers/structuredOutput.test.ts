@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
+  createSseDeltaFeeder,
   extractChatPlainText,
   extractChatPlainTextWithMeta,
   extractResponsesPlainTextWithMeta,
@@ -173,5 +174,122 @@ describe('structured output reasoning extraction', () => {
     expect(extractChatPlainText(JSON.stringify({
       choices: [{ message: { content: '正文', reasoning_content: '思考' } }],
     }))).toBe('正文');
+  });
+});
+
+describe('structured output streaming callback variant', () => {
+  const CHAT_SSE = [
+    'data: {"choices":[{"delta":{"reasoning_content":"先想一步"}}]}',
+    '',
+    'data: {"choices":[{"delta":{"content":"你好"}}]}',
+    '',
+    'data: {"choices":[{"delta":{"reasoning_content":"再想一步"}}]}',
+    '',
+    'data: {"choices":[{"delta":{"content":"，世界"}}]}',
+    '',
+    'data: [DONE]',
+    '',
+  ].join('\n');
+
+  const RESPONSES_SSE = [
+    'event: response.reasoning_summary_text.delta',
+    'data: {"delta":"推理一"}',
+    '',
+    'event: response.output_text.delta',
+    'data: {"delta":"结论一"}',
+    '',
+    'event: response.output_text.delta',
+    'data: {"delta":"结论二"}',
+    '',
+    'event: response.completed',
+    'data: {"type":"response.completed","response":{}}',
+    '',
+  ].join('\n');
+
+  const collectCallbacks = () => {
+    const text: string[] = [];
+    const reasoning: string[] = [];
+    return {
+      text,
+      reasoning,
+      callbacks: {
+        onTextDelta: (delta: string) => text.push(delta),
+        onReasoningDelta: (delta: string) => reasoning.push(delta),
+      },
+    };
+  };
+
+  it('dispatches per-event deltas on the chat-completions path with identical final results', () => {
+    const collected = collectCallbacks();
+    const withCallbacks = extractChatPlainTextWithMeta(CHAT_SSE, collected.callbacks);
+    const withoutCallbacks = extractChatPlainTextWithMeta(CHAT_SSE);
+
+    expect(collected.text).toEqual(['你好', '，世界']);
+    expect(collected.reasoning).toEqual(['先想一步', '再想一步']);
+    expect(withCallbacks.value).toBe(withoutCallbacks.value);
+    expect(withCallbacks.reasoning).toBe(withoutCallbacks.reasoning);
+  });
+
+  it('dispatches per-event deltas on the responses path with identical final results', () => {
+    const collected = collectCallbacks();
+    const structuredSse = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"推理一"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":"{\\"ok\\""}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":":true}"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{}}',
+      '',
+    ].join('\n');
+    const withCallbacks = parseResponsesStructuredBodyWithMeta(structuredSse, collected.callbacks);
+    const withoutCallbacks = parseResponsesStructuredBodyWithMeta(structuredSse);
+
+    expect(collected.text).toEqual(['{"ok"', ':true}']);
+    expect(collected.reasoning).toEqual(['推理一']);
+    expect(withCallbacks.value).toEqual(withoutCallbacks.value);
+    expect(withCallbacks.reasoning).toBe(withoutCallbacks.reasoning);
+  });
+
+  it('dispatches structured chat deltas without changing the parsed payload', () => {
+    const structuredSse = [
+      'data: {"choices":[{"delta":{"content":"{\\"ok\\""}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":":true}"}}]}',
+      '',
+    ].join('\n');
+    const collected = collectCallbacks();
+    const withCallbacks = parseChatCompletionsStructuredBodyWithMeta(structuredSse, collected.callbacks);
+    const withoutCallbacks = parseChatCompletionsStructuredBodyWithMeta(structuredSse);
+
+    expect(collected.text).toEqual(['{"ok"', ':true}']);
+    expect(withCallbacks.value).toEqual(withoutCallbacks.value);
+  });
+
+  it('feeds chunk-split SSE text through the live delta feeder with the same accumulation', () => {
+    const collected = collectCallbacks();
+    const feeder = createSseDeltaFeeder({ forResponses: false }, collected.callbacks);
+    // 事件边界被拆进不同 chunk：逐段喂入必须与整段解析累积一致。
+    const chunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"跨',
+      '块思考"}}]}\n\ndata: {"choices":[{"del',
+      'ta":{"content":"分段"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    chunks.forEach((chunk) => feeder.push(chunk));
+    feeder.end();
+
+    expect(collected.reasoning).toEqual(['跨块思考']);
+    expect(collected.text).toEqual(['分段']);
+  });
+
+  it('throws a structured error from the feeder when an SSE error event arrives', () => {
+    const feeder = createSseDeltaFeeder({ forResponses: true }, collectCallbacks().callbacks);
+    // 错误事件在完整块就绪时立即抛出（push 阶段），与整段路径错误语义一致。
+    expect(() => feeder.push('event: response.failed\ndata: {"error":{"message":"boom"}}\n\n')).toThrow('boom');
   });
 });

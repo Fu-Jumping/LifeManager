@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InspectorPanel } from './InspectorPanel';
+import { aiAssistantRenderCounters } from './useAIChatController';
+import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import type { AIActionProposal } from '../../types/ai';
 
 const proposal: AIActionProposal = {
@@ -20,6 +22,91 @@ const proposal: AIActionProposal = {
   status: 'pending',
 };
 
+describe('InspectorPanel 依据页签通用证据与历史文案（侧边栏#2/#5/#7）', () => {
+  const webCitation = {
+    evidenceId: 'https://example.com/sleep',
+    label: 'Sleep Guide',
+    sourceType: 'web' as const,
+    sourceId: 'https://example.com/sleep',
+    excerpt: '固定起床时间有帮助。',
+  };
+
+  it('renders a citation detail when citationId misses letters but hits the citations source', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence', citationId: 'https://example.com/sleep' }}
+        proposals={[]}
+        executions={[]}
+        citations={[webCitation]}
+        evidenceContent={<p>不应渲染的页面注入内容</p>}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-citation-https://example.com/sleep')).toBeInTheDocument();
+    expect(screen.getByText('Sleep Guide')).toBeInTheDocument();
+    expect(screen.getByText('固定起床时间有帮助。')).toBeInTheDocument();
+    expect(screen.getByText(/来源类型：网页来源/)).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'https://example.com/sleep' });
+    expect(link).toHaveAttribute('href', 'https://example.com/sleep');
+    expect(screen.queryByText('不应渲染的页面注入内容')).toBeNull();
+  });
+
+  it('falls back to evidenceContent when citationId hits neither letters nor citations', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence', citationId: 'unknown-id' }}
+        proposals={[]}
+        executions={[]}
+        citations={[webCitation]}
+        evidenceContent={<p>本地证据面板</p>}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('本地证据面板')).toBeInTheDocument();
+  });
+
+  it('passes selectedProposalId to action cards to restore the expanded badge (#5)', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'actions', proposalId: 'proposal-1' }}
+        proposals={[proposal]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('已在右侧展开')).toBeInTheDocument();
+  });
+
+  it('uses the execution-record empty copy for the history tab (#7)', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'history' }}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('暂无执行记录')).toBeInTheDocument();
+    expect(screen.queryByText(/条消息/)).toBeNull();
+  });
+});
+
 describe('InspectorPanel', () => {
   it('renders tabs and selected action details', () => {
     render(
@@ -29,7 +116,6 @@ describe('InspectorPanel', () => {
           tab: 'actions',
           proposalId: 'proposal-1',
         }}
-        messages={[]}
         proposals={[proposal]}
         executions={[]}
         onConfirmProposal={vi.fn()}
@@ -56,7 +142,6 @@ describe('InspectorPanel', () => {
           tab: 'actions',
           proposalId: 'proposal-1',
         }}
-        messages={[]}
         proposals={[proposal]}
         executions={[]}
         onConfirmProposal={onConfirmProposal}
@@ -68,5 +153,123 @@ describe('InspectorPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认' }));
 
     expect(onConfirmProposal).toHaveBeenCalledWith('proposal-1');
+  });
+});
+
+describe('InspectorPanel 候选页签按 blockId 定位（侧边栏#2）', () => {
+  const snapshotPayload = createEmptyAIAssistantParsePayload();
+  snapshotPayload.tasks.push({ title: '写周报', isDailyPlan: false });
+
+  it('renders the read-only candidate snapshot for the selected message block', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates', blockId: 'message-candidate-1' }}
+        candidateSnapshots={[
+          { blockId: 'message-candidate-1', payload: snapshotPayload },
+        ]}
+        candidatesContent={<p>不应渲染的页面级候选编辑器</p>}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-candidate-snapshot-note')).toHaveTextContent(
+      '历史候选，编辑请以最新一轮为准',
+    );
+    expect(screen.getByText('写周报')).toBeInTheDocument();
+    expect(screen.queryByText('不应渲染的页面级候选编辑器')).toBeNull();
+    // 只读快照不提供写入动作入口。
+    expect(screen.queryByRole('button', { name: '确认全部' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '忽略' })).toBeNull();
+  });
+
+  it('falls back to the page-injected candidates content when blockId misses', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates', blockId: 'message-missing' }}
+        candidateSnapshots={[
+          { blockId: 'message-candidate-1', payload: snapshotPayload },
+        ]}
+        candidatesContent={<p>页面级候选编辑器</p>}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('页面级候选编辑器')).toBeInTheDocument();
+  });
+
+  it('falls back to the page-injected candidates content when no blockId is given', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates' }}
+        candidateSnapshots={[
+          { blockId: 'message-candidate-1', payload: snapshotPayload },
+        ]}
+        candidatesContent={<p>页面级候选编辑器</p>}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('页面级候选编辑器')).toBeInTheDocument();
+  });
+});
+
+describe('InspectorPanel memo（流式#2 右栏隔离）', () => {
+  afterEach(() => {
+    aiAssistantRenderCounters.inspectorPanel = 0;
+  });
+
+  const stableProps = {
+    open: true,
+    selection: { tab: 'history' as const },
+    proposals: [],
+    executions: [],
+    onConfirmProposal: vi.fn(),
+    onRejectProposal: vi.fn(),
+    onUndoExecution: vi.fn(),
+  };
+
+  it('skips re-rendering when streaming flushes keep all inspector props reference-stable', () => {
+    aiAssistantRenderCounters.inspectorPanel = 0;
+    const { rerender } = render(<InspectorPanel {...stableProps} />);
+    expect(aiAssistantRenderCounters.inspectorPanel).toBe(1);
+    aiAssistantRenderCounters.inspectorPanel = 0;
+
+    // 模拟流式 flush：消息数组变化不再进入 InspectorPanel props（已由
+    // candidateSnapshots/citations 引用缓存替代），props 引用全部不变 → memo 命中。
+    rerender(<InspectorPanel {...stableProps} />);
+    rerender(<InspectorPanel {...stableProps} />);
+
+    expect(aiAssistantRenderCounters.inspectorPanel).toBe(0);
+  });
+
+  it('re-renders when the selection actually changes', () => {
+    const { rerender } = render(<InspectorPanel {...stableProps} />);
+    aiAssistantRenderCounters.inspectorPanel = 0;
+
+    rerender(
+      <InspectorPanel
+        {...stableProps}
+        selection={{ tab: 'actions', proposalId: proposal.id }}
+        proposals={[proposal]}
+      />,
+    );
+
+    expect(aiAssistantRenderCounters.inspectorPanel).toBe(1);
+    expect(screen.getByText('调整任务日期')).toBeInTheDocument();
   });
 });

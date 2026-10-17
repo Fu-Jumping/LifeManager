@@ -41,6 +41,57 @@ const execution: AIActionExecution = {
   undoAvailable: true,
 };
 
+describe('ActionProposalCards 失败自动提案可确认（侧边栏#1 UI 半边）', () => {
+  const autoProposal: AIActionProposal = {
+    id: 'proposal-auto',
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    toolName: 'task.create',
+    title: '自动写入任务',
+    summary: '低风险自动执行',
+    arguments: {},
+    riskLevel: 'low',
+    executionMode: 'auto',
+    confidence: 0.95,
+    targetRefs: [],
+    createdAt: '2026-05-24T09:00:00.000Z',
+    status: 'pending',
+  };
+
+  it('shows the confirm button for an auto proposal whose execution failed (no execution record)', () => {
+    const onConfirm = vi.fn();
+    render(
+      <ActionProposalCards
+        proposals={[autoProposal]}
+        executions={[]}
+        onConfirm={onConfirm}
+        onReject={vi.fn()}
+        onUndo={vi.fn()}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const confirmButton = screen.getByRole('button', { name: '确认' });
+    fireEvent.click(confirmButton);
+    expect(onConfirm).toHaveBeenCalledWith('proposal-auto');
+  });
+
+  it('keeps executed auto proposals without a confirm button', () => {
+    render(
+      <ActionProposalCards
+        proposals={[{ ...autoProposal, status: 'executed' }]}
+        executions={[{ ...execution, id: 'execution-auto', proposalId: autoProposal.id }]}
+        onConfirm={vi.fn()}
+        onReject={vi.fn()}
+        onUndo={vi.fn()}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '确认' })).toBeNull();
+  });
+});
+
 describe('ActionProposalCards', () => {
   it('renders diff summary and confirm/reject actions', () => {
     const onConfirm = vi.fn();

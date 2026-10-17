@@ -55,7 +55,8 @@ describe('SleepCard trend hint', () => {
     expect(screen.getByText(/记录天数 3 天/)).toBeInTheDocument();
     expect(screen.getByText(/平均睡眠时长/)).toBeInTheDocument();
     expect(screen.getByText(/平均质量/)).toBeInTheDocument();
-    expect(screen.getByText(/01:00 后入睡 2 天/)).toBeInTheDocument();
+    // 晚睡谓词已统一为「凌晨 0 点后入睡」（00:00–04:59）：01:40/00:20/01:00 三条全部计入。
+    expect(screen.getByText(/凌晨 0 点后入睡 3 天/)).toBeInTheDocument();
     expect(screen.getByText(/少于 7 小时 2 天/)).toBeInTheDocument();
   });
 
@@ -156,7 +157,8 @@ describe('SleepCard trend hint', () => {
 
     expect(screen.getByTestId('sleep-trend-hint')).toBeInTheDocument();
     expect(screen.getByText(/少于 7 小时 0 天/)).toBeInTheDocument();
-    expect(screen.getByText(/01:00 后入睡 0 天/)).toBeInTheDocument();
+    // 活跃的 00:30/00:40/00:50 均计入「凌晨 0 点后入睡」；已删除的 02:30 不得计入。
+    expect(screen.getByText(/凌晨 0 点后入睡 3 天/)).toBeInTheDocument();
   });
 
   it('renders a placeholder instead of 0h 0m when the trend has no valid duration average', () => {

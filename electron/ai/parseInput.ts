@@ -30,6 +30,8 @@ import {
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from './providerRegistry';
+import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
+import { sendAIStreamDelta } from './streamBridge';
 
 const { ipcMain } = electron;
 
@@ -62,6 +64,27 @@ const normalizeBoolean = (value: unknown): boolean => value === true;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** runId 存在时构造 provider 流式回调（经 streamBridge 转发）；缺省 undefined 走旧整段路径。 */
+const buildOnDeltaFromRunId = (runId: unknown): ProviderParseRequestWithStream['onDelta'] => {
+  const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (!normalizedRunId) {
+    return undefined;
+  }
+
+  return {
+    onTextDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'text-delta', payload: text });
+      }
+    },
+    onReasoningDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'reasoning-delta', payload: text });
+      }
+    },
+  };
+};
 
 const EXPLICIT_SECTION_DEFINITIONS = [
   {
@@ -439,9 +462,13 @@ const applyDailySummaryMarkdownFormatting = (
 const applyDeterministicTaskDateResolution = (
   payload: AIAssistantParsePayload,
   context: AIAssistantParseInput['context'],
+  /** R35：原始用户输入文本作为候选日期锚点交叉校验来源（模型自算 ISO 不比原文锚点可信）。 */
+  userText?: string,
 ): AIAssistantParsePayload =>
   applyAIAssistantCandidateDateResolution(
-    applyAIAssistantTaskPlanDateResolution(payload, getEffectiveTodayDate(context)),
+    applyAIAssistantTaskPlanDateResolution(payload, getEffectiveTodayDate(context), {
+      ...(userText ? { userText } : {}),
+    }),
     getEffectiveTodayDate(context),
   );
 
@@ -644,6 +671,8 @@ export const parseAIInput = async (
     apiKey?: string | null;
     now?: () => string;
     registry?: AIProviderRegistry;
+    /** 流式 runId：存在时 provider 增量与重试状态经 streamBridge 推送（尽力语义）。 */
+    runId?: string | null;
   } = {},
 ): Promise<AIAssistantParseResult> => {
   const parsedAt = deps.now?.() ?? new Date().toISOString();
@@ -704,12 +733,21 @@ export const parseAIInput = async (
     + '不要输出 JSON 以外的任何内容。',
   ].join('');
 
-  const requestParse = (userPrompt: string, withStreaming: boolean) =>
-    registry.get(preset.kind).parseInput({
+  const notifyParseStatus = (message: string) => {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'status', payload: message });
+    }
+  };
+
+  const requestParse = (userPrompt: string, withStreaming: boolean) => {
+    const parseRequest: ProviderParseRequestWithStream = {
       ...parseRequestBase,
       userPrompt,
       enableStreaming: withStreaming,
-    });
+      onDelta: buildOnDeltaFromRunId(deps.runId),
+    };
+    return registry.get(preset.kind).parseInput(parseRequest);
+  };
 
   try {
     let providerResult;
@@ -718,18 +756,22 @@ export const parseAIInput = async (
       providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
     } catch (firstError) {
       if (enableStreaming && isInvalidJsonError(firstError)) {
+        // capture 阶段反馈（流式#8）：重试链路每次尝试发 status 事件，缓解长等待无反馈。
+        notifyParseStatus('流式解析失败，正在改用整段重试…');
         try {
           providerResult = await requestParse(parseRequestBase.userPrompt, false);
         } catch (secondError) {
           if (!isStructureParseError(secondError)) {
             throw secondError;
           }
+          notifyParseStatus('第 2 次结构纠偏重试中…');
           providerResult = await requestParse(
             `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
             false,
           );
         }
       } else if (isStructureParseError(firstError)) {
+        notifyParseStatus('第 2 次结构纠偏重试中…');
         providerResult = await requestParse(
           `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
           false,
@@ -748,6 +790,7 @@ export const parseAIInput = async (
         applyDeterministicTaskDateResolution(
           normalizationReport.payload,
           input.context,
+          normalizedInput,
         ),
         normalizedInput,
         input.context,
@@ -785,6 +828,12 @@ export const parseAIInput = async (
       error: null,
     };
   } catch (error) {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, {
+        kind: 'error',
+        payload: error instanceof Error && error.message ? error.message : '解析失败',
+      });
+    }
     return normalizeThrownError(
       error,
       {
@@ -804,9 +853,9 @@ export const setupAIInputParsing = (): void => {
 
   ipcMain.handle(
     'ai:parse-input',
-    async (_event, input: AIAssistantParseInput) => {
+    async (_event, input: AIAssistantParseInput, runId?: string) => {
       const apiKey = getAiSecretStore().readApiKey();
-      return parseAIInput(input, { apiKey });
+      return parseAIInput(input, { apiKey, runId });
     },
   );
 };

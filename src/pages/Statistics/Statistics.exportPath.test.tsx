@@ -176,10 +176,10 @@ describe("Statistics export path persistence", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole("radio", { name: /\u4eca\u65e5/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /\u4eca\u65e5/ }));
     fireEvent.click(screen.getByTestId("statistics-export-button"));
 
     await waitFor(
@@ -202,10 +202,10 @@ describe("Statistics export path persistence", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+      expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(screen.getByRole("radio", { name: /\u4eca\u65e5/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /\u4eca\u65e5/ }));
     fireEvent.click(screen.getByTestId("statistics-export-button"));
 
     await waitFor(() => {

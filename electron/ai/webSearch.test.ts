@@ -1,0 +1,190 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AI_WEB_SEARCH_DEFAULT_ENDPOINT,
+  buildAIWebSearchAnswerForTest,
+  createAIWebSearchService,
+  normalizeAIWebSearchConfigForTest,
+} from './webSearch';
+import type { AISecretStore } from './secretStore';
+
+const createMemoryConfigStore = () => {
+  const data = new Map<string, unknown>();
+  return {
+    get: (key: string) => data.get(key),
+    set: (key: string, value: unknown) => {
+      data.set(key, value);
+    },
+  };
+};
+
+const createSecretStoreMock = (apiKey: string | null): AISecretStore => ({
+  readApiKey: vi.fn(() => 'sk-main'),
+  readApiKeySnapshot: vi.fn(),
+  getStatus: vi.fn(),
+  saveApiKey: vi.fn(),
+  clearApiKey: vi.fn(),
+  readSearchApiKey: vi.fn(() => apiKey),
+  readSearchApiKeySnapshot: vi.fn(),
+  saveSearchApiKey: vi.fn(),
+  clearSearchApiKey: vi.fn(),
+});
+
+const createTavilyResponse = (payload: unknown, ok = true, status = 200) =>
+  new Response(JSON.stringify(payload), {
+    status: ok ? status : 500,
+    headers: { 'content-type': 'application/json' },
+  });
+
+describe('AI web search service', () => {
+  it('returns disabled without touching the network when the config is off', async () => {
+    const fetchMock = vi.fn();
+    const service = createAIWebSearchService({
+      configStore: createMemoryConfigStore(),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await service.runSearch('最新天气');
+
+    expect(result.status).toBe('disabled');
+    expect(result.ok).toBe(true);
+    expect(result.citations).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('performs the Tavily HTTP path and maps results to citations and a composed answer', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(AI_WEB_SEARCH_DEFAULT_ENDPOINT);
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({
+        api_key: 'tavily-key',
+        query: '今天有什么新闻',
+        max_results: 5,
+      });
+
+      return createTavilyResponse({
+        results: [
+          { title: '新闻一', url: 'https://example.com/1', content: '摘要一' },
+          { title: '新闻二', url: 'https://example.com/2', content: '摘要二' },
+        ],
+      });
+    });
+    const service = createAIWebSearchService({
+      configStore: (() => {
+        const store = createMemoryConfigStore();
+        store.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+        return store;
+      })(),
+      secretStore: createSecretStoreMock('tavily-key'),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await service.runSearch('今天有什么新闻');
+
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe('searched');
+    expect(result.citations).toHaveLength(2);
+    expect(result.citations[0]).toMatchObject({
+      evidenceId: 'https://example.com/1',
+      label: '新闻一',
+      sourceType: 'systemSummary',
+      excerpt: '摘要一',
+    });
+    expect(result.answer).toContain('新闻一');
+    expect(result.answer).toContain('https://example.com/1');
+  });
+
+  it('prefers the provider answer when Tavily supplies one', async () => {
+    const service = createAIWebSearchService({
+      configStore: (() => {
+        const store = createMemoryConfigStore();
+        store.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+        return store;
+      })(),
+      secretStore: createSecretStoreMock('tavily-key'),
+      fetchImpl: vi.fn(async () => createTavilyResponse({
+        answer: '直接摘要答案',
+        results: [{ title: 't', url: 'https://example.com/a', content: 'c' }],
+      })) as typeof fetch,
+    });
+
+    const result = await service.runSearch('q');
+    expect(result.answer).toBe('直接摘要答案');
+  });
+
+  it('returns structured unavailable errors for missing key and native path', async () => {
+    const fetchMock = vi.fn();
+    const missingKeyService = createAIWebSearchService({
+      configStore: (() => {
+        const store = createMemoryConfigStore();
+        store.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+        return store;
+      })(),
+      secretStore: createSecretStoreMock(null),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+    const missingKeyResult = await missingKeyService.runSearch('q');
+    expect(missingKeyResult.ok).toBe(false);
+    expect(missingKeyResult.status).toBe('unavailable');
+    expect(missingKeyResult.message).toContain('API Key');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const nativeService = createAIWebSearchService({
+      configStore: (() => {
+        const store = createMemoryConfigStore();
+        store.set('ai.webSearch.config', { enabled: true, provider: 'native' });
+        return store;
+      })(),
+      secretStore: createSecretStoreMock('tavily-key'),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+    const nativeResult = await nativeService.runSearch('q');
+    expect(nativeResult.ok).toBe(false);
+    expect(nativeResult.status).toBe('unavailable');
+    expect(nativeResult.message).toContain('原生联网搜索');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a structured error instead of throwing when the Tavily request fails', async () => {
+    const service = createAIWebSearchService({
+      configStore: (() => {
+        const store = createMemoryConfigStore();
+        store.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+        return store;
+      })(),
+      secretStore: createSecretStoreMock('tavily-key'),
+      fetchImpl: vi.fn(async () => createTavilyResponse({}, false, 503)) as typeof fetch,
+    });
+
+    const result = await service.runSearch('q');
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(typeof result.message).toBe('string');
+  });
+
+  it('normalizes and persists config through the device-local store', () => {
+    const configStore = createMemoryConfigStore();
+    const service = createAIWebSearchService({ configStore });
+
+    expect(service.readConfig()).toEqual({ enabled: false, provider: 'tavily', endpoint: undefined });
+
+    const saved = service.saveConfig({
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'https://tavily.example.com/search ',
+    });
+    expect(saved).toEqual({
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'https://tavily.example.com/search',
+    });
+    expect(service.readConfig()).toEqual(saved);
+
+    expect(normalizeAIWebSearchConfigForTest('junk')).toEqual({
+      enabled: false,
+      provider: 'tavily',
+      endpoint: undefined,
+    });
+    expect(buildAIWebSearchAnswerForTest('问题', [])).toContain('没有返回可用结果');
+  });
+});

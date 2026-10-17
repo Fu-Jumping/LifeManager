@@ -37,6 +37,8 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
+import type { AIChatStreamEvent } from '../src/types/aiStream';
+import type { AIWebSearchConfig } from './ai/webSearch';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
@@ -70,6 +72,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),
   aiSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-secret:save', apiKey),
   aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
+  // 联网搜索服务的独立密钥槽（与主 API key 同一加密机制）。
+  aiSearchSecretReadStatus: () => ipcRenderer.invoke('ai-search-secret:status'),
+  aiSearchSecretRead: (): Promise<AISecretValueSnapshot> =>
+    ipcRenderer.invoke('ai-search-secret:read'),
+  aiSearchSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-search-secret:save', apiKey),
+  aiSearchSecretClear: () => ipcRenderer.invoke('ai-search-secret:clear'),
   aiValidateConnection: (
     input: AIConnectionValidationInput,
   ): Promise<AIConnectionValidationResult> =>
@@ -80,20 +88,39 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:list-models', input),
   aiParseInput: (
     input: AIAssistantParseInput,
+    runId?: string,
   ): Promise<AIAssistantParseResult> =>
-    ipcRenderer.invoke('ai:parse-input', input),
+    ipcRenderer.invoke('ai:parse-input', input, runId),
   aiCoach: (
     input: AIAssistantCoachInput,
+    runId?: string,
   ): Promise<AIAssistantCoachResponse> =>
-    ipcRenderer.invoke('ai:coach', input),
+    ipcRenderer.invoke('ai:coach', input, runId),
   aiFreeformChat: (
     input: AIFreeformChatInput,
+    runId?: string,
   ): Promise<AIFreeformChatResponse> =>
-    ipcRenderer.invoke('ai:freeform-chat', input),
+    ipcRenderer.invoke('ai:freeform-chat', input, runId),
   aiGenerateReflectionLetter: (
     input: AIReflectionLetterInput,
+    runId?: string,
   ): Promise<AIReflectionLetterResponse> =>
-    ipcRenderer.invoke('ai:generate-reflection-letter', input),
+    ipcRenderer.invoke('ai:generate-reflection-letter', input, runId),
+  // 流式 delta 订阅（runId 关联）：返回退订函数，模式对齐 focusSessionSubscribe。
+  aiStreamSubscribe: (runId: string, callback: (event: AIChatStreamEvent) => void) => {
+    const listener = (_event: unknown, streamEvent: AIChatStreamEvent) => {
+      if (streamEvent && streamEvent.runId === runId) {
+        callback(streamEvent);
+      }
+    };
+    ipcRenderer.on('ai:stream-delta', listener);
+    return () => ipcRenderer.removeListener('ai:stream-delta', listener);
+  },
+  aiWebSearch: (input: { query: string }) => ipcRenderer.invoke('ai:web-search', input),
+  aiWebSearchReadConfig: (): Promise<AIWebSearchConfig | null> =>
+    ipcRenderer.invoke('ai:web-search-config:read'),
+  aiWebSearchSaveConfig: (config: AIWebSearchConfig): Promise<AIWebSearchConfig | null> =>
+    ipcRenderer.invoke('ai:web-search-config:save', config),
   syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
   syncStateUpdate: (patch: SyncStatePatch) =>
     ipcRenderer.invoke('sync-state:update', patch),

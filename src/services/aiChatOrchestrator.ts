@@ -17,6 +17,7 @@ import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiA
 import { buildAIClarificationStates, buildParseClarificationStates } from './aiClarificationFlow';
 import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
 import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
+import { buildRecentWellnessDigest } from './wellnessTrends';
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
   AIAssistantCitation,
@@ -35,6 +36,8 @@ import type {
   AIModelRuntimeSettings,
 } from '../types/ai';
 import type { DBData } from '../types';
+import type { AIChatStreamEvent } from '../types/aiStream';
+import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIProviderPreset } from '../shared/ai/providerTypes';
 
 export interface RunAIChatTurnInput {
@@ -58,6 +61,10 @@ export interface RunAIChatTurnInput {
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
   };
+  /** 流式轮次关联 id：存在时 provider 增量经 aiClient 订阅转发给 onDelta。 */
+  runId?: string;
+  /** 流式事件出口（正文/思考增量与过程状态）。缺省走整段语义。 */
+  onDelta?: (event: AIChatStreamEvent) => void;
   nowIso?: string;
 }
 
@@ -154,7 +161,7 @@ const isRecallQuestion = (text: string): boolean =>
   || /(之前|上次|以前)[^？?；。，,]{0,6}(的记录|发生|说过|做过|干过|吃过|记过|记了|提到|多少|怎么样)/u.test(text);
 
 const isAdviceQuestion = (text: string): boolean =>
-  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级/u.test(text);
+  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算/u.test(text);
 
 const needsExternalSearch = (text: string): boolean =>
   /最新|联网|搜索|查一下|查找|资料/u.test(text);
@@ -169,7 +176,16 @@ export { WEEKLY_REFLECTION_COMMAND_TEXT };
 // 这类口语变体）；「骂醒」是「写封信骂醒我」类的严厉复盘请求，同走周复盘链路
 // （信件语气分寸由反思信提示词的严格请求条目约束）。周复盘链路只基于周数据写信。
 const isWeeklyReflectionRequest = (text: string): boolean =>
-  /反思信|复盘|骂醒/u.test(text);
+  /反思信|复盘|骂醒|再写一封|写封信|再来一封/u.test(text);
+
+// 写作请求（C16）：宾语必须为文本体裁（请假/消息/邮件…），不得用裸「写」匹配，
+// 且排除任务名词——「写一条明天背单词的任务」仍走 capture 产任务候选。
+const WRITING_REQUEST_PATTERN =
+  /(?:帮我)?写(?:一)?(?:条|封|个|份)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)/u;
+const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
+
+const isWritingRequest = (text: string): boolean =>
+  WRITING_REQUEST_PATTERN.test(text) && !WRITING_TASK_NOUN_PATTERN.test(text);
 
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',
@@ -209,18 +225,40 @@ const createParseInput = (
   context: {
     currentDate: input.activeDate,
     timezone: 'Asia/Shanghai',
+    // 能力#6：对话路径 parse 上下文与每日总结页解析路径对齐
+    // （周区间 / 饮水默认目标 / 近期健康摘要），提示词消费面 prompts.ts 同源。
+    weekStartDate: input.weekRange.start,
+    weekEndDate: input.weekRange.end,
     activeDate: input.activeDate,
+    // settings.diet 为可选节（评测种子 settings:{} 即命中），diet 本身也须可选链，
+    // 否则 capture 链路在解析上下文构建处即抛 TypeError。
+    dailyWaterGoal: input.snapshot.settings?.diet?.dailyWaterGoal,
     currentPage: input.entry.currentPage,
     sourceLabel: input.entry.sourceLabel,
     sourceIntent: input.entry.initialIntent,
     contextSummary: input.entry.contextSummary,
+    recentWellnessDigest: buildRecentWellnessDigest(
+      input.snapshot,
+      input.activeDate,
+      getNowIso(input).slice(0, 10),
+    ),
   },
 });
 
+// coach 候选意图门槛（C11/C12 双防线的编排器半边）：仅当用户请求本身带
+// 建/改任务语义时才把 coach 候选转化为候选卡；纯建议/咨询/分析只保留 suggestions。
+const COACH_CANDIDATE_INTENT_PATTERN =
+  /新建|建个|加个|安排|创建|修改|调整|改期/u;
+
 const createCandidatePayloadFromCoach = (
   coachResult: AIAssistantCoachResponse,
+  userText: string,
 ): AIAssistantParsePayload | null => {
   if (!coachResult.ok) {
+    return null;
+  }
+
+  if (!COACH_CANDIDATE_INTENT_PATTERN.test(userText)) {
     return null;
   }
 
@@ -292,6 +330,38 @@ const createFailureResult = (
   };
 };
 
+/** 流式开启（runId + onDelta 齐备）时构造 aiClient 的订阅选项；缺省 undefined 走整段。 */
+const resolveStreamOptions = (
+  input: Pick<RunAIChatTurnInput, 'runId' | 'onDelta'>,
+): { runId: string; onDelta: (event: AIChatStreamEvent) => void } | undefined =>
+  input.runId && input.onDelta
+    ? { runId: input.runId, onDelta: input.onDelta }
+    : undefined;
+
+/**
+ * 结构化链路（coach/capture parse/reflection）的流式订阅包装（流式#3）：
+ * 这些链路的原始响应是 JSON 协议载荷，text-delta 逐字上屏会在正文区生长原始 JSON。
+ * 过滤后仅 reasoning/status 事件进流（思考渐进披露保持），整段结果完成后仍由
+ * 现有格式化分支整体上屏；freeform 链路（正文即最终答复）保持不过滤。
+ */
+const createStructuredStreamOptions = (
+  input: Pick<RunAIChatTurnInput, 'runId' | 'onDelta'>,
+): { runId: string; onDelta: (event: AIChatStreamEvent) => void } | undefined => {
+  if (!input.runId || !input.onDelta) {
+    return undefined;
+  }
+  const upstreamOnDelta = input.onDelta;
+  return {
+    runId: input.runId,
+    onDelta: (event: AIChatStreamEvent) => {
+      if (event.kind === 'text-delta') {
+        return;
+      }
+      upstreamOnDelta(event);
+    },
+  };
+};
+
 export const createAIChatOrchestrator = (
   deps: AIChatOrchestratorDeps = {},
 ): AIChatOrchestrator => {
@@ -332,14 +402,20 @@ export const createAIChatOrchestrator = (
   /**
    * 自动执行低风险提案。写入失败不掀翻整轮：失败原因以警告呈现，提案保留
    * 供手动确认（评测种子与真实库 id 不一致等环境差异也会走到这里，行为与
-   * 真实用户「目标已被删除」一致）。
+   * 真实用户「目标已被删除」一致）。失败提案的 executionMode 同步降级为
+   * confirm，让数据状态与「已保留提案供你手动确认」承诺一致（侧边栏#1 数据半边）。
    */
   const executeAutoProposals = async (
     input: RunAIChatTurnInput,
     proposals: AIActionProposal[],
-  ): Promise<{ executions: AIActionExecution[]; failureWarnings: string[] }> => {
+  ): Promise<{
+    executions: AIActionExecution[];
+    failureWarnings: string[];
+    proposals: AIActionProposal[];
+  }> => {
     const executions: AIActionExecution[] = [];
     const failureWarnings: string[] = [];
+    const failedProposalIds = new Set<string>();
     for (const proposal of proposals) {
       if (proposal.executionMode !== 'auto') {
         continue;
@@ -355,13 +431,22 @@ export const createAIChatOrchestrator = (
         });
         executions.push(result.execution);
       } catch (error) {
+        failedProposalIds.add(proposal.id);
         failureWarnings.push(
           `「${proposal.title}」自动执行失败：${error instanceof Error ? error.message : '未知原因'}，已保留提案供你手动确认。`,
         );
       }
     }
 
-    return { executions, failureWarnings };
+    const effectiveProposals = failedProposalIds.size > 0
+      ? proposals.map((proposal) => (
+        failedProposalIds.has(proposal.id) && proposal.executionMode === 'auto'
+          ? { ...proposal, executionMode: 'confirm' as const }
+          : proposal
+      ))
+      : proposals;
+
+    return { executions, failureWarnings, proposals: effectiveProposals };
   };
 
   const handleExternalSearch = async (
@@ -406,12 +491,13 @@ export const createAIChatOrchestrator = (
       return complete(input, [
         {
           kind: 'text',
-          text: '联网搜索还没有配置，我暂时查不了外部信息。你可以在设置里配置搜索服务后再试，或者直接问我不需要联网的问题。',
+          text: '联网搜索还没有就绪（未开启联网搜索或未配置搜索服务），我暂时查不了外部信息。'
+            + '可以在「用户选项 → AI 助手 → 联网搜索」里开启并配置后再试，或者直接问我不需要联网的问题。',
         },
       ]);
     }
 
-    const citations = result.citations ?? [];
+    const citations = normalizeWebSearchCitations(result.citations ?? []);
     return complete(input, [
       {
         kind: 'tool-call',
@@ -490,7 +576,8 @@ export const createAIChatOrchestrator = (
       });
     }
 
-    const { executions, failureWarnings } = await executeAutoProposals(input, proposals);
+    const { executions, failureWarnings, proposals: effectiveProposals } =
+      await executeAutoProposals(input, proposals);
 
     const blocks: AIChatBlock[] = [
       {
@@ -508,7 +595,7 @@ export const createAIChatOrchestrator = (
     }
     blocks.push({
       kind: 'action-proposal',
-      proposalIds: proposals.map((proposal) => proposal.id),
+      proposalIds: effectiveProposals.map((proposal) => proposal.id),
     });
 
     if (executions.length > 0) {
@@ -519,7 +606,7 @@ export const createAIChatOrchestrator = (
     }
 
     return complete(input, blocks, {
-      proposals,
+      proposals: effectiveProposals,
       executions,
     });
   };
@@ -548,7 +635,7 @@ export const createAIChatOrchestrator = (
         contextSummary: contextPack.summary,
       },
       contextPack,
-    });
+    }, createStructuredStreamOptions(input));
 
     const adviceThinkingBlock = toThinkingBlock(coachResult.reasoning);
     const blocks: AIChatBlock[] = [
@@ -572,7 +659,7 @@ export const createAIChatOrchestrator = (
       },
     ];
 
-    const candidatePayload = createCandidatePayloadFromCoach(coachResult);
+    const candidatePayload = createCandidatePayloadFromCoach(coachResult, input.text);
     if (candidatePayload) {
       blocks.push({
         kind: 'candidate-set',
@@ -613,6 +700,7 @@ export const createAIChatOrchestrator = (
 
   const runFreeformChatTurn = async (
     input: RunAIChatTurnInput,
+    options?: { contextSummarySuffix?: string },
   ): Promise<{ text: string; reasoning?: string } | null> => {
     try {
       const result = await freeformChat({
@@ -628,9 +716,13 @@ export const createAIChatOrchestrator = (
           timezone: 'Asia/Shanghai',
           currentPage: input.entry.currentPage,
           sourceLabel: input.entry.sourceLabel,
-          contextSummary: input.entry.contextSummary,
+          contextSummary: options?.contextSummarySuffix
+            ? [input.entry.contextSummary, options.contextSummarySuffix]
+              .filter((part): part is string => Boolean(part?.trim()))
+              .join('\n')
+            : input.entry.contextSummary,
         },
-      });
+      }, resolveStreamOptions(input));
 
       const replyText = result.ok ? result.replyText.trim() : '';
       if (!replyText) {
@@ -673,7 +765,7 @@ export const createAIChatOrchestrator = (
   const handleCapture = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
-    const result = await parseInput(createParseInput(input));
+    const result = await parseInput(createParseInput(input), createStructuredStreamOptions(input));
 
     if (!result.ok) {
       return complete(input, [
@@ -763,13 +855,16 @@ export const createAIChatOrchestrator = (
       }))
       .filter((proposal): proposal is AIActionProposal => proposal !== null);
 
-    const { executions: updateExecutions, failureWarnings: updateFailureWarnings } =
-      await executeAutoProposals(input, updateProposals);
+    const {
+      executions: updateExecutions,
+      failureWarnings: updateFailureWarnings,
+      proposals: effectiveUpdateProposals,
+    } = await executeAutoProposals(input, updateProposals);
 
-    if (updateProposals.length > 0) {
+    if (effectiveUpdateProposals.length > 0) {
       blocks.push({
         kind: 'action-proposal',
-        proposalIds: updateProposals.map((proposal) => proposal.id),
+        proposalIds: effectiveUpdateProposals.map((proposal) => proposal.id),
       });
     }
     if (updateFailureWarnings.length > 0) {
@@ -791,7 +886,7 @@ export const createAIChatOrchestrator = (
     });
 
     return complete(input, blocks, {
-      proposals: updateProposals,
+      proposals: effectiveUpdateProposals,
       executions: updateExecutions,
       clarifications: parseClarificationStates,
     });
@@ -820,7 +915,7 @@ export const createAIChatOrchestrator = (
       timezone,
       weekPack: pack,
       ...(input.text.trim() ? { userRequest: input.text.trim() } : {}),
-    });
+    }, createStructuredStreamOptions(input));
 
     if (!result.ok) {
       return complete(input, [
@@ -908,9 +1003,51 @@ export const createAIChatOrchestrator = (
     });
   };
 
+  /**
+   * 写作请求链路（请假条/邮件/文案等）：自由对话面生成文本，附「只给文本、
+   * 不产候选」约束；失败时如实降级文案，不产任务候选。
+   */
+  const handleWritingRequest = async (
+    input: RunAIChatTurnInput,
+  ): Promise<RunAIChatTurnResult> => {
+    const writingTurn = await runFreeformChatTurn(input, {
+      contextSummarySuffix:
+        '用户请求的是写作类文本（请假/消息/邮件等），请直接给出成稿文本；'
+        + '不要拆解任务、不要提出任何待确认候选。',
+    });
+
+    if (writingTurn) {
+      const thinkingBlock = toThinkingBlock(writingTurn.reasoning);
+      return complete(input, [
+        ...(thinkingBlock ? [thinkingBlock] : []),
+        {
+          kind: 'text',
+          text: writingTurn.text,
+        },
+      ]);
+    }
+
+    return complete(input, [
+      {
+        kind: 'text',
+        text: '这段写作内容暂时没有生成成功，可以换个说法或稍后再试。',
+      },
+    ]);
+  };
+
   const runAIChatTurn = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
+    // 流式开启时先发一条过程状态（真实正文/思考增量随 provider 回调到达）。
+    if (input.runId && input.onDelta) {
+      input.onDelta({
+        runId: input.runId,
+        kind: 'status',
+        payload: '正在整理你的请求…',
+        at: getNowIso(input),
+      });
+    }
+
     try {
       if (isWeeklyReflectionRequest(input.text)) {
         return await handleWeeklyReflection(input);
@@ -924,6 +1061,12 @@ export const createAIChatOrchestrator = (
       const actionResult = await handleActionProposals(input);
       if (actionResult) {
         return actionResult;
+      }
+
+      // 写作分支（C16）：在动作意图之后、本地查询之前判定，取消/删除类动作仍优先；
+      // 只给文本、不产候选，不再落入 capture 拆任务。
+      if (isWritingRequest(input.text)) {
+        return await handleWritingRequest(input);
       }
 
       const queryResult = resolveQuery({
@@ -959,6 +1102,54 @@ export const createAIChatOrchestrator = (
   };
 };
 
-const defaultAIChatOrchestrator = createAIChatOrchestrator();
+/**
+ * 侧边栏#3：联网搜索通道返回的 citations 一律是网页来源。历史载荷（主进程
+ * webSearch / 各路注入实现）把 sourceType 固化为 'systemSummary'，编排层在
+ * citations 块构建前统一归一为 'web'，右栏依据页签按「网页来源」标注。
+ */
+const normalizeWebSearchCitations = (
+  citations: AIAssistantCitation[],
+): AIAssistantCitation[] =>
+  citations.map((citation) => (
+    citation.sourceType === 'web'
+      ? citation
+      : { ...citation, sourceType: 'web' as const }
+  ));
+
+/** 默认联网搜索实现：走 preload aiWebSearch 通道（主进程 Tavily HTTP / 原生路径）。 */
+const defaultRunAIWebSearch: NonNullable<AIChatOrchestratorDeps['runAIWebSearch']> = async ({
+  query,
+}: {
+  query: string;
+  sendLocalContext: boolean;
+}) => {
+  const electronAPI = getElectronAPIWithAIStream();
+  if (!electronAPI?.aiWebSearch) {
+    return { answer: '', citations: [], status: 'unavailable' as const };
+  }
+
+  try {
+    const result = await electronAPI.aiWebSearch({ query });
+    if (!result.ok || result.status !== 'searched') {
+      return {
+        answer: '',
+        citations: [],
+        status: result.status === 'disabled' ? ('disabled' as const) : ('unavailable' as const),
+      };
+    }
+
+    return {
+      answer: result.answer,
+      citations: result.citations,
+      status: 'searched' as const,
+    };
+  } catch {
+    return { answer: '', citations: [], status: 'unavailable' as const };
+  }
+};
+
+const defaultAIChatOrchestrator = createAIChatOrchestrator({
+  runAIWebSearch: defaultRunAIWebSearch,
+});
 
 export const runAIChatTurn = defaultAIChatOrchestrator.runAIChatTurn;

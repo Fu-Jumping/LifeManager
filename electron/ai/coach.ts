@@ -24,6 +24,8 @@ import {
   type AIProviderRegistry,
   type ProviderParseSuccess,
 } from './providerRegistry';
+import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
+import { sendAIStreamDelta } from './streamBridge';
 import type { AIAssistantCoachResult } from '../../src/types/ai';
 
 const { ipcMain } = electron;
@@ -63,6 +65,27 @@ const normalizeBaseUrl = (value: unknown): string =>
   normalizeOptionalString(value).replace(/\/+$/, '');
 
 const normalizeBoolean = (value: unknown): boolean => value === true;
+
+/** runId 存在时构造 provider 流式回调（经 streamBridge 转发）；缺省 undefined 走旧整段路径。 */
+const buildOnDeltaFromRunId = (runId: unknown): ProviderParseRequestWithStream['onDelta'] => {
+  const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (!normalizedRunId) {
+    return undefined;
+  }
+
+  return {
+    onTextDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'text-delta', payload: text });
+      }
+    },
+    onReasoningDelta: (text: string) => {
+      if (text) {
+        sendAIStreamDelta(normalizedRunId, { kind: 'reasoning-delta', payload: text });
+      }
+    },
+  };
+};
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -231,6 +254,8 @@ export const coachWithAI = async (
     apiKey?: string | null;
     now?: () => string;
     registry?: AIProviderRegistry;
+    /** 流式 runId：存在时 provider 增量经 streamBridge 推送（尽力语义，不影响整段返回）。 */
+    runId?: string | null;
   } = {},
 ): Promise<AIAssistantCoachResponse> => {
   const coachedAt = deps.now?.() ?? new Date().toISOString();
@@ -275,8 +300,9 @@ export const coachWithAI = async (
       input.context,
       input.contextPack,
     );
-    const requestCoach = (userPrompt: string) =>
-      registry.get(preset.kind).parseInput({
+    const onDelta = buildOnDeltaFromRunId(deps.runId);
+    const requestCoach = (userPrompt: string) => {
+      const coachRequest: ProviderParseRequestWithStream = {
         providerPreset: input.providerPreset,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
@@ -288,7 +314,10 @@ export const coachWithAI = async (
         userPrompt,
         schemaName: AI_ASSISTANT_COACH_SCHEMA_NAME,
         schema: AI_ASSISTANT_COACH_JSON_SCHEMA as unknown as Record<string, unknown>,
-      });
+        onDelta,
+      };
+      return registry.get(preset.kind).parseInput(coachRequest);
+    };
 
     let providerResult: ProviderParseSuccess;
     try {
@@ -337,6 +366,9 @@ export const coachWithAI = async (
       ? ['当前 provider 使用兼容回退链路，陪跑建议的结构化稳定性较弱。']
       : [];
 
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+    }
     return {
       ok: true,
       providerPreset: input.providerPreset,
@@ -354,6 +386,12 @@ export const coachWithAI = async (
       error: null,
     };
   } catch (error) {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, {
+        kind: 'error',
+        payload: error instanceof Error && error.message ? error.message : '学业陪跑生成失败',
+      });
+    }
     return normalizeThrownError(
       error,
       {
@@ -373,9 +411,9 @@ export const setupAICoach = (): void => {
 
   ipcMain.handle(
     'ai:coach',
-    async (_event, input: AIAssistantCoachInput) => {
+    async (_event, input: AIAssistantCoachInput, runId?: string) => {
       const apiKey = getAiSecretStore().readApiKey();
-      return coachWithAI(input, { apiKey });
+      return coachWithAI(input, { apiKey, runId });
     },
   );
 };
