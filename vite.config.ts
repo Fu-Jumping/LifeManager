@@ -122,6 +122,15 @@ export default defineConfig({
               onstart({ startup }) {
                 return startElectronDevApp(startup)
               },
+              vite: {
+                build: {
+                  rollupOptions: {
+                    // better-sqlite3 是含原生 .node 的 CJS 包，必须外置：
+                    // 内联进 ESM 主进程包会因裸引用 require 在加载时崩溃
+                    external: ['better-sqlite3'],
+                  },
+                },
+              },
             },
             preload: {
               input: 'electron/preload.ts',

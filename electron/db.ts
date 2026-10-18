@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
+import fs from 'fs';
 import path from 'path';
 import type { WebContents as ElectronWebContents } from 'electron';
 import type { DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
@@ -12,6 +13,8 @@ import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNorm
 import { applySyncRecordsToSnapshot } from '../src/services/syncApply';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
+import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
+import { SqliteStore } from './storage/sqliteStore';
 
 const { app, BrowserWindow, ipcMain } = electron;
 
@@ -260,9 +263,9 @@ export const normalizeStoredDBSnapshot = (snapshot: Partial<DBData>): DBData =>
 export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =>
   normalizeSnapshot(snapshot, true);
 
-let db: Low<DBData>;
+let db: Pick<Low<DBData>, 'data' | 'write'>;
 
-export const getMainDB = (): Low<DBData> => {
+export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
   if (!db) {
     throw new Error('Database has not been initialized');
   }
@@ -320,12 +323,58 @@ export const applySyncRecordsToDBData = async (
   }
 };
 
+const SQLITE_DB_FILE_NAME = 'lifemanager.db';
+
+/**
+ * backend 选择（SQLite 迁移计划 §6 三分支，docs/plans/2026-10-18-storage-sqlite-migration-plan.md）：
+ * ① lifemanager.db 存在 → SqliteStore.open；打开失败（损坏/占用）→ 归档 .corrupt-<ts> 后
+ *    建新空库继续启动并 console.error 明确提示（含归档路径与从 db.json.pre-sqlite-<ts> 恢复的指引）。
+ *    此路径不静默、不主动回退 JSON——迁移完成后已无 JSON 源，静默回退会被误读为数据丢失。
+ * ② db.json 存在 → migrateJsonToSqlite 首启自动迁移（内部自带备份/校验/回滚，见 jsonMigrator）。
+ * ③ 两者都不存在（全新安装）→ 新建库并种入 createInitialData()（26 键空库 + 三个 starter habits，
+ *    对齐旧 JSON 路径 JSONFilePreset 第二参数，否则全新安装会静默丢失 starter habits）。
+ * 三分支中任何 SqliteStore.open 或迁移失败（含全新分支在不存在的父目录上报 SQLITE_CANTOPEN）
+ * 一律经下方同一 try/catch 回退 legacy JSONFilePreset 路径，应用始终可用、不丢数据。
+ */
+const selectBackend = async (
+  jsonPath: string,
+  sqlitePath: string,
+): Promise<Pick<Low<DBData>, 'data' | 'write'>> => {
+  try {
+    if (fs.existsSync(sqlitePath)) {
+      try {
+        return SqliteStore.open(sqlitePath);
+      } catch (openError) {
+        const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+        console.error(
+          `[DB Backend] Existing SQLite database failed to open (corrupted or locked): ${(openError as Error).message}. ` +
+            `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
+            'To recover previous data, close the app, then restore the newest db.json.pre-sqlite-<timestamp> backup in this folder (rename it to db.json and delete lifemanager.db).',
+        );
+        return SqliteStore.open(sqlitePath);
+      }
+    }
+
+    if (fs.existsSync(jsonPath)) {
+      return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: app.getVersion() });
+    }
+
+    const store = SqliteStore.open(sqlitePath);
+    store.data = createInitialData();
+    await store.write();
+    return store;
+  } catch (error) {
+    console.error('[DB Backend] SQLite backend unavailable, falling back to legacy JSON store:', error);
+    return await JSONFilePreset<DBData>(jsonPath, createInitialData());
+  }
+};
+
 export const setupDB = async () => {
   const userDataPath = app.getPath('userData');
   const dbPath = path.join(userDataPath, 'db.json');
-  console.log('Database path:', dbPath);
-
-  db = await JSONFilePreset<DBData>(dbPath, createInitialData());
+  const sqlitePath = path.join(userDataPath, SQLITE_DB_FILE_NAME);
+  db = await selectBackend(dbPath, sqlitePath);
+  console.log('Database path:', sqlitePath, '(SQLite；打开/迁移失败时自动回退 legacy JSON)');
 
   const normalized = normalizeStoredDBSnapshot(db.data);
   if (JSON.stringify(normalized) !== JSON.stringify(db.data)) {
