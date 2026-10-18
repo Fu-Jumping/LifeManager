@@ -1,5 +1,6 @@
 import type { DailyJournal } from '../types';
 import type { JournalLibraryAPI, JournalUpsertPayload } from '../global';
+import { isDevRuntime } from './devEnv';
 
 const FIGMA_JOURNALS_ROOT = 'G:/LifeManager/FigmaJournalsPreview';
 const FIGMA_JOURNALS_SAMPLE_PATH = `${FIGMA_JOURNALS_ROOT}/2026/2026-05-10.md`;
@@ -23,7 +24,7 @@ const buildFallbackJournal = (payload: JournalUpsertPayload): DailyJournal => ({
 });
 
 const isFigmaJournalsPreview = () =>
-  import.meta.env.DEV
+  isDevRuntime()
   && typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('lmVisualPage') === 'journals';
 

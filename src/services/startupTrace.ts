@@ -1,3 +1,5 @@
+import { isDevRuntime } from './devEnv';
+
 export const STARTUP_TRACE_QUERY_KEY = 'lmStartupTrace';
 
 export type StartupTraceMark =
@@ -32,7 +34,7 @@ export const isStartupTraceEnabled = (): boolean => {
   if (override === '0') return false;
   if (override === '1') return true;
 
-  return import.meta.env.DEV || getWindowTraceFlag();
+  return isDevRuntime() || getWindowTraceFlag();
 };
 
 export const markStartupTrace = (

@@ -1,9 +1,10 @@
 // src/services/notes.ts
 
 import type { FileNode, NotesAPI } from '../global';
+import { isDevRuntime } from './devEnv';
 
 export const isFigmaNotesPreview = () =>
-  import.meta.env.DEV
+  isDevRuntime()
   && typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('lmVisualPage') === 'notes';
 

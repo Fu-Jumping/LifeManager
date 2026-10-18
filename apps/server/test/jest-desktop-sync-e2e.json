@@ -14,7 +14,8 @@
     "<rootDir>/.codex/"
   ],
   "moduleNameMapper": {
-    "\\.(svg|png|jpe?g|gif|webp|ico)$": "<rootDir>/apps/server/test/support/fileMock.js"
+    "\\.(svg|png|jpe?g|gif|webp|ico)$": "<rootDir>/apps/server/test/support/fileMock.js",
+    "^\\./devEnv$": "<rootDir>/apps/server/test/support/devEnvStub.cjs"
   },
   "transform": {
     "^.+\\.(t|j)s$": [

@@ -18,6 +18,7 @@ import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration
 import { migrateLegacyRecurringTaskInstances } from './recurringTasks';
 import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
 import { invalidateRawDbSnapshot, readRawDbSnapshot } from './dbSnapshot';
+import { isDevRuntime } from './devEnv';
 
 export {
   DB_UPDATED_EVENT,
@@ -72,7 +73,7 @@ const isDeepEqual = (left: unknown, right: unknown): boolean => {
 };
 
 const getVisualFixtureDb = async (): Promise<DBData | null> => {
-  if (!import.meta.env.DEV || typeof window === 'undefined') {
+  if (!isDevRuntime() || typeof window === 'undefined') {
     return null;
   }
 
