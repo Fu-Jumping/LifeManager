@@ -2,7 +2,7 @@
 
 适用范围：快速建立对 LifeManager 的整体认识
 
-最后更新时间：2026-05-09
+最后更新时间：2026-10-18
 
 建议先读：`README.md`
 
@@ -34,7 +34,8 @@ LifeManager 的主体仍是桌面端个人成长与生活管理应用，但当�
 - TypeScript 5.9
 - Vite 7
 - Ant Design 6
-- lowdb 7
+- better-sqlite3 13（本地 SQLite 持久化主路径）
+- lowdb 7（JSON 回退路径）
 - Vitest 4 + React Testing Library
 - NestJS 11
 - Prisma + PostgreSQL
@@ -72,7 +73,7 @@ npm run test
 
 - `main.ts`：应用启动、窗口、IPC 注册、媒体/更新/窗口控制
 - `preload.ts`：向渲染进程暴露安全桥接 API
-- `db.ts`：lowdb 初始化和 DB 读写
+- `db.ts`：DB 初始化与读写（SQLite 主路径 + JSON 回退，见 `electron/storage/*`）
 - `notes.ts`：Notes 文件系统相关 IPC
 - `journalLibrary.ts`：日记库镜像与 IPC
 

@@ -2,17 +2,18 @@
 
 适用范围：理解 DB 结构、主数据源和镜像层
 
-最后更新时间：2026-06-06
+最后更新时间：2026-10-18
 
 建议先读：`ARCHITECTURE.md`
 
 ## 1. 核心 DB 类型
 
-主要类型位于 `src/types/index.ts`，总入口是：
+主要类型位于 `src/types/index.ts`，总入口是 `DBData`，共 26 个集合键（以下为 2026-10-18 权威清单，与 `src/types/index.ts:375-402` 对齐；`?` 标注可缺省键，缺省集合按空处理）：
 
 ```ts
 export interface DBData {
   tasks: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
   habits: Habit[];
   habitRecords: HabitRecord[];
   focusLogs: FocusLog[];
@@ -29,9 +30,35 @@ export interface DBData {
   dietFavorites?: DietFavorite[];
   waterRecords: DailyWater[];
   aiMemoryCards?: AIMemoryCard[];
+  aiChatSessions?: AIChatSession[];
+  aiChatMessages?: AIChatMessage[];
+  aiActionProposals?: AIActionProposal[];
+  aiActionExecutions?: AIActionExecution[];
+  aiAssistantProfiles?: AIAssistantProfile[];
+  aiExternalToolConfigs?: AIExternalToolConfig[];
+  reflectionLetters?: ReflectionLetter[];
   settings?: AppSettings;
 }
 ```
+
+清单构成：24 个数组集合（含 `taskOccurrences`）、1 个日期键对象映射 `journals`、1 个设置对象 `settings`。AI 相关集合共 7 个（`aiMemoryCards` / `aiChatSessions` / `aiChatMessages` / `aiActionProposals` / `aiActionExecutions` / `aiAssistantProfiles` / `aiExternalToolConfigs`），另有周信集合 `reflectionLetters`，它们与 `taskOccurrences`、`progressRecords`、`dailyStats`、`dietFavorites` 一样是可缺省键。
+
+### 1.1 存储形态（2026-10-18 SQLite 迁移后）
+
+主进程持久化引擎为单文件 SQLite（`%APPDATA%/lifemanager/lifemanager.db`，better-sqlite3 驱动，实现位于 `electron/storage/*`；SQLite 打开或迁移失败时回退 legacy JSON 路径）。类型结构与 IPC 契约不变，存储形态共 27 张表（定义见 `electron/storage/schema.ts`）：
+
+- `meta`：元数据键值表，持有 `schema_version` 与迁移审计记录 `migration_from_json`（源 md5、备份文件名、时间戳、应用版本、逐集合计数）。
+- `settings_kv`：`settings` 顶层字段逐键一行；`settings` 缺席时表为空、读回 undefined。
+- `journals`：唯一的日期键对象映射，以日期为主键一行一篇（`date TEXT PRIMARY KEY, payload`）。
+- 24 张实体表（数组集合每集合一张）：统一列为 `seq INTEGER PRIMARY KEY AUTOINCREMENT, ext_id TEXT, date TEXT, status TEXT, type TEXT, payload TEXT NOT NULL`，每张附 `ext_id` 唯一部分索引与 `date` / `status` 普通索引。
+
+关键原则：
+
+- **payload 是记录唯一真源**：每条记录以 JSON 文本整行存储，完整保真；`ext_id / date / status / type` 列由各集合的抽取配置（`COLLECTION_EXTRACTORS`）从 payload 字段路径提取，是派生的信息性索引列，缺字段存 NULL，不参与真源判定，仅服务未来按日期/状态/类型的查询。
+- 本轮明确不做 FTS5 全文检索，仅预留列化字段（迁移计划硬红线）。
+- 写入策略为单事务全量落库（各表 DELETE + 批量 INSERT）；契约是整集合替换，行级增量写留作后续优化。
+- **语义微差**：SQLite 路径下 `db:read` 返回的 DBData 恒为 26 键全集（空集合为空数组、`journals` 为 `{}`、`settings` 缺席时为 undefined）；JSON 回退路径下从未写入的可缺省键保持缺席。渲染端 `ensureArray` 补齐使两种形状对页面等价。
+- 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件，复制 `lifemanager.db` 单文件即备份；用户可见导出仍为渲染层整库 JSON 快照。
 
 ## 2. 高频业务模型
 
@@ -158,9 +185,9 @@ export interface DailyJournal {
 
 ## 3. Source of truth 规则
 
-### 3.1 lowdb 主数据
+### 3.1 主进程存储层主数据
 
-以下通常以 lowdb 为唯一主数据源：
+以下集合以主进程存储层（SQLite 主路径）为唯一主数据源：
 
 - tasks
 - habits

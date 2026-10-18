@@ -15,7 +15,7 @@ graph TD
     D[页面层]
     E[组件层]
     F[命令 / 服务 / 仓储]
-    G[lowdb 本地数据]
+    G[本地数据库 SQLite]
     H[Notes 文件工作区]
     I[JournalLibrary 镜像工作区]
     J[AI 解析与提供商链路]
@@ -51,7 +51,7 @@ LifeManager 的桌面端不是单页脚本，而是按职责分成几层：
 - 本地文件与目录选择
 - 安全存储 API Key
 - Notes / JournalLibrary 文件系统操作
-- lowdb 读写
+- 本地数据读写（SQLite 单文件数据库）
 - AI provider 调用与解析
 
 它不负责页面展示。
@@ -106,8 +106,8 @@ graph LR
 
 ## 本地数据层
 
-桌面端的结构化数据主源仍然是 lowdb。  
-这意味着大多数页面都围绕同一份本地 JSON 数据工作，例如：
+桌面端的结构化数据统一存进一个本地单文件数据库（SQLite 格式，位于系统用户数据目录，应用关闭后整个数据库就是这一个文件）。  
+这意味着大多数页面都围绕同一份本地数据工作，例如：
 
 - 任务
 - 习惯
@@ -127,7 +127,7 @@ sequenceDiagram
     participant P as 页面
     participant C as Command / Service
     participant E as Electron / DB
-    participant D as lowdb
+    participant D as 本地数据库
 
     U->>P: 点击按钮 / 提交表单
     P->>C: 调用命令或服务
@@ -245,7 +245,7 @@ Notes 与 JournalLibrary 使用了相似的编辑体验，但不是同一套数�
 
 - 应用外壳：`src/App.tsx`
 - 主进程与预加载：`electron/main.ts`、`electron/preload.ts`
-- lowdb 与本地 DB：`electron/db.ts`、`src/services/db.ts`
+- 本地存储与本地 DB：`electron/db.ts`、`electron/storage/*`、`src/services/db.ts`
 - AI 解析：`electron/ai/parseInput.ts`
 - 页面主体：`src/pages/*`
 - 用户选项与强调色：`src/components/UserOptionsModalContent.tsx`、`src/styles/themes.css`、`src/index.css`

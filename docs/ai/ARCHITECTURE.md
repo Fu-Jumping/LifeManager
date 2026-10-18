@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-06-06
+最后更新时间：2026-10-18
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -136,13 +136,13 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 
 ## 5. 数据流
 
-### 5.1 通用 lowdb 数据流
+### 5.1 通用数据流（主进程存储层）
 
 典型路径：
 
 1. 页面从 `src/services/db.ts` 读取或更新数据
 2. `services/db.ts` 调用 `window.electronAPI`
-3. 主进程 `electron/db.ts` 写入 lowdb
+3. 主进程 `electron/db.ts` 经统一存储句柄（`{ data, write }`）写入存储层：当前主路径是单文件 SQLite 数据库（`electron/storage/sqliteStore.ts`，落点 `%APPDATA%/lifemanager/lifemanager.db`）；SQLite 打开或迁移失败时回退 legacy JSON 路径（lowdb，`db.json`），详见 5.7
 4. 渲染进程通过自定义事件刷新本地状态
 
 补充约束：
@@ -168,7 +168,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 2. `src/services/journalLibrary.ts`
 3. `window.journalLibraryAPI`
 4. `electron/journalLibrary.ts`
-5. lowdb `journals` 与 Markdown 镜像同步
+5. 存储层 `journals`（SQLite `journals` 表）与 Markdown 镜像同步
 
 ### 5.4 正式同步流
 
@@ -222,6 +222,19 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 悬浮窗窗口本体使用非透明、非白色背景、`roundedCorners:true` 与 `thickFrame:true`，让 Windows 原生窗口边缘和四角负责真实 resize 命中；入口层和 renderer 层必须保证 `html / body / #root / main` 使用同源 chrome 背景并填满视口，不自绘第二套固定外框、白边或描线。renderer 使用整卡 `-webkit-app-region: drag` 交给 Electron 原生拖动，按钮区 `no-drag`；renderer 不再渲染贴边 resize 热区，也不在 `pointermove` 中高频调用窗口 move/resize IPC。
 - 主窗口全屏沉浸时，悬浮窗由主进程隐藏；退出全屏后按用户本轮打开状态恢复。
 
+### 5.7 存储引擎与首启迁移
+
+主进程业务数据库的持久化引擎与迁移规则（实施计划见 `docs/plans/2026-10-18-storage-sqlite-migration-plan.md`，实现位于 `electron/storage/*`）：
+
+- 存储引擎：单文件 SQLite 数据库（better-sqlite3 驱动，落点 `%APPDATA%/lifemanager/lifemanager.db`）。业务真源仍是内存 `DBData` 快照与 IPC「整库快照进出」契约；SQLite 中每条记录的真源是其 `payload` JSON 文本列，`ext_id / date / status / type` 只是派生的信息性索引列。27 张表与集合的映射见 `DATA_MODEL.md`「存储形态」。
+- 兼容壳：`electron/db.ts` 的 `getMainDB()` 返回与 lowdb 句柄结构兼容的 `{ data, write }`（`electron/storage/sqliteStore.ts` 的 `StoreHandle`），`main.ts` / `journalLibrary.ts` / `focusSessionCommandAdapter.ts` 等旁路消费方零改动。
+- backend 选择（`setupDB` 三分支，任何 SQLite 打开或迁移失败统一回退 legacy JSON 路径并 `console.error` 详情）：
+  1. `lifemanager.db` 存在 → 直接打开；打开失败（损坏 / 占用）→ 归档为 `lifemanager.db.corrupt-<时间戳>` 后建新空库并明确提示（含从 `db.json.pre-sqlite-<时间戳>` 恢复的指引），不静默、不回退 JSON（此时已无 JSON 源）。
+  2. 仅 `db.json` 存在 → 首启自动迁移（`electron/storage/jsonMigrator.ts`）。
+  3. 都不存在（全新安装）→ 新建库并种入 26 键空库 + 三个 starter habits（对齐旧 JSON 路径的初始数据）。
+- 首启自动迁移：只认 `db.json` 本体（目录内 `db.json.import-backup-*` 旧快照与仓库内评测快照一律不作为迁移基线）；迁移前复制备份 `db.json.pre-sqlite-<时间戳>` 并写同名 `.md5`；单事务写库后做「内存比对 + 重连读回比对」双层校验，通过后删除原 `db.json`（其逐字节备份即唯一备份）；任一步失败删除半成品库并回退 JSON 路径，全程幂等（已有可用库时直接跳过，不重复导入）。
+- 备份口径：SQLite 显式保持默认 DELETE journal 模式（不启用 WAL），保证「应用关闭后数据库就是单个自洽文件」——机器级备份与评测备份只需复制 `lifemanager.db` 单文件并比对 md5；用户可见导出仍走渲染层整库 JSON 快照，导入 / 导出对用户零感知。
+
 ## 6. 当前关键边界
 
 ### 6.1 Source of truth
@@ -229,7 +242,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `DBData.journals` 是日记主数据
 - Journal Markdown 文件是镜像层
 - Notes 文件系统是独立工作区
-- 专注会话运行态是主进程 `focusSessionRuntime`，专注记录持久化仍落回 lowdb 并复用 `src/commands/focus.ts`
+- 专注会话运行态是主进程 `focusSessionRuntime`，专注记录持久化仍落回主进程存储层（SQLite 主路径）并复用 `src/commands/focus.ts`
 
 ### 6.2 页面复用边界
 

@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-08-19
+最后更新时间：2026-10-18
 
 ## 1. 规则优先级与目标
 
@@ -2134,3 +2134,15 @@
 - 落地动作：`.aiwb-workspace` 删除 margin/边框/圆角/阴影，`.aiwb-root` 底色改白，对话区与详情栏以 1px 分隔线区分，notice 通栏化；正文/气泡/输入框 15px、基准 14px、卡片标题 14、弱化信息 12；头像 36、卡片图标盒 32、发送钮 38、启动卡图标盒 44、页签轨 64、详情面板 460、正文列 760；同步 ChatMessageList/ComposerBar/ChatInfoBar/InspectorPanel/ChatShell/chatCards/ActionProposalCards 内联图标与 ai-workbench-tokens 令牌；实施计划见 docs/plans/2026-10-12-ai-assistant-cardless-workspace-proportion-plan.md。
 - 后续约束：AI 助手页不得恢复「外圈底色 + 圆角 + 阴影」的浮动工作区卡片形态（2026-10-11「不得恢复固定高度悬浮大卡片」继续有效且加强为彻底去卡片）；正文字号不得回退到 13px 以下、图标不得回退到 12px 以下尺度；消息 / 动作 / 编排 / 持久化合同与 testid、aria-label 不随视觉改版变动。
 - 关联模块：AIAssistant / ai-workbench-tokens / ChatShell / ChatMessageList / ComposerBar / InspectorPanel / chatCards / ActionProposalCards
+
+- 日期：2026-10-18
+- 对话类型：关键约束 / 存储迁移硬红线（lowdb JSON → SQLite 迁移，计划 `docs/plans/2026-10-18-storage-sqlite-migration-plan.md`）
+- 对话摘要：主进程业务数据库从整文件 JSON（lowdb）迁移为单文件 SQLite（`%APPDATA%/lifemanager/lifemanager.db`，better-sqlite3 驱动，JSON 路径保留为回退）。本轮确立四条长期硬红线，后续任何涉及本地存储、打包、备份、密钥的改动都必须遵守。
+- 落地动作：按计划切片实施存储层（`electron/storage/*`：schema / collectionCodec / sqliteStore / jsonMigrator）、`electron/db.ts` backend 三分支选择与首启自动迁移、迁移流程测试；同步 `docs/ai/ARCHITECTURE.md`、`docs/ai/DATA_MODEL.md`、`docs/ai/TESTING.md` 等口径文档。
+- 后续约束（硬红线）：
+  1. FTS5 全文检索延后：本轮只按混合路线预留 `ext_id / date / status / type` 列化字段，不建任何 FTS5 表；启用全文检索必须作为独立计划切片先行拍板。
+  2. 密文不入库：safeStorage 加密的 API Key 密文只留在 electron-store 的 `config.json`，不得明文落库、不得写入 SQLite、不得改变其读取路径（`electron/ai/secretStore.ts` 零改动）。
+  3. 渲染层零改动：存储引擎替换不触碰 `src/**`、`electron/preload.ts`、`index.html`；6 个 `db:*` IPC 通道与 `db:updated` 广播语义逐字保持，任何后续存储演进也不得打破该契约。
+  4. 迁移基线只认 `%APPDATA%/lifemanager/db.json` 本体：目录内 `db.json.import-backup-*` 旧快照与仓库内 `artifacts/eval-backup-*` 评测快照一律不作为迁移基线；迁移必须幂等（已有可用库时跳过），迁移前自动备份 `db.json.pre-sqlite-<ts>` 并记录 md5，失败自动回退 JSON 路径。
+- 防复犯检查项：改存储层前先读 `docs/ai/DATA_MODEL.md`「存储形态」（payload JSON 文本列是记录唯一真源，列化字段只是派生索引）；做备份 / 评测备份时以「关闭应用后复制 `lifemanager.db` 单文件 + md5」为准，不再按旧 `db.json` 口径操作；验收时必须核查 `git diff` 不含 `apps/server/`、`src/`、`electron/preload.ts`、`index.html`。
+- 关联模块：electron/storage / electron/db.ts / docs/ai/DATA_MODEL.md 存储形态 / docs/ai/TESTING.md 迁移演练 / docs/plans/2026-10-18-storage-sqlite-migration-plan.md

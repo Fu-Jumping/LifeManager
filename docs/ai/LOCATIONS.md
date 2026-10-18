@@ -209,7 +209,7 @@
 - 习惯页日期选择器必须继续走 greenhouse `DatePicker` 浮层，不要恢复原生日期输入。
 - 习惯卡近 7 天记录必须读取真实 `HabitRecord`；项目陪跑主界面不得显示固定占位记录点或固定数字。
 - 项目陪跑范围内空卡默认走 `GeneratedEmptyState` + 页面级生成贴图，不要回退 AntD 默认 `Empty`。
-- 进度任务、习惯、倒计时继续使用各自 command / repository / lowdb 边界，不要为了统一视觉合并数据模型。
+- 进度任务、习惯、倒计时继续使用各自 command / repository / 主进程存储层边界，不要为了统一视觉合并数据模型。
 - 进度任务只在项目陪跑内使用摘要、项目卡和记录流；任务管理页不再暴露旧 `进度` 视图入口，历史 `progress` activeView 会回退到列表。
 - `.figma/98_240`、`.figma/98_684` 只作设计证据；运行时代码只能引用已迁移资产。
 
@@ -360,7 +360,7 @@
 
 - 健康记录页是 scenic/full-bleed 页面，但不使用 shared greenhouse background；睡眠和饮食/饮水使用各自 health Figma 背景。
 - 页面根、scene 壳、hero、主舞台外壳不得成为业务滚动容器；历史列表、导入预览、饮食时间线、录入表单、右栏和常吃列表等业务滚动必须使用 `useTransientScrollbar`。
-- 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把 lowdb 写入逻辑散回页面层。
+- 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把主进程存储层（SQLite）写入逻辑散回页面层。
 
 ## 8. 我想改用户选项分组、字段布局或 AI 连接测试反馈
 

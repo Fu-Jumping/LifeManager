@@ -741,6 +741,15 @@ UI 实现注意：
 - 打卡数值语义（R28）：`prompts.ts` 录入规则「用户报告了一次已完成的打卡或补卡」段——个数与时长都算 value（「今天运动了45分钟」→ 45，不按习惯目标裁剪），活动词与证据中现有习惯同名/明显同域时直接绑定（可带 selectedHabitId）不反问，仅笼统「打卡了」才反问
 - 对应测试：`src/services/weeklyReflectionPack.test.ts` / `src/shared/ai/prompts.reflection.test.ts` / `src/shared/ai/prompts.system.test.ts` / `src/services/aiChatOrchestrator.test.ts`
 
+### 4.8 评测环境准备与数据备份口径（2026-10-18 SQLite 迁移后生效）
+
+跑真实大模型评测前后的数据备份/恢复，按以下现行口径执行：
+
+- 关闭应用 → 复制 `%APPDATA%/lifemanager/lifemanager.db` 单文件 + 记录 md5（或 `npm run migrate -- --dump-json <outPath>` 只读导出备份格式 JSON 后对其 md5）+ `config.json` 照旧复制并比对 md5 → 评测结束后关闭应用再恢复。
+- SQLite 显式保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库是单个自洽文件，「复制即备份」与旧 JSON 口径等价。
+- 安全存储的 API Key 密文始终只在 `config.json`（Electron 安全存储），不进入 SQLite，评测备份恢复时照旧以 `config.json` 为准。
+- 历史评测记录（2.1.10–2.1.16 各节及历史 `docs/plans/*`）中的「复制 `db.json` + `config.json` + md5」为当时口径的历史痕迹，不回改；现行口径以本节为准。
+
 ## 5. 高频测试入口
 
 - `electron/ai/parseInput.test.ts`

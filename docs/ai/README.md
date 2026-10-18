@@ -2,7 +2,7 @@
 
 适用范围：本仓库内的 Claude / Codex / Cursor / Trae 等 AI 编程工具
 
-最后更新时间：2026-06-07
+最后更新时间：2026-10-18
 
 ## 1. 推荐读取顺序
 
@@ -153,7 +153,7 @@
 
 ### `ARCHITECTURE.md`
 
-解释 Electron 主进程、预加载、渲染进程、IPC、文件系统、lowdb，以及 `apps/server` 同步服务端的边界关系。
+解释 Electron 主进程、预加载、渲染进程、IPC、文件系统、本地存储层（SQLite 持久化主路径 + JSON 回退），以及 `apps/server` 同步服务端的边界关系。
 
 ### `FEATURE_MAP.md`
 

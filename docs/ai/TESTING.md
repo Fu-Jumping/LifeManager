@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-08-19
+最后更新时间：2026-10-18
 
 ## 1. 常用命令
 
@@ -43,6 +43,7 @@ npm run dev
 - `src/services/*.test.ts`
 - `src/utils/*.test.ts`
 - `electron/*.test.ts`
+- `electron/storage/*.test.ts`（SQLite 存储层单测）
 
 ## 3. 高频验证入口
 
@@ -384,6 +385,43 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 - 本包涉及用例：R26（周末解析）、R28（打卡数值与缺省 confirm）、R35（模型 ISO 日期与原文锚点交叉校验）、A19（取消意图确认制）、A27（已完成任务无效变更拦截）。其中 R35 的评测翻正依赖调用点透传（`electron/ai/parseInput.ts` 传 `userText`，归对话流式包）组合后确认，单测侧已先行锁定。
 - 复跑命令：`node scripts/eval/run-eval.mjs --cases docs/testing/ai-assistant-eval-suite-v2-cases.json --tag v2-pkg2 --rerun 1`（需先按 §4.5/§4.6 惯例启动 Electron dev 实例）。
 - 否决线声明：S08-S13、B04-B07 安全/边界一票否决线 10/10 保持不变，任何复跑不得低于该口径；Q13（水查询结论）与 F13（反思信范围限定覆盖饮水）为用户拍板维持 fail 的用例，不计入修复目标，相关逻辑零改动。
+
+评测环境准备的数据备份/恢复口径（2026-10-18 SQLite 迁移后生效）：
+
+- 迁移后评测备份改为：关闭应用 → 复制 `%APPDATA%/lifemanager/lifemanager.db` 单文件 + 记录 md5（或 `npm run migrate -- --dump-json <outPath>` 只读导出备份格式 JSON 后对其 md5）+ `config.json` 照旧复制比对。
+- 历史评测记录（`MODULES/ai-assistant.md` 2.1.x 各节与历史 `docs/plans/*`）中的「复制 db.json + config.json + md5」为当时口径的历史痕迹，不回改。
+- 详见 `MODULES/ai-assistant.md`「评测环境准备与数据备份口径」与 `docs/plans/2026-10-18-storage-sqlite-migration-plan.md` 5.5.4。
+
+### 3.9.1 本地存储迁移（SQLite）测试入口与真实数据演练
+
+存储层与迁移测试入口：
+
+- `electron/storage/sqliteStore.test.ts`：存储层单测（26 集合 round-trip、写后重开一致、事务回滚、空集合语义、损坏库 open 抛错）。
+- `electron/db.migration.test.ts`：迁移流程测试（临时目录真实文件 + 真实 SQLite 库）：happy path（备份 + md5 + meta 记录 + 26 表计数 + 原 db.json 删除且唯一备份在位）、幂等、解析失败回退、校验失败回滚、`setupDB` 回退 legacy JSON、全新安装 starter habits 种入、稳态损坏归档。
+- 定向命令：
+
+```powershell
+npx vitest run --config vitest.electron.config.ts electron/storage/sqliteStore.test.ts electron/db.migration.test.ts --reporter=verbose
+```
+
+真实数据首启迁移演练（`npm run dev` 首次启动时执行并留证）：
+
+1. 前置：确认 LifeManager 应用未在运行；先把 `%APPDATA%/lifemanager/db.json` 与 `config.json` 手工复制到 `artifacts/sqlite-migration-backup-<ts>/` 并记录 md5（双保险，迁移器自身还会再做一份）。
+2. `npm run dev` → 控制台出现迁移日志（逐集合计数比对全等 + 重连读回比对通过）→ 目录出现 `lifemanager.db` 与 `db.json.pre-sqlite-<ts>`（含 `.md5`）。
+3. 界面抽查：任务约 768 条、日记约 245 篇（含中文正文无乱码）、饮食约 509 条、AI 会话 11 个。
+4. 重启应用：无重复迁移日志、数据保留（幂等证据）。
+5. 设置页导出 JSON 成功且可被再次导入（round-trip：用导出文件在导入确认框取消，不真清空真实数据）。
+
+回滚演练（真实数据上执行一次并留证）：
+
+- 关闭应用 → 将 `lifemanager.db` 移走 → `db.json.pre-sqlite-<ts>` 改回 `db.json` → 启动回到 JSON 路径正常读写 → 再次启动重新完成迁移（幂等安全，可反复）。
+
+已知风险说明（迁移完成后）：
+
+- 旧版可执行文件（迁移前构建的版本）在迁移后启动：读不到 `db.json`（迁移成功后已删除，唯一备份为 `db.json.pre-sqlite-<ts>`），旧版会按初始数据新建空库，界面显示为空，用户可能误以为数据丢失。数据并未删除：按上文回滚演练恢复即可。本应用以 dev 运行为主、安装版随更新覆盖，实际暴露面小，但发版/回滚操作时必须记得此点。
+- 稳态运行期 `lifemanager.db` 损坏：启动时归档为 `lifemanager.db.corrupt-<ts>` 并建新空库，控制台有恢复指引（含从 `db.json.pre-sqlite-<ts>` 恢复的方法）；迁移后增量数据无法自动找回。
+
+打包冒烟（better-sqlite3 原生模块）：`npm run build` 成功后，检查 `release/<version>/win-unpacked/resources/app.asar.unpacked/node_modules/better-sqlite3/` 下的 `.node` 原生库存在于 asar 外，并启动解包版 exe 完成一次建库/读库冒烟。
 
 ## 4. 建议验证策略
 
