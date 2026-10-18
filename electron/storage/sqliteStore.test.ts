@@ -1,0 +1,923 @@
+// @vitest-environment node
+// electron/storage/sqliteStore.test.ts —— S1 存储层单测
+// （docs/plans/2026-10-18-storage-sqlite-migration-plan.md §8.1 步骤 6 / §8.1 步骤 3 的抽取器配对断言）
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
+import type { AppSettings, DBData } from '../../src/types';
+import {
+  ARRAY_COLLECTIONS,
+  DB_COLLECTIONS,
+  KV_COLLECTIONS,
+  MAP_COLLECTIONS,
+  SCHEMA_DDL,
+  SCHEMA_VERSION,
+  ensureSchema,
+  readSchemaVersion,
+} from './schema';
+import {
+  decodeEntityRows,
+  decodeJournals,
+  decodeSettings,
+  encodeEntityRow,
+  encodeJournals,
+  encodeSettings,
+  extractColumnValue,
+  readFieldPath,
+} from './collectionCodec';
+import { SqliteStore, type StoreHandle } from './sqliteStore';
+
+const ISO = '2026-10-18T08:00:00.000Z';
+
+/* ------------------------------------------------------------------ */
+/* 临时目录管理                                                         */
+/* ------------------------------------------------------------------ */
+
+const tempDirs: string[] = [];
+
+const makeTempDir = (prefix = 'lm-sqlite-store-'): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+const makeTempDbPath = (): string => path.join(makeTempDir(), 'lifemanager.db');
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows 下文件句柄可能延迟释放，清理失败不作为测试失败依据
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* 夹具：26 集合全量 DBData 快照                                        */
+/* ------------------------------------------------------------------ */
+
+const fixtureSettings = {
+  general: { username: '小付', theme: 'emerald' },
+  companion: {
+    useCustomName: false,
+    tone: 'gentle',
+    nameUsage: 'balanced',
+    lateNightCare: true,
+    focusCare: true,
+  },
+  schedule: {
+    startHour: 8,
+    endHour: 23,
+    startOfWeek: 1,
+    dayStartHour: 5,
+    timeFormat: '24h',
+    dateFormat: 'YYYY-MM-DD',
+    dateSeparator: '-',
+  },
+  focus: {
+    defaultDuration: 25,
+    allowManualEntry: true,
+    sounds: { volume: 0.5 },
+    display: {
+      clockMode: 'timer',
+      clockHourCycle: '24h',
+      showClockSeconds: false,
+      fontFamily: 'default',
+      timeSize: 'normal',
+    },
+  },
+  notifications: {
+    dailySummary: { enabled: true, time: '21:30' },
+    focusReminder: { enabled: false, interval: 45 },
+  },
+  interface: { showSplashScreen: true, closeAction: 'ask' },
+  diet: { dailyWaterGoal: 2000 },
+  dailySummary: {
+    sections: {
+      sleep: true,
+      focus: true,
+      diet: true,
+      journal: true,
+      tasks: true,
+      projectProgress: true,
+      habits: true,
+      tomorrowTasks: true,
+    },
+  },
+  sync: {},
+  ai: {
+    providerPreset: 'openai-compatible',
+    enableStreaming: true,
+    allowWellnessWrites: true,
+    lastValidatedAt: null,
+    lastValidation: null,
+  },
+} as unknown as AppSettings;
+
+const buildFixtureData = (): DBData => ({
+  tasks: [
+    {
+      id: 'task-1',
+      title: '写周报',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+      planDate: '2026-10-18',
+      dateMode: 'single',
+      quadrant: 'q2',
+      projectMeta: { kind: 'stage', status: 'in_progress' },
+    },
+    {
+      id: 'task-2',
+      title: '复习英语',
+      status: 'completed',
+      isDailyPlan: true,
+      timeSpent: 25,
+      createdAt: ISO,
+      updatedAt: ISO,
+      planDate: '2026-10-17',
+      dateMode: 'recurring',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    },
+  ],
+  taskOccurrences: [
+    {
+      id: 'occ-1',
+      taskId: 'task-2',
+      occurrenceDate: '2026-10-17',
+      statusOverride: 'completed',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  habits: [
+    {
+      id: '1',
+      title: '早起',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      timeOfDay: 'morning',
+      icon: 'Sun',
+      color: '#f59e0b',
+      archived: false,
+      createdAt: ISO,
+      updatedAt: ISO,
+      deletedAt: null,
+    },
+  ],
+  habitRecords: [
+    { id: 'hr-1', habitId: '1', date: '2026-10-17', value: 1, completed: true, createdAt: ISO },
+  ],
+  focusLogs: [
+    {
+      id: 'focus-1',
+      taskId: 'task-1',
+      date: '2026-10-18',
+      startTime: '09:00',
+      endTime: '09:30',
+      duration: 30,
+      tag: '写作',
+      content: '专注写周报',
+      createdAt: ISO,
+    },
+  ],
+  progressRecords: [
+    {
+      id: 'pr-1',
+      taskId: 'task-2',
+      date: '2026-10-17',
+      unitType: 'minute',
+      delta: 25,
+      source: 'manual',
+      createdAt: ISO,
+    },
+  ],
+  countdowns: [
+    { id: 'cd-1', title: '考研初试', targetDate: '2026-12-19', category: '考试', createdAt: ISO },
+  ],
+  journals: {
+    '2026-10-17': {
+      date: '2026-10-17',
+      lifeLog: '完成了存储层迁移计划的撰写。',
+      showInLibrary: true,
+      updatedAt: ISO,
+    },
+    '2026-10-18': {
+      date: '2026-10-18',
+      lifeLog: '中文 "双引号" 与 \'单引号\'、换行\n以及 emoji 😀 都要保真。',
+      updatedAt: ISO,
+    },
+  },
+  dailyStats: [{ date: '2026-10-18', focusDuration: 30 }],
+  courses: [
+    {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#3b82f6',
+      schedule: [
+        {
+          id: 'sched-1',
+          dayOfWeek: 1,
+          startTime: '08:00',
+          endTime: '09:40',
+          weekType: 'all',
+          startWeek: 1,
+          endWeek: 16,
+        },
+      ],
+      semesterId: 'sem-1',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  courseExceptions: [
+    {
+      id: 'ce-1',
+      courseId: 'course-1',
+      originalDate: '2026-10-19',
+      type: 'cancel',
+      reason: '调休',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  semesters: [
+    {
+      id: 'sem-1',
+      name: '2026 秋季学期',
+      startDate: '2026-09-07',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  weeklyReviews: [
+    {
+      id: 'wr-1',
+      startDate: '2026-10-12',
+      endDate: '2026-10-18',
+      content: '本周完成了存储层第一切片。',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  sleepRecords: [
+    {
+      id: 'sleep-1',
+      date: '2026-10-17',
+      bedTime: '23:30',
+      wakeTime: '07:00',
+      duration: 450,
+      quality: 4,
+      tags: [],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  dietRecords: [
+    {
+      id: 'diet-1',
+      date: '2026-10-18',
+      time: '12:00',
+      type: 'lunch',
+      name: '番茄炒蛋',
+      tags: ['homemade'],
+      feeling: 'perfect',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  dietFavorites: [
+    { id: 'df-1', name: '番茄炒蛋', icons: [], tags: ['homemade'], createdAt: ISO, updatedAt: ISO },
+  ],
+  waterRecords: [
+    {
+      id: 'water-1',
+      date: '2026-10-18',
+      amount: 1500,
+      goal: 2000,
+      goalUpdatedAt: ISO,
+      intakes: [
+        { intakeId: 'wi-1', time: '08:00', amount: 300, createdAt: ISO, updatedAt: ISO },
+      ],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  reflectionLetters: [
+    {
+      id: 'rl-1',
+      weekStart: '2026-10-12',
+      weekEnd: '2026-10-18',
+      generatedAt: ISO,
+      observations: [
+        { dimension: 'task', text: '任务完成度良好', dataStatus: 'sufficient', evidence: [] },
+      ],
+      suggestedAction: { title: '保持节奏', status: 'suggested' },
+      encouragement: '继续加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  aiMemoryCards: [
+    {
+      id: 'mem-1',
+      kind: 'preference',
+      title: '偏好中文沟通',
+      summary: '用户偏好中文大白话解释',
+      confidence: 0.9,
+      riskLevel: 'low',
+      sourceRefs: [],
+      status: 'active',
+      createdAt: ISO,
+      updatedAt: ISO,
+      deletedAt: null,
+      lastConfirmedAt: null,
+      lastUsedAt: null,
+    },
+  ],
+  aiChatSessions: [
+    {
+      id: 'session-1',
+      title: '周报助手',
+      source: 'ai-assistant',
+      activeDate: '2026-10-18',
+      createdAt: ISO,
+      updatedAt: ISO,
+      archivedAt: null,
+    },
+  ],
+  aiChatMessages: [
+    {
+      id: 'msg-1',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: ISO,
+      text: '帮我写周报',
+      blocks: [{ kind: 'text', text: '好的' }],
+      status: 'complete',
+    },
+  ],
+  aiActionProposals: [
+    {
+      id: 'ap-1',
+      sessionId: 'session-1',
+      messageId: 'msg-1',
+      toolName: 'task-create-command',
+      title: '创建任务',
+      summary: '创建「写周报」任务',
+      arguments: { title: '写周报' },
+      riskLevel: 'low',
+      executionMode: 'confirm',
+      confidence: 0.8,
+      targetRefs: [],
+      createdAt: ISO,
+      status: 'pending',
+    },
+  ],
+  aiActionExecutions: [
+    {
+      id: 'ae-1',
+      proposalId: 'ap-1',
+      executedAt: ISO,
+      executor: 'user-confirmed',
+      commandName: 'task-create-command',
+      resultSummary: '已创建任务',
+      undoAvailable: true,
+    },
+  ],
+  aiAssistantProfiles: [
+    {
+      id: 'profile-1',
+      name: '默认助手',
+      systemPrompt: '你是生活助手',
+      defaultRuntimeSettings: { mode: 'standard', model: 'test-model' },
+      defaultToolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  aiExternalToolConfigs: [
+    { id: 'tool-1', kind: 'webSearch', name: '网页搜索', enabled: true, privacyMode: 'local-only' },
+  ],
+  settings: fixtureSettings,
+});
+
+const buildEmptySnapshot = (): DBData => {
+  const snapshot: Record<string, unknown> = {};
+  for (const collection of DB_COLLECTIONS) {
+    if (MAP_COLLECTIONS.includes(collection as (typeof MAP_COLLECTIONS)[number])) {
+      snapshot[collection] = {};
+    } else if (KV_COLLECTIONS.includes(collection as (typeof KV_COLLECTIONS)[number])) {
+      snapshot[collection] = undefined;
+    } else {
+      snapshot[collection] = [];
+    }
+  }
+  return snapshot as unknown as DBData;
+};
+
+/* ------------------------------------------------------------------ */
+/* 夹具：每集合抽取器配对断言数据                                        */
+/*（字段路径与 expectations 逐一对照 src/types/index.ts 与 src/types/ai.ts）*/
+/* ------------------------------------------------------------------ */
+
+interface ExtractorCase {
+  collection: (typeof ARRAY_COLLECTIONS)[number];
+  record: Record<string, unknown>;
+  expected: { ext_id: string | null; date: string | null; status: string | null; type: string | null };
+}
+
+const EXTRACTOR_CASES: readonly ExtractorCase[] = [
+  {
+    collection: 'tasks',
+    record: { id: 't1', planDate: '2026-10-18', status: 'todo', dateMode: 'single' },
+    expected: { ext_id: 't1', date: '2026-10-18', status: 'todo', type: 'single' },
+  },
+  {
+    collection: 'taskOccurrences',
+    record: { id: 'occ1', occurrenceDate: '2026-10-18', statusOverride: 'skipped' },
+    expected: { ext_id: 'occ1', date: '2026-10-18', status: 'skipped', type: null },
+  },
+  {
+    collection: 'habits',
+    record: { id: 'h1', archived: true, type: 'time' },
+    expected: { ext_id: 'h1', date: null, status: 'true', type: 'time' },
+  },
+  {
+    collection: 'habitRecords',
+    record: { id: 'hr1', date: '2026-10-18', completed: true },
+    expected: { ext_id: 'hr1', date: '2026-10-18', status: 'true', type: null },
+  },
+  {
+    collection: 'focusLogs',
+    record: { id: 'f1', date: '2026-10-18', tag: '阅读' },
+    expected: { ext_id: 'f1', date: '2026-10-18', status: null, type: '阅读' },
+  },
+  {
+    collection: 'progressRecords',
+    record: { id: 'p1', date: '2026-10-18', unitType: 'minute' },
+    expected: { ext_id: 'p1', date: '2026-10-18', status: null, type: 'minute' },
+  },
+  {
+    collection: 'countdowns',
+    record: { id: 'c1', targetDate: '2026-12-19', category: '考试' },
+    expected: { ext_id: 'c1', date: '2026-12-19', status: null, type: '考试' },
+  },
+  {
+    collection: 'dailyStats',
+    record: { date: '2026-10-18', focusDuration: 120 },
+    expected: { ext_id: null, date: '2026-10-18', status: null, type: null },
+  },
+  {
+    collection: 'courses',
+    record: { id: 'course1', name: '高等数学' },
+    expected: { ext_id: 'course1', date: null, status: null, type: null },
+  },
+  {
+    collection: 'courseExceptions',
+    record: { id: 'ce1', originalDate: '2026-10-18', type: 'cancel' },
+    expected: { ext_id: 'ce1', date: '2026-10-18', status: null, type: 'cancel' },
+  },
+  {
+    collection: 'semesters',
+    record: { id: 's1', startDate: '2026-09-07', isCurrent: true },
+    expected: { ext_id: 's1', date: '2026-09-07', status: 'true', type: null },
+  },
+  {
+    collection: 'weeklyReviews',
+    record: { id: 'w1', startDate: '2026-10-12' },
+    expected: { ext_id: 'w1', date: '2026-10-12', status: null, type: null },
+  },
+  {
+    collection: 'sleepRecords',
+    record: { id: 'sl1', date: '2026-10-17', source: 'import-huawei' },
+    expected: { ext_id: 'sl1', date: '2026-10-17', status: null, type: 'import-huawei' },
+  },
+  {
+    collection: 'dietRecords',
+    record: { id: 'd1', date: '2026-10-18', type: 'lunch' },
+    expected: { ext_id: 'd1', date: '2026-10-18', status: null, type: 'lunch' },
+  },
+  {
+    collection: 'dietFavorites',
+    record: { id: 'df1', name: '番茄炒蛋' },
+    expected: { ext_id: 'df1', date: null, status: null, type: null },
+  },
+  {
+    collection: 'waterRecords',
+    record: { id: 'wa1', date: '2026-10-18' },
+    expected: { ext_id: 'wa1', date: '2026-10-18', status: null, type: null },
+  },
+  {
+    collection: 'aiMemoryCards',
+    record: { id: 'am1', status: 'active', kind: 'preference' },
+    expected: { ext_id: 'am1', date: null, status: 'active', type: 'preference' },
+  },
+  {
+    collection: 'aiChatSessions',
+    record: { id: 'acs1', activeDate: '2026-10-18', source: 'daily-summary' },
+    expected: { ext_id: 'acs1', date: '2026-10-18', status: null, type: 'daily-summary' },
+  },
+  {
+    collection: 'aiChatMessages',
+    record: { id: 'acm1', status: 'streaming', role: 'assistant' },
+    expected: { ext_id: 'acm1', date: null, status: 'streaming', type: 'assistant' },
+  },
+  {
+    collection: 'aiActionProposals',
+    record: { id: 'ap1', status: 'executed', toolName: 'habit-create-command' },
+    expected: { ext_id: 'ap1', date: null, status: 'executed', type: 'habit-create-command' },
+  },
+  {
+    collection: 'aiActionExecutions',
+    record: { id: 'ae1', executedAt: '2026-10-18T08:00:00.000Z', commandName: 'task-create-command' },
+    expected: { ext_id: 'ae1', date: '2026-10-18T08:00:00.000Z', status: null, type: 'task-create-command' },
+  },
+  {
+    collection: 'aiAssistantProfiles',
+    record: { id: 'aprof1', name: '默认助手' },
+    expected: { ext_id: 'aprof1', date: null, status: null, type: null },
+  },
+  {
+    collection: 'aiExternalToolConfigs',
+    record: { id: 'aetc1', enabled: false, kind: 'webSearch' },
+    expected: { ext_id: 'aetc1', date: null, status: 'false', type: 'webSearch' },
+  },
+  {
+    collection: 'reflectionLetters',
+    record: { id: 'rl1', weekStart: '2026-10-12' },
+    expected: { ext_id: 'rl1', date: '2026-10-12', status: null, type: null },
+  },
+];
+
+/* ------------------------------------------------------------------ */
+/* schema 常量与建表                                                    */
+/* ------------------------------------------------------------------ */
+
+describe('schema 常量与建表', () => {
+  it('DB_COLLECTIONS 为 26 键，且数组 / map / kv 三组恰好互斥穷尽', () => {
+    expect(DB_COLLECTIONS).toHaveLength(26);
+    expect(MAP_COLLECTIONS).toEqual(['journals']);
+    expect(KV_COLLECTIONS).toEqual(['settings']);
+    expect(ARRAY_COLLECTIONS).toHaveLength(24);
+
+    const union = [...ARRAY_COLLECTIONS, ...MAP_COLLECTIONS, ...KV_COLLECTIONS];
+    expect(new Set(union).size).toBe(26);
+    expect([...union].sort()).toEqual([...DB_COLLECTIONS].sort());
+    expect(new Set(DB_COLLECTIONS).size).toBe(26);
+  });
+
+  it('SCHEMA_DDL 含 27 张 CREATE TABLE（meta + settings_kv + journals + 24 实体表）', () => {
+    const createTables = SCHEMA_DDL.filter((ddl) => ddl.startsWith('CREATE TABLE'));
+    expect(createTables).toHaveLength(27);
+  });
+
+  it('ensureSchema 在全新空库建齐 27 张表并写入 schema_version=1', () => {
+    const db = new Database(':memory:');
+    expect(readSchemaVersion(db)).toBeNull();
+
+    ensureSchema(db);
+
+    const tables = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+      .all() as Array<{ name: string }>;
+    expect(tables).toHaveLength(27);
+    expect(readSchemaVersion(db)).toBe(SCHEMA_VERSION);
+    db.close();
+  });
+
+  it('ensureSchema 幂等重放：重复调用不报错、不产生重复对象', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const countAfterFirst = (
+      db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'`).get() as {
+        n: number;
+      }
+    ).n;
+    expect(() => ensureSchema(db)).not.toThrow();
+    const countAfterSecond = (
+      db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'`).get() as {
+        n: number;
+      }
+    ).n;
+    expect(countAfterSecond).toBe(countAfterFirst);
+    expect(readSchemaVersion(db)).toBe(SCHEMA_VERSION);
+    db.close();
+  });
+
+  it('已有表但缺 schema_version 标记时抛错（防篡改，不静默重建）', () => {
+    const dbPath = makeTempDbPath();
+    const db = new Database(dbPath);
+    ensureSchema(db);
+    db.prepare(`DELETE FROM meta WHERE key = 'schema_version'`).run();
+    db.close();
+
+    const probe = new Database(dbPath);
+    expect(() => ensureSchema(probe)).toThrow(/schema marker missing/);
+    probe.close();
+  });
+
+  it('库版本高于当前 SCHEMA_VERSION 时抛错（防降级损坏）', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(
+      JSON.stringify(SCHEMA_VERSION + 1),
+    );
+
+    expect(() => ensureSchema(db)).toThrow(/newer than supported/);
+    db.close();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* COLLECTION_EXTRACTORS 抽取器（每集合配对断言）                        */
+/* ------------------------------------------------------------------ */
+
+describe('COLLECTION_EXTRACTORS 抽取器', () => {
+  it.each(EXTRACTOR_CASES)('$collection：payload 含字段时列值命中', ({ collection, record, expected }) => {
+    const row = encodeEntityRow(collection, record);
+    expect(row.ext_id).toBe(expected.ext_id);
+    expect(row.date).toBe(expected.date);
+    expect(row.status).toBe(expected.status);
+    expect(row.type).toBe(expected.type);
+    expect(row.payload).toBe(JSON.stringify(record));
+  });
+
+  it.each(EXTRACTOR_CASES)('$collection：payload 缺字段时列值为 NULL', ({ collection }) => {
+    const row = encodeEntityRow(collection, {});
+    expect(row.ext_id).toBeNull();
+    expect(row.date).toBeNull();
+    expect(row.status).toBeNull();
+    expect(row.type).toBeNull();
+  });
+
+  it('抽取器配对断言覆盖全部 24 个数组集合且无多余项', () => {
+    const caseCollections = new Set(EXTRACTOR_CASES.map((testCase) => testCase.collection));
+    expect(caseCollections.size).toBe(ARRAY_COLLECTIONS.length);
+    for (const collection of ARRAY_COLLECTIONS) {
+      expect(caseCollections.has(collection)).toBe(true);
+    }
+  });
+
+  it('列值归一化：null/undefined→NULL、布尔→true/false 文本、数字→文本、复杂结构→NULL', () => {
+    expect(extractColumnValue({ v: undefined }, 'v')).toBeNull();
+    expect(extractColumnValue({ v: null }, 'v')).toBeNull();
+    expect(extractColumnValue({ v: false }, 'v')).toBe('false');
+    expect(extractColumnValue({ v: true }, 'v')).toBe('true');
+    expect(extractColumnValue({ v: 42 }, 'v')).toBe('42');
+    expect(extractColumnValue({ v: '文本' }, 'v')).toBe('文本');
+    expect(extractColumnValue({ v: { nested: true } }, 'v')).toBeNull();
+    expect(extractColumnValue({ v: Number.NaN }, 'v')).toBeNull();
+    expect(extractColumnValue({}, 'v')).toBeNull();
+    expect(extractColumnValue({ a: { b: 'deep' } }, 'a.b')).toBe('deep');
+    expect(readFieldPath('not-an-object', 'a')).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* collectionCodec                                                      */
+/* ------------------------------------------------------------------ */
+
+describe('collectionCodec', () => {
+  it('实体行 decode 按 seq 升序恢复数组顺序', () => {
+    const rows = [
+      { seq: 3, payload: JSON.stringify({ id: 'c' }) },
+      { seq: 1, payload: JSON.stringify({ id: 'a' }) },
+      { seq: 2, payload: JSON.stringify({ id: 'b' }) },
+    ];
+    expect(decodeEntityRows(rows)).toEqual([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  });
+
+  it('journals map ⇄ 行：中文与特殊字符保真、空 map ⇄ 空数组', () => {
+    const map = {
+      '2026-10-17': { date: '2026-10-17', lifeLog: '中文内容 "引号" 换行\n测试', updatedAt: ISO },
+      '2026-10-18': { date: '2026-10-18', lifeLog: '' },
+    };
+    const rows = encodeJournals(map);
+    expect(rows).toHaveLength(2);
+    expect(decodeJournals(rows)).toEqual(map);
+    expect(encodeJournals(undefined)).toEqual([]);
+    expect(decodeJournals([])).toEqual({});
+  });
+
+  it('settings ⇄ settings_kv：逐键拆分、undefined ⇄ 空表', () => {
+    const settings = fixtureSettings;
+    const rows = encodeSettings(settings);
+    expect(rows.length).toBe(Object.keys(settings).length);
+    expect(decodeSettings(rows)).toEqual(settings);
+
+    expect(encodeSettings(undefined)).toEqual([]);
+    expect(decodeSettings([])).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* SqliteStore（临时目录真实文件）                                       */
+/* ------------------------------------------------------------------ */
+
+describe('SqliteStore', () => {
+  it('StoreHandle 形状与 lowdb 句柄鸭子类型（Pick<Low<DBData>, "data" | "write">）结构兼容', async () => {
+    const store = SqliteStore.open(':memory:');
+    const lowLike: { data: DBData; write(): Promise<void> } = store;
+    expect(lowLike.data.journals).toEqual({});
+    await expect(lowLike.write()).resolves.toBeUndefined();
+    store.close();
+  });
+
+  it('26 集合 round-trip：写入后重开逐字段一致（含数组顺序）', async () => {
+    const dbPath = makeTempDbPath();
+    const fixture = buildFixtureData();
+
+    const store = SqliteStore.open(dbPath);
+    store.data = fixture;
+    await store.write();
+    store.close();
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data).toEqual(fixture);
+    // 数组顺序由 seq 恢复：tasks 两条记录顺序保持写入时顺序
+    expect(reopened.data.tasks.map((task) => task.id)).toEqual(['task-1', 'task-2']);
+    reopened.close();
+  });
+
+  it('先改内存对象再 write，重开一致（journalLibrary 直改内存的写模式）', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    store.data = buildFixtureData();
+    await store.write();
+
+    // 模拟旁路写点：直接改内存对象（不经过任何 setter），随后整体落库
+    store.data.journals['2026-10-18'] = {
+      date: '2026-10-18',
+      lifeLog: '更新后的日记内容',
+      updatedAt: ISO,
+    };
+    store.data.tasks[0].title = '写周报（改）';
+    store.data.habitRecords.push({
+      id: 'hr-2',
+      habitId: '1',
+      date: '2026-10-18',
+      value: 1,
+      completed: true,
+      createdAt: ISO,
+    });
+    await store.write();
+    store.close();
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data.journals['2026-10-18']?.lifeLog).toBe('更新后的日记内容');
+    expect(reopened.data.tasks[0]?.title).toBe('写周报（改）');
+    expect(reopened.data.habitRecords).toHaveLength(2);
+    reopened.close();
+  });
+
+  it('单事务全量落库：重复 write 幂等，行数不翻倍', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    store.data = buildFixtureData();
+    await store.write();
+    await store.write();
+    store.close();
+
+    const external = new Database(dbPath, { readonly: true });
+    const taskCount = (external.prepare('SELECT COUNT(*) AS n FROM tasks').get() as { n: number }).n;
+    const journalCount = (
+      external.prepare('SELECT COUNT(*) AS n FROM journals').get() as { n: number }
+    ).n;
+    expect(taskCount).toBe(2);
+    expect(journalCount).toBe(2);
+    external.close();
+  });
+
+  it('事务回滚：循环引用 payload 使 write 抛错，且库内容不变', async () => {
+    const dbPath = makeTempDbPath();
+    const seeded = buildFixtureData();
+
+    const store = SqliteStore.open(dbPath);
+    store.data = seeded;
+    await store.write();
+    store.close();
+
+    const mutator = SqliteStore.open(dbPath);
+    // 先改前面的集合（habits），再在较后的集合（waterRecords）放置不可序列化记录，
+    // 确保事务中已有写入发生后再抛错，验证回滚
+    mutator.data.habits.push({
+      id: 'habit-new',
+      title: '冥想',
+      type: 'count',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: ISO,
+      updatedAt: ISO,
+      deletedAt: null,
+    });
+    const circular: Record<string, unknown> = { id: 'bad-record' };
+    circular.self = circular;
+    mutator.data.waterRecords = [circular as unknown as DBData['waterRecords'][number]];
+
+    await expect(mutator.write()).rejects.toThrow(/circular/i);
+    mutator.close();
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data.habits).toHaveLength(seeded.habits.length);
+    expect(reopened.data.habits.map((habit) => habit.id)).toEqual(['1']);
+    expect(reopened.data.waterRecords).toHaveLength(seeded.waterRecords.length);
+    expect(reopened.data).toEqual(seeded);
+    reopened.close();
+  });
+
+  it('空集合语义：新库读回 26 键空快照；写入空快照后 settings_kv 为空表', async () => {
+    const dbPath = makeTempDbPath();
+
+    const fresh = SqliteStore.open(dbPath);
+    expect(fresh.data).toEqual(buildEmptySnapshot());
+    expect(fresh.data.settings).toBeUndefined();
+
+    // 先写入含 settings 的数据，再切到「keepSettings:false 清空」语义（settings = undefined）
+    fresh.data = buildFixtureData();
+    await fresh.write();
+    fresh.data.settings = undefined;
+    for (const collection of ARRAY_COLLECTIONS) {
+      (fresh.data as unknown as Record<string, unknown>)[collection] = [];
+    }
+    fresh.data.journals = {};
+    await fresh.write();
+    fresh.close();
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data).toEqual(buildEmptySnapshot());
+    reopened.close();
+
+    const external = new Database(dbPath, { readonly: true });
+    const settingsRows = (
+      external.prepare('SELECT COUNT(*) AS n FROM settings_kv').get() as { n: number }
+    ).n;
+    expect(settingsRows).toBe(0);
+    external.close();
+  });
+
+  it('损坏库：缺 meta 行时 open 抛错（schema marker missing）', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    store.data = buildFixtureData();
+    await store.write();
+    store.close();
+
+    const external = new Database(dbPath);
+    external.prepare(`DELETE FROM meta WHERE key = 'schema_version'`).run();
+    external.close();
+
+    expect(() => SqliteStore.open(dbPath)).toThrow(/schema marker missing/);
+  });
+
+  it('损坏库：非 SQLite 内容的文件 open 抛错（不静默当新库）', () => {
+    const dir = makeTempDir();
+    const garbagePath = path.join(dir, 'garbage.db');
+    writeFileSync(garbagePath, 'this is definitely not a sqlite database file'.repeat(64), 'utf8');
+    expect(() => SqliteStore.open(garbagePath)).toThrow();
+  });
+
+  it('父目录不存在时 open 抛错（S2 统一回退分支依赖该行为）', () => {
+    const dir = makeTempDir();
+    const missingParent = path.join(dir, 'not-created-subdir');
+    expect(() => SqliteStore.open(path.join(missingParent, 'lifemanager.db'))).toThrow();
+  });
+
+  it('close 后 write 拒绝', async () => {
+    const store = SqliteStore.open(':memory:');
+    store.close();
+    expect(() => store.close()).not.toThrow();
+    await expect(store.write()).rejects.toThrow();
+  });
+
+  it('journal 模式保持 DELETE，不启用 WAL：写后无 -wal/-shm/-journal 残留', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    store.data = buildFixtureData();
+    await store.write();
+
+    const external = new Database(dbPath, { readonly: true });
+    const journalMode = external.pragma('journal_mode', { simple: true });
+    external.close();
+    store.close();
+
+    expect(journalMode).toBe('delete');
+    const leftovers = readdirSync(path.dirname(dbPath)).filter((file) =>
+      file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'),
+    );
+    expect(leftovers).toEqual([]);
+  });
+});
