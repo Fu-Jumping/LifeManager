@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it } from 'vitest';
 import { ChatShell } from './ChatShell';
@@ -53,5 +53,48 @@ describe('ChatShell', () => {
     const inspector = screen.getByRole('complementary', { name: '详情栏' });
     expect(inspector).toHaveAttribute('data-open', 'false');
     expect(screen.getByText('Persistent Message')).toBeInTheDocument();
+  });
+});
+
+describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', () => {
+  const renderWithDock = (overrides: Record<string, unknown> = {}) => render(
+    <ChatShell
+      header={<div>Header</div>}
+      stream={<div>Stream</div>}
+      inspector={<div>Inspector</div>}
+      composer={<div>Composer Slot</div>}
+      clarificationDock={<div>Dock Slot</div>}
+      inspectorOpen
+      {...overrides}
+    />,
+  );
+
+  const getFooterChildrenText = () => {
+    const footer = screen.getByRole('contentinfo', { name: '输入区' });
+    return Array.from(footer.children).map((node) => node.textContent);
+  };
+
+  it('renders the dock slot before the composer in the non-empty branch', () => {
+    renderWithDock();
+
+    const footer = screen.getByRole('contentinfo', { name: '输入区' });
+    expect(within(footer).getByText('Dock Slot')).toBeInTheDocument();
+    // dock 渲染在 composer 之前（输入框上方）。
+    expect(getFooterChildrenText()).toEqual(['Dock Slot', 'Composer Slot']);
+  });
+
+  it('renders the dock slot before the composer in the startup branch', () => {
+    renderWithDock({ isEmpty: true, startup: <div>Startup</div> });
+
+    // 启动态分支同样渲染 dock 插槽，且位于 composer 之前。
+    expect(screen.getByText('Startup')).toBeInTheDocument();
+    expect(getFooterChildrenText()).toEqual(['Dock Slot', 'Composer Slot']);
+  });
+
+  it('leaves no empty dock wrapper DOM when the slot is absent', () => {
+    renderWithDock({ clarificationDock: undefined });
+
+    // 不传插槽时不留任何空壳 DOM：footer 内只有 composer。
+    expect(getFooterChildrenText()).toEqual(['Composer Slot']);
   });
 });

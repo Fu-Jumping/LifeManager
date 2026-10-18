@@ -11,6 +11,11 @@ export interface ChatShellProps {
   inspector: ReactNode;
   /** 规格 AREA-12/13：输入区。 */
   composer: ReactNode;
+  /**
+   * 输入框上方提问卡片（澄清 dock）插槽：两个 footer 分支都在 composer 之前渲染；
+   * 不传或传 undefined 时不留任何空壳 DOM。
+   */
+  clarificationDock?: ReactNode;
   /** 规格 AREA-21：空会话启动态（派生区）。 */
   startup?: ReactNode;
   isEmpty?: boolean;
@@ -29,6 +34,7 @@ export const ChatShell = ({
   stream,
   inspector,
   composer,
+  clarificationDock,
   startup,
   isEmpty = false,
   inspectorOpen,
@@ -85,6 +91,7 @@ export const ChatShell = ({
               aria-label="输入区"
               data-testid="ai-chat-composer"
             >
+              {clarificationDock}
               {composer}
             </footer>
           </div>
@@ -133,6 +140,7 @@ export const ChatShell = ({
           aria-label="输入区"
           data-testid="ai-chat-composer"
         >
+          {clarificationDock}
           {composer}
         </footer>
       </div>

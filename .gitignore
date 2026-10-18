@@ -41,8 +41,10 @@ __pycache__/
 .cursor/
 .cursor-plugin/
 .claude/
+.zcode/
 .cursorrules
 .figma/
+.design/
 
 # OS files
 .DS_Store

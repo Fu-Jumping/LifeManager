@@ -546,6 +546,76 @@ describe('ChatMessageList', () => {
   });
 });
 
+describe('ChatMessageList 澄清静态化（状态表命中渲染静态卡，dock 是唯一回答入口）', () => {
+  it('renders the static pending hint without interactive controls when the status table hits', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        clarificationStatusByQuestionId={{ 'question-1': { status: 'pending' } }}
+      />,
+    );
+
+    expect(screen.getByRole('group', { name: '澄清 选哪一条？' })).toBeInTheDocument();
+    expect(screen.getByText('请在下方卡片中回答')).toBeInTheDocument();
+    // 选项 chip 与自由输入都不再渲染：输入框上方 dock 才是回答入口。
+    expect(screen.queryByRole('button', { name: '统计页导出' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('补充回答 选哪一条？')).not.toBeInTheDocument();
+  });
+
+  it('renders the answered answer label in the static card when the status table hits', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        clarificationStatusByQuestionId={{
+          'question-1': { status: 'answered', answerLabel: '统计页导出' },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('已回答：统计页导出')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '统计页导出' })).not.toBeInTheDocument();
+  });
+
+  it('falls back to the bare answered label when the answer label is missing', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        clarificationStatusByQuestionId={{ 'question-1': { status: 'answered' } }}
+      />,
+    );
+
+    expect(screen.getByText('已回答')).toBeInTheDocument();
+    expect(screen.queryByText('请在下方卡片中回答')).not.toBeInTheDocument();
+  });
+
+  it('keeps the clarification card interactive when the status table misses the question', () => {
+    const onAnswerClarification = vi.fn();
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+        onAnswerClarification={onAnswerClarification}
+        clarificationStatusByQuestionId={{}}
+      />,
+    );
+
+    // 状态表完全未命中：保持现状可交互 ClarificationCard。
+    fireEvent.click(screen.getByRole('button', { name: '统计页导出' }));
+    expect(onAnswerClarification).toHaveBeenCalledWith({
+      questionId: 'question-1',
+      optionId: 'option-1',
+    });
+    expect(screen.getByLabelText('补充回答 选哪一条？')).toBeInTheDocument();
+  });
+});
+
 describe('ChatMessageList agent working-process affordances', () => {
   it('renders a live pending indicator while the turn is busy', () => {
     render(

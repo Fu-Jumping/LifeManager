@@ -1194,6 +1194,14 @@
 - 防复犯检查项：`prompts.system.test.ts` 必须断言纯建议约束文案存在；改动提示词时不得顺手修改范围限定/反思信中饮水相关条目（F13 用户拍板维持）与水查询结论输出（Q13 用户拍板维持）。
 - 关联模块：prompts（coach） / aiChatOrchestrator（包 3 侧门槛） / 评测 C11/C12
 
+- 日期：2026-10-17
+- 错误现象：为 mermaid 动态引入配置 manualChunks 分包后，`vendor-mermaid` 分块（5MB，gzip 1.4MB）被 App 主块静态 `import{v}from"./vendor-mermaid-*.js"` 依赖，被迫首屏加载，动态懒加载失效。
+- 错误方向：一是首版分包用 `/mermaid/` 等宽泛子串匹配，会把路径含该子串的无关模块卷进分块；二是即使收紧到 mermaid 自身文件后，与业务共享的 uuid / dayjs 仍会被 rollup 默认分块算法分配进 mermaid 动态入口所在分块——「共享模块跟动态入口走」是默认分块固有行为，不是匹配规则写错，靠改匹配规则修不掉；三是给共享包单独新建分块会与 vendor-antd 形成循环分块告警（运行时有 TDZ 风险）。
+- 正确做法：大体积动态依赖分包后，必须检查产物中是否存在任何块对它的静态导入边（`grep 'from"./vendor-mermaid'` 应为空，只允许 `import("./vendor-mermaid…")` 动态形式），有则说明懒加载被击穿；被业务与动态大块共享的包（uuid/dayjs）显式钉进业务必加载的既有分块（本项目为 `vendor-antd`，antd 本就静态依赖 dayjs），不要新建分块；深查模块归属用 `vite build --sourcemap` 读 chunk 的 `sources` 清单，不要靠猜。
+- 触发条件：为任何大体积依赖（mermaid / 图表库 / 编辑器）配置 manualChunks，或新增动态 import 的重依赖时。
+- 防复犯检查项：构建后断言该分块在 index.html 与所有 chunk 中零静态导入边；新增 manualChunks 规则后必须复跑 `tsc -b`（vite.config 在 tsconfig.node 范围）并关注「Circular chunk」告警；无 sourcemap 时同 hash 复现说明分块组成未变，应换证据手段而不是反复调正则。
+- 关联模块：vite.config.ts / chatMarkdown / ChatMermaidBlock / ChatCodeBlock
+
 ## 7.2 用户硬性例外台账（初始）
 
 - 日期：2026-05

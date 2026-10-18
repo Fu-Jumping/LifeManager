@@ -1,0 +1,197 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { ClarificationDock } from './ClarificationDock';
+import type { AIClarificationState } from '../../types/ai';
+
+const singleState: AIClarificationState = {
+  id: 'clarification-field-missing-question-single',
+  kind: 'field-missing',
+  question: {
+    id: 'question-single',
+    question: '这条记录要记到哪一天？',
+    selectionMode: 'single',
+    options: [
+      { id: 'option-a', label: '使用当前日期', contextAppend: 'a' },
+      { id: 'option-b', label: '我补充日期', contextAppend: 'b' },
+    ],
+  },
+  relatedProposalIds: [],
+  relatedCandidatePaths: [],
+  status: 'pending',
+  allowFreeform: true,
+};
+
+const multiState: AIClarificationState = {
+  id: 'clarification-target-choice-question-multi',
+  kind: 'target-choice',
+  question: {
+    id: 'question-multi',
+    question: '要包含哪些内容？',
+    selectionMode: 'multiple',
+    options: [
+      { id: 'option-m1', label: '任务', contextAppend: 'm1' },
+      { id: 'option-m2', label: '睡眠', contextAppend: 'm2' },
+      { id: 'option-m3', label: '饮食', contextAppend: 'm3' },
+    ],
+  },
+  relatedProposalIds: [],
+  relatedCandidatePaths: [],
+  status: 'pending',
+  allowFreeform: true,
+};
+
+const getDockOption = (label: string) => screen.getByRole('button', { name: label });
+const getSubmitButton = () => screen.getByTestId('ai-chat-dock-submit');
+const getFreeformInput = () => screen.getByTestId('ai-chat-dock-freeform');
+
+describe('ClarificationDock', () => {
+  it('renders pending questions with header, count badge, and per-question zones', () => {
+    render(<ClarificationDock states={[singleState, multiState]} onAnswer={vi.fn()} />);
+
+    expect(screen.getByTestId('ai-chat-clarification-dock')).toBeInTheDocument();
+    expect(screen.getByText('AI 需要你的确认')).toBeInTheDocument();
+    expect(screen.getByText('2 条待回答')).toBeInTheDocument();
+
+    const questions = screen.getAllByTestId('ai-chat-dock-question');
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toHaveAttribute('data-question-id', 'question-single');
+    expect(questions[1]).toHaveAttribute('data-question-id', 'question-multi');
+    expect(questions[0]).toHaveTextContent('这条记录要记到哪一天？');
+
+    expect(screen.getAllByTestId('ai-chat-dock-option')).toHaveLength(5);
+    expect(screen.getAllByTestId('ai-chat-dock-freeform')).toHaveLength(2);
+    expect(screen.getAllByTestId('ai-chat-dock-submit')).toHaveLength(2);
+    expect(screen.getAllByPlaceholderText('或直接补充说明…')).toHaveLength(2);
+  });
+
+  it('highlights single-choice option with switching and re-click deselection', () => {
+    render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} />);
+
+    const optionA = getDockOption('使用当前日期');
+    const optionB = getDockOption('我补充日期');
+
+    // 初始未选：无高亮且提交不可用。
+    expect(optionA).toHaveAttribute('data-selected', 'false');
+    expect(optionB).toHaveAttribute('data-selected', 'false');
+    expect(getSubmitButton()).toBeDisabled();
+
+    fireEvent.click(optionA);
+    expect(optionA).toHaveAttribute('data-selected', 'true');
+    expect(getSubmitButton()).toBeEnabled();
+
+    // 点另一项：single 语义为切换。
+    fireEvent.click(optionB);
+    expect(optionA).toHaveAttribute('data-selected', 'false');
+    expect(optionB).toHaveAttribute('data-selected', 'true');
+
+    // 再次点击已选项：取消选中。
+    fireEvent.click(optionB);
+    expect(optionB).toHaveAttribute('data-selected', 'false');
+    expect(getSubmitButton()).toBeDisabled();
+  });
+
+  it('supports multiple selection for multi questions and merges labels on submit', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[multiState]} onAnswer={onAnswer} />);
+
+    const task = getDockOption('任务');
+    const sleep = getDockOption('睡眠');
+    const diet = getDockOption('饮食');
+    fireEvent.click(task);
+    fireEvent.click(sleep);
+
+    expect(task).toHaveAttribute('data-selected', 'true');
+    expect(sleep).toHaveAttribute('data-selected', 'true');
+    expect(diet).toHaveAttribute('data-selected', 'false');
+
+    fireEvent.click(getSubmitButton());
+
+    // multi 提交：已选 label 以「、」连接作为自由文本重发。
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-multi',
+      text: '任务、睡眠',
+    });
+    // 提交后清空该题本地草稿。
+    expect(task).toHaveAttribute('data-selected', 'false');
+    expect(getSubmitButton()).toBeDisabled();
+  });
+
+  it('submits trimmed freeform text first and clears the draft after submitting', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+
+    const input = getFreeformInput() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '  明天早上  ' } });
+    expect(getSubmitButton()).toBeEnabled();
+
+    fireEvent.click(getSubmitButton());
+
+    // 自由文本优先：trim 后提交，且不携带 optionId。
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      text: '明天早上',
+    });
+    expect(input.value).toBe('');
+    expect(getSubmitButton()).toBeDisabled();
+  });
+
+  it('prefers freeform text over selected options when both are provided', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+
+    fireEvent.click(getDockOption('使用当前日期'));
+    fireEvent.change(getFreeformInput(), { target: { value: '改为周五' } });
+    fireEvent.click(getSubmitButton());
+
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      text: '改为周五',
+    });
+  });
+
+  it('submits the option id for a single-choice answer', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+
+    fireEvent.click(getDockOption('我补充日期'));
+    fireEvent.click(getSubmitButton());
+
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      optionId: 'option-b',
+    });
+  });
+
+  it('disables submit until an option is selected or meaningful freeform text is entered', () => {
+    render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} />);
+
+    expect(getSubmitButton()).toBeDisabled();
+
+    // 纯空白输入仍视为未填写。
+    fireEvent.change(getFreeformInput(), { target: { value: '   ' } });
+    expect(getSubmitButton()).toBeDisabled();
+
+    fireEvent.change(getFreeformInput(), { target: { value: '' } });
+    fireEvent.click(getDockOption('使用当前日期'));
+    expect(getSubmitButton()).toBeEnabled();
+  });
+
+  it('keeps submit enabled while busy and only surfaces busy as a data marker', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} busy />);
+
+    expect(screen.getByTestId('ai-chat-clarification-dock')).toHaveAttribute('data-busy', 'true');
+
+    // busy 不禁用提交：回答即发新消息，防重入由控制器负责。
+    fireEvent.click(getDockOption('使用当前日期'));
+    expect(getSubmitButton()).toBeEnabled();
+    fireEvent.click(getSubmitButton());
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      optionId: 'option-a',
+    });
+  });
+});

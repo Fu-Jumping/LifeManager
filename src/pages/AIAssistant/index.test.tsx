@@ -894,7 +894,11 @@ describe('AIAssistantPage', () => {
     });
     await clickWithAct(screen.getByRole('button', { name: '发送' }));
 
-    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+    // 澄清问题同时呈现在流内静态卡与输入框上方 dock，这里断言流内可见即可。
+    const persistStream = await screen.findByTestId('ai-chat-stream');
+    expect(
+      await within(persistStream).findByText('需要把本地记录摘要发给外部搜索前，请先确认。'),
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       const persistedSessions = snapshot.aiChatSessions as Array<{
@@ -911,7 +915,7 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('marks the clarification answered and repersists it when answering through the option chip', async () => {
+  it('marks the clarification answered and repersists it when answering through the dock option', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult());
     let snapshot = createDefaultDbSnapshot();
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
@@ -932,9 +936,22 @@ describe('AIAssistantPage', () => {
     });
     await clickWithAct(screen.getByRole('button', { name: '发送' }));
 
-    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+    // 回合返回澄清后：dock 出现在输入区上方，流内澄清卡静态化（dock 是唯一回答入口）。
+    const composerZone = screen.getByTestId('ai-chat-composer');
+    const dock = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    const dockQuestion = within(dock).getByTestId('ai-chat-dock-question');
+    expect(dockQuestion).toHaveAttribute('data-question-id', 'web-search-consent');
+    const persistStream = screen.getByTestId('ai-chat-stream');
+    expect(
+      await within(persistStream).findByText('需要把本地记录摘要发给外部搜索前，请先确认。'),
+    ).toBeInTheDocument();
+    const optionButtons = screen.getAllByRole('button', { name: '只发送问题' });
+    expect(optionButtons).toHaveLength(1);
+    expect(optionButtons[0].getAttribute('data-testid')).toBe('ai-chat-dock-option');
 
-    await clickWithAct(screen.getByRole('button', { name: '只发送问题' }));
+    await clickWithAct(optionButtons[0]);
+    expect(optionButtons[0]).toHaveAttribute('data-selected', 'true');
+    await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
 
     // 回答语义不变：选项 label 作为新消息重新走一轮。
     await waitFor(() => {
@@ -962,6 +979,12 @@ describe('AIAssistantPage', () => {
         }),
       ]);
     });
+
+    // 回答完成后 dock 消失，流内卡显示答案（不再提供第二次回答入口）。
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('已回答：只发送问题')).toBeInTheDocument();
   });
 
   it('restores answered clarifications from the persisted session when switching conversations', async () => {
@@ -1025,7 +1048,11 @@ describe('AIAssistantPage', () => {
       value: '帮我搜索一下我的任务记录',
     });
     await clickWithAct(screen.getByRole('button', { name: '发送' }));
-    expect(await screen.findByText('需要把本地记录摘要发给外部搜索前，请先确认。')).toBeInTheDocument();
+    // 澄清问题同时呈现在流内静态卡与输入框上方 dock，这里断言流内可见即可。
+    const restoreStream = screen.getByTestId('ai-chat-stream');
+    expect(
+      await within(restoreStream).findByText('需要把本地记录摘要发给外部搜索前，请先确认。'),
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       const persistedSessionA = (snapshot.aiChatSessions as Array<{
@@ -1864,13 +1891,16 @@ describe('AIAssistantPage', () => {
 
     await submitMainParseInput(input, sendButton as HTMLButtonElement, '帮我安排联系导师');
 
-    // 澄清问题以对话流澄清卡呈现，用户用自由补充回答并作为新消息重新解析。
-    expect(await screen.findByText('什么时候联系导师？')).toBeInTheDocument();
-
-    await changeWithAct(screen.getByLabelText('补充回答 什么时候联系导师？'), {
+    // 澄清问题静态化呈现在流内，输入框上方 dock 是唯一回答入口：自由补充作为新消息重新解析。
+    const clarificationStream = await screen.findByTestId('ai-chat-stream');
+    expect(
+      await within(clarificationStream).findByText('什么时候联系导师？'),
+    ).toBeInTheDocument();
+    const clarificationDock = await screen.findByTestId('ai-chat-clarification-dock');
+    await changeWithAct(within(clarificationDock).getByLabelText('补充回答 什么时候联系导师？'), {
       value: '明天下午三点',
     });
-    await clickWithAct(screen.getByRole('button', { name: '提交补充' }));
+    await clickWithAct(within(clarificationDock).getByTestId('ai-chat-dock-submit'));
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenNthCalledWith(
@@ -1886,10 +1916,10 @@ describe('AIAssistantPage', () => {
       expect(screen.getAllByText('Provider returned invalid JSON content').length).toBeGreaterThan(0);
     });
 
-    await changeWithAct(screen.getByLabelText('补充回答 什么时候联系导师？'), {
-      value: '明天下午三点',
-    });
-    await clickWithAct(screen.getByRole('button', { name: '提交补充' }));
+    // 回答后该澄清已标记 answered（dock 与流内卡均不再提供第二次回答入口）；
+    // 失败轮的重试等价于把补充回答原样重发（重试按钮走同一 sendMessage 链路）。
+    expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    await clickWithAct(await screen.findByRole('button', { name: '重试' }));
 
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenNthCalledWith(

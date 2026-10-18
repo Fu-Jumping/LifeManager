@@ -1,0 +1,180 @@
+/* 输入框上方提问卡片（澄清 dock）专属样式。
+   独立文件避免与并行改动的 index.css 冲突；命名空间 .aiwb-dock__*，
+   颜色/圆角/动效一律取 --awb-* 主题令牌，固定浅色白底与 composer 卡观感一致。 */
+
+.aiwb-dock {
+  width: 100%;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-card);
+  background: var(--awb-surface);
+  box-shadow: var(--awb-shadow-1);
+  padding: 14px 16px 16px;
+  margin-bottom: 12px;
+  animation: aiwb-dock-enter var(--awb-motion-enter, 200ms) ease-out;
+}
+
+/* 进场 200ms 上浮；用户偏好减少动效时直接呈现终态。 */
+@keyframes aiwb-dock-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiwb-dock {
+    animation: none;
+  }
+}
+
+.aiwb-dock__head {
+  display: flex;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+}
+
+.aiwb-dock__title {
+  margin: 0;
+  color: var(--awb-text-title);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.aiwb-dock__badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #d9ebd4;
+  border-radius: var(--awb-radius-pill);
+  background: #eef6ec;
+  padding: 1px 10px;
+  color: var(--awb-primary-deep);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.aiwb-dock__list {
+  display: flex;
+  flex-direction: column;
+  row-gap: 14px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.aiwb-dock__question {
+  display: flex;
+  flex-direction: column;
+  row-gap: 10px;
+  width: 100%;
+}
+
+.aiwb-dock__qtext {
+  margin: 0;
+  color: var(--awb-text-body);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: normal;
+}
+
+.aiwb-dock__chips {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 8px;
+  width: 100%;
+}
+
+.aiwb-dock__chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--awb-border-strong);
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface);
+  padding: 4px 13px;
+  color: #557152;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color var(--awb-motion-fast, 120ms) ease, background var(--awb-motion-fast, 120ms) ease;
+}
+
+.aiwb-dock__chip:hover {
+  border-color: #c9dfc2;
+  background: #f7fbf5;
+}
+
+.aiwb-dock__chip:focus-visible {
+  outline: none;
+  box-shadow: var(--awb-focus-ring);
+}
+
+.aiwb-dock__chip[data-selected="true"] {
+  border-color: #5b974580;
+  background: #eef6ec;
+  color: var(--awb-primary-strong);
+  font-weight: 600;
+}
+
+.aiwb-dock__freeform {
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  width: 100%;
+}
+
+.aiwb-dock__input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--awb-border-strong);
+  border-radius: var(--awb-radius-panel);
+  background: var(--awb-field);
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--awb-text);
+}
+
+.aiwb-dock__input::placeholder {
+  color: #6b7280;
+}
+
+.aiwb-dock__input:focus {
+  outline: none;
+  border-color: #9dc08d;
+}
+
+.aiwb-dock__submit {
+  flex-shrink: 0;
+  border: 1px solid #5b974580;
+  border-radius: var(--awb-radius-panel);
+  background: #f7faf5;
+  padding: 7px 14px;
+  color: var(--awb-primary-deep);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.aiwb-dock__submit:hover:not(:disabled) {
+  background: #eef6ec;
+}
+
+.aiwb-dock__submit:focus-visible {
+  outline: none;
+  box-shadow: var(--awb-focus-ring);
+}
+
+.aiwb-dock__submit:disabled {
+  border-color: var(--awb-border-strong);
+  background: var(--awb-card-soft);
+  color: var(--awb-text-faint);
+  cursor: not-allowed;
+}

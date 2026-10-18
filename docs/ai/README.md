@@ -225,3 +225,4 @@
 - AI 对话助手自动开发总控：`2026-05-23-ai-chat-assistant-automation-implementation-plan.md` 已补齐 `Task 0` 共享场景夹具、包级执行顺序、阶段门禁、停止条件、组件 API 合同、最终手工 QA 和完成清单，后续 AI 可以按该计划从类型/夹具一路执行到最终启动验证
 - AI 对话助手第一版实现补充：当前已有聊天会话持久化、清消息/清上下文、模型与工具状态、页面来源上下文、动作卡与安全 policy；视觉和完整 Inspector 详情仍按功能原型迭代，不把现有 AntD 卡片壳当长期设计合同
 - AI 会话侧边栏（2026-10-12）：工作台新增可折叠左侧对话列表（ChatGPT / Claude 形态），支持会话切换 / 新对话 / 首条消息自动生成标题 / 上次会话记忆；`aiChatRepository` 消息保留改为按会话各 200 条、活跃会话上限 100；详见 `docs/plans/2026-10-12-ai-assistant-conversation-sidebar-plan.md` 与 `MODULES/ai-assistant.md` 2.1.3
+- AI 助手流式渲染强化与输入框上方提问卡片（2026-10-17）：markdown 同源分块 + chunk 级缓存（流式只重解析尾部块，消除超长回复 O(n²) 重解析）、代码块语言徽标/复制/highlight.js 高亮/长代码内部滚动、mermaid 图表渲染（流式未闭合安全、失败降级、vendor-mermaid 懒加载分包且 uuid/dayjs 显式钉出）；澄清交互升级为输入框上方 dock 卡片（点选选项 / 自由填写 / 提交），流内状态命中卡静态化去重，回答语义与持久化合同不变；详见 `docs/plans/2026-10-17-ai-assistant-stream-rendering-and-clarification-dock-plan.md` 与 `MODULES/ai-assistant.md` 2.1.22

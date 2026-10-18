@@ -17,9 +17,11 @@ import { renderChatMarkdown } from './chatMarkdown';
 import {
   CandidateGroupCard,
   ClarificationCard,
+  ClarificationStaticCard,
   ExecutionCard,
   ReflectionLetterSummaryCard,
 } from './chatCards';
+import type { ChatClarificationStatusByQuestionId } from './chatCards';
 import { getModelModeLabel } from './chatCardUtils';
 import { isReflectionProposalId } from '../../services/reflectionActionBridge';
 import { aiAssistantRenderCounters } from './useAIChatController';
@@ -58,6 +60,11 @@ export interface ChatMessageListProps {
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
+  /**
+   * 澄清状态表（questionId → pending/answered + 答案摘要）：命中的问题在流内渲染
+   * 静态卡（dock 是唯一回答入口），状态表缺省或未命中时保持可交互 ClarificationCard。
+   */
+  clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
   /** 失败重试：页面把上一条用户消息文本原样重发。 */
   onRetry?: (text: string) => void;
   /** 引用用户消息：把原文回填输入框，由页面负责聚焦。 */
@@ -83,6 +90,8 @@ export interface ChatMessageRowSharedProps {
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
+  /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
+  clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
   onRetry?: (text: string) => void;
   onEditUserMessage?: (text: string) => void;
 }
@@ -580,6 +589,20 @@ const renderBlock = (
   }
 
   if (block.kind === 'clarification') {
+    // 静态化判定不依赖 isLatest：状态表命中任一问题即整个 block 静态化，
+    // 避免回答后流内卡复活为可交互造成重复回答；未命中的问题按 pending 缺省提示。
+    if (
+      shared.clarificationStatusByQuestionId
+      && block.questions.some((question) => shared.clarificationStatusByQuestionId?.[question.id])
+    ) {
+      return (
+        <ClarificationStaticCard
+          key={`${message.id}-clarification`}
+          questions={block.questions}
+          statusByQuestionId={shared.clarificationStatusByQuestionId}
+        />
+      );
+    }
     return (
       <ClarificationCard
         key={`${message.id}-clarification`}
@@ -777,6 +800,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onRejectProposal: props.onRejectProposal,
     onUndoExecution: props.onUndoExecution,
     onAnswerClarification: props.onAnswerClarification,
+    clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
     onRetry: props.onRetry,
     onEditUserMessage: props.onEditUserMessage,
   }), [
@@ -791,6 +815,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onRejectProposal,
     props.onUndoExecution,
     props.onAnswerClarification,
+    props.clarificationStatusByQuestionId,
     props.onRetry,
     props.onEditUserMessage,
   ]);

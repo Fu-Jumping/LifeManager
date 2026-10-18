@@ -6,6 +6,8 @@ import type {
   AIInspectorSelection,
 } from '../../components/AIAssistant/useAIChatController';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
+import { ClarificationDock } from '../../components/AIAssistant/ClarificationDock';
+import type { ChatClarificationStatusByQuestionId } from '../../components/AIAssistant/chatCards';
 import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
@@ -1209,6 +1211,37 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     phases.push('正在整理结果…');
     return phases;
   }, [chatToolState.knowledgeBase, chatToolState.webSearch]);
+
+  // 澄清状态表（questionId → pending/answered + 答案摘要）：驱动流内澄清卡静态化，
+  // dock 是唯一回答入口；answerLabel = 已选选项 label 以「、」连接，否则取自由文本。
+  const chatClarificationStatusByQuestionId = useMemo<ChatClarificationStatusByQuestionId>(() => {
+    const table: Record<string, { status: 'pending' | 'answered'; answerLabel?: string }> = {};
+    for (const state of chatClarifications) {
+      if (state.status === 'pending') {
+        table[state.question.id] = { status: 'pending' };
+        continue;
+      }
+      if (state.status !== 'answered') {
+        continue;
+      }
+      const optionLabels = (state.selectedOptionIds ?? [])
+        .map((optionId) => state.question.options
+          .find((option) => option.id === optionId)?.label)
+        .filter((label): label is string => Boolean(label));
+      table[state.question.id] = {
+        status: 'answered',
+        answerLabel: optionLabels.length > 0
+          ? optionLabels.join('、')
+          : (state.freeformAnswer ?? '').trim() || undefined,
+      };
+    }
+    return table;
+  }, [chatClarifications]);
+  // 输入框上方提问卡数据源：只挂 pending，answered 后由静态卡呈现答案。
+  const chatPendingClarifications = useMemo(
+    () => chatClarifications.filter((state) => state.status === 'pending'),
+    [chatClarifications],
+  );
 
   useEffect(() => {
     if (!chatModel && normalizedModel) {
@@ -4446,6 +4479,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         <ChatShell
           inspectorOpen={chatController.inspectorOpen}
           isEmpty={chatController.messages.length === 0}
+          clarificationDock={chatPendingClarifications.length > 0 ? (
+            <ClarificationDock
+              states={chatPendingClarifications}
+              onAnswer={chatController.answerClarification}
+              busy={chatController.chatBusy}
+            />
+          ) : undefined}
           scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}:${chatController.streamVersion}`}
           header={(
             <>
@@ -4553,6 +4593,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
             onAnswerClarification={chatController.answerClarification}
+            clarificationStatusByQuestionId={chatClarificationStatusByQuestionId}
             onRetry={handleRetryChatMessage}
             onEditUserMessage={handleEditUserMessage}
           />

@@ -1,0 +1,152 @@
+/* AI 流式渲染富内容样式（chatMarkdown 产出的 ChatCodeBlock / ChatMermaidBlock 专用）。
+   独立命名空间 .aiwb-codeblock / .aiwb-mermaid，不修改 AI 页主样式 index.css；
+   配色固定浅色温室基底，对齐 .aiwb-md__code 观感（var(--awb-*) 令牌由 .aiwb-root 提供，
+   带 fallback 保证脱离 AI 页作用域时仍有合理外观）。 */
+
+.aiwb-codeblock {
+  margin: 0;
+  border: 1px solid var(--awb-border, #e5efe2);
+  border-radius: var(--awb-radius-panel, 12px);
+  background: #f7faf5;
+  overflow: hidden;
+}
+
+.aiwb-codeblock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--awb-border, #e5efe2);
+  background: #f1f6ee;
+}
+
+.aiwb-codeblock__lang {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 16px;
+  color: #698267;
+  letter-spacing: 0.02em;
+}
+
+.aiwb-codeblock__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--awb-border-strong, #deeade);
+  border-radius: var(--awb-radius-btn, 8px);
+  background: #ffffff;
+  padding: 2px 8px;
+  color: #4f7047;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.aiwb-codeblock__copy:hover {
+  color: #305a22;
+  border-color: #b7d4ae;
+}
+
+.aiwb-codeblock__copy[data-copied='true'] {
+  color: #467b36;
+  border-color: #b7d4ae;
+}
+
+.aiwb-codeblock__pre {
+  margin: 0;
+  padding: 12px 14px;
+  /* 长代码渐进披露：限高 + 双向滚动（横纵向），不撑破正文列。 */
+  max-height: 420px;
+  overflow: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 20px;
+  color: #3d5339;
+}
+
+.aiwb-codeblock__code {
+  font: inherit;
+  white-space: pre;
+}
+
+/* highlight.js 输出 token 的温室浅色配色（仅代码块封闭域内生效）。 */
+.aiwb-codeblock .hljs-comment,
+.aiwb-codeblock .hljs-quote {
+  color: #9db099;
+  font-style: italic;
+}
+
+.aiwb-codeblock .hljs-keyword,
+.aiwb-codeblock .hljs-selector-tag,
+.aiwb-codeblock .hljs-literal,
+.aiwb-codeblock .hljs-meta {
+  color: #467b36;
+}
+
+.aiwb-codeblock .hljs-string,
+.aiwb-codeblock .hljs-attr,
+.aiwb-codeblock .hljs-template-variable,
+.aiwb-codeblock .hljs-addition {
+  color: #8a6d3b;
+}
+
+.aiwb-codeblock .hljs-number,
+.aiwb-codeblock .hljs-symbol,
+.aiwb-codeblock .hljs-bullet {
+  color: #2f6f9f;
+}
+
+.aiwb-codeblock .hljs-title,
+.aiwb-codeblock .hljs-section,
+.aiwb-codeblock .hljs-name,
+.aiwb-codeblock .hljs-function {
+  color: #305a22;
+}
+
+.aiwb-codeblock .hljs-built_in,
+.aiwb-codeblock .hljs-type,
+.aiwb-codeblock .hljs-class {
+  color: #4c7133;
+}
+
+/* mermaid 图表容器：固定浅色基底 + 横向滚动容纳宽图。 */
+.aiwb-mermaid {
+  border: 1px solid var(--awb-border, #e5efe2);
+  border-radius: var(--awb-radius-panel, 12px);
+  background: #ffffff;
+  padding: 12px;
+  overflow-x: auto;
+}
+
+.aiwb-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.aiwb-mermaid__loading {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: #9db099;
+}
+
+.aiwb-mermaid--error {
+  border-color: #eed3d3;
+}
+
+.aiwb-mermaid__error {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: #d35050;
+}
+
+.aiwb-mermaid__errdetail {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #9db099;
+  word-break: break-word;
+}

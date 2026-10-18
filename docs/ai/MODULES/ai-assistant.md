@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-17（查询召回与证据扩容第二轮：周期任务查询、习惯打卡问答与区间召回、过期倒计时、中文证据摘要）
+最后更新时间：2026-10-17（流式渲染强化与输入框上方提问卡片：分块增量解析、代码块高亮、mermaid、澄清 dock）
 
 ## 1. 模块边界
 
@@ -336,6 +336,28 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **饮食证据摘要（能力#8）**：`buildDietEvidenceSummary` 统一为「{餐次} {时间} {菜名}（花费 {cost} 元）」，餐次中文映射（breakfast/lunch/dinner/snack → 早餐/午餐/晚餐/加餐），时间/花费缺失时省略对应片段、菜名必含；pack 证据与区间直查两处同款，证据标题同步为「{日期} {中文餐次}」。
 - **证据摘要中文化（能力#12）**：journal 证据标题 `life log` →「生活记录」、周回顾标题 `weekly review` →「周回顾」、任务摘要 `plan 日期` →「计划 日期」、课程摘要 `weekday/teacher/location/semester` →「周X/教师/教室/学期」、睡眠标题与摘要（「X 睡眠」「入睡 - 起床，时长 N 分钟，自评 Q/5」）、饮水（「X 饮水」「目标 Nml，已记录 Mml」）——pack 证据与区间直查同步改写，信息不丢失，条数上限不动。学业概览 pack 聚合行（`academic overview:` / `open study tasks N`）与任务 status 原值（todo/completed）保持既有测试锁定口径不动。
 - **Q13/F13 拍板维持现状（零改动）**：`resolveWaterQuery` 结论输出（「已记录 X ml（目标 Y ml）」，刻意不做达标/未达标结论）零改动，源码注释显式声明「第二轮包 1 再次确认防止顺手修复」；F13 反思信范围限定（`prompts.ts`）不属本包文件、同样零改动。两例评测维持 fail 均为用户拍板结果，改动前必须先重新拍板。
+
+#### 2.1.22 流式渲染强化与输入框上方提问卡片（2026-10-17，当前生效形态）
+
+实施计划：`docs/plans/2026-10-17-ai-assistant-stream-rendering-and-clarification-dock-plan.md`（已完成）。两包并行实施（渲染域 / 澄清 dock 域，文件集不重叠，CSS 各用独立文件），编排器路由、消息合同、持久化合同未动；澄清回答语义（标记 answered + 作为新消息重发）零变化。
+
+**包 A：流式渲染域（超长文本 / 代码块 / mermaid）**
+
+- **markdown 分块增量解析**（`chatMarkdown.tsx` 重构）：解析循环拆为「同源分块 `splitChatMarkdownChunks` + 逐 chunk 解析」，分块转移规则与旧逐块消费完全一致（fence 整块含开/收栏、未闭合消费到末尾、bullet/ordered 连续行成块、标题单行、段落=连续非边界行、空行归属前块尾），保证 `chunks.join('\n')` === 归一化源文本且逐 chunk 解析与整段解析等价（黄金用例锁定）；chunk 级 LRU 缓存 300 条（delete+set），流式增量期间稳定前缀 chunk 全命中，每次 flush 只重解析尾部 chunk——超长回复从 O(n²) 全量重解析降为 O(尾部)；组合层 `cloneElement` 统一覆盖位置 key，缓存元素可跨位置复用；整段 100 条 LRU 保留，`resetChatMarkdownCacheForTests` 双清；导出 `splitChatMarkdownChunks` / `parseChatMarkdownChunkForTests` 供测试。
+- **代码块强化**（新 `ChatCodeBlock.tsx`）：语言徽标（无语言显示「代码」）+ 复制按钮（clipboard 优先、execCommand 兜底、1.6s「已复制」）+ highlight.js 语法高亮（动态 `import('highlight.js/lib/core')` + 12 语言注册、模块级 Promise 单例；`closed === false` 流式未闭合不高亮；加载/执行失败降级纯文本）；hljs 输出全部文本 token 经内部转义，仅代码块封闭域使用 `dangerouslySetInnerHTML`；长代码 max-height 420px 内部滚动。
+- **mermaid 图表**（新 `ChatMermaidBlock.tsx`）：```` ```mermaid ```` 围栏闭合后渲染；动态 `import('mermaid')` 模块级单例 `initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: 温室浅色系 })`；渲染失败降级为「图表渲染失败」+ 错误详情 + 源码 CodeBlock，不掀翻消息流；卸载代际守卫丢弃过期渲染；流式未闭合围栏显示为普通代码块（不渲染半成品图）。
+- **样式**（新 `chatRichContent.css`）：`.aiwb-codeblock__*` / `.aiwb-mermaid__*` 命名空间 + hljs token 配色（作用域限定 `.aiwb-codeblock`），不改动 `index.css`。
+- **构建**（`vite.config.ts`）：新增 `vendor-mermaid` / `vendor-hljs` 分包；uuid / dayjs 显式钉入 `vendor-antd`——默认分块会把与业务共享的 uuid/dayjs 卷进 mermaid 动态大块，导致 App 主块被迫静态加载 gzip 1.4MB（踩坑与检查项见 `GUARDRAILS.md` 7.1）；交付验证 vendor-mermaid 零静态导入边、不进首屏 preload，仅 `import('./vendor-mermaid…')` 按需加载。
+
+**包 B：输入框上方提问卡片（澄清 dock）**
+
+- **动机**：既有澄清（capture 澄清 / 外部搜索确认 / 动作提案 risk-confirm、target-choice）以流内 `ClarificationCard` 呈现，交互分散在消息流中；主流智能体的提问形态是输入框上方的确认卡片。本轮把待回答澄清的唯一交互面升级为 dock，流内去重。
+- **`ClarificationDock.tsx`**（哑组件，新）：props `states: AIClarificationState[]`（仅 pending）+ `onAnswer`（复用 `AIClarificationAnswerInput` 合同）+ 可选 `busy`；每题一区 = 问题文本 + 选项 chips（single 点选高亮可切换、multi 多选）+ 自由文本输入 + 「提交回答」按钮（未选且未填 disabled）；提交优先级：自由文本 trim 非空 → `text` > multi 已选 → `text: label 以「、」连接` > single 已选 → `optionId`；提交后清空该题草稿，生命周期由页面 pending→answered 驱动；testid `ai-chat-clarification-dock` / `ai-chat-dock-question`（`data-question-id`）/ `ai-chat-dock-option`（`data-selected`）/ `ai-chat-dock-freeform` / `ai-chat-dock-submit`。
+- **`ChatShell.tsx`**：新增可选 prop `clarificationDock?: ReactNode`，非空态与 isEmpty 启动态两个 footer 的 composer 之前渲染；不传时无空壳 DOM。
+- **流内去重**（`chatCards.tsx` + `ChatMessageList.tsx`）：新增 `ClarificationStaticCard`（pending 显示「请在下方卡片中回答」、answered 显示「已回答：<answerLabel>」，不渲染选项与输入）；`ChatMessageList` 新增可选 `clarificationStatusByQuestionId`（进 shared），clarification block 状态表命中任一 question.id → 静态卡，未命中 → 现状可交互卡；静态化判定不依赖 isLatest，回答后流内卡不会复活为可交互（杜绝重复回答）。
+- **页面接线**（`index.tsx`）：useMemo 从 `chatClarifications` 派生状态表（answered 的 answerLabel = selectedOptionIds 映射 label 以「、」连接，否则 freeformAnswer）与 pending 列表；ChatShell 传 `clarificationDock`、ChatMessageList 传状态表；`onAnswer` 直接复用 `chatController.answerClarification`——回答=新消息重发 + answered 随会话持久化的既有合同零变化。
+
+测试：`chatMarkdown.test.tsx` 20 例（黄金等价 5 + fence 语言 4 + 分块 6 + 双层缓存 5）+ `ChatCodeBlock.test.tsx` 8 例 + `ChatMermaidBlock.test.tsx` 4 例（vi.mock mermaid）+ `ClarificationDock.test.tsx` 8 例 + `ChatMessageList.test.tsx` 增 4 例（静态 pending/answered/缺省/未命中可交互）+ `ChatShell.test.tsx` 增 3 例 + `index.test.tsx` 迁移 2 例（「option chip 回答」→「dock option 回答」断言语义保留、失败澄清重试改经 dock 提交 + 重试按钮）与 876/967 行持久化/恢复用例保留。全量 `test:renderer` 1968/1968 全绿（Statistics 2 例基线失败本轮亦为零）；lint 零警告；`tsc -b` + `vite build` 通过；最终 `npm run dev` 启动验证通过。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

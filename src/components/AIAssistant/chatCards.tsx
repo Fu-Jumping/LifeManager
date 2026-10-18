@@ -189,6 +189,62 @@ export interface ExecutionCardProps {
   onUndo: (executionId: string) => void;
 }
 
+/** 流内澄清静态化状态表条目：pending 提示去下方回答，answered 展示答案摘要。 */
+export interface ChatClarificationStatusInfo {
+  status: 'pending' | 'answered';
+  answerLabel?: string;
+}
+
+export type ChatClarificationStatusByQuestionId = Readonly<
+  Record<string, ChatClarificationStatusInfo>
+>;
+
+export interface ClarificationStaticCardProps {
+  questions: AIAssistantClarificationQuestion[];
+  statusByQuestionId: ChatClarificationStatusByQuestionId;
+}
+
+/**
+ * 澄清静态卡：与 ClarificationCard 同构但不可交互——dock 是唯一回答入口，
+ * 回答后流内卡不再复活为可交互，避免重复回答。状态表未命中的问题按 pending 缺省提示。
+ */
+export const ClarificationStaticCard = ({
+  questions,
+  statusByQuestionId,
+}: ClarificationStaticCardProps) => (
+  <div className="aiwb-card-stack">
+    {questions.map((question) => {
+      const statusInfo = statusByQuestionId[question.id];
+      const answered = statusInfo?.status === 'answered';
+      const answerLabel = (statusInfo?.answerLabel ?? '').trim();
+      return (
+        <section
+          key={question.id}
+          className="aiwb-card"
+          role="group"
+          aria-label={`澄清 ${question.question}`}
+        >
+          <div className="aiwb-card__main">
+            <span className="aiwb-card__icon">
+              <MessageQuestionIcon size={16} strokeWidth={2.1} />
+            </span>
+            <div className="aiwb-card__spacer">
+              <p className="aiwb-question">{question.question}</p>
+            </div>
+          </div>
+          <div className="aiwb-card__body">
+            <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
+              {answered
+                ? (answerLabel ? `已回答：${answerLabel}` : '已回答')
+                : '请在下方卡片中回答'}
+            </p>
+          </div>
+        </section>
+      );
+    })}
+  </div>
+);
+
 export const ExecutionCard = ({ execution, onUndo }: ExecutionCardProps) => {
   const undone = Boolean(execution.undoneAt);
   const failed = Boolean(execution.failureMessage);
