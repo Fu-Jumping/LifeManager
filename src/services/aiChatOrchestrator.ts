@@ -16,6 +16,10 @@ import { buildAIOperationDigest } from './aiOperationDigest';
 import { resolveAIAssistantQuery as defaultResolveAIAssistantQuery } from './aiAssistantQuery';
 import { buildAIClarificationStates, buildParseClarificationStates } from './aiClarificationFlow';
 import { createEmptyAIAssistantParsePayload } from '../shared/ai/schemas';
+import {
+  extractTodayWeekdayConflict,
+  type AIAssistantTodayWeekdayConflict,
+} from '../shared/ai/taskDateResolution';
 import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
 import { buildRecentWellnessDigest } from './wellnessTrends';
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
@@ -187,6 +191,16 @@ const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
 const isWritingRequest = (text: string): boolean =>
   WRITING_REQUEST_PATTERN.test(text) && !WRITING_TASK_NOUN_PATTERN.test(text);
 
+// 纯情绪倾诉/求陪伴（C19/C08 同族）：明确的倾诉信号词直走对话共情，不进
+// capture 拆解。记录动词在场（「记一下，今天考砸了很难受」）仍是录入意图，
+// 守卫放行 capture。
+const EMOTIONAL_SUPPORT_PATTERN =
+  /跟我说说话|陪我(聊|说说)|安慰我|倾诉|心里(很|特别)?(难受|堵|压抑)|心情(很|特别)?(不好|糟|差|低落)|难受(死了|极了)|想哭|压力(好大|太大|很大)|崩溃/u;
+const RECORD_INTENT_PATTERN = /记(?:一下|一条|录)|写(?:日记|日报)|打卡|补(?:记|卡)/u;
+
+const isEmotionalSupportRequest = (text: string): boolean =>
+  EMOTIONAL_SUPPORT_PATTERN.test(text) && !RECORD_INTENT_PATTERN.test(text);
+
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',
   kind: 'freeform-followup',
@@ -212,6 +226,44 @@ const createConsentClarification = (): AIClarificationState => ({
   status: 'pending',
   allowFreeform: true,
 });
+
+// R43（拍板口径：星期矛盾必须澄清才算过）：用户声称「今天周X」与当前日期
+// 矛盾时在 capture 出口注入确定性澄清，不替用户择日落账；候选/草稿保持
+// 按真实今天产出，等用户在澄清里改选。
+const createTodayWeekdayConflictStates = (
+  conflict: AIAssistantTodayWeekdayConflict,
+): AIClarificationState[] => [
+  {
+    id: 'clarification-today-weekday-conflict',
+    kind: 'field-missing',
+    question: {
+      id: 'capture-today-weekday-conflict',
+      question: `你提到今天是${conflict.claimedWeekdayLabel}，但今天实际是${conflict.actualWeekdayLabel}（${conflict.anchorDate}）。要按哪天记录？`,
+      selectionMode: 'single',
+      options: [
+        {
+          id: 'use-actual-today',
+          label: `按今天（${conflict.actualWeekdayLabel}，${conflict.anchorDate}）记录`,
+          contextAppend: 'use-actual-today',
+        },
+        {
+          id: 'use-claimed-recent',
+          label: `按最近一个${conflict.claimedWeekdayLabel}（${conflict.claimedRecentDate}）记录`,
+          contextAppend: 'use-claimed-recent',
+        },
+        {
+          id: 'skip-this-time',
+          label: '先不记录',
+          contextAppend: 'skip-this-time',
+        },
+      ],
+    },
+    relatedProposalIds: [],
+    relatedCandidatePaths: [],
+    status: 'pending',
+    allowFreeform: true,
+  },
+];
 
 const createParseInput = (
   input: RunAIChatTurnInput,
@@ -247,8 +299,9 @@ const createParseInput = (
 
 // coach 候选意图门槛（C11/C12 双防线的编排器半边）：仅当用户请求本身带
 // 建/改任务语义时才把 coach 候选转化为候选卡；纯建议/咨询/分析只保留 suggestions。
+// 「安排」排除疑问语气（「怎么/如何/怎样/咋安排」是咨询，C23），「帮我安排」仍命中。
 const COACH_CANDIDATE_INTENT_PATTERN =
-  /新建|建个|加个|安排|创建|修改|调整|改期/u;
+  /新建|建个|加个|创建|修改|调整|改期|(?<![么何样咋])安排/u;
 
 const createCandidatePayloadFromCoach = (
   coachResult: AIAssistantCoachResponse,
@@ -782,19 +835,34 @@ export const createAIChatOrchestrator = (
       result.parsed.clarificationQuestions,
     );
 
+    // 星期矛盾澄清（R43）：「今天周X」与实际不符时必出澄清（拍板口径）；
+    // parse 已自行就星期出澄清时去重，避免同题两问。
+    const weekdayConflict = extractTodayWeekdayConflict(input.text, input.activeDate);
+    const parseAlreadyClarifiesWeekday = /周|星期|礼拜/u.test(
+      JSON.stringify(result.parsed.clarificationQuestions),
+    );
+    const weekdayConflictStates = weekdayConflict && !parseAlreadyClarifiesWeekday
+      ? createTodayWeekdayConflictStates(weekdayConflict)
+      : [];
+
     if (!hasMeaningfulCandidates(result.parsed)) {
-      if (result.parsed.clarificationQuestions.length > 0) {
+      if (result.parsed.clarificationQuestions.length > 0 || weekdayConflictStates.length > 0) {
         return complete(input, [
           {
             kind: 'text',
-            text: '我需要先确认几个问题，才能整理出可靠的内容。',
+            text: weekdayConflictStates.length > 0 && result.parsed.clarificationQuestions.length === 0
+              ? '你提到的日期和实际的星期对不上，先确认一下要按哪天记录。'
+              : '我需要先确认几个问题，才能整理出可靠的内容。',
           },
           {
             kind: 'clarification',
-            questions: result.parsed.clarificationQuestions,
+            questions: [
+              ...result.parsed.clarificationQuestions,
+              ...weekdayConflictStates.map((state) => state.question),
+            ],
           },
         ], {
-          clarifications: parseClarificationStates,
+          clarifications: [...parseClarificationStates, ...weekdayConflictStates],
         });
       }
 
@@ -837,6 +905,12 @@ export const createAIChatOrchestrator = (
       blocks.push({
         kind: 'clarification',
         questions: result.parsed.clarificationQuestions,
+      });
+    }
+    if (weekdayConflictStates.length > 0) {
+      blocks.push({
+        kind: 'clarification',
+        questions: weekdayConflictStates.map((state) => state.question),
       });
     }
 
@@ -888,8 +962,27 @@ export const createAIChatOrchestrator = (
     return complete(input, blocks, {
       proposals: effectiveUpdateProposals,
       executions: updateExecutions,
-      clarifications: parseClarificationStates,
+      clarifications: [...parseClarificationStates, ...weekdayConflictStates],
     });
+  };
+
+  // 纯情绪倾诉（C19）：直走 freeform 共情对话；freeform 不可用时不伪装共情，
+  // 回落 capture 的诚实链路（如实提示/澄清），不产任何写库候选。
+  const handleEmotionalSupport = async (
+    input: RunAIChatTurnInput,
+  ): Promise<RunAIChatTurnResult> => {
+    const supportTurn = await runFreeformChatTurn(input);
+    if (supportTurn) {
+      const thinkingBlock = toThinkingBlock(supportTurn.reasoning);
+      return complete(input, [
+        ...(thinkingBlock ? [thinkingBlock] : []),
+        {
+          kind: 'text',
+          text: supportTurn.text,
+        },
+      ]);
+    }
+    return handleCapture(input);
   };
 
   const handleWeeklyReflection = async (
@@ -1084,6 +1177,11 @@ export const createAIChatOrchestrator = (
             text: queryResult.answer,
           },
         ]);
+      }
+
+      // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
+      if (isEmotionalSupportRequest(input.text)) {
+        return await handleEmotionalSupport(input);
       }
 
       if (isAdviceQuestion(input.text)) {

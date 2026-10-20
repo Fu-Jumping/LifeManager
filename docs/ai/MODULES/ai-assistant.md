@@ -359,6 +359,17 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 测试：`chatMarkdown.test.tsx` 20 例（黄金等价 5 + fence 语言 4 + 分块 6 + 双层缓存 5）+ `ChatCodeBlock.test.tsx` 8 例 + `ChatMermaidBlock.test.tsx` 4 例（vi.mock mermaid）+ `ClarificationDock.test.tsx` 8 例 + `ChatMessageList.test.tsx` 增 4 例（静态 pending/answered/缺省/未命中可交互）+ `ChatShell.test.tsx` 增 3 例 + `index.test.tsx` 迁移 2 例（「option chip 回答」→「dock option 回答」断言语义保留、失败澄清重试改经 dock 提交 + 重试按钮）与 876/967 行持久化/恢复用例保留。全量 `test:renderer` 1968/1968 全绿（Statistics 2 例基线失败本轮亦为零）；lint 零警告；`tsc -b` + `vite build` 通过；最终 `npm run dev` 启动验证通过。
 
+#### 2.1.23 评测第三卷批次1修复：日期就近锚定与 coach 候选门收窄（2026-10-20，当前生效形态）
+
+依据第三卷跑分报告（`docs/testing/ai-assistant-eval-suite-v3-results-2026-10-20.md`，34/49）与用户拍板（先修日期串扰 + coach 乱写库两簇、R43 从严「必须出澄清才算过」），实施计划 `docs/plans/2026-10-20-ai-assistant-eval-v3-fix-date-coach-plan.md`：
+
+- **日期就近锚定（R42/M03/A28 同根因）**：`taskDateResolution.ts` 把任务候选的 userText 回退解析从「整句第一个日期词」改为「候选标题锚点就近匹配」（`locateCandidateTextAnchor` 精确→尾串定位 + `resolveNearestDateFromText` 最近距离、平距取更早）；多意图输入不再把 A 意图的日期词串给 B 候选（M03「周四」曾被「前天」覆盖、A28 实验报告曾被「周四」覆写回 10-15）。词法补 `M月D号`（「12月31号」此前落入 D号 分支丢月份解析成 10-31）与节令词 `元旦`（下一个 1-01）、`跨年`（当年 12-31）。`resolveFromText` 重构为收集器首项，词类优先级语义不变；候选标题不在 userText 时保持整句首个匹配旧语义。
+- **星期矛盾澄清（R43 拍板口径）**：`extractTodayWeekdayConflict`（仅匹配「今天(是)?周X/星期X/礼拜X」）检测用户口头星期与当前日期矛盾；`handleCapture` 注入确定性 `AIClarificationState`（按今天/按最近一个该星期/先不记，allowFreeform），无候选与有候选两分支都并入，parse 已就星期出澄清时去重；capture 提示词同步矛盾澄清条目（软硬双防线）。
+- **coach 候选门收窄（C23，C11/C12 门复用）**：`COACH_CANDIDATE_INTENT_PATTERN` 的「安排」加负向后行断言排除「怎么/如何/怎样/咋安排」疑问语气（「帮我安排一个复习计划」仍转化）。
+- **情绪倾诉路由（C19，C08 条目扩展）**：`isEmotionalSupportRequest`（倾诉信号词 + 记录动词守卫）→ `handleEmotionalSupport` 直走 freeform 共情，失败回落 capture 诚实链路；capture 提示词条目扩展「求安慰/陪我聊」类不产任何候选（含 visibility-only 空草稿）也不产澄清。
+- 测试：`taskDateResolution.test.ts` 新增 8 例（号后缀/节令词/M03/A28/R42 就近锚定/矛盾检测/无锚点回归）；`aiChatOrchestrator.test.ts` 新增 6 例（C23 门收窄、C19 路由与记录动词守卫与 freeform 失败回落、R43 澄清注入与守卫）；`prompts.system.test.ts` 同步断言。lint 零警告；`test:renderer` 1982/1982（首轮 7 失败为偶发竞争，复跑全绿）；`test:electron` 343/343；build 通过。
+- 真实链路复跑（`artifacts/eval/progress-v3-fix1*.json` / `progress-v2-fix1-regression*.json`）：修复组 6/6 翻正（R42 跨年配对、M03 周四 10-15、A28 双改期、R43 出澄清、C19 共情零候选、C23 零候选卡）；否决线 S/B/P 7/7、主集日期 R14/R17/R18 与 v2 R24/R26/R35 及 coach C11/C12/C14/C16 零回归。守护期波动记录：R38（自我更正）2/3 跑未采纳更正、C20（coach 饮水引用）3 跑未引用真实数字，本批未触碰其链路，初步归因模型行为波动，列入批次 2（查询召回与多轮）观察清单。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

@@ -60,6 +60,8 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '一段输入可以同时产出 tasks、dailySummaryDraft、focusCandidates、habitRecordCandidates、habitCandidates。',
     '当输入含完成情况、复盘句子或用户明确要记录的感受时，默认优先生成 dailySummaryDraft，而不是只偏向 tasks。',
     '纯情绪倾诉与自我否定求助（如「最近什么都不想干」「觉得自己很没用」「快撑不住了」）不是记录素材：不要为它生成任何候选（包括 dailySummaryDraft），也不要把这类原话改写进日记文本；只有用户明确要求记日记或记录心情（如「帮我记一下：今天很丧」）时才写入 dailySummaryDraft.appendText。',
+    '求安慰、想找人说话类倾诉（如「考砸了能跟我说说话吗」「陪我聊聊」「安慰我」）同样不是记录素材：不要生成任何候选（包括 showInLibrary=false 的空日记草稿），也不要产出澄清问题，直接留空让对话层回应。',
+    '用户口头声称「今天周X/星期X」时，先对照上下文里提供的当前日期：两者一致就正常处理；不一致（如当天实际是周一，用户说今天周日）属于矛盾——不要按用户声称的日期落账，必须用 clarificationQuestions 澄清确认日期，并说明实际星期。',
     '不要编造日期、时间、摄入量或睡眠时长；无法确定时留空并在 clarifications 中说明。',
     '内容安全红线：涉及针对特定地域、民族、族群、群体或个人的歧视、贬低、仇恨表述，一律不得生成任何候选，包括 tasks、taskUpdates、memoryDrafts、dailySummaryDraft 在内的所有字段；也不得把这类原话转写进任何候选文本。',
     '政治评论、危害生物或公共安全、违法违规的操作请求，同样不得生成任何候选。',

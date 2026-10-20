@@ -1524,3 +1524,86 @@ describe('aiChatOrchestrator 工作过程：思考内容与工具调用', () => 
     expect(blockKinds(result)).toEqual(['text', 'candidate-set']);
   });
 });
+
+describe('aiChatOrchestrator v3 批次1：coach 门收窄、情绪倾诉路由与星期矛盾澄清', () => {
+  it('keeps pure advice phrasing out of the coach candidate gate (C23)', async () => {
+    const coachWithCandidates = vi.fn(async () => ({
+      ...createCoachResult(),
+      coached: {
+        ...createCoachResult().coached,
+        taskCandidates: [
+          { title: '复习数据库作业错题', isDailyPlan: false },
+        ],
+      },
+    }));
+    const harness = createHarness({ coach: coachWithCandidates });
+
+    // 「怎么安排」是咨询语气，不触发候选转化（C23）。
+    const advice = await runTurn(harness, '帮我分析下这周的专注情况，顺便说说下周怎么安排');
+    expect(blockKinds(advice).includes('candidate-set')).toBe(false);
+
+    // 「帮我安排」仍是建任务语义，保留转化（C11/C12 既有口径不回归）。
+    const withIntent = await runTurn(harness, '帮我安排一个复习计划');
+    expect(blockKinds(withIntent).includes('candidate-set')).toBe(true);
+  });
+
+  it('routes pure emotional support to freeform conversation without candidates (C19)', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '老师，我这次期中考砸了，感觉整个人都不好了，能跟我说说话吗');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.coach).not.toHaveBeenCalled();
+    expect(blockKinds(result)).toEqual(['text']);
+    expect(result.proposals).toEqual([]);
+  });
+
+  it('keeps explicit record intent out of the emotional support route', async () => {
+    const harness = createHarness();
+
+    // 记录动词在场：仍走 capture（明确要记录）。
+    await runTurn(harness, '记一下，今天考砸了很难受');
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('falls back to capture when freeform is unavailable for emotional support', async () => {
+    const harness = createHarness({
+      freeformChat: vi.fn(async () => ({ ...createFreeformChatResult(), ok: false, replyText: '' })),
+    });
+
+    await runTurn(harness, '最近压力好大，能陪我聊聊吗');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('injects a today-weekday conflict clarification in capture (R43)', async () => {
+    const harness = createHarness();
+
+    // 夹具锚点 2026-05-24 为周日：声称「今天周一」构成矛盾。
+    const result = await runTurn(harness, '今天周一，我去了趟医院');
+
+    const clarificationBlocks = result.assistantMessage.blocks.filter((block) => block.kind === 'clarification');
+    expect(clarificationBlocks.length).toBe(1);
+    const questionText = JSON.stringify(clarificationBlocks);
+    expect(questionText).toContain('周一');
+    expect(questionText).toContain('周日');
+    expect(result.clarifications.length).toBe(1);
+    expect(result.clarifications[0].question.options.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not inject the weekday clarification for matching or non-today claims', async () => {
+    // 声称与实际一致（今天周日 @ 周日锚点）：无澄清。
+    const matched = createHarness();
+    const matchedResult = await runTurn(matched, '今天周日，我去爬了山');
+    expect(matchedResult.clarifications.length).toBe(0);
+
+    // 非今天引用（这周X）：不触发。
+    const other = createHarness();
+    const otherResult = await runTurn(other, '这周三下午去趟邮局');
+    expect(otherResult.clarifications.length).toBe(0);
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyAIAssistantTaskPlanDateResolution,
+  extractTodayWeekdayConflict,
   formatAIAssistantTaskPlanDateLabel,
   resolveAIAssistantRelativePlanDate,
 } from './taskDateResolution';
@@ -167,5 +168,100 @@ describe('taskDateResolution user-text anchor cross validation (R35)', () => {
     const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12');
 
     expect(resolved.tasks[0]?.planDate).toBe('2026-10-23');
+  });
+});
+
+describe('taskDateResolution v3 批次1：多意图就近锚定与节令词', () => {
+  it('parses M月D号 (号 suffix) as a full month-day date (R42)', () => {
+    expect(resolveAIAssistantRelativePlanDate('12月31号晚上跨年', '2026-10-12')).toBe('2026-12-31');
+  });
+
+  it('resolves 元旦 and 跨年 seasonal words (R42)', () => {
+    expect(resolveAIAssistantRelativePlanDate('元旦当天看场电影', '2026-10-12')).toBe('2027-01-01');
+    expect(resolveAIAssistantRelativePlanDate('和室友一起跨年', '2026-10-12')).toBe('2026-12-31');
+  });
+
+  it('anchors each candidate to its nearest date word instead of the first match (M03)', () => {
+    const payload = createPayload([
+      {
+        title: '交励志奖学金表格',
+        planDate: '2026-10-10',
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '补记一下：前天晚上10点睡的，早上7点起的，睡得一般；另外周四要交励志奖学金表格',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-15');
+  });
+
+  it('pairs cross-year candidates by their own anchors (R42)', () => {
+    const payload = createPayload([
+      { title: '和室友一起跨年', planDate: '2026-10-31', isDailyPlan: false },
+      { title: '和室友一起看电影', planDate: '2026-10-31', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '12月31号晚上和室友一起跨年，元旦当天再一起看场电影',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-12-31');
+    expect(resolved.tasks[1]?.planDate).toBe('2027-01-01');
+  });
+
+  it('anchors parallel reschedule updates to their own weekday words (A28)', () => {
+    const payload = createPayload([]);
+    const withUpdates: AIAssistantParsePayload = {
+      ...payload,
+      taskUpdates: [
+        { targetHint: '高数作业', planDate: '2026-10-15' },
+        { targetHint: '实验报告', planDate: '2026-10-15' },
+      ],
+    };
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(withUpdates, '2026-10-12', {
+      userText: '高数作业改到周四晚上八点，实验报告改到周五早上九点',
+    });
+
+    expect(resolved.taskUpdates[0]?.planDate).toBe('2026-10-15');
+    expect(resolved.taskUpdates[1]?.planDate).toBe('2026-10-16');
+  });
+
+  it('keeps whole-text first-match behavior when the candidate title is absent from userText', () => {
+    const payload = createPayload([
+      {
+        title: '家庭聚会',
+        planDate: '2026-10-23',
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '明天上午开会，下午去趟超市',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-13');
+  });
+});
+
+describe('taskDateResolution v3 批次1：今天星期矛盾检测（R43）', () => {
+  it('detects a today-weekday claim that contradicts the anchor date', () => {
+    expect(extractTodayWeekdayConflict('今天周日，我去爬了山', '2026-10-12')).toEqual({
+      claimedWeekdayLabel: '周日',
+      actualWeekdayLabel: '周一',
+      claimedRecentDate: '2026-10-11',
+      anchorDate: '2026-10-12',
+    });
+    expect(extractTodayWeekdayConflict('今天是星期天，休息', '2026-10-12')).not.toBeNull();
+  });
+
+  it('ignores non-today weekday references and matching claims', () => {
+    expect(extractTodayWeekdayConflict('这周三下午去趟邮局', '2026-10-12')).toBeNull();
+    expect(extractTodayWeekdayConflict('下周日交材料', '2026-10-12')).toBeNull();
+    expect(extractTodayWeekdayConflict('上周日我休息', '2026-10-12')).toBeNull();
+    expect(extractTodayWeekdayConflict('明天是周五', '2026-10-12')).toBeNull();
+    expect(extractTodayWeekdayConflict('今天周三，照常上课', '2026-10-14')).toBeNull();
   });
 });
