@@ -450,6 +450,8 @@ export interface AIAssistantParseInput {
   reasoningEffort?: AIModelReasoningEffort;
   input: string;
   context: AIAssistantParseContext;
+  /** 多轮指代消解（MT02）：近期会话历史，仅用于提示词理解上下文。 */
+  chatHistory?: AIFreeformChatHistoryEntry[];
 }
 
 export interface AIAssistantCoachContext {
@@ -459,6 +461,17 @@ export interface AIAssistantCoachContext {
   sourceLabel?: string;
   sourceIntent?: string;
   contextSummary?: string;
+  /** 今日饮水的确定性快照（C20）：证据行截断时提示词仍保有当日绝对量。 */
+  todayWater?: { recordedMl: number; goalMl: number | null };
+  /** 今日专注的确定性快照（C23）：当日 focusLogs 有效时长求和与段数；无记录不传。 */
+  todayFocus?: { totalMinutes: number; sessionCount: number };
+  /** 今日睡眠的确定性快照（C23）：当日 sleepRecord 摘要；无记录不传。 */
+  todaySleep?: {
+    bedTime: string;
+    wakeTime: string;
+    durationMinutes: number;
+    quality: number | null;
+  };
 }
 
 export interface AIAssistantCoachInput {

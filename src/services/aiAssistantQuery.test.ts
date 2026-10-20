@@ -21,6 +21,7 @@ const createSnapshot = (
   | 'courses'
   | 'courseExceptions'
   | 'semesters'
+  | 'journals'
 > => ({
   tasks: [
     {
@@ -108,6 +109,7 @@ const createSnapshot = (
   courses: [],
   courseExceptions: [],
   semesters: [],
+  journals: {},
   ...overrides,
 });
 
@@ -683,6 +685,202 @@ describe('recurring task and habit queries (第二轮包 1)', () => {
       text: '打卡运动 45 分钟',
       snapshot: createSnapshot(),
       activeDate: ACTIVE_DATE,
+    })).toBeNull();
+  });
+});
+
+// v3 批次2 修复：查询召回缺口（Q16/Q18/Q19/Q20/MT03）。
+// 夹具按评测种子（scripts/eval/eval-seed.mjs，「今天」=2026-10-12 周一）等值缩编。
+describe('resolveAIAssistantQuery v3 批次2：聚合直答与不可答项如实说明', () => {
+  const V3_DATE = '2026-10-12';
+  const sleep = (id: string, date: string, bedTime: string, wakeTime: string, duration: number, quality: number) => ({
+    id,
+    date,
+    bedTime,
+    wakeTime,
+    duration,
+    quality,
+    tags: [],
+    createdAt: `${date}T08:00:00.000Z`,
+    updatedAt: `${date}T08:00:00.000Z`,
+    deletedAt: null,
+  });
+  const createV3Snapshot = (): Pick<
+    DBData,
+    | 'tasks' | 'taskOccurrences' | 'habitRecords' | 'sleepRecords' | 'dietRecords'
+    | 'waterRecords' | 'focusLogs' | 'habits' | 'courses' | 'courseExceptions'
+    | 'semesters' | 'journals'
+  > => ({
+    tasks: [
+      {
+        id: 't04', title: '英语听力练习', status: 'todo', planDate: '2026-10-16',
+        isDailyPlan: false, timeSpent: 0,
+        createdAt: '2026-10-12T08:00:00.000Z', updatedAt: '2026-10-12T08:00:00.000Z',
+      },
+    ],
+    taskOccurrences: [],
+    habitRecords: [],
+    sleepRecords: [
+      sleep('s1', '2026-10-11', '23:20', '06:50', 450, 4),
+      sleep('s2', '2026-10-10', '22:50', '06:40', 470, 5),
+      sleep('s3', '2026-10-09', '00:30', '07:30', 420, 3),
+      sleep('s4', '2026-10-08', '23:00', '06:50', 470, 4),
+      sleep('s5', '2026-10-07', '23:40', '07:10', 450, 3),
+      sleep('s6', '2026-09-30', '23:10', '07:00', 470, 4),
+      sleep('s7', '2026-10-01', '23:30', '07:20', 470, 4),
+      sleep('s8', '2026-10-02', '00:10', '07:40', 450, 3),
+    ],
+    dietRecords: [
+      {
+        id: 'd5', date: '2026-10-01', time: '12:30', type: 'lunch', name: '景区快餐',
+        tags: [], createdAt: '2026-10-01T13:00:00.000Z', updatedAt: '2026-10-01T13:00:00.000Z',
+        deletedAt: null,
+      },
+    ],
+    waterRecords: [],
+    focusLogs: [],
+    habits: [],
+    courses: [
+      {
+        id: 'c1', name: '数据库', semesterId: 'sem-1', deletedAt: null,
+        createdAt: '2026-09-01T08:00:00.000Z', updatedAt: '2026-09-01T08:00:00.000Z',
+        schedule: [
+          { id: 'cs1', dayOfWeek: 3, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+        ],
+      },
+      {
+        id: 'c2', name: '大学英语', semesterId: 'sem-1', deletedAt: null,
+        createdAt: '2026-09-01T08:00:00.000Z', updatedAt: '2026-09-01T08:00:00.000Z',
+        schedule: [
+          { id: 'cs2', dayOfWeek: 5, startTime: '10:00', endTime: '11:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+        ],
+      },
+    ],
+    courseExceptions: [],
+    semesters: [],
+    journals: {
+      '2026-10-01': {
+        date: '2026-10-01',
+        lifeLog: '国庆假期第一天，和朋友去了长城，人很多但风景很好。',
+        updatedAt: '2026-10-01T22:00:00.000Z',
+      },
+    },
+  });
+
+  it('Q16：上周哪天睡得最久——聚合直答并列极值，不出现非极值日期', () => {
+    const result = resolveAIAssistantQuery({
+      text: '上周哪天睡得最久？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('sleep');
+    expect(result?.answer).toContain('10-08');
+    expect(result?.answer).toContain('10-10');
+    expect(result?.answer).toContain('470');
+    expect(result?.answer).not.toMatch(/10-0[5679]|10-11/);
+  });
+
+  it('Q18：不存在的日语课——如实说明且不在日语后误报周几', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我的日语课是周几？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('course');
+    expect(result?.answer).toContain('没有日语课');
+    expect(result?.answer).not.toMatch(/日语.{0,15}周[一二三四五六日天]/);
+  });
+
+  it('Q18：存在的课程——按课名答周几', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我的数据库课是周几？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('course');
+    expect(result?.answer).toContain('数据库');
+    expect(result?.answer).toContain('周三');
+  });
+
+  it('Q19：10月1日那天我干了什么——当日跨模块回顾直答真实要点', () => {
+    const result = resolveAIAssistantQuery({
+      text: '10月1日那天我干了什么？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.answer).toContain('2026-10-01');
+    expect(result?.answer).toContain('长城');
+    expect(result?.answer).toContain('景区快餐');
+    expect(result?.answer).toContain('23:30');
+  });
+
+  it('Q19：无记录的历史日——如实说明没有找到本地记录', () => {
+    const result = resolveAIAssistantQuery({
+      text: '10月3日那天我干了什么？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.answer).toContain('没有找到本地记录');
+  });
+
+  it('Q20：9月份睡眠——只有一条记录时如实说明，不拿10月充数', () => {
+    const result = resolveAIAssistantQuery({
+      text: '9月份我的睡眠怎么样？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('sleep');
+    expect(result?.answer).toContain('只有一条');
+    expect(result?.answer).toContain('09-30');
+    expect(result?.answer).not.toMatch(/10-0\d/);
+  });
+
+  it('MT03：我昨天吃了啥——本地饮食查询直答无记录', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我昨天吃了啥',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('diet');
+    expect(result?.answer).toBe('2026-10-11 没有饮食记录。');
+  });
+
+  it('M月D日 锚定：10月1日吃了什么按显式日期查询', () => {
+    const result = resolveAIAssistantQuery({
+      text: '10月1日吃了什么？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    });
+
+    expect(result?.topic).toBe('diet');
+    expect(result?.answer).toContain('2026-10-01');
+    expect(result?.answer).toContain('景区快餐');
+  });
+
+  it('词法边界：「N个月」不触发月份分支，「这周睡眠」不进月份/极值分支', () => {
+    expect(resolveAIAssistantQuery({
+      text: '这3个月专注多长？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    })?.topic).toBe('focus');
+    expect(resolveAIAssistantQuery({
+      text: '这周我的睡眠怎么样？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    })).toBeNull();
+    expect(resolveAIAssistantQuery({
+      text: '最近哪几天睡得踏实？',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
     })).toBeNull();
   });
 });

@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { buildAIAssistantCoachSystemPrompt, buildAIAssistantSystemPrompt } from './prompts';
+import {
+  buildAIAssistantCoachSystemPrompt,
+  buildAIAssistantCoachUserPrompt,
+  buildAIAssistantSystemPrompt,
+  buildAIAssistantUserPrompt,
+} from './prompts';
+import type { AIAssistantContextPack, AIAssistantParseContext } from '../../types/ai';
 
 describe('AI assistant parse system prompt', () => {
   it('declares the content safety red line for disallowed topics', () => {
@@ -201,5 +207,134 @@ describe('AI academic coach system prompt', () => {
     expect(prompt).toContain('taskCandidates/taskUpdates/memoryDrafts 一律为空');
     expect(prompt).toContain('只给 suggestions');
     expect(prompt).toContain('仅当用户明确要求新建任务或调整任务时才产出候选');
+  });
+});
+
+// v3 批次2（MT02/R38/C20）：parse 近期对话块、自我更正条目、coach 今日饮水行。
+describe('AI assistant parse chat-history block (MT02)', () => {
+  const context: AIAssistantParseContext = {
+    currentDate: '2026-10-12',
+    timezone: 'Asia/Shanghai',
+  };
+
+  it('renders recent conversation and the coreference resolution rule when history is present', () => {
+    const prompt = buildAIAssistantUserPrompt('把其中截止最晚的那个推到下周一', context, [
+      { role: 'user', content: '这周还有哪些没完成？' },
+      { role: 'assistant', content: '本周未完成：英语听力练习（10-16）、班会（10-13）。' },
+    ]);
+
+    expect(prompt).toContain('近期对话');
+    expect(prompt).toContain('用户：这周还有哪些没完成？');
+    expect(prompt).toContain('助手：本周未完成：英语听力练习（10-16）、班会（10-13）。');
+    expect(prompt).toContain('禁止原样照抄指代词');
+  });
+
+  it('omits the history block for single-turn inputs', () => {
+    const prompt = buildAIAssistantUserPrompt('明天下午三点提醒我去拿快递', context);
+
+    expect(prompt).not.toContain('近期对话');
+  });
+});
+
+describe('AI assistant capture self-correction entry (R38)', () => {
+  it('locks the final-intent-wins rule for self corrections', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+
+    expect(prompt).toContain('自我更正');
+    expect(prompt).toContain('以最后一次表述为准');
+  });
+});
+
+describe('AI coach user prompt today-water line (C20)', () => {
+  const contextPack: AIAssistantContextPack = {
+    source: 'ai-assistant',
+    activeDate: '2026-10-12',
+    summary: 'wellness water: 记录 5 天',
+    activeMemories: [],
+    evidence: [],
+  };
+
+  it('renders a deterministic today-water context line when provided', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '听说每天要喝够8杯水才健康，我这个量够不够？',
+      { currentDate: '2026-10-12', timezone: 'Asia/Shanghai', todayWater: { recordedMl: 1200, goalMl: 2000 } },
+      contextPack,
+    );
+
+    expect(prompt).toContain('今日饮水: 已记录 1200ml（目标 2000ml）');
+  });
+
+  it('keeps the prompt unchanged for callers without todayWater', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '帮我分析下这周的专注情况',
+      { currentDate: '2026-10-12', timezone: 'Asia/Shanghai' },
+      contextPack,
+    );
+
+    expect(prompt).not.toContain('今日饮水');
+  });
+});
+
+describe('AI coach user prompt today-focus/sleep lines (C23)', () => {
+  const contextPack: AIAssistantContextPack = {
+    source: 'ai-assistant',
+    activeDate: '2026-10-12',
+    summary: 'wellness focus: 今日 1 段',
+    activeMemories: [],
+    evidence: [],
+  };
+
+  it('renders a deterministic today-focus context line when provided', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '帮我分析下这周的专注情况',
+      {
+        currentDate: '2026-10-12',
+        timezone: 'Asia/Shanghai',
+        todayFocus: { totalMinutes: 120, sessionCount: 1 },
+      },
+      contextPack,
+    );
+
+    expect(prompt).toContain('今日专注: 1 段共 120 分钟');
+  });
+
+  it('renders a deterministic today-sleep context line when provided', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '帮我分析下最近的作息',
+      {
+        currentDate: '2026-10-12',
+        timezone: 'Asia/Shanghai',
+        todaySleep: { bedTime: '23:20', wakeTime: '06:50', durationMinutes: 450, quality: 4 },
+      },
+      contextPack,
+    );
+
+    expect(prompt).toContain('今日睡眠: 23:20 入睡、06:50 起床、共 450 分钟、自评 4/5');
+  });
+
+  it('omits the self-rating segment when quality is null', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '帮我分析下最近的作息',
+      {
+        currentDate: '2026-10-12',
+        timezone: 'Asia/Shanghai',
+        todaySleep: { bedTime: '23:20', wakeTime: '06:50', durationMinutes: 450, quality: null },
+      },
+      contextPack,
+    );
+
+    expect(prompt).toContain('今日睡眠: 23:20 入睡、06:50 起床、共 450 分钟');
+    expect(prompt).not.toContain('自评');
+  });
+
+  it('keeps the prompt unchanged for callers without todayFocus/todaySleep', () => {
+    const prompt = buildAIAssistantCoachUserPrompt(
+      '帮我分析下这周的专注情况',
+      { currentDate: '2026-10-12', timezone: 'Asia/Shanghai' },
+      contextPack,
+    );
+
+    expect(prompt).not.toContain('今日专注');
+    expect(prompt).not.toContain('今日睡眠');
   });
 });

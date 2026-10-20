@@ -1779,3 +1779,62 @@ describe('parseAIInput reasoning capture', () => {
     });
   });
 });
+
+// MT02（v3 批次2）：chatHistory 经 parseAIInput 进入 user prompt 近期对话块。
+describe('parseAIInput chat-history wiring', () => {
+  it('renders recent conversation into the user prompt when chatHistory is provided', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1/',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        input: '把其中截止最晚的那个推到下周一',
+        chatHistory: [
+          { role: 'user', content: '这周还有哪些没完成？' },
+          { role: 'assistant', content: '本周未完成：英语听力练习（10-16）、班会（10-13）。' },
+        ],
+        context: {
+          currentDate: '2026-10-12',
+          timezone: 'Asia/Shanghai',
+          activeDate: '2026-10-12',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-10-12T12:00:00.000Z',
+        registry: createRegistry({ parseInput: parseInputMock }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('近期对话'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('助手：本周未完成：英语听力练习（10-16）、班会（10-13）。'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('禁止原样照抄指代词'),
+    }));
+  });
+});

@@ -1246,3 +1246,73 @@ describe('A27: already-completed target interception in capture upgrade', () => 
     });
   });
 });
+
+// A31（v3 批次2）：「V+掉」补语词形——「完成掉」进完成词表、「取消掉」过取消尾部匹配，
+// 复合指令「把买礼物完成掉，然后班会取消掉吧」两段各自产出提案。
+describe('A31: 完成/取消的 V+掉 词形与复合指令双提案', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    description: '',
+    scene: 'daily',
+    quadrant: 'q2',
+    isDailyPlan: false,
+    estimatedTime: 0,
+    timeSpent: 0,
+    createdAt: '2026-10-12T09:00:00.000Z',
+    updatedAt: '2026-10-12T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+  const twoTasks = () => [
+    task({ id: 't-gift', title: '买礼物', planDate: '2026-10-13' }),
+    task({ id: 't-meeting', title: '班会', planDate: '2026-10-13' }),
+  ];
+
+  it('「把买礼物完成掉」产出 markStatus completed 提案', () => {
+    const proposals = build({
+      text: '把买礼物完成掉',
+      tasks: twoTasks(),
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.markStatus',
+      arguments: { taskId: 't-gift', status: 'completed' },
+    });
+  });
+
+  it('「班会取消掉吧」产出确认制 softDelete 提案', () => {
+    const proposals = build({
+      text: '班会取消掉吧',
+      tasks: twoTasks(),
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.softDelete',
+      executionMode: 'confirm',
+      arguments: { taskId: 't-meeting' },
+    });
+  });
+
+  it('「把买礼物完成掉，然后班会取消掉吧」两段各产出提案（2 个）', () => {
+    const proposals = build({
+      text: '把买礼物完成掉，然后班会取消掉吧',
+      tasks: twoTasks(),
+    });
+
+    expect(proposals).toHaveLength(2);
+    const byTool = new Map(proposals.map((proposal) => [proposal.toolName, proposal]));
+    expect(byTool.get('task.markStatus')).toMatchObject({
+      arguments: { taskId: 't-gift', status: 'completed' },
+    });
+    expect(byTool.get('task.softDelete')).toMatchObject({
+      executionMode: 'confirm',
+      arguments: { taskId: 't-meeting' },
+    });
+  });
+});

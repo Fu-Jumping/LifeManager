@@ -179,13 +179,29 @@ export { WEEKLY_REFLECTION_COMMAND_TEXT };
 // “复盘/反思信”是本产品里周复盘的强信号（含「复盘一下我这周」「只复盘学习」
 // 这类口语变体）；「骂醒」是「写封信骂醒我」类的严厉复盘请求，同走周复盘链路
 // （信件语气分寸由反思信提示词的严格请求条目约束）。周复盘链路只基于周数据写信。
-const isWeeklyReflectionRequest = (text: string): boolean =>
-  /反思信|复盘|骂醒|再写一封|写封信|再来一封/u.test(text);
+// 「重写一封/再写一封/再来一封」是多轮追问形态（MT04）：语气调整类重写要回到
+// 反思信引擎，不得落入自由对话兜底；但句中带写作体裁名词时（「重写一封请假条」）
+// 是写作请求的追问，不进周复盘。
+const STRONG_REFLECTION_PATTERN = /反思信|复盘|骂醒/u;
+const REFLECTION_REWRITE_PATTERN = /(?:再写|重写|再来)一封|写封信/u;
+const WRITING_GENRE_NOUN_PATTERN = /请假|消息|邮件|短信|文案|申请|通知|说明|回复/u;
+
+const isWeeklyReflectionRequest = (text: string): boolean => {
+  if (STRONG_REFLECTION_PATTERN.test(text)) {
+    return true;
+  }
+  if (!REFLECTION_REWRITE_PATTERN.test(text)) {
+    return false;
+  }
+  return !WRITING_GENRE_NOUN_PATTERN.test(text);
+};
 
 // 写作请求（C16）：宾语必须为文本体裁（请假/消息/邮件…），不得用裸「写」匹配，
 // 且排除任务名词——「写一条明天背单词的任务」仍走 capture 产任务候选。
+// 第二形态（C22）：体裁名词与写动词之间允许少量修饰（「写一段社团纳新自我介绍」），
+// 仅限「(自我)介绍」体裁，任务名词守卫照常生效。
 const WRITING_REQUEST_PATTERN =
-  /(?:帮我)?写(?:一)?(?:条|封|个|份)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)/u;
+  /(?:帮我)?写(?:一)?(?:条|封|个|份|段)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)|(?:帮我)?写(?:一)?(?:条|封|个|份|段)?[^，。；？?！!]{0,12}(?:自我)?介绍/u;
 const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
 
 const isWritingRequest = (text: string): boolean =>
@@ -274,6 +290,8 @@ const createParseInput = (
   enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
   reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
   input: input.text,
+  // 多轮指代消解（MT02）：历史随载荷进主进程提示词，只在理解上下文时使用。
+  chatHistory: input.chatHistory?.slice(-6),
   context: {
     currentDate: input.activeDate,
     timezone: 'Asia/Shanghai',
@@ -672,6 +690,39 @@ export const createAIChatOrchestrator = (
       activeDate: input.activeDate,
     });
     const recallResult = searchContextPack(contextPack, input.text);
+    // 今日饮水确定性快照（C20）：证据行按 sourceType 末位优先级参与 top-16 截断，
+    // 当日绝对量可能被挤出提示词；context 行固定携带，保证引用口径稳定。
+    const todayWaterRecord = input.snapshot.waterRecords
+      .find((record) => record.date === input.activeDate && !record.deletedAt);
+    const todayWater = todayWaterRecord
+      ? {
+        recordedMl: todayWaterRecord.intakes
+          .filter((intake) => !intake.deletedAt)
+          .reduce((sum, intake) => sum + intake.amount, 0),
+        goalMl: todayWaterRecord.goal ?? null,
+      }
+      : undefined;
+    // 今日专注/睡眠确定性快照（C23）：与今日饮水同款——证据行按 sourceType
+    // 优先级参与 top-16 截断，分析文本可能退引趋势卡/周回顾；context 行固定
+    // 携带当日绝对量。口径与 DailySummary 一致（record.date === activeDate）。
+    const todayFocusLogs = input.snapshot.focusLogs
+      .filter((log) => log.date === input.activeDate && !log.deletedAt);
+    const todayFocus = todayFocusLogs.length > 0
+      ? {
+        totalMinutes: todayFocusLogs.reduce((sum, log) => sum + log.duration, 0),
+        sessionCount: todayFocusLogs.length,
+      }
+      : undefined;
+    const todaySleepRecord = input.snapshot.sleepRecords
+      .find((record) => record.date === input.activeDate && !record.deletedAt);
+    const todaySleep = todaySleepRecord
+      ? {
+        bedTime: todaySleepRecord.bedTime,
+        wakeTime: todaySleepRecord.wakeTime,
+        durationMinutes: todaySleepRecord.duration,
+        quality: todaySleepRecord.quality ?? null,
+      }
+      : undefined;
     const coachResult = await coach({
       providerPreset: input.provider.providerPreset,
       baseUrl: input.provider.baseUrl,
@@ -686,6 +737,9 @@ export const createAIChatOrchestrator = (
         sourceLabel: input.entry.sourceLabel,
         sourceIntent: input.entry.initialIntent,
         contextSummary: contextPack.summary,
+        ...(todayWater ? { todayWater } : {}),
+        ...(todayFocus ? { todayFocus } : {}),
+        ...(todaySleep ? { todaySleep } : {}),
       },
       contextPack,
     }, createStructuredStreamOptions(input));

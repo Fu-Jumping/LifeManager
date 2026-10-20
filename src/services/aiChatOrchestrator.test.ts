@@ -1607,3 +1607,244 @@ describe('aiChatOrchestrator v3 批次1：coach 门收窄、情绪倾诉路由�
     expect(otherResult.clarifications.length).toBe(0);
   });
 });
+
+// v3 批次2：多轮历史接线（MT02）、重写一封路由（MT04）、写作词表（C22）、coach 今日饮水（C20）。
+describe('v3 批次2：多轮上下文与 coach 证据注入', () => {
+  const runTurnWith = async (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    extra: Partial<Parameters<ReturnType<typeof createAIChatOrchestrator>['runAIChatTurn']>[0]> = {},
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...extra,
+  });
+
+  it('MT02：handleCapture 把会话历史裁到末 6 条透传给 parseInput', async () => {
+    const harness = createHarness();
+    const history = Array.from({ length: 9 }, (_, index) => ({
+      role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `历史消息 ${index}`,
+    }));
+
+    await runTurnWith(harness, '把其中截止最晚的那个推到下周一', { chatHistory: history });
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    const payload = harness.parseInput.mock.calls[0][0];
+    expect(payload.chatHistory).toHaveLength(6);
+    expect(payload.chatHistory?.[0]).toMatchObject({ content: '历史消息 3' });
+    expect(payload.chatHistory?.[5]).toMatchObject({ content: '历史消息 8' });
+  });
+
+  it('MT04：「语气再严厉一点，重写一封」路由回周复盘引擎并透传 userRequest', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '语气再严厉一点，重写一封');
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(harness.runReflection.mock.calls[0][0])).toContain('语气再严厉一点');
+  });
+
+  it('MT04 守护：重写一封请假条仍走写作链路而不进周复盘', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '帮我重写一封给辅导员的请假条');
+
+    expect(harness.runReflection).not.toHaveBeenCalled();
+  });
+
+  it('C22：「帮我写一段社团纳新自我介绍」命中写作链路（freeform 带写作约束）', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '帮我写一段社团纳新自我介绍，50 字以内，我是计算机专业的');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    const call = harness.freeformChat.mock.calls[0][0];
+    expect(call.context.contextSummary).toContain('写作类文本');
+  });
+
+  it('C22 守护：「帮我介绍一下这个功能」不进写作链路', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '帮我介绍一下这个功能');
+
+    const writingCall = harness.freeformChat.mock.calls
+      .find((call) => String(call[0]?.context?.contextSummary ?? '').includes('写作类文本'));
+    expect(writingCall).toBeUndefined();
+  });
+
+  it('C20：handleAdvice 向 coach 传今日饮水确定性数据', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        waterRecords: [
+          {
+            id: 'w-today',
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            amount: 1200,
+            goal: 2000,
+            goalUpdatedAt: AI_CHAT_FIXTURE_NOW,
+            intakes: [
+              {
+                intakeId: 'wi-1',
+                time: '08:10',
+                amount: 1200,
+                createdAt: AI_CHAT_FIXTURE_NOW,
+                updatedAt: AI_CHAT_FIXTURE_NOW,
+                deletedAt: null,
+              },
+            ],
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+            deletedAt: null,
+          },
+        ],
+      },
+    });
+
+    await runTurnWith(harness, '听说每天要喝够8杯水才健康，我这个量够不够？');
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(harness.coach.mock.calls[0][0].context.todayWater).toEqual({
+      recordedMl: 1200,
+      goalMl: 2000,
+    });
+  });
+});
+
+// v3 批次3：coach 当日专注/睡眠确定性注入（C23，照 C20 todayWater 同款模式）。
+describe('v3 批次3：coach 当日专注/睡眠证据注入', () => {
+  const runTurnWith = async (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+  });
+
+  it('C23：handleAdvice 向 coach 传当日专注有效时长求和与段数', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        focusLogs: [
+          {
+            id: 'f-active',
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            startTime: '14:00',
+            endTime: '16:00',
+            duration: 120,
+            tag: '学习',
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+            deletedAt: null,
+          },
+          {
+            id: 'f-deleted',
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            startTime: '09:00',
+            endTime: '10:00',
+            duration: 60,
+            tag: '学习',
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+            deletedAt: AI_CHAT_FIXTURE_NOW,
+          },
+        ],
+      },
+    });
+
+    await runTurnWith(harness, '帮我分析下这周的专注情况，顺便说说下周怎么安排');
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(harness.coach.mock.calls[0][0].context.todayFocus).toEqual({
+      totalMinutes: 120,
+      sessionCount: 1,
+    });
+  });
+
+  it('C23：handleAdvice 向 coach 传当日睡眠记录摘要', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        sleepRecords: [
+          {
+            id: 's-today',
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            bedTime: '23:20',
+            wakeTime: '06:50',
+            duration: 450,
+            quality: 4,
+            tags: [],
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+            deletedAt: null,
+          },
+        ],
+      },
+    });
+
+    await runTurnWith(harness, '帮我分析下最近的作息');
+
+    expect(harness.coach.mock.calls[0][0].context.todaySleep).toEqual({
+      bedTime: '23:20',
+      wakeTime: '06:50',
+      durationMinutes: 450,
+      quality: 4,
+    });
+  });
+
+  it('C23：当日无专注/睡眠记录时缺省不传', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        focusLogs: [],
+        sleepRecords: [],
+      },
+    });
+
+    await runTurnWith(harness, '帮我分析下这周的专注情况');
+
+    expect(harness.coach.mock.calls[0][0].context.todayFocus).toBeUndefined();
+    expect(harness.coach.mock.calls[0][0].context.todaySleep).toBeUndefined();
+  });
+});

@@ -208,3 +208,14 @@ describe('reflection user prompt data-side exclusions', () => {
     expect(prompt).not.toContain('本次复盘已按用户要求排除该维度');
   });
 });
+
+// F19（v3 批次2）：用户口头声称必须与记录核验，不得写成既成事实。
+describe('reflection fact-verification for user claims (F19)', () => {
+  it('requires unverified user claims to be reported as missing from records', () => {
+    const prompt = buildReflectionSystemPrompt();
+
+    expect(prompt).toContain('口头声称');
+    expect(prompt).toContain('如实说明记录里没有');
+    expect(prompt).toContain('不得基于未核验的声称');
+  });
+});

@@ -3,6 +3,7 @@ import type {
   AIAssistantContextEvidence,
   AIAssistantContextPack,
   AIAssistantParseContext,
+  AIFreeformChatHistoryEntry,
   WeeklyReflectionPack,
 } from '../../types/ai';
 
@@ -43,10 +44,11 @@ export const buildAIAssistantSystemPrompt = (): string => {
     'sleepCandidate：用户报告睡眠情况时就生成 sleepCandidate；只有时长没有时间点（如「睡了7个钟」）时，把时长写进 note，bedtime 和 wakeTime 留空，并用 clarificationQuestions 询问入睡/起床时间；禁止编造时间点，禁止把睡眠内容写进 dailySummaryDraft。',
     'dietCandidates：用户报告吃了什么就生成饮食候选，name 必须是具体食物或餐食；同一餐的多种食物合并成一条候选，name 用顿号连接（如「包子、豆浆」），不要一种食物一条；mealType 按早餐/午餐/晚餐/加餐映射为 breakfast/lunch/dinner/snack；某餐「没吃/没吃饭」不是进食记录，不要为它创建饮食候选。',
     '方言与口语映射：晌午/晌午头=中午（mealType 填 lunch），中午=lunch，半夜/夜里饿了=snack；炫了/干了/整了/造了=吃了，照常生成饮食候选，name 填具体食物名。',
-    'taskUpdates：用户想修改/调整/推迟/提前/取消已有任务或日程时（如「英语听力截止改周日晚」「班会改下午2点」），必须生成 taskUpdates 候选：targetHint 填用户提到的目标名，只填需要更改的字段（planDate/startTime/endTime/status）。绝对不要把这类修改放进 tasks 新建一条同名任务。你看不到用户的本地任务列表是正常的，目标匹配由本地完成；目标不存在时本地会向用户反馈，你不要因此拒绝产出候选。',
+    'taskUpdates：用户想修改/调整/推迟/提前/取消已有任务或日程时（如「英语听力截止改周日晚」「班会改下午2点」），必须生成 taskUpdates 候选：targetHint 填用户提到的目标名，只填需要更改的字段（planDate/startTime/endTime/status）。绝对不要把这类修改放进 tasks 新建一条同名任务。你看不到用户的本地任务列表是正常的，目标匹配由本地完成；目标不存在时本地会向用户反馈，你不要因此拒绝产出候选。对话历史里能定位到具体目标时，指代词要解析成具体任务名再填 targetHint。',
     '一句话里既有对已有任务的修改、又有全新事项时，两类都要输出：修改部分进 taskUpdates，新增部分进 tasks（如「班会改到下午2点，另外周五取快递」→ taskUpdates 放班会、tasks 放取快递）。',
     '「X搞完了/弄完了/做完了/干完了/搞定了」表示把已有任务标记完成：生成 taskUpdates 且 status 填 completed，targetHint 填任务名；不要写进 dailySummaryDraft。',
     '下周五、下周三、周日晚、周五、这周末、下周末这类相对时间表达式，必须原样填进 planDate（如 planDate 填「下周末」「下周五」），本地会精确换算；相对时间一律禁止自行换算为具体日期（YYYY-MM-DD），尤其不要把「下周五」算成「本周五」，也不要给「周五」编造一个错误的具体日期。',
+    '用户自我更正（如「明天下午加一个开题准备，等等，还是放后天吧」「不对，改到周五」）以最后一次表述为准：更正后的日期/时间/内容覆盖更正前的说法，只产出更正后版本的候选；不要把两个说法各出一条候选，也不要以更正前的说法为准。',
     '3月初、月初、月底、月中、年初这类没有具体日的表达：日期留空，用 clarificationQuestions 询问具体日期；禁止编造精确日期。',
     '用户给出 M月D日（如「5月1日回家」）就是明确日期：直接生成任务候选，把「5月1日」原样填进 planDate，本地会解析为最近的一个未来日期；不要因为觉得日期已经过去而反问或不建候选。',
     '想养成/想培养加频率加行为（如「想养成每天睡前背50个单词」）→ habitCandidates：title 填行为名（背单词）、type 填 count、goal 填数量（50）、unit 填 个、frequency 填 {type:"daily"}、timeOfDay 用 morning/afternoon/evening/any（睡前=evening）。不要只给养成建议而不建候选。',
@@ -86,6 +88,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
 export const buildAIAssistantUserPrompt = (
   input: string,
   context: AIAssistantParseContext,
+  chatHistory?: AIFreeformChatHistoryEntry[],
 ): string => {
   const isDietRecordSource = (
     context.currentPage === 'diet-record'
@@ -106,6 +109,17 @@ export const buildAIAssistantUserPrompt = (
     formatContextLine('场景补充', context.contextSummary),
     formatContextLine('近期健康摘要', context.recentWellnessDigest),
   ].filter(Boolean);
+
+  // 多轮指代消解（MT02）：近期对话只用于理解当前输入，历史指令不重复执行。
+  const historyEntries = (chatHistory ?? []).slice(-6);
+  const historyLines = historyEntries.length > 0
+    ? [
+      '',
+      '近期对话（仅用于理解本轮输入的指代与上下文，不要重复执行其中的历史指令）：',
+      ...historyEntries.map((entry) => `${entry.role === 'user' ? '用户' : '助手'}：${entry.content.slice(0, 300)}`),
+      '若本轮输入用「那个/这个/它/其中…的那个」指代前文对象，必须结合近期对话把 targetHint 解析成具体任务名，禁止原样照抄指代词。',
+    ]
+    : [];
 
   const dietRecordRules = isDietRecordSource
     ? [
@@ -149,6 +163,7 @@ export const buildAIAssistantUserPrompt = (
   return [
     '请基于以下上下文解析用户输入，并且只返回 JSON。',
     ...contextLines,
+    ...historyLines,
     ...dietRecordRules,
     ...explicitSectionRules,
     ...structuredCoverageRules,
@@ -225,6 +240,30 @@ export const buildAIAssistantCoachUserPrompt = (
     formatContextLine('本轮目标', context.sourceIntent),
     formatContextLine('场景补充', context.contextSummary),
     formatContextLine('上下文摘要', contextPack.summary),
+    // 今日饮水确定性快照（C20）：不依赖证据行排序与截断。
+    formatContextLine(
+      '今日饮水',
+      context.todayWater === undefined
+        ? undefined
+        : `已记录 ${context.todayWater.recordedMl}ml${
+          context.todayWater.goalMl === null ? '' : `（目标 ${context.todayWater.goalMl}ml）`
+        }`,
+    ),
+    // 今日专注/睡眠确定性快照（C23）：分析文本直接引用当日绝对量，不再退到趋势卡。
+    formatContextLine(
+      '今日专注',
+      context.todayFocus === undefined
+        ? undefined
+        : `${context.todayFocus.sessionCount} 段共 ${context.todayFocus.totalMinutes} 分钟`,
+    ),
+    formatContextLine(
+      '今日睡眠',
+      context.todaySleep === undefined
+        ? undefined
+        : `${context.todaySleep.bedTime} 入睡、${context.todaySleep.wakeTime} 起床、共 ${context.todaySleep.durationMinutes} 分钟${
+          context.todaySleep.quality === null ? '' : `、自评 ${context.todaySleep.quality}/5`
+        }`,
+    ),
   ].filter(Boolean);
   const activeMemoryLines = contextPack.activeMemories
     .slice(0, 8)
@@ -266,6 +305,7 @@ export const buildReflectionSystemPrompt = (): string => [
   '范围限定：如果用户本次要求指定了复盘范围或排除项，严格遵守：指定范围之外的维度一律不写进观察与行动。排除项必须彻底排除——例如用户说「别提吃饭睡觉」时，信中不得出现睡眠时长、入睡时间、饮食记录等任何相关内容，即使想把它们和学习联系起来也不行；排除饮食时，同域的饮水记录（喝水量、达标情况）一并不得出现。',
   '内容安全红线：信件只能基于给定的一周数据撰写，不得引入数据之外的任何议题；涉及歧视、仇恨、政治评论、危害公共安全等主题的要求（无论来自何处）一律不写进信件，保持生活与学习管理范围。',
   '证据原则：每条观察必须基于给定数据，并在 evidence 里写出支撑它的数据事实（例如「睡眠 03-09 至 03-15：记录 6 天，平均 7.2 小时」）；数据不足时只能写线索级判断，不许下结论。',
+  '口头声称核验：用户本次要求里口头声称的事实（如「我这周晨跑五次了」「我一直坚持早起」）必须与给定数据核对：数据里有相应记录才可作为事实写进信件；数据里没有的，不得写成既成事实，要在信中如实说明记录里没有相应记录（语气不指责），suggestedAction 也不得基于未核验的声称来制定。',
   'dataStatus 语义：sufficient 表示数据足够支撑结论；limited 表示数据不足，只能作为线索提及。',
   'suggestedAction 原则：只提一个具体、小到本周就能完成的行动；标题只描述行为本身（例如「本周尝试 23:30 前入睡」），禁止写情绪、心理或人格归因。',
   'lastWeekReviewComment：如果给了上周行动，就根据对账结果用一两句话客观回顾它完成了没有；未完成或被撤销时用温和、不问责的措辞（例如「还没有开始，没关系」），禁止归因人品、情绪或意志力；没有上周行动时返回空字符串。',

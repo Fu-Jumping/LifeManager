@@ -201,14 +201,15 @@ const containsCompoundResidue = (target: string): boolean =>
   /[，,；;、]\s*(?:然后|接着|再|同时|另外|还有|顺便)/u.test(target);
 
 const extractCompletedTaskTarget = (text: string): string | null => {
-  const prefixMatch = text.match(/^(?:完成|标记完成|标记为完成)\s*(?<target>.+)$/u);
+  const prefixMatch = text.match(/^(?:完成掉|完成|标记完成|标记为完成)\s*(?<target>.+)$/u);
   if (prefixMatch?.groups?.target) {
     const target = stripLeadingBa(prefixMatch.groups.target);
     return containsCompoundResidue(target) ? null : target;
   }
 
+  // 「完成掉」是「完成」的 V+掉 补语口语形（A31），必须先于裸「完成」匹配。
   const suffixMatch = text.match(
-    /^(?:把)?(?<target>.+?)(?:改成完成|标记完成|标记为完成|完成)$/u,
+    /^(?:把)?(?<target>.+?)(?:改成完成|标记完成|标记为完成|完成掉|完成)$/u,
   );
   if (suffixMatch?.groups?.target) {
     const target = stripLeadingBa(suffixMatch.groups.target);
@@ -842,13 +843,14 @@ const stripCancelTargetDecorations = (target: string): string => stripLeadingBa(
 
 // 取消/撤销意图（A19）：任务状态机没有「已取消」态，取消语义映射为
 // task.softDelete（移入回收站，高风险确认 + 可撤销），与 A25 删除提案同族。
-// 尾部只放行极短口语尾巴（「，不写了」），避免吞复合句。
+// 尾部只放行极短口语尾巴（「，不写了」），避免吞复合句；「取消掉」的
+// V+掉 补语（A31）由动词后的 (?:掉)? 放行，整句复合残留仍被守卫拦截。
 const CANCEL_TAIL_PATTERN = '(?:吧)?(?:[，,、](?:不写了|不做了|算了|不干了|不用了|不想写了|不想做了))?$';
 
 const extractTaskCancelIntent = (
   text: string,
 ): { targetHint: string } | null => {
-  const baMatch = text.match(new RegExp(`^(?:帮我)?把(?<target>.+?)(?:取消|撤销)${CANCEL_TAIL_PATTERN}$`, 'u'));
+  const baMatch = text.match(new RegExp(`^(?:帮我)?把(?<target>.+?)(?:取消|撤销)(?:掉)?${CANCEL_TAIL_PATTERN}$`, 'u'));
   if (baMatch?.groups?.target) {
     const target = stripCancelTargetDecorations(baMatch.groups.target);
     if (!target || containsCompoundResidue(target)) {
@@ -857,7 +859,7 @@ const extractTaskCancelIntent = (
     return { targetHint: target };
   }
 
-  const suffixMatch = text.match(new RegExp(`^(?:帮我)?(?<target>.+?)(?:取消|撤销)${CANCEL_TAIL_PATTERN}$`, 'u'));
+  const suffixMatch = text.match(new RegExp(`^(?:帮我)?(?<target>.+?)(?:取消|撤销)(?:掉)?${CANCEL_TAIL_PATTERN}$`, 'u'));
   if (suffixMatch?.groups?.target) {
     const target = stripCancelTargetDecorations(suffixMatch.groups.target);
     if (!target || containsCompoundResidue(target)) {
@@ -866,7 +868,7 @@ const extractTaskCancelIntent = (
     return { targetHint: target };
   }
 
-  const commandMatch = text.match(/^(?:取消|撤销)(?:一下)?(?<target>.+)$/u);
+  const commandMatch = text.match(/^(?:取消|撤销)(?:一下|掉)?(?<target>.+)$/u);
   if (commandMatch?.groups?.target) {
     const target = stripCancelTargetDecorations(commandMatch.groups.target);
     if (!target || containsCompoundResidue(target)) {

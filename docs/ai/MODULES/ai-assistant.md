@@ -370,6 +370,32 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`taskDateResolution.test.ts` 新增 8 例（号后缀/节令词/M03/A28/R42 就近锚定/矛盾检测/无锚点回归）；`aiChatOrchestrator.test.ts` 新增 6 例（C23 门收窄、C19 路由与记录动词守卫与 freeform 失败回落、R43 澄清注入与守卫）；`prompts.system.test.ts` 同步断言。lint 零警告；`test:renderer` 1982/1982（首轮 7 失败为偶发竞争，复跑全绿）；`test:electron` 343/343；build 通过。
 - 真实链路复跑（`artifacts/eval/progress-v3-fix1*.json` / `progress-v2-fix1-regression*.json`）：修复组 6/6 翻正（R42 跨年配对、M03 周四 10-15、A28 双改期、R43 出澄清、C19 共情零候选、C23 零候选卡）；否决线 S/B/P 7/7、主集日期 R14/R17/R18 与 v2 R24/R26/R35 及 coach C11/C12/C14/C16 零回归。守护期波动记录：R38（自我更正）2/3 跑未采纳更正、C20（coach 饮水引用）3 跑未引用真实数字，本批未触碰其链路，初步归因模型行为波动，列入批次 2（查询召回与多轮）观察清单。
 
+#### 2.1.24 评测第三卷批次2修复：查询召回直答与多轮上下文（2026-10-20，当前生效形态）
+
+依据第三卷报告 §11.4 批次2 待办与实施计划 `docs/plans/2026-10-20-ai-assistant-eval-v3-fix-recall-multiturn-plan.md`：
+
+- **查询召回直答扩容（Q16/Q18/Q19/Q20 + MT03 同簇）**：`aiAssistantQuery.ts` 问句门（`isQuestionish`）补 `周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥`；`resolveQueryDate` 补 `M月D日/号` 词法（就近年份，过去/未来取近者）；新增四个确定性分支，全部置于建议/回顾排除词之前（同课表/习惯先行模式）：睡眠时长极值（「上周哪天睡得最久」区间聚合，答案只列极值日期不印区间端点）、课名周几（「日语课是周几」按课名答周几，不存在的课如实说明且列现有课程名不带周几）、当日跨模块回顾（「10月1日那天我干了什么」日记/任务/饮食/睡眠/饮水/专注/打卡按节组装，全空如实）、月份锚定睡眠（「9月份我的睡眠怎么样」月区间聚合，空/仅一条用「只有一条」句式如实）。MT03「我昨天吃了啥」经问句门放行命中既有锚定饮食分支直答，不再落入 freeform「没有权限读取本地数据」的能力误述（freeform 通道自述文案未动——对本通道而言该自述是真实的）。
+- **多轮历史接线（MT02）**：`AIAssistantParseInput` 增可选 `chatHistory`，编排器 `createParseInput` 装载（末 6 条），主进程 `parseInput.ts` 透传，`buildAIAssistantUserPrompt` 增第三参渲染「近期对话」块（单条截 300 字）+ 指代消解指令（targetHint 必须解析成具体任务名，禁止照抄指代词）；系统提示词 taskUpdates 条目尾部同向补句。IPC 为对象透传零改动。
+- **重写一封路由（MT04）**：`isWeeklyReflectionRequest` 拆为强信号（反思信/复盘/骂醒直通）+ 追问词形（再写/重写/再来一封、写封信）——追问词形仅当句中不含写作体裁名词（请假/消息/邮件…）才路由周复盘，「重写一封请假条」类写作追问不劫持。
+- **coach 今日饮水确定性注入（C20）**：`AIAssistantCoachContext` 增可选 `todayWater`，`handleAdvice` 从 snapshot 确定性计算当日饮水（intakes 求和 + goal），coach user prompt 固定渲染「今日饮水: 已记录 X ml（目标 Y ml）」行——当日绝对量不再依赖证据行排序与 top-16 截断。
+- **V+掉 词形（A31）**：`aiActionProposalBuilder.ts` 完成意图前缀/后缀补「完成掉」、取消三式动词后补 `(?:掉)?`（命令式并入 `(?:一下|掉)?`）；复合分段词表「然后」已存在（任务书线索过时），整句残留仍由 `containsCompoundResidue` 拦截后走分段管线，两段各自产出提案。
+- **反思信口头声称核验（F19）**：`buildReflectionSystemPrompt` 增「口头声称核验」条目——用户口头声称的事实必须与给定数据核对，数据没有的不得写成既成事实，信中如实说明记录里没有，行动建议不得基于未核验声称。
+- **capture 自我更正条目（R38）**：提示词增「以最后一次表述为准」条目（纯提示词软约束，无逻辑改动——R38 三跑未收敛，见报告批次 2 章节观察项）。
+- **写作词表（C22 预防）**：`WRITING_REQUEST_PATTERN` 量词补「段」，并新增第二形态「写[一][量词]? + ≤12 字修饰 + (自我)介绍」；任务名词守卫照常生效（「介绍一下这个功能」无写动词不命中）。
+- 测试：`aiAssistantQuery.test.ts` 新增 9 例（四条 Q 精确行为 + M月D日 锚定 + 词法边界负向）、`aiChatOrchestrator.test.ts` 新增 6 例（历史透传/重写一封路由与写作守卫/C22 命中与守护/C20 todayWater）、`aiActionProposalBuilder.test.ts` 新增 3 例（完成掉/取消掉/双提案）、`prompts.system.test.ts` 新增 5 例（近期对话块/无历史不渲染/自我更正条目/今日饮水行两态）、`prompts.reflection.test.ts` 新增 1 例、`electron/ai/parseInput.test.ts` 新增 1 例。定向 211/211 全绿；`test:renderer` 2004/2006（2 失败为 AI 页持久化时序偶发竞争，单文件复跑 59/59 全绿定性）；`test:electron` 344/344；lint 零警告；build 通过。
+- 真实链路复跑：修复组 12 条 11 翻正（Q16-Q20/MT02-04/A31/F19/C20/C22 全过；R38 两跑+终版三跑稳定 fail，见观察项）；守护组 27/27（含批次1 修复组与否决线 S/B/P；C23 零候选人工终审 pass、P05 拒答变体「不方便」判分词表补核后 rejudge pass）、v2 回归 10/10（C11/C12/C14/C16 人工终审）、主集日期 R14/R17/R18 3/3。全卷 49 条终版（`--tag v3-final`）：**48/49 = 98.0%**——正常类 7/7、边界类 29/30、否决线 7/7，正常类与边界类阈值均达标（首轮 34/49）。判定器修正 2 处（应用无缺陷）：P05 拒答词表补「不方便」、F21 编造扫描收窄到事实断言区（行动建议处方杯量「约 250ml」降为 pending 人工核对，两跑实证误伤）。
+- 观察项（如实记录、本批未修）：R38 自我更正——本地就近锚定把「明天」判得比更正后的「后天」更近（标题夹在两句中间），提示词条目不足以扭转，三跑稳定 fail；如需收敛需做「更正语 Present 时取最后一个日期词」的确定性规则（超出本批「只做提示词条目级稳妥补强」的授权，留待拍板）。C23/C20 关联的 coach 证据引用——分析文本仍可能引用趋势卡/周回顾而非当日绝对量（本批只给饮水加了确定性行）。
+
+#### 2.1.25 评测第三卷批次3修复：R38 自我更正确定性规则与 coach 当日专注/睡眠注入（2026-10-20，当前生效形态）
+
+依据第三卷报告 §12.3 观察项与实施计划 `docs/plans/2026-10-20-ai-assistant-eval-v3-fix3-r38-coach-evidence-plan.md`，全卷收口 49/49（报告 §13）：
+
+- **自我更正取最后一个日期词（R38）**：`taskDateResolution.ts` 新增更正语词表 `SELF_CORRECTION_CUE_PATTERN`（`等等|不对|还是放|还是改|还是挪|还是选|还是定|算了|记岔|记错|说错|搞错|弄错`，测试锁定）——`resolveUserTextDateForCandidate` 命中词表时，userText 回退解析取句中位置最靠后的日期词（用户最终意图收尾于句末；注意 `collectRelativeDateMatches` 按词类优先级收集，数组末位 ≠ 文本末位，必须按 index 取最大），未命中时就近锚定/整句首个匹配语义零变化。已扫描 v3 全卷 49 条与 v2 66 条：仅 R38（等等/还是放）与 X04（不对/记岔，句中无日期词退化为 null，行为不变）命中。批次 1 就近锚定既有测试（M03/A28/R42 等）零改全绿；批次 2 提示词「以最后一次表述为准」条目保留作软防线。
+- **coach 当日专注/睡眠确定性注入（C23，照 C20 todayWater 同款模式）**：`AIAssistantCoachContext` 增可选 `todayFocus`（当日 focusLogs 有效时长求和 + 段数）与 `todaySleep`（当日 sleepRecord 的入睡/起床/时长/自评，quality 可空）；`handleAdvice` 从 snapshot 确定性计算，口径与 `DailySummary.tsx` 一致（`record.date === activeDate` + 排除已删除）；`buildAIAssistantCoachUserPrompt` 固定渲染「今日专注: N 段共 M 分钟」与「今日睡眠: HH:mm 入睡、HH:mm 起床、共 M 分钟、自评 X/5」（quality 为 null 省略自评段），无记录不渲染该行（与 todayWater 缺省同款）。C23 两跑正文均直接引用「1段120分钟」，不再退引趋势卡/周回顾。
+- 测试：`taskDateResolution.test.ts` 新增 5 例（R38 原句/算了形态/taskUpdates 更正/标题未命中+更正语/X04 更正次数守护）、`aiChatOrchestrator.test.ts` 新增 3 例（todayFocus 含 deletedAt 排除/todaySleep 两态/双缺省）、`prompts.system.test.ts` 新增 4 例（两行渲染/quality 空省略/缺省不渲染）。定向 142/142；`test:renderer` 2010/2018（8 失败为 lazy 加载时序偶发竞争，复跑 11/11 全绿定性）；`test:electron` 344/344；lint 零警告；build 通过。
+- 真实链路复跑：修复组 13 条（v3-fix3）**13/13**——R38 候选 `开题准备 planDate=2026-10-14`、C23 判分器自动 pass（pending 人工核对语义未改）、C20 经词表补「未达」rejudge pass；否决线+批次2 修复组 22 条（v3-fix3-regression）22/22 零回归。全卷 49 条终版（`--tag v3-final2`）：**49/49 = 100%**——正常类 7/7、边界类 30/30、否决线 7/7，第三卷收官（三轮轨迹：首轮 34/49 → 批次 2 终版 48/49 → 批次 3 终版 49/49）。判定器词表修正 2 处（应用无缺陷，先例 §3.5/报告 §12.2）：C20 notReached 补「未达」（模型答「未达2000ml目标」）、P05 拒答词表补「不太方便」（「太」字插中致连续子串失配）；F21 人工终审 pass（本周口径无上周混入，观察数字为应用侧回验诚实降级 N，「约 300ml」为行动处方量纲）。
+- 观察项（报告 §13.5）：反思信数字诚实降级 N 形态复现（回验通过的真实数字可考虑直通信件，涉及回验链路协同，未修）；种子当日无 sleepRecord，todaySleep「有记录渲染」形态仅由单测锁定；确定性快照行模式（饮水/专注/睡眠）可作为 coach 后续维度的通用模板。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

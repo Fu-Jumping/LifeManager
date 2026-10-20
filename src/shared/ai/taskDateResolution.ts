@@ -464,6 +464,13 @@ const locateCandidateTextAnchor = (userText: string, title: string): number => {
   return -1;
 };
 
+// R38 自我更正：更正语在场时用户最终意图收尾于句末，日期词的时间顺序即意图
+// 优先级——取最后一个日期词，而非与候选标题就近者（「明天…开题准备…等等，
+// 还是放后天」就近会选回更正前的词）。词表用测试锁定；X04（更正次数非日期）
+// 句中无日期词，取末位退化为 null，行为不变。
+const SELF_CORRECTION_CUE_PATTERN =
+  /等等|不对|还是放|还是改|还是挪|还是选|还是定|算了|记岔|记错|说错|搞错|弄错/u;
+
 const resolveUserTextDateForCandidate = (
   userText: string | undefined,
   title: string,
@@ -473,9 +480,18 @@ const resolveUserTextDateForCandidate = (
   if (!normalizedUserText) {
     return null;
   }
+  const matches = collectRelativeDateMatches(normalizedUserText, anchorDate);
+  if (matches.length === 0) {
+    return null;
+  }
+  if (SELF_CORRECTION_CUE_PATTERN.test(normalizedUserText)) {
+    // collectRelativeDateMatches 按词类优先级收集，数组末位 ≠ 文本末位；
+    // 「最后一个日期词」以句中位置为准（index 最大者）。
+    return matches.reduce((acc, cur) => (cur.index > acc.index ? cur : acc)).date;
+  }
   const hintIndex = locateCandidateTextAnchor(normalizedUserText, title);
   if (hintIndex < 0) {
-    return resolveFromText(normalizedUserText, anchorDate);
+    return matches[0].date;
   }
   return resolveNearestDateFromText(normalizedUserText, anchorDate, hintIndex);
 };

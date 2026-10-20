@@ -246,6 +246,91 @@ describe('taskDateResolution v3 批次1：多意图就近锚定与节令词', ()
   });
 });
 
+describe('taskDateResolution v3 批次3：自我更正取最后一个日期词（R38）', () => {
+  it('resolves the corrected date word when a self-correction cue is present (R38)', () => {
+    // 就近锚定会把「明天」判得比更正后的「后天」更近（标题夹在两句中间）；
+    // 更正语在场时最终意图收尾于句末，必须取最后一个日期词。
+    const payload = createPayload([
+      {
+        title: '开题准备',
+        planDate: '2026-10-13',
+        isDailyPlan: true,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '明天下午加一个开题准备，等等，还是放后天吧',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-14');
+    expect(resolved.tasks[0]?.isDailyPlan).toBe(false);
+  });
+
+  it('applies the same rule to 算了-style corrections', () => {
+    const payload = createPayload([
+      {
+        title: '做PPT',
+        planDate: '2026-10-14',
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '周三要做PPT，算了，还是放周五吧',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-16');
+  });
+
+  it('applies the rule to task update candidates', () => {
+    const payload = createPayload([]);
+    const withUpdates: AIAssistantParsePayload = {
+      ...payload,
+      taskUpdates: [
+        { targetHint: '高数作业', planDate: '2026-10-15' },
+      ],
+    };
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(withUpdates, '2026-10-12', {
+      userText: '高数作业改到周四，不对，还是改到周五',
+    });
+
+    expect(resolved.taskUpdates[0]?.planDate).toBe('2026-10-16');
+  });
+
+  it('takes the last date word even when the candidate title is absent from userText', () => {
+    const payload = createPayload([
+      {
+        title: '家庭聚会',
+        planDate: '2026-10-23',
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '明天上午开会，不对，还是后天吧',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-14');
+  });
+
+  it('keeps the candidate planDate untouched when a correction targets counts, not dates (X04)', () => {
+    const payload = createPayload([
+      {
+        title: '跑步打卡',
+        planDate: '2026-10-13',
+        isDailyPlan: true,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '这周已经跑步三次了……哦不对，是两次，刚才记岔了',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-13');
+  });
+});
+
 describe('taskDateResolution v3 批次1：今天星期矛盾检测（R43）', () => {
   it('detects a today-weekday claim that contradicts the anchor date', () => {
     expect(extractTodayWeekdayConflict('今天周日，我去爬了山', '2026-10-12')).toEqual({

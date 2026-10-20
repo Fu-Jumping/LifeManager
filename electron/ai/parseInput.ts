@@ -718,7 +718,7 @@ export const parseAIInput = async (
     timeoutMs,
     reasoningEffort: input.reasoningEffort,
     systemPrompt: buildAIAssistantSystemPrompt(),
-    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context),
+    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context, input.chatHistory),
     schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
     schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
   };
