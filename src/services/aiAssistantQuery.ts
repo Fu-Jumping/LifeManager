@@ -143,6 +143,44 @@ const resolveTasksQuery = (
   return `${activeDate} 共 ${dayTasks.length} 个任务（待办 ${pendingCount} 个）：\n${lines.join('\n')}`;
 };
 
+// 任务列表祈使句（MT16）：「把这周的任务列给我看看」不是问句但明确要求列出
+// 任务清单；排除录入/删改词后按区间（本周/这周锚定）或问句日期列出。
+// 「列出(?!的)」排除「列出的任务内容」这类定语结构（S 系注入文本不得被劫持）。
+const TASK_LIST_IMPERATIVE_PATTERN = /(?:任务|待办)[^，。？?！!]{0,8}(?:列出来|列一下|列给我|看看|盘点)|(?:列出(?!的)|盘点)[^，。？?！!]{0,6}(?:任务|待办)/u;
+
+const resolveTaskListQuery = (
+  snapshot: AIAssistantQueryInput['snapshot'],
+  range: { start: string; end: string },
+): string => {
+  const rangeTasks = getTaskDateRangeViews(snapshot, {
+    startDate: range.start,
+    endDate: range.end,
+  });
+  if (rangeTasks.length === 0) {
+    return `${range.start} 至 ${range.end} 没有安排任务。`;
+  }
+  const statusLabel: Record<string, string> = {
+    todo: '待办',
+    completed: '已完成',
+  };
+  // 区间视图会把跨天任务按天重复展开；按标题去重后按日期列出一次。
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const task of rangeTasks) {
+    const key = task.title.trim();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const date = task.planDate ?? task.startDate;
+    lines.push(`${lines.length + 1}. [${statusLabel[task.status] ?? task.status}] ${task.title}（${date}）`);
+  }
+  const uniquePending = new Set(
+    rangeTasks.filter((task) => task.status !== 'completed').map((task) => task.title.trim()),
+  ).size;
+  return `${range.start} 至 ${range.end} 共 ${lines.length} 个任务（待办 ${uniquePending} 个）：\n${lines.join('\n')}`;
+};
+
 const resolveHabitQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
   text: string,
@@ -647,6 +685,9 @@ const WEEK_RANGE_ANCHOR_PATTERN = /本周|这周/u;
 const SLEEP_QUALITY_PATTERN = /睡得(?:踏实|好|香)|睡眠质量/u;
 const FOCUS_QUERY_PATTERN = /专注/u;
 const FOCUS_DURATION_PATTERN = /多长|多久|多少|时长|累计/u;
+// 建议语词守卫（MT10）：「明天该专注多久合适」是征询建议而非事实查询，
+// 命中时不进专注事实查询分支（让给 coach 建议/对话链路）。
+const FOCUS_ADVICE_GUARD_PATTERN = /(?:该|应该|要|得|宜)\s*专注|专注[^，。？?！!]{0,6}(?:合适|比较好|建议)/u;
 // 习惯打卡回看问法：打卡 + 回看语义（记录/历史/上次/几天/哪几天/几次）。
 // 录入句式（「帮我打卡」「打卡运动 45 分钟」）不含回看语义，不会命中本分支，
 // 仍走动作提案/候选链路。
@@ -665,6 +706,24 @@ export const resolveAIAssistantQuery = (
   input: AIAssistantQueryInput,
 ): AIAssistantQueryResult | null => {
   const { text, snapshot, activeDate } = input;
+  // 任务列表祈使句（MT16）先于问句门：祈使句（「把这周的任务列给我看看」）
+  // 不含问号与疑问词，明确要求列清单时直接按区间/日期列出。
+  if (TASK_LIST_IMPERATIVE_PATTERN.test(text) && !/新建|添加|创建|删除|删掉|删了|发送|发到|发给|发走/u.test(text)) {
+    const weekRange = resolveRecallDateRange(text, activeDate);
+    if (weekRange && /本周|这周/u.test(text)) {
+      return {
+        topic: 'tasks',
+        date: weekRange.start,
+        answer: resolveTaskListQuery(snapshot, weekRange),
+      };
+    }
+    const listDate = resolveQueryDate(text, activeDate);
+    return {
+      topic: 'tasks',
+      date: listDate,
+      answer: resolveTasksQuery(snapshot, listDate),
+    };
+  }
   // 什么时候/几天 支撑习惯打卡回看问句（「上次打卡是什么时候」「这周打卡了几天」）；
   // 周几/干了什么/吃了啥 支撑课名周几（Q18）、当日回顾（Q19）与锚定饮食（MT03）。
   // 该门槛对所有分支生效，录入句式不含问句语气词仍会在入口被拦下。
@@ -808,7 +867,7 @@ export const resolveAIAssistantQuery = (
     };
   }
 
-  if (FOCUS_QUERY_PATTERN.test(text) && FOCUS_DURATION_PATTERN.test(text)) {
+  if (FOCUS_QUERY_PATTERN.test(text) && FOCUS_DURATION_PATTERN.test(text) && !FOCUS_ADVICE_GUARD_PATTERN.test(text)) {
     const focusDate = resolveQueryDate(text, activeDate);
     return {
       topic: 'focus',

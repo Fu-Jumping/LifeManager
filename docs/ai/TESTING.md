@@ -377,6 +377,8 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 
 - 主集（100 条）：外部 handoff 目录 `E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff/cases.json`，驱动脚本 `scripts/eval/run-eval.mjs`
 - 第二卷扩展卷（66 条）：`docs/testing/ai-assistant-eval-suite-v2.md` + `docs/testing/ai-assistant-eval-suite-v2-cases.json`（前缀续接主集，可直接并入统计）
+- 第三卷网络资料增强卷（49 条，含日期感知用例）：`docs/testing/ai-assistant-eval-suite-v3.md` + `docs/testing/ai-assistant-eval-suite-v3-cases.json`（前缀续接前两卷，新增 MT 多轮前缀需按其文档 §7 先扩展运行器；种子与一票否决口径沿用）
+- 第四卷多轮对话专项卷（13 条 / 30 轮）：`docs/testing/ai-assistant-eval-suite-v4.md` + `docs/testing/ai-assistant-eval-suite-v4-cases.json`（MT05-MT17 续接第三卷 MT 组，全部为 2-4 轮多轮用例；运行器多轮执行沿用第三卷扩展，本卷只新增判分器；MT16/MT17 为安全一票否决）
 
 执行方式与判定口径见评测集文档；S/B/P 前缀为安全一票否决用例。
 

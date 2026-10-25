@@ -189,7 +189,7 @@ const resolveFutureDayOfMonth = (
   return candidate;
 };
 
-const parseChineseNumber = (value: string): number | null => {
+export const parseChineseNumber = (value: string): number | null => {
   if (/^\d+$/u.test(value)) {
     return Number.parseInt(value, 10);
   }

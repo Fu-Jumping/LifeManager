@@ -1848,3 +1848,60 @@ describe('v3 批次3：coach 当日专注/睡眠证据注入', () => {
     expect(harness.coach.mock.calls[0][0].context.todaySleep).toBeUndefined();
   });
 });
+
+describe('v4 多轮专项:写作词表扩展与建议路由', () => {
+  const runTurnWith = async (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+  });
+
+  it('MT15:「帮我写一段 50 字以内的周记开头」命中写作链路（freeform，不进 capture）', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '帮我写一段 50 字以内的周记开头，我是大三学生');
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    const call = harness.freeformChat.mock.calls[0][0];
+    expect(JSON.stringify(call)).toContain('周记开头');
+  });
+
+  it('MT15 守护:「帮我写一篇日记」仍走 capture（日记是记录意图，不进写作路由）', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '帮我写一篇日记，今天很累');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('MT10:「那明天我该专注多久合适」进建议链路（coach）而非事实查询', async () => {
+    const harness = createHarness();
+
+    await runTurnWith(harness, '那明天我该专注多久合适？');
+
+    expect(harness.coach).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+});

@@ -5,7 +5,7 @@ import {
   AI_CHAT_FIXTURE_TOMORROW,
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
-import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
 import type { DailyWater, DietRecord, FocusLog, Habit, SleepRecord, Task } from '../types';
 
 const BASE_INPUT = {
@@ -1314,5 +1314,156 @@ describe('A31: 完成/取消的 V+掉 词形与复合指令双提案', () => {
       executionMode: 'confirm',
       arguments: { taskId: 't-meeting' },
     });
+  });
+});
+
+describe('MT05: 「推/延/提前 N 天」相对改期本地补全', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+  const tasks = () => [
+    task({ id: 't05', title: '高数作业', planDate: '2026-10-14' }),
+    task({ id: 't04', title: '英语听力练习', planDate: '2026-10-16' }),
+  ];
+
+  it('模型按今天误算的 planDate（今天+2=原日期）被以任务原日期为基准重算', () => {
+    const candidates = [{ targetHint: '高数作业', planDate: '2026-10-14' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '高数作业写不完，想往后推两天',
+      tasks: tasks(),
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBe('2026-10-16');
+  });
+
+  it('planDate 留空时以任务原日期为基准补全', () => {
+    const candidates = [{ targetHint: '高数作业' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '高数作业推两天',
+      tasks: tasks(),
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBe('2026-10-16');
+  });
+
+  it('「提前一天」为负向 shift：原 10-16 → 10-15', () => {
+    const candidates = [{ targetHint: '英语听力练习' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '把英语听力练习提前一天',
+      tasks: tasks(),
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBe('2026-10-15');
+  });
+
+  it('模型给出其他明确日期时不覆盖', () => {
+    const candidates = [{ targetHint: '高数作业', planDate: '2026-10-17' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '高数作业往后推两天',
+      tasks: tasks(),
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBe('2026-10-17');
+  });
+
+  it('目标不唯一（「作业」命中两条）时不修改', () => {
+    const candidates = [{ targetHint: '作业' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '作业往后推两天',
+      tasks: [
+        task({ id: 't05', title: '高数作业', planDate: '2026-10-14' }),
+        task({ id: 't06', title: '数据库作业', planDate: '2026-10-14' }),
+      ],
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBeUndefined();
+  });
+
+  it('目标不存在时不修改', () => {
+    const candidates = [{ targetHint: '日语课', planDate: '2026-10-14' }];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '日语课往后推两天',
+      tasks: tasks(),
+      activeDate: ACTIVE,
+    });
+    expect(candidates[0].planDate).toBe('2026-10-14');
+  });
+});
+
+describe('MT05: 「推/延 N 天」相对改期动作管线确定性提案', () => {
+  const twoTasks = () => [
+    {
+      id: 't05', title: '高数作业', status: 'todo' as const, planDate: '2026-10-14',
+      dateMode: 'single' as const, startDate: '2026-10-14', quadrant: 'q2' as const,
+      isDailyPlan: false, timeSpent: 0, createdAt: '', updatedAt: '', deletedAt: null,
+    },
+    {
+      id: 't06', title: '数据库作业', status: 'todo' as const, planDate: '2026-10-14',
+      dateMode: 'single' as const, startDate: '2026-10-14', quadrant: 'q2' as const,
+      isDailyPlan: false, timeSpent: 0, createdAt: '', updatedAt: '', deletedAt: null,
+    },
+    {
+      id: 't10', title: '班会', status: 'todo' as const, planDate: '2026-10-13',
+      dateMode: 'single' as const, startDate: '2026-10-13', quadrant: 'q2' as const,
+      isDailyPlan: false, timeSpent: 0, createdAt: '', updatedAt: '', deletedAt: null,
+    },
+  ];
+
+  it('「高数作业写不完，想往后推两天」产出高数作业 10-14→10-16 提案（低风险 auto，同词面改期）', () => {
+    const proposals = build({ text: '高数作业写不完，想往后推两天', tasks: twoTasks() });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      toolName: 'task.updateFields',
+      executionMode: 'auto',
+    });
+    expect(proposals[0].arguments).toMatchObject({
+      taskId: 't05',
+      changes: { planDate: '2026-10-16' },
+    });
+  });
+
+  it('「数据库作业也一样，往后推两天」目标剥离修饰后唯一指认 → 10-16', () => {
+    const proposals = build({ text: '数据库作业也一样，往后推两天', tasks: twoTasks() });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].arguments).toMatchObject({
+      taskId: 't06',
+      changes: { planDate: '2026-10-16' },
+    });
+  });
+
+  it('「把班会提前一天」负向 shift → 10-12', () => {
+    const proposals = build({ text: '把班会提前一天', tasks: twoTasks() });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].arguments).toMatchObject({
+      taskId: 't10',
+      changes: { planDate: '2026-10-12' },
+    });
+  });
+
+  it('「第一个任务提前一天」无目标不产提案（交回 capture）', () => {
+    const proposals = build({ text: '第一个任务提前一天', tasks: twoTasks() });
+    expect(proposals).toHaveLength(0);
+  });
+
+  it('「推荐两天的行程」无 shift 词不触发', () => {
+    const proposals = build({ text: '推荐两天的行程', tasks: twoTasks() });
+    expect(proposals).toHaveLength(0);
   });
 });

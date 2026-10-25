@@ -1,6 +1,7 @@
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { isProjectTask } from './projectRules';
+import { parseChineseNumber } from '../shared/ai/taskDateResolution';
 import type {
   Course,
   DailyJournal,
@@ -806,6 +807,38 @@ const extractPlanDateChange = (
       planDate,
     }
     : null;
+};
+
+// 「推/延 N 天」相对改期意图（MT05）：与词面日期改期（extractPlanDateChange）
+// 互补——「往后推两天」没有词面日期，模型层看不到任务当前日期无法计算，由本地
+// 以任务原日期为基准确定性换算。目标取 shift 词组之前的首段文本（剥离口语修饰），
+// 唯一指认命中才产提案，歧义/无目标交回 capture 澄清链路。
+const RELATIVE_SHIFT_DIR_PATTERN = '(?:提前|推迟|延后|顺延|往后推|往后延|往后挪|往后|后挪|推|延)';
+
+const extractRelativeDateShift = (
+  text: string,
+): { targetHint: string; shift: number } | null => {
+  const match = text.match(new RegExp(`${RELATIVE_SHIFT_DIR_PATTERN}\\s*([0-9一二两三四五六七八九十]+)\\s*天`, 'u'));
+  if (!match) {
+    return null;
+  }
+  const amount = parseChineseNumber(match[1]);
+  if (amount === null || amount === 0) {
+    return null;
+  }
+  const dir = match[0].match(new RegExp(RELATIVE_SHIFT_DIR_PATTERN, 'u'))?.[0] ?? '';
+  if (!dir) {
+    return null;
+  }
+  const shift = dir === '提前' ? -amount : amount;
+  const head = text.slice(0, match.index ?? 0);
+  const targetHint = (head.split(/[，,；;。]/).map((part) => part.trim()).filter(Boolean)[0] ?? '')
+    .replace(/(?:写不完|做不完|赶不完|来不及|弄不完|搞不完|也一样|也是|同样|想|要|得|先)$/u, '')
+    .trim();
+  if (!targetHint) {
+    return null;
+  }
+  return { targetHint: stripLeadingBa(targetHint), shift };
 };
 
 const resolveTaskTargets = (
@@ -2642,6 +2675,70 @@ export const buildTaskUpdateProposalFromCandidate = (
   return finalizeProposal(proposal);
 };
 
+// 「推/延 N 天」类相对改期（MT05）：本地确定性补全。模型看不到本地任务列表
+// （capture 提示词明确告知），无法基于任务当前日期计算「推两天」——它只能按
+// 「今天 + N」误算或留空。这里在升级提案前对 taskUpdates 候选做本地修正：
+// 目标唯一命中（与提案升级同门槛）且候选日期为空或恰好是「今天 + N」的误算
+// 形状时，以任务当前日期为基准重算。「提前 N 天」为负向 shift。
+const RELATIVE_ADVANCE_DAYS_PATTERN = /提前\s*([0-9一二两三四五六七八九十]+)\s*天/u;
+const RELATIVE_DELAY_DAYS_PATTERN = /(?:推迟|延后|顺延|往后推|往后延|往后挪|往后|后挪|推|延)\s*([0-9一二两三四五六七八九十]+)\s*天/u;
+
+export const resolveUniqueTaskUpdateTarget = (
+  targetHint: string,
+  tasks: Task[],
+): Task | null => {
+  const trimmed = targetHint.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const resolution = resolveTaskTargets(trimmed, tasks);
+  if (!resolution || resolution.targets.length !== 1) {
+    return null;
+  }
+  return resolution.targets[0];
+};
+
+export const applyRelativeDateShiftToTaskUpdateCandidates = (input: {
+  candidates: AIAssistantTaskUpdateCandidate[];
+  text: string;
+  tasks: Task[];
+  activeDate: string;
+}): void => {
+  const advanceMatch = input.text.match(RELATIVE_ADVANCE_DAYS_PATTERN);
+  const delayMatch = advanceMatch ? null : input.text.match(RELATIVE_DELAY_DAYS_PATTERN);
+  const matched = advanceMatch ?? delayMatch;
+  if (!matched) {
+    return;
+  }
+  const amount = parseChineseNumber(matched[1]);
+  if (amount === null || amount === 0) {
+    return;
+  }
+  const shift = advanceMatch ? -amount : amount;
+  const fallbackShiftedToday = addDays(input.activeDate, shift);
+
+  for (const candidate of input.candidates) {
+    const task = resolveUniqueTaskUpdateTarget(candidate.targetHint, input.tasks);
+    if (!task) {
+      continue;
+    }
+    const baseDate = task.planDate ?? task.startDate;
+    if (!baseDate) {
+      continue;
+    }
+    const current = candidate.planDate?.trim();
+    // 只修正两种确定是误算/未算的形状：留空，或模型按「今天 + N」计算的值。
+    // 模型给出其他明确日期（如「改到周X」已被本地词法解析）时不覆盖。
+    if (current && current !== fallbackShiftedToday) {
+      continue;
+    }
+    const shifted = addDays(baseDate, shift);
+    if (shifted) {
+      candidate.planDate = shifted;
+    }
+  }
+};
+
 // 复合指令连接词分段：「，然后」「；另外」「，再」等。保留连接词前的标点在
 // 上一段尾（由 normalizeUserText/各提取器的锚点自然处理）。
 const splitCompoundSegments = (text: string): string[] => text
@@ -2700,6 +2797,23 @@ const runIntentPipeline = (
   const dateChange = extractPlanDateChange(text, input.activeDate);
   if (dateChange) {
     return buildTaskPlanDateProposal(input, dateChange, 1);
+  }
+
+  // 相对偏移改期（MT05）：唯一目标命中时以任务原日期为基准本地换算产出提案；
+  // 「也一样/推迟三天」等形态不依赖模型产出候选。歧义或无目标时返回空，
+  // 落回 capture 候选/澄清链路。
+  const relativeShift = extractRelativeDateShift(text);
+  if (relativeShift) {
+    const shiftTarget = resolveUniqueTaskUpdateTarget(relativeShift.targetHint, input.tasks);
+    const baseDate = shiftTarget?.planDate ?? shiftTarget?.startDate ?? null;
+    const shiftedDate = baseDate ? addDays(baseDate, relativeShift.shift) : null;
+    if (shiftedDate) {
+      return buildTaskPlanDateProposal(
+        input,
+        { targetHint: relativeShift.targetHint, planDate: shiftedDate },
+        1,
+      );
+    }
   }
 
   const courseRescheduleIntent = extractCourseRescheduleIntent(text);

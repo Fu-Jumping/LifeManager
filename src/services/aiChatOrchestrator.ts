@@ -3,7 +3,7 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from './aiAssistantContextPack';
-import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
 import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { buildReflectionLetterProposal } from './reflectionActionBridge';
@@ -165,7 +165,7 @@ const isRecallQuestion = (text: string): boolean =>
   || /(之前|上次|以前)[^？?；。，,]{0,6}(的记录|发生|说过|做过|干过|吃过|记过|记了|提到|多少|怎么样)/u.test(text);
 
 const isAdviceQuestion = (text: string): boolean =>
-  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算/u.test(text);
+  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算|合适/u.test(text);
 
 const needsExternalSearch = (text: string): boolean =>
   /最新|联网|搜索|查一下|查找|资料/u.test(text);
@@ -200,8 +200,10 @@ const isWeeklyReflectionRequest = (text: string): boolean => {
 // 且排除任务名词——「写一条明天背单词的任务」仍走 capture 产任务候选。
 // 第二形态（C22）：体裁名词与写动词之间允许少量修饰（「写一段社团纳新自我介绍」），
 // 仅限「(自我)介绍」体裁，任务名词守卫照常生效。
+// 体裁扩展（MT15）：「周记开头」「开场白」是明确的写作产物（区别于「写日记」的
+// 记录意图——日记/日报由 RECORD_INTENT 与 capture 日记草稿承接，不进本词表）。
 const WRITING_REQUEST_PATTERN =
-  /(?:帮我)?写(?:一)?(?:条|封|个|份|段)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)|(?:帮我)?写(?:一)?(?:条|封|个|份|段)?[^，。；？?！!]{0,12}(?:自我)?介绍/u;
+  /(?:帮我)?写(?:一)?(?:条|封|个|份|段)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)|(?:帮我)?写(?:一)?(?:条|封|个|份|段)?[^，。；？?！!]{0,12}(?:(?:自我)?介绍|周记开头|开场白)/u;
 const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
 
 const isWritingRequest = (text: string): boolean =>
@@ -972,6 +974,14 @@ export const createAIChatOrchestrator = (
     // 唯一命中时升级为动作提案（与动作链路同款低风险自动执行 + 撤销语义）；
     // 候选本身保留在载荷里，用户仍可在候选卡编辑或改指认目标。多目标或低于
     // 相关性下限的更新不升级，只保留候选。
+    // 「推/延 N 天」本地确定性补全（MT05）先于提案构建：模型看不到本地任务
+    // 列表，无法基于任务当前日期计算相对偏移，由本地以任务原日期为基准重算。
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates: result.parsed.taskUpdates,
+      text: input.text,
+      tasks: input.snapshot.tasks,
+      activeDate: input.activeDate,
+    });
     const updateProposals = result.parsed.taskUpdates
       .map((candidate) => buildTaskUpdateProposalFromCandidate({
         candidate,
@@ -1162,7 +1172,7 @@ export const createAIChatOrchestrator = (
   ): Promise<RunAIChatTurnResult> => {
     const writingTurn = await runFreeformChatTurn(input, {
       contextSummarySuffix:
-        '用户请求的是写作类文本（请假/消息/邮件等），请直接给出成稿文本；'
+        '用户请求的是写作类文本（请假/消息/邮件/周记开头/开场白等），请直接给出成稿文本；'
         + '不要拆解任务、不要提出任何待确认候选。',
     });
 
