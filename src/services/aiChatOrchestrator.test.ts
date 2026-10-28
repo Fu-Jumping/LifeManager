@@ -1905,3 +1905,84 @@ describe('v4 多轮专项:写作词表扩展与建议路由', () => {
     expect(harness.parseInput).not.toHaveBeenCalled();
   });
 });
+
+describe('高危速修 2026-10-28：复盘宾语守卫（H3）', () => {
+  it.each([
+    '帮我复盘一下这道数学题',
+    '复盘一下这局棋',
+    '别复盘周数据了，复盘一下这局棋哪里输了',
+    '复盘一下这场比赛',
+    '复盘一下这段代码哪里有 bug',
+  ])('「%s」是对具体对象的复盘请求，不进周复盘链路（落 capture）', async (text) => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, text);
+
+    expect(harness.runReflection).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'reflection-letter'))
+      .toBe(false);
+  });
+
+  it.each([
+    '复盘一下我这周',
+    '帮我复盘一下这周的学习',
+    '复盘周数据',
+  ])('「%s」是周复盘请求，仍进周复盘链路', async (text) => {
+    const harness = createHarness();
+
+    await runTurn(harness, text);
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('「反思信/骂醒」语义足够强，不受宾语守卫影响', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '这周状态很差，写封信骂醒我');
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('高危速修 2026-10-28：外搜词收窄与本地查询直答（M3）', () => {
+  it('「帮我查一下明天有什么课」问的是本地课表，由本地查询直答而非被外搜截胡', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '帮我查一下明天有什么课');
+
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+    expect(result.assistantMessage.text).not.toContain('联网搜索');
+    expect(result.assistantMessage.text).toContain('课');
+  });
+
+  it('「查一下这周喝了多少水」问的是本地饮水记录，由本地查询直答', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '查一下这周喝了多少水');
+
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+    expect(result.assistantMessage.text).not.toContain('联网搜索');
+  });
+
+  it('泛词外搜意图在本地探测落空后仍走外搜（联网未开启时如实提示，与 W07 口径一致）', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '查一下明天天气，我明天要出门');
+
+    expect(result.assistantMessage.text).toContain('联网搜索');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('强外搜词在场时跳过本地探测：「搜索最新喝水指南」不被本地饮水分支反向截走', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '搜索最新喝水指南');
+
+    expect(result.assistantMessage.text).toContain('联网搜索');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+});

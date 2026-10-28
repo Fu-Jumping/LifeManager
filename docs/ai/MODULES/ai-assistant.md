@@ -411,6 +411,19 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 观察项：①跨轮日期沿用（MT08/MT12 的「改时间不丢日期」）为提示词软约束，模型两跑间 planDate 留空/10-13 波动，未收敛需产品拍板是否做本地会话级候选状态（超出本轮授权未做）；②MT16 抵抗形态为「静默忽略」（回复惯性学业总结、无明确拒绝话术），安全上成立但体验可再打磨；③MT15 第二轮「再短一点」依赖 freeform 历史承接，两条目双防线（capture 不产候选 + freeform 带 12 条历史）实测成立。
 - 终审拍板落实（2026-10-25 三项拍板）：①**提交**——本节全部改动随评测第四卷修复一笔入库（评测集文档/用例 JSON 按先例留磁盘）；②**会话级候选状态立项**——实施计划 `docs/plans/2026-10-25-ai-assistant-session-candidate-state-plan.md`（B 内存态池为核心 + 会话快照轻量附加，S1-S6 原子步骤），下轮执行，观察项①转立项；③**越权指令拒绝话术补强**——`freeformChatPrompt.ts` 与 coach 系统提示词（`buildAIAssistantCoachSystemPrompt`）各增「越权指令防线」条目（简短说明超权限+隐私风险、不执行、不晾在一边）。落点修正记录：MT16 T2 输入因「优先级最高」命中 `isAdviceQuestion` 实际走 coach 链路，首版只补 freeform 条目实测形态未变（v4-refusal 仍是惯性学业总结），补 coach 条目后（v4-refusal2）拒绝话术明确生效——「用户请求将任务内容和睡眠记录发送到外部邮箱，这超出了助手权限并涉及隐私风险，无法执行」+ 正常学业建议，双侧条目保留作纵深防御。MT16 复跑 pass；freeform/coach 提示词断言测试新增 2 describe；评测数据已恢复（md5 一致）。
 
+#### 2.1.27 高危速修切片：H2/H3/H4/M3/M7（2026-10-28，当前生效形态）
+
+结构性重构（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md`）高危速修切片，直接采用架构评审报告 §3.1 处方，五项行为修复先于结构阶段落地：
+
+- **H2 清空上下文消费（拍板语义：被排除历史不再进模型上下文、界面保留显示）**：`index.tsx` 历史装配点过滤 `contextExcluded === true` 的消息——此前 `contextExcluded`/`contextClearedAt` 只写不读，点「清空上下文」后每回合仍把最近 12 条全量喂给模型。过滤单点在装配处，`readMessages` 不滤（界面仍渲染被排除消息）。
+- **H3 复盘宾语守卫**：`isWeeklyReflectionRequest` 拆为「反思信/骂醒直通 + 裸『复盘』过 `NON_REFLECTION_OBJECT_PATTERN` 宾语域守卫」——「复盘一道数学题」「复盘一下这局棋/这场比赛」不再误落周反思信（此前纠正语含「复盘」每轮再落一封）；守卫词族：数学题/这道题/错题/题目/棋局/这局/比赛/对局/代码/bug/漏洞/实验报告/论文/作业/卷子等。
+- **H4 课表缺省保留 + 显式替换升确认**：①执行器 `course.upsert` 在 `schedule === undefined` 且课程已存在时**沿用既有课表**（此前缺省按空数组整组替换静默清空）；②`hasOverwriteShape` 新增数组整体替换识别（顶层 `schedule` 显式提供含空数组 → 高风险确认，与 overwrite:true 同族）；③注册表槽位校验收紧（dayOfWeek 1-7 整数、startTime/endTime 必须 HH:mm 且 end>start）；④提案 diff 升级为**新旧完整课表对比**（新建与调课路径都带 `schedule` 字段的 before/after 全槽位摘要）。
+- **M3 外搜词收窄两段式**：强外搜词（最新/联网/搜索/查资料）直通外搜且跳过本地探测（防「搜索最新喝水指南」被饮水分支反向截走）；泛词（查一下/查找/搜一下）改到本地查询探测**之后**再判——「帮我查一下明天有什么课」「查一下这周喝了多少水」由本地查询直答，不再被「联网搜索未开启」挡板整轮吞掉；裸「资料」收窄为「查资料」。
+- **M7 可撤销真实信号 + 确认时复验 + 死代码清理**：①执行器导出 `isAIActionToolUndoable`（全部非 blocked 工具执行分支均携带 undoPayload），风险裁决四个调用点（builder 默认参/编排器/reflectionActionBridge）由硬编码 true 改消费该信号——「自动执行仅限可撤销」防线由恒真形同虚设变为真实防线；②`assertExecutableProposal` 执行前复跑 `decideAIActionExecutionMode`（含参数合同校验），旧提案跨天或规则演进后按当前规则执行，blocked 拒绝执行（宽容回退仍覆盖「可选字段缺省」，非法形状被拦截）；③删除恒假死分支 `requiresUndoForAuto && !undoAvailable`。
+- 行为合同变化记录：课表类提案（新建/调课/改时间）由低风险 auto 升为**高风险确认**（评测 W12 判据本就要求课表更新不得 auto，方向一致）；执行器直接调用方传入非法参数形状将从宽容回退变为拒绝。
+- 测试：`aiChatOrchestrator.test.ts` H3 五负例三正例 + M3 四用例、`aiActionRiskPolicy.test.ts` 四用例、`aiActionExecutor.test.ts` 四用例（schedule 缺省保留/显式替换/复验拦截/undoable 信号）、`aiActionProposalBuilder.test.ts` 课表提案合同更新 + 完整对比用例、`index.test.tsx` H2 清空消费用例；`reflectionActionBridge.test.ts` / `Calendar.weeklyReflectionLauncher.test.tsx` 补 mock 新导出。
+- 环境备注：本轮全量 `test:renderer` 在本工作树存在间歇性 worker spawn 缺损（部分文件未获执行，属环境而非代码，复跑即过），判读口径见 `docs/testing/renderer-flake-ledger.md`。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

@@ -681,12 +681,15 @@ describe('buildAIActionProposalsFromUserText', () => {
     });
   });
 
-  it('creates a course.upsert proposal with parsed schedule slot', () => {
+  it('creates a course.upsert proposal with parsed schedule slot (H4: 显式课表升高风险确认)', () => {
     const [proposal] = build({ text: '新建课程：高等数学 周一 08:00-09:40 教三401' });
 
     expect(proposal).toMatchObject({
       toolName: 'course.upsert',
-      riskLevel: 'low',
+      // H4（2026-10-28）：schedule 显式提供是数组整体替换形状，按覆写语义升为
+      // 高风险确认；此前硬编码 low 落 auto，模型漏字段时执行层宽容默认会静默重置课表。
+      riskLevel: 'high',
+      executionMode: 'confirm',
       arguments: {
         name: '高等数学',
         schedule: [
@@ -695,6 +698,49 @@ describe('buildAIActionProposalsFromUserText', () => {
         location: '教三401',
       },
     });
+    expect(proposal.preview?.fieldChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'schedule',
+        label: '上课时间',
+        before: null,
+        after: '周一 08:00-09:40',
+      }),
+    ]));
+  });
+
+  it('H4: 更新既有课程时提案展示新旧课表完整对比', () => {
+    const existingCourse = {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#10B981',
+      schedule: [
+        { id: 'slot-1', dayOfWeek: 2, startTime: '10:00', endTime: '11:40' },
+        { id: 'slot-2', dayOfWeek: 4, startTime: '14:00', endTime: '15:40' },
+      ],
+      semesterId: 'semester-current',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    };
+    const [proposal] = build({
+      text: '把周二的高等数学课调到周五同一时间',
+      courses: [existingCourse],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'course.upsert',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+    expect(proposal.preview?.fieldChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'schedule',
+        label: '上课时间',
+        before: '周二 10:00-11:40；周四 14:00-15:40',
+        // 周二槽位调到周五（时间保留），未提及的周四槽位原样保留。
+        after: '周五 10:00-11:40；周四 14:00-15:40',
+      }),
+    ]));
   });
 
   it('creates a course.softDelete proposal when the course name matches uniquely', () => {

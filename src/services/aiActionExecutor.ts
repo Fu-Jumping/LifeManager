@@ -59,7 +59,8 @@ import {
   saveWeeklyReview as defaultSaveWeeklyReview,
   softDeleteWeeklyReview as defaultSoftDeleteWeeklyReview,
 } from '../commands/weeklyReviews';
-import { getAIActionDefinition } from '../shared/ai/actionRegistry';
+import { getAIActionDefinition, AI_ACTION_REGISTRY } from '../shared/ai/actionRegistry';
+import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { taskRepository } from '../repositories/taskRepository';
 import { journalRepository } from '../repositories/journalRepository';
 import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
@@ -531,6 +532,20 @@ const createExecution = (
   undoPayload,
 });
 
+// M7（2026-10-28 高危速修）：以执行器真实撤销能力为依据的信号。当前全部已实现
+// 执行分支（含经 executeTaskPatch 的任务分支）都在构造执行记录时携带 undoPayload
+// （快照恢复 / 创建回滚），与注册表非 blocked 工具一一对应；此前风险裁决调用点
+// 三处硬编码 undoAvailable:true，使「自动执行仅限可撤销」防线恒真形同虚设。
+// 阶段 2 统一工具合同落地后，本函数实现改由合同声明派生，接口不变。
+const UNDOABLE_AI_ACTION_TOOLS: ReadonlySet<string> = new Set(
+  Object.keys(AI_ACTION_REGISTRY).filter(
+    (toolName) => !toolName.startsWith('blocked.'),
+  ),
+);
+
+export const isAIActionToolUndoable = (toolName: string): boolean =>
+  UNDOABLE_AI_ACTION_TOOLS.has(toolName);
+
 const assertExecutableProposal = (proposal: AIActionProposal): void => {
   if (proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked') {
     throw new Error('Blocked AI action cannot be executed');
@@ -538,6 +553,16 @@ const assertExecutableProposal = (proposal: AIActionProposal): void => {
 
   if (!getAIActionDefinition(proposal.toolName)) {
     throw new Error(`Unsupported AI action tool: ${proposal.toolName}`);
+  }
+
+  // M7 确认时复验：手动确认路径此前不复跑参数校验与风险裁决，旧提案跨天或规则
+  // 演进后仍按构建时刻的裁决执行。执行前按当前规则复验，blocked 拒绝执行；
+  // confirm 语义已由调用方满足（用户确认 / 自动链路在途裁决），不再二次拦截。
+  const recheck = decideAIActionExecutionMode(proposal, {
+    undoAvailable: isAIActionToolUndoable(proposal.toolName),
+  });
+  if (recheck.executionMode === 'blocked') {
+    throw new Error(`执行前复验未通过：${recheck.reason}`);
   }
 };
 
@@ -1432,33 +1457,37 @@ export const createAIActionExecutor = (
             (course) => !course.deletedAt && course.name.trim() === name.trim(),
           );
 
-      const scheduleInput = Array.isArray(args.schedule) ? args.schedule : [];
+      // H4（2026-10-28 高危速修）：schedule 缺省时保留既有课表——此前缺省一律按空
+      // 数组整体替换，模型漏给课表会静默清空原上课时间；只有显式提供 schedule
+      // （含空数组）才是整组替换，且该形状已被风险层识别为覆写、升确认后才到这里。
       const currentSemester = await calendarCommands.getCurrentSemester();
-      const schedule: CourseSchedule[] = scheduleInput.map((slot) => {
-        const record = slot as Record<string, unknown>;
-        const startWeek = typeof record.startWeek === 'number' && record.startWeek > 0
-          ? record.startWeek
-          : 1;
-        // 单双周与周区间对齐 CourseSchedule 数据模型（能力#2）；
-        // 缺省保持既有默认 all/1/totalWeeks，endWeek 低于 startWeek 时回退学期总周数。
-        const endWeek = typeof record.endWeek === 'number' && record.endWeek >= startWeek
-          ? record.endWeek
-          : currentSemester?.totalWeeks ?? 16;
-        const rawWeekType = typeof record.weekType === 'string' ? record.weekType : 'all';
-        const weekType = rawWeekType === 'odd' || rawWeekType === 'even'
-          ? rawWeekType
-          : 'all';
-        return {
-          id: createRecordId(),
-          dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
-          startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
-          endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
-          location: readOptionalString(record, 'location'),
-          weekType,
-          startWeek,
-          endWeek,
-        };
-      });
+      const schedule: CourseSchedule[] = Array.isArray(args.schedule)
+        ? args.schedule.map((slot) => {
+          const record = slot as Record<string, unknown>;
+          const startWeek = typeof record.startWeek === 'number' && record.startWeek > 0
+            ? record.startWeek
+            : 1;
+          // 单双周与周区间对齐 CourseSchedule 数据模型（能力#2）；
+          // 缺省保持既有默认 all/1/totalWeeks，endWeek 低于 startWeek 时回退学期总周数。
+          const endWeek = typeof record.endWeek === 'number' && record.endWeek >= startWeek
+            ? record.endWeek
+            : currentSemester?.totalWeeks ?? 16;
+          const rawWeekType = typeof record.weekType === 'string' ? record.weekType : 'all';
+          const weekType = rawWeekType === 'odd' || rawWeekType === 'even'
+            ? rawWeekType
+            : 'all';
+          return {
+            id: createRecordId(),
+            dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
+            startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
+            endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
+            location: readOptionalString(record, 'location'),
+            weekType,
+            startWeek,
+            endWeek,
+          };
+        })
+        : existing?.schedule ?? [];
 
       const result = await calendarCommands.saveCourse({
         id: existing?.id ?? createRecordId(),

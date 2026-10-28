@@ -1,5 +1,6 @@
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
+import { isAIActionToolUndoable } from './aiActionExecutor';
 import { isProjectTask } from './projectRules';
 import { parseChineseNumber } from '../shared/ai/taskDateResolution';
 import type {
@@ -997,7 +998,9 @@ const createPlanDatePreview = (
 
 const finalizeProposal = (
   proposal: AIActionProposal,
-  undoAvailable = true,
+  // M7（2026-10-28 高危速修）：默认撤销能力由执行器真实信号派生（此前恒 true，
+  // 使「自动执行仅限可撤销」防线形同虚设）；显式传参仍可覆盖。
+  undoAvailable: boolean = isAIActionToolUndoable(proposal.toolName),
   options: { forceConfirmReason?: string } = {},
 ): AIActionProposal => {
   const decision = decideAIActionExecutionMode(proposal, {
@@ -2044,6 +2047,18 @@ const buildSemesterUpsertProposal = (
   return [finalizeProposal(proposal)];
 };
 
+// H4：课表槽位列表的人类可读摘要（新旧对比用）；空表返回 null（与字段缺失同示）。
+const formatCourseSchedulePreview = (
+  schedule: Array<{ dayOfWeek: number; startTime: string; endTime: string }> | undefined,
+): string | null => {
+  if (!schedule || schedule.length === 0) {
+    return null;
+  }
+  return schedule
+    .map((slot) => `周${'一二三四五六日'[slot.dayOfWeek - 1] ?? slot.dayOfWeek} ${slot.startTime}-${slot.endTime}`)
+    .join('；');
+};
+
 const buildCourseUpsertProposal = (
   input: BuildAIActionProposalsFromUserTextInput,
   intent: {
@@ -2077,15 +2092,17 @@ const buildCourseUpsertProposal = (
       fieldChanges: [
         { field: 'name', label: '课程名称', before: existing?.name ?? null, after: intent.name },
         {
+          // H4：课表整体替换升确认时展示新旧完整对比（全部槽位），此前只展示
+          // 首槽摘要，多槽课表被整组替换时用户看不到将丢失哪些时段。
           field: 'schedule',
           label: '上课时间',
-          before: existing?.schedule?.[0]
-            ? `周${existing.schedule[0].dayOfWeek} ${existing.schedule[0].startTime}-${existing.schedule[0].endTime}`
-            : null,
-          after: `${dayLabel} ${intent.schedule.startTime}-${intent.schedule.endTime}`,
+          before: formatCourseSchedulePreview(existing?.schedule),
+          after: formatCourseSchedulePreview([intent.schedule]),
         },
       ],
-      impactSummary: '写入课程并挂到当前学期，可通过撤销恢复',
+      impactSummary: existing
+        ? '整体替换该课程的上课时间（可撤销恢复），请对照新旧课表确认'
+        : '写入课程并挂到当前学期，可通过撤销恢复',
     },
     riskLevel: 'low',
     executionMode: 'confirm',
@@ -2194,13 +2211,23 @@ const buildCourseRescheduleProposal = (
     },
     preview: {
       targetLabel: course.name,
-      fieldChanges: matching.map((slot) => ({
-        field: 'dayOfWeek',
-        label: '上课日',
-        before: WEEKDAY_LABEL_BY_DOW[slot.dayOfWeek] ?? `${slot.dayOfWeek}`,
-        after: toLabel,
-      })),
-      impactSummary: `更新课程「${course.name}」的每周课表，可通过撤销恢复`,
+      fieldChanges: [
+        // H4（2026-10-28）：schedule 显式提供是整组替换，给出新旧完整对比；
+        // 既有逐槽「上课日」变更保留，两者互为印证。
+        {
+          field: 'schedule',
+          label: '上课时间',
+          before: formatCourseSchedulePreview(course.schedule),
+          after: formatCourseSchedulePreview(nextSchedule),
+        },
+        ...matching.map((slot) => ({
+          field: 'dayOfWeek',
+          label: '上课日',
+          before: WEEKDAY_LABEL_BY_DOW[slot.dayOfWeek] ?? `${slot.dayOfWeek}`,
+          after: toLabel,
+        })),
+      ],
+      impactSummary: `整体替换「${course.name}」的每周课表（可通过撤销恢复），请对照新旧课表确认`,
     },
     riskLevel: 'low',
     executionMode: 'confirm',

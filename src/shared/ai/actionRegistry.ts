@@ -77,6 +77,9 @@ const COURSE_EXCEPTION_ACTIONS: readonly string[] = ['cancel', 'modify', 'note']
 // 课程节次 weekType 与 src/types/index.ts 的 CourseSchedule['weekType'] 对齐。
 const COURSE_WEEK_TYPES: readonly string[] = ['all', 'odd', 'even'];
 
+const isValidCourseTime = (value: unknown): value is string =>
+  typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
 const isValidCourseScheduleSlots = (args: Record<string, unknown>): boolean => {
   if (args.schedule === undefined) {
     return true;
@@ -94,7 +97,23 @@ const isValidCourseScheduleSlots = (args: Record<string, unknown>): boolean => {
       weekType,
       startWeek,
       endWeek,
+      dayOfWeek,
+      startTime,
+      endTime,
     } = slot;
+    // H4（2026-10-28 高危速修）：槽位核心字段必填且合法——此前 dayOfWeek/时间缺省
+    // 直接放行，执行层以 1/'08:00'/'09:40' 宽容默认补齐，模型漏字段会静默重置
+    // 上课时间。startTime >= endTime 的倒挂区间同样拒绝。
+    if (!(typeof dayOfWeek === 'number' && Number.isInteger(dayOfWeek)
+      && dayOfWeek >= 1 && dayOfWeek <= 7)) {
+      return false;
+    }
+    if (!isValidCourseTime(startTime) || !isValidCourseTime(endTime)) {
+      return false;
+    }
+    if (startTime >= endTime) {
+      return false;
+    }
     if (location !== undefined && typeof location !== 'string') {
       return false;
     }

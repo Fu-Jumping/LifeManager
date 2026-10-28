@@ -1469,7 +1469,7 @@ describe('aiActionExecutor', () => {
     );
   });
 
-  it('falls back to count/daily when habit.create args are incomplete', async () => {
+  it('falls back to count/daily when habit.create args are incomplete (可选字段缺省，形状须过合同)', async () => {
     const { executor, aiAssistantCommands } = createHarness();
 
     await executor.executeAIActionProposal({
@@ -1477,9 +1477,11 @@ describe('aiActionExecutor', () => {
         toolName: 'habit.create',
         title: '新建习惯',
         summary: '新建习惯「拉伸」',
+        // M7（2026-10-28）：执行前复验会按当前合同校验参数形状——此前这里放的是
+        // 非法的 frequency:{type:'weekly'}（weekly 缺 byDay），现改用可选字段缺省
+        // 形状；宽容回退仍覆盖「缺省可选字段」，非法形状由复验拦截（见复验用例）。
         arguments: {
           title: '拉伸',
-          frequency: { type: 'weekly' },
         },
       }),
       activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
@@ -2211,5 +2213,116 @@ describe('aiActionExecutor', () => {
     })).rejects.toThrow('Blocked AI action cannot be executed');
 
     expect(taskCommands.updateTaskFields).not.toHaveBeenCalled();
+  });
+});
+
+describe('高危速修 2026-10-28：课表缺省保留（H4）与执行前复验（M7）', () => {
+  it('course.upsert 未提供 schedule 时保留既有课表（只改教师不丢上课时间）', async () => {
+    const { executor, calendarRepo, calendarCommands } = createHarness();
+    const existingSchedule: CourseSchedule[] = [{
+      id: 'slot-1',
+      dayOfWeek: 2,
+      startTime: '10:00',
+      endTime: '11:40',
+      location: '教一 101',
+      weekType: 'all',
+      startWeek: 1,
+      endWeek: 18,
+    }];
+    calendarRepo.readCourses.mockResolvedValue([{
+      id: 'course-1',
+      name: '高等数学',
+      teacher: '旧教师',
+      color: '#10B981',
+      schedule: existingSchedule,
+      semesterId: 'semester-current',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    }]);
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '只改教师',
+        arguments: { courseId: 'course-1', name: '高等数学', teacher: '新教师' },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(calendarCommands.saveCourse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '新教师',
+        schedule: existingSchedule,
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+  });
+
+  it('course.upsert 显式提供 schedule 时按整组替换执行（风险层已升确认）', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '改时间',
+        arguments: {
+          name: '高等数学',
+          schedule: [{ dayOfWeek: 3, startTime: '14:00', endTime: '15:40' }],
+        },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const saveCall = calendarCommands.saveCourse.mock.calls[0]?.[0] as {
+      schedule: CourseSchedule[];
+    } | undefined;
+    expect(saveCall?.schedule).toHaveLength(1);
+    expect(saveCall?.schedule[0]).toMatchObject({
+      dayOfWeek: 3,
+      startTime: '14:00',
+      endTime: '15:40',
+    });
+  });
+
+  it('旧提案参数未过当前校验时执行前复验拦截（M7：不按构建时刻的旧裁决执行）', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    await expect(executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '残缺槽位',
+        // 槽位缺时间字段：按 2026-10-28 之前的校验规则放行，当前规则拦截。
+        arguments: { name: '高等数学', schedule: [{ dayOfWeek: 1 }] },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    })).rejects.toThrow('执行前复验未通过');
+
+    expect(calendarCommands.saveCourse).not.toHaveBeenCalled();
+  });
+
+  it('isAIActionToolUndoable 以真实撤销能力为信号（M7）', async () => {
+    const { isAIActionToolUndoable } = await import('./aiActionExecutor');
+    expect(isAIActionToolUndoable('task.create')).toBe(true);
+    expect(isAIActionToolUndoable('course.upsert')).toBe(true);
+    expect(isAIActionToolUndoable('blocked.delete')).toBe(false);
+    expect(isAIActionToolUndoable('nonexistent.tool')).toBe(false);
   });
 });

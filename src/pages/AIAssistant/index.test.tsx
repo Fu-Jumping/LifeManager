@@ -797,6 +797,48 @@ describe('AIAssistantPage', () => {
     expect(within(stream).getByText('今天记录一个任务')).toBeInTheDocument();
   });
 
+  it('清空上下文后被排除的历史不再进入模型上下文，但界面仍保留显示', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮问答（此轮尚无历史，对照组：未清空时下一轮会带上这组问答）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        input: '你好',
+        history: [],
+      }), undefined);
+    });
+
+    // 清空上下文：消息仍显示（界面保留），但下一轮不再喂给模型。
+    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(within(stream).getByText('你好')).toBeInTheDocument();
+    expect(within(stream).getByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '继续聊',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        input: '继续聊',
+        history: [],
+      }), undefined);
+    });
+    // 被排除的第一轮消息仍在界面显示（拍板语义：界面保留显示）。
+    // 第二轮回合同为固定 mock 文案，用 getAllByText 容纳重复。
+    expect(within(stream).getByText('你好')).toBeInTheDocument();
+    expect(within(stream).getAllByText('这是助手的自由回复。').length).toBeGreaterThan(0);
+  });
+
   it('renders the conversation sidebar with sessions sorted by latest activity', async () => {
     let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [

@@ -1391,9 +1391,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
     const snapshotPromise = getDB();
     // 自由对话兜底用：最近会话文本历史；排除乐观/流式占位消息（当前输入会作为 input 单独发送）。
+    // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
+    // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
     const chatHistory: AIFreeformChatHistoryEntry[] = chatController.messages
       .filter((message) => (
         message.status === 'complete'
+        && message.contextExcluded !== true
         && !message.id.startsWith('ai-chat-optimistic:')
         && !message.id.startsWith('ai-chat-streaming:')
         && (message.text ?? '').trim().length > 0

@@ -69,6 +69,11 @@ const hasBulkArguments = (args: unknown): boolean => {
   ].some((key) => isMultiTargetArray(args[key]));
 };
 
+// H4（2026-10-28 高危速修）：数组整体替换语义——课表 schedule 等集合字段显式提供
+// （含空数组清空）时是整组替换，与 overwrite:true 同族的覆写形状，须升确认。
+// 只收顶层集合键（schedule）；嵌套数组（如 recurringRule.byDay）不在此列。
+const ARRAY_REPLACE_ARGUMENT_KEYS: readonly string[] = ['schedule'];
+
 const hasOverwriteShape = (args: unknown): boolean => {
   if (!isRecord(args)) {
     return false;
@@ -79,8 +84,12 @@ const hasOverwriteShape = (args: unknown): boolean => {
   }
 
   const changes = args.changes;
-  return isRecord(changes)
-    && (changes.overwrite === true || changes.mode === 'overwrite');
+  if (isRecord(changes)
+    && (changes.overwrite === true || changes.mode === 'overwrite')) {
+    return true;
+  }
+
+  return ARRAY_REPLACE_ARGUMENT_KEYS.some((key) => Array.isArray(args[key]));
 };
 
 const maxRiskLevel = (
@@ -176,9 +185,9 @@ export const decideAIActionExecutionMode = (
     return createDecision('low', 'confirm', '缺少撤销能力，需要用户确认');
   }
 
-  if (definition.requiresUndoForAuto && !options.undoAvailable) {
-    return createDecision('low', 'confirm', '自动执行需要撤销能力');
-  }
+  // M7（2026-10-28 高危速修）：删除恒假死分支 requiresUndoForAuto && !undoAvailable——
+  // 上方 !undoAvailable 已单独成立同语义防线；调用点传入真实撤销信号后，该防线
+  // 就是「自动执行仅限可撤销」的实际执行者。
 
   if (options.forceConfirmReason) {
     return createDecision('low', 'confirm', options.forceConfirmReason);

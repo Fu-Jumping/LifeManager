@@ -150,3 +150,49 @@ describe('decideAIActionExecutionMode', () => {
     });
   });
 });
+
+describe('高危速修 2026-10-28：数组整体替换覆写形状（H4）与撤销能力防线（M7）', () => {
+  it('课表 schedule 显式提供时识别为覆写形状，升为高风险确认', () => {
+    expect(decideAIActionExecutionMode(createProposal({
+      toolName: 'course.upsert',
+      arguments: {
+        name: '高等数学',
+        schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '09:40' }],
+      },
+    }), { undoAvailable: true })).toMatchObject({
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+  });
+
+  it('schedule 为显式空数组（清空课表）同样升为高风险确认', () => {
+    expect(decideAIActionExecutionMode(createProposal({
+      toolName: 'course.upsert',
+      arguments: { name: '高等数学', schedule: [] },
+    }), { undoAvailable: true })).toMatchObject({
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+  });
+
+  it('schedule 缺省的课表更新保持低风险可自动（缺省保留既有课表路径）', () => {
+    expect(decideAIActionExecutionMode(createProposal({
+      toolName: 'course.upsert',
+      arguments: { name: '高等数学' },
+    }), { undoAvailable: true })).toMatchObject({
+      riskLevel: 'low',
+      executionMode: 'auto',
+    });
+  });
+
+  it('缺少撤销能力时低风险高置信动作降为确认（M7 真实信号防线）', () => {
+    expect(decideAIActionExecutionMode(
+      createProposal(),
+      { undoAvailable: false },
+    )).toMatchObject({
+      riskLevel: 'low',
+      executionMode: 'confirm',
+      reason: expect.stringContaining('撤销'),
+    });
+  });
+});

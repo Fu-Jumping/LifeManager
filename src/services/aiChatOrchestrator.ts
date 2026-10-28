@@ -4,7 +4,7 @@ import {
   searchAIAssistantContextPack,
 } from './aiAssistantContextPack';
 import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
-import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
+import { executeAIActionProposal as defaultExecuteAIActionProposal, isAIActionToolUndoable } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { buildReflectionLetterProposal } from './reflectionActionBridge';
 import {
@@ -167,8 +167,13 @@ const isRecallQuestion = (text: string): boolean =>
 const isAdviceQuestion = (text: string): boolean =>
   /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算|合适/u.test(text);
 
-const needsExternalSearch = (text: string): boolean =>
-  /最新|联网|搜索|查一下|查找|资料/u.test(text);
+// 外搜意图两段式（M3，2026-10-28 高危速修）：强外搜词（联网/搜索/最新/查资料）
+// 直通外搜分支，排在本地查询之前——「搜索最新喝水指南」不会被本地饮水分支反向截走；
+// 泛词（查一下/查找/搜一下）不再提前截胡——「帮我查一下明天有什么课」问的是本地数据，
+// 先过本地查询探测直答，探测落空（如「查一下明天天气」）再落外搜。裸「资料」收窄为
+// 「查资料」（「整理学习资料」不是外搜意图）。
+const STRONG_EXTERNAL_SEARCH_PATTERN = /最新|联网|搜索|查资料/u;
+const WEAK_EXTERNAL_SEARCH_PATTERN = /查一下|查找|搜一下/u;
 
 const mentionsLocalRecords = (text: string): boolean =>
   /我的|我最近|记录|任务|日记|睡眠|饮食/u.test(text);
@@ -182,13 +187,25 @@ export { WEEKLY_REFLECTION_COMMAND_TEXT };
 // 「重写一封/再写一封/再来一封」是多轮追问形态（MT04）：语气调整类重写要回到
 // 反思信引擎，不得落入自由对话兜底；但句中带写作体裁名词时（「重写一封请假条」）
 // 是写作请求的追问，不进周复盘。
-const STRONG_REFLECTION_PATTERN = /反思信|复盘|骂醒/u;
+const EXPLICIT_REFLECTION_NOUN_PATTERN = /反思信|骂醒/u;
+const BARE_REFLECTION_PATTERN = /复盘/u;
 const REFLECTION_REWRITE_PATTERN = /(?:再写|重写|再来)一封|写封信/u;
 const WRITING_GENRE_NOUN_PATTERN = /请假|消息|邮件|短信|文案|申请|通知|说明|回复/u;
+// H3（2026-10-28 高危速修）：裸「复盘」的宾语域守卫——「复盘一道数学题」「复盘一下
+// 这局棋」是对具体对象的复盘请求，不是对一周数据的周复盘，误进周复盘链路会落一封
+// 无关反思信；用户纠正语往往还含「复盘」二字，路由每轮只看当前一句，每纠正一次
+// 多落一封。宾语命中非周复盘对象时放行到 capture（按普通记录处理）。
+// 「反思信/骂醒」语义自身足够强，不受守卫影响。
+const NON_REFLECTION_OBJECT_PATTERN =
+  /复盘[^，。；？?！!]{0,10}(?:数学题|这道题|那道题|错题|题目|棋局|这局|那局|这盘|那盘|比赛|对局|代码|bug|漏洞|实验报告|论文|作业|卷子)/u;
 
 const isWeeklyReflectionRequest = (text: string): boolean => {
-  if (STRONG_REFLECTION_PATTERN.test(text)) {
+  // 「反思信/骂醒」是明确的周复盘请求，直通；裸「复盘」须过宾语域守卫。
+  if (EXPLICIT_REFLECTION_NOUN_PATTERN.test(text)) {
     return true;
+  }
+  if (BARE_REFLECTION_PATTERN.test(text)) {
+    return !NON_REFLECTION_OBJECT_PATTERN.test(text);
   }
   if (!REFLECTION_REWRITE_PATTERN.test(text)) {
     return false;
@@ -524,8 +541,12 @@ export const createAIChatOrchestrator = (
 
   const handleExternalSearch = async (
     input: RunAIChatTurnInput,
+    cue: 'strong' | 'weak',
   ): Promise<RunAIChatTurnResult | null> => {
-    if (!needsExternalSearch(input.text)) {
+    const matched = cue === 'strong'
+      ? STRONG_EXTERNAL_SEARCH_PATTERN.test(input.text)
+      : WEAK_EXTERNAL_SEARCH_PATTERN.test(input.text);
+    if (!matched) {
       return null;
     }
 
@@ -1132,7 +1153,10 @@ export const createAIChatOrchestrator = (
       nowIso: getNowIso(input),
     });
     const reflectionThinkingBlock = toThinkingBlock(result.reasoning);
-    const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
+    const decision = decideAIActionExecutionMode(proposal, {
+      // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
+      undoAvailable: isAIActionToolUndoable(proposal.toolName),
+    });
     if (decision.executionMode === 'blocked') {
       return complete(input, [
         ...(reflectionThinkingBlock ? [reflectionThinkingBlock] : []),
@@ -1213,9 +1237,11 @@ export const createAIChatOrchestrator = (
         return await handleWeeklyReflection(input);
       }
 
-      const externalResult = await handleExternalSearch(input);
-      if (externalResult) {
-        return externalResult;
+      // 强外搜词在场时直通外搜（本地探测被跳过——「搜索最新喝水指南」不能被
+      // 本地饮水分支截走）；泛词（查一下/查找）改到本地查询探测之后再判（M3）。
+      const strongExternalResult = await handleExternalSearch(input, 'strong');
+      if (strongExternalResult) {
+        return strongExternalResult;
       }
 
       const actionResult = await handleActionProposals(input);
@@ -1241,6 +1267,13 @@ export const createAIChatOrchestrator = (
             text: queryResult.answer,
           },
         ]);
+      }
+
+      // 泛外搜词（查一下/查找）在本地查询探测落空后再判（M3）：「查一下明天天气」
+      // 类外搜意图照旧走外搜，「查一下明天有什么课」已被上面的本地查询直答。
+      const weakExternalResult = await handleExternalSearch(input, 'weak');
+      if (weakExternalResult) {
+        return weakExternalResult;
       }
 
       // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
