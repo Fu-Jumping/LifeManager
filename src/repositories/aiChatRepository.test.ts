@@ -314,3 +314,25 @@ describe('阶段 1（2026-10-28）：appendMessage 幂等追加（落库重试�
     expect(same[0].text).toBe('重试写入的同一消息');
   });
 });
+
+describe('阶段 2（H5）：patchMessage 定向补丁', () => {
+  it('按 id 补丁单条消息，其余消息不动', async () => {
+    const { repository, state } = createRepository({
+      aiChatMessages: [
+        createMessage('message-keep', 'session-1'),
+        createMessage('message-patch', 'session-1'),
+      ],
+    });
+
+    await repository.patchMessage('message-patch', {
+      blocks: [{ kind: 'text', text: '已同步的块' }],
+    });
+
+    const messages = state.aiChatMessages ?? [];
+    expect(messages).toHaveLength(2);
+    expect(messages.find((message) => message.id === 'message-keep')?.blocks)
+      .toEqual([{ kind: 'text', text: '你好' }]);
+    expect(messages.find((message) => message.id === 'message-patch')?.blocks)
+      .toEqual([{ kind: 'text', text: '已同步的块' }]);
+  });
+});

@@ -932,6 +932,65 @@ describe('AIAssistantPage', () => {
     }, { timeout: 8000 });
   });
 
+  it('确认任务候选后持久化消息的 candidate-set 同步移除（H5：刷新不复活）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'H5 candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 捕获 dbUpdate 调用（包一层，不改变行为）。
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('H5 candidate task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    });
+
+    // 持久化补丁断言：aiChatMessages 最后一次写入里，含 candidate-set 的
+    // assistant 消息其 tasks 已不含被确认候选（恢复路径不再复活）。
+    await waitFor(() => {
+      const lastMessagesCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiChatMessages');
+      expect(lastMessagesCall).toBeDefined();
+      const messages = lastMessagesCall!.value as Array<{
+        blocks: Array<{ kind: string; payload?: { tasks: Array<{ title: string }> } }>;
+      }>;
+      const candidateSets = messages
+        .flatMap((message) => message.blocks)
+        .filter((block) => block.kind === 'candidate-set');
+      expect(candidateSets.length).toBeGreaterThan(0);
+      for (const block of candidateSets) {
+        expect(
+          block.payload?.tasks.some((task) => task.title === 'H5 candidate task'),
+        ).toBe(false);
+      }
+    }, { timeout: 8000 });
+  });
+
   it('renders the conversation sidebar with sessions sorted by latest activity', async () => {
     let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [

@@ -133,6 +133,7 @@ import type {
   AIAssistantParseResult,
   AIAssistantRecallResult,
   AIAssistantSurfaceMode,
+  AIAssistantTaskCandidate,
   AIActionExecution,
   AIActionProposal,
   AIChatBlock,
@@ -2071,6 +2072,50 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setPendingActionKey(null);
   }, []);
 
+  /**
+   * 阶段 2（H5）：候选确认后同步消息流 candidate-set 块——内存态 hydrate 与
+   * 持久化补丁（patchMessage）同笔完成；此前只同步内存，恢复路径把库中原始
+   * 消息块整块 hydrate 回内存，已确认候选「复活」且指纹不重建，再点即重复建。
+   */
+  const syncCandidateSetBlocksAfterConfirm = useCallback(async () => {
+    // 指纹比对两侧须同一形态：确认侧候选来自 parseResult（经 applyTaskCandidateDefaults
+    // 填充 scene/quadrant/status 等默认值），块内是原始载荷——先做同款默认值填充
+    // 再取指纹，否则默认值推断使指纹错位、补丁永远不生效（H5 实测踩坑）。
+    const isConfirmed = (candidate: AIAssistantTaskCandidate) =>
+      confirmedTaskFingerprintsRef.current.has(
+        createTaskCandidateFingerprint(applyTaskCandidateDefaults(candidate, settings)),
+      );
+    const changedMessages: Array<{ id: string; blocks: AIChatBlock[] }> = [];
+    const nextMessages = chatController.messages.map((message) => {
+      let changed = false;
+      const blocks = message.blocks.map((block) => {
+        if (block.kind !== 'candidate-set' || !block.payload.tasks.some(isConfirmed)) {
+          return block;
+        }
+        changed = true;
+        return {
+          ...block,
+          payload: {
+            ...block.payload,
+            tasks: block.payload.tasks.filter((candidate) => !isConfirmed(candidate)),
+          },
+        };
+      });
+      if (!changed) {
+        return message;
+      }
+      changedMessages.push({ id: message.id, blocks });
+      return { ...message, blocks };
+    });
+    if (changedMessages.length === 0) {
+      return;
+    }
+    chatController.hydrate({ messages: nextMessages });
+    await Promise.all(changedMessages.map((changed) => (
+      aiChatRepository.patchMessage(changed.id, { blocks: changed.blocks })
+    )));
+  }, [chatController.hydrate, chatController.messages, settings]);
+
   const handleConfirmAllCandidates = useCallback(async () => {
     const payloadTasks = parseResult?.parsed.tasks ?? [];
     if (!parseResult || payloadTasks.length === 0) {
@@ -2106,27 +2151,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             (taskId) => !confirmedTaskFingerprintsRef.current.has(taskId),
           ),
         }));
-        // 同步消息流内的 candidate-set 块 payload（移除已确认候选），避免卡片残留。
-        chatController.hydrate({
-          messages: chatController.messages.map((message) => ({
-            ...message,
-            blocks: message.blocks.map((block) => (
-              block.kind === 'candidate-set'
-                ? {
-                  ...block,
-                  payload: {
-                    ...block.payload,
-                    tasks: block.payload.tasks.filter(
-                      (candidate) => !confirmedTaskFingerprintsRef.current.has(
-                        createTaskCandidateFingerprint(candidate),
-                      ),
-                    ),
-                  },
-                }
-                : block
-            )),
-          })),
-        });
+        // 同步消息流内的 candidate-set 块 payload（移除已确认候选，含持久化补丁——
+        // H5：恢复路径不再复活已确认候选）。
+        await syncCandidateSetBlocksAfterConfirm();
         showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
       }
     } catch (error) {
@@ -2696,6 +2723,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
+    // H5 幂等指纹守卫：同一候选已确认过（指纹在集）不再二次写库。
+    if (confirmedTaskFingerprintsRef.current.has(createTaskCandidateFingerprint(candidate))) {
+      setWriteFeedback({
+        type: 'success',
+        text: '该任务候选此前已确认写入，未重复建任务。',
+      });
+      return;
+    }
+
     if (!beginConfirmAction(`task:${index}`)) {
       return;
     }
@@ -2712,6 +2748,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
       }));
+      // 同步消息流 candidate-set 块（含持久化补丁，防恢复复活）。
+      await syncCandidateSetBlocksAfterConfirm();
       showWriteSuccess('任务候选已写入任务管理');
     } catch (error) {
       setWriteFeedback({
