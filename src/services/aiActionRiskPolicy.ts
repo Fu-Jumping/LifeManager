@@ -1,4 +1,5 @@
 import { getAIActionDefinition } from '../shared/ai/actionRegistry';
+import { ARRAY_REPLACE_ARGUMENT_KEYS } from '../shared/ai/defineAIActionTool';
 import type {
   AIActionExecutionMode,
   AIActionProposal,
@@ -69,12 +70,13 @@ const hasBulkArguments = (args: unknown): boolean => {
   ].some((key) => isMultiTargetArray(args[key]));
 };
 
-// H4（2026-10-28 高危速修）：数组整体替换语义——课表 schedule 等集合字段显式提供
-// （含空数组清空）时是整组替换，与 overwrite:true 同族的覆写形状，须升确认。
-// 只收顶层集合键（schedule）；嵌套数组（如 recurringRule.byDay）不在此列。
-const ARRAY_REPLACE_ARGUMENT_KEYS: readonly string[] = ['schedule'];
-
-const hasOverwriteShape = (args: unknown): boolean => {
+// 阶段 2（统一工具合同）：数组整体替换语义由合同 overwriteShape 元数据声明
+// （当前唯一 'array-replace' 工具是 course.upsert）；覆写旗标（overwrite:true /
+// mode:'overwrite'）是模型可能注入的动态形状，作为防御对所有工具保持运行时检查。
+const hasOverwriteShape = (
+  args: unknown,
+  definition: { overwriteShape?: string } | null,
+): boolean => {
   if (!isRecord(args)) {
     return false;
   }
@@ -89,7 +91,8 @@ const hasOverwriteShape = (args: unknown): boolean => {
     return true;
   }
 
-  return ARRAY_REPLACE_ARGUMENT_KEYS.some((key) => Array.isArray(args[key]));
+  return definition?.overwriteShape === 'array-replace'
+    && ARRAY_REPLACE_ARGUMENT_KEYS.some((key) => Array.isArray(args[key]));
 };
 
 const maxRiskLevel = (
@@ -150,7 +153,7 @@ export const decideAIActionExecutionMode = (
     return createDecision('blocked', 'blocked', '批量目标动作默认阻断');
   }
 
-  const argumentRisk: AIActionRiskLevel = hasOverwriteShape(proposal.arguments)
+  const argumentRisk: AIActionRiskLevel = hasOverwriteShape(proposal.arguments, definition)
     ? 'high'
     : 'low';
   const riskLevel = maxRiskLevel(

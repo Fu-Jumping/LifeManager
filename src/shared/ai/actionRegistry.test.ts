@@ -119,7 +119,8 @@ describe('AI_ACTION_REGISTRY', () => {
       expect(definition.toolName).toBe(toolName);
       expect(definition.label.length).toBeGreaterThan(0);
       expect(VALID_RISK_LEVELS).toContain(definition.riskDefault);
-      expect(typeof definition.requiresUndoForAuto).toBe('boolean');
+      expect(definition.undo).toEqual({ available: expect.any(Boolean) });
+      expect(['none', 'array-replace']).toContain(definition.overwriteShape);
       expect(definition.argumentSchema).toEqual(
         expect.objectContaining({
           type: 'object',
@@ -212,7 +213,7 @@ describe('AI_ACTION_REGISTRY', () => {
     const definition = AI_ACTION_REGISTRY['countdown.softDelete'];
     expect(definition).toMatchObject({
       riskDefault: 'high',
-      requiresUndoForAuto: true,
+      undo: { available: true }, overwriteShape: 'none',
     });
     expect(Object.keys(getSchemaProperties(definition.argumentSchema))).toEqual(['countdownId']);
   });
@@ -221,7 +222,7 @@ describe('AI_ACTION_REGISTRY', () => {
     const definition = AI_ACTION_REGISTRY['course.setException'];
     expect(definition).toMatchObject({
       riskDefault: 'medium',
-      requiresUndoForAuto: true,
+      undo: { available: true }, overwriteShape: 'none',
     });
     const properties = getSchemaProperties(definition.argumentSchema);
     expect((properties.action as { enum?: string[] }).enum).toEqual(['cancel', 'modify', 'note']);

@@ -374,7 +374,7 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 
 ### 8.2 原子步骤
 
-**P0 工具清单冻结**：枚举 actionRegistry 28 项 + 执行器 `aiActionExecutor.ts` 全部工具分支 + 提案构建器产出过的全部 toolName（grep 历史与测试锁定），产出权威清单写入本节附表（落地时补全表内容并核对与报告「34 个工具」口径的差异来源）。验证：清单与三处代码枚举零差异脚本化核对（一个临时核对脚本或单测断言）。
+**P0 工具清单冻结**（2026-10-28 已完成）：脚本化对账三方枚举零差异——注册表 33 项 = **27 个真实动作 + 6 个 blocked.\* 敏感类别占位**；执行器 27 个分支与真实工具一一对应；提案构建器（builder + reflectionActionBridge）产出的 toolName 全部在注册表内、无未注册项、无不可执行项。报告 §3.2「34 个工具」为口径误记，以本对账的 33 为准。权威清单：`task.markStatus / task.updateFields / task.create / task.softDelete / sleep.upsert / sleep.softDelete / diet.create / diet.softDelete / water.setAmount / water.softDeleteIntake / habit.checkIn / habit.create / habit.archive / focusLog.create / focusLog.delete / journal.appendDailySummary / weeklyReview.append / journal.replaceDay / weeklyReview.replace / weeklyReview.softDelete / course.upsert / course.softDelete / semester.upsert / countdown.upsert / countdown.softDelete / course.setException / progress.log` + blocked.sync / account / apiKey / delete / bulk / settings。
 
 **P1 合同模块落地**：`defineAIActionTool.ts` + 派生校验器 + 类型接线（`src/types/ai.ts` 不改既有实体字段，只增合同类型）。单测：schema 派生校验器行为（必填/类型/枚举）。
 

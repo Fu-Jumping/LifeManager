@@ -59,7 +59,7 @@ import {
   saveWeeklyReview as defaultSaveWeeklyReview,
   softDeleteWeeklyReview as defaultSoftDeleteWeeklyReview,
 } from '../commands/weeklyReviews';
-import { getAIActionDefinition, AI_ACTION_REGISTRY } from '../shared/ai/actionRegistry';
+import { getAIActionDefinition } from '../shared/ai/actionRegistry';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { taskRepository } from '../repositories/taskRepository';
 import { journalRepository } from '../repositories/journalRepository';
@@ -532,19 +532,13 @@ const createExecution = (
   undoPayload,
 });
 
-// M7（2026-10-28 高危速修）：以执行器真实撤销能力为依据的信号。当前全部已实现
-// 执行分支（含经 executeTaskPatch 的任务分支）都在构造执行记录时携带 undoPayload
-// （快照恢复 / 创建回滚），与注册表非 blocked 工具一一对应；此前风险裁决调用点
-// 三处硬编码 undoAvailable:true，使「自动执行仅限可撤销」防线恒真形同虚设。
-// 阶段 2 统一工具合同落地后，本函数实现改由合同声明派生，接口不变。
-const UNDOABLE_AI_ACTION_TOOLS: ReadonlySet<string> = new Set(
-  Object.keys(AI_ACTION_REGISTRY).filter(
-    (toolName) => !toolName.startsWith('blocked.'),
-  ),
-);
-
+// M7（2026-10-28 高危速修）→ 阶段 2（统一工具合同）：撤销能力信号由工具合同
+// 声明派生（undo.available）。此前风险裁决调用点三处硬编码 undoAvailable:true，
+// 使「自动执行仅限可撤销」防线恒真形同虚设；当前全部非 blocked 工具的执行分支
+// （含经 executeTaskPatch 的任务分支）都在构造执行记录时携带 undoPayload，
+// 合同声明与实现一一对应，新增执行分支时须同步合同 undo 声明。
 export const isAIActionToolUndoable = (toolName: string): boolean =>
-  UNDOABLE_AI_ACTION_TOOLS.has(toolName);
+  getAIActionDefinition(toolName)?.undo.available === true;
 
 const assertExecutableProposal = (proposal: AIActionProposal): void => {
   if (proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked') {

@@ -1,22 +1,15 @@
-import type { AIActionRiskLevel } from '../../types/ai';
+import { defineAIActionTool, type AIActionToolDefinition } from './defineAIActionTool';
+import type {
+  AIActionArgumentValidationContext,
+  AIActionArgumentValidator,
+} from './actionRegistryTypes';
 
-export interface AIActionArgumentValidationContext {
-  targetRefs: unknown[];
-}
+export type { AIActionArgumentValidationContext, AIActionArgumentValidator };
+export type { AIActionOverwriteShape } from './defineAIActionTool';
 
-export type AIActionArgumentValidator = (
-  args: Record<string, unknown>,
-  context: AIActionArgumentValidationContext,
-) => boolean;
-
-export interface AIActionDefinition {
-  toolName: string;
-  label: string;
-  riskDefault: AIActionRiskLevel;
-  requiresUndoForAuto: boolean;
-  argumentSchema: Record<string, unknown>;
-  validateArguments?: AIActionArgumentValidator;
-}
+// 阶段 2（统一工具合同）：注册表条目即合同定义——schema、校验、风险缺省、
+// 撤销能力与覆写形状在此单一声明；风险策略与执行器消费合同派生的信号。
+export type AIActionDefinition = AIActionToolDefinition;
 
 const createObjectSchema = (
   required: string[],
@@ -270,22 +263,24 @@ const validators = {
 } satisfies Record<string, AIActionArgumentValidator>;
 
 const ACTION_REGISTRY_ENTRIES = {
-  'task.markStatus': {
+  'task.markStatus': defineAIActionTool({
     toolName: 'task.markStatus',
     label: '标记任务状态',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['taskId', 'status'], {
       taskId: { type: 'string' },
       status: { type: 'string' },
     }),
     validateArguments: validators.taskMarkStatus,
-  },
-  'task.updateFields': {
+  }),
+  'task.updateFields': defineAIActionTool({
     toolName: 'task.updateFields',
     label: '修改任务字段',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['taskId', 'changes'], {
       taskId: { type: 'string' },
       targetHint: { type: 'string' },
@@ -317,12 +312,13 @@ const ACTION_REGISTRY_ENTRIES = {
       },
     }),
     validateArguments: validators.taskUpdateFields,
-  },
-  'task.create': {
+  }),
+  'task.create': defineAIActionTool({
     toolName: 'task.create',
     label: '新建任务',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['title'], {
       title: { type: 'string' },
       description: { type: 'string' },
@@ -345,22 +341,24 @@ const ACTION_REGISTRY_ENTRIES = {
       },
     }),
     validateArguments: validators.taskCreate,
-  },
-  'task.softDelete': {
+  }),
+  'task.softDelete': defineAIActionTool({
     toolName: 'task.softDelete',
     label: '删除任务（移入回收站）',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['taskId'], {
       taskId: { type: 'string' },
     }),
     validateArguments: validators.taskSoftDelete,
-  },
-  'sleep.upsert': {
+  }),
+  'sleep.upsert': defineAIActionTool({
     toolName: 'sleep.upsert',
     label: '记录/更新睡眠',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['bedtime', 'wakeTime'], {
       date: { type: 'string' },
       bedtime: { type: 'string' },
@@ -385,23 +383,25 @@ const ACTION_REGISTRY_ENTRIES = {
       },
     }),
     validateArguments: validators.sleepUpsert,
-  },
-  'sleep.softDelete': {
+  }),
+  'sleep.softDelete': defineAIActionTool({
     toolName: 'sleep.softDelete',
     label: '删除睡眠记录',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema([], {
       date: { type: 'string' },
       recordId: { type: 'string' },
     }),
     validateArguments: validators.sleepSoftDelete,
-  },
-  'diet.create': {
+  }),
+  'diet.create': defineAIActionTool({
     toolName: 'diet.create',
     label: '记录饮食',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['name'], {
       date: { type: 'string' },
       time: { type: 'string' },
@@ -416,45 +416,49 @@ const ACTION_REGISTRY_ENTRIES = {
       icons: { type: 'array', items: { type: 'string' } },
     }),
     validateArguments: validators.dietCreate,
-  },
-  'diet.softDelete': {
+  }),
+  'diet.softDelete': defineAIActionTool({
     toolName: 'diet.softDelete',
     label: '删除饮食记录',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['recordId'], {
       recordId: { type: 'string' },
     }),
     validateArguments: validators.dietSoftDelete,
-  },
-  'water.setAmount': {
+  }),
+  'water.setAmount': defineAIActionTool({
     toolName: 'water.setAmount',
     label: '记录饮水',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['amount'], {
       date: { type: 'string' },
       amount: { type: 'number' },
       time: { type: 'string' },
     }),
     validateArguments: validators.waterSetAmount,
-  },
-  'water.softDeleteIntake': {
+  }),
+  'water.softDeleteIntake': defineAIActionTool({
     toolName: 'water.softDeleteIntake',
     label: '删除饮水记录',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema([], {
       date: { type: 'string' },
       intakeId: { type: 'string' },
     }),
     validateArguments: validators.waterSoftDeleteIntake,
-  },
-  'habit.checkIn': {
+  }),
+  'habit.checkIn': defineAIActionTool({
     toolName: 'habit.checkIn',
     label: '习惯打卡',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['habitId'], {
       habitId: { type: 'string' },
       date: { type: 'string' },
@@ -462,12 +466,13 @@ const ACTION_REGISTRY_ENTRIES = {
       note: { type: 'string' },
     }),
     validateArguments: validators.habitCheckIn,
-  },
-  'habit.create': {
+  }),
+  'habit.create': defineAIActionTool({
     toolName: 'habit.create',
     label: '新建习惯',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['title'], {
       title: { type: 'string' },
       goal: { type: 'number' },
@@ -484,22 +489,24 @@ const ACTION_REGISTRY_ENTRIES = {
       },
     }),
     validateArguments: validators.habitCreate,
-  },
-  'habit.archive': {
+  }),
+  'habit.archive': defineAIActionTool({
     toolName: 'habit.archive',
     label: '归档习惯',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['habitId'], {
       habitId: { type: 'string' },
     }),
     validateArguments: validators.habitArchive,
-  },
-  'focusLog.create': {
+  }),
+  'focusLog.create': defineAIActionTool({
     toolName: 'focusLog.create',
     label: '补记专注',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['startTime', 'endTime'], {
       date: { type: 'string' },
       startTime: { type: 'string' },
@@ -510,80 +517,87 @@ const ACTION_REGISTRY_ENTRIES = {
       habitId: { type: 'string' },
     }),
     validateArguments: validators.focusLogCreate,
-  },
-  'focusLog.delete': {
+  }),
+  'focusLog.delete': defineAIActionTool({
     toolName: 'focusLog.delete',
     label: '删除专注记录',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema([], {
       date: { type: 'string' },
       recordId: { type: 'string' },
     }),
     validateArguments: validators.focusLogDelete,
-  },
-  'journal.appendDailySummary': {
+  }),
+  'journal.appendDailySummary': defineAIActionTool({
     toolName: 'journal.appendDailySummary',
     label: '追加每日总结',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['date', 'appendText'], {
       date: { type: 'string' },
       appendText: { type: 'string' },
       showInLibrary: { type: 'boolean' },
     }),
     validateArguments: validators.journalAppendDailySummary,
-  },
-  'weeklyReview.append': {
+  }),
+  'weeklyReview.append': defineAIActionTool({
     toolName: 'weeklyReview.append',
     label: '追加周回顾',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['weekStartDate', 'appendText'], {
       weekStartDate: { type: 'string' },
       appendText: { type: 'string' },
       targetSection: { type: 'string' },
     }),
     validateArguments: validators.weeklyReviewAppend,
-  },
-  'journal.replaceDay': {
+  }),
+  'journal.replaceDay': defineAIActionTool({
     toolName: 'journal.replaceDay',
     label: '覆写当日总结',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['content'], {
       date: { type: 'string' },
       content: { type: 'string' },
       showInLibrary: { type: 'boolean' },
     }),
     validateArguments: validators.journalReplaceDay,
-  },
-  'weeklyReview.replace': {
+  }),
+  'weeklyReview.replace': defineAIActionTool({
     toolName: 'weeklyReview.replace',
     label: '覆写周回顾',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['content'], {
       content: { type: 'string' },
       nextWeekPlan: { type: 'string' },
     }),
     validateArguments: validators.weeklyReviewReplace,
-  },
-  'weeklyReview.softDelete': {
+  }),
+  'weeklyReview.softDelete': defineAIActionTool({
     toolName: 'weeklyReview.softDelete',
     label: '删除周回顾',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema([], {
       recordId: { type: 'string' },
     }),
     validateArguments: validators.weeklyReviewSoftDelete,
-  },
-  'course.upsert': {
+  }),
+  'course.upsert': defineAIActionTool({
     toolName: 'course.upsert',
     label: '新建/更新课程',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'array-replace',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['name'], {
       courseId: { type: 'string' },
       name: { type: 'string' },
@@ -607,22 +621,24 @@ const ACTION_REGISTRY_ENTRIES = {
       },
     }),
     validateArguments: validators.courseUpsert,
-  },
-  'course.softDelete': {
+  }),
+  'course.softDelete': defineAIActionTool({
     toolName: 'course.softDelete',
     label: '删除课程',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['courseId'], {
       courseId: { type: 'string' },
     }),
     validateArguments: validators.courseSoftDelete,
-  },
-  'semester.upsert': {
+  }),
+  'semester.upsert': defineAIActionTool({
     toolName: 'semester.upsert',
     label: '新建/更新学期',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['name', 'startDate', 'totalWeeks'], {
       semesterId: { type: 'string' },
       name: { type: 'string' },
@@ -631,12 +647,13 @@ const ACTION_REGISTRY_ENTRIES = {
       isCurrent: { type: 'boolean' },
     }),
     validateArguments: validators.semesterUpsert,
-  },
-  'countdown.upsert': {
+  }),
+  'countdown.upsert': defineAIActionTool({
     toolName: 'countdown.upsert',
     label: '新建/更新倒计时',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['title', 'targetDate'], {
       countdownId: { type: 'string' },
       title: { type: 'string' },
@@ -645,22 +662,24 @@ const ACTION_REGISTRY_ENTRIES = {
       color: { type: 'string' },
     }),
     validateArguments: validators.countdownUpsert,
-  },
-  'countdown.softDelete': {
+  }),
+  'countdown.softDelete': defineAIActionTool({
     toolName: 'countdown.softDelete',
     label: '删除倒计时',
     riskDefault: 'high',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['countdownId'], {
       countdownId: { type: 'string' },
     }),
     validateArguments: validators.countdownSoftDelete,
-  },
-  'course.setException': {
+  }),
+  'course.setException': defineAIActionTool({
     toolName: 'course.setException',
     label: '单次调课/停课',
     riskDefault: 'medium',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['courseId', 'date', 'action'], {
       courseId: { type: 'string' },
       date: { type: 'string' },
@@ -671,12 +690,13 @@ const ACTION_REGISTRY_ENTRIES = {
       newLocation: { type: 'string' },
     }),
     validateArguments: validators.courseSetException,
-  },
-  'progress.log': {
+  }),
+  'progress.log': defineAIActionTool({
     toolName: 'progress.log',
     label: '记录项目进度',
     riskDefault: 'low',
-    requiresUndoForAuto: true,
+    overwriteShape: 'none',
+    undo: { available: true },
     argumentSchema: createObjectSchema(['taskId', 'value'], {
       taskId: { type: 'string' },
       value: { type: 'number' },
@@ -685,61 +705,67 @@ const ACTION_REGISTRY_ENTRIES = {
       note: { type: 'string' },
     }),
     validateArguments: validators.progressLog,
-  },
-  'blocked.sync': {
+  }),
+  'blocked.sync': defineAIActionTool({
     toolName: 'blocked.sync',
     label: '同步类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
-  'blocked.account': {
+  }),
+  'blocked.account': defineAIActionTool({
     toolName: 'blocked.account',
     label: '账号类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
-  'blocked.apiKey': {
+  }),
+  'blocked.apiKey': defineAIActionTool({
     toolName: 'blocked.apiKey',
     label: 'API Key 类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
-  'blocked.delete': {
+  }),
+  'blocked.delete': defineAIActionTool({
     toolName: 'blocked.delete',
     label: '删除类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
-  'blocked.bulk': {
+  }),
+  'blocked.bulk': defineAIActionTool({
     toolName: 'blocked.bulk',
     label: '批量类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
-  'blocked.settings': {
+  }),
+  'blocked.settings': defineAIActionTool({
     toolName: 'blocked.settings',
     label: '设置类敏感操作',
     riskDefault: 'blocked',
-    requiresUndoForAuto: false,
+    overwriteShape: 'none',
+    undo: { available: false },
     argumentSchema: createObjectSchema(['reason'], {
       reason: { type: 'string' },
     }),
-  },
+  }),
 } satisfies Record<string, AIActionDefinition>;
 
 export const AI_ACTION_REGISTRY: Readonly<Record<string, AIActionDefinition>> =
