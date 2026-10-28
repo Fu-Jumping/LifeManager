@@ -546,19 +546,20 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 
 ## 13. 基线与验收记录（随施工填入）
 
-### 13.1 基线（阶段 0 填入）
+### 13.1 基线（阶段 0 实测，2026-10-28）
 
-| 指标 | 文档口径 | 实测（日期） |
+| 指标 | 文档口径 | 实测（2026-10-28，非沙箱） |
 | --- | --- | --- |
-| test:renderer | 约 2010 例（MODULES/ai-assistant.md:390） | 待填 |
-| test:electron | 344 例（MODULES/ai-assistant.md:395） | 待填 |
-| renderer flake | 在案 8 例 lazy 加载偶发竞争 | 待填（复跑定性） |
+| test:renderer | 约 2010 例（MODULES/ai-assistant.md:390） | 2045 例：2035 通过 + 10 flake（5 文件，全部复跑通过定性，见 renderer-flake-ledger.md）；零回归 |
+| test:electron | 344 例（MODULES/ai-assistant.md:395） | 344/344 全过（35 文件） |
+| renderer flake | 在案 8 例 lazy 加载偶发竞争 | 本轮实测 10 例（同族 lazy/资源竞争型），台账见 `docs/testing/renderer-flake-ledger.md` |
+| 环境备注 | —— | 命令沙箱会限制 vitest worker 子进程派发（spawn errno -4094），全量测试必须以非沙箱模式执行 |
 | v3 评测 | 49/49（2026-10-20 批次 3 终版） | —— |
 | v4 评测 | 13/13（2026-10-25 修复组+守护组） | —— |
 
-### 13.2 判分器审计结果（阶段 0.3b 填入）
+### 13.2 判分器审计结果（阶段 0.3b，2026-10-28）
 
-待填（四卷未注册清单与处置）。
+`node scripts/eval/run-eval.mjs --audit-judges` 四卷全过：主集 100/100、v2 66/66、v3 49/49、v4 13/13——**228/228 全注册，零未注册缺口**；人工终审白名单（`MANUAL_REVIEW_JUDGE_IDS`）当前仅 F21（编造扫描收窄到事实断言区的行动处方量纲，2.1.24 先例）。评审报告对「未注册即判无判定器」机制的担忧为机制性提示，实际注册面完整。
 
 ### 13.3 评测第一轮记录（§7 填入）
 
