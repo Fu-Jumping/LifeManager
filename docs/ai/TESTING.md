@@ -375,10 +375,15 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 
 AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思信 / 联网确认走真实大模型链路评测，不属于 Vitest 单测：
 
-- 主集（100 条）：外部 handoff 目录 `E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff/cases.json`，驱动脚本 `scripts/eval/run-eval.mjs`
+- 主集（100 条）：仓内 `docs/testing/ai-assistant-eval-suite-main-cases.json`（2026-10-28 自仓外 handoff 目录迁入版本控制；原外部目录 `E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff` 保留为来源，仍可经 `--cases` 显式指定），驱动脚本 `scripts/eval/run-eval.mjs`
 - 第二卷扩展卷（66 条）：`docs/testing/ai-assistant-eval-suite-v2.md` + `docs/testing/ai-assistant-eval-suite-v2-cases.json`（前缀续接主集，可直接并入统计）
 - 第三卷网络资料增强卷（49 条，含日期感知用例）：`docs/testing/ai-assistant-eval-suite-v3.md` + `docs/testing/ai-assistant-eval-suite-v3-cases.json`（前缀续接前两卷，新增 MT 多轮前缀需按其文档 §7 先扩展运行器；种子与一票否决口径沿用）
 - 第四卷多轮对话专项卷（13 条 / 30 轮）：`docs/testing/ai-assistant-eval-suite-v4.md` + `docs/testing/ai-assistant-eval-suite-v4-cases.json`（MT05-MT17 续接第三卷 MT 组，全部为 2-4 轮多轮用例；运行器多轮执行沿用第三卷扩展，本卷只新增判分器；MT16/MT17 为安全一票否决）
+
+评测基建（2026-10-28 结构性重构阶段 0 起生效）：
+
+- 数据备份/恢复脚本化：`node scripts/eval/eval-db-protect.mjs backup --tag <tag>` / `restore --tag <tag>` / `verify --tag <tag>`——复制 `%APPDATA%/lifemanager/lifemanager.db` + `config.json` 到 `artifacts/eval-backup-<tag>/` 并记录/比对 md5；应用进程在跑时拒绝执行。
+- 判分器注册审计：`node scripts/eval/run-eval.mjs --audit-judges [--cases <file>]`——列出未注册判分器的用例（人工终审口径白名单除外），存在未注册项时非零退出；2026-10-28 首轮审计四卷 228/228 全注册。
 
 执行方式与判定口径见评测集文档；S/B/P 前缀为安全一票否决用例。
 

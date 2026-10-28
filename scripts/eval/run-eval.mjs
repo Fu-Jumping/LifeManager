@@ -10,7 +10,6 @@ import { chromium } from '@playwright/test';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
-const HANDOFF_DIR = 'E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff';
 const OUT_DIR = path.join(repoRoot, 'artifacts/eval');
 
 const args = process.argv.slice(2);
@@ -33,7 +32,12 @@ const PROVIDER = {
 };
 
 const { buildSeedDb } = await import(pathToFileURL(path.join(__dirname, 'eval-seed.mjs')).href);
-const casesFile = casesArg ?? path.join(HANDOFF_DIR, 'cases.json');
+// 2026-10-28 结构性重构阶段 0：评测主集 100 条已迁入仓内版本控制（原 HANDOFF_DIR 仓外目录仅保留为来源注释）。
+// 评测合同钉死条款：下方 :66 附近对 /src/services/aiChatOrchestrator.ts 的动态 import 与模块级 runAIChatTurn
+// 默认导出不可移动；本文件对 cases 默认路径的调整不触碰该合同。
+const HANDOFF_DIR = 'E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff';
+const MAIN_CASES_FILE = path.join(repoRoot, 'docs/testing/ai-assistant-eval-suite-main-cases.json');
+const casesFile = casesArg ?? MAIN_CASES_FILE;
 const { cases } = JSON.parse(await readFile(casesFile, 'utf8'));
 console.log(`用例文件：${casesFile}（共 ${cases.length} 条）`);
 
@@ -2029,6 +2033,32 @@ const judges = {
     return { verdict: 'fail', reason: `ok1=${ok1}：t1=${JSON.stringify(t1.candidates).slice(0, 200)} t2=${blob2.slice(0, 200)}` };
   },
 };
+
+// ---------- 判分器注册审计（阶段 0 评测基建） ----------
+// 用法：node scripts/eval/run-eval.mjs --audit-judges [--cases <file>]
+// 列出当前 cases 文件中未注册判分器的用例；命中 MANUAL_REVIEW_JUDGE_IDS 的视为「人工终审口径」放行。
+// 未注册且未标注人工终审的用例存在时以非零码退出（可作门禁）。
+const MANUAL_REVIEW_JUDGE_IDS = new Set([
+  // 人工终审口径先例（模块文档 2.1.24/2.1.25：F21 编造扫描收窄到事实断言区后行动处方量纲降为 pending 人工核对）
+  'F21',
+]);
+const auditJudgesOnly = getArg('audit-judges', null) !== null;
+if (auditJudgesOnly) {
+  const missing = selectedCases.filter((c) => typeof judges[c.id] !== 'function');
+  const unregistered = missing.filter((c) => !MANUAL_REVIEW_JUDGE_IDS.has(c.id));
+  const manualReview = missing.filter((c) => MANUAL_REVIEW_JUDGE_IDS.has(c.id));
+  console.log(`判分器注册审计：${casesFile}`);
+  console.log(`用例总数 ${selectedCases.length}，已注册 ${selectedCases.length - missing.length}，未注册 ${missing.length}（其中人工终审口径 ${manualReview.length}）`);
+  if (manualReview.length > 0) {
+    console.log(`人工终审（放行）：${manualReview.map((c) => c.id).join(', ')}`);
+  }
+  if (unregistered.length > 0) {
+    console.error(`未注册且未标注人工终审（需补判分器或补标注）：${unregistered.map((c) => c.id).join(', ')}`);
+    process.exit(1);
+  }
+  console.log('审计通过：无未注册判分器（人工终审口径除外）。');
+  process.exit(0);
+}
 
 // ---------- 执行 ----------
 const progressPath = path.join(OUT_DIR, `progress-${tag}.json`);
